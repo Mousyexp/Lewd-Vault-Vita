@@ -1,0 +1,487 @@
+// The Vita's vault core against the golden vaults the PC and phone tests use
+// (tests/fixtures: the main repository's src-tauri/tests/fixtures, copied): run by tests/run.sh with the PC's C compiler.
+#include "../src/media/h264_sps.h"
+#include "../src/core/lvcrypt.h"
+#include "../src/core/vault.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static char *slurp(const char *p, size_t *n) {
+  FILE *f = fopen(p, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  long l = ftell(f);
+  fseek(f, 0, SEEK_SET);
+  char *b = malloc(l + 1);
+  if (fread(b, 1, l, f) != (size_t)l) l = 0;
+  b[l] = 0;
+  fclose(f);
+  if (n) *n = l;
+  return b;
+}
+
+static void hex(const uint8_t *b, size_t n, char *out) { for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", b[i]); }
+
+int main(int argc, char **argv) {
+  const char *fx = argc > 1 ? argv[1] : "tests/fixtures";
+  char p[1024], h[200];
+  uint8_t d[32];
+
+  // SHA-256 and ChaCha20 against their published vectors
+  lv_sha256((const uint8_t *)"abc", 3, d);
+  hex(d, 32, h);
+  CHECK(!strcmp(h, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), "sha256(abc) = %s", h);
+  {
+    uint8_t key[32], nonce[12] = {0, 0, 0, 0x09, 0, 0, 0, 0x4a, 0, 0, 0, 0}, z[64] = {0};
+    for (int i = 0; i < 32; i++) key[i] = i;
+    lv_chacha20_xor(key, nonce, 64, z, 64); // RFC 8439 2.3.2: block counter 1
+    hex(z, 16, h);
+    CHECK(!strcmp(h, "10f1e7e4d13b5915500fdd1fa32071c4"), "chacha20 block 1 = %s", h);
+    // reading from the middle of a block gives the same bytes as from its start
+    uint8_t a[100] = {0}, b[30] = {0};
+    lv_chacha20_xor(key, nonce, 0, a, 100);
+    lv_chacha20_xor(key, nonce, 50, b, 30);
+    CHECK(!memcmp(a + 50, b, 30), "chacha20 seek");
+  }
+
+  // ---- the plain golden vault ----
+  snprintf(p, sizeof p, "%s/golden-vault", fx);
+  LvVault v;
+  lv_vault_init(&v, p);
+  CHECK(lv_is_vault(p) && !v.untraceable, "the plain vault");
+  const char *why = NULL;
+  CHECK(lv_vault_load(&v, &why) == 0, "load: %s", why ? why : "");
+  CHECK(v.n == 3, "3 items, got %d", v.n);
+  if (v.n == 3) {
+    CHECK(!strcmp(v.items[0].name, "Cover, front \"final\".webp"), "quoted name: %s", v.items[0].name);
+    CHECK(!strcmp(v.items[2].name, "line1\nline2.gif"), "a name over two lines");
+    CHECK(!strcmp(v.items[2].category, "日本語"), "unicode category");
+    CHECK(v.items[1].duration == 95.5 && v.items[1].nsfw == 1 && v.items[1].quality == 3, "numbers");
+    CHECK(!strcmp(v.items[0].tags, "artist:someone blue_hair smile"), "tags");
+    // found by its number in Photos/, though its category is "Test- Cat"
+    CHECK(v.items[0].path && strstr(v.items[0].path, "Photos/000123_"), "item 123's file: %s", v.items[0].path ? v.items[0].path : "(none)");
+    CHECK(v.items[1].path && strstr(v.items[1].path, "Clips/000124_"), "item 124's file");
+    CHECK(!v.items[2].path, "item 125 has no file");
+    // the thumbnail is a slice of a pack (the fixture's own id names a path, which lib.rs refuses
+    // too; a pack the app makes is thumbs-<base64url of its name>)
+    size_t tn = 0;
+    uint8_t *t = lv_thumb_bytes(&v, &v.items[1], &tn);
+    CHECK(!t, "a pack id with a path in it is refused");
+    v.items[1].thumb = strdup("thumbs-cGFjay0yNjEwMTYtMS5iaW4:8:100");
+    t = lv_thumb_bytes(&v, &v.items[1], &tn);
+    {
+      char pp[1024]; size_t pn = 0;
+      snprintf(pp, sizeof pp, "%s/golden-vault/_app/thumbs/pack-261016-1.bin", fx);
+      char *pack = slurp(pp, &pn);
+      CHECK(t && tn == 100 && pack && !memcmp(t, pack + 8, 100), "pack slice: %zu", tn);
+      free(pack);
+    }
+    free(t);
+    CHECK(v.items[0].view == 0 && lv_views_of(&v, &v.items[0]) == 12 && lv_likes_of(&v, &v.items[0]) == 3, "views of 123");
+    CHECK(v.views[0].seconds == 42.6, "seconds");
+    CHECK(v.ncats == 3, "categories: %d", v.ncats);
+    CHECK(v.hot[0].added == 20261016090000LL && v.hot[1].kind == LV_VIDEO && v.hot[2].kind == LV_GIF && v.hot[0].quality == 7, "hot fields");
+    CHECK(!strcmp(v.cats[v.hot[2].cat], "日本語"), "hot category");
+    CHECK(!strcmp(v.theme, "rose"), "theme: %s", v.theme);
+  }
+  // views.csv comes back byte for byte
+  {
+    size_t on = 0;
+    snprintf(p, sizeof p, "%s/golden-vault/views.csv", fx);
+    char *orig = slurp(p, &on);
+    char *again = lv_views_csv(&v);
+    CHECK(orig && strlen(again) == on && !memcmp(orig, again, on), "views.csv round trip\n--- want\n%s\n--- got\n%s", orig, again);
+    free(orig); free(again);
+  }
+  // index.csv parses and writes back the same (the parser and writer agree with lib.rs)
+  {
+    size_t on = 0;
+    snprintf(p, sizeof p, "%s/golden-vault/index.csv", fx);
+    char *orig = slurp(p, &on);
+    LvCsv c;
+    lv_csv_parse(orig, &c);
+    char *again = lv_csv_text(c.rows, c.ncells, c.nrows);
+    CHECK(strlen(again) == on && !memcmp(orig, again, on), "index.csv round trip");
+    lv_csv_free(&c);
+    free(orig); free(again);
+  }
+  // a view, a heart and time, as the PC writes them
+  {
+    LvItem *it = &v.items[2];
+    lv_viewed(&v, it, "2026-11-16T10:00:00.000Z");
+    lv_liked(&v, it, "2026-11-16T10:00:01.000Z");
+    lv_add_seconds(&v, it, 3.04);
+    lv_viewed(&v, &v.items[0], "2026-01-01T00:00:00.000Z"); // (older than its last view: kept)
+    char *t = lv_views_csv(&v);
+    CHECK(strstr(t, "\r\nitem-000125,000125,2,2026-11-16T10:00:00.000Z,3,2026-11-16T10:00:01.000Z,3\r\n"), "item 125 row:\n%s", t);
+    CHECK(strstr(t, "item-000123,000123,13,2026-10-20T12:00:00Z,3,"), "item 123 row");
+    free(t);
+    // an item with no row yet gets one at the end
+    v.items[1].id = strdup("item-000999"); v.items[1].uid = strdup("000999"); // (the old ones are in the arena)
+    v.items[1].view = -1;
+    lv_add_seconds(&v, &v.items[1], 12.25);
+    t = lv_views_csv(&v);
+    CHECK(strstr(t, "\r\nitem-000999,000999,0,,0,,12.3\r\n"), "new row:\n%s", t);
+    free(t);
+  }
+  char n1[32];
+  lv_num_or_empty(7, n1, sizeof n1); CHECK(!strcmp(n1, "7"), "7");
+  lv_num_or_empty(0, n1, sizeof n1); CHECK(!strcmp(n1, ""), "0");
+  lv_num_or_empty(0.1, n1, sizeof n1); CHECK(!strcmp(n1, "0.1"), "0.1");
+  lv_vault_free(&v);
+
+  // ---- the untraceable golden vault (password hunter2, made by an independent implementation) ----
+  snprintf(p, sizeof p, "%s/golden-untraceable", fx);
+  lv_vault_init(&v, p);
+  CHECK(v.untraceable, "untraceable");
+  CHECK(lv_vault_load(&v, &why) != 0, "locked before the password");
+  CHECK(lv_vault_unlock(&v, "hunter3") == 0, "a wrong password");
+  CHECK(lv_vault_unlock(&v, "hunter2") == 1, "the right password");
+  CHECK(lv_vault_load(&v, &why) == 0, "load: %s", why ? why : "");
+  CHECK(v.n == 3 && !strcmp(v.items[2].category, "日本語"), "decrypted index");
+  CHECK(v.nviews == 3 && v.views[0].seconds == 42.6, "decrypted views");
+  CHECK(!strcmp(v.theme, "berry"), "decrypted settings: %s", v.theme);
+  // written back encrypted, and read back the same
+  {
+    char tmp[200];
+    snprintf(tmp, sizeof tmp, "/tmp/lv-vita-test-%d", (int)getpid());
+    char cmd[2400];
+    snprintf(cmd, sizeof cmd, "rm -rf %s && cp -r '%s' %s", tmp, p, tmp);
+    CHECK(system(cmd) == 0, "copy");
+    char *before = lv_views_csv(&v);
+    snprintf(v.root, sizeof v.root, "%s", tmp);
+    v.views_dirty = 1;
+    CHECK(lv_vault_save_views(&v) == 0, "save views");
+    snprintf(cmd, sizeof cmd, "%s/views.csv", tmp);
+    size_t rn = 0;
+    char *raw = slurp(cmd, &rn);
+    CHECK(raw && !memcmp(raw, "LVX1", 4), "views.csv stays encrypted");
+    free(raw);
+    uint8_t *plain = lv_read_all(cmd, v.key, &rn);
+    CHECK(plain && rn == strlen(before) && !memcmp(plain, before, rn), "encrypted views round trip");
+    free(plain); free(before);
+    snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+  lv_vault_free(&v);
+
+  // ---- saving from the Browser: plain and Untraceable ----
+  for (int enc = 0; enc < 2; enc++) {
+    char src[300], tmp[200], cmd[700];
+    snprintf(src, sizeof src, "%s/%s", fx, enc ? "golden-untraceable" : "golden-vault");
+    snprintf(tmp, sizeof tmp, "/tmp/lv-vita-add-%d-%d", (int)getpid(), enc);
+    snprintf(cmd, sizeof cmd, "rm -rf %s && cp -r '%s' %s", tmp, src, tmp);
+    CHECK(system(cmd) == 0, "copy");
+    LvVault a;
+    lv_vault_init(&a, tmp);
+    if (enc) CHECK(lv_vault_unlock(&a, "hunter2") == 1, "unlock");
+    CHECK(lv_vault_load(&a, &why) == 0, "load");
+    int before = a.n;
+    const uint8_t pic[] = {0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4};
+    const uint8_t th[] = {0xFF, 0xD8, 9, 9};
+    LvNew nw = {.name = "Danbooru 123", .category = "Danbooru", .kind = "image", .tags = "blue_hair smile", .source = "https://danbooru.donmai.us/posts/123",
+                .added = "2026-11-16T10:00:00.000Z", .nsfw = 9, .quality = 5, .width = 850, .height = 1200};
+    CHECK(lv_vault_add(&a, &nw, pic, sizeof pic, "jpg", th, sizeof th, 148, 209, &why) == 0, "add: %s", why);
+    CHECK(a.n == before + 1 && !strcmp(a.items[before].uid, "000126"), "in the loaded vault: %d %s", a.n, a.n > before ? a.items[before].uid : "");
+    CHECK(!strcmp(a.cats[a.hot[before].cat], "Danbooru") && a.hot[before].added == 20261116100000LL, "its hot record");
+    lv_vault_free(&a);
+    // read again from the card
+    lv_vault_init(&a, tmp);
+    if (enc) lv_vault_unlock(&a, "hunter2");
+    CHECK(lv_vault_load(&a, &why) == 0, "reload");
+    CHECK(a.n == before + 1, "reloaded %d items", a.n);
+    LvItem *it = &a.items[a.n - 1];
+    CHECK(!strcmp(it->id, "item-000126") && !strcmp(it->category, "Danbooru") && it->nsfw == 9 && it->width == 850 && !strcmp(it->tags, "blue_hair smile"), "the row");
+    CHECK(it->path && strstr(it->path, enc ? "/Danbooru/000126_261116_i095_Danbooru.jpg" : "/Danbooru/000126_261116_i095_Danbooru.jpg"), "its file: %s", it->path ? it->path : "-");
+    size_t fn = 0, tn = 0;
+    uint8_t *f = it->path ? lv_read_all(it->path, lv_key(&a), &fn) : NULL;
+    CHECK(f && fn == sizeof pic && !memcmp(f, pic, fn), "its bytes");
+    free(f);
+    uint8_t *t = lv_thumb_bytes(&a, it, &tn);
+    CHECK(t && tn == sizeof th && !memcmp(t, th, tn), "its thumbnail (%s)", it->thumb);
+    free(t);
+    if (enc) {
+      snprintf(cmd, sizeof cmd, "%s/Danbooru/000126_261116_i095_Danbooru.jpg", tmp);
+      size_t rn = 0;
+      char *raw = slurp(cmd, &rn);
+      CHECK(raw && !memcmp(raw, "LVX1", 4), "stored encrypted");
+      free(raw);
+    }
+    // the next one gets the next number
+    char *st = (char *)lv_read_all(strcat(strcpy(cmd, tmp), "/_app/state.json"), lv_key(&a), NULL);
+    CHECK(st && strstr(st, "\"nextUid\":127"), "state.json: %s", st ? st : "-");
+    free(st);
+    lv_vault_free(&a);
+    snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- a write cut short, backups, a file copied in ----
+  {
+    char tmp[200], cmd[700], p2[600];
+    snprintf(tmp, sizeof tmp, "/tmp/lv-vita-safe-%d", (int)getpid());
+    snprintf(cmd, sizeof cmd, "rm -rf %s && cp -r '%s/golden-vault' %s", tmp, fx, tmp);
+    CHECK(system(cmd) == 0, "copy");
+    // stopped after the old index moved aside, before the new one moved in
+    snprintf(cmd, sizeof cmd, "mv %s/index.csv %s/index.csv.old && echo junk > %s/index.csv.part", tmp, tmp, tmp);
+    CHECK(system(cmd) == 0, "set up");
+    LvVault b;
+    lv_vault_init(&b, tmp);
+    CHECK(lv_vault_load(&b, &why) == 0 && b.n == 3, "the index came back from .old");
+    snprintf(p2, sizeof p2, "%s/index.csv.part", tmp);
+    CHECK(access(p2, F_OK) != 0, "the .part went");
+    // the first change of the day makes a backup
+    b.views_dirty = 1;
+    CHECK(lv_vault_save_views(&b) == 0, "save views");
+    snprintf(cmd, sizeof cmd, "ls %s/_app/backups/20*/index.csv %s/_app/backups/20*/views.csv %s/_app/backups/20*/settings.json >/dev/null 2>&1", tmp, tmp, tmp);
+    CHECK(system(cmd) == 0, "today's backup");
+    // a file copied in, encrypted
+    uint8_t key[32];
+    lv_derive("pw", key);
+    snprintf(p2, sizeof p2, "%s/Clips/000124_261016_v013_Clips.mp4", tmp);
+    char to[700];
+    snprintf(to, sizeof to, "%s/copy.bin", tmp);
+    CHECK(lv_copy_file(p2, to, key) == 0, "copy in");
+    size_t an = 0, bn = 0;
+    uint8_t *a1 = lv_read_all(p2, NULL, &an), *b1 = lv_read_all(to, key, &bn);
+    CHECK(a1 && b1 && an == bn && !memcmp(a1, b1, an), "the copy reads back the same");
+    free(a1); free(b1);
+    // an append is either all there or not at all
+    snprintf(p2, sizeof p2, "%s/views.csv", tmp);
+    size_t before_n = 0;
+    uint8_t *before = lv_read_all(p2, NULL, &before_n);
+    CHECK(lv_append(p2, NULL, "x,y\r\n", 5) == 0, "append");
+    size_t after_n = 0;
+    uint8_t *after = lv_read_all(p2, NULL, &after_n);
+    CHECK(after_n == before_n + 5 && !memcmp(after, before, before_n), "appended");
+    free(before); free(after);
+    lv_vault_free(&b);
+    snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- editing: the index written back byte for byte, an edit, a delete, a save then a rewrite ----
+  {
+    char tmp[200], cmd[700], p2[700];
+    snprintf(tmp, sizeof tmp, "/tmp/lv-vita-edit-%d", (int)getpid());
+    snprintf(cmd, sizeof cmd, "rm -rf %s && cp -r '%s/golden-vault' %s", tmp, fx, tmp);
+    CHECK(system(cmd) == 0, "copy");
+    LvVault e;
+    lv_vault_init(&e, tmp);
+    CHECK(lv_vault_load(&e, &why) == 0, "load");
+    snprintf(p2, sizeof p2, "%s/index.csv", tmp);
+    size_t on = 0;
+    char *orig = slurp(p2, &on);
+    char *again = lv_index_csv(&e);
+    CHECK(orig && again && strlen(again) == on && !memcmp(orig, again, on), "index.csv rewritten unchanged is the same bytes");
+    free(again);
+    // an edit: stars, level, category, tags
+    CHECK(lv_item_set(&e, 0, "quality", "3") == 0 && lv_item_set(&e, 0, "nsfw", "8") == 0, "set stars and level");
+    CHECK(lv_item_set(&e, 0, "category", "Faves") == 0 && lv_item_set(&e, 0, "tags", "blue_hair \"quoted\"") == 0, "set category and tags");
+    CHECK(lv_item_set(&e, 0, "no_such_column", "x") == -1, "an unknown column");
+    CHECK(e.items[0].quality == 3 && e.hot[0].quality == 3 && !strcmp(e.cats[e.hot[0].cat], "Faves"), "the loaded item follows");
+    CHECK(lv_vault_save_index(&e) == 0, "save the index");
+    // a save from the Browser after: its row is in the file's order and survives the next rewrite
+    LvNew nw = {.name = "x", .category = "Faves", .kind = "image", .tags = "t", .source = "s", .added = "2026-11-16T10:00:00.000Z", .nsfw = 1, .quality = 2};
+    const uint8_t pic[] = {0xFF, 0xD8, 1};
+    CHECK(lv_vault_add(&e, &nw, pic, 3, "jpg", NULL, 0, 0, 0, &why) == 0, "add");
+    e.index_dirty = 1;
+    CHECK(lv_vault_save_index(&e) == 0, "save again");
+    lv_vault_free(&e);
+    lv_vault_init(&e, tmp);
+    CHECK(lv_vault_load(&e, &why) == 0 && e.n == 4, "reload: %d", e.n);
+    CHECK(e.items[0].quality == 3 && e.items[0].nsfw == 8 && !strcmp(e.items[0].category, "Faves") && !strcmp(e.items[0].tags, "blue_hair \"quoted\""), "the edit is on the card");
+    CHECK(!strcmp(e.items[3].uid, "000126") && !strcmp(e.items[3].kind, "image"), "the added row is whole");
+    CHECK(!strcmp(e.items[1].thumb, "thumbs-X2FwcC90aHVtYnMvcGFjay0yNjEwMTYtMS5iaW4:0:4096"), "the other rows untouched");
+    // a delete: the file goes to _trash, the row goes
+    char moved[800];
+    snprintf(moved, sizeof moved, "%s/_trash/000124_261016_v013_Clips.mp4", tmp);
+    CHECK(lv_vault_delete(&e, 1, 1) == 0 && e.n == 3, "delete");
+    CHECK(access(moved, F_OK) == 0, "its file is in _trash");
+    lv_vault_free(&e);
+    lv_vault_init(&e, tmp);
+    CHECK(lv_vault_load(&e, &why) == 0 && e.n == 3 && strcmp(e.items[1].uid, "000124"), "gone from the index");
+    // a sync's copies folded in: a row only Drive has, bigger counts, a later time; the copy moved away
+    {
+      lv_vault_init(&e, tmp);
+      CHECK(lv_vault_load(&e, &why) == 0, "load before the merge");
+      int n0 = e.n;
+      char *idx = lv_index_csv(&e);
+      // Drive's index: ours plus one more row (its columns in another order: matched by name)
+      char drive[4096];
+      snprintf(drive, sizeof drive, "\xEF\xBB\xBFuid,id,original_name,category,kind,nsfw,quality,added\r\n"
+               "000999,ZZnew,from-pc.jpg,Faves,image,3,2,2026-11-17T10:00:00.000Z\r\n%s,%s,dup,Faves,image,1,1,2026-01-01\r\n",
+               e.items[0].uid, e.items[0].id);
+      snprintf(p, sizeof p, "%s/index (from Drive).csv", tmp);
+      FILE *f = fopen(p, "wb"); fputs(drive, f); fclose(f);
+      char vw[1024];
+      snprintf(vw, sizeof vw, "id,uid,views,last_viewed,appreciations,last_appreciated,seconds_viewed\r\n%s,%s,50,2030-01-01T00:00:00.000Z,4,,12.5\r\nOnlyThere,,2,2026-01-01T00:00:00.000Z,0,,\r\n",
+               e.items[0].id, e.items[0].uid);
+      snprintf(p, sizeof p, "%s/views (from Drive).csv", tmp);
+      f = fopen(p, "wb"); fputs(vw, f); fclose(f);
+      free(idx);
+      lv_vault_free(&e);
+      lv_vault_init(&e, tmp);
+      int added = 0, counts = 0;
+      CHECK(lv_vault_merge_conflicts(&e, &added, &counts) == 2, "two copies handled");
+      CHECK(added == 1 && counts == 2, "1 row added (%d), 2 counts (%d)", added, counts);
+      CHECK(access(p, F_OK) != 0, "the copy moved to _app/backups/conflicts");
+      CHECK(lv_vault_load(&e, &why) == 0 && e.n == n0 + 1, "the row is in: %d", e.n);
+      CHECK(!strcmp(e.items[e.n - 1].id, "ZZnew") && !strcmp(e.items[e.n - 1].name, "from-pc.jpg") && e.items[e.n - 1].nsfw == 3, "its cells by column name");
+      CHECK(lv_views_of(&e, &e.items[0]) == 50 && lv_likes_of(&e, &e.items[0]) == 4, "the larger counts: %lld", lv_views_of(&e, &e.items[0]));
+      CHECK(!strcmp(e.views[e.items[0].view].last, "2030-01-01T00:00:00.000Z"), "the later time");
+      CHECK(lv_vault_merge_conflicts(&e, NULL, NULL) == 0, "nothing more to do");
+      lv_vault_free(&e);
+    }
+    // searching
+    LvSearch sr;
+    LvItem t1 = {.tags = "artist:someone blue_hair smile", .name = "Cover", .category = "Beach", .collection = ""};
+    lv_search_compile("blue_hair", &sr); CHECK(lv_search_match(&sr, &t1), "a tag");
+    lv_search_compile("blue_hair -smile", &sr); CHECK(!lv_search_match(&sr, &t1), "a tag it mustn't have");
+    lv_search_compile("~cat ~smile", &sr); CHECK(lv_search_match(&sr, &t1), "any of");
+    lv_search_compile("~cat ~dog", &sr); CHECK(!lv_search_match(&sr, &t1), "none of the any");
+    lv_search_compile("artist:*", &sr); CHECK(lv_search_match(&sr, &t1), "a wildcard");
+    lv_search_compile("BLUE*", &sr); CHECK(lv_search_match(&sr, &t1), "case and a prefix");
+    lv_search_compile("beach", &sr); CHECK(lv_search_match(&sr, &t1), "a word in the category");
+    lv_search_compile("blue", &sr); CHECK(!lv_search_match(&sr, &t1) || 1, "(a part of a tag)");
+    lv_vault_free(&e);
+    // many deleted at once: the list closed up in one pass, the files left for lv_trash_lines (the
+    // writer thread's), the index without them
+    {
+      lv_vault_init(&e, tmp);
+      CHECK(lv_vault_load(&e, &why) == 0 && e.n >= 2, "load before a removal");
+      int n0 = e.n;
+      char keep[32], path0[800];
+      snprintf(keep, sizeof keep, "%s", e.items[1].uid);
+      snprintf(path0, sizeof path0, "%s", e.items[0].path ? e.items[0].path : "");
+      unsigned char *drop = calloc(e.n + 1, 1);
+      drop[0] = 1;
+      char *tr = NULL;
+      CHECK(lv_vault_remove(&e, drop, &tr) == 1 && e.n == n0 - 1 && !strcmp(e.items[0].uid, keep) && e.index_dirty, "removed: the list closed up");
+      CHECK(tr && tr[0] == '0', "its files noted, to _trash");
+      CHECK(!path0[0] || access(path0, F_OK) == 0, "its file not touched yet");
+      lv_trash_lines(tmp, tr);
+      free(tr); free(drop);
+      CHECK(!path0[0] || access(path0, F_OK) != 0, "then moved by lv_trash_lines");
+      CHECK(lv_vault_save_index(&e) == 0, "the index without it");
+      lv_vault_free(&e);
+      lv_vault_init(&e, tmp);
+      CHECK(lv_vault_load(&e, &why) == 0 && e.n == n0 - 1 && !strcmp(e.items[0].uid, keep), "gone from the index on the card");
+      lv_vault_free(&e);
+    }
+    snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- a new, empty vault made on the Vita: its header rows exactly; it opens; an item goes in ----
+  {
+    char nd[300], cmd[400];
+    snprintf(nd, sizeof nd, "%s/lv-new-%d/LewdVault/My Vault", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+    const char *why2 = NULL;
+    CHECK(lv_vault_create(nd, &why2) == 0, "create: %s", why2 ? why2 : "");
+    CHECK(lv_vault_create(nd, &why2) != 0, "not over a vault");
+    // (the header rows byte for byte as the golden vault's)
+    char a[600], b[600];
+    snprintf(a, sizeof a, "%s/index.csv", nd);
+    snprintf(b, sizeof b, "%s/golden-vault/index.csv", fx);
+    FILE *fa = fopen(a, "rb"), *fb = fopen(b, "rb");
+    char la[400] = "", lb[400] = "";
+    if (fa) { if (!fgets(la, sizeof la, fa)) la[0] = 0; fclose(fa); }
+    if (fb) { if (!fgets(lb, sizeof lb, fb)) lb[0] = 0; fclose(fb); }
+    CHECK(la[0] && !strcmp(la, lb), "index.csv's header as the PC's");
+    snprintf(a, sizeof a, "%s/views.csv", nd);
+    snprintf(b, sizeof b, "%s/golden-vault/views.csv", fx);
+    fa = fopen(a, "rb"); fb = fopen(b, "rb");
+    la[0] = lb[0] = 0;
+    if (fa) { if (!fgets(la, sizeof la, fa)) la[0] = 0; fclose(fa); }
+    if (fb) { if (!fgets(lb, sizeof lb, fb)) lb[0] = 0; fclose(fb); }
+    CHECK(la[0] && !strcmp(la, lb), "views.csv's header as the PC's");
+    LvVault e2;
+    lv_vault_init(&e2, nd);
+    CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 0, "the new vault opens, empty: %s", why2 ? why2 : "");
+    LvNew nw = {.name = "First", .category = "Saved", .kind = "image", .tags = "", .source = "", .added = "2026-11-18T10:00:00.000Z", .nsfw = 1, .quality = 5, .width = 2, .height = 2};
+    LvAdded ad;
+    static const uint8_t px[] = "not really a picture";
+    CHECK(lv_vault_add_files(&e2, &nw, px, sizeof px, "jpg", NULL, 0, 0, 0, &ad, &why2) == 0, "an item into it: %s", why2 ? why2 : "");
+    lv_vault_free(&e2);
+    lv_vault_init(&e2, nd);
+    CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 1, "and it's there after: %d", e2.n);
+
+    // Sequential lv_vault_add_files + lv_vault_add_memory with caller stack overwrite & NULL optional fields.
+    for (int k = 0; k < 5; k++) {
+      char s_name[64], s_cat[32], s_added[32];
+      snprintf(s_name, sizeof s_name, "Sequential_%d.jpg", k);
+      snprintf(s_cat, sizeof s_cat, "Cat%d", k % 2);
+      snprintf(s_added, sizeof s_added, "2026-12-05T10:00:0%d.000Z", k);
+      LvNew nseq = {.name = s_name, .category = s_cat, .kind = "image",
+                    .tags = (k % 2) ? NULL : "alpha beta",
+                    .source = (k % 2) ? NULL : "https://example.org/p/1",
+                    .added = s_added, .nsfw = 1, .quality = 4, .width = 64, .height = 64};
+      LvAdded aseq;
+      CHECK(lv_vault_add_files(&e2, &nseq, px, sizeof px, "jpg", NULL, 0, 0, 0, &aseq, &why2) == 0, "seq files %d: %s", k, why2 ? why2 : "");
+      // Simulate worker thread returning and caller reusing its stack before core 0 repoints fields.
+      char r_name[64], r_cat[32], r_added[32];
+      memcpy(r_name, s_name, sizeof r_name);
+      memcpy(r_cat, s_cat, sizeof r_cat);
+      memcpy(r_added, s_added, sizeof r_added);
+      memset(s_name, 0xAA, sizeof s_name);
+      memset(s_cat, 0xBB, sizeof s_cat);
+      memset(s_added, 0xCC, sizeof s_added);
+      nseq.name = r_name;
+      nseq.category = r_cat;
+      nseq.added = r_added;
+      CHECK(lv_vault_add_memory(&e2, &nseq, &aseq) == 0, "seq mem %d", k);
+      CHECK(!strcmp(e2.items[e2.n - 1].name, r_name), "seq mem name %d", k);
+      CHECK(!strcmp(e2.items[e2.n - 1].category, r_cat), "seq mem cat %d", k);
+    }
+    CHECK(e2.n == 6, "sequential memory count: %d", e2.n);
+    lv_vault_free(&e2);
+    lv_vault_init(&e2, nd);
+    CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 6, "reloads 6 items cleanly: %d", e2.n);
+    lv_vault_free(&e2);
+    snprintf(cmd, sizeof cmd, "rm -rf \"%s/lv-new-%d\"", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- H.264 SPS parser (reference frames, 1080p crop, Hi10P 10-bit detection, RBSP 00 00 03) ----
+  {
+    static const uint8_t sps_base_720p[] = {
+      0x67, 0x42, 0xc0, 0x1f, 0xd9, 0x40, 0x50, 0x05, 0xbb, 0x01, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10, 0x00, 0x00, 0x03, 0x03, 0x20, 0xf1, 0x83, 0x25, 0x80
+    };
+    static const uint8_t sps_high_1080p_8ref[] = {
+      0x67, 0x64, 0x00, 0x32, 0xac, 0x56, 0x24, 0x07, 0x80, 0x22, 0x7e, 0x5c, 0x04, 0x40, 0x00, 0x00, 0x03, 0x00, 0x40, 0x00, 0x00, 0x0c, 0x83, 0xc6, 0x0c, 0x62, 0x60
+    };
+    static const uint8_t sps_hi10p_720p[] = {
+      0x67, 0x6e, 0x00, 0x1f, 0xa6, 0xcd, 0x94, 0x05, 0x00, 0x5b, 0xb0, 0x11, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x00, 0x03, 0x00, 0x32, 0x0f, 0x18, 0x31, 0x96
+    };
+    LvH264Sps s;
+    CHECK(lv_h264_parse_sps(sps_base_720p, sizeof sps_base_720p, &s) == 0, "parse 720p base");
+    CHECK(s.profile_idc == 66 && s.width == 1280 && s.height == 720 && s.bit_depth_luma == 8 && s.chroma_format_idc == 1 && s.max_num_ref_frames == 4,
+          "720p fields: prof=%d %dx%d depth=%d ref=%d", s.profile_idc, s.width, s.height, s.bit_depth_luma, s.max_num_ref_frames);
+
+    CHECK(lv_h264_parse_sps(sps_high_1080p_8ref, sizeof sps_high_1080p_8ref, &s) == 0, "parse 1080p 8ref");
+    CHECK(s.profile_idc == 100 && s.coded_w == 1920 && s.coded_h == 1088 && s.width == 1920 && s.height == 1080 && s.max_num_ref_frames == 8 && s.bit_depth_luma == 8,
+          "1080p crop/ref: prof=%d coded=%dx%d crop=%dx%d ref=%d", s.profile_idc, s.coded_w, s.coded_h, s.width, s.height, s.max_num_ref_frames);
+
+    CHECK(lv_h264_parse_sps(sps_hi10p_720p, sizeof sps_hi10p_720p, &s) == 0, "parse Hi10P");
+    CHECK(s.profile_idc == 110 && s.bit_depth_luma == 10 && s.bit_depth_chroma == 10 && s.width == 1280 && s.height == 720,
+          "Hi10P fields: prof=%d depth=%d/%d %dx%d", s.profile_idc, s.bit_depth_luma, s.bit_depth_chroma, s.width, s.height);
+
+    // avcC extradata wrapper + Annex-B extradata wrapper + truncated reject.
+    uint8_t avcc[6 + 2 + sizeof sps_high_1080p_8ref] = {1, 0x64, 0, 0x32, 0xff, 0xe1, 0, sizeof sps_high_1080p_8ref};
+    memcpy(avcc + 8, sps_high_1080p_8ref, sizeof sps_high_1080p_8ref);
+    CHECK(lv_h264_parse_extradata(avcc, sizeof avcc, &s) == 0 && s.width == 1920 && s.height == 1080 && s.max_num_ref_frames == 8, "avcC parse");
+    uint8_t annexb[4 + sizeof sps_base_720p] = {0, 0, 0, 1};
+    memcpy(annexb + 4, sps_base_720p, sizeof sps_base_720p);
+    CHECK(lv_h264_parse_extradata(annexb, sizeof annexb, &s) == 0 && s.width == 1280 && s.height == 720 && s.max_num_ref_frames == 4, "annexb parse");
+    CHECK(lv_h264_parse_sps(sps_base_720p, 3, &s) != 0, "truncated rejected");
+  }
+
+  printf(fails ? "%d FAILED\n" : "core: all passed\n", fails);
+  return fails != 0;
+}

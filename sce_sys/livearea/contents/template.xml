@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Style a1: the picture and the gate in the middle (the icon), which starts the app. The pictures:
+     tools/make-livearea.mjs. -->
+<livearea style="a1" format-ver="01.00" content-rev="6">
+  <livearea-background>
+    <image>bg.png</image>
+  </livearea-background>
+  <gate>
+    <startup-image>startup.png</startup-image>
+  </gate>
+</livearea>

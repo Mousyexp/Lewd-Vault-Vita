@@ -1,0 +1,204 @@
+// The app's icons (ui/*.png): white glyphs on transparent, in the manner of iOS's symbols
+// (rounded 2 px strokes; a filled variant for a selected tab), rendered at exactly the size the Vita
+// draws them (the tab bar's at 30 px, the small ones at 22 px), so nothing is scaled. The app tints
+// them (vita2d_draw_texture_tint). Rendered by Chromium (Playwright).
+//   node tools/make-ui-icons.mjs
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui');
+mkdirSync(out, { recursive: true });
+
+const S = 'fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"';
+const F = 'fill="#fff"';
+const Sw = (w) => S.replace('1.9', w); // (the stroke at another width: an attribute given twice keeps its first)
+// a gear: 8 rounded teeth around a ring
+const gear = (fill) => {
+  const pts = [];
+  for (let k = 0; k < 16; k++) {
+    const a0 = (k / 16) * Math.PI * 2 - Math.PI / 16 * 0.55, a1 = (k / 16) * Math.PI * 2 + Math.PI / 16 * 0.55;
+    const r = k % 2 ? 7.4 : 9.6;
+    pts.push([12 + Math.cos(a0) * r, 12 + Math.sin(a0) * r], [12 + Math.cos(a1) * r, 12 + Math.sin(a1) * r]);
+  }
+  const d = 'M' + pts.map(p => p.map(v => v.toFixed(2)).join(' ')).join(' L') + ' Z';
+  return fill ? `<path d="${d} M12 8.6 a3.4 3.4 0 1 0 0.01 0 Z" ${F} fill-rule="evenodd"/>`
+              : `<path d="${d}" ${S}/><circle cx="12" cy="12" r="3.2" ${S}/>`;
+};
+const ICONS = {
+  // the tab bar
+  photos: `<rect x="5.5" y="3.5" width="15" height="12" rx="2.6" ${S} opacity=".55"/><rect x="2.5" y="7" width="16" height="13" rx="2.8" ${S}/><path d="M5 17.5 l4 -4.2 l3 3 l2 -2 l3 3.2" ${S}/><circle cx="8" cy="11.2" r="1.3" ${F}/>`,
+  photos_fill: `<rect x="5.5" y="3.5" width="15" height="12" rx="2.6" ${F} opacity=".5"/><path d="M5.3 7 h10.9 a2.8 2.8 0 0 1 2.8 2.8 v7.4 a2.8 2.8 0 0 1 -2.8 2.8 h-10.9 a2.8 2.8 0 0 1 -2.8 -2.8 v-7.4 a2.8 2.8 0 0 1 2.8 -2.8 Z M5 17.5 l4 -4.2 l3 3 l2 -2 l3 3.2 Z M8 9.9 a1.3 1.3 0 1 0 0.01 0 Z" ${F} fill-rule="evenodd"/>`,
+  // the Library's tab: three cards fanned out, a heart on the front one (the vault's own)
+  library: `<path d="M10.6 4.2 L18.4 3.1 a2.4 2.4 0 0 1 2.7 2 l1.5 10.6 a2.4 2.4 0 0 1 -2 2.7 L18.6 18.7" ${S} opacity=".6"/><rect x="3" y="6.5" width="13.6" height="15" rx="2.8" ${S}/><path d="M9.8 18 C7.6 16.5 6.8 15.4 6.8 14.2 C6.8 13.3 7.5 12.6 8.3 12.6 C8.9 12.6 9.4 12.9 9.8 13.4 C10.2 12.9 10.7 12.6 11.3 12.6 C12.1 12.6 12.8 13.3 12.8 14.2 C12.8 15.4 12 16.5 9.8 18 Z" ${F}/>`,
+  library_fill: `<path d="M10.6 4.2 L18.4 3.1 a2.4 2.4 0 0 1 2.7 2 l1.5 10.6 a2.4 2.4 0 0 1 -2 2.7 L18.6 18.7" ${S} opacity=".6"/><path d="M5.8 6.5 h8 a2.8 2.8 0 0 1 2.8 2.8 v9.4 a2.8 2.8 0 0 1 -2.8 2.8 h-8 a2.8 2.8 0 0 1 -2.8 -2.8 v-9.4 a2.8 2.8 0 0 1 2.8 -2.8 Z M9.8 18 C7.6 16.5 6.8 15.4 6.8 14.2 C6.8 13.3 7.5 12.6 8.3 12.6 C8.9 12.6 9.4 12.9 9.8 13.4 C10.2 12.9 10.7 12.6 11.3 12.6 C12.1 12.6 12.8 13.3 12.8 14.2 C12.8 15.4 12 16.5 9.8 18 Z" ${F} fill-rule="evenodd"/>`,
+  compass: `<circle cx="12" cy="12" r="9.3" ${S}/><path d="M15.6 8.4 L13.3 13.3 L8.4 15.6 L10.7 10.7 Z" ${S}/><circle cx="12" cy="12" r="1" ${F}/>`,
+  compass_fill: `<path d="M12 2.7 a9.3 9.3 0 1 0 0.01 0 Z M15.6 8.4 L13.3 13.3 L8.4 15.6 L10.7 10.7 Z" ${F} fill-rule="evenodd"/><path d="M15.6 8.4 L13.3 13.3 L10.7 10.7 Z" ${F} opacity=".45"/>`,
+  play: `<rect x="2.5" y="5" width="19" height="14" rx="3.4" ${S}/><path d="M10.2 9.2 v5.6 l4.8 -2.8 Z" ${F}/>`,
+  play_fill: `<path d="M5.9 5 h12.2 a3.4 3.4 0 0 1 3.4 3.4 v7.2 a3.4 3.4 0 0 1 -3.4 3.4 h-12.2 a3.4 3.4 0 0 1 -3.4 -3.4 v-7.2 a3.4 3.4 0 0 1 3.4 -3.4 Z M10.2 9.2 v5.6 l4.8 -2.8 Z" ${F} fill-rule="evenodd"/>`,
+  gear: gear(false),
+  gear_fill: gear(true),
+  // small ones
+  search: `<circle cx="10.5" cy="10.5" r="6.3" ${S}/><path d="M15.2 15.2 L20.5 20.5" ${S} stroke-width="2.3"/>`,
+  sliders: `<path d="M3.5 7 h17 M3.5 12 h17 M3.5 17 h17" ${S}/><circle cx="8" cy="7" r="2.1" ${F}/><circle cx="15.5" cy="12" r="2.1" ${F}/><circle cx="10" cy="17" r="2.1" ${F}/>`,
+  sort: `<path d="M8 19 V5 M4.5 8.5 L8 5 L11.5 8.5 M16 5 V19 M12.5 15.5 L16 19 L19.5 15.5" ${S}/>`,
+  back: `<path d="M15 4.5 L7.5 12 L15 19.5" ${S} stroke-width="2.4"/>`,
+  heart: `<path d="M12 20 C5.5 15.5 2.8 12.4 2.8 8.7 C2.8 6 4.9 4 7.5 4 C9.4 4 11 5.1 12 6.6 C13 5.1 14.6 4 16.5 4 C19.1 4 21.2 6 21.2 8.7 C21.2 12.4 18.5 15.5 12 20 Z" ${S}/>`,
+  heart_fill: `<path d="M12 20 C5.5 15.5 2.8 12.4 2.8 8.7 C2.8 6 4.9 4 7.5 4 C9.4 4 11 5.1 12 6.6 C13 5.1 14.6 4 16.5 4 C19.1 4 21.2 6 21.2 8.7 C21.2 12.4 18.5 15.5 12 20 Z" ${F}/>`,
+  info: `<circle cx="12" cy="12" r="9.3" ${S}/><path d="M12 11 v6" ${S} stroke-width="2.2"/><circle cx="12" cy="7.6" r="1.25" ${F}/>`,
+  plus: `<path d="M12 4.5 V19.5 M4.5 12 H19.5" ${S} stroke-width="2.3"/>`,
+  xmark: `<path d="M6 6 L18 18 M18 6 L6 18" ${S} stroke-width="2.3"/>`,
+  more: `<circle cx="5.5" cy="12" r="1.8" ${F}/><circle cx="12" cy="12" r="1.8" ${F}/><circle cx="18.5" cy="12" r="1.8" ${F}/>`,
+  film: `<rect x="3" y="4" width="18" height="16" rx="2.8" ${S}/><path d="M7.5 4 V20 M16.5 4 V20 M3 9.3 H7.5 M3 14.7 H7.5 M16.5 9.3 H21 M16.5 14.7 H21" ${S}/>`,
+  book: `<path d="M12 6.5 C9.8 4.9 6.8 4.4 3 4.6 V18.6 C6.8 18.4 9.8 18.9 12 20.5 C14.2 18.9 17.2 18.4 21 18.6 V4.6 C17.2 4.4 14.2 4.9 12 6.5 Z M12 6.5 V20.5" ${S}/>`,
+  wifi: `<path d="M2.6 9.2 C8 4.2 16 4.2 21.4 9.2 M5.6 12.6 C9.4 9.2 14.6 9.2 18.4 12.6 M8.7 16 C10.6 14.4 13.4 14.4 15.3 16" ${S} stroke-width="2.3"/>`,
+  tag: `<path d="M3.5 4.8 V11 L12.8 20.3 L20.3 12.8 L11 3.5 H4.8 Z" ${S}/><circle cx="8" cy="8" r="1.5" ${F}/>`,
+  chev_l: `<path d="M14.5 5 L7.5 12 L14.5 19" ${S} stroke-width="2.6"/>`,
+  chev_r: `<path d="M9.5 5 L16.5 12 L9.5 19" ${S} stroke-width="2.6"/>`,
+  refresh: `<path d="M19.5 12 A7.5 7.5 0 1 1 16.8 6.2 M17.5 2.8 V6.8 H13.5" ${S}/>`,
+  // the filter and order lists, the comic reader's options (22 px)
+  flame: `<path d="M12 2.8 C13.2 6.4 17.8 8.6 17.8 14 A5.8 5.8 0 0 1 6.2 14 C6.2 11.2 7.8 9.6 9 8.4 C9.2 10.4 10.1 11.6 11.2 12 C10.6 8.8 11.2 5.4 12 2.8 Z" ${S}/>`,
+  // the catalogue's row headings and Night owl: a crescent moon with a star; a calendar page; a crown
+  moon: `<path d="M15.6 3.6 A8.6 8.6 0 1 0 20.4 15.2 A7 7 0 0 1 15.6 3.6 Z" ${S}/><path d="M19.8 5.6 l0.5 1.1 l1.1 0.5 l-1.1 0.5 l-0.5 1.1 l-0.5 -1.1 l-1.1 -0.5 l1.1 -0.5 Z" ${F}/>`,
+  calendar: `<rect x="3.2" y="4.8" width="17.6" height="15.6" rx="3" ${S}/><path d="M3.2 9.6 H20.8 M8 3 v3.4 M16 3 v3.4" ${S}/><circle cx="8" cy="13.4" r="1.1" ${F}/><circle cx="12" cy="13.4" r="1.1" ${F}/><circle cx="16" cy="13.4" r="1.1" ${F}/><circle cx="8" cy="17" r="1.1" ${F}/><circle cx="12" cy="17" r="1.1" ${F}/>`,
+  crown: `<path d="M3.6 8 L7.6 12.2 L12 5.2 L16.4 12.2 L20.4 8 L18.8 17.6 H5.2 Z" ${S}/><path d="M5.6 20.2 H18.4" ${S}/><circle cx="3.6" cy="7.4" r="1.3" ${F}/><circle cx="12" cy="4.6" r="1.3" ${F}/><circle cx="20.4" cy="7.4" r="1.3" ${F}/>`,
+  star: `
+<path d="M12 3.2 L14.6 8.7 L20.6 9.4 L16.1 13.5 L17.3 19.5 L12 16.5 L6.7 19.5 L7.9 13.5 L3.4 9.4 L9.4 8.7 Z" ${S}/>`,
+  album: `<rect x="3" y="6.5" width="18" height="13.5" rx="2.6" ${S}/><path d="M6 3.8 h12" ${S}/><path d="M7.5 15.5 l3 -3.2 l2.3 2.3 l1.6 -1.6 l2.6 2.6" ${S}/>`,
+  stack: `<rect x="3" y="8.5" width="14" height="11.5" rx="2.4" ${S}/><path d="M6.5 5.5 h11 a2.5 2.5 0 0 1 2.5 2.5 v9" ${S}/>`,
+  grid: `<rect x="3.5" y="3.5" width="7" height="7" rx="1.8" ${S}/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8" ${S}/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8" ${S}/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8" ${S}/>`,
+  bookmark: `<path d="M6.5 3.5 h11 v17 l-5.5 -4.2 l-5.5 4.2 Z" ${S}/>`,
+  save: `<path d="M12 3.5 V14.5 M7.5 10 L12 14.5 L16.5 10 M4.5 17 V20 H19.5 V17" ${S}/>`,
+  eraser: `<path d="M4.2 15.2 L12.8 6.6 a2 2 0 0 1 2.8 0 l3.4 3.4 a2 2 0 0 1 0 2.8 L12 19.8 H8.8 L4.2 15.2 Z M9 10.4 L15.8 17.2 M12 19.8 H20" ${S}/>`,
+  newest: `<circle cx="12" cy="12" r="8.6" ${S}/><path d="M12 7.2 V12 L15.2 14" ${S}/><circle cx="19" cy="5" r="2.6" ${F}/>`,
+  oldest: `<path d="M7 3.5 h10 M7 20.5 h10 M8 3.5 C8 9 16 9 16 12 C16 15 8 15 8 20.5 M16 3.5 C16 9 8 9 8 12" ${S}/>`,
+  eye: `<path d="M2.5 12 C5 7 8.3 5.2 12 5.2 C15.7 5.2 19 7 21.5 12 C19 17 15.7 18.8 12 18.8 C8.3 18.8 5 17 2.5 12 Z" ${S}/><circle cx="12" cy="12" r="3.2" ${S}/>`,
+  eye_off: `<path d="M2.5 12 C5 7 8.3 5.2 12 5.2 C15.7 5.2 19 7 21.5 12 C19 17 15.7 18.8 12 18.8 C8.3 18.8 5 17 2.5 12 Z" ${S} opacity=".55"/><path d="M4 4 L20 20" ${S}/>`,
+  history: `<path d="M3.8 12 A8.2 8.2 0 1 0 6.2 6.2 M3.5 3.5 V7.5 H7.5" ${S}/><path d="M12 7.8 V12 L14.8 13.8" ${S}/>`,
+  hourglass: `<path d="M6.5 3.5 h11 M6.5 20.5 h11 M7.5 3.5 C7.5 9 12 9.5 12 12 C12 14.5 7.5 15 7.5 20.5 M16.5 3.5 C16.5 9 12 9.5 12 12 C12 14.5 16.5 15 16.5 20.5" ${S}/><path d="M9.5 19 h5 l-2.5 -3 Z" ${F}/>`,
+  shuffle: `<path d="M3 7 h3.5 c4 0 6 10 10 10 H21 M3 17 h3.5 c1.6 0 2.8 -1.6 3.8 -3.4 M13.7 10.4 C14.7 8.6 15.9 7 17.5 7 H21 M18.5 4.5 L21 7 L18.5 9.5 M18.5 14.5 L21 17 L18.5 19.5" ${S}/>`,
+  sparkle: `<path d="M11 3 Q11.8 10.2 18.5 11 Q11.8 11.8 11 19 Q10.2 11.8 3.5 11 Q10.2 10.2 11 3 Z" ${S}/><path d="M18.5 15.5 Q18.8 18.2 21 18.5 Q18.8 18.8 18.5 21 Q18.2 18.8 16 18.5 Q18.2 18.2 18.5 15.5 Z" ${F}/>`,
+  pages: `<rect x="3" y="4.5" width="8" height="15" rx="1.8" ${S}/><rect x="13" y="4.5" width="8" height="15" rx="1.8" ${S}/>`,
+  scroll: `<rect x="6" y="2.8" width="12" height="18.4" rx="2.2" ${S}/><path d="M6 9.5 h12 M6 15 h12" ${S}/>`,
+  rotate: `<rect x="3" y="9" width="12" height="11" rx="2" ${S}/><path d="M13 3.5 A7.5 7.5 0 0 1 20.5 11 M18 8.8 L20.5 11.3 L22.8 8.6" ${S}/>`,
+  swipe: `<path d="M4 12 h12 M12 7.5 L16.5 12 L12 16.5" ${S}/><path d="M19.5 5 V19" ${S} opacity=".6"/>`,
+  direction: `<path d="M3.5 8 H18 M14.5 4.5 L18 8 L14.5 11.5 M20.5 16 H6 M9.5 12.5 L6 16 L9.5 19.5" ${S}/>`,
+  tap: `<circle cx="12" cy="9" r="5.2" ${S} opacity=".55"/><circle cx="12" cy="9" r="2" ${F}/><path d="M12 14.5 V21 M9.2 18.4 L12 21 L14.8 18.4" ${S}/>`,
+  zoom: `<circle cx="10.5" cy="10.5" r="6.5" ${S}/><path d="M15.5 15.5 L20.5 20.5 M8 10.5 h5 M10.5 8 v5" ${S}/>`,
+  touchpad: `<rect x="3" y="5" width="18" height="14" rx="4" ${S}/><circle cx="9" cy="12" r="1.7" ${F}/><circle cx="15" cy="12" r="1.7" ${F}/>`,
+  // the Library's "All": a bento of tiles (one tall, two small) with a sparkle in the tall one
+  all: `<path d="M5.4 3 h4.2 a2.6 2.6 0 0 1 2.6 2.6 v12.8 a2.6 2.6 0 0 1 -2.6 2.6 h-4.2 a2.6 2.6 0 0 1 -2.6 -2.6 v-12.8 a2.6 2.6 0 0 1 2.6 -2.6 Z M7.5 6.8 Q8 11.3 10.6 12 Q8 12.7 7.5 17.2 Q7 12.7 4.4 12 Q7 11.3 7.5 6.8 Z" ${F} fill-rule="evenodd"/><rect x="15" y="3.4" width="6" height="7" rx="2.1" ${S}/><rect x="15" y="13.6" width="6" height="7" rx="2.1" ${S}/>`,
+  // the Library's stats corner: three bars rising
+  stats: `<path d="M5 20 V13.5 M12 20 V8.5 M19 20 V4" ${S} stroke-width="2.6"/>`,
+  // the Browser's kinds: Clips (a rounded play mark) and Episodes (a film camera)
+  clip: `<path d="M8.2 5.6 Q8.2 4 9.6 4.8 L18.6 10.6 Q20 11.5 18.6 12.4 L9.6 18.2 Q8.2 19 8.2 17.4 Z" ${S}/>`,
+  camera: `<rect x="2.5" y="7" width="13" height="11" rx="2.6" ${S}/><path d="M15.5 11 L20.4 8.2 Q21.5 7.6 21.5 8.9 V16.1 Q21.5 17.4 20.4 16.8 L15.5 14 Z" ${S}/><circle cx="6.2" cy="4.6" r="2" ${S}/><circle cx="11.6" cy="4.6" r="2" ${S}/>`,
+  image: `<rect x="3" y="4.5" width="18" height="15" rx="2.8" ${S}/><path d="M5.5 17 l4.5 -4.6 l3.2 3.2 l2.2 -2.2 l3.2 3.4" ${S}/><circle cx="8.6" cy="9.2" r="1.4" ${F}/>`,
+  // the Browser's four kinds, filled and with more to them (the sources window's tabs at 36 px, the
+  // Browser's top row at 28): Pictures, Clips, Episodes, Comics. A mask cuts the details out.
+  kind_image: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M4.6 18.7 l4.7 -5.1 l3.3 3.4 l2.5 -2.5 l3.9 4.2 Z" fill="#000"/><circle cx="8.4" cy="10.7" r="1.7" fill="#000"/></mask></defs><rect x="6" y="2.6" width="15.6" height="12.4" rx="2.6" ${F} opacity=".45"/><rect x="2.4" y="6.4" width="16.6" height="14.4" rx="2.9" ${F} mask="url(#m)"/>`,
+  kind_clip: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M9.9 7.6 Q9.9 6.3 11 6.9 L16 9.9 Q17.1 10.6 16 11.3 L11 14.3 Q9.9 14.9 9.9 13.6 Z" fill="#000"/><rect x="6.2" y="17.2" width="11.6" height="1.7" rx=".85" fill="#000"/></mask></defs><rect x="3" y="2.6" width="18" height="18.8" rx="5" ${F} mask="url(#m)"/><circle cx="10.2" cy="18.05" r="1.5" ${F}/>`,
+  kind_camera: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><circle cx="6.1" cy="5" r=".9" fill="#000"/><circle cx="11.9" cy="5" r=".9" fill="#000"/><rect x="4.6" y="11" width="7" height="1.6" rx=".8" fill="#000"/><circle cx="13.4" cy="11.8" r=".9" fill="#000"/></mask></defs><g mask="url(#m)"><circle cx="6.1" cy="5" r="2.6" ${F}/><circle cx="11.9" cy="5" r="2.6" ${F}/><rect x="2.4" y="8.2" width="13.6" height="11" rx="2.6" ${F}/></g><path d="M16.8 11.4 L20.4 9 Q21.6 8.3 21.6 9.7 V17.7 Q21.6 19.1 20.4 18.4 L16.8 16 Z" ${F}/>`,
+  kind_book: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M4.8 8.4 Q7.4 8.3 9.4 9.1 M4.8 11.4 Q7.4 11.3 9.4 12.1 M4.8 14.4 Q7.4 14.3 9.4 15.1 M14.6 9.1 Q16.6 8.3 19.2 8.4 M14.6 12.1 Q16.6 11.3 19.2 11.4" fill="none" stroke="#000" stroke-width="1.15" stroke-linecap="round"/></mask></defs><g mask="url(#m)"><path d="M11.3 6.2 C9 4.8 6.2 4.3 2.5 4.5 V18.8 C6.2 18.6 9 19.1 11.3 20.4 Z" ${F}/><path d="M12.7 6.2 C15 4.8 17.8 4.3 21.5 4.5 V18.8 C17.8 18.6 15 19.1 12.7 20.4 Z" ${F}/></g><path d="M17.6 4.6 V9.4 L18.7 8.5 L19.8 9.4 V4.5" ${F} opacity=".55"/>`,
+  // a padlock: the PIN (filled, its keyhole cut through, a light along its top; the shackle a ring)
+  lock: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M12 13 a1.9 1.9 0 0 1 1.1 3.45 L13.6 19 h-3.2 l.5 -2.55 A1.9 1.9 0 0 1 12 13 Z" fill="#000"/></mask></defs><path d="M7.6 10 V7.4 a4.4 4.4 0 0 1 8.8 0 V10" ${Sw(2.2)}/><rect x="4" y="9.6" width="16" height="12" rx="3.2" ${F} mask="url(#m)"/>`,
+  // the battery saver: a leaf (its vein and side veins cut out) over a battery, two bars of charge in it;
+  // the battery's outline opens round the leaf
+  eco: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M4.2 18.8 Q8 15.4 8.8 7.6 M6.1 16.2 L4.2 14.4 M7.5 13.4 L5.2 11.6 M7.9 12.9 L10 12" fill="none" stroke="#000" stroke-width="1.05" stroke-linecap="round"/></mask></defs><path d="M2.8 19.6 C0.2 13.4 3.4 6.6 10 3.8 C12.4 10.6 10 17.2 2.8 19.6 Z" ${F} mask="url(#m)"/><path d="M12.6 7.2 H17.4 a2.3 2.3 0 0 1 2.3 2.3 V14.5 a2.3 2.3 0 0 1 -2.3 2.3 H9.6" ${S}/><rect x="13.4" y="9.5" width="2" height="5" rx=".7" ${F}/><rect x="16.2" y="9.5" width="2" height="5" rx=".7" ${F} opacity=".55"/><rect x="20.7" y="10.2" width="1.9" height="3.6" rx=".8" ${F}/>`,
+  // the bin: a delete waiting for its Undo (a lid with a handle, a filled can with three slots cut down it)
+  trash: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M9.6 10.4 V17.6 M12 10.4 V17.6 M14.4 10.4 V17.6" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></mask></defs><path d="M3.8 6.4 H20.2 M9.4 6.2 V4.6 a1.3 1.3 0 0 1 1.3 -1.3 h2.6 a1.3 1.3 0 0 1 1.3 1.3 V6.2" ${S}/><path d="M5.6 8.4 H18.4 L17.4 19.4 a2.4 2.4 0 0 1 -2.4 2.2 H9 a2.4 2.4 0 0 1 -2.4 -2.2 Z" ${F} mask="url(#m)"/>`,
+  // Undo: an arrow curling back
+  undo: `<path d="M8.2 8.2 H14.6 a5.2 5.2 0 0 1 0 10.4 H8.4" ${Sw(2.2)}/><path d="M11.6 4.6 L8 8.2 L11.6 11.8" ${Sw(2.2)}/>`,
+  // the Settings sections' and the first start's small marks (18 px, drawn as they are in a glass
+  // bubble: filled, their details cut out, so they read at that size)
+  sec_sliders: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><circle cx="8.5" cy="6" r="4.6" fill="#000"/><circle cx="16" cy="12" r="4.6" fill="#000"/><circle cx="11" cy="18" r="4.6" fill="#000"/></mask></defs><g mask="url(#m)"><path d="M3 6 H21 M3 12 H21 M3 18 H21" stroke="#fff" stroke-width="2.2" stroke-linecap="round" opacity=".45"/><path d="M3 6 H8 M3 12 H15.5 M3 18 H10.5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></g><circle cx="8.5" cy="6" r="3.1" ${F}/><circle cx="16" cy="12" r="3.1" ${F}/><circle cx="11" cy="18" r="3.1" ${F}/>`,
+  sec_play: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M10 7.6 Q10 6.4 11.1 7 L15.4 9.6 Q16.4 10.2 15.4 10.8 L11.1 13.4 Q10 14 10 12.8 Z" fill="#000"/><rect x="5.6" y="16.4" width="12.8" height="1.6" rx=".8" fill="#000" opacity=".55"/><rect x="5.6" y="16.4" width="6" height="1.6" rx=".8" fill="#000"/></mask></defs><rect x="2.6" y="3.2" width="18.8" height="17.6" rx="4.6" ${F} mask="url(#m)"/>`,
+  sec_lock: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M12 12.8 a2 2 0 0 1 1.15 3.6 L13.7 19.2 h-3.4 l.55 -2.8 A2 2 0 0 1 12 12.8 Z" fill="#000"/></mask></defs><path d="M7.4 10 V7.4 a4.6 4.6 0 0 1 9.2 0 V10" ${Sw(2.5)}/><rect x="3.6" y="9.4" width="16.8" height="12.4" rx="3.4" ${F} mask="url(#m)"/>`,
+  sec_wifi: `<path d="M2.8 9.4 a13 13 0 0 1 18.4 0 M5.9 12.6 a8.6 8.6 0 0 1 12.2 0 M9 15.8 a4.2 4.2 0 0 1 6 0" ${Sw(2.5)}/><circle cx="12" cy="19.2" r="2" ${F}/>`,
+  sec_photos: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M4.6 18.7 l4.7 -5.1 l3.3 3.4 l2.5 -2.5 l3.9 4.2 Z" fill="#000"/><circle cx="8.4" cy="10.7" r="1.8" fill="#000"/></mask></defs><rect x="6" y="2.4" width="15.8" height="12.6" rx="2.8" ${F} opacity=".45"/><rect x="2.2" y="6.2" width="17" height="14.8" rx="3" ${F} mask="url(#m)"/>`,
+  sec_book: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M4.8 9 Q7.4 8.9 9.4 9.7 M4.8 12.4 Q7.4 12.3 9.4 13.1 M14.6 9.7 Q16.6 8.9 19.2 9 M14.6 13.1 Q16.6 12.3 19.2 12.4" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></mask></defs><g mask="url(#m)"><path d="M11.2 6 C8.9 4.6 6 4.1 2.2 4.3 V19 C6 18.8 8.9 19.3 11.2 20.7 Z" ${F}/><path d="M12.8 6 C15.1 4.6 18 4.1 21.8 4.3 V19 C18 18.8 15.1 19.3 12.8 20.7 Z" ${F}/></g>`,
+  sec_xmark: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M8.6 8.6 L15.4 15.4 M15.4 8.6 L8.6 15.4" stroke="#000" stroke-width="2.4" stroke-linecap="round"/></mask></defs><circle cx="12" cy="12" r="9.8" ${F} mask="url(#m)"/>`,
+  sec_heart: `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><path d="M6.2 9 Q6.6 6.9 8.6 6.6" fill="none" stroke="#000" stroke-width="1.5" stroke-linecap="round" opacity=".6"/></mask></defs><path d="M12 20.6 C5.2 16 2.4 12.6 2.4 8.7 C2.4 5.8 4.6 3.6 7.4 3.6 C9.4 3.6 11 4.7 12 6.3 C13 4.7 14.6 3.6 16.6 3.6 C19.4 3.6 21.6 5.8 21.6 8.7 C21.6 12.6 18.8 16 12 20.6 Z" ${F} mask="url(#m)"/>`,
+  sec_swipe: `<circle cx="12" cy="12" r="6.4" ${F} opacity=".3"/><circle cx="12" cy="12" r="3.6" ${F}/><path d="M5.8 8.2 L2.6 12 L5.8 15.8 M18.2 8.2 L21.4 12 L18.2 15.8" ${Sw(2.3)}/>`,
+};
+
+// ---- messages, Settings' rows, the health check, Drive, the viewing sizes (22 px) ----
+const ray = (n, r0, r1) => Array.from({ length: n }, (_, k) => { const a = k / n * Math.PI * 2; return `M${(12 + Math.cos(a) * r0).toFixed(2)} ${(12 + Math.sin(a) * r0).toFixed(2)} L${(12 + Math.cos(a) * r1).toFixed(2)} ${(12 + Math.sin(a) * r1).toFixed(2)}`; }).join(' ');
+const starPts = (cx, cy, ro, ri) => 'M' + Array.from({ length: 10 }, (_, k) => { const a = -Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? ri : ro; return `${(cx + Math.cos(a) * r).toFixed(2)} ${(cy + Math.sin(a) * r).toFixed(2)}`; }).join(' L') + ' Z';
+const DOC = 'M6 3 h8 l4.5 4.5 V19 a2 2 0 0 1 -2 2 H6 a2 2 0 0 1 -2 -2 V5 a2 2 0 0 1 2 -2 Z M14 3 v4.5 h4.5';
+const FRAME = `<rect x="2.5" y="4.5" width="19" height="15" rx="2.6" ${S}/>`;
+Object.assign(ICONS, {
+  alert: `<path d="M10.3 4.6 a2 2 0 0 1 3.4 0 l7.6 13.2 a2 2 0 0 1 -1.7 3 H4.4 a2 2 0 0 1 -1.7 -3 Z" ${S}/><path d="M12 9.6 v4.6" ${Sw(2.3)}/><circle cx="12" cy="17.4" r="1.25" ${F}/>`,
+  unlock: `<rect x="5" y="10.5" width="14" height="10" rx="2.6" ${S}/><path d="M8.2 10.5 V7.4 a3.9 3.9 0 0 1 7.5 -1.4" ${S}/><circle cx="12" cy="15.5" r="1.3" ${F}/>`,
+  speaker: `<path d="M3.8 9.4 h3.6 L12.4 5.4 v13.2 L7.4 14.6 H3.8 Z" ${S}/><path d="M15.6 9 a4.2 4.2 0 0 1 0 6 M18.3 6.4 a7.8 7.8 0 0 1 0 11.2" ${S}/>`,
+  bell: `<path d="M6 16.4 V11 a6 6 0 0 1 12 0 v5.4 l1.6 1.8 H4.4 Z" ${S}/><path d="M10 20.4 a2.2 2.2 0 0 0 4 0" ${S}/>`,
+  note: `<path d="M9 18 V5.6 L19 3.6 V16" ${S}/><circle cx="6.8" cy="18" r="2.4" ${F}/><circle cx="16.8" cy="16" r="2.4" ${F}/>`,
+  cloud: `<path d="M7.2 18.6 h10.3 a4 4 0 0 0 .6 -7.95 A6 6 0 0 0 6.6 9.3 A4.7 4.7 0 0 0 7.2 18.6 Z" ${S}/>`,
+  key: `<circle cx="7.4" cy="12" r="4" ${S}/><path d="M11.4 12 H21 M17.4 12 v3.2 M20.4 12 v2.4" ${S}/>`,
+  phone: `<rect x="6.5" y="2.8" width="11" height="18.4" rx="2.6" ${S}/><path d="M10.5 18 h3" ${S}/>`,
+  stopc: `<circle cx="12" cy="12" r="9.3" ${S}/><rect x="8.6" y="8.6" width="6.8" height="6.8" rx="1.4" ${F}/>`,
+  signout: `<path d="M13.5 4.5 H7 a2.5 2.5 0 0 0 -2.5 2.5 v10 a2.5 2.5 0 0 0 2.5 2.5 h6.5" ${S}/><path d="M10.5 12 H20.5 M17 8.5 L20.5 12 L17 15.5" ${S}/>`,
+  calc: `<rect x="5" y="2.8" width="14" height="18.4" rx="2.8" ${S}/><rect x="8" y="5.8" width="8" height="3.6" rx="1" ${F}/>` + [[9, 13.2], [12, 13.2], [15, 13.2], [9, 17], [12, 17], [15, 17]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.05" ${F}/>`).join(''),
+  tlock: `<rect x="2.5" y="5" width="19" height="14" rx="3" ${S}/><rect x="9" y="11.2" width="6" height="4.8" rx="1.2" ${F}/><path d="M10.2 11.2 V9.8 a1.8 1.8 0 0 1 3.6 0 V11.2" ${Sw(1.5)}/>`,
+  pulse: `<path d="M2.5 12.5 H7 L9.3 7 L13 18 L15.4 11 L16.8 12.5 H21.5" ${S}/>`,
+  palette: `<path d="M12 3 a9 9 0 1 0 0 18 c1.3 0 1.9 -1 1.4 -2.1 c-.6 -1.3 .3 -2.6 1.7 -2.6 H17.5 a3.6 3.6 0 0 0 3.5 -3.7 C21 7 17 3 12 3 Z" ${S}/><circle cx="7.6" cy="11.4" r="1.35" ${F}/><circle cx="9.6" cy="7.3" r="1.35" ${F}/><circle cx="14.4" cy="7.2" r="1.35" ${F}/>`,
+  layers: `<path d="M12 4 L21 8.8 L12 13.6 L3 8.8 Z" ${S}/><path d="M3 12.8 L12 17.6 L21 12.8" ${S}/>`,
+  convert: `<path d="M4 8.5 H18 M14.5 5 L18 8.5 L14.5 12 M20 15.5 H6 M9.5 12 L6 15.5 L9.5 19" ${S}/>`,
+  folder: `<path d="M3 7.2 a2.2 2.2 0 0 1 2.2 -2.2 h4 l2 2.3 h7.6 a2.2 2.2 0 0 1 2.2 2.2 v8.3 a2.2 2.2 0 0 1 -2.2 2.2 H5.2 A2.2 2.2 0 0 1 3 15.8 Z" ${S}/>`,
+  textsize: `<path d="M3.2 19 L8.4 5 L13.6 19 M5.2 14 H11.6" ${S}/><circle cx="17.6" cy="15.8" r="2.9" ${S}/><path d="M20.5 12.6 V19" ${S}/>`,
+  drop: `<path d="M12 3.2 C12 3.2 5.8 10 5.8 14.2 a6.2 6.2 0 0 0 12.4 0 C18.2 10 12 3.2 12 3.2 Z" ${S}/><path d="M9 14.6 a3 3 0 0 0 3 3" ${S}/>`,
+  sdcard: `<path d="M8 3 h8.5 a2 2 0 0 1 2 2 v14 a2 2 0 0 1 -2 2 h-9 a2 2 0 0 1 -2 -2 V6 Z" ${S}/><path d="M9.6 6.6 v3 M12 6.6 v3 M14.4 6.6 v3" ${S}/>`,
+  glow: `<circle cx="12" cy="12" r="3.8" ${F}/><path d="${ray(8, 6.6, 9.4)}" ${S}/>`,
+  hash: `<path d="M9.6 4 L7.6 20 M16.4 4 L14.4 20 M4.6 9 H20 M4 15 H19.4" ${S}/>`,
+  file_x: `<path d="${DOC}" ${S}/><path d="M9.4 12.2 l4.6 4.6 M14 12.2 l-4.6 4.6" ${S}/>`,
+  orphan: `<path d="${DOC}" ${S}/><path d="M9.9 11.6 a2.1 2.1 0 1 1 2.8 2 c-.5 .2 -.7 .6 -.7 1.1" ${S}/><circle cx="12" cy="17.6" r="1.1" ${F}/>`,
+  ruler: `<rect x="2.5" y="8" width="19" height="8" rx="1.8" ${S}/><path d="M6.5 8 v3 M10 8 v4.5 M13.5 8 v3 M17 8 v4.5" ${S}/>`,
+  vf_fit: `${FRAME}<rect x="8.6" y="6.6" width="6.8" height="10.8" rx="1" ${F}/>`,
+  vf_fill: `${FRAME}<rect x="4.6" y="6.6" width="14.8" height="10.8" rx="1" ${F} opacity=".35"/><path d="M8 9.6 L5.6 7.6 M16 9.6 L18.4 7.6 M8 14.4 L5.6 16.4 M16 14.4 L18.4 16.4" ${Sw(1.6)}/>`,
+  vf_orig: `${FRAME}<rect x="9.6" y="9.6" width="4.8" height="4.8" rx=".8" ${F}/>`,
+  vf_width: `${FRAME}<rect x="4.6" y="9" width="14.8" height="6" rx="1" ${F}/>`,
+  vf_stretch: `${FRAME}<rect x="4.6" y="6.6" width="14.8" height="10.8" rx="1" ${F} opacity=".35"/><path d="M6.6 12 H17.4 M9 9.8 L6.6 12 L9 14.2 M15 9.8 L17.4 12 L15 14.2" ${Sw(1.6)}/>`,
+  vo_land: `<rect x="2.5" y="6.5" width="19" height="11" rx="2.6" ${S}/><circle cx="18.4" cy="12" r="1" ${F}/>`,
+  vo_port: `<rect x="6.5" y="2.5" width="11" height="19" rx="2.6" ${S}/><circle cx="12" cy="18.4" r="1" ${F}/>`,
+});
+// ---- the big marks of empty screens (56 px, thin strokes) ----
+const T = Sw(1.15);
+Object.assign(ICONS, {
+  big_search: `<circle cx="10.5" cy="10.5" r="6.3" ${T}/><path d="M15.2 15.2 L20.5 20.5" ${Sw(1.6)}/><path d="M7.6 8.6 a3.4 3.4 0 0 1 2.6 -1.8" ${T} opacity=".6"/>`,
+  big_heart: `<path d="M12 20 C5.5 15.5 2.8 12.4 2.8 8.7 C2.8 6 4.9 4 7.5 4 C9.4 4 11 5.1 12 6.6 C13 5.1 14.6 4 16.5 4 C19.1 4 21.2 6 21.2 8.7 C21.2 12.4 18.5 15.5 12 20 Z" ${T}/><path d="M6 8.4 a2 2 0 0 1 1.8 -1.9" ${T} opacity=".6"/>`,
+  big_check: `<circle cx="12" cy="12" r="9.3" ${T}/><path d="M7.6 12.3 L10.6 15.2 L16.6 9" ${Sw(1.5)}/>`,
+  big_stack: `<rect x="7" y="3" width="13" height="13" rx="2.4" ${T} opacity=".55"/><rect x="4" y="7" width="13" height="13" rx="2.4" ${T}/><path d="M6.6 17.4 l3 -3 l2.2 2.2 l1.6 -1.6 l2 2" ${T}/>`,
+  big_tray: `<path d="M3 13.5 L5.6 5.6 a1.6 1.6 0 0 1 1.5 -1.1 h9.8 a1.6 1.6 0 0 1 1.5 1.1 L21 13.5 V18 a2 2 0 0 1 -2 2 H5 a2 2 0 0 1 -2 -2 Z" ${T}/><path d="M3 13.5 h5 l1.4 2.4 h5.2 l1.4 -2.4 h5" ${T}/>`,
+  big_book: `<path d="M12 6.5 C9.8 4.9 6.8 4.4 3 4.6 V18.6 C6.8 18.4 9.8 18.9 12 20.5 C14.2 18.9 17.2 18.4 21 18.6 V4.6 C17.2 4.4 14.2 4.9 12 6.5 Z M12 6.5 V20.5" ${T}/>`,
+});
+// ---- a vault's own folder in the picker: six designs, tinted with its colour (40 px; 72 px for the
+// chooser's preview). Filled, their details cut out ----
+const FOLD = 'M2.5 6.5 a2.3 2.3 0 0 1 2.3 -2.3 h4.6 l2.2 2.4 h7.6 a2.3 2.3 0 0 1 2.3 2.3 v9.8 a2.3 2.3 0 0 1 -2.3 2.3 H4.8 a2.3 2.3 0 0 1 -2.3 -2.3 Z';
+const cut = (inner) => `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/>${inner}</mask></defs>`;
+const LIP = '<path d="M2.5 9.4 H21.5" stroke="#000" stroke-width="1.1"/>';
+const FDS = {
+  fd_classic: `${cut(LIP)}<path d="${FOLD}" ${F} mask="url(#m)"/>`,
+  fd_round: `<path d="M2.5 6.6 a2.4 2.4 0 0 1 2.4 -2.4 h4.4 l2.2 2.2 h7.6 a2.4 2.4 0 0 1 2.4 2.4 v3 H2.5 Z" ${F} opacity=".55"/><rect x="2.5" y="8.6" width="19" height="11.6" rx="3.4" ${F}/><rect x="4.5" y="9.6" width="15" height="2.6" rx="1.3" fill="#fff" opacity=".35"/>`,
+  fd_open: `<path d="M2.5 6.5 a2.3 2.3 0 0 1 2.3 -2.3 h4.6 l2.2 2.4 h6.6 a2.3 2.3 0 0 1 2.3 2.3 v.8 H2.5 Z" ${F} opacity=".5"/><path d="M5.6 9.6 H21.9 a1.1 1.1 0 0 1 1 1.5 L20.3 19 a1.7 1.7 0 0 1 -1.6 1.2 H3.2 a1.1 1.1 0 0 1 -1 -1.5 L4 10.8 a1.7 1.7 0 0 1 1.6 -1.2 Z" ${F}/>`,
+  fd_heart: `${cut(LIP + '<path d="M12 17.6 C9 15.6 8 14.3 8 12.9 C8 11.9 8.8 11.1 9.8 11.1 C10.7 11.1 11.4 11.6 12 12.3 C12.6 11.6 13.3 11.1 14.2 11.1 C15.2 11.1 16 11.9 16 12.9 C16 14.3 15 15.6 12 17.6 Z" fill="#000"/>')}<path d="${FOLD}" ${F} mask="url(#m)"/>`,
+  fd_star: `${cut(LIP + `<path d="${starPts(12, 14.2, 4, 1.7)}" fill="#000" stroke="#000" stroke-width=".5" stroke-linejoin="round"/>`)}<path d="${FOLD}" ${F} mask="url(#m)"/>`,
+  fd_stack: `<path d="${FOLD}" ${F} opacity=".42" transform="translate(1.6 -1.9) scale(.93)"/>${cut('<path d="M2.5 11 H19.8" stroke="#000" stroke-width="1.1"/>')}<path d="${FOLD}" ${F} mask="url(#m)" transform="translate(0 1.4) scale(.92)"/>`,
+};
+for (const [k, v] of Object.entries(FDS)) { ICONS[k] = v; ICONS[k + '_l'] = v; }
+for (const k of ['kind_image', 'kind_clip', 'kind_camera', 'kind_book']) ICONS[k + '_l'] = ICONS[k];
+const SIZE = { big_search: 56, big_heart: 56, big_check: 56, big_stack: 56, big_tray: 56, big_book: 56, fd_classic: 40, fd_round: 40, fd_open: 40, fd_heart: 40, fd_star: 40, fd_stack: 40, fd_classic_l: 72, fd_round_l: 72, fd_open_l: 72, fd_heart_l: 72, fd_star_l: 72, fd_stack_l: 72, sec_sliders: 18, sec_play: 18, sec_lock: 18, sec_wifi: 18, sec_photos: 18, sec_book: 18, sec_xmark: 18, sec_heart: 18, sec_swipe: 18, kind_image: 28, kind_clip: 28, kind_camera: 28, kind_book: 28, kind_image_l: 36, kind_clip_l: 36, kind_camera_l: 36, kind_book_l: 36 };
+const TAB = ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill'];
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+const ONLY = process.argv.slice(2); // (names given: only those made again)
+for (const [name, body] of Object.entries(ICONS)) {
+  if (ONLY.length && !ONLY.includes(name)) continue;
+  const px = SIZE[name] || (TAB.includes(name) ? 30 : 22);
+  await page.setViewportSize({ width: px, height: px });
+  await page.setContent(`<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${px}" height="${px}">${body}</svg></body>`);
+  await page.screenshot({ path: join(out, `${name}.png`), omitBackground: true, clip: { x: 0, y: 0, width: px, height: px } });
+}
+await browser.close();
+console.log(`${Object.keys(ICONS).length} icons in ui/`);

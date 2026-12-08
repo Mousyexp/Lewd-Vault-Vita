@@ -1,0 +1,689 @@
+// Lewd Vault for the PS Vita: the phone app's library, full view and slideshow, native (vita2d), on
+// the same vault folder as the PC and the phones (vault.c reads it the way src-tauri does).
+//
+// The vault is copied onto the memory card (USB or VitaShell's FTP) into ux0:data/LewdVault/; an
+// Untraceable vault stays encrypted there and opens with its password. Views, hearts and time go
+// into its views.csv, like on the PC, so copying the folder back carries them home.
+//
+// Touch works as on the phone (tap, drag, swipe, pinch); the buttons do it all too:
+//   Library  D-pad/stick move · ✕ open (hold: quick actions) · L/R category · △ choose · □ filters ·
+//            START slideshow · ○ next tab · SELECT cover
+//   Viewer   ←/→ or L/R previous/next · ✕ play/pause or zoom · △ details · □ heart · ○ back
+//   Video    ←/→ 10 s · stick scrubs · ↑ 2×/4× · ↓ A-B loop · L/R previous/next
+//   Slideshow tab: the PC's level sessions (slideshow.c) or a simple one; Continue watching is shared
+//            with the PC through the vault's _app/kv/resume.json
+#include <psp2/apputil.h>
+#include <psp2/common_dialog.h>
+#include <psp2/shellutil.h>
+#include <psp2/display.h>
+#include <psp2/ctrl.h>
+#include <psp2/ime_dialog.h>
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/cpu.h>
+#include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/modulemgr.h>
+#include <psp2/power.h>
+#include <psp2/sysmodule.h>
+#include <psp2/touch.h>
+#include <psp2/kernel/threadmgr/callback.h>
+#include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
+#include <pthread.h>
+#include <malloc.h>
+#include <ctype.h>
+#include <dirent.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <vita2d.h>
+
+#include "media/image.h"
+#include "media/sfx.h"
+#include "core/lvcrypt.h"
+#include "core/vault.h"
+#include "media/video.h"
+#include "core/json.h"
+#include "core/booru.h"
+#include "core/drive.h"
+#include "core/favmerge.h"
+#include "core/net.h"
+#include "core/discover.h"
+#include "core/conv.h"
+#include "core/manga.h"
+
+// The app, one translation unit: the shared parts (app/) and the screens (screens/), in this order (a part
+// uses what comes before it; the few used earlier are declared ahead). core/ and media/ are compiled on
+// their own (CMakeLists.txt).
+#include "app/base.c"
+#include "app/theme.c"
+#include "app/text.c"
+#include "app/grid.c"
+#include "app/config.c"
+#include "app/vault_state.c"
+#include "app/pictures.c"
+#include "app/pools.c"
+#include "app/input.c"
+#include "app/screens.c"
+#include "app/writer.c"
+#include "app/undo.c"
+#include "app/achievements.c"
+#include "app/thumb_cache.c"
+#include "screens/picker.c"
+#include "screens/unlock.c"
+#include "app/icons.c"
+#include "app/tabbar.c"
+#include "app/widgets.c"
+#include "app/decor.c"
+#include "screens/library_tools.c"
+#include "screens/slideshow.c"
+#include "screens/drive_ui.c"
+#include "screens/pin.c"
+#include "screens/privacy.c"
+#include "screens/clean.c"
+#include "screens/dupes.c"
+#include "screens/livearea.c"
+#include "screens/library.c"
+#include "screens/viewer.c"
+#include "screens/video_controls.c"
+#include "screens/viewer_nav.c"
+#include "screens/reader.c"
+#include "screens/viewopt.c"
+#include "screens/viewer_draw.c"
+#include "screens/settings.c"
+#include "screens/onboarding.c"
+#include "screens/cover.c"
+#include "app/lifecycle.c"
+#include "app/gifplay.c"
+#include "screens/web.c"
+#include "screens/rear.c"
+#include "screens/own_tags.c"
+#include "screens/wifi.c"
+#include "screens/vbrowse.c"
+#include "screens/manga_ui.c"
+#include "screens/favs.c"
+#include "app/accent.c"
+#include "app/memory.c"
+#include "app/debug.c"
+#ifdef LV_TESTKIT
+#include "app/testkit.c"
+#endif
+
+static void janitor(void);
+static void warm_icons(void);
+static void accent_follow(void);
+int main(void) {
+  sceIoMkdir("ux0:data", 0777);
+  sceIoMkdir(DATA, 0777);
+#ifndef LV_DEBUG
+  // (the trails older builds kept: nothing the app reads)
+  sceIoRemove(DATA "/save_trail.txt");
+  sceIoRemove(DATA "/video_trail.txt");
+#endif
+#ifdef LV_TESTKIT
+  tk_boot(); // (the last run's log kept, and a crash report if it ended without a goodbye)
+#endif
+  sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
+  SceAppUtilInitParam ip;
+  SceAppUtilBootParam bp;
+  memset(&ip, 0, sizeof ip);
+  memset(&bp, 0, sizeof bp);
+  sceAppUtilInit(&ip, &bp);
+  sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+  sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+  sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
+  pin_to_core(0); // (the drawing thread on the first core; the work on the other two)
+  main_thread = sceKernelGetThreadId();
+  tex_no_room = release_hidden_now;
+  // (the videos played last time, still on the card: they were only for playing, and can be large)
+  {
+    static const char *const tmp[] = {"play.mp4", "play.webm", "play0.mp4", "play0.webm", "play1.mp4", "play1.webm", "conv480.mp4", "play.mp4.part", "play.webm.part", NULL};
+    for (int k = 0; tmp[k]; k++) { char p[96]; snprintf(p, sizeof p, DATA "/%s", tmp[k]); sceIoRemove(p); }
+  }
+  // (a bigger per-frame vertex pool than vita2d's 1 MB: room to spare on the busiest screen)
+  vita2d_init_advanced(POOL_SIZE);
+  make_disc();
+  make_sqdisc();
+  make_ring();
+  splash_tex = vita2d_load_PNG_file("app0:splash.png");
+  sfx_init(); // (no sounds read yet: the first one played reads the pack chosen, below)
+  lv_video_release_texture = free_later;
+  vita2d_set_clear_color(BG);
+  vita2d_set_vblank_wait(0); // (main's loop waits with sceDisplayWaitVblankStartCB)
+  font_at(16); // (the font read in, and its commonest size made)
+  pgf = vita2d_load_default_pgf();
+  rnd_state ^= (unsigned)time(NULL);
+  cfg_load();
+  apply_power(cfg.eco); // (the clocks: the battery saver's, or the highest)
+  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; }
+  { // the days opened in a row (a day by the Vita's own clock)
+    struct tm l; lv_local_tm(time(NULL), &l);
+    int today = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; // (a day's number: only "the same" and "the next" matter)
+    time_t y = time(NULL) - 86400; struct tm ly; lv_local_tm(y, &ly);
+    int yesterday = (ly.tm_year + 1900) * 372 + ly.tm_mon * 31 + ly.tm_mday;
+    streak_was = cfg.streak_best;
+    if (cfg.streak_day != today) {
+      cfg.streak_n = cfg.streak_day == yesterday ? cfg.streak_n + 1 : 1;
+      cfg.streak_day = today;
+      if (cfg.streak_n > cfg.streak_best) cfg.streak_best = cfg.streak_n;
+      cfg_save();
+    }
+  }
+  text_pct = cfg.tscale ? cfg.tscale : 100;
+  apply_theme(); // (the background and accent chosen, from the first screen on)
+  vita2d_set_clear_color(BG);
+  sfx_pack(SND_PACKS[cfg.sndpack]); // (just where to read from: nothing's read until a sound plays)
+  show_load();
+  drive_load();
+  sfx_volume(cfg.sounds);
+  sfx(SFX_START);
+
+  pthread_t th;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes pictures and makes JPEGs)
+  if (pthread_create(&th, &at, worker, NULL) != 0) LOG("the thumbnail thread didn't start\n");
+  SceUID pt = sceKernelCreateThread("lv_power", power_main, 0x10000100, 0x10000, 0, 0, NULL);
+  if (pt >= 0) sceKernelStartThread(pt, 0, NULL);
+  atlas_init();
+  saver_start();
+  closer_start();
+  fz_start();
+  // (no network at start: libcurl and OpenSSL are started by the first thread that fetches, when the
+  //  Browser, Drive or the rest is first used; a Library-only session never starts them)
+
+  find_vaults();
+  pin_load();
+  // started from a frame of the LiveArea: that vault (after the PIN, if there is one)
+  {
+    char param[1024] = "";
+    if (sceAppMgrGetAppParam(param) >= 0) launch_to = la_target(param);
+    la_from_frame = launch_to;
+#ifdef LV_TESTKIT
+    snprintf(tk_boot_param, sizeof tk_boot_param, "%s", param);
+#endif
+    if (launch_to) LOG("started from the LiveArea: %s\n", param);
+  }
+  // (with a PIN: the vault opens first, behind the loading screen; the pad comes once it's open)
+  static int pin_after_load;
+  pin_after_load = pin.on;
+  open_start_vault();
+  lv_net_warm(); // (the network's base, on a thread of its own: the online light and the Browser never wait for it)
+
+  unsigned idle_save = 0;
+  for (;;) {
+    frame_no++;
+    {
+      static uint64_t last;
+      uint64_t t = sceKernelGetProcessTimeWide();
+      float f = last ? (t - last) / 16666.7f : 1;
+      ft = f < 0.75f ? 1 : f > 4 ? 4 : f; // (a long pause, a suspend: as one slow frame, not a jump)
+      frame_len_ms = last ? (t - last) / 1000.0f - (idle_beat ? 16.667f : 0) : 16.667f; // (as it was: the test kit's measures)
+      if (ft < 1.15f) ft = 1; // (60 fps, give or take: exactly the same as before)
+      last = t;
+      frame_t0 = t;
+    }
+#ifdef LV_DEBUG
+    uint64_t perf_t0 = sceKernelGetProcessTimeWide();
+#endif
+    PT0();
+    read_input();
+    // (frames with nothing pressed, touched or still moving: the card writes wait for these, so the
+    //  text of a big index is never built while a finger or a scroll is moving)
+    static unsigned still_frames;
+    if (in.now || in.touching || fabsf(scroll_v) > 0.5f || fabsf(wscroll_v) > 0.5f) still_frames = 0; else still_frames++;
+    int still = still_frames > 20 && !fade_tex; // (nor while a slideshow fades)
+    rear_apply(); // (the rear touchpad: what each half does)
+    PT("read_input");
+    if (frame_no < splash_until) { in.pressed = 0; in.tap = 0; in.touching = 0; } // (nothing happens under the loading screen)
+    cel_watch(); // (a milestone reached: its card, once ever; a tap puts it away)
+    // (the sounds in this screen's flavour: soft where something's looked at, snappy in the Browser)
+    charge_watch();
+    err_watch();
+    sfx_flavor(screen == S_VIEWER || screen == S_READER || screen == S_SHOW || screen == S_BOOK ? 1
+               : screen == S_WEB || screen == S_WEBVIEW || screen == S_VIDEOS || screen == S_MANGA ? 2 : 0);
+
+    undo_watch(); // (a delete's Undo: a tap on its pill, or △, puts the items back)
+    batt_watch(); // (the battery low for the first time: a card saying so, once; a tap or a button puts it away)
+    // (under the loading screen, a size a frame: the letters the screens use most drawn into the font's
+    //  cache now, so the first time a screen shows text at that size it isn't drawing them then)
+    {
+      static const unsigned char WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, 22, 26, 24, 10, 28}; // (every size used more than a few times)
+      static unsigned warmed;
+      if (warmed < sizeof WARM && frame_no < splash_until && frame_no > 2)
+        text_w_raw(WARM[warmed++], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&");
+    }
+    // (and the icons: the app's own, then the sites', two a frame, read from the card now rather than
+    //  the first time a screen shows them)
+    if (frame_no < splash_until && frame_no > 10) warm_icons();
+#ifdef LV_TESTKIT
+    if (frame_no >= splash_until) tk_frame_input();
+#endif
+    if (in.touching || in.tap) touch_mode = 1;
+    else if (in.pressed || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f) touch_mode = 0;
+    // touch lock: nothing gets through but SELECT (the disguise still works)
+    if (screen != S_PIN && screen != S_CALC && touch_lock_filter()) {
+      in.pressed &= SCE_CTRL_SELECT;
+      in.now = 0;
+      in.tap = in.dbl = in.touching = in.flicked = 0;
+      in.lx = in.ly = in.bdx = in.bdy = in.drag_dx = in.drag_dy = 0;
+      in.back_on = 0;
+    }
+    // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
+    // flight at most), so they're freed without waiting for it
+    if (npending) { free_due(); PT("textures freed"); }
+    videos_close_now();
+    PT("videos closed");
+    // (a backup for the sleep callback: the wall clock jumped, but frames don't take seconds;
+    //  looked at twice a second, not every frame)
+    // (and only when the app itself didn't run meanwhile: a frame that hung for seconds (the memory card
+    //  busy, a slow page) isn't a sleep; it put the PIN pad up in the middle of things)
+    if (frame_no % 30 == 0) {
+      static time_t last_wall;
+      static uint64_t last_run;
+      time_t now_wall = time(NULL);
+      uint64_t now_run = sceKernelGetProcessTimeWide();
+      long long ran_s = last_run ? (long long)((now_run - last_run) / 1000000ull) : 0;
+      if (last_wall && now_wall - last_wall > 6 && now_wall - last_wall - ran_s > 6) woke = 1;
+      last_wall = now_wall; last_run = now_run;
+    }
+    if (going_away) {
+      // (the PS button: nothing keeps playing behind the LiveArea, and nothing is left unsaved)
+      going_away = 0;
+#ifdef LV_TESTKIT
+      tk_put_away();
+#endif
+      if (vid && !lv_video_paused(vid)) lv_video_pause(vid, 1);
+      if (wv_vid && !lv_video_paused(wv_vid)) lv_video_pause(wv_vid, 1);
+      slideshow = 0;
+      if (loaded_vault) { undo_commit(); save_edits_now(); views_save_async(); resume_save(); tint_save(cache_dir, vault.has_key); saver_flush(); } // (on the card before the app can be closed from the LiveArea: queued wasn't enough)
+      flush_settings();
+      saver_flush();
+      plain_wipe_ask(); plain_wipe_try();
+    }
+    if (woke) {
+      woke = 0;
+      lv_net_reset();
+      // (the vault's card looked at once: an SD2Vita can take a moment to come back after a sleep, or not
+      //  come back; then it's said, before a change fails to be written unexplained)
+      if (loaded_vault) { SceIoStat st; if (sceIoGetstat(vault.root, &st) < 0) say("The memory card isn't answering after the sleep: changes can't be saved until it's back"); }
+      if (vid) { stop_video(); say("Paused while the Vita slept"); }
+      // (a Browser video streaming when it slept: its download's socket is gone, so it's fetched again
+      //  from the start and played on from where it was (wv_drop notes the place, wres_arm takes it up))
+      if (screen == S_WEBVIEW && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
+      else if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
+      // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
+      if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(); }
+#ifdef LV_TESTKIT
+      if (T.active) {} else // (a test running: it can't type the PIN, and would wait out its time behind it)
+#endif
+      if (pin.on && pin.on_wake && screen != S_PIN) { slideshow = 0; pin_lock(screen == S_COVER ? cover_return : screen); }
+    }
+    { // (the photo Browser come to from elsewhere (the tabs, the Library): its own search back, not a video row's)
+      static int scr_prev = -1;
+      if (screen == S_WEB && scr_prev != S_WEB && scr_prev != S_WEBVIEW && scr_prev != S_VIDEOS && scr_prev != S_PIN && wq_hidden && wvgrid < 0) { wq_unhide(); web_search(); }
+      scr_prev = screen;
+    }
+    if (pin_after_load && screen != S_UNLOCKING && load_state != 1 && frame_no >= splash_until) { pin_after_load = 0; pin_lock(screen); }
+    // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
+    if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || drive.state == DRV_SYNCING || drive.state == DRV_CODE || wf_run ||
+        dl_post >= 0 || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
+      // (once a second: the dimming and sleep timers are minutes long, a call every frame is wasted)
+      static unsigned tick_at;
+      if (frame_no - tick_at >= 60) { tick_at = frame_no; sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT); }
+    }
+    // (an offline copy being saved, a chapter, a conversion: the PS button is held until it's done,
+    //  since leaving suspends the app and cuts the download; it works again as soon as it finishes)
+    {
+      static int locked, events;
+      int want = 0; // (never held: leaving the app is always allowed; what was downloading is stopped)
+      if (want != locked) {
+        if (!events) { sceShellUtilInitEvents(0); events = 1; }
+        if (want) sceShellUtilLock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
+        else sceShellUtilUnlock(SCE_SHELL_UTIL_LOCK_TYPE_PS_BTN);
+        locked = want;
+      }
+    }
+    PT("frame start");
+    if (loaded_vault) take_results();
+    PT("take_results");
+    if (web_started) web_take_results();
+    PT("web_take_results");
+    if (loaded_vault) wf_take();
+    msave_take();
+    conv_take();
+    favs_drive_take();
+    if (frame_no % 30 == 0 && screen != S_WEBVIEW) plain_wipe_try();
+    // (filtered and sorted again: at once where the Library shows; elsewhere, a chapter or a Wi-Fi batch
+    //  coming in, at most every 3/4 s: a big vault's sort isn't done frame after frame)
+    static unsigned refilter_last;
+    if (refilter_wanted && loaded_vault && (screen == S_LIBRARY || screen == S_VIEWER || frame_no - refilter_last >= 45)) {
+      refilter_wanted = 0;
+      refilter_last = frame_no;
+      int keep = sel >= 0 && sel < nshown ? shown[sel] : -1; // (the card chosen stays chosen)
+      int keep_v = vk >= 0 && vk < nshown ? shown[vk] : -1;  // (and the one open in the full view)
+      refilter();
+      for (int k = 0; k < nshown; k++) { if (shown[k] == keep) sel = k; if (shown[k] == keep_v) vk = k; }
+      if (vk >= nshown) vk = nshown ? nshown - 1 : 0;
+      if (sel >= nshown) sel = nshown ? nshown - 1 : 0;
+    }
+    if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;
+    { static int was_store; if (store_state == 2 && was_store != 2 && cfg.sort == 10) refilter(); was_store = store_state; }
+    // (the header and the tab bar: tucked only while the Library or the Browser scrolls down)
+    if (screen != S_LIBRARY && screen != S_WEB && screen != S_SETTINGS) chrome_target = 0;
+    chrome_hide += (chrome_target - chrome_hide) * ease(0.42f); // (snappy)
+    if (fabsf(chrome_target - chrome_hide) < 0.01f) chrome_hide = chrome_target;
+    if (frame_no % 30 == 0) la_poll_events();
+    if (wf_run && screen != S_WIFI && screen != S_COVER) wf_stop(); // (the server only while its screen is open)
+
+    // the keyboard's answer
+    if (ime_open) {
+      static char got[2100]; // (an API key can be long)
+      int r = ime_poll(got, sizeof got);
+      if (r == 1 && ime_for == 1) { snprintf(password, sizeof password, "%s", got); load_state = 0; screen = S_UNLOCKING; }
+      if (r == 1 && ime_for == 3) { char clean[128]; snprintf(cfg.wquery, sizeof cfg.wquery, "%s", lv_booru_clean(got, clean, sizeof clean)); ac_build(cfg.wquery); sheet = SH_NONE; screen = S_WEB; web_search(); }
+      if (r == 1 && ime_for == 4 && screen == S_VIEWER && vk < nshown) { if (lv_item_set(&vault, shown[vk], "tags", got) == 0) { edited(); sfx(SFX_DONE); } }
+      if (r == 1 && ime_for == 5 && got[0]) saved_add_current(got);
+      if (r == 1 && ime_for == 6) batch_add_tag(got);
+      if (r == 1 && ime_for == 18) batch_collection(got);
+      if (r == 1 && ime_for == 19) mypre_save(got);
+      if (r == 1 && ime_for == 7 && got[0]) { snprintf(drive_new_id, sizeof drive_new_id, "%s", got); drive_ask_secret = 1; }
+      if (r == 1 && ime_for == 14 && got[0]) add_site_start(got);
+      if (r == 1 && ime_for == 20) snprintf(own_tags, sizeof own_tags, "%s", got);   // (your own source's tags)
+      if (r == 1 && ime_for == 22 && got[0]) otag_add(got); // (a tag of your own, for a save)
+      if (r == 1 && ime_for == 21) snprintf(own_title, sizeof own_title, "%s", got); // (and its name)
+      if (r == 1 && ime_for == 24) snprintf(own_addr, sizeof own_addr, "%s", got); // (and its address)
+      if (r == 1 && ime_for == 15) { snprintf(mg.query, sizeof mg.query, "%s", got); mg_search(); }
+      if (r == 1 && ime_for == 17 && got[0]) { snprintf(conv_keys[conv_sel], sizeof conv_keys[conv_sel], "%s", got); conv_keys_save(); sfx(SFX_DONE); say("Key saved"); }
+      if (r == 1 && ime_for == 16 && got[0]) { for (char *c = got; *c; c++) if (*c == ',' || *c == '"') *c = ' '; snprintf(sw_cat, sizeof sw_cat, "%.63s", got); int n = sw_ncats(); sw_catsel = n - 2; for (int k = 0; k < n - 1; k++) if (!strcasecmp(sw_cat_name(k), sw_cat)) { sw_catsel = k; break; } if (sw_catsel == 0) sw_cat[0] = 0; }
+      if (r == 1 && ime_for == 9) { snprintf(whidden, sizeof whidden, "%s", got); hidden_save(); web_search(); }
+      if (r == 1 && ime_for == 10 && got[0]) { snprintf(wkey_user, sizeof wkey_user, "%s", got); wkey_ask = 1; }
+      if (r == 1 && ime_for == 11 && got[0]) { snprintf(wkeys[cfg.site], sizeof wkeys[cfg.site], "%s %s", wkey_user, got); wkeys_save(); sfx(SFX_DONE); if (vb_key_src >= 0) { int k = vb_key_src; vb_key_src = -1; screen = S_VIDEOS; vb_open(k); } else web_search(); }
+      if (r != 0 && ime_for == 11 && !got[0]) vb_key_src = -1;
+      if (r == 1 && (ime_for == 12 || ime_for == 13)) {
+        int ok = strlen(got) >= 4 && strlen(got) <= 6 && strspn(got, "0123456789") == strlen(got);
+        if (!ok) { sfx_nope(); say("A PIN is 4 to 6 digits"); }
+        else { pin_set(got, ime_for == 13); sfx(SFX_DONE); say(ime_for == 12 ? "PIN lock on" : "Decoy PIN set: \u2190\u2192 on its row picks the vault it opens"); }
+        memset(got, 0, sizeof got);
+      }
+      if (r == 1 && ime_for == 8 && got[0]) { drive_set_key(drive_new_id, got); sfx(SFX_DONE); say("Key saved: now sign in"); }
+      if (r == 1 && ime_for == 2) { lsheet = LS_NONE; snprintf(query, sizeof query, "%s", got); cat = -1; refilter(); sel = 0; scroll = 0; screen = S_LIBRARY; }
+      if (r != 0) memset(&in, 0, sizeof in);
+      else in.pressed = 0, in.tap = 0;
+    }
+    // (a screen left: the pictures it had asked for and no other screen shows are dropped, not
+    //  fetched and decoded for nothing in the background)
+    {
+      static int last_screen = -1;
+      if (screen != last_screen && last_screen >= 0) {
+        int was = last_screen, now = screen;
+        int lib_was = was == S_LIBRARY || was == S_VIEWER || was == S_SHOW || was == S_SETTINGS;
+        int lib_now = now == S_LIBRARY || now == S_VIEWER || now == S_SHOW || now == S_SETTINGS;
+        if (lib_was && !lib_now && loaded_vault) ask_thumbs(NULL, 0);
+        if ((was == S_WEB || was == S_WEBVIEW) && now != S_WEB && now != S_WEBVIEW && web_started) ask_previews(NULL, 0);
+        if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
+        if (was == S_VIDEOS && now != S_VIDEOS) vb_drop_wants();
+        if ((was == S_FAVS || was == S_VIDEOS) && now != S_FAVS && now != S_VIDEOS) fav_drop_wants();
+        if (shown_custom && now != S_VIEWER) { shown_custom = 0; refilter(); } // (a slideshow of the chosen ones, done)
+        // (the slideshow's list on its page and through a slideshow; the Library's own back after)
+        if (loaded_vault && now == S_SHOW && !show_pool) { show_pool = 1; refilter(); }
+        else if (loaded_vault && show_pool && now != S_SHOW && now != S_VIEWER) {
+          int keep = sel >= 0 && sel < nshown ? shown[sel] : -1; // (the Library's choice kept on the same one)
+          show_pool = 0; refilter();
+          for (int k = 0; k < nshown; k++) if (shown[k] == keep) { sel = k; break; }
+          if (sel >= nshown) sel = nshown ? nshown - 1 : 0;
+        }
+      }
+      last_screen = screen;
+    }
+    janitor(); // (the parts not on screen give their memory back)
+    accent_follow();
+    // three fingers tapped together: the calculator, from anywhere, at once
+    if (in.panic && screen != S_CALC && screen != S_UNLOCKING && screen != S_PICK) {
+      if (vid) lv_video_pause(vid, 1);
+      if (wv_vid) lv_video_pause(wv_vid, 1);
+      slideshow = 0;
+      tl_on = 0;
+      if (screen == S_COVER) screen = cover_return;
+      calc_open(screen);
+      memset(&in, 0, sizeof in);
+    }
+    // SELECT: the cover, from anywhere (and back)
+    if (in.pressed & SCE_CTRL_SELECT) {
+      if (screen == S_COVER) screen = cover_return;
+      // (the calculator: SELECT again gets back, past the PIN pad when there's a PIN)
+      else if (screen == S_CALC) { if (pin.on) { int back = calc_return; calc_reset(); pin_lock(back); } else calc_leave(); }
+      else if (screen != S_UNLOCKING && screen != S_CALC) {
+        if (vid) lv_video_pause(vid, 1);
+        if (wv_vid) lv_video_pause(wv_vid, 1);
+        slideshow = 0;
+        tl_on = 0;
+        if (cfg.hide) calc_open(screen);
+        else { cover_return = screen; screen = S_COVER; }
+      }
+      in.pressed = 0;
+    }
+
+    PT("before drawing");
+    // (sceAvPlayer swaps internal frame pointers on acquisition: sync GPU before acquiring its next frame.
+    //  FFmpeg/SceVideodec uses lockstep retiring ring slots and needs no per-frame GPU pipeline stall.)
+    if (lv_video_needs_gpu_sync(vid) || lv_video_needs_gpu_sync(wv_vid)) vita2d_wait_rendering_done();
+    vc_frame = NULL; // (each frame, set again by the screen that plays a video: never a closed one's)
+    vita2d_start_drawing();
+    // (vita2d starts every frame's vertices at the beginning of one pool, while the GPU may still be
+    //  drawing the frame before from it (up to two frames are queued): its shapes came out garbled.
+    //  So each frame starts in its own third of the pool, in turn: a third isn't written again until
+    //  the frame drawn from it is done. A frame uses ~100 KB of the ~1.3 MB a third has.)
+    if (frame_no % 3) vita2d_pool_malloc((frame_no % 3) * (POOL_SIZE / 3));
+    vita2d_clear_screen();
+    int drawing = screen; // (the screen this frame draws: a new one fades in, below)
+    switch (screen) {
+      case S_PICK: if (!cfg.onboarded) draw_onboarding(); else draw_pick(); break;
+      case S_LOCKED: draw_locked(); break;
+      case S_UNLOCKING:
+        draw_unlocking(!vault.untraceable || vault.has_key);
+        break;
+      case S_LIBRARY: draw_library(); break;
+      case S_VIEWER: draw_viewer(); break;
+      case S_SETTINGS: draw_settings(); break;
+      case S_WEB: draw_web(); break;
+      case S_SHOW: draw_show_plan(); break;
+      case S_DRIVE: draw_drive(); break;
+      case S_PIN: draw_pin(); break;
+      case S_STATS: draw_stats(); break;
+      case S_DUPES: draw_dupes(); break;
+#ifdef LV_TESTKIT
+      case S_TEST: draw_test_menu(); break;
+#endif
+      case S_WIFI: draw_wifi(); break;
+      case S_CALC: draw_calc(); break;
+      case S_CLEAN: draw_clean(); break;
+      case S_HEALTH: draw_health(); break;
+      case S_VIDEOS: draw_videos(); break;
+      case S_MANGA: draw_manga(); break;
+      case S_BOOK: draw_book(); break;
+      case S_READER: draw_reader(); break;
+      case S_FAVS: draw_favs(); break;
+      case S_WEBVIEW: draw_webview(); break;
+      case S_COVER: draw_cover_screen(); if (in.tap) { screen = cover_return; } break;
+    }
+    { // (a screen come to: it fades up out of the background, quickly. Not between the bar's tabs (they
+      //  slide), nor to or from the cover, the calculator, the PIN, the full view or the reader (their own, or instant))
+      static int last = -1; static unsigned at;
+      if (drawing != last) {
+        int keep = screen, ta, tb;
+        screen = last; ta = tab_of_screen(); screen = drawing; tb = tab_of_screen(); screen = keep;
+        static const int OWN[] = {S_COVER, S_CALC, S_PIN, S_VIEWER, S_READER, S_UNLOCKING, S_LOCKED};
+        int skip = last < 0 || (ta >= 0 && tb >= 0 && ta != tb);
+        for (unsigned k = 0; k < sizeof OWN / sizeof *OWN; k++) skip |= drawing == OWN[k] || last == OWN[k];
+        if (!skip) at = frame_no ? frame_no : 1;
+        last = drawing;
+      }
+      if (at && frame_no - at < 12 && screen == drawing) { float u = (frame_no - at) / 12.0f; vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(230 * (1 - u) * (1 - u)))); }
+    }
+    fav_pop_draw(); // (a favourite just added: its hearts)
+    // the loading screen at start, fading into whatever is behind it once the vault is open
+    // (with a PIN the pad comes up as the loading screen ends: the heart fades into it, once)
+    if (splash_until && frame_no < splash_until + 24) {
+      static int splash_over; // (the PIN pad has come: the loading screen isn't held up again)
+      if (screen == S_PIN) splash_over = 1;
+      if (!splash_over && frame_no >= splash_until && (screen == S_UNLOCKING || load_state == 1)) splash_until = frame_no + 1; // (still opening)
+      int a = frame_no < splash_until ? 255 : (int)(255 * (splash_until + 24 - frame_no) / 24.0f);
+      if (screen != S_LOCKED || frame_no < splash_until) draw_splash(screen == S_LOCKED ? "Untraceable vault" : "Opening the vault\u2026", a);
+    }
+    if (screen == S_PIN) pin_was_shown = 1;
+    { // (a big delete's files going, on the writer thread: how many are left, in the message pill, kept up)
+      static int trash_shown;
+      int left = lv_trash_left;
+      if (left > 20 && (trash_shown || frame_no >= message_until)) {
+        snprintf(message, sizeof message, lv_trash_good ? "Deleting the files \u00b7 %d left" : "Moving the files to the trash \u00b7 %d left", left);
+        if (!trash_shown) { trash_shown = 1; message_until = frame_no + 150; }
+        else if (message_until < frame_no + 120) message_until = frame_no + 120;
+      } else if (trash_shown && left <= 20) {
+        trash_shown = 0;
+        snprintf(message, sizeof message, "%s", lv_trash_good ? "Deleted" : "Moved to the trash");
+        message_until = frame_no + 60;
+      }
+    }
+    undo_draw();
+    batt_draw();
+    cel_draw();
+    if (frame_no < message_until && screen != S_COVER && screen != S_CALC && undo_t <= 0.01f) {
+      // (an icon at its front, from what it says: done, a problem, something going, a heart, the battery saver)
+      const char *mi = NULL;
+      int errk = err_at && (int)(err_at - message_at) >= -1 && (int)(err_at - message_at) <= 1 ? err_kind : 0; // (2 went wrong, 1 not allowed)
+      if (errk == 2) mi = "alert";
+      else if (errk == 1) mi = "info";
+      else if (strstr(message, "Unlocked") || strstr(message, "lock off")) mi = "unlock";
+      else if (strstr(message, "lock") && !strstr(message, "unlock to")) mi = "lock";
+      else if (strstr(message, "Battery saver")) mi = "eco";
+      else if (strstr(message, "Deleting") || strstr(message, "Moving")) mi = "hourglass";
+      else if (strstr(message, "can't") || strstr(message, "couldn't") || strstr(message, "isn't") || strstr(message, "ailed") || strstr(message, "Still no") || strstr(message, "No ") == message || strstr(message, "rror")) mi = "info";
+      else if (strstr(message, "Favourites") && !strstr(message, "out of")) mi = "heart_fill";
+      else if (strstr(message, "Saved") || strstr(message, "Deleted") || strstr(message, "Moved") || strstr(message, "ready") || strstr(message, "Unlocked") || strstr(message, "Done") || strstr(message, "done")) mi = "check";
+      int w = text_w(16, message) + 44 + (mi ? 28 : 0);
+      int a = message_until - frame_no < 20 ? (message_until - frame_no) * 12 : 240;
+      // (it rises in over a few frames, a glass pill, and fades as it goes)
+      float in_t = fminf(1, (frame_no - (message_until - 150)) / 12.0f);
+      in_t = 1 - (1 - in_t) * (1 - in_t);
+      int ty = H - BAR - 58 + (int)((1 - in_t) * 18);
+      a = (int)(a * in_t);
+      // (as it lands it squashes a little, wide and flat, then stretches back: soft, like a drop)
+      float st = fminf(1, (frame_no - (message_until - 150)) / 22.0f), wob = sinf(st * 3.14159f * 2) * (1 - st);
+      float pw = w * (1 + 0.08f * wob), ph = 40 * (1 - 0.12f * wob), px = W / 2 - pw / 2, py = ty + (40 - ph);
+      { float sa = frame_no - message_at; if (errk == 2 && sa < 20) px += sinf(sa * 1.9f) * 5 * (1 - sa / 20); } // (went wrong: a little shake, as a no)
+      rrect_round(px, py + 3, pw, ph, ph / 2, RGBA(0, 0, 0, a / 3));
+      rrect_round(px, py, pw, ph, ph / 2, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 235 / 255));
+      rrect_round(px + 1, py, pw - 2, ph, ph / 2, with_alpha(TEXT, a / 9));
+      rrect_round(px + 2, py + 1, pw - 4, ph - 2, ph / 2 - 1, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 235 / 255));
+      rrect_round(px + 8, py + 2, pw - 16, ph * 0.37f, ph * 0.19f, with_alpha(TEXT, a / 16));
+      if (mi) { float ie = ob_back(fminf(1, (frame_no - (message_until - 150)) / 14.0f)); icon_pop(mi, px + 26, py + ph / 2, ie, with_alpha(errk == 2 ? RGBA(255, 110, 110, 255) : mi[0] == 'i' ? ACC2 : ACC, a)); }
+      text_center((int)(px + pw / 2) + (mi ? 14 : 0), (int)(py + ph / 2 + 6), with_alpha(TEXT, a), 16, message);
+    }
+    ev_watch();
+    sheet_cover_draw();
+    if (beat_at && frame_no - beat_at < 64) { // (a heart given: the screen beats pink twice, lub-dub)
+      float u = (frame_no - beat_at) / 64.0f, b = 0;
+      float p1 = u / 0.18f, p2 = (u - 0.28f) / 0.18f;
+      if (p1 >= 0 && p1 < 1) b = sinf(p1 * 3.14159f);
+      if (p2 >= 0 && p2 < 1) b = fmaxf(b, 0.8f * sinf(p2 * 3.14159f));
+      b *= 1 - u * 0.5f;
+      vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(95 * b)));
+      heart(W / 2, H / 2, 40 + 30 * b, RGBA(255, 120, 170, (int)(170 * b)));
+    } else beat_at = 0;
+    // (Your stats opened from the Library's corner: the corner's circle grows over the screen, then
+    //  thins away to show the page)
+    if (screen == S_STATS && stats_open_at && frame_no - stats_open_at < 26) {
+      float u = (frame_no - stats_open_at) / 26.0f, e = 1 - (1 - u) * (1 - u) * (1 - u);
+      float rr = 58 + e * 1150;
+      int a = (int)(255 * (1 - u) * (1 - u));
+      circle(W, HDR_Y - 2, rr, with_alpha(mix_col(with_alpha(SURF2, 255), ACC, 0.18f), a));
+    } else if (screen != S_STATS) stats_open_at = 0;
+    speed_poll();
+    rear_sign_draw();
+    ev_sign_draw();
+    PT("the screen");
+    if (screen != S_CALC && screen != S_COVER) draw_touch_lock();
+#ifdef LV_DEBUG
+    // (debug builds: how long each frame's work took, per screen, written to the log every 5 s)
+    {
+      static uint64_t sum, worst;
+      static unsigned n, slow, last_screen = 999, pool_min = 0xFFFFFFFFu;
+      unsigned pf = vita2d_pool_free_space();
+      if (pf < pool_min) pool_min = pf;
+      uint64_t dt = sceKernelGetProcessTimeWide() - perf_t0;
+      if ((unsigned)screen != last_screen || n >= 300) {
+        if (n && last_screen != 999) {
+          struct mallinfo mi = mallinfo(); // (the heap: in use now, and the most it has grown to)
+          LOG("perf screen=%u frames=%u avg=%.2fms worst=%.2fms over16ms=%u heap=%.1fMB arena=%.1fMB pool_free_min=%uKB\n", last_screen, n, sum / 1000.0 / n, worst / 1000.0, slow,
+              mi.uordblks / 1048576.0, mi.arena / 1048576.0, pool_min / 1024);
+        }
+        if ((unsigned)screen != last_screen) {
+          // (what's held as each screen is left: the heap, and main and video memory outside it, so a
+          //  screen's leftovers show as the next one starts)
+          struct mallinfo mi = mallinfo();
+          int fu = 0, fc = 0;
+          mem_free(&fu, &fc);
+          LOG("res %u->%u heap=%.1fMB user_free=%.1fMB cdram_free=%.1fMB %s\n", last_screen, (unsigned)screen, mi.uordblks / 1048576.0,
+              fu / 1048576.0, fc / 1048576.0, res_extra());
+        }
+        pool_min = 0xFFFFFFFFu;
+        sum = worst = 0; n = slow = 0; last_screen = (unsigned)screen;
+      }
+      sum += dt; n++;
+      if (dt > worst) worst = dt;
+      if (dt > 16600) slow++;
+    }
+#endif
+#ifdef LV_TESTKIT
+    tk_frame_end((sceKernelGetProcessTimeWide() - frame_t0) / 1000.0f, frame_len_ms);
+#endif
+    scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); // (drawn, or may have been: not written over for two frames)
+    vita2d_end_drawing();
+    vita2d_common_dialog_update();
+    // (idle: nothing pressed, touched or moving for two seconds (a fling's slow end long over), and nothing playing: a frame
+    //  every other beat, half the drawing and half the power. The moment anything is touched or pressed it's every beat again)
+    {
+      int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
+                    || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
+      idle_beat = !playing && still_frames > (eco_on ? 45u : 120u); // (the battery saver: idle after under a second)
+      if (idle_beat) sceDisplayWaitVblankStartCB();
+    }
+    sceDisplayWaitVblankStartCB(); // (the frame's wait, letting callbacks run: vita2d's own is off)
+    lv_video_vsync_us = (int64_t)sceKernelGetProcessTimeWide(); // (the video's frames timed by this beat)
+    vita2d_swap_buffers();
+
+    // the vault opens on its own thread (start_load); its end is picked up here
+    if (screen == S_UNLOCKING) {
+      if (load_state == 0) start_load(vault.untraceable && !vault.has_key);
+      else if (load_state == 4 || load_state == 5) {
+        say(load_state == 4 ? "That password isn't right" : "The vault's password check is missing");
+        load_state = 0;
+        screen = S_LOCKED;
+      } else if (load_state == 2 || load_state == 3) finish_open();
+    }
+    if (edits_at && frame_no - edits_at > 150 && lsheet == LS_NONE && (still || frame_no - edits_at > 60 * 60)) save_edits_now();
+    // the slideshow session's clock, and the sleep timer
+    if (loaded_vault && show_tick(screen == S_VIEWER && slideshow)) {
+      slideshow = 0;
+      if (vid) lv_video_pause(vid, 1);
+      sfx(SFX_CLOSE);
+      say("Sleep timer: the slideshow has stopped");
+    }
+    static unsigned cfg_tick;
+    if ((screen == S_WEB || screen == S_WEBVIEW) && ++cfg_tick % 600 == 0) cfg_save();
+    // views reach the card now and then while looking (and always when leaving the full view)
+    // (views.csv: every two minutes while it has changed, not every thirty seconds; and when the
+    //  viewer closes, a vault is left or the app is put away)
+    if (loaded_vault && vault.views_dirty && ++idle_save > 60 * 120 && (still || idle_save > 60 * 600)) { views_save_async(); idle_save = 0; }
+    if (((cfg_dirty_at && frame_no - cfg_dirty_at > 60) || (show_dirty_at && frame_no - show_dirty_at > 60)) && (still || frame_no - (cfg_dirty_at ? cfg_dirty_at : show_dirty_at) > 60 * 20)) flush_settings();
+    if (saver_failed) { saver_failed = 0; sfx(SFX_ERROR); say("The changes couldn't be written to the card"); }
+  }
+  return 0;
+}

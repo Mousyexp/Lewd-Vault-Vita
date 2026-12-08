@@ -1,0 +1,153 @@
+// The app's own settings (DATA/config.txt).
+// (part of main.c's one translation unit: #included there, in order; see main.c)
+// ---------- the app's own settings (ux0:data/LWDV00001/config.txt) ----------
+static struct {
+  char vault[512];
+  int sort, kind, interval, shuffle, volume;
+  int site, ratings, wsort; // the Browser's site, ratings (LV_R_* bits) and order
+  char wquery[128], save_cat[64];
+  int wpages, wsel; // where the Browser was: pages loaded, the post picked (it picks up there)
+  int sounds;       // the interface sounds' volume, 0-100 (0: off)
+  int dbltap, glow; // double tap in the full view: 0 zoom, 1 heart; the picture's colours behind it
+  int wspan, wfull; // the Browser: Top's span (LV_SPAN_*), saves at full size
+  int hide, tlock;  // SELECT shows: 0 the clock, 1 the calculator; touch lock's time (privacy.c)
+  char local_vault[512]; // the last vault opened that isn't the Google Drive one (livearea.c)
+  int lmode;             // the Library's mode: 0 everything, 1 pictures, 2 videos, 3 comics (library_tools.c)
+  int theme, bgstyle;    // the accent (0: the vault's own, else THEMES[theme - 1]) and the background (BGS)
+  int sndpack;           // the interface sounds: SND_PACKS
+  int conv;              // offline copies made 480p by a conversion service: 0 off (as it starts), 1 on
+  int acc_h, acc_s, acc_v; // the custom accent (theme 11): hue 0-359, saturation and value 0-100
+  int onboarded;           // the three cards of the first start seen (an install from before them: yes)
+  // reading comics (reader.c): pages or a strip, landscape or portrait, the page turn, the direction,
+  // what taps do, what a double tap does, the rear touchpad
+  int cmode, corient, canim, cdir, ctap, cdbl, cback;
+  int cintro;            // the first comic's window (how to hold it, pages or a strip, which way) seen
+  // the full views (viewopt.c): pictures' size and orientation, videos' size and orientation
+  int ifit, iorient, vfit, vorient;
+  int tscale;  // text size, in percent: 90, 100, 112 or 125 (0: 100)
+  int accpic;  // the accent follows the picture shown
+  int wsize;   // the Browser's card size: 1-3 (small, medium, large); 0 not set (medium)
+  int rear_l, rear_r; // the rear touchpad's halves: REAR_* (0 not set: their defaults)
+  int autorot; // portrait pictures turned to fill the screen held on its side
+  int nodecor; // the little anime girls (decor.c) hidden
+  int notags;  // a save doesn't ask for your own tags
+  int datediv; // the Library's date labels (Newest/Oldest): off unless chosen
+  int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
+  int rdim, rwarm; // the comic reader's dimming (0-6: tenths) and warmth (0-5: fifths)
+  int cspread; // the comic reader, landscape: two pages side by side (0 off, 1 on, 2 on with the cover alone)
+  int streak_day, streak_n, streak_best; // days the app was opened in a row (day number, count, longest)
+  int eco;     // the battery saver: the clocks at the system's usual, no decorations, lighter (off unless chosen)
+  int cel;     // the milestones already celebrated (a bit each; 1 << 30: those reached before there were any, marked)
+  int owl;     // opened between midnight and five once (Night owl)
+} cfg = {"", 0, 0, 5, 0, 100, 1, 15, 2, "", "", 0, 0, 70, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 330, 65, 100, 0, 0, 0, 0, 0, 0, 0, 0};
+static int glow_v2; // (the config had glowv: its glow is the new one's)
+static void cfg_load(void) {
+  cfg.sndpack = 3; // (Bubbly, from the start)
+  FILE *f = fopen(DATA "/config.txt", "r");
+  if (!f) return;
+  int snd_chosen = 0; // (a sound pack picked since Bubbly became the default: kept; one from before: Bubbly)
+  cfg.onboarded = 1; // (it was used before: unless it says otherwise, nothing to show)
+  char line[600];
+  while (fgets(line, sizeof line, f)) {
+    line[strcspn(line, "\r\n")] = 0;
+    char *eq = strchr(line, '=');
+    if (!eq) continue;
+    *eq++ = 0;
+    if (!strcmp(line, "vault")) snprintf(cfg.vault, sizeof cfg.vault, "%s", eq);
+    else if (!strcmp(line, "sort")) cfg.sort = atoi(eq);
+    else if (!strcmp(line, "kind")) cfg.kind = atoi(eq);
+    else if (!strcmp(line, "interval")) cfg.interval = atoi(eq);
+    else if (!strcmp(line, "shuffle")) cfg.shuffle = atoi(eq);
+    else if (!strcmp(line, "volume")) cfg.volume = atoi(eq);
+    else if (!strcmp(line, "site")) cfg.site = atoi(eq);
+    else if (!strcmp(line, "ratings")) cfg.ratings = atoi(eq);
+    else if (!strcmp(line, "wsort")) cfg.wsort = atoi(eq);
+    else if (!strcmp(line, "wquery")) snprintf(cfg.wquery, sizeof cfg.wquery, "%s", eq);
+    else if (!strcmp(line, "save_cat")) snprintf(cfg.save_cat, sizeof cfg.save_cat, "%s", eq);
+    else if (!strcmp(line, "wpages")) cfg.wpages = atoi(eq);
+    else if (!strcmp(line, "wsel")) cfg.wsel = atoi(eq);
+    else if (!strcmp(line, "sounds")) cfg.sounds = atoi(eq);
+    else if (!strcmp(line, "dbltap")) cfg.dbltap = atoi(eq) != 0;
+    else if (!strcmp(line, "glow")) { cfg.glow = atoi(eq); if (cfg.glow < 0 || cfg.glow > 3) cfg.glow = 0; }
+    else if (!strcmp(line, "glowv")) glow_v2 = 1; // (saved since the backgrounds' four choices: kept as it is)
+    else if (!strcmp(line, "wspan")) cfg.wspan = atoi(eq);
+    else if (!strcmp(line, "wfull")) cfg.wfull = atoi(eq) != 0;
+    else if (!strcmp(line, "hide")) cfg.hide = atoi(eq) != 0;
+    else if (!strcmp(line, "tlock")) cfg.tlock = atoi(eq) & 3;
+    else if (!strcmp(line, "local_vault")) snprintf(cfg.local_vault, sizeof cfg.local_vault, "%s", eq);
+    else if (!strcmp(line, "lmode")) cfg.lmode = atoi(eq);
+    else if (!strcmp(line, "theme")) cfg.theme = atoi(eq);
+    else if (!strcmp(line, "bgstyle")) cfg.bgstyle = atoi(eq);
+    else if (!strcmp(line, "sndpack")) cfg.sndpack = atoi(eq);
+    else if (!strcmp(line, "sndv")) snd_chosen = atoi(eq) >= 2;
+    else if (!strcmp(line, "conv")) cfg.conv = atoi(eq) != 0;
+    else if (!strcmp(line, "acc_h")) cfg.acc_h = atoi(eq);
+    else if (!strcmp(line, "acc_s")) cfg.acc_s = atoi(eq);
+    else if (!strcmp(line, "acc_v")) cfg.acc_v = atoi(eq);
+    else if (!strcmp(line, "onboarded")) cfg.onboarded = atoi(eq) != 0;
+    else if (!strcmp(line, "tscale")) cfg.tscale = atoi(eq);
+    else if (!strcmp(line, "accpic")) cfg.accpic = 0; // (the setting is gone: the accent stays the theme's)
+    else if (!strcmp(line, "wsize")) cfg.wsize = atoi(eq);
+    else if (!strcmp(line, "rear")) sscanf(eq, "%d,%d", &cfg.rear_l, &cfg.rear_r);
+    else if (!strcmp(line, "autorot")) cfg.autorot = atoi(eq) != 0;
+    else if (!strcmp(line, "nodecor")) cfg.nodecor = atoi(eq) != 0;
+    else if (!strcmp(line, "notags")) cfg.notags = atoi(eq) != 0;
+    else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
+    else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
+    else if (!strcmp(line, "cspread")) { cfg.cspread = atoi(eq); if (cfg.cspread < 0 || cfg.cspread > 2) cfg.cspread = 0; }
+    else if (!strcmp(line, "reader_light")) { sscanf(eq, "%d,%d", &cfg.rdim, &cfg.rwarm); if (cfg.rdim < 0 || cfg.rdim > 6) cfg.rdim = 0; if (cfg.rwarm < 0 || cfg.rwarm > 5) cfg.rwarm = 0; }
+    else if (!strcmp(line, "streak")) sscanf(eq, "%d,%d,%d", &cfg.streak_day, &cfg.streak_n, &cfg.streak_best);
+    else if (!strcmp(line, "view")) sscanf(eq, "%d,%d,%d,%d", &cfg.ifit, &cfg.iorient, &cfg.vfit, &cfg.vorient);
+    else if (!strcmp(line, "cintro")) cfg.cintro = atoi(eq) != 0;
+    else if (!strcmp(line, "eco")) cfg.eco = atoi(eq) != 0;
+    else if (!strcmp(line, "cel")) cfg.cel = atoi(eq);
+    else if (!strcmp(line, "owl")) cfg.owl = atoi(eq) != 0;
+    else if (!strcmp(line, "comic")) sscanf(eq, "%d,%d,%d,%d,%d,%d,%d", &cfg.cmode, &cfg.corient, &cfg.canim, &cfg.cdir, &cfg.ctap, &cfg.cdbl, &cfg.cback);
+  }
+  fclose(f);
+  if (!glow_v2) cfg.glow = 0; // (from before the four backgrounds: black now, the default)
+  if (cfg.interval < 2 || cfg.interval > 60) cfg.interval = 5;
+  if (cfg.volume < 0 || cfg.volume > 150) cfg.volume = 100;
+  if (cfg.site < 0 || cfg.site >= 64) cfg.site = 0;
+  if (!(cfg.ratings & 15)) cfg.ratings = 15;
+  if (cfg.wsort < 0 || cfg.wsort > 3) cfg.wsort = 0;
+  if (cfg.wpages < 0 || cfg.wpages > 50) cfg.wpages = 0;
+  if (cfg.kind < 0 || cfg.kind > 3) cfg.kind = 0;
+  if (cfg.lmode < 0 || cfg.lmode > 3) cfg.lmode = 0;
+  if (cfg.theme < 0 || cfg.theme > NTHEMES + 1) cfg.theme = 0;
+  cfg.acc_h = ((cfg.acc_h % 360) + 360) % 360;
+  { int *c[] = {&cfg.cmode, &cfg.corient, &cfg.canim, &cfg.cdir, &cfg.ctap, &cfg.cdbl, &cfg.cback}; static const int top[] = {1, 1, 3, 1, 2, 2, 1};
+    for (int k = 0; k < 7; k++) if (*c[k] < 0 || *c[k] > top[k]) *c[k] = 0; }
+  { int *c[] = {&cfg.ifit, &cfg.iorient, &cfg.vfit, &cfg.vorient}; static const int top[] = {3, 1, 4, 1};
+    for (int k = 0; k < 4; k++) if (*c[k] < 0 || *c[k] > top[k]) *c[k] = 0; }
+  if (cfg.acc_s < 0 || cfg.acc_s > 100) cfg.acc_s = 65;
+  if (cfg.tscale != 90 && cfg.tscale != 112 && cfg.tscale != 125) cfg.tscale = 100;
+  if (cfg.acc_v < 25 || cfg.acc_v > 100) cfg.acc_v = 100;
+  if (cfg.bgstyle < 0 || cfg.bgstyle > 3) cfg.bgstyle = 0;
+  if (!snd_chosen || cfg.sndpack < 0 || cfg.sndpack > 3) cfg.sndpack = 3;
+  if (cfg.sort < 0 || cfg.sort >= 10) cfg.sort = 0;
+  if (cfg.wsel < 0) cfg.wsel = 0;
+  if (cfg.sounds < 0 || cfg.sounds > 100) cfg.sounds = 70;
+  if (cfg.wspan < 0 || cfg.wspan >= LV_NSPANS) cfg.wspan = 0;
+}
+static unsigned cfg_dirty_at; // (a change waiting to be written: when the last one was)
+static void cfg_write(void);
+// (every change marks it; it's written a second after the last one, not on every press of a held
+//  button, and at once before the app is put away: flush_settings)
+static void cfg_save(void) { cfg_dirty_at = frame_no ? frame_no : 1; }
+static void wq_config_values(char *q, size_t cap, int *site, int *sort, int *span); // (web.c)
+static void cfg_write(void) {
+  cfg_dirty_at = 0;
+  MemF f = {0};
+  char wq_[sizeof cfg.wquery]; int wsite_, wsort_, wspan_;
+  wq_config_values(wq_, sizeof wq_, &wsite_, &wsort_, &wspan_);
+  mf_printf(&f, "vault=%s\nsort=%d\nkind=%d\ninterval=%d\nshuffle=%d\nvolume=%d\nsite=%d\nratings=%d\nwsort=%d\nwquery=%s\nsave_cat=%s\nwpages=%d\nwsel=%d\nsounds=%d\ndbltap=%d\nglow=%d\nwspan=%d\nwfull=%d\nhide=%d\ntlock=%d\nlocal_vault=%s\nlmode=%d\ntheme=%d\nbgstyle=%d\nsndpack=%d\nconv=%d\nacc_h=%d\nacc_s=%d\nacc_v=%d\nonboarded=%d\ncomic=%d,%d,%d,%d,%d,%d,%d\nview=%d,%d,%d,%d\ntscale=%d\naccpic=%d\nsndv=2\nwsize=%d\nrear=%d,%d\nautorot=%d\nnodecor=%d\nnotags=%d\nglowv=2\n",
+          cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
+          cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
+          cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.autorot, cfg.nodecor, cfg.notags);
+  mf_printf(&f, "vplayer=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
+
+  mf_printf(&f, "cspread=%d\n", cfg.cspread);
+  mf_printf(&f, "datediv=%d\nreader_light=%d,%d\nstreak=%d,%d,%d\n", cfg.datediv, cfg.rdim, cfg.rwarm, cfg.streak_day, cfg.streak_n, cfg.streak_best);
+  file_save(DATA "/config.txt", &f);
+}

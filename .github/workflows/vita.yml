@@ -1,0 +1,83 @@
+# Builds the PS Vita app (a VPK to install with VitaShell) in VitaSDK's own container, and
+# runs its vault core against the golden vaults (tests/fixtures: the same ones the PC and phone tests use).
+#
+# Trigger it by hand (Actions -> Build PS Vita -> Run workflow), or on a push to main or a pull request.
+name: Build PS Vita
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Also attach the VPK to this release (its tag, e.g. v1.2.0), replacing a VPK already there'
+        type: string
+        default: ''
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vita-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vpk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # (write, only to attach the VPK to a release when the run asks for it; see the last step)
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      # the vault core on the runner's own compiler first: the format must match the PC byte for byte
+      # (and the picture decoder, which needs the same image libraries the Vita build links)
+      - name: Vault core tests
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq libpng-dev libturbojpeg0-dev libjpeg-turbo8-dev libwebp-dev >/dev/null
+          sh tests/run.sh
+      # the app's own FFmpeg (VitaSDK's version and options, with the MP4 reader added: MP4s then play
+      # through FFmpeg and the Vita's H.264 hardware); built once, kept between runs
+      - uses: actions/cache@v4
+        with:
+          path: deps/ffmpeg
+          key: vita-ffmpeg-${{ hashFiles('tools/build-ffmpeg.sh') }}
+      - name: Build the app's FFmpeg
+        run: |
+          docker run --rm -v "$PWD":/w -w /w vitasdk/vitasdk:latest \
+            sh -c 'command -v xz >/dev/null || (apt-get update -qq && apt-get install -y -qq xz-utils curl) || apk add --no-cache xz curl; sh tools/build-ffmpeg.sh; chown -R '"$(id -u):$(id -g)"' deps'
+      - name: Build the VPK
+        # (Google Drive: the "TVs and Limited Input devices" key, when the repository has one as secrets)
+        env:
+          LEWD_VAULT_GOOGLE_TV_CLIENT_ID: ${{ secrets.LEWD_VAULT_GOOGLE_TV_CLIENT_ID }}
+          LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET: ${{ secrets.LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET }}
+        run: |
+          docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" -e LEWD_VAULT_GOOGLE_TV_CLIENT_ID -e LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET vitasdk/vitasdk:latest \
+            sh -c 'cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake && cmake --build build -j4'
+          cp build/LewdVault.vpk Lewd.Vault.Vita.vpk
+          ls -la Lewd.Vault.Vita.vpk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LewdVault-vpk
+          path: Lewd.Vault.Vita.vpk
+          if-no-files-found: error
+      # the test kit: a separate app (LWDT00001) beside the real one, a menu of tests and reports
+      # (src/app/testkit.c); for testing only, never attached to a release
+      - name: Build the test kit VPK
+        run: |
+          docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" vitasdk/vitasdk:latest \
+            sh -c 'cmake -S . -B build-test -DLV_TESTKIT=ON -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake && cmake --build build-test -j4'
+          cp build-test/LewdVaultTest.vpk Lewd.Vault.Vita.Test.vpk
+          ls -la Lewd.Vault.Vita.Test.vpk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LewdVault-test-kit-vpk
+          path: Lewd.Vault.Vita.Test.vpk
+          if-no-files-found: error
+      - name: Attach the VPK to the release
+        if: github.event_name == 'workflow_dispatch' && inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release }}
+        run: gh release upload "$TAG" Lewd.Vault.Vita.vpk --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,318 @@
+// The full view: opening videos off the drawing thread, showing an item, its resolution badge.
+// (part of main.c's one translation unit: #included there, in order; see main.c)
+// ----- the full view -----
+static int vk;           // position in shown
+static int slideshow;
+static int slide_next_k(void) {
+  if (nshown < 2 || vk < 0 || vk >= nshown) return -1;
+  if (ss.on) return ss.qstage == stage_now() && ss.qpos < ss.qn ? ss.q[ss.qpos] : -1; // (session_pick's next, unless the stage changes first)
+  if (cfg.shuffle) {
+    if (ss_pre_for != vk || ss_pre_k < 0 || ss_pre_k >= nshown || ss_pre_k == vk) { do ss_pre_k = (int)(rnd() % nshown); while (ss_pre_k == vk); ss_pre_for = vk; }
+    return ss_pre_k;
+  }
+  return (vk + 1) % nshown;
+}
+static unsigned slide_at;
+static float zoom = 1, pan_x, pan_y, swipe_x;
+static int details;      // the details sheet, pulled up like the phone's
+static float details_y;  // 0 hidden .. 1 up
+static unsigned chrome_until;
+static LvVideo *vid;
+static int vid_item = -1, vid_clip;
+static int64_t ab_a = -1, ab_b = -1; // the A-B loop (ms; -1: not set)
+static int64_t resume_to = -1;       // Continue watching: where to go once the video is open
+static float mo_x, mo_y;             // the slide's motion: which way it drifts (-1..1)
+static unsigned heart_at;            // (a double tap's heart, shown big for a moment)
+static unsigned view_started;
+static float pinch_d0, zoom0;
+static int tall_top;   // (a tall page just shown: it starts at its top)
+static float tall_v;   // (and a flick keeps it moving)
+
+// A video is closed at the start of the next frame, not in the middle of one: the frame being put
+// together may already draw its picture, which lives in the player's own memory.
+static LvVideo *closing[8];
+static int nclosing;
+static void video_close_later(LvVideo *v) {
+  if (!v) return;
+  if (nclosing < 8) closing[nclosing++] = v;
+  // (eight in one frame can't happen; if it did, a leak is better than a crash)
+}
+// (closed on a thread of their own: a software player's threads take a while to stop, and the screen
+// mustn't wait for them; it waits three frames first, so the GPU is surely done with the last picture)
+typedef struct { LvVideo *v; int64_t at_us; } CloseItem;
+static CloseItem to_close[16];
+static int nto_close, closer_on;
+static pthread_mutex_t cmx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t ccv = PTHREAD_COND_INITIALIZER;
+// ...and videos are opened there too (opening a file, reading its streams, starting its decoder: too
+// slow for the drawing thread): the full view asks, shows the thumbnail meanwhile, and takes the player
+// when it's ready, if it's still for the same picture (vopen_gen).
+static struct { char path[800], clip[800]; int loop, sys, web, post; uint8_t key[32]; int has_key, gen; } vopen_job; // (sys: the system player only)
+static volatile int vopen_want, vopen_gen, vopen_ready_gen = -1, vopen_ready_clip, vopen_ready_web, vopen_ready_post = -1, vopen_fail_gen = -1, vopen_fail_web;
+static LvVideo *volatile vopen_ready;
+static void vid_trail(const char *fmt, ...); // (web.c: the video trail on the card)
+static void *closer_main(void *arg) {
+  pin_to_core(2); // (off the drawing thread's core)
+  (void)arg;
+  for (;;) {
+    pthread_mutex_lock(&cmx);
+    while (!nto_close && !vopen_want) pthread_cond_wait(&ccv, &cmx);
+    // Always drain closed players BEFORE opening a new one (SceVideodec and sceAvPlayer are single-instance).
+    if (nto_close) {
+      CloseItem c = to_close[--nto_close];
+      pthread_mutex_unlock(&cmx);
+      int64_t wait_us = 50000LL - (int64_t)(sceKernelGetProcessTimeWide() - c.at_us);
+      if (wait_us > 0 && wait_us <= 50000LL) sceKernelDelayThread((SceUInt)wait_us);
+      lv_video_close(c.v);
+      continue;
+    }
+    typeof(vopen_job) j = vopen_job;
+    vopen_want = 0;
+    pthread_mutex_unlock(&cmx);
+    int clip = 0;
+    LvVideo *v = j.path[0] ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
+    if (!v && j.clip[0]) { v = lv_video_open(j.clip, j.has_key ? j.key : NULL, 1); clip = 1; }
+    if (j.web) vid_trail("open %s (%s): %s %dx%d", j.path, j.sys ? "system player" : "ours", v ? "ok" : "FAILED", v ? lv_video_width(v) : 0, v ? lv_video_height(v) : 0);
+    memset(j.key, 0, sizeof j.key);
+    pthread_mutex_lock(&cmx);
+    if (!v && j.gen == vopen_gen) { vopen_fail_gen = j.gen; vopen_fail_web = j.web; } // (nothing to play: the spinner stops)
+    if (v && j.gen == vopen_gen && !vopen_ready) { vopen_ready = v; vopen_ready_gen = j.gen; vopen_ready_clip = clip; vopen_ready_web = j.web; vopen_ready_post = j.post; v = NULL; }
+    pthread_mutex_unlock(&cmx);
+    if (v) lv_video_close(v); // (too late: another picture by now)
+  }
+  return NULL;
+}
+static int vopen_sys_next; // (the next open: through the system player)
+static void videos_close_now(void);
+static void closer_start(void);
+static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys) {
+  make_room(32u << 20); // (a player: its buffers and frames, ~25 MB)
+  videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
+  closer_start();
+  pthread_mutex_lock(&cmx);
+  vopen_gen++;
+  snprintf(vopen_job.path, sizeof vopen_job.path, "%s", path ? path : "");
+  snprintf(vopen_job.clip, sizeof vopen_job.clip, "%s", clip ? clip : "");
+  vopen_job.loop = loop;
+  vopen_job.sys = sys;
+  vopen_job.web = web;
+  vopen_job.post = post;
+  vopen_job.has_key = !web && vault.has_key;
+  if (vopen_job.has_key) memcpy(vopen_job.key, vault.key, 32);
+  vopen_job.gen = vopen_gen;
+  vopen_want = 1;
+  pthread_cond_signal(&ccv);
+  pthread_mutex_unlock(&cmx);
+}
+static void video_open_async(const char *path, const char *clip, int loop) {
+  int sys = vopen_sys_next;
+  vopen_sys_next = 0;
+  video_open_async_ex(path, clip, loop, 0, -1, sys);
+}
+static void web_video_open_async(const char *path, int post, int sys) {
+  video_open_async_ex(path, NULL, 1, 1, post, sys);
+}
+// (a player opened for a picture no longer shown, or not yet taken: let go)
+static void video_open_cancel(void) {
+  pthread_mutex_lock(&cmx);
+  vopen_gen++;
+  vopen_want = 0;
+  LvVideo *v = vopen_ready;
+  vopen_ready = NULL;
+  pthread_mutex_unlock(&cmx);
+  if (v) video_close_later(v);
+}
+static void closer_start(void) {
+  if (closer_on) return;
+  pthread_t t;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setstacksize(&at, 512 * 1024); // (it opens videos: FFmpeg and libvpx want room)
+  closer_on = pthread_create(&t, &at, closer_main, NULL) == 0 ? 1 : -1;
+}
+static const void *vs_of; // (the video the scrub strip's frames are of: forgotten when it closes)
+static void videos_close_now(void) {
+  if (!nclosing) return;
+  for (int k = 0; k < nclosing; k++) if (closing[k] == vs_of) vs_of = NULL;
+  closer_start();
+  pthread_mutex_lock(&cmx);
+  int64_t now = (int64_t)sceKernelGetProcessTimeWide();
+  for (int k = 0; k < nclosing; k++) {
+    if (closer_on == 1 && nto_close < 16) to_close[nto_close++] = (CloseItem){closing[k], now};
+    else { pthread_mutex_unlock(&cmx); vita2d_wait_rendering_done(); lv_video_close(closing[k]); pthread_mutex_lock(&cmx); }
+  }
+  nclosing = 0;
+  pthread_cond_signal(&ccv);
+  pthread_mutex_unlock(&cmx);
+}
+static void video_open_cancel(void);
+static void stop_video(void) {
+  video_open_cancel();
+  if (vid) {
+    // Continue watching: a real video left part-way (as the PC: after 20 s; forgotten near the end)
+    if (!vid_clip && vid_item >= 0 && vid_item < vault.n && resume_to < 0) {
+      uint64_t pos = lv_video_pos(vid), dur = lv_video_duration(vid);
+      if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
+      else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
+    }
+    video_close_later(vid);
+    vid = NULL;
+  }
+  vid_item = -1;
+  ab_a = ab_b = -1;
+  resume_to = -1;
+}
+static void account_time(void) {
+  if (view_started && vk < nshown) {
+    double secs = (frame_no - view_started) / 60.0;
+    lv_add_seconds(&vault, &vault.items[shown[vk]], secs);
+  }
+  view_started = 0;
+}
+static void vhero_reset(void);
+static void show_item(int k) {
+  vhero_reset(); // (a new one: not mid-swipe)
+  account_time();
+  stop_video();
+  if (nshown == 0) return;
+  int dir = k < vk ? -1 : 1;
+  k = (k % nshown + nshown) % nshown;
+  for (int n = 0; n < nshown && is_locked(shown[k]); n++) k = ((k + dir) % nshown + nshown) % nshown;
+  if (is_locked(shown[k])) return;
+  vk = k;
+  LvItem *it = &vault.items[shown[vk]];
+  zoom = 1; pan_x = pan_y = 0;
+  tall_top = 1; tall_v = 0;
+  big_hi_item = -1;
+  mo_x = (rnd() % 2001) / 1000.0f - 1; mo_y = (rnd() % 2001) / 1000.0f - 1;
+  char now[40];
+  now_iso(now, sizeof now);
+  lv_viewed(&vault, it, now);
+  view_started = frame_no;
+  slide_at = frame_no;
+  // a video: its own file if the Vita can play it (MP4), else its preview clip; a GIF: its clip
+  if (is_video(it) || is_gif(it)) {
+    char clip[800];
+    int can = is_video(it) && it->path && (ext_is(it->path, "mp4", "m4v", "mov") || ext_is(it->path, "webm", "mkv", NULL));
+    int has_clip = lv_clip_path(&vault, it, clip, sizeof clip);
+    if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
+  }
+  ask_big(shown[vk]);
+}
+// The full views' back button (the Library's and the Browser's): a round glass button with the back
+// arrow, big enough for a thumb, the whole corner answering a tap
+// (the full view's top row at the right: the Viewing button, the heart, the details' i; evenly apart,
+//  the heart on the same line as the others)
+#define VH_HEART_X (W - 38 - 13 - 18 - 25) // (i's left edge, a gap, the heart's radius)
+#define VH_HEART_Y 30
+#define VH_VIEW_RX (VH_HEART_X - 25 - 16)  // (the Viewing button ends a gap before the heart)
+static void fv_back_draw(int a) {
+  circle(38, 34, 25, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
+  circle(38, 34, 23, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
+  circle(38, 28, 15, with_alpha(TEXT, a / 16)); // (light from above)
+  icon("back", 37, 34, with_alpha(TEXT, a));
+}
+static int fv_back_hit(void) { return in.tap && in.tap_x < 70 && in.tap_y < 82; }
+// A picture's (or video's) resolution as a rank, by its pixels against the usual sizes:
+//   S+ 4K and up (8.3 MP)  ·  S 1440p and up, gold  ·  A+ about 1080p or a little over  ·  A a little
+//   under 1080p, green  ·  B+ about 720p, blue  ·  B  ·  C+  ·  C small, pink
+static const char *res_rank(int w, int h, unsigned *col) {
+  long long px = (long long)w * h;
+  if (px >= 8000000) { *col = RGBA(255, 214, 102, 255); return "S+"; }
+  if (px >= 3600000) { *col = RGBA(232, 185, 49, 255); return "S"; }
+  if (px >= 1900000) { *col = RGBA(110, 214, 140, 255); return "A+"; }
+  if (px >= 1300000) { *col = RGBA(76, 195, 107, 255); return "A"; }
+  if (px >= 850000) { *col = RGBA(90, 160, 240, 255); return "B+"; }
+  if (px >= 480000) { *col = RGBA(74, 128, 214, 255); return "B"; }
+  if (px >= 220000) { *col = RGBA(240, 120, 165, 255); return "C+"; }
+  *col = RGBA(232, 93, 138, 255); return "C";
+}
+// (the rank in a squircle beside the back button: its colour, a glassy top; S+ with a shine running
+//  across it)
+static unsigned res_info_at, res_drawn_at; // (the ranks box: open since; the badge last drawn)
+// (a tap for the badge: on it or its label, the ranks explained; while they show, any tap closes them)
+static int res_info_tap(void) {
+  if (!in.tap) return 0;
+  if (res_info_at) { res_info_at = 0; sfx(SFX_CLOSE); return 1; }
+  if (in.tap_x >= 70 && in.tap_x < 216 && in.tap_y < 58) { res_info_at = frame_no ? frame_no : 1; sfx(SFX_OPEN); return 1; }
+  return 0;
+}
+static int res_rel; // (the Library's badge: ranked against the vault's biggest picture, not the usual sizes)
+static long long vault_max_px(void) {
+  static long long mx; static int at_n = -1;
+  if (at_n != vault.n) { mx = 0; for (int i = 0; i < vault.n; i++) { long long p = (long long)vault.items[i].width * vault.items[i].height; if (p > mx) mx = p; } at_n = vault.n; }
+  return mx;
+}
+static void res_badge(int w, int h, int a) {
+  if (w <= 0 || h <= 0) return;
+  unsigned c;
+  long long mx = res_rel ? vault_max_px() : 0;
+  float boost = mx > 0 && mx < 8000000 ? 8000000.0f / mx : 1;
+  const char *r = res_rank((int)(w * sqrtf(boost)), (int)(h * sqrtf(boost) + 0.5f), &c);
+  float x = 74, y = 16, bw = 46, bh = 34;
+  rrect(x - 1, y + 2, bw + 2, bh, 12, with_alpha(RGBA(0, 0, 0, 255), a * 80 / 255));
+  rrect(x, y, bw, bh, 12, with_alpha(c, a));
+  rrect(x + 2, y + 2, bw - 4, bh * 0.42f, 9, with_alpha(RGBA(255, 255, 255, 255), a * 55 / 255));
+  if (r[0] == 'S' && r[1] == '+') { // (a shine sweeping across)
+    float sx = fmodf(frame_no * 1.6f, bw + 60) - 30;
+    if (sx > -10 && sx < bw - 4) rrect(x + fmaxf(2, sx), y + 2, fminf(10, bw - 2 - fmaxf(2, sx)), bh - 4, 4, with_alpha(RGBA(255, 255, 255, 255), a * 90 / 255));
+  }
+  text_center((int)(x + bw / 2), (int)(y + 24), with_alpha(RGBA(24, 16, 20, 255), a), 18, r);
+  // (what it is, beside it: "Quality" and its size; a tap on either opens the ranks explained)
+  char sz[32];
+  snprintf(sz, sizeof sz, "%d \xc3\x97 %d", w, h);
+  { int lw = text_w(11, sz), qw = text_w(12, "Quality"); if (qw > lw) lw = qw;
+    rrect(x + bw + 3, y, lw + 12, bh, 9, with_alpha(RGBA(0, 0, 0, 255), a * 70 / 255)); } // (a dim plate: readable on a bright picture)
+  text((int)(x + bw + 8), (int)y + 14, with_alpha(TEXT, a), 12, "Quality");
+  text((int)(x + bw + 8), (int)y + 29, with_alpha(TEXT, a * 170 / 255), 11, sz);
+  if (res_info_at && res_drawn_at + 1 < frame_no) res_info_at = 0; // (the controls were hidden: closed with them)
+  res_drawn_at = frame_no;
+  unsigned info_at = res_info_at;
+  if (!info_at) return;
+  static const struct { const char *r, *what; } RKREL[8] = {
+    {"S+", "your biggest"}, {"S", "near your biggest"}, {"A+", "over half of it"}, {"A", "about half"},
+    {"B+", "about a third"}, {"B", "about a fifth"}, {"C+", "a tenth or so"}, {"C", "smaller still"}};
+  static const struct { const char *r, *what; } RK[8] = {
+    {"S+", "4K and up"}, {"S", "1440p and up"}, {"A+", "about 1080p"}, {"A", "a little under 1080p"},
+    {"B+", "about 720p"}, {"B", "under 720p"}, {"C+", "small"}, {"C", "very small"}};
+  float u = fminf(1, (frame_no - info_at) / 10.0f), e = 1 - (1 - u) * (1 - u);
+  int ba = (int)(a * e), bx = (int)x, by = (int)(y + bh + 8 - (1 - e) * 10), bw2 = 236, bh2 = 40 + 8 * 20;
+  rrect(bx, by, bw2, bh2, 10, RGBA(0, 0, 0, ba * 150 / 255));
+  rrect(bx + 1, by + 1, bw2 - 2, 26, 9, with_alpha(TEXT, ba / 16));
+  text(bx + 12, by + 22, with_alpha(TEXT, ba), 13, res_rel ? "Quality: against your biggest" : "Quality: by its resolution");
+  for (int k = 0; k < 8; k++) {
+    unsigned kc;
+    static const int px[8] = {3840 * 2160, 2560 * 1440, 1920 * 1080, 1280 * 1024, 1280 * 720, 800 * 600, 640 * 400, 1};
+    res_rank(px[k], 1, &kc);
+    int ry = by + 34 + k * 20, on = !strcmp(RK[k].r, r);
+    if (on) rrect(bx + 6, ry, bw2 - 12, 19, 6, with_alpha(TEXT, ba / 8));
+    rrect(bx + 12, ry + 2, 30, 15, 5, with_alpha(kc, ba));
+    text_center(bx + 27, ry + 14, with_alpha(RGBA(24, 16, 20, 255), ba), 11, RK[k].r);
+    text(bx + 52, ry + 14, with_alpha(TEXT, on ? ba : ba * 190 / 255), 12, res_rel ? RKREL[k].what : RK[k].what);
+  }
+}
+static void fmt_time(uint64_t ms, char *o, size_t n);
+static unsigned resumed_at; static char resumed_msg[48]; // (a video carried on from where it was stopped: when, and from where)
+static unsigned beat_at; // (a heart just given: the screen's pink beat, since)
+// "Similar to this": the two tags of these that say most what it is: specific ones (a character, a
+// series: long, with underscores or brackets) before generic ones, never the generic ones of a list,
+// never one already searched for (exclude). out: "a b", or "" when there's none.
+static void similar_tags(const char *tags, const char *exclude, char *out, size_t cap) {
+  static const char *const GENERIC[] = {"1girl", "1boy", "2girls", "solo", "highres", "absurdres", "video", "animated", "sound", "tagme",
+    "mp4", "webm", "gif", "nude", "sex", "penis", "pussy", "breasts", "large_breasts", "nipples", "hentai", "anime", "uncensored", "censored",
+    "english", "japanese", "translated", "commentary", "3d", "2d", "looking_at_viewer", "blush", "smile", "open_mouth", NULL};
+  char b[2048], best[2][64] = {"", ""};
+  int score[2] = {-1, -1};
+  snprintf(b, sizeof b, "%s", tags ? tags : "");
+  for (char *s = strtok(b, " "); s; s = strtok(NULL, " ")) {
+    size_t n = strlen(s);
+    if (n < 3 || n > 60 || strchr(s, ':')) continue;
+    int skip = 0;
+    for (int g = 0; GENERIC[g] && !skip; g++) skip = !strcasecmp(s, GENERIC[g]);
+    if (skip || (exclude && strcasestr(exclude, s))) continue;
+    int sc = (int)n + (strchr(s, '(') ? 20 : 0) + (strchr(s, '_') ? 6 : 0);
+    if (sc > score[0]) { score[1] = score[0]; memcpy(best[1], best[0], 64); score[0] = sc; snprintf(best[0], 64, "%s", s); }
+    else if (sc > score[1]) { score[1] = sc; snprintf(best[1], 64, "%s", s); }
+  }
+  snprintf(out, cap, "%s%s%s", best[0], best[1][0] ? " " : "", best[1]);
+}

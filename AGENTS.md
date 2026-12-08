@@ -1,0 +1,27 @@
+# AGENTS.md
+
+Notes for anyone (person or AI) working in this repository. Keep it short and true.
+
+## What this is
+
+Lewd Vault for PS Vita: a native viewer (C, vita2d, a VPK) for the vault folder of the main
+[Lewd Vault](https://github.com/Mousyexp/Lewd-Vault) app (Windows, iOS, Android). `README.md` covers
+the features, building it and the code layout. `src/core` and `src/media` compile on their own;
+`src/main.c` `#include`s `src/app/*.c` and `src/screens/*.c` in a fixed order (one translation unit),
+so order matters there.
+
+## Rules
+
+- **The vault format must not change.** `index.csv`/`views.csv` (BOM, CRLF), the `_app/` layout, the
+  file names and the `LVX1` encryption are shared with the PC and the phones. `tests/fixtures` holds
+  the main repository's golden vaults byte for byte (`-text` in `.gitattributes`); when they change
+  there, copy them here again.
+- No secrets in the repository. The Google Drive key is a build-time secret
+  (`LEWD_VAULT_GOOGLE_TV_CLIENT_ID` / `_SECRET`, repository secrets for CI).
+
+## Checking your work
+
+- `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, and the GIF
+  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers).
+- The VPKs (the app, and the test kit with `-DLV_TESTKIT=ON`) are built by
+  `.github/workflows/vita.yml` in VitaSDK's Docker image; `README.md`, "Building it", has the commands.

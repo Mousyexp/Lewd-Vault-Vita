@@ -1,0 +1,15 @@
+# keep text files with LF line endings on every checkout
+* text=auto eol=lf
+# The golden vaults are byte-exact specimens (the CRLF the app writes, encrypted bytes): no line-ending
+# conversion, ever.
+tests/fixtures/** -text
+*.png binary
+*.webp binary
+*.ogg binary
+*.mp3 binary
+*.wav binary
+*.ttf binary
+*.bin binary
+# (the GIF and picture decoder tests: saved files and the pixels they decode to, byte for byte)
+tests/gif/** binary
+tests/image/** binary
