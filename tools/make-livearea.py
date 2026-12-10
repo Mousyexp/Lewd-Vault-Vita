@@ -2,7 +2,7 @@
 #   sce_sys/icon0.png                    128 x 128  the bubble on the home screen
 #   sce_sys/pic0.png                     960 x 544  the cover art behind the LiveArea
 #   (the LiveArea page: tools/make-livearea.mjs)
-#   splash.png                           256 x 256  the heart the app's own loading screen draws
+#   (splash.png, the loading screen's heart as line art: tools/make-logo.py)
 # The system wants the sce_sys ones as 8-bit palette PNGs. Run with python3 (Pillow).
 import math, os, random
 from PIL import Image, ImageDraw, ImageFilter
@@ -62,6 +62,4 @@ pal(c, 'sce_sys/pic0.png')
 
 # (the LiveArea page itself, bg.png, startup.png and its frames: tools/make-livearea.mjs)
 
-# the loading screen's heart (full colour, its own alpha)
-heart.resize((256, 256), Image.LANCZOS).save(os.path.join(root, 'splash.png'), optimize=True)
 print('Vita pictures made')

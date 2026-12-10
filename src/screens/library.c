@@ -1,4 +1,9 @@
-// The Library: the hero row, the Favorited and Saved rows, the scroll bar, the grid.
+// (room above the grid's first row: the chosen card lifts 3, grows 3, and its ring's glow reaches 6 past
+//  that; 14 keeps all of it below the top bar)
+#define LIB_PAD 14
+static void lib_preview_tick(int item); // (viewer.c: the video under the cursor's preview)
+static void lib_preview_draw(int i, float x, float y, float w, float h, int round);
+// The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 
 // ----- the hero row over All: Continue watching, then Recently appreciated (♥) -----
@@ -136,6 +141,9 @@ static int frow_draw(float y) {
 // its buttons (before the hero row's): 1 if it took them, 2 if one was opened
 static int frow_input(void) {
   if (!nfrow) { frow_on = 0; return 0; }
+  // (a finger on the screen: touch takes over, the row lets go of the D-pad's choice; held, it pulled
+  //  the page back to the top every frame and a drag fought it)
+  if (in.touching || in.back_on) frow_on = 0;
   if (frow_sel >= nfrow) frow_sel = nfrow - 1;
   if (!frow_on) {
     int from_hero = nlhero && lhero_on, from_grid = !nlhero && sel >= 0 && sel < lgrid.n && lgrid.row[sel] == 0;
@@ -169,6 +177,7 @@ static int frow_input(void) {
 // its input (before the grid's): 1 if it took the buttons this frame
 static int lhero_input(void) {
   if (!nlhero) return 0;
+  if (in.touching || in.back_on) lhero_on = 0; // (as the Favorited row's: touch, or the rear pad, takes over)
   if (!lhero_on) {
     // (↑ from the first row of the grid: into it)
     if ((in.pressed & SCE_CTRL_UP) && sel >= 0 && sel < lgrid.n && lgrid.row[sel] == 0) {
@@ -256,73 +265,34 @@ static int lhero_draw(float y, int *want, int nwant_max) {
   return nw;
 }
 
-// The thick scroll bar (Settings and the Library): a dark rounded tube, lit faintly down its middle,
-// with ▲ and ▼ at its ends and a short handle of the accent; while dragged, a bubble beside the
-// handle says where (a section, a month). f: 0 at the top, 1 at the foot.
-// glassy: the Library's, in the same glass as its sort and filter pills, its bubble on the right (it
-// sits at the left)
-static void tube_bar_ex(float x, float bt, float bh2, float f, int drag, const char *label, int glassy) {
+// The thick scroll bar (Settings'): a dark rounded tube, lit faintly down its middle, with ▲ and ▼
+// at its ends and a short handle of the accent; while dragged, a bubble beside the handle says where
+// (a section). f: 0 at the top, 1 at the foot. (The Library has none: its page is moved by touch, the
+// sticks and the D-pad.)
+static void tube_bar(float x, float bt, float bh2, float f, int drag, const char *label) {
   const float tw2 = drag ? 26.25f : 25;
   if (drag) x -= 1.25f;
-  if (glassy) {
-    float tx = x, ty = bt - 20, th = bh2 + 40, r = 12;
-    rrect(tx, ty + 1.5f, tw2, th, r, RGBA(0, 0, 0, 36));                                       // (its shadow)
-    rrect(tx, ty, tw2, th, r, with_alpha(TEXT, 30));                                           // (its rim)
-    rrect(tx + 1, ty + 1, tw2 - 2, th - 2, r - 1, with_alpha(mix_col(SURF2, ACC, 0.32f), 235)); // (the glass)
-    for (int k = 0; k < 4; k++) { float lw = (tw2 - 2) * (0.62f - k * 0.13f); rrect(tx + 1, ty + 1 + k * 2, lw, th - 2 - k * 4, fminf(r - 1, lw / 2), with_alpha(TEXT, 7)); } // (light from its left)
-    { float cx = x + tw2 / 2, cy = bt - 13; for (int q = 0; q < 5; q++) vita2d_draw_rectangle(cx - 0.5f - q, cy + q, 1 + q * 2, 1, with_alpha(TEXT, 150)); } // (▲)
-    { float cx = x + tw2 / 2, cy = bt + bh2 + 9; for (int q = 0; q < 5; q++) vita2d_draw_rectangle(cx - 4.5f + q, cy + q, 9 - q * 2, 1, with_alpha(TEXT, 150)); } // (▼)
-  } else {
-    unsigned dk = with_alpha(mix_col(with_alpha(BG, 255), RGBA(0, 0, 0, 255), 0.35f), 255);
-    rrect(x - 1, bt - 21, tw2 + 2, bh2 + 42, 13, RGBA(0, 0, 0, 140));
-    rrect(x, bt - 20, tw2, bh2 + 40, 12, mix_col(dk, TEXT, 0.10f));
-    for (int j = 1; j <= 4; j++) rrect(x + 1 + j * 2, bt - 19 + j, tw2 - 2 - j * 4, bh2 + 38 - j * 2, 11 - j, RGBA(255, 255, 255, 7));
-    rrect(x + 1, bt - 19, tw2 - 2, 10, 9, RGBA(0, 0, 0, 60)); // (shade at its top: it's hollow)
-    { float cx = x + tw2 / 2, cy = bt - 13; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 0.5f - r, cy + r, 1 + r * 2, 1, with_alpha(TEXT, 130)); } // (▲)
-    { float cx = x + tw2 / 2, cy = bt + bh2 + 9; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 4.5f + r, cy + r, 9 - r * 2, 1, with_alpha(TEXT, 130)); } // (▼)
-  }
+  unsigned dk = with_alpha(mix_col(with_alpha(BG, 255), RGBA(0, 0, 0, 255), 0.35f), 255);
+  rrect(x - 1, bt - 21, tw2 + 2, bh2 + 42, 13, RGBA(0, 0, 0, 140));
+  rrect(x, bt - 20, tw2, bh2 + 40, 12, mix_col(dk, TEXT, 0.10f));
+  for (int j = 1; j <= 4; j++) rrect(x + 1 + j * 2, bt - 19 + j, tw2 - 2 - j * 4, bh2 + 38 - j * 2, 11 - j, RGBA(255, 255, 255, 7));
+  rrect(x + 1, bt - 19, tw2 - 2, 10, 9, RGBA(0, 0, 0, 60)); // (shade at its top: it's hollow)
+  { float cx = x + tw2 / 2, cy = bt - 13; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 0.5f - r, cy + r, 1 + r * 2, 1, with_alpha(TEXT, 130)); } // (▲)
+  { float cx = x + tw2 / 2, cy = bt + bh2 + 9; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 4.5f + r, cy + r, 9 - r * 2, 1, with_alpha(TEXT, 130)); } // (▼)
   f = fminf(1, fmaxf(0, f));
   float th2 = 30, ty2 = bt + (bh2 - th2) * f;
   float g = drag ? 2 : 0, hx = x + 3 - g, hw = tw2 - 6 + g * 2;
-  rrect(hx, ty2 + 2, hw, th2, 9, RGBA(0, 0, 0, glassy ? 60 : 100));
-  rrect(hx, ty2, hw, th2, 9, mix_col(ACC, RGBA(0, 0, 0, 255), glassy ? 0.15f : 0.35f));
+  rrect(hx, ty2 + 2, hw, th2, 9, RGBA(0, 0, 0, 100));
+  rrect(hx, ty2, hw, th2, 9, mix_col(ACC, RGBA(0, 0, 0, 255), 0.35f));
   for (int j = 1; j <= 4; j++) rrect(hx + j * 1.5f, ty2 + 1, hw - j * 3, th2 - 2, 9 - j, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), fmaxf(0, 0.35f - j * 0.085f)), 255));
   rrect(hx + hw * 0.36f, ty2 + 3, hw * 0.16f, th2 - 6, 2, RGBA(255, 255, 255, 70)); // (the light along it)
   for (int r = -1; r <= 1; r++) vita2d_draw_rectangle(hx + 5, ty2 + th2 / 2 + r * 4, hw - 10, 1, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.5f), 200)); // (ridges)
   if (drag && label && label[0]) {
-    int bw2 = text_w(15, label) + 28, bx2 = glassy ? (int)(x + tw2 + 10) : (int)x - bw2 - 10, by2 = (int)(ty2 + th2 / 2 - 17);
+    int bw2 = text_w(15, label) + 28, bx2 = (int)x - bw2 - 10, by2 = (int)(ty2 + th2 / 2 - 17);
     rrect(bx2, by2, bw2, 34, 12, RGBA(0, 0, 0, 160));
-    if (glassy) for (int r = 0; r < 6; r++) vita2d_draw_rectangle(bx2 - 6 + r, by2 + 11 + r, 6 - r, 1, RGBA(0, 0, 0, 160)); // (its point, at the left)
-    else for (int r = 0; r < 6; r++) vita2d_draw_rectangle(bx2 + bw2, by2 + 11 + r, 6 - r, 1, RGBA(0, 0, 0, 160)); // (its point)
+    for (int r = 0; r < 6; r++) vita2d_draw_rectangle(bx2 + bw2, by2 + 11 + r, 6 - r, 1, RGBA(0, 0, 0, 160)); // (its point)
     text(bx2 + 14, by2 + 23, TEXT, 15, label);
   }
-}
-static void tube_bar(float x, float bt, float bh2, float f, int drag, const char *label) { tube_bar_ex(x, bt, bh2, f, drag, label, 0); }
-// the Library's: held and dragged, it flings through everything, the month (by date) or how far along beside it
-static int lib_sb_drag;
-static int lib_sb_input(float max_scroll) {
-  const float bt = TOP + 34, bh2 = H - BAR - 26 - bt;
-  if (max_scroll <= 0) { lib_sb_drag = 0; return 0; }
-  if (in.touching && !lib_sb_drag && in.down_x < LIB_SB + 12 && in.down_y > TOP && in.down_y < H - BAR && frame_no - in.down_frame < 2) lib_sb_drag = 1;
-  if (!in.touching) lib_sb_drag = 0;
-  if (!lib_sb_drag) return 0;
-  float f = fminf(fmaxf((in.ty - bt - 15) / (bh2 - 30), 0), 1);
-  scroll = f * max_scroll; scroll_v = 0;
-  return 1;
-}
-static void month_of(const char *added, char *out, size_t cap); // (library_tools.c)
-static void lib_sb_draw(float max_scroll) {
-  if (max_scroll <= 0) return;
-  const float bt = TOP + 34, bh2 = H - BAR - 26 - bt;
-  char m[40] = "";
-  if (lib_sb_drag) {
-    int k = grid_first(&lgrid, scroll);
-    if (k < nshown) {
-      if (cfg.sort == 0 || cfg.sort == 1) month_of(vault.items[shown[k]].added, m, sizeof m);
-      else snprintf(m, sizeof m, "%d of %d", k + 1, nshown);
-    }
-  }
-  tube_bar_ex(5, bt, bh2, scroll / max_scroll, lib_sb_drag, m, 1);
 }
 
 static int last_top_row = -1;
@@ -330,28 +300,29 @@ static int last_top_row = -1;
 static int lib_card_at(int px, int py) {
   for (int k = grid_first(&lgrid, scroll - 8); k < lgrid.n && k < nshown; k++) {
     Rect r = lgrid.r[k];
-    float ry = TOP + 6 + r.y - scroll;
+    float ry = TOP + LIB_PAD + r.y - scroll;
     if (ry > H) break;
     if (px >= r.x && px < r.x + r.w && py >= ry && py < ry + r.h) return k;
   }
   return -1;
 }
 static void draw_library(void) {
-  float content = lgrid.height + 12;
+  float content = lgrid.height + LIB_PAD + 6;
   float view_h = H - TOP - BAR;
   float max_scroll = fmaxf(0, content - view_h);
   // a sheet open: the grid stays drawn but doesn't take the buttons or touch
   if (side_gesture()) { in.tap = 0; in.touching = 0; in.flicked = 0; }
   Input saved_in = in;
   int sheet_up = lsheet != LS_NONE || side_open || side_t > 0;
-  if (sheet_up) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.dbl = 0; }
+  if (sheet_up) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.dbl = 0; }
+  // (the left stick moves the selection, as the D-pad: before the Favorited and hero rows take their
+  //  buttons, so it goes up into them, along them and back down as the D-pad does)
+  in.pressed |= stick_dirs(); // (a sheet up: the stick is cleared above, so this lets go of its repeat)
   if (!sheet_up && frow_input() == 2) { in = saved_in; return; }
   if (!sheet_up && lhero_input() == 2) { in = saved_in; return; }
   Input peek_in = in; int peeking = peek_k >= 0; // (a card's peek up: the grid stays still under it)
   if (peeking) { in.touching = 0; in.tap = 0; in.flicked = 0; in.pressed = 0; in.dbl = 0; in.ly = 0; in.lx = 0; }
   int open_now = sheet_up ? 0 : lib_cross();
-  int fast = sheet_up ? 0 : lib_sb_input(max_scroll);
-  if (fast) { in.touching = 0; in.tap = 0; }
 
   // --- moving: touch drag and flick, the stick, the D-pad selection ---
   // (two fingers pinched apart or together: the cards a size bigger or smaller, the three sizes the
@@ -371,7 +342,7 @@ static void draw_library(void) {
           float ay = my;
           for (int k = grid_first(&lgrid, scroll - 8); k < lgrid.n; k++) {
             Rect r = lgrid.r[k];
-            float ry = TOP + 6 + r.y - scroll;
+            float ry = TOP + LIB_PAD + r.y - scroll;
             if (ry > H) break;
             if (mx >= r.x && mx < r.x + r.w && my >= ry && my < ry + r.h) { anchor = k; ay = ry; break; }
           }
@@ -379,7 +350,7 @@ static void draw_library(void) {
           lf.size = ns;
           pop_hit(1); // (the card size's button pops, as a tap on it does)
           relayout(); // (the same cards, a new size: not filtered and sorted again)
-          if (anchor >= 0 && anchor < lgrid.n) { scroll = TOP + 6 + lgrid.r[anchor].y - ay; sel = anchor; }
+          if (anchor >= 0 && anchor < lgrid.n) { scroll = TOP + LIB_PAD + lgrid.r[anchor].y - ay; sel = anchor; }
           sfx(SFX_TOGGLE);
           say(SIZES[ns]);
         }
@@ -389,8 +360,8 @@ static void draw_library(void) {
   }
   // (a sideways drag in the hero row moves it, not the page)
   float hoff = nfrow ? FROW_H : 0;
-  int hero_drag = (nlhero && in.touching && in.down_y > TOP + 6 - scroll + hoff + 24 && in.down_y < TOP + 6 - scroll + hoff + 24 + LHERO_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y))
-                || (nfrow && in.touching && in.down_y > TOP + 6 - scroll + 24 && in.down_y < TOP + 6 - scroll + 24 + FROW_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y));
+  int hero_drag = (nlhero && in.touching && in.down_y > TOP + LIB_PAD - scroll + hoff + 24 && in.down_y < TOP + LIB_PAD - scroll + hoff + 24 + LHERO_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y))
+                || (nfrow && in.touching && in.down_y > TOP + LIB_PAD - scroll + 24 && in.down_y < TOP + LIB_PAD - scroll + 24 + FROW_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y));
   // (choosing many: a drag that starts sideways on a card paints the choice over every card it
   //  crosses; up and down still scroll)
   {
@@ -412,7 +383,6 @@ static void draw_library(void) {
   scroll_v *= decay(0.94f);
   if (fabsf(scroll_v) < 0.2f) scroll_v = 0;
   scroll -= in.bdy * 1.5f;
-  in.pressed |= stick_dirs(); // (the left stick moves the selection, as the D-pad)
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP)) {
     int v = sel_in_view(&lgrid, sel, scroll, view_h);
     if (v >= 0 && v != sel) { sel = v; in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP); sfx(SFX_TICK); }
@@ -453,7 +423,7 @@ static void draw_library(void) {
   if (scroll > max_scroll) { scroll = in.touching ? scroll : max_scroll + (scroll - max_scroll) * 0.7f; if (!in.touching) scroll_v = 0; }
   {
     static float last;
-    if (!sheet_up && !fast) chrome_follow(scroll - last, scroll);
+    if (!sheet_up) chrome_follow(scroll - last, scroll);
     if (sheet_up) chrome_target = 0;
     last = scroll;
   }
@@ -462,11 +432,17 @@ static void draw_library(void) {
   // --- the grid ---
   int first = grid_first(&lgrid, scroll - 8);
   // (a soft tick each time a row of pictures passes the top, as the Vita's own lists do)
-  if (first < lgrid.n && lgrid.row[first] != last_top_row) { if (last_top_row >= 0 && (in.ly && !in.touching)) sfx(SFX_TICK); last_top_row = lgrid.row[first]; }
+  // (a row going by: a tick, while the stick moves the page or it's been flung; the ticks follow the
+  //  speed (sfx.c), and a fast run that stops gets one soft landing tick)
+  {
+    int coasting = !in.touching && fabsf(scroll_v) > 3;
+    if (first < lgrid.n && lgrid.row[first] != last_top_row) { if (last_top_row >= 0 && ((in.ly && !in.touching) || coasting)) sfx(SFX_TICK); last_top_row = lgrid.row[first]; }
+    if (!in.ly && !coasting && !in.touching) sfx_scroll_settle();
+  }
   int wanted[64], nw = 0, last = first;
   // (flung fast: the cards in passing aren't decoded for nothing, they show their loading rings; the
   //  ones where it'll stop are asked for instead, below)
-  int flinging = fabsf(scroll_v) > 30 || fast;
+  int flinging = fabsf(scroll_v) > 30;
   float fr_x = -1, fr_y = 0, fr_w = 0, fr_h = 0;
   { // (the grid filled anew: another mode, order, category or search, or another vault: its cards rise in in turn)
     static int s_mode = -9, s_sort = -9, s_cat = -9, s_smart = -9, s_vgen = -9, s_book = -9; static char s_q[64];
@@ -479,7 +455,7 @@ static void draw_library(void) {
   }
   if (frow_seen_ver != frow_ver()) refilter_wanted = 1; // (a favourite added or taken off: the row again)
   {
-    float y0 = TOP + 6 - scroll;
+    float y0 = TOP + LIB_PAD - scroll;
     if (frow_draw(y0) < 0) { in = saved_in; return; }
     float hy0 = y0 + (nfrow ? FROW_H : 0);
     int hn = lhero_draw(hy0, wanted, 16);
@@ -496,10 +472,18 @@ static void draw_library(void) {
       }
     }
   }
+  { // (the video under the cursor, rested on: its preview plays on the card; viewer.c)
+    int pv = -1;
+    if (sel >= 0 && sel < nshown && !in.touching && !lhero_on && !frow_on && !sheet_up && !selecting && !flinging && screen == S_LIBRARY) {
+      int i = shown[sel];
+      if (is_video(&vault.items[i]) && !is_locked(i)) pv = i;
+    }
+    lib_preview_tick(pv);
+  }
   for (int k = first; k < nshown && k < lgrid.n; k++) {
     int i = shown[k];
     Rect rc = lgrid.r[k];
-    float x = rc.x, y = TOP + 6 + rc.y - scroll, cw = rc.w, ch = rc.h;
+    float x = rc.x, y = TOP + LIB_PAD + rc.y - scroll, cw = rc.w, ch = rc.h;
     if (book_shelf) { x += 7; y += 7; cw -= 14; ch -= 14; } // (the Comics shelf: room between the books)
     if (y > H) break;
     last = k + 1;
@@ -553,6 +537,7 @@ static void draw_library(void) {
         if (!flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; }
       }
     }
+    if (is_video(it)) lib_preview_draw(i, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, on); // (its preview over it, when there is one)
     if (is_video(it) || is_gif(it)) {
       char d[24];
       if (is_gif(it)) snprintf(d, sizeof d, "GIF");
@@ -669,37 +654,41 @@ static void draw_library(void) {
   // (flung: where it'll stop is known from the start, the slowing being the same each frame: scroll +
   //  speed / (1 - 0.94). The cards there are asked for now, so they're ready as it lands, and none of
   //  the ones flown past are decoded for nothing)
-  else if (!fast && !in.touching && scroll_v != 0) {
+  else if (!in.touching && scroll_v != 0) {
     float land = fminf(fmaxf(scroll + scroll_v / 0.06f, 0), max_scroll);
     for (int k = grid_first(&lgrid, land - 8); k < nshown && k < lgrid.n && nw < 64; k++) {
-      if (TOP + 6 + lgrid.r[k].y - land > H) break;
+      if (TOP + LIB_PAD + lgrid.r[k].y - land > H) break;
       if (!thumb_of(shown[k]) && tstate[shown[k]] != 3) { want_size(shown[k], lgrid.r[k].w, lgrid.r[k].h); wanted[nw++] = shown[k]; }
     }
   }
   ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)
   PT("lib: grid");
-  if (!nshown) {
+  // (nothing to show: no saved ones, and no favourites in a row above either; with favourites there,
+  //  the row is what's shown, not "empty" over it)
+  if (!nshown && !nfrow && !nlhero) {
     if (cfg.lmode == 3 && !query[0]) {
       empty_mark("big_book", W / 2, TOP + 80, ACC);
       text_center(W / 2, TOP + 150, DIM, 20, "No comics yet");
       text_center(W / 2, TOP + 180, FAINT, 16, "Save a chapter from the Comics tab, or give a collection the category Comics");
+    } else if ((cfg.lmode == 2 || cfg.lmode == 4) && vault.n > 0 && !query[0]) {
+      empty_mark("big_tray", W / 2, TOP + 80, ACC);
+      text_center(W / 2, TOP + 150, DIM, 20, cfg.lmode == 2 ? "No clips yet" : "No episodes yet");
+      text_center(W / 2, TOP + 180, FAINT, 16, cfg.lmode == 2 ? "Short videos you save from the Browser's Clips land here"
+                                                               : "Videos ten minutes or longer, from the Browser's Episodes, land here");
     } else if (vault.n == 0 && !query[0]) {
-      // (a new vault: where things come from)
-      decor_draw(DEC_TEARJU, W - 150, H - 70, 300 * (1 + 0.015f * sinf(frame_no * 0.035f)), -150); // (still, faint, breathing slowly) // (still, and fainter: a negative alpha) // (one of the girls, waiting by it)
+      // (a new vault: where things come from, one of the girls standing by it, still)
+      decor_draw(DEC_TEARJU, W - 150, H - 70, 300, -150); // (a negative alpha: still, no breathing, bobbing or bounce)
       empty_mark("big_tray", W / 2, TOP + 70, ACC);
       text_center(W / 2, TOP + 140, TEXT, 22, "Your vault is empty");
       text_center(W / 2, TOP + 172, DIM, 16, "Find pictures and videos in the Browser and save them here,");
       text_center(W / 2, TOP + 196, DIM, 16, "or save comics from the Comics tab.");
     } else { // (only here: the cases above say their own, not this over them)
-      decor_draw(query[0] ? DEC_CROPTOP : DEC_SONICO, W - 140, H - BAR + 6, 260, 255); // (it breathes by itself)
+      decor_draw(query[0] ? DEC_CROPTOP : DEC_SONICO, W - 140, H - BAR + 6, 260, -255); // (still, as above)
       empty_mark(query[0] ? "big_search" : "big_tray", W / 2, TOP + 80, ACC);
       text_center(W / 2, TOP + 150, DIM, 20, query[0] ? "Nothing matches that search" : "Nothing here");
       if (query[0]) text_center(W / 2, TOP + 180, FAINT, 16, "Tap Library below to see everything again");
     }
   }
-  // the scroll bar: one, thick, as Settings' (the month beside it while it's dragged)
-  lib_sb_draw(max_scroll);
-
   PT("lib: empty+bar");
   // --- the top: one row of large buttons (tucked away while scrolling down) ---
   int hy = HDR_Y;
@@ -715,16 +704,18 @@ static void draw_library(void) {
   } else {
     title_end = 10 + draw_modes(10, hy + 9) + 10;
     // the category: one button, its list opening under it
-    cat_at = title_end; // (drawn once the right side is laid out: as wide as the room left, up to 180)
+    cat_at = title_end; // (drawn once the right side is laid out: always CAT_W wide)
   }
-  char kl[64];
+  // (fixed sizes, so the row never moves: whatever the sort, the category's name or the filters, each
+  //  button keeps its width and place, a long name cut short with an ellipsis; the small buttons share
+  //  the gap between the two sides evenly)
+  enum { CAT_W = 160, SORT_W = 132, FILT_W = 112 };
   int nf = (cfg.kind != 0) + (lf.nsfw_max != 0) + (lf.stars_min != 0) + (lf.album != 0) + (lf.coll[0] != 0 && !book_inside);
-  if (nf) snprintf(kl, sizeof kl, "Filters \u00b7 %d", nf); else snprintf(kl, sizeof kl, "Filters");
   int hb;
   sx -= stats_corner() + 2; // (Your stats, in the corner)
   // (the favourites, kept as links: a row of their own at the top of the page, "Favorited")
   if (!book_inside) {
-    sx -= head_button(sx, "sort", SORTS[cfg.sort], SURF2, &hb) + 8;
+    sx -= head_button_w(sx, "sort", SORTS[cfg.sort], SURF2, SORT_W, &hb) + 8;
     if (hb) { sfx(SFX_OPEN); lsheet = LS_SORT; lsheet_sel = cfg.sort; }
     // (△: choosing starts, with the one the cursor is on picked)
     else if (!selecting && (in.pressed & SCE_CTRL_TRIANGLE) && nshown && sel >= 0 && sel < nshown) {
@@ -733,28 +724,75 @@ static void draw_library(void) {
       in.pressed &= ~SCE_CTRL_TRIANGLE;
     }
   }
-  if (nf) { // (one tap clears them all)
-    int cx2 = sx - 46, cy2 = HDR_Y + 9;
-    rrect(cx2, cy2, 46, 46, 23, with_alpha(ACC, 80));
-    icon_sc("xmark", cx2 + 23, cy2 + 23, 1.2f, TEXT);
-    if (hit(cx2, cy2 - 4, 46, 54)) { sfx(SFX_CLOSE); cfg.kind = 0; lf.nsfw_max = 0; lf.stars_min = 0; lf.album = 0; if (!book_inside) lf.coll[0] = 0; refilter(); say("Filters cleared"); }
-    sx -= 54;
+  sx -= head_button_w(sx, "sliders", "Filters", nf ? with_alpha(ACC, 110) : SURF2, FILT_W, &hb) + 8;
+  if (nf) { // (how many are on: a small badge on its icon, not in its name, so it stays the same width)
+    char nb[8]; snprintf(nb, sizeof nb, "%d", nf);
+    float bx = sx + 8 + 36, by = HDR_Y + 17;
+    circle(bx, by + 1, 10, RGBA(0, 0, 0, 90));
+    circle(bx, by, 10, ACC);
+    text_center((int)bx, (int)by + 5, RGBA(20, 12, 16, 255), 12, nb);
   }
-  sx -= head_button(sx, "sliders", kl, nf ? with_alpha(ACC, 110) : SURF2, &hb) + 8;
   if (hb || (!selecting && (in.pressed & SCE_CTRL_SQUARE))) { sfx(SFX_OPEN); head_pop("sliders"); lsheet = LS_FILTERS; lsheet_sel = 0; }
-  sx -= online_inset(sx) + 8; // (the connection, left of Filters: a small pressed-in button, green or red)
+  if (cat_at >= 0) { // the category: one button, always CAT_W wide, its list opening under it
+    char cl[80];
+    snprintf(cl, sizeof cl, "%s", smart ? SMART[smart - 1] : cat < 0 ? "All categories" : vault.cats[cat]);
+    int cw = CAT_W;
+    rrect(cat_at, hy + 9, cw, 46, 23, cat < 0 && !smart ? SURF2 : with_alpha(ACC, 110));
+    text_fit(cat_at + 16, hy + 38, TEXT, 17, cl, cw - 40);
+    icon("chev_r", cat_at + cw - 18, hy + 32, DIM);
+    if (hit(cat_at, hy + 4, cw, 56)) { sfx(SFX_OPEN); lsheet = LS_CATS; lsheet_sel = cat + 1; cats_x = cat_at; }
+    title_end = cat_at + cw + 10;
+  }
+  // (the count, small, just after the category; in a book, the book's name and its pages)
+  char info[200];
+  if (book_inside) snprintf(info, sizeof info, "%s · %d pages", lf.coll, nshown);
+  else snprintf(info, sizeof info, "%d", nshown);
+  int info_w = book_inside ? 0 : text_w(14, info);
+  // (between the two sides: a search, the bin, the card size, the connection, and the clear-filters ✕,
+  //  spread evenly over the gap, the same room between each and at both ends; in a book, kept to the
+  //  right, the book's name using what's left)
+  enum { MI_QUERY, MI_BIN, MI_GRID, MI_WIFI, MI_CLEAR, MI_N };
+  int mw[MI_N] = {0, INSET_D, INSET_D, INSET_D, nf ? 46 : 0};
+  int gap_l = title_end + info_w, gap_r = sx + 8; // (from the count to Filters' edge)
+  {
+    int room = gap_r - gap_l - 3 * INSET_D - mw[MI_CLEAR];
+    if (query[0] && room > 120) mw[MI_QUERY] = room - 60 < 150 ? room - 60 : 150;
+  }
+  int mx[MI_N], n_on = 0, tot = 0;
+  for (int k = 0; k < MI_N; k++) if (mw[k]) { n_on++; tot += mw[k]; }
+  {
+    float g = book_inside ? 8 : (gap_r - gap_l - tot) / (float)(n_on + 1);
+    if (g < 6) g = 6;
+    float x = book_inside ? gap_r - tot - g * n_on : gap_l + g;
+    for (int k = 0; k < MI_N; k++) if (mw[k]) { mx[k] = (int)roundf(x); x += mw[k] + g; }
+    if (book_inside) gap_r = mx[MI_BIN] - 8;
+  }
+  if (mw[MI_QUERY]) {
+    char q[160];
+    snprintf(q, sizeof q, "“%.12s%s”", query, strlen(query) > 12 ? "…" : "");
+    head_button_w(mx[MI_QUERY] + mw[MI_QUERY], "xmark", q, with_alpha(ACC, 80), mw[MI_QUERY], &hb);
+    if (hb) { query[0] = 0; refilter(); }
+  }
+  online_inset(mx[MI_WIFI] + INSET_D); // (the connection: a small pressed-in button, green or red)
   { // (the card size: the same pressed-in look, a grid; a tap goes round the three sizes, the button popping)
-    int d = INSET_D, x = sx - d, y = HDR_Y + HDR_PAD + 7;
+    int d = INSET_D, x = mx[MI_GRID], y = HDR_Y + HDR_PAD + 7;
     float sc = pop_sc(1), cx = x + d / 2.0f, cy = y + d / 2.0f;
     pop_ring(1, cx, cy, d / 2.0f, ACC);
     inset_well(cx, cy, d * sc, ACC);
     icon_sc("grid", cx, cy, 1.25f * sc, ACC);
     if (hit(x - 4, y - 6, d + 8, d + 12) && !book_shelf) { pop_hit(1); lf.size = (lf.size + 1) % 3; relayout(); sfx(SFX_TOGGLE); say(SIZES[lf.size]); }
-    sx -= d + 8;
   }
-  { // (Clean up: a bin, the same pressed-in look, beside the card size; pressed, it pops before Clean up opens)
+  if (nf) { // (one tap clears them all)
+    int cx2 = mx[MI_CLEAR], cy2 = HDR_Y + 9;
+    rrect(cx2, cy2, 46, 46, 23, with_alpha(ACC, 80));
+    icon_sc("xmark", cx2 + 23, cy2 + 23, 1.2f, TEXT);
+    if (hit(cx2, cy2 - 4, 46, 54)) { sfx(SFX_CLOSE); cfg.kind = 0; lf.nsfw_max = 0; lf.stars_min = 0; lf.album = 0; if (!book_inside) lf.coll[0] = 0; refilter(); say("Filters cleared"); }
+  }
+  if (book_inside) text_fit(title_end, hy + 39, TEXT, 20, info, gap_r - title_end - 4);
+  else text(title_end, hy + 37, FAINT, 14, info);
+  { // (Clean up: a bin, the same pressed-in look; pressed, it pops before Clean up opens)
     static unsigned bin_go;
-    int d = INSET_D, x = sx - d, y = HDR_Y + HDR_PAD + 7;
+    int d = INSET_D, x = mx[MI_BIN], y = HDR_Y + HDR_PAD + 7;
     float sc = pop_sc(2), cx = x + d / 2.0f, cy = y + d / 2.0f;
     pop_ring(2, cx, cy, d / 2.0f, ACC);
     inset_well(cx, cy, d * sc, ACC);
@@ -762,39 +800,12 @@ static void draw_library(void) {
     if (hit(x - 4, y - 6, d + 8, d + 12) && !book_inside && !bin_go) { pop_hit(2); sfx(SFX_TICK); bin_go = frame_no + 9; }
     if (bin_go && (int)(frame_no - bin_go) > 20) bin_go = 0; // (left before it opened)
     if (bin_go && (int)(frame_no - bin_go) >= 0) { bin_go = 0; sfx(SFX_OPEN); clean_open(); in = saved_in; in.pressed = 0; in.tap = 0; return; }
-    sx -= d + 8;
-  }
-  if (cat_at >= 0) { // the category: one button, its list opening under it
-    char cl[80];
-    snprintf(cl, sizeof cl, "%s", smart ? SMART[smart - 1] : cat < 0 ? "All categories" : vault.cats[cat]);
-    int cw = text_w(16, cl) + 44, room = sx - cat_at - 6;
-    if (cw > 180) cw = 180;
-    if (cw > room) cw = room < 64 ? 64 : room;
-    rrect(cat_at, hy + 9, cw, 46, 23, cat < 0 && !smart ? SURF2 : with_alpha(ACC, 110));
-    text_fit(cat_at + 16, hy + 38, TEXT, 17, cl, cw - 40);
-    icon("chev_r", cat_at + cw - 18, hy + 32, DIM);
-    if (hit(cat_at, hy + 4, cw, 56)) { sfx(SFX_OPEN); lsheet = LS_CATS; lsheet_sel = cat + 1; cats_x = cat_at; }
-    title_end = cat_at + cw + 10;
-  }
-  if (query[0] && sx - title_end > 90) {
-    char q[160];
-    snprintf(q, sizeof q, "\u201c%.12s%s\u201d", query, strlen(query) > 12 ? "\u2026" : "");
-    sx -= head_button(sx, "xmark", q, with_alpha(ACC, 80), &hb) + 8;
-    if (hb) { query[0] = 0; refilter(); }
-  }
-  {
-    char info[200];
-    if (book_inside) snprintf(info, sizeof info, "%s \u00b7 %d pages", lf.coll, nshown);
-    else snprintf(info, sizeof info, "%d", nshown);
-    int room = sx - title_end - 4;
-    if (book_inside) text_fit(title_end, hy + 39, TEXT, 20, info, room);
-    else if (room > text_w(14, info)) text(title_end, hy + 37, FAINT, 14, info);
   }
   PT("lib: header");
   // the modes: L / R (in a book: back to the shelf first)
   if (in.pressed & (SCE_CTRL_RTRIGGER | SCE_CTRL_LTRIGGER)) {
     if (book_inside) close_book();
-    set_mode((cfg.lmode + ((in.pressed & SCE_CTRL_RTRIGGER) ? 1 : 3)) % 4);
+    set_mode(mode_step((in.pressed & SCE_CTRL_RTRIGGER) ? 1 : -1));
   }
 
   if (selecting) {

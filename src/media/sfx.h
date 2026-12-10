@@ -5,6 +5,7 @@ enum { SFX_TICK, SFX_SELECT, SFX_BACK, SFX_TOGGLE, SFX_OPEN, SFX_CLOSE, SFX_TAB,
        SFX_DELETE, SFX_SLIDESHOW, SFX_MORE, SFX_START, SFX_COUNT };
 void sfx_init(void);
 // Plays a sound (at the volume set: 0 is off). A sound already playing that recently isn't stacked.
+// SFX_TICK follows how fast it's asked for: a scroll's patter (sfx.c, tick)
 void sfx(int id);
 void sfx_volume(int percent);
 // The sound pack: "" the Vita's own (sounds/*.wav), else sounds/<pack>/*.wav.
@@ -20,6 +21,9 @@ void sfx_stop(int handle);
 extern volatile unsigned sfx_n_error, sfx_n_nope;
 // A switch turned on (a little higher) or off (a little lower and duller)
 void sfx_toggle(int on);
+// A fast scroll (a held stick, a flick) come to rest: one soft, lower tick, if the ticks were coming
+// fast just before; otherwise nothing. Fine to call every frame the page is still.
+void sfx_scroll_settle(void);
 // Pushed past the first or last of something: a soft, low thud
 void sfx_bump(void);
 // Not allowed, or nothing there: a muted click (the error sound is for things that went wrong)

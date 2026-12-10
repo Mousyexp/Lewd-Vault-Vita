@@ -219,20 +219,67 @@ static int start(int id, int pitch, int gain, int wait_ms, int soft, int glide, 
   return h;
 }
 
+// The tick, as a scroll goes by (a row passed, the selection moved). Asked for slowly, it's the
+// pack's tick as made. Asked for fast (a held stick, a flick down a long page), it turns into a patter
+// that follows the speed, as UI sound designers advise for continuous scrolling:
+// - never the same sound twice running: a round of small pitch steps (round-robin, within about a
+//   semitone and a half) with a little chance on top, so it never sounds like a machine gun
+// - quicker is a little higher, quieter, shorter and softer: it says how fast it's going without
+//   getting louder or busier, and frequent sounds stay short and in the background
+// - spaced to at most about one every 70 ms at full speed, a patter in step with the page, not a buzz
+// - and when a fast scroll stops, one soft, lower tick says it's landed (sfx_scroll_settle)
+static uint64_t tick_fast_at; // (when it last ticked fast: a settle is only heard after one)
+static unsigned rnd_state = 0x2545F491u;
+static int rnd(int n) { rnd_state = rnd_state * 1664525u + 1013904223u; return (int)((rnd_state >> 16) % (unsigned)n); }
+static int semi_f(float k) { return (int)(256.0f * powf(2.0f, k / 12.0f) + 0.5f); }
+// (start, with the tail cut short to cut_pct of the clip: a short blip at speed)
+static void start_cut(int id, int pitch, int gain, int soft, int cut_pct) {
+  int h = start(id, pitch, gain, 0, soft, 0, 0);
+  sceKernelLockLwMutex(&mutex_work, 1, NULL);
+  for (int v = 0; v < VOICES; v++)
+    if (voices[v].id == h && voices[v].clip >= 0) {
+      int c = clips[id].frames * cut_pct / 100;
+      if (voices[v].cut == 0 || c < voices[v].cut) voices[v].cut = c;
+    }
+  sceKernelUnlockLwMutex(&mutex_work, 1);
+}
+static void tick(uint64_t now) {
+  static uint64_t asked; static float pace = 400; static int rr;
+  int dt = now - asked > 400 ? 400 : (int)(now - asked);
+  asked = now;
+  pace = pace * 0.6f + dt * 0.4f; // (how far apart they're asked for, smoothed)
+  // (0 slow, a tick every 160 ms or more; 1 fast, every 40 ms or less)
+  float sp = (160 - pace) / 120; sp = sp < 0 ? 0 : sp > 1 ? 1 : sp;
+  int gap = (int)(GAP[SFX_TICK] + sp * 25); // (45 ms slow to 70 ms fast)
+  if (now - last[SFX_TICK] < (uint64_t)gap) return;
+  last[SFX_TICK] = now;
+  if (sp <= 0.05f) { start(SFX_TICK, 256, 100, 0, 0, 0, 0); return; } // (slow: as made)
+  static const signed char RR[] = {0, 3, -2, 2, -3, 1, -1, 2}; // (the round, in steps of 0.45 semitone)
+  float steps = RR[rr++ & 7] * 0.45f + (rnd(5) - 2) * 0.12f; // (about ±1.4 semitones, never the same twice running)
+  float rise = sp * 2.5f;                                      // (faster: up to two and a half semitones higher)
+  int gain = (int)(100 - sp * 42);                              // (and quieter, to under 60%)
+  int soft = (int)(sp * 110);                                   // (and duller: the edge taken off a long run)
+  int cut = (int)(100 - sp * 45);                               // (and shorter: a blip, not the whole tick)
+  start_cut(SFX_TICK, semi_f(steps + rise), gain, soft, cut);
+  if (sp > 0.45f) tick_fast_at = now;
+}
+void sfx_scroll_settle(void) {
+  if (!tick_fast_at) return;
+  uint64_t now = sceKernelGetProcessTimeWide() / 1000;
+  if (now - tick_fast_at > 350) { tick_fast_at = 0; return; } // (it slowed down by itself long ago)
+  tick_fast_at = 0;
+  if (!prep(SFX_TICK)) return;
+  last[SFX_TICK] = now;
+  start(SFX_TICK, semi(-3), 85, 40, 130, 0, 0); // (a little after, lower and rounder: it's landed)
+}
+
 volatile unsigned sfx_n_error, sfx_n_nope;
 void sfx(int id) {
   if (id == SFX_ERROR) sfx_n_error++;
   if (!prep(id)) return;
   uint64_t now = sceKernelGetProcessTimeWide() / 1000;
+  if (id == SFX_TICK) { tick(now); return; }
   int gap = GAP[id], pitch = 256, gain = 100;
-  if (id == SFX_TICK) {
-    // (a held direction or a long flick: the ticks asked for come fast, so they're spaced out and
-    //  quieter, a soft patter rather than a clatter)
-    static uint64_t asked; static int pace = 400;
-    int dt = now - asked > 400 ? 400 : (int)(now - asked);
-    asked = now; pace = (pace * 3 + dt) / 4;
-    if (pace < 120) { gap = 105; gain = 55; pitch = 246; }
-  }
   if (now - last[id] < (uint64_t)gap) return;
   if (id == SFX_SAVED) {
     // (saved again soon after: each a step up the scale, to six; a pause starts it over)

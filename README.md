@@ -29,9 +29,9 @@ Needs a Vita (or PS TV) with HENkaku/Ensō, and VitaShell.
    later); fill it from the Browser and Comics. No PC needed.
 4. Or, to use the PC app's vault: copy its folder into **`ux0:data/LewdVault/`**. That's the
    `Image Vault data` folder from the PC (or `data.temp` for an Untraceable vault), so it ends up as,
-   for example, `ux0:data/LewdVault/Image Vault data/index.csv`; □ on the first screen looks again.
-   `uma0:` and `imc0:` work too. Several vaults side by side give a picker. △ gets one from Google
-   Drive instead. In the picker, □ (or a tap on a vault's folder) chooses how that vault looks: six
+   for example, `ux0:data/LewdVault/Image Vault data/index.csv`; △ on the first screen looks again.
+   `uma0:` and `imc0:` work too. Several vaults side by side give a picker. □ gets one from Google
+   Drive instead. In the picker, △ (or a tap on a vault's folder) chooses how that vault looks: six
    folder designs and eight colours, with a small lock on an Untraceable one. The looks are kept in
    `ux0:data/LWDV00001/vault_looks.txt`, never in the vault.
 
@@ -59,7 +59,9 @@ each row ends in an **All** tile: the whole category in the Browser. The long-fo
 are genres (New, Uncensored, MILF, Elf, Maid, Big breasts, Harem, Romance: each a search on the site;
 one with nothing, or the same as another, isn't shown; a row's repeats are one card). **Your own
 source** (the finder's Videos side, △): a site, the tags to ask it for and a name. The little anime
-girls of the PC and the phones (`decor/`, from `art/decor` by `tools/make-decor.py`) wait by empty
+girls of the PC and the phones (`decor/`, from `art/decor` by `tools/make-decor.py`; the welcome
+page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art by noezero (gym,
+devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
 Decorations). The sign at the top left also says when a save starts, ends or fails, a slideshow
 starts or ends, and Google Drive syncs. Corners are rounder; the header buttons, messages, Settings'
@@ -102,11 +104,11 @@ side; sheets spring open. The video browser's banner drifts slowly; each source 
 **≈ Similar** in either full view's details (✕ there) searches for what that one is most about.
 **Three fingers tapped together** (all at once, kept still, lifted quickly) bring up the calculator
 cover at once, as SELECT does (the Vita has no share button: this is the panic button, and the
-first welcome card says so). The very first start shows four liquid-glass cards over slowly drifting
-colours: the vault, the gestures, Wi-Fi transfer, and a few choices (PIN lock, save quality, rear
-touchpad, decorations, battery saver), every line with its icon in a glass bubble. Each card's
-pieces come in one after another; the page dots stretch between cards like a drop; the choices have
-spring switches (↑↓ and ✕ too); the button glints and becomes "Get started" on the last card.
+first welcome card says so). The very first start shows one card in four steps: the vault, the
+gestures, Wi-Fi transfer, and a few choices (PIN lock, save quality, rear touchpad, decorations,
+battery saver). Each step has its number big beside its title, a row of step circles (done ones
+checked), and 3D buttons that sink when pressed and spring back with a flash and a ring of light; on
+the right the accent fades in from the window's edge, one of four girls standing still on it.
 Everything on it is sized for a thumb (rows 52 px, the buttons 56 px; a page dot tapped goes to
 its card). The vault list after it has the same glass and drifting colours, its rows coming in one
 after another.
@@ -354,8 +356,9 @@ you leave the screen (`src/screens/wifi.c`).
 ## The LiveArea
 
 The logo is the zipper heart, `logo.png`: `tools/make-logo.py` cuts it out of `tools/logo-src.webp`
-and brings it round to the app's rose and plum. The bubble (`icon0.png`), the cover (`pic0.png`) and
-the loading heart (`splash.png`) are made from it by `tools/make-livearea.py`.
+and brings it round to the app's rose and plum; it also makes the loading heart (`splash.png`), the
+logo itself at the loading screen's size, which the screen shows dark and fills from the bottom. The bubble (`icon0.png`) and the
+cover (`pic0.png`) are made from the logo by `tools/make-livearea.py`.
 
 
 The page behind the bubble (`sce_sys/livearea/contents`, drawn by `tools/make-livearea.mjs`, no
@@ -371,7 +374,7 @@ deleted it and it hadn't changed since, never on a first sync, and a sync that w
 half of a side stops. When both sides changed a file, the Vita's copy wins and Drive's is kept beside
 it; for `index.csv` and `views.csv` that copy is folded in straight after (new rows, the larger counts),
 as the PC does. An Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same
-password. On a Vita with no vault yet, △ in the picker gets one from Drive.
+password. On a Vita with no vault yet, □ in the picker gets one from Drive.
 
 **Signing in** is Google's sign-in for TVs: the Vita shows a QR code and a short code; scan it with a
 phone, type the code, allow it. **The key**: the `drive.file` scope only shows a key the files made by

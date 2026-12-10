@@ -22,7 +22,9 @@ static unsigned pin_wait_until;
 static int pin_fail_shake;
 // (the animations: when the lock went up, when each dot and key last changed, the unlock's start)
 static unsigned pin_shown, pin_dot_at[6], pin_dot_gone_at[6], pin_key_at[12], pin_ok_at;
-static int pin_ok_kind; // (0 none; 1 the PIN, 2 the decoy's: what happens once the unlock has played)
+static int pin_ok_kind;
+static float pin_kx[12], pin_ky[12]; // (where each key is drawn: a digit flies from it to its dot)
+static signed char pin_dot_from[6];  // (the key each dot's digit came from) // (0 none; 1 the PIN, 2 the decoy's: what happens once the unlock has played)
 static void pin_finish(void);
 
 static void pin_hash(const char *p, const char *salt, char out[65]) {
@@ -163,7 +165,7 @@ static float pin_back(float t) { t = pin_clamp01(t); float c = 1.9f; return 1 + 
 // The keys' pictures, made once at the size they're drawn (no scaling, so their edges stay smooth):
 // the key (a disc), its rim (light from above: bright at the top, faint at the bottom) and its sheen
 // (a soft glow across its top half). White, tinted as they're drawn.
-#define PIN_KD 80 // (a key's diameter)
+#define PIN_KD 100 // (a key's diameter: big, for a thumb)
 static vita2d_texture *pin_key_tex, *pin_rim_tex, *pin_sheen_tex;
 static void pin_make_keys(void) {
   if (pin_key_tex) return;
@@ -203,6 +205,7 @@ static void draw_pin(void) {
   pin_make_keys();
   // (the background: the frame is cleared to it already) soft hearts rising slowly behind it all,
   //  swaying as they go, fading in at the foot and out at the top
+  pk_stripes_over(frame_no * 0.016f, with_alpha(ACC, 10)); // (the picker's stripes, barely there)
   for (int k = 0; k < 9; k++) {
     float speed = 0.22f + (k % 4) * 0.07f, span = H + 120;
     float yy = fmodf(frame_no * speed + k * 97.0f, span), y = H + 60 - yy;
@@ -218,8 +221,9 @@ static void draw_pin(void) {
   if (pin_fail_shake > 0) pin_fail_shake--;
   float fade = pin_ok_at ? 1 - pin_out((ok_t - 0.45f) / 0.55f) : 1; // (the page fading as it opens)
   int a = (int)(255 * in_t * fade);
-  // Centred, as a phone's: the heart, the title and the dots along the top, the pad below
-  const float cx = W / 2.0f, rise = (1 - in_t) * 24;
+  // Side by side, for the Vita's wide screen: the heart, the title and the dots at the left, the pad
+  //  (big keys, for a thumb) at the right
+  const float cx = 250, rise = (1 - in_t) * 24, padx = 660;
   // a heart above the title: breathing; a beat when a digit goes in; a bigger one as it opens
   {
     int n0 = (int)strlen(pin_typed);
@@ -227,39 +231,52 @@ static void draw_pin(void) {
     for (int k = 0; k < n0 && k < 6; k++) if (pin_dot_at[k] > last) last = pin_dot_at[k];
     float beat = last ? fmaxf(0, 1 - (frame_no - last) / 12.0f) : 0;
     float sc = 1 + 0.05f * sinf(frame_no * 0.06f) + 0.18f * beat + (pin_ok_at ? 0.6f * pin_out(ok_t) : 0);
-    circle(cx, 38 + rise, 22 * sc, with_alpha(ACC, (int)(36 * in_t * fade)));
-    icon("heart_fill", cx, 38 + rise, with_alpha(ACC, a)); // (the icon at its own size: crisp)
+    for (int g = 3; g >= 1; g--) circle(cx, 150 + rise, (40 + g * 12) * sc, with_alpha(ACC, (int)((14 + 30 * beat) * in_t * fade / g)));
+    heart(cx, 150 + rise, 34 * sc, with_alpha(ACC, a));
+    heart(cx - 10 * sc, 138 + rise, 9 * sc, RGBA(255, 255, 255, 50 * a / 255)); // (a glint on it)
   }
   const char *title = pin_ok_at ? "Welcome back" : frame_no < pin_wait_until ? "Too many tries" : pin_fail_shake > 0 ? "Not that one" : "Enter your PIN";
   { // (wrong: a red glow pulses in from the edges and the title turns red with the shake)
     const unsigned RED = RGBA(255, 86, 96, 255);
     float f = pin_fail_shake > 0 ? fminf(1, pin_fail_shake / 12.0f) : 0;
     if (f > 0) { grad(0, 0, W, 90, RED, (int)(70 * f), 0, 0); grad(0, H - 90, W, 90, RED, 0, (int)(70 * f), 0); }
-    text_center(cx + shake * 0.5f, 84 + rise, with_alpha(f > 0 ? mix_col(TEXT, RED, f) : TEXT, a), 20, title);
+    text_center(cx + shake * 0.5f, 246 + rise, with_alpha(f > 0 ? mix_col(TEXT, RED, f) : TEXT, a), 28, title);
   }
   // the dots: each pops in when typed, drops away when taken back or wrong; lit in turn when right
   int n = (int)strlen(pin_typed);
-  const float dy0 = 112 + rise, dgap = 24;
+  const float dy0 = 296 + rise, dgap = 38;
   int nd = pin.len ? pin.len : n > 4 ? n : 4; // (as many as the PIN has; not known: as typed, at least four)
   if (pin_ok_at && !pin.len) nd = n > 0 ? n : 4;
   for (int k = 0; k < nd; k++) {
     float dx = cx - dgap * (nd - 1) / 2.0f + k * dgap + shake;
     int filled = k < n || pin_ok_at;
-    circle(dx, dy0, 6, with_alpha(TEXT, (int)(70 * in_t * fade)));
-    circle(dx, dy0, 4.5f, with_alpha(BG, a)); // (an open ring until it's typed)
+    circle(dx, dy0, 10, with_alpha(TEXT, (int)(70 * in_t * fade)));
+    circle(dx, dy0, 8, with_alpha(BG, a)); // (an open ring until it's typed)
+    // (a digit just typed: a light flies from its key to the dot, on an arc, a trail behind; the dot
+    //  fills as it lands)
+    const float FLY = 9;
+    if (filled && !pin_ok_at && pin_dot_at[k] && frame_no - pin_dot_at[k] < FLY) {
+      int kk = pin_dot_from[k];
+      float u = (frame_no - pin_dot_at[k]) / FLY;
+      for (int tr = 3; tr >= 0; tr--) {
+        float uu = fmaxf(0, u - tr * 0.07f), e = 1 - (1 - uu) * (1 - uu);
+        float fx = pin_kx[kk] + (dx - pin_kx[kk]) * e, fyy = pin_ky[kk] + (dy0 - pin_ky[kk]) * e - sinf(e * 3.14159f) * 60;
+        circle(fx, fyy, (8 - tr * 1.6f), with_alpha(tr ? ACC : mix_col(ACC, TEXT, 0.5f), a * (4 - tr) / 4));
+      }
+      continue;
+    }
     if (filled) {
-      float pop = pin_dot_at[k] ? pin_back((frame_no - pin_dot_at[k]) / 10.0f) : 1;
+      float since_land = pin_dot_at[k] ? frame_no - pin_dot_at[k] - FLY : 99;
+      float pop = pin_dot_at[k] ? pin_back(since_land / 10.0f) : 1;
+      if (!pin_ok_at && since_land >= 0 && since_land < 14) { float r = since_land / 14.0f; circle(dx, dy0, 10 + 16 * pin_out(r), with_alpha(ACC, (int)(90 * (1 - r) * a / 255))); } // (a ring as it lands)
       unsigned col = pin_fail_shake > 0 ? ACC2 : ACC;
       if (pin_ok_at) { float w = pin_clamp01(ok_t * 6 - k * 0.5f); pop = 1 + 0.35f * sinf(w * 3.14159f); col = mix_col(ACC, TEXT, w * 0.6f); }
-      circle(dx, dy0, 7 * pop, with_alpha(col, a));
-      if (pin_dot_at[k] && !pin_ok_at && frame_no - pin_dot_at[k] < 8) { // (a drop falling into it as it's typed)
-        float d = (frame_no - pin_dot_at[k]) / 8.0f;
-        circle(dx, dy0 - 22 * (1 - d * d), 3.5f * (1 - d * 0.5f), with_alpha(ACC, (int)(a * (1 - d))));
-      }
-      if (!pin_ok_at && pin_fail_shake > 0) circle(dx, dy0, 7 * pop, RGBA(255, 86, 96, (int)(a * fminf(1, pin_fail_shake / 12.0f)))); // (red while wrong)
+      circle(dx, dy0, 11 * pop, with_alpha(col, a));
+      circle(dx - 3 * pop, dy0 - 3 * pop, 3.5f * pop, RGBA(255, 255, 255, 70 * a / 255));
+      if (!pin_ok_at && pin_fail_shake > 0) circle(dx, dy0, 11 * pop, RGBA(255, 86, 96, (int)(a * fminf(1, pin_fail_shake / 12.0f)))); // (red while wrong)
     } else if (pin_dot_gone_at[k] && frame_no - pin_dot_gone_at[k] < 14) {
       float g = (frame_no - pin_dot_gone_at[k]) / 14.0f;
-      circle(dx, dy0 + g * g * 22, 7 * (1 - g), with_alpha(pin_fail_shake > 0 ? ACC2 : ACC, (int)(a * (1 - g))));
+      circle(dx, dy0 + g * g * 26, 11 * (1 - g), with_alpha(pin_fail_shake > 0 ? ACC2 : ACC, (int)(a * (1 - g))));
     }
   }
   if (frame_no < pin_wait_until) {
@@ -273,10 +290,10 @@ static void draw_pin(void) {
   }
   // the pad: 1-9, then back, 0, OK; round glass keys that come in one after another and squash when pressed
   static const char *keys[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "⌫", "0", "OK"};
-  const float colx = 108, rowy = 90, top = 192;
+  const float colx = 118, rowy = 114, top = 84;
   for (int k = 0; k < 12; k++) {
     float kin = pin_out((since - (k % 3) * 2 - (k / 3) * 3) / 18.0f);
-    float kcx = cx + ((k % 3) - 1) * colx, kcy = top + (k / 3) * rowy + (1 - kin) * 36;
+    float kcx = padx + ((k % 3) - 1) * colx, kcy = top + (k / 3) * rowy + (1 - kin) * 36;
     if (pin_ok_at) { // (right: the pad dissolves, each key drifting out from the middle and shrinking away, in turn)
       float d = pin_out(pin_clamp01(ok_t * 1.6f - ((k * 7) % 12) * 0.04f));
       kcx += ((k % 3) - 1) * 70 * d; kcy += ((k / 3) - 1.5f) * 50 * d;
@@ -286,9 +303,14 @@ static void draw_pin(void) {
     float pr = pin_key_at[k] ? (frame_no - pin_key_at[k]) / 12.0f : 1; // (0 just pressed .. 1 done)
     float sq = pr < 1 ? 1 - 0.07f * sinf(pin_clamp01(pr) * 3.14159f) : 1;
     int ka = (int)(255 * kin * fade);
-    if (pr < 1) { // (a ripple from the key)
+    pin_kx[k] = kcx; pin_ky[k] = kcy;
+    if (pr < 1) { // (a ripple from the key, and little hearts thrown out round it)
       float rr = pin_out(pr);
       pin_tex_at(pin_key_tex, kcx, kcy, sq + rr * 0.35f, with_alpha(ACC, (int)(55 * (1 - pr) * kin)));
+      for (int q = 0; q < 6; q++) {
+        float an = q * 1.047f + k, d = PIN_KD / 2.0f + 6 + 26 * rr;
+        heart(kcx + cosf(an) * d, kcy + sinf(an) * d - 8 * rr, 5 * (1 - pr * 0.6f), with_alpha(ACC, (int)(220 * (1 - pr) * kin)));
+      }
     }
     if (on) pin_tex_at(pin_key_tex, kcx, kcy, sq * 1.12f, with_alpha(ACC, ka / 5)); // (a glow round the chosen one)
     if (digit || on) {
@@ -299,8 +321,8 @@ static void draw_pin(void) {
       pin_tex_at(pin_rim_tex, kcx, kcy, sq, with_alpha(TEXT, on ? ka / 2 : ka / 4));
     }
     unsigned tc = on ? RGBA(20, 12, 16, 255) : digit ? TEXT : DIM;
-    text_center(kcx, kcy + (digit ? 12 : 7), with_alpha(tc, ka), digit ? 32 : 19, keys[k]);
-    if (!pin_ok_at && in.tap && (in.tap_x - kcx) * (in.tap_x - kcx) + (in.tap_y - kcy) * (in.tap_y - kcy) < 44 * 44) { pin_sel = k; in.pressed |= SCE_CTRL_CROSS; }
+    text_center(kcx, kcy + (digit ? 14 : 8), with_alpha(tc, ka), digit ? 40 : 24, keys[k]);
+    if (!pin_ok_at && in.tap && (in.tap_x - kcx) * (in.tap_x - kcx) + (in.tap_y - kcy) * (in.tap_y - kcy) < 56 * 56) { pin_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
   if (pin_ok_at) return; // (opening: no more keys)
   if (in.pressed & SCE_CTRL_RIGHT) pin_sel = pin_sel % 3 == 2 ? pin_sel - 2 : pin_sel + 1;
@@ -312,7 +334,7 @@ static void draw_pin(void) {
     pin_key_at[pin_sel] = frame_no ? frame_no : 1;
     if (pin_sel == 9) { if (n) { pin_dot_gone_at[n - 1] = frame_no; pin_typed[n - 1] = 0; } sfx(SFX_BACK); }
     else if (pin_sel == 11) pin_try();
-    else if (n < 6) { pin_typed[n] = (char)(pin_sel == 10 ? '0' : '1' + pin_sel); pin_typed[n + 1] = 0; pin_dot_at[n] = frame_no ? frame_no : 1; sfx_pin_digit(n); } // (each digit a note higher)
+    else if (n < 6) { pin_typed[n] = (char)(pin_sel == 10 ? '0' : '1' + pin_sel); pin_typed[n + 1] = 0; pin_dot_at[n] = frame_no ? frame_no : 1; pin_dot_from[n] = (signed char)pin_sel; sfx_pin_digit(n); } // (each digit a note higher)
     else sfx_nope();
   }
   if ((in.pressed & SCE_CTRL_CIRCLE) && n) { pin_dot_gone_at[n - 1] = frame_no; pin_typed[n - 1] = 0; pin_key_at[9] = frame_no ? frame_no : 1; sfx(SFX_BACK); }
@@ -329,7 +351,7 @@ static void draw_pin(void) {
   last_n = tn;
   int longest = pin.len > pin.decoy_len ? pin.len : pin.decoy_len;
   int known = tn == pin.len || tn == pin.decoy_len, unknown = !pin.len && tn >= 4;
-  if (tn && (known || unknown || tn == 6) && frame_no - pin_dot_at[tn - 1] > 3 && strcmp(last_tried, pin_typed) && pin.hash[0]) {
+  if (tn && (known || unknown || tn == 6) && frame_no - pin_dot_at[tn - 1] > 12 && strcmp(last_tried, pin_typed) && pin.hash[0]) {
     snprintf(last_tried, sizeof last_tried, "%s", pin_typed);
     char h[65]; pin_hash(pin_typed, pin.salt, h);
     if (!strcmp(h, pin.hash) || (pin.decoy_hash[0] && !strcmp(h, pin.decoy_hash))) pin_try();

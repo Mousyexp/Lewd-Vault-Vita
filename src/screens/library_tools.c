@@ -9,7 +9,7 @@ static int show_pool_on(int item) {
   return 0;
 }
 // The Library's own tools, as the phone has them: filters (type, NSFW up to, stars, smart albums,
-// collections, card size), saved filters, the tags panel, a fast-scroll handle with the month, quick
+// collections, card size), saved filters, the tags panel, quick
 // actions on a card (hold ✕ or press and hold), selecting many, and editing in the full view's
 // details (stars, the level dial, category, tags, delete). Edits are written to index.csv whole (after
 // the day's backup), a moment after the last one. Compiled inside main.c.
@@ -78,13 +78,21 @@ static void relayout(void) {
   lhero_offset(); // (the row's the same: only the grid's place under it)
 }
 
-// ---------- the modes: everything, pictures, videos, comics ----------
+// ---------- the modes: everything, pictures, clips, episodes, comics ----------
 // A comic is a collection whose pages are marked as one: the category Comics (or Manga, Doujinshi,
 // Webtoon, Manhwa), or one of those words as a tag. Pages saved from the Manga tab are made that way.
 // Pictures leaves comics' pages out; Comics shows one card per book (its first page, its pages
-// counted), and a book opens at its first page, or where it was left.
-static const char *LMODES[] = {"All", "Pictures", "Videos", "Comics"};
-static const char *LMODE_ICONS[] = {"all", "image", "film", "book"};
+// counted), and a book opens at its first page, or where it was left. Videos are split as the
+// Browser's kinds are: Clips (short) and Episodes (long, EPISODE_SECS or more).
+// (the numbers are kept in config.txt: 2 was "Videos" and is Clips now, Episodes came after as 4; the
+//  control shows them in MODE_ORDER, as the Browser has its kinds)
+#define LMODE_N 5
+#define EPISODE_SECS 600 // (ten minutes or longer: an episode; shorter, or its length not known yet: a clip)
+static const char *LMODES[LMODE_N] = {"All", "Pictures", "Clips", "Comics", "Episodes"};
+static const char *LMODE_ICONS[LMODE_N] = {"all", "image", "clip", "book", "camera"};
+static const int MODE_ORDER[LMODE_N] = {0, 1, 2, 4, 3};
+static int mode_pos(int m) { for (int p = 0; p < LMODE_N; p++) if (MODE_ORDER[p] == m) return p; return 0; }
+static int is_episode_len(double secs) { return secs >= EPISODE_SECS; }
 static const char *COMIC_WORDS[] = {"comic", "comics", "manga", "doujinshi", "doujin", "webtoon", "manhwa", "manhua", NULL};
 static unsigned char *comic_flag; // per item: 1 a comic's page, 2 its book's cover (its first page)
 static int *cover_pages;          // per item (a cover): its book's pages
@@ -133,8 +141,9 @@ static int mode_pass(int i) {
   switch (cfg.lmode) {
     case 0: return !is_comic(i) || comic_flag[i] == 2; // (All: a book once, as its cover; its pages in Comics)
     case 1: return vault.hot[i].kind != LV_VIDEO && !is_comic(i);
-    case 2: return vault.hot[i].kind == LV_VIDEO;
+    case 2: return vault.hot[i].kind == LV_VIDEO && !is_episode_len(vault.items[i].duration);
     case 3: return is_comic(i);
+    case 4: return vault.hot[i].kind == LV_VIDEO && is_episode_len(vault.items[i].duration);
   }
   return 1;
 }
@@ -305,32 +314,31 @@ static void set_mode(int m) {
   cfg_save();
   refilter();
   sel = 0; scroll = 0; scroll_v = 0;
+  if (m >= 0 && m < LMODE_N) say(LMODES[m]); // (the control shows icons: the name, said as it's chosen)
 }
-// The modes, as one control: an icon and a word each; returns its width.
+// The modes, as one control: an icon each (as the Browser's kinds), every one the same width, so the
+// row beside it never moves; the chosen one's name is said as it's chosen. Returns its width.
+#define MODE_SEG 44
 static int draw_modes(int x, int y) {
-  int x0 = x;
-  int ws[4], tot = 0;
-  for (int k = 0; k < 4; k++) { ws[k] = text_w(16, LMODES[k]) + 52; tot += ws[k]; }
+  int x0 = x, tot = LMODE_N * MODE_SEG;
   rrect(x, y, tot + 8, 46, 23, SURF2);
   x += 4;
-  { // (the glass under the chosen mode slides over to a new one, its width following)
-    static float gx = -1, gw = 0;
-    float tx = x, tw2 = ws[cfg.lmode < 0 || cfg.lmode > 3 ? 0 : cfg.lmode];
-    for (int k = 0; k < cfg.lmode && k < 4; k++) tx += ws[k];
-    if (gx < 0) { gx = tx; gw = tw2; }
-    gx += (tx - gx) * ease(0.25f); gw += (tw2 - gw) * ease(0.25f);
-    glass(gx, y + 4, gw, 38, 0);
+  { // (the glass under the chosen mode slides over to a new one)
+    static float gx = -1;
+    float tx = x + mode_pos(cfg.lmode) * MODE_SEG;
+    if (gx < 0) gx = tx;
+    gx += (tx - gx) * ease(0.25f);
+    glass(gx, y + 4, MODE_SEG, 38, 0);
   }
-  for (int k = 0; k < 4; k++) {
-    int on = k == cfg.lmode;
-    unsigned col = on ? TEXT : DIM;
-    icon_sc(LMODE_ICONS[k], x + 22, y + 23, 1.2f, col);
-    text(x + 38, y + 29, col, 16, LMODES[k]);
-    if (hit(x, y, ws[k], 46)) set_mode(k);
-    x += ws[k];
+  for (int p = 0; p < LMODE_N; p++) {
+    int k = MODE_ORDER[p], on = k == cfg.lmode;
+    icon_sc(LMODE_ICONS[k], x + p * MODE_SEG + MODE_SEG / 2, y + 23, 1.2f, on ? TEXT : DIM);
+    if (hit(x + p * MODE_SEG, y, MODE_SEG, 46)) set_mode(k);
   }
-  return x + 4 - x0;
+  return x + tot + 4 - x0;
 }
+// the next mode along, as the control shows them (dir: 1 the one to the right, -1 the left), round
+static int mode_step(int dir) { return MODE_ORDER[(mode_pos(cfg.lmode) + dir + LMODE_N) % LMODE_N]; }
 
 // "For you": what you come back to and like, the stars, a little of what's new, and some chance
 static float *foryou;
@@ -746,17 +754,18 @@ static void side_set(int open) {
 // (before the Library takes the touch: the arrow tab, or a swipe in from the edge)
 static int side_gesture(void) {
   if (lsheet != LS_NONE || side_open || selecting) return 0;
-  if (hit(W - 44, H / 2 - 70, 44, 140)) { side_set(1); return 1; }
+  if (hit(W - 44, (TOP + H - BAR) / 2 - 70, 44, 140)) { side_set(1); return 1; }
   if (in.touching && in.down_x > W - 30 && in.down_y > TOP && in.down_y < H - BAR && in.down_x - in.tx > 46 && abs(in.down_x - in.tx) > 2 * abs(in.ty - in.down_y)) { side_set(1); return 1; }
   return 0;
 }
 static void draw_side_tab(void) {
   if (side_t > 0.01f) return;
-  // (a tab at the edge that says what it opens: the tag icon, "Tags", the arrow)
-  int tx = W - 40, ty = H / 2 - 64, tw = 48, th = 128;
+  // (a tab at the edge that says what it opens: the tag icon, "Tags", the arrow; centred between the
+  //  top bar and the tab bar, the three evenly apart)
+  int tx = W - 40, th = 128, ty = (TOP + H - BAR) / 2 - th / 2, tw = 48;
   glass(tx, ty, tw, th, 0);
-  icon("tag", tx + 20, ty + 34, ACC);
-  text_center(tx + 20, ty + 66, TEXT, 12, "Tags");
+  icon("tag", tx + 20, ty + 32, ACC);
+  text_center(tx + 20, ty + 68, TEXT, 12, "Tags");
   icon("chev_l", tx + 20, ty + 96, DIM);
 }
 // the search's words: where the k-th starts and its length (-1: no such word)
@@ -1196,7 +1205,7 @@ static void batch_add_tag(const char *tag) {
   say("Tag added");
 }
 
-// ---------- in the grid: holding, selecting, the fast-scroll handle ----------
+// ---------- in the grid: holding, selecting ----------
 static unsigned cross_down_at;
 // Returns 1 when ✕ was a short press (open), handling a long hold itself (quick actions).
 static int lib_cross(void) {
@@ -1230,12 +1239,6 @@ static int lib_long_press_card(int k) {
     return 1;
   }
   return 0;
-}
-static void month_of(const char *added, char *out, size_t cap) {
-  static const char *M[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-  int y = atoi(added), m = strlen(added) >= 7 ? atoi(added + 5) : 0;
-  if (m < 1 || m > 12) { snprintf(out, cap, "%s", added); return; }
-  snprintf(out, cap, "%s %d", M[m - 1], y);
 }
 // The peek: the held card big in the middle, its name and what it is under it; dragged up it opens,
 // down its actions (the quick menu); let go, it's put back. Returns 1 while it's up (the grid still).

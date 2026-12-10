@@ -12,7 +12,7 @@ static struct {
   int wspan, wfull; // the Browser: Top's span (LV_SPAN_*), saves at full size
   int hide, tlock;  // SELECT shows: 0 the clock, 1 the calculator; touch lock's time (privacy.c)
   char local_vault[512]; // the last vault opened that isn't the Google Drive one (livearea.c)
-  int lmode;             // the Library's mode: 0 everything, 1 pictures, 2 videos, 3 comics (library_tools.c)
+  int lmode;             // the Library's mode: 0 everything, 1 pictures, 2 clips, 3 comics, 4 episodes (library_tools.c)
   int theme, bgstyle;    // the accent (0: the vault's own, else THEMES[theme - 1]) and the background (BGS)
   int sndpack;           // the interface sounds: SND_PACKS
   int conv;              // offline copies made 480p by a conversion service: 0 off (as it starts), 1 on
@@ -113,7 +113,7 @@ static void cfg_load(void) {
   if (cfg.wsort < 0 || cfg.wsort > 3) cfg.wsort = 0;
   if (cfg.wpages < 0 || cfg.wpages > 50) cfg.wpages = 0;
   if (cfg.kind < 0 || cfg.kind > 3) cfg.kind = 0;
-  if (cfg.lmode < 0 || cfg.lmode > 3) cfg.lmode = 0;
+  if (cfg.lmode < 0 || cfg.lmode > 4) cfg.lmode = 0;
   if (cfg.theme < 0 || cfg.theme > NTHEMES + 1) cfg.theme = 0;
   cfg.acc_h = ((cfg.acc_h % 360) + 360) % 360;
   { int *c[] = {&cfg.cmode, &cfg.corient, &cfg.canim, &cfg.cdir, &cfg.ctap, &cfg.cdbl, &cfg.cback}; static const int top[] = {1, 1, 3, 1, 2, 2, 1};

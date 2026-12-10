@@ -90,6 +90,8 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE ${CMAKE_CURRENT_BINARY_DIR}/template.xml sce_sys/livearea/contents/template.xml
   FILE font.ttf font.ttf
+  FILE tools/fonts/GreatVibes-Regular.ttf script.ttf
+  FILE tools/fonts/GreatVibes-OFL.txt script-OFL.txt
   FILE certs.bin certs.bin
   FILE decor/bikini.webp decor/bikini.webp
   FILE decor/corset.webp decor/corset.webp
@@ -99,6 +101,10 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE decor/tearju.webp decor/tearju.webp
   FILE decor/yoruichi.webp decor/yoruichi.webp
   FILE decor/peace.webp decor/peace.webp
+  FILE decor/gym.webp decor/gym.webp
+  FILE decor/wink.webp decor/wink.webp
+  FILE decor/devil.webp decor/devil.webp
+  FILE decor/shorts.webp decor/shorts.webp
   FILE splash.png splash.png
   FILE sce_sys/pic0.png sce_sys/pic0.png
   FILE sounds/tick.wav sounds/tick.wav

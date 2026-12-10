@@ -59,10 +59,13 @@ static void spinner(float cx, float cy, float r) {
 // A header button: a capsule 36 high with an icon (or none) and a label; its width. x is its right edge.
 static const char *hpop_ic; static unsigned hpop_at; // (a header button just pressed: it pops, its name rolls in)
 static void head_pop(const char *ic) { hpop_ic = ic; hpop_at = frame_no ? frame_no : 1; }
-static int head_button(int right, const char *ic, const char *label, unsigned bg, int *hit_out) {
+// fixed_w: the width it always has (0: as wide as its label), a label too long for it cut short with
+// an ellipsis, so a long name never moves the buttons beside it
+static int head_button_w(int right, const char *ic, const char *label, unsigned bg, int fixed_w, int *hit_out) {
   // (the Library's row: 46 tall, a bigger icon; others 40)
   int big = screen == S_LIBRARY, bh = big ? 46 : 40, ts = big ? 17 : 16;
-  int w = text_w(ts, label) + (ic ? (big ? 58 : 50) : 32);
+  int pad = ic ? (big ? 58 : 50) : 32;
+  int w = fixed_w > 0 ? fixed_w : text_w(ts, label) + pad;
   int x = right - w, y = HDR_Y + (TOP_FULL - bh) / 2 - 8;
   int pressed = in.touching && !in.moved && in.down_x >= x && in.down_x < x + w && in.down_y >= y + 4 && in.down_y < y + bh + 12;
   int popping = ic && hpop_ic && !strcmp(ic, hpop_ic) && frame_no - hpop_at < 30;
@@ -85,11 +88,14 @@ static int head_button(int right, const char *ic, const char *label, unsigned bg
   if (popping) { float p = fminf(1, (frame_no - hpop_at) / 14.0f); roll = 10 * (1 - p) * (1 - p); la = (int)(255 * p); }
   float isc = popping ? 1 + 0.25f * sinf(fminf(1, (frame_no - hpop_at) / 20.0f) * 3.14159f) : 1;
   if (ic) { if (big || popping) icon_sc(ic, x + (big ? 25 : 22), cy, (big ? 1.25f : 1) * isc, TEXT); else icon(ic, x + 22, cy, TEXT); }
-  text(x + (ic ? (big ? 44 : 38) : 16), cy + 6 + roll, with_alpha(TEXT, la), ts, label);
+  int lx = x + (ic ? (big ? 44 : 38) : 16);
+  if (fixed_w > 0) text_fit(lx, (int)(cy + 6 + roll), with_alpha(TEXT, la), ts, label, w - (lx - x) - 14);
+  else text(lx, cy + 6 + roll, with_alpha(TEXT, la), ts, label);
   *hit_out = hit(x, y + 4, w, bh + 8);
   if (*hit_out && ic) head_pop(ic); // (a tap; a button that does the same pops it too, where it's handled)
   return w;
 }
+static int head_button(int right, const char *ic, const char *label, unsigned bg, int *hit_out) { return head_button_w(right, ic, label, bg, 0, hit_out); }
 // (following the scroll: down a little way tucks the header and the bar away, up brings them back)
 static void chrome_follow(float dscroll, float pos) {
   // (a new target is kept a moment: the page moving as the bar tucks doesn't flip it straight back)
@@ -140,12 +146,97 @@ static void speed_poll(void) { // (each frame: the answer, once)
   if (speed_state == 2) { speed_state = 0; ev_notice("wifi", RGBA(90, 214, 120, 255), "Connection: %.1f Mbit/s (%.1f MB/s)", speed_mbit, speed_mbit / 8); }
   else if (speed_state == 3) { speed_state = 0; ev_notice("wifi", ACC2, "The speed couldn't be measured"); }
 }
+// The Wi-Fi button's bubble (the Library's and the Browser's): two choices under it, Wi-Fi transfer
+// (its own screen, an address to open from a phone or a PC) and the speed test. It takes the input
+// before the screen under it does (wm_input, each frame before the screens draw) and is drawn over
+// everything (wm_draw, after them).
+static unsigned wm_at, wm_close_at;
+static int wm_open_, wm_sel, wm_online;
+static float wm_x, wm_y; // (the button's foot, its middle)
+static void wm_open(float cx, float foot, int on) {
+  if (wm_open_) { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); return; }
+  wm_open_ = 1; wm_at = frame_no ? frame_no : 1; wm_close_at = 0; wm_sel = 0; wm_online = on; wm_x = cx; wm_y = foot;
+  net_state_cached = -1;
+  sfx(SFX_OPEN);
+}
+enum { WM_W = 340, WM_RH = 56 };
+static void wm_box(float *x, float *y) {
+  *x = fminf(W - 12 - WM_W, fmaxf(12, wm_x - WM_W / 2.0f));
+  *y = wm_y + 10;
+}
+static void wm_do(int k) {
+  wm_open_ = 0; wm_close_at = frame_no;
+  if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; screen = S_WIFI; }
+  else speed_tap(wm_online);
+}
+static void wm_input(void) {
+  if (!wm_open_) return;
+  if (screen != S_LIBRARY && screen != S_WEB) { wm_open_ = 0; return; }
+  float x, y; wm_box(&x, &y);
+  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (k == wm_sel) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
+  if (in.pressed & SCE_CTRL_CROSS) wm_do(wm_sel);
+  else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); }
+  else if (in.tap) {
+    int k = -1;
+    for (int j = 0; j < 2; j++) if (hit((int)x + 8, (int)(y + 8 + j * WM_RH), WM_W - 16, WM_RH)) k = j;
+    if (k >= 0) { wm_sel = k; wm_do(k); }
+    else { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); }
+  }
+  // (nothing else taken while it's up: the screen under it sees no input this frame)
+  in.pressed = 0; in.tap = 0; in.touching = 0; in.moved = 0; in.flicked = 0; in.drag_dx = in.drag_dy = 0;
+}
+// (a glass orb: a deeper rim, the colour, a glow low in it, a gloss on top, the mark white on it)
+static void glass_orb(float cx, float cy, float r, unsigned col, const char *ic, float isc, int a) {
+  circle(cx, cy + 2, r + 1, RGBA(0, 0, 0, 70 * a / 255));
+  circle(cx, cy, r, with_alpha(mix_col(col, RGBA(0, 0, 0, 255), 0.4f), a));
+  circle(cx, cy, r - 1.5f, with_alpha(col, a));
+  circle(cx, cy + r * 0.3f, r * 0.62f, with_alpha(mix_col(col, RGBA(255, 255, 255, 255), 0.3f), 110 * a / 255));
+  circle(cx, cy + r * 0.45f, r * 0.38f, with_alpha(mix_col(col, RGBA(255, 255, 255, 255), 0.45f), 70 * a / 255));
+  circle(cx, cy - r * 0.42f, r * 0.62f, RGBA(255, 255, 255, 40 * a / 255));
+  circle(cx, cy - r * 0.52f, r * 0.42f, RGBA(255, 255, 255, 45 * a / 255));
+  circle(cx - r * 0.38f, cy - r * 0.5f, r * 0.14f, RGBA(255, 255, 255, 140 * a / 255)); // (a glint)
+  icon_sc(ic, cx, cy + 1.5f, isc, RGBA(0, 0, 0, 80 * a / 255));
+  icon_sc(ic, cx, cy, isc, RGBA(255, 255, 255, a));
+}
+static void wm_draw(void) {
+  float u;
+  if (wm_open_) u = fminf(1, (frame_no - wm_at) / 12.0f);
+  else if (wm_close_at && frame_no - wm_close_at < 8) u = 1 - (frame_no - wm_close_at) / 8.0f;
+  else return;
+  // (no overshoot, and everything in it moved with the box as one: nothing wobbles as it opens)
+  float e = ob_out(u);
+  int a = (int)(255 * fminf(1, u * 1.5f));
+  float x, y; wm_box(&x, &y);
+  float h = 16 + 2 * WM_RH, sc = 0.92f + 0.08f * e, w = WM_W * sc, hh = h * sc;
+  float bx = wm_x + (x - wm_x) * sc, by = y - (1 - e) * 8; // (growing out of the button)
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 90 * a / 255));
+  rrect_round(bx, by + 6, w, hh, 20, RGBA(0, 0, 0, 80 * a / 255));
+  rrect_round(bx - 1, by - 1, w + 2, hh + 2, 21, with_alpha(mix_col(SURF2, TEXT, 0.12f), a));
+  rrect_round(bx, by, w, hh, 20, with_alpha(SURF, a));
+  // (its point, up at the button)
+  for (int i = 0; i < 9; i++) vita2d_draw_rectangle(wm_x - i, by - 9 + i, 2 * i + 1, 1, with_alpha(SURF, a));
+  static const char *const IC[2] = {"sec_wifi", "hourglass"};
+  static const char *const T1[2] = {"Transfer over Wi-Fi", "Speed test"};
+  const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "How fast this Wi-Fi is" : "Offline: turn Wi-Fi on first"};
+  unsigned cols[2] = {RGBA(80, 160, 255, 255), RGBA(70, 200, 110, 255)};
+  static float sy_; if (u < 0.2f) sy_ = wm_sel;
+  sy_ += (wm_sel - sy_) * ease(0.3f);
+  rrect_round(bx + 8, by + 8 + sy_ * WM_RH * sc, w - 16, WM_RH * sc - 4, 16, with_alpha(mix_col(SURF2, ACC, 0.25f), (int)(a * e)));
+  for (int j = 0; j < 2; j++) {
+    float e2 = wm_open_ ? ob_out((frame_no - wm_at - 3 - j * 3) / 10.0f) : 1, ry = by + (8 + j * WM_RH) * sc, ra = a * e2;
+    float mid = ry + (WM_RH / 2.0f - 2) * sc;
+    glass_orb(bx + 36 * sc, mid, 19 * sc, cols[j], IC[j], 0.85f * sc, (int)ra);
+    float tx = bx + 64 * sc;
+    text((int)(tx + 0.5f), (int)(ry + 24 * sc + 0.5f), with_alpha(TEXT, (int)ra), 17, T1[j]);
+    text_fit((int)(tx + 0.5f), (int)(ry + 44 * sc + 0.5f), with_alpha(DIM, (int)ra), 13, t2[j], (int)(w - 80));
+  }
+}
 static int online_button(int right) {
   int on = online_now(), x = right - 44, y = HDR_Y + HDR_PAD;
   rrect(x, y + 8, 44, 40, 20, SURF2);
   icon("wifi", x + 22, y + 26, on ? RGBA(90, 214, 120, 255) : RGBA(240, 84, 84, 255));
   circle(x + 22, y + 39, 3, on ? RGBA(90, 214, 120, 255) : RGBA(240, 84, 84, 255));
-  if (hit(x, y + 4, 44, 48)) speed_tap(on);
+  if (hit(x, y + 4, 44, 48)) { in.tap = 0; wm_open(x + 22, y + 52, on); }
   return 44;
 }
 
@@ -233,7 +324,7 @@ static int online_inset(int right) {
   pop_ring(0, cx, cy, d / 2.0f, c);
   inset_well(cx, cy, d * sc, c);
   wifi_mark_s(cx, cy - 1, c, 1.22f * sc);
-  if (hit(x - 4, y - 6, d + 8, d + 12)) { pop_hit(0); speed_tap(on); }
+  if (hit(x - 4, y - 6, d + 8, d + 12)) { in.tap = 0; pop_hit(0); wm_open(cx, y + d + 4, on); }
   if (speed_state == 1) { float an = frame_no * 0.15f; circle(cx + cosf(an) * 18, cy + sinf(an) * 18, 2.2f, c); } // (measuring: a dot going round)
   return d;
 }

@@ -93,8 +93,8 @@ static int tab_of_screen(void) {
     case S_LIBRARY: case S_FAVS: return 0;
     case S_WEB: case S_VIDEOS: case S_MANGA: return 1;
     case S_SHOW: return 2;
-    case S_STATS: return -1; // (none of the bar's pages is chosen there)
-    case S_SETTINGS: case S_DRIVE: case S_WIFI: case S_HEALTH: case S_DUPES: return 3;
+    case S_STATS: case S_WIFI: return -1; // (pages of their own: none of the bar's is chosen there)
+    case S_SETTINGS: case S_DRIVE: case S_HEALTH: case S_DUPES: return 3;
   }
   return -1;
 }
@@ -147,7 +147,10 @@ static void draw_bar(void) {
   rrect_round(px - 4, py + 2, PILL_W + 8, PILL_H + 8, (PILL_H + 8) / 2, RGBA(0, 0, 0, 50));
   rrect_round(px - 1, py + 3, PILL_W + 2, PILL_H + 2, (PILL_H + 2) / 2, RGBA(0, 0, 0, 70));
   rrect_round(px, py, PILL_W, PILL_H, PILL_H / 2, with_alpha(SURF2, 238));
-  rrect_round(px + 2, py + 1, PILL_W - 4, PILL_H / 2, PILL_H / 2 - 2, with_alpha(TEXT, 12));
+  { // (the light along its top: its ends drawn in as far as the pill's own curve, so they stay inside it)
+    float hh = PILL_H / 2.0f, lr = hh / 2, in_ = PILL_H / 2.0f - lr;
+    rrect_round(px + in_, py + 1.5f, PILL_W - 2 * in_, hh, lr, with_alpha(TEXT, 12));
+  }
   static const char *labels[] = {"Library", "Browser", "Slideshow", "Settings"};
   static const char *icons[][2] = {{"library", "library_fill"}, {"compass", "compass_fill"}, {"play", "play_fill"}, {"gear", "gear_fill"}};
   int sel_tab = tab_of_screen();

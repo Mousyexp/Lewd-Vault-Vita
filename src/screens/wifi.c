@@ -335,36 +335,66 @@ static void wf_take(void) {
 }
 
 static void draw_wifi(void) {
-  text(30, 44, TEXT, 26, "Wi-Fi transfer");
+  // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
+  float t = frame_no * 0.016f;
+  static unsigned seen, born;
+  if (frame_no - seen > 2) born = frame_no;
+  seen = frame_no;
+  #define WF_IN(d) ob_out((frame_no - born - (d)) / 16.0f)
+  pk_stripes(t, 255);
+  { float e = WF_IN(0); int a = (int)(255 * e);
+    page_title2(30 - (1 - e) * 20, 66, "Wi-Fi Transfer", 1, 4, 0, a); } // (a heart on each i)
   if (!wf_run && !wf_last[0]) wf_start();
   char url[64];
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
-  if (wf_ip[0] && wf_run) draw_qr(url, 30, 76, 300);
-  int x = wf_ip[0] && wf_run ? 360 : 30;
+  int qr = wf_ip[0] && wf_run;
+  if (qr) { // (the code on a glass card, coming up)
+    float e = WF_IN(4), dy = (1 - ob_back(e)) * 30;
+    ob_glass(20, 92 + dy, 316, 316, 24, (int)(255 * e));
+    if (e > 0.5f) draw_qr(url, 28, 100 + (int)dy, 300);
+  }
+  int x = qr ? 356 : 20, cw = W - x - 20;
+  float e = WF_IN(8), cx = x + (1 - ob_back(e)) * 40;
+  int a = (int)(255 * e);
+  ob_glass(cx, 92, cw, 316, 24, a);
   static int online = 1;
   if (frame_no % 60 == 0) online = lv_net_online(); // (once a second, not every frame)
-  if (!online && !wf_ip[0]) text(x, 110, ACC2, 18, "Not connected: turn on Wi-Fi in the Vita's settings");
-  else if (!wf_run) text(x, 110, ACC2, 18, wf_last[0] ? wf_last : "It couldn't start");
+  float lx = cx + 22;
+  if (!online && !wf_ip[0]) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
+  else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, wf_last[0] ? wf_last : "It couldn't start");
   else {
-    text(x, 110, DIM, 17, "On a phone or PC on the same Wi-Fi, open");
-    text(x, 150, ACC, 30, url);
-    text(x, 184, DIM, 17, "(or scan the code) and send pictures and videos.");
+    text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
+    { // (the address: a pill of the accent, a light breathing round it)
+      int uw = text_w(28, url) + 40;
+      float g = 0.5f + 0.5f * sinf(t * 2.4f);
+      rrect_round(lx - 4, 146 - 4, uw + 8, 52, 26, with_alpha(ACC, (int)((30 + 30 * g) * a / 255)));
+      rrect_round(lx, 146, uw, 44, 22, with_alpha(ACC, a));
+      rrect_round(lx + 3, 148, uw - 6, 18, 9, RGBA(255, 255, 255, 40 * a / 255));
+      text((int)lx + 20, 178, RGBA(20, 12, 16, a), 28, url);
+    }
+    text((int)lx, 222, with_alpha(DIM, a), 17, "(or scan the code) and send pictures and videos.");
     char b[200];
-    snprintf(b, sizeof b, "They go into “%s”.  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
-    text(x, 230, TEXT, 17, b);
+    snprintf(b, sizeof b, "They go into “%s”  ·  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
+    icon("save", lx + 10, 258, with_alpha(ACC, a));
+    text_fit((int)lx + 30, 264, with_alpha(TEXT, a), 17, b, cw - 60);
     if (wf_busy && wf_total > 0) {
-      spinner(x + 494, 257, 10);
       float f = (float)wf_bytes / (float)wf_total;
-      rrect(x, 252, 480, 10, 5, SURF2);
-      rrect(x, 252, 480 * f < 10 ? 10 : 480 * f, 10, 5, ACC);
-      text_fit(x, 286, FAINT, 15, wf_last, 480);
+      pill_progress(lx, 282, cw - 44, 20, f, a);
+      text_fit((int)lx, 326, with_alpha(FAINT, a), 15, wf_last, cw - 44);
     } else if (wf_last[0]) {
       snprintf(b, sizeof b, "Last: %s", wf_last);
-      text_fit(x, 286, FAINT, 15, b, 480);
+      text_fit((int)lx, 300, with_alpha(FAINT, a), 15, b, cw - 44);
     }
-    text(x, 330, FAINT, 14, "Only this page is served: nothing in the vault can be read from outside.");
-    text(x, 352, FAINT, 14, "The Vita stays awake while this is open. ○ stops it.");
+    icon("lock", lx + 10, 360, with_alpha(FAINT, a));
+    text_fit((int)lx + 30, 366, with_alpha(FAINT, a), 14, "Only this page is served: nothing in the vault can be read from outside.", cw - 60);
+    text_fit((int)lx + 30, 388, with_alpha(FAINT, a), 14, "The Vita stays awake while this is open.", cw - 60);
   }
+  { // (○ stops it, shown as the pad's button)
+    int bw = text_w(15, "Stop and go back");
+    text(W - 30 - bw, 436, with_alpha(DIM, a), 15, "Stop and go back");
+    pad_badge(W - 30 - bw - 18, 431, 11, PB_CIRCLE, a);
+  }
+  #undef WF_IN
   if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); wf_stop(); wf_last[0] = 0; screen = wf_return; }
   draw_bar();
 }

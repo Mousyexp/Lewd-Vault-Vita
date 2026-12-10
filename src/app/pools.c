@@ -430,9 +430,10 @@ static void drop_textures(void) {
 }
 
 // Draws a texture to cover a box (cropped to fill it, like object-fit: cover).
+static float cover_src_w, cover_src_h; // (set: the picture's own size in the texture, a video frame's in its wider buffer)
 static void draw_cover(vita2d_texture *t, float x, float y, float w, float h, unsigned tint) {
   DRAW_GUARD(x, y, w, h);
-  float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  float tw = cover_src_w > 0 ? cover_src_w : vita2d_texture_get_width(t), th = cover_src_h > 0 ? cover_src_h : vita2d_texture_get_height(t);
   float s = fmaxf(w / tw, h / th);
   float sw = w / s, sh = h / s;
   float sx = (tw - sw) / 2, sy = (th - sh) * 0.3f; // (faces tend to be near the top)
@@ -445,7 +446,7 @@ static float round_exp = 3.5f; // (the corners' curve: 3.5 a squircle; 2 a circl
 static void draw_cover_round(vita2d_texture *t, float x, float y, float w, float h, float r, unsigned tint) {
   DRAW_GUARD(x, y, w, h);
   x = floorf(x + 0.5f); y = floorf(y + 0.5f); w = floorf(w + 0.5f); h = floorf(h + 0.5f); // (whole pixels: no seams between the rows)
-  float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  float tw = cover_src_w > 0 ? cover_src_w : vita2d_texture_get_width(t), th = cover_src_h > 0 ? cover_src_h : vita2d_texture_get_height(t);
   float s = fmaxf(w / tw, h / th);
   float sw = w / s, sh = h / s;
   float sx = (tw - sw) / 2, sy = (th - sh) * 0.3f;

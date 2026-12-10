@@ -3328,7 +3328,13 @@ static void draw_web(void) {
 
   int first = grid_first(&wgrid, wscroll - 8);
   static int wlast_top_row = -1;
-  if (first < wgrid.n && wgrid.row[first] != wlast_top_row) { if (wlast_top_row >= 0 && (in.ly && !in.touching)) sfx(SFX_TICK); wlast_top_row = wgrid.row[first]; }
+  // (a row going by: a tick, while the stick moves the page or it's been flung; the ticks follow the
+  //  speed (sfx.c), and a fast run that stops gets one soft landing tick)
+  {
+    int coasting = !in.touching && fabsf(wscroll_v) > 3;
+    if (first < wgrid.n && wgrid.row[first] != wlast_top_row) { if (wlast_top_row >= 0 && ((in.ly && !in.touching) || coasting)) sfx(SFX_TICK); wlast_top_row = wgrid.row[first]; }
+    if (!in.ly && !coasting && !in.touching) sfx_scroll_settle();
+  }
   int wanted[48], nw = 0, last = first;
   // (a tap on the "Did you mean" strip is the strip's, not the cards' under it)
   int strip_on = nac && !sheet_open && (frame_no < ac_until || (!nposts && !wloading));

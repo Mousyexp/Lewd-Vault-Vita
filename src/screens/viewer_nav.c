@@ -56,7 +56,7 @@ static int lib_card_target(int k, Rect *o) {
   Rect r = lgrid.r[k];
   float sc = scroll;
   if (r.y < sc || r.y + r.h > sc + H - TOP - BAR) sc = r.y - 40;
-  o->x = r.x; o->y = TOP + 6 + r.y - sc; o->w = r.w; o->h = r.h;
+  o->x = r.x; o->y = TOP + LIB_PAD + r.y - sc; o->w = r.w; o->h = r.h;
   return 1;
 }
 static void open_viewer(int k, int show) {

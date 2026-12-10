@@ -496,14 +496,20 @@ static void draw_favs(void) {
 
 // ---- the Library's "Favorited" row (screens/library.c) ----
 static unsigned frow_ver(void) { if (!favs_loaded) favs_load(); return favs_ver; }
-// (mode: the Library's, 0 everything (videos, then comics), 2 videos, 3 comics; 1 pictures: none)
+// (mode: the Library's, 0 everything (videos, then comics), 2 clips, 4 episodes (a video by its
+//  length, as the Library splits its own: is_episode_len), 3 comics; 1 pictures: none)
 static int frow_list(int mode, int *out, int max) {
   if (!favs_loaded) favs_load();
   int m = 0;
   for (int pass = 0; pass < 2; pass++) {
     int kind = pass ? FAV_COMIC : FAV_VIDEO;
-    if ((mode == 2 && kind != FAV_VIDEO) || (mode == 3 && kind != FAV_COMIC) || mode == 1) continue;
-    for (int k = 0; k < nfavs && m < max; k++) if (favs[k].kind == kind) out[m++] = k;
+    if (((mode == 2 || mode == 4) && kind != FAV_VIDEO) || (mode == 3 && kind != FAV_COMIC) || mode == 1) continue;
+    for (int k = 0; k < nfavs && m < max; k++) {
+      if (favs[k].kind != kind) continue;
+      if (mode == 2 && is_episode_len(favs[k].length)) continue;
+      if (mode == 4 && !is_episode_len(favs[k].length)) continue;
+      out[m++] = k;
+    }
   }
   return m;
 }

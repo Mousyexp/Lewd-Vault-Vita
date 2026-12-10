@@ -154,7 +154,7 @@ static int refilter_wanted; // (items came in: the Library filtered again at the
 static int smart; // (a smart collection chosen: library_tools.c)
 static int smart_pass(int i);
 static int cmp_views_desc(const void *a, const void *b);
-#define LIB_SB 30 // (the Library's scroll bar: the room kept for it at the left)
+#define LIB_SB 0 // (the Library has no scroll bar: no room kept for one at the left)
 #define LIB_LX (JMARGIN + LIB_SB)          // (where the Library's page starts across)
 #define LIB_AW (W - 2 * JMARGIN - LIB_SB)  // (and how wide it is)
 static void lgrid_build(int n, float (*aspect)(int k)) { grid_lpad = LIB_SB; grid_build(&lgrid, n, aspect); grid_lpad = 0; }

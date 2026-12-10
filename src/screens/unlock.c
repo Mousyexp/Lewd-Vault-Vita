@@ -29,10 +29,11 @@ static void draw_locked(void) {
 // ----- the loading screen: at start (while the vault opens behind it) and while a vault unlocks -----
 static vita2d_texture *splash_tex;
 static unsigned splash_until = 96; // (frames: at least about a second and a half at start)
-// The loading screen: the app's heart as a glass vessel, its liquid (the accent) sloshing, a darker
+// The loading screen: the app's icon itself (splash.png, the logo sized for it by tools/make-logo.py),
+// dark and empty at first, filling from the bottom with its own colours as the vault opens, a wave on
+// top and a darker one behind it. Without splash.png: a heart drawn as a glass vessel, its liquid (the accent) sloshing, a darker
 // wave behind it, bubbles rising through it and drifting up inside, and a line with dots that count.
-// The heart's outline is drawn once into a texture from a distance field (thick, round, smooth at any
-// edge); the liquid is drawn as one-pixel columns between the wave and the heart's inside, its top
+// Without splash.png, a heart's outline is drawn once into a texture from a distance field instead. The liquid is drawn as one-pixel columns between the wave and the heart's inside, its top
 // edge softened, so the whole of it fades out with the screen.
 static unsigned mix_col(unsigned a, unsigned b, float t);
 static void pill_progress(float x, float y, float w, float h, float f, int a);
@@ -58,8 +59,33 @@ static float fl_shape(float px, float py) {
   float u = (px - FL_W / 2.0f) / FL_S, v = (FL_TIP - py) / FL_S;
   return sd_heart(u, v + FL_ROUND / FL_S * 0.6f) * FL_S - FL_ROUND;
 }
+static float fl_tip = FL_TIP; // (the inside's lowest point: the liquid's level is measured from it)
+static int fl_logo; // (splash.png read: the icon, filled; else the drawn heart)
 static void make_flask(void) {
   if (fl_tex) return;
+  if (splash_tex && vita2d_texture_get_width(splash_tex) == FL_W && vita2d_texture_get_height(splash_tex) == FL_H) {
+    // (the icon: each column's inside is where it's solid)
+    fl_tex = splash_tex; fl_logo = 1;
+    vita2d_texture_set_filters(fl_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    const uint8_t *d = vita2d_texture_get_datap(fl_tex);
+    unsigned stride = vita2d_texture_get_stride(fl_tex);
+    #define FL_A(x, y) d[(y) * stride + (x) * 4 + 3]
+    fl_top_y = FL_H; fl_tip = 0;
+    for (int x = 0; x < FL_W; x++) {
+      int y = 0, t = -1, b = -1;
+      while (y < FL_H && FL_A(x, y) < 128) y++;  // (above the heart)
+      if (y < FL_H) t = y;
+      y = FL_H - 1;
+      while (y >= 0 && FL_A(x, y) < 128) y--;
+      if (y >= 0) b = y + 1;
+      if (t < 0 || b <= t) { fl_in_top[x] = fl_in_bot[x] = -1; continue; }
+      fl_in_top[x] = (short)t; fl_in_bot[x] = (short)b;
+      if (t < fl_top_y) fl_top_y = t;
+      if (b > fl_tip) fl_tip = b;
+    }
+    #undef FL_A
+    return;
+  }
   fl_tex = tex_new(FL_W, FL_H);
   if (!fl_tex) return;
   uint8_t *d = vita2d_texture_get_datap(fl_tex);
@@ -115,16 +141,49 @@ static void draw_splash(const char *line, int alpha) {
   // (the heart, the pill and the line together, centred down the screen)
   float ox = W / 2.0f - FL_W / 2.0f, oy = 74 + (1 - spring) * 30;
   int fa = (int)(alpha * fminf(1, in_t * 1.6f));
-  if (fl_tex) {
+  // (how far along: the bar and, with the icon, how full it is. It eases towards full while the vault
+  //  opens, and goes all the way once it's open)
+  static float shown_f;
+  { float target = alpha < 255 ? 1.0f : 0.92f * (1 - expf(-t / 1.4f));
+    shown_f += (target - shown_f) * (alpha < 255 ? 0.25f : 0.08f); }
+  pk_stripes_over(t, with_alpha(SP_ROSE, 9 * alpha / 255)); // (the picker's stripes, barely there)
+  if (fl_tex && fl_logo) {
+    float cx = ox + FL_W / 2.0f;
+    float beat = fmaxf(0, sinf(t * 2.4f)), bs = 1 + 0.015f * beat * beat * beat;
+    // (a glow of the rose behind it, breathing)
+    for (int g = 4; g >= 1; g--) circle(cx, oy + fl_tip * 0.55f, 90 + g * 18 * bs, with_alpha(SP_ROSE, (int)(fa * (0.05f + 0.03f * beat) / g)));
+    // empty: the icon dark, as glass with nothing in it
+    vita2d_draw_texture_tint_scale(fl_tex, cx - FL_W * bs / 2, oy + FL_H / 2.0f - FL_H * bs / 2, bs, bs, RGBA(70, 34, 54, fa * 230 / 255));
+    // the fill: the icon in its own colours below the wave, a darker wave just behind it
+    float span = fl_tip - fl_top_y, level = fl_tip - span * (0.08f + 0.92f * shown_f);
+    float tilt = 0.06f * sinf(t * 1.7f);
+    for (int x = 0; x < FL_W; x++) {
+      if (fl_in_top[x] < 0) continue;
+      float wb = level - 6 + 5 * sinf(0.040f * x - t * 2.6f + 1.3f) + tilt * 0.7f * (x - FL_W / 2.0f);
+      float wf = level + 6 * sinf(0.034f * x + t * 3.1f) - tilt * (x - FL_W / 2.0f);
+      float tb = fmaxf(0, floorf(wb)), tf = fmaxf(0, floorf(wf));
+      float px = cx - FL_W * bs / 2 + x * bs, py = oy + FL_H / 2.0f - FL_H * bs / 2;
+      if (tb < tf) vita2d_draw_texture_tint_part_scale(fl_tex, px, py + tb * bs, x, tb, 1, tf - tb, bs, bs, with_alpha(mix_col(SP_DEEP, TEXT, 0.15f), fa));
+      if (tf < FL_H) vita2d_draw_texture_tint_part_scale(fl_tex, px, py + tf * bs, x, tf, 1, FL_H - tf, bs, bs, RGBA(255, 255, 255, fa));
+      // (the wave's crest, lit)
+      if (wf > fl_in_top[x] + 1 && wf < fl_in_bot[x] - 1) vita2d_draw_rectangle(px, py + wf * bs, bs, 1.5f, RGBA(255, 230, 238, fa * 150 / 255));
+    }
+    // bubbles rising through the filled part
+    for (int k = 0; k < 7; k++) {
+      float sp = 0.32f + 0.08f * k, ph = fmodf(t * sp + k * 0.37f, 1.0f);
+      float bx = cx + sinf(k * 2.1f) * 50 + sinf(t * 2 + k) * 4, by = oy + fl_tip - 20 - ph * (fl_tip - level - 10);
+      if (by > oy + level + 6) circle(bx, by, 2.5f + (k % 3), RGBA(255, 255, 255, (int)(fa * 0.35f * sinf(ph * 3.14159f))));
+    }
+  } else if (fl_tex) {
     // the liquid: a darker wave behind, the accent in front; both slosh, tilting against each other
-    float tilt = 0.09f * sinf(t * 1.7f), level = FL_TIP - 112 + 4 * sinf(t * 1.1f);
+    float tilt = 0.09f * sinf(t * 1.7f), level = fl_tip - 112 + 4 * sinf(t * 1.1f);
     fl_liquid(ox, oy, level - 7, 6, 0.040f, -t * 2.6f + 1.3f, tilt * 0.7f, with_alpha(SP_DEEP, fa));
     fl_liquid(ox, oy, level, 7, 0.034f, t * 3.1f, -tilt, with_alpha(SP_ROSE, fa));
     float cx = ox + FL_W / 2.0f;
     // bubbles: rising through the liquid (light) ...
     for (int k = 0; k < 7; k++) {
       float sp = 0.32f + 0.08f * k, ph = fmodf(t * sp + k * 0.37f, 1.0f);
-      float bx = cx + sinf(k * 2.1f) * 40 + sinf(t * 2 + k) * 4, by = oy + FL_TIP - 40 - ph * 70;
+      float bx = cx + sinf(k * 2.1f) * 40 + sinf(t * 2 + k) * 4, by = oy + fl_tip - 40 - ph * 70;
       circle(bx, by, 3.5f + (k % 3), with_alpha(mix_col(SP_ROSE, TEXT, 0.45f), (int)(fa * 0.55f * sinf(ph * 3.14159f))));
     }
     // ... and from its top, drifting up inside the heart, fading before its top
@@ -141,12 +200,23 @@ static void draw_splash(const char *line, int alpha) {
   // a big striped pill under the heart, filling as the vault opens (it eases towards full while it
   //  works, and goes all the way once it's open), and the line under it, larger
   int ta = (int)(alpha * fminf(1.0f, fmaxf(0.0f, (frame_no - 12) / 20.0f)));
-  {
-    static float shown_f;
-    float target = alpha < 255 ? 1.0f : 0.92f * (1 - expf(-t / 1.4f));
-    shown_f += (target - shown_f) * (alpha < 255 ? 0.25f : 0.08f);
-    float pw = 380, ph = 26, px = W / 2.0f - pw / 2, py = oy + FL_H + 18;
-    pill_progress(px, py, pw, ph, shown_f, ta);
+  { // the bar: a slim glass track, the fill running from the deep rose to the light pink, a bright
+    //  head glowing at its end, a glint sweeping along it now and then
+    float pw = 360, ph = 14, px = W / 2.0f - pw / 2, py = oy + FL_H + 26;
+    rrect_round(px - 3, py - 3, pw + 6, ph + 6, ph / 2 + 3, with_alpha(SP_ROSE, ta * 30 / 255));
+    rrect_round(px, py, pw, ph, ph / 2, RGBA(14, 6, 12, ta * 220 / 255));
+    rrect_round(px + 1, py + ph - 2, pw - 2, 1.5f, 0.75f, RGBA(255, 220, 232, ta * 30 / 255));
+    float fw = fmaxf(ph, pw * fminf(1, shown_f));
+    rrect_round(px, py, fw, ph, ph / 2, with_alpha(SP_ROSE, ta));
+    grad(px + ph / 2, py, fw - ph, ph, RGBA(255, 196, 216, 255), 0, ta * 200 / 255, 1); // (lighter towards its head)
+    rrect_round(px + 2, py + 1.5f, fw - 4, ph * 0.4f, ph * 0.2f, RGBA(255, 255, 255, ta * 60 / 255));
+    float gl = fmodf(t * 0.55f, 1.6f);
+    if (gl < 1 && fw > 40) rrect_round(px + 4 + gl * (fw - 30), py + 2, 22, ph - 4, (ph - 4) / 2, RGBA(255, 255, 255, (int)(ta * 0.35f * sinf(gl * 3.14159f))));
+    float hx = px + fw - ph / 2, hy = py + ph / 2, hb = 0.5f + 0.5f * sinf(t * 5);
+    for (int g = 3; g >= 1; g--) circle(hx, hy, ph / 2 + g * (3 + 2 * hb), RGBA(255, 196, 216, ta * 22 / 255 / g * 2));
+    circle(hx, hy, ph / 2 - 1, RGBA(255, 236, 242, ta));
+    char pc[8]; snprintf(pc, sizeof pc, "%d%%", (int)(fminf(1, shown_f) * 100 + 0.5f));
+    text((int)(px + pw + 14), (int)(py + 12), with_alpha(TEXT, ta * 180 / 255), 15, pc);
   }
   splash_restore_acc = keep_acc; splash_restore_text = keep_text;
   char msg[96];

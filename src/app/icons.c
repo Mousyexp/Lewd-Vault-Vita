@@ -40,6 +40,54 @@ static void icon_sc(const char *name, float cx, float cy, float sc, unsigned col
 static void icon_pop(const char *name, float cx, float cy, float sc, unsigned col) {
   if (fabsf(sc - 1) < 0.015f) icon(name, cx, cy, col); else icon_sc(name, cx, cy, sc, col);
 }
+// (an icon filled in: its outline's inside made solid, once per icon, kept beside it. The white line
+//  glyphs are flooded from their edges; whatever the flood can't reach is inside the shape)
+static struct { const char *name; vita2d_texture *t; } ui_filled[64];
+static vita2d_texture *ui_icon_filled(const char *name) {
+  int k;
+  for (k = 0; k < 64 && ui_filled[k].name; k++) if (ui_filled[k].name == name || !strcmp(ui_filled[k].name, name)) return ui_filled[k].t;
+  if (k == 64) return NULL;
+  ui_filled[k].name = name;
+  vita2d_texture *src = ui_icon(name);
+  if (!src) return NULL;
+  int w = vita2d_texture_get_width(src), h = vita2d_texture_get_height(src);
+  vita2d_texture *t = tex_new(w, h);
+  if (!t) return NULL;
+  const uint8_t *sd = vita2d_texture_get_datap(src); unsigned ss = vita2d_texture_get_stride(src);
+  uint8_t *d = vita2d_texture_get_datap(t); unsigned ds = vita2d_texture_get_stride(t);
+  uint8_t *out = calloc(w * h, 1); int *st = malloc(sizeof(int) * w * h * 4);
+  if (!out || !st) { free(out); free(st); return NULL; }
+  int sp = 0;
+  #define UIF_A(x, y) sd[(y) * ss + (x) * 4 + 3]
+  for (int x = 0; x < w; x++) { st[sp++] = x; st[sp++] = (h - 1) * w + x; }
+  for (int y = 0; y < h; y++) { st[sp++] = y * w; st[sp++] = y * w + w - 1; }
+  while (sp) { // (the outside: everything the edges reach without crossing the line)
+    int i = st[--sp], x = i % w, y = i / w;
+    if (out[i] || UIF_A(x, y) >= 110) continue;
+    out[i] = 1;
+    if (x > 0) st[sp++] = i - 1; if (x < w - 1) st[sp++] = i + 1;
+    if (y > 0) st[sp++] = i - w; if (y < h - 1) st[sp++] = i + w;
+  }
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      uint8_t *q = d + y * ds + x * 4;
+      q[0] = q[1] = q[2] = 255;
+      q[3] = out[y * w + x] ? UIF_A(x, y) : 255;
+    }
+  #undef UIF_A
+  free(out); free(st);
+  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  return ui_filled[k].t = t;
+}
+// (filled with `fill`, its lines drawn over it in `line`: a solid icon in its colour)
+static void icon_filled(const char *name, float cx, float cy, unsigned fill, unsigned line) {
+  DRAW_GUARD(cx, cy);
+  vita2d_texture *f = ui_icon_filled(name);
+  if (!f) { icon(name, cx, cy, fill); return; }
+  float w = vita2d_texture_get_width(f), h = vita2d_texture_get_height(f);
+  vita2d_draw_texture_tint(f, (int)(cx - w / 2), (int)(cy - h / 2), fill);
+  icon(name, cx, cy, line);
+}
 // An empty screen's mark: its big icon (56 px) in a soft glass circle, popping in, then floating
 static void empty_mark(const char *big, float cx, float cy, unsigned col) {
   static unsigned seen, born;

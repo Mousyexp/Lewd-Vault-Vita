@@ -3,12 +3,16 @@
 // bounce when one is tapped. Drawn in rose, they're turned to the accent's colour the way the PC turns
 // them (CSS hue-rotate's matrix), greys for a grey accent; made again when the accent changes.
 // Settings › Decorations turns them off. Compiled inside main.c.
-enum { DEC_BIKINI, DEC_CORSET, DEC_CROPTOP, DEC_SONICO, DEC_SUIT, DEC_TEARJU, DEC_YORUICHI, DEC_PEACE, DEC_N };
-static const char *const DEC_FILE[DEC_N] = {"bikini", "corset", "croptop", "sonico", "suit", "tearju", "yoruichi", "peace"};
+// (gym, wink, devil and shorts: the welcome page's, cut out by tools/make-decor-cutouts.py, a little taller)
+enum { DEC_BIKINI, DEC_CORSET, DEC_CROPTOP, DEC_SONICO, DEC_SUIT, DEC_TEARJU, DEC_YORUICHI, DEC_PEACE,
+       DEC_GYM, DEC_WINK, DEC_DEVIL, DEC_SHORTS, DEC_N };
+static const char *const DEC_FILE[DEC_N] = {"bikini", "corset", "croptop", "sonico", "suit", "tearju", "yoruichi", "peace",
+                                           "gym", "wink", "devil", "shorts"};
 static vita2d_texture *dec_tex[DEC_N];
 static unsigned dec_acc[DEC_N];
 static unsigned dec_bounce_at[DEC_N];
 static int dec_failed[DEC_N];
+static int dec_always; // (set while the welcome page draws: its girls aren't decorations, shown with them off too)
 // (the accent's hue against rose's, 349°: how far to turn; grey: -1000)
 static float dec_turn(unsigned acc) {
   float r = (acc & 255) / 255.f, g = ((acc >> 8) & 255) / 255.f, b = ((acc >> 16) & 255) / 255.f;
@@ -62,7 +66,7 @@ static void *dec_main(void *arg) {
   uint8_t *b = lv_read_all(path, NULL, &n);
   LvPixels px;
   memset(&px, 0, sizeof px);
-  int lim = k == DEC_PEACE ? 1024 : 400;
+  int lim = k == DEC_PEACE ? 1024 : 512;
   int fail = !b || lv_decode(b, n, lim, lim, &px) != 0 || !px.rgba;
   free(b);
   if (!fail) dec_tint(&px, acc);
@@ -93,9 +97,10 @@ static vita2d_texture *dec_get(int k) {
   return dec_tex[k]; // (the one made for the accent before, meanwhile, if there is one)
 }
 // One standing with her feet at (cx, bottom): breathing, a bounce when tapped (a tap on her says 1).
+// A negative alpha: still, no breathing, bobbing or bounce.
 // h: how tall (her picture's height is 340); clip_y: nothing of her drawn below it (a peek: 0 none).
 static int decor_draw(int k, float cx, float bottom, float h, int alpha) {
-  if (cfg.nodecor || cfg.eco) return 0; // (hidden, or the battery saver on)
+  if ((cfg.nodecor || cfg.eco) && !dec_always) return 0; // (hidden, or the battery saver on)
   vita2d_texture *t = dec_get(k);
   if (!t) return 0;
   float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
@@ -103,13 +108,16 @@ static int decor_draw(int k, float cx, float bottom, float h, int alpha) {
   float fx = 0, fy = 0;
   if (sheet) { int f = (int)(frame_no * 1000 / 60 / 70) % 25; tw /= 5; th /= 5; fx = (f % 5) * tw; fy = (f / 5) * th; }
   float sc = h / th;
-  int still = alpha < 0 || k == DEC_PEACE; // (a negative alpha: drawn still, no breathing or bobbing; the animated one moves by itself)
+  int alpha_in = alpha;
+  int still = alpha < 0 || k == DEC_PEACE; // (a negative alpha: drawn still, no breathing, bobbing or bounce; the animated one moves by itself)
   if (alpha < 0) alpha = -alpha;
   float t_s = still ? 0 : frame_no / 60.0f;
   float breath = 1 + 0.012f * sinf(t_s * 1.6f + k);       // (a slow breath: taller and back)
   float bob = still ? 0 : sinf(t_s * 1.1f + k * 1.7f) * 2.5f;
   if (still) breath = 1;
+  int frozen = alpha_in < 0; // (drawn still on purpose: no bounce when tapped either)
   float hop = 0, squash = 1;
+  if (frozen) dec_bounce_at[k] = 0;
   if (dec_bounce_at[k]) {
     float u = (frame_no - dec_bounce_at[k]) / 36.0f;       // (a hop: up, down, a little squash as she lands)
     if (u >= 1) dec_bounce_at[k] = 0;
@@ -123,7 +131,7 @@ static int decor_draw(int k, float cx, float bottom, float h, int alpha) {
     vita2d_draw_texture_tint_part_scale(t, x + in * sx, y + in * sy, fx + in, fy + in, tw - 2 * in, th - 2 * in, sx, sy, RGBA(255, 255, 255, alpha));
   }
   else vita2d_draw_texture_tint_scale(t, x, y, w / tw, hh / th, RGBA(255, 255, 255, alpha));
-  if (in.tap && in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < bottom) {
+  if (!frozen && in.tap && in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < bottom) {
     dec_bounce_at[k] = frame_no ? frame_no : 1;
     sfx(SFX_TICK);
     in.tap = 0;

@@ -482,7 +482,9 @@ int main(void) {
     //  the frame drawn from it is done. A frame uses ~100 KB of the ~1.3 MB a third has.)
     if (frame_no % 3) vita2d_pool_malloc((frame_no % 3) * (POOL_SIZE / 3));
     vita2d_clear_screen();
+    wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
     int drawing = screen; // (the screen this frame draws: a new one fades in, below)
+    if (screen != S_LIBRARY && (lp_vid || lp_old || lp_gen >= 0)) lib_preview_drop(); // (the Library's preview: only while it's there)
     switch (screen) {
       case S_PICK: if (!cfg.onboarded) draw_onboarding(); else draw_pick(); break;
       case S_LOCKED: draw_locked(); break;
@@ -527,6 +529,8 @@ int main(void) {
       }
       if (at && frame_no - at < 12 && screen == drawing) { float u = (frame_no - at) / 12.0f; vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(230 * (1 - u) * (1 - u)))); }
     }
+    wm_draw(); // (the Wi-Fi button's bubble, over everything)
+    ob_confetti_draw(); // (the welcome page's hearts, flying on as it gives way)
     fav_pop_draw(); // (a favourite just added: its hearts)
     // the loading screen at start, fading into whatever is behind it once the vault is open
     // (with a PIN the pad comes up as the loading screen ends: the heart fades into it, once)

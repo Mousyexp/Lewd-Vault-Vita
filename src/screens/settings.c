@@ -138,6 +138,84 @@ static void *cache_clear_main(void *arg) {
   cache_clearing = 2; // (done: said on the screen's thread)
   return NULL;
 }
+// The storage ring on your card, drawn into a texture (twice its size, for smooth edges) and only again
+// when what it shows changes: each part a raised band, lit from above and rounded across (a bevel), in
+// its own pattern (pictures stripes, videos dots, comics a crosshatch, the app's data lines) so the parts
+// read apart by more than their colour; the empty rest a track pressed in. The legend's swatches are
+// the same bands, cut square.
+static float ring_pat(int k, float x, float y) {
+  switch (k) {
+    case 0: return fmodf(x + y + 900, 9) < 4.0f ? 1 : 0;                                     // (stripes)
+    case 1: { float u = fmodf(x + 900, 8) - 4, v = fmodf(y + 900, 8) - 4; return u * u + v * v < 4.0f ? 1 : 0; } // (dots)
+    case 2: return fmodf(x - y + 900, 8) < 1.8f || fmodf(x + y + 900, 8) < 1.8f ? 1 : 0;     // (a crosshatch)
+    default: return fmodf(y + 900, 6) < 2.0f ? 1 : 0;                                         // (lines)
+  }
+}
+// (a part's colour at a point: its pattern lighter, then shaded by `lit` (0 dark .. 1 bright) and a shine)
+static void ring_px(uint8_t *q, unsigned c, int k, float x, float y, float lit, float shine, float a) {
+  float r = c & 255, g = (c >> 8) & 255, b = (c >> 16) & 255, p = ring_pat(k, x, y) * 0.2f;
+  r += (255 - r) * p; g += (255 - g) * p; b += (255 - b) * p;
+  float m = 0.55f + 0.6f * lit;
+  r = r * m + 255 * shine; g = g * m + 255 * shine; b = b * m + 255 * shine;
+  q[0] = (uint8_t)fminf(255, r); q[1] = (uint8_t)fminf(255, g); q[2] = (uint8_t)fminf(255, b); q[3] = (uint8_t)(255 * a);
+}
+static void store_ring(float cx, float cy, float ro, float ri, const int64_t *parts, int64_t tot, float rg, const unsigned *pc) {
+  enum { SC = 2 };
+  static vita2d_texture *t; static char key[160]; static int S;
+  if (!t) { S = (int)((ro + 2) * 2 * SC); t = tex_new(S, S); if (!t) return; vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR); }
+  char k2[160];
+  snprintf(k2, sizeof k2, "%lld %lld %lld %lld %d %08x %08x %08x %08x", (long long)parts[0], (long long)parts[1], (long long)parts[2], (long long)parts[3], (int)(rg * 90), pc[0], pc[1], pc[2], pc[3]);
+  if (strcmp(k2, key)) {
+    strcpy(key, k2);
+    uint8_t *d = vita2d_texture_get_datap(t); unsigned st = vita2d_texture_get_stride(t);
+    float st_a[4], en_a[4], acc = 0; int np = 0;
+    for (int k = 0; k < 4; k++) { float f = tot > 0 && parts[k] > 0 ? parts[k] / (float)tot : 0; st_a[k] = acc * rg; acc += f; en_a[k] = acc * rg; np += f > 0; }
+    float R0 = ro * SC, R1 = ri * SC, mid = S / 2.0f, gap = np > 1 ? 2.2f * SC : 0;
+    for (int py = 0; py < S; py++)
+      for (int px = 0; px < S; px++) {
+        uint8_t *q = d + py * st + px * 4;
+        float dx = px + 0.5f - mid, dy = py + 0.5f - mid, r = sqrtf(dx * dx + dy * dy);
+        float cov = fminf(1, fmaxf(0, fminf(R0 - r, r - R1) + 0.5f));
+        if (cov <= 0) { q[0] = q[1] = q[2] = q[3] = 0; continue; }
+        float ang = atan2f(dx, -dy); if (ang < 0) ang += 6.2832f;
+        float f = ang / 6.2832f, tt = (r - R1) / (R0 - R1), ny = dy / (r + 0.01f);
+        int seg = -1; float edge = 0;
+        for (int k = 0; k < 4; k++) if (en_a[k] > st_a[k] && f >= st_a[k] && f < en_a[k]) { seg = k; edge = fminf(f - st_a[k], en_a[k] - f) * 6.2832f * r; }
+        // (the track: pressed in, darker towards the top where the lip shades it)
+        float tl = 0.10f + 0.10f * tt + 0.06f * ny;
+        uint8_t tr[4] = {(uint8_t)(255 * tl * 0.5f), (uint8_t)(255 * tl * 0.3f), (uint8_t)(255 * tl * 0.4f), 255};
+        if (seg < 0) { q[0] = tr[0]; q[1] = tr[1]; q[2] = tr[2]; q[3] = (uint8_t)(200 * cov); continue; }
+        float ca = gap > 0 ? fminf(1, fmaxf(0, edge - gap / 2 + 0.5f)) : 1; // (the gap before the next part; one part alone: no seam)
+        float bev = sinf(tt * 3.14159f), lit = 0.35f + 0.45f * bev - 0.25f * ny;
+        float shine = powf(fmaxf(0, bev), 8) * 0.22f * fmaxf(0, -ny + 0.2f);
+        uint8_t sp[4]; ring_px(sp, pc[seg], seg, px, py, lit, shine, 1);
+        for (int c = 0; c < 3; c++) q[c] = (uint8_t)(tr[c] + (sp[c] - tr[c]) * ca);
+        q[3] = (uint8_t)(255 * cov * (0.78f + 0.22f * ca));
+      }
+  }
+  circle(cx, cy + 1.5f, ro + 1, RGBA(0, 0, 0, 60)); // (its shadow)
+  vita2d_draw_texture_scale(t, cx - S / (2.0f * SC), cy - S / (2.0f * SC), 1.0f / SC, 1.0f / SC);
+}
+// (a legend's swatch: a part's band, square, size `w`)
+static void store_swatch(int k, float x, float y, float w, unsigned c) {
+  enum { SC = 2 };
+  static vita2d_texture *t[4]; static unsigned made[4];
+  int S = (int)(w * SC);
+  if (!t[k]) { t[k] = tex_new(S, S); if (!t[k]) return; vita2d_texture_set_filters(t[k], SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR); }
+  if (made[k] != c) {
+    made[k] = c;
+    uint8_t *d = vita2d_texture_get_datap(t[k]); unsigned st = vita2d_texture_get_stride(t[k]);
+    float rad = 5.0f * SC, h = S / 2.0f;
+    for (int py = 0; py < S; py++)
+      for (int px = 0; px < S; px++) {
+        float dx = fmaxf(fabsf(px + 0.5f - h) - (h - rad), 0), dy = fmaxf(fabsf(py + 0.5f - h) - (h - rad), 0);
+        float cov = fminf(1, fmaxf(0, rad - sqrtf(dx * dx + dy * dy) + 0.5f)), v = (py + 0.5f) / S;
+        float bev = sinf(v * 3.14159f);
+        ring_px(d + py * st + px * 4, c, k, px, py, 0.55f + 0.3f * bev - 0.25f * (v - 0.5f) * 2, powf(bev, 8) * 0.18f * (v < 0.5f), cov);
+      }
+  }
+  vita2d_draw_texture_scale(t[k], x, y + 1, 1.0f / SC, 1.0f / SC);
+}
 static void draw_settings(void) {
   if (cache_clearing == 2) { cache_clearing = 0; say("Thumbnail cache cleared"); }
   if (!conv_loaded) conv_keys_load();
@@ -257,44 +335,66 @@ static void draw_settings(void) {
   if (fabsf(rw_want - rw_now) < 0.5f) rw_now = rw_want;
   const int RW = (int)rw_now - 12; // (room for the scroll bar)
   { // your card, at the top of the list (scrolls with it): the vault, its size, your streak, and where the room goes (a ring) the vault, its size, your streak, and where the room goes (a ring)
-    const float px = 30, py = top + 4 - set_scroll, pw = RW, ph = PCARD_H - 16;
+    // (beside it, at its right, the same card smaller: Switch vault, back to the vault picker)
+    const float SWW = 176, px = 30, py = top + 4 - set_scroll, pw = RW - SWW - 10, ph = PCARD_H - 16;
     if (py + ph > top - 10) {
+    { // the switch card: the same glass, a disc of the accent with a light heart folder in it, its words
+      float sx = px + pw + 10;
+      static unsigned sw_at;
+      int held = in.touching && !in.moved && in.down_x >= sx && in.down_x < sx + SWW && in.down_y >= py && in.down_y < py + ph && in.down_y > top;
+      float sq = held ? 2 : 0;
+      glass(sx + sq, py + sq, SWW - 2 * sq, ph - 2 * sq, 0);
+      float u = sw_at ? (frame_no - sw_at) / 14.0f : 1, pop = u < 1 ? 1 + 0.25f * sinf(u * 3.14159f) : 1;
+      circle(sx + 38, py + ph / 2, 24 * pop, ACC); circle(sx + 38, py + ph / 2 - 8, 15 * pop, RGBA(255, 255, 255, 50));
+      // (the folder light, its heart dark: as the vault card's dark heart beside it)
+      icon_sc("fd_heart", sx + 38, py + ph / 2 + 1, 0.95f * pop, RGBA(255, 242, 247, 255));
+      heart(sx + 38, py + ph / 2 + 5.5f * pop, 7 * pop, with_alpha(BG, 255));
+      text(sx + 70, py + 44, TEXT, 17, "Switch");
+      text(sx + 70, py + 64, TEXT, 17, "vault");
+      icon_sc("chev_r", sx + SWW - 18, py + ph / 2, 0.8f, FAINT);
+      if (hit((int)sx, (int)py, (int)SWW, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) {
+        sw_at = frame_no ? frame_no : 1; sfx(SFX_OPEN);
+        views_save_async(); resume_save(); find_vaults(); screen = S_PICK; return;
+      }
+    }
     glass(px, py, pw, ph, 0);
     // (the accent as an avatar, a heart in it)
     circle(px + 38, py + ph / 2, 24, ACC); circle(px + 38, py + ph / 2 - 8, 15, RGBA(255, 255, 255, 50));
-    heart(px + 38, py + ph / 2 + 1, 8, RGBA(20, 12, 16, 255));
+    heart(px + 38, py + ph / 2 + 1, 8, with_alpha(BG, 255)); // (cut out in the background's colour)
     const char *vn = strrchr(cfg.vault, '/'); vn = vn ? vn + 1 : cfg.vault[0] ? cfg.vault : "Your vault";
-    text_fit(px + 72, py + 32, TEXT, 18, vn, (int)(pw * 0.42f));
+    const float tw0 = 210; // (the words' room: the ring right after them, nothing wasted)
+    text_fit(px + 72, py + 32, TEXT, 18, vn, (int)tw0);
     char l2[80]; snprintf(l2, sizeof l2, "%d items  \u00b7  %d day%s in a row", vault.n, cfg.streak_n, cfg.streak_n == 1 ? "" : "s");
-    text_fit(px + 72, py + 54, DIM, 13, l2, (int)(pw * 0.42f));
-    if (cfg.streak_n >= 2) icon("flame", px + 72 + fminf(text_w(13, l2), pw * 0.42f) + 12, py + 50, ACC);
+    text_fit(px + 72, py + 54, DIM, 13, l2, (int)tw0);
+    if (cfg.streak_n >= 2) icon("flame", px + 72 + fminf(text_w(13, l2), tw0) + 12, py + 50, ACC);
     text(px + 72, py + 76, FAINT, 11, "Tap for your stats and achievements \u203a");
     if (hit((int)px, (int)py, (int)pw, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) { sfx(SFX_OPEN); stats_back = S_SETTINGS; stats_open_at = frame_no ? frame_no : 1; screen = S_STATS; return; }
     // the ring: pictures, videos, comics, the app's own data
     if (store_state == 0) store_measure();
-    float rcx = px + pw * 0.56f, rcy = py + ph / 2, rr = 28;
+    float rcx = px + 72 + tw0 + 58, rcy = py + ph / 2, ro = 38, ri = 25;
     int64_t parts[4] = {store_kind[0], store_kind[1], store_kind[2], store_data}, tot = 0;
     for (int k = 0; k < 4; k++) tot += parts[k] > 0 ? parts[k] : 0;
-    unsigned pc[4] = {ACC, RGBA(90, 160, 240, 255), RGBA(240, 170, 70, 255), with_alpha(TEXT, 140)};
+    unsigned pc[4] = {with_alpha(ACC, 255), RGBA(90, 160, 240, 255), RGBA(240, 170, 70, 255), RGBA(176, 164, 174, 255)};
     const char *pn[4] = {"Pictures", "Videos", "Comics", "App data"};
     static unsigned ring_at; if (!ring_at || store_state != 2) ring_at = frame_no;
     float rg = fminf(1, (frame_no - ring_at) / 30.0f); rg = 1 - (1 - rg) * (1 - rg) * (1 - rg); // (it fills round as it opens)
-    const int N = 72; float a0 = -1.5708f;
-    for (int d = 0; d < N; d++) circle(rcx + cosf(a0 + d * 6.2832f / N) * rr, rcy + sinf(a0 + d * 6.2832f / N) * rr, 6, with_alpha(TEXT, 14));
-    for (int k = 0; k < 4 && tot > 0 && store_state == 2; k++) {
-      float part = parts[k] / (float)tot * rg; int nn = (int)(part * N + 0.5f);
-      for (int d = 0; d < nn; d++) { float an = a0 + (d + 0.5f) * 6.2832f / N; circle(rcx + cosf(an) * rr, rcy + sinf(an) * rr, 6, pc[k]); }
-      a0 += part * 6.2832f;
-    }
+    store_ring(rcx, rcy, ro, ri, parts, store_state == 2 ? tot : 0, rg, pc);
     char tb[24]; double gb = tot / 1073741824.0;
-    if (store_state != 2) snprintf(tb, sizeof tb, "\u2026"); else if (gb >= 1) snprintf(tb, sizeof tb, "%.1f GB", gb); else snprintf(tb, sizeof tb, "%.0f MB", tot / 1048576.0);
-    text_center((int)rcx, (int)rcy + 5, TEXT, 12, tb);
+    if (store_state != 2) snprintf(tb, sizeof tb, "…"); else if (gb >= 1) snprintf(tb, sizeof tb, "%.1f", gb); else snprintf(tb, sizeof tb, "%.0f", tot / 1048576.0);
+    text_center((int)rcx, (int)rcy + 4, TEXT, 17, tb);
+    text_center((int)rcx + 1, (int)rcy + 4, TEXT, 17, tb);
+    text_center((int)rcx, (int)rcy + 16, DIM, 10, store_state != 2 ? "" : gb >= 1 ? "GB" : "MB");
+    // (the legend: two by two, each a swatch of its band, its name, and under it its size and share)
+    float lx0 = rcx + ro + 22, colw = (px + pw - 14 - lx0) / 2;
     for (int k = 0; k < 4; k++) {
-      float colw = (px + pw - 8 - (rcx + rr + 18)) / 2, lx = rcx + rr + 18 + (k / 2) * colw, ly = py + 30 + (k % 2) * 30;
-      circle(lx, ly - 4, 5, pc[k]);
-      char lb[40]; double mb = parts[k] / 1048576.0;
-      if (mb >= 1024) snprintf(lb, sizeof lb, "%s %.1f GB", pn[k], mb / 1024); else snprintf(lb, sizeof lb, "%s %.0f MB", pn[k], mb);
-      text_fit((int)lx + 10, (int)ly, DIM, 11, lb, (int)colw - 14);
+      float lx = lx0 + (k % 2) * colw, ly = py + 16 + (k / 2) * 38;
+      store_swatch(k, lx, ly, 22, pc[k]);
+      text_fit((int)lx + 30, (int)ly + 11, TEXT, 13, pn[k], (int)colw - 34);
+      char lb[48]; double mb = parts[k] / 1048576.0; int pct = tot > 0 ? (int)(parts[k] * 100.0 / tot + 0.5) : 0;
+      if (store_state != 2) snprintf(lb, sizeof lb, "…");
+      else if (mb >= 1024) snprintf(lb, sizeof lb, "%.1f GB  ·  %d%%", mb / 1024, pct);
+      else snprintf(lb, sizeof lb, "%.0f MB  ·  %d%%", mb, pct);
+      text_fit((int)lx + 30, (int)ly + 26, DIM, 11, lb, (int)colw - 34);
     }
   }
   }
@@ -303,13 +403,15 @@ static void draw_settings(void) {
     if (y + rh < top - 10 || y > H - BAR) continue;
     if (ORDER[k] < 0) {
       int sct = -ORDER[k] - 1;
-      { float b = 1 + 0.04f * sinf(frame_no * 0.05f + sct); // (each section's icon in a small glass bubble, breathing)
-        circle(46, y + hh - 16 + 2, 15 * b, RGBA(0, 0, 0, 40));
-        circle(46, y + hh - 16, 15 * b, mix_col(SURF2, ACC, 0.3f));
-        circle(46, y + hh - 16 - 5, 9 * b, with_alpha(TEXT, 14));
-        icon(SECT_ICON[sct], 46, y + hh - 16, ACC); } // (the bubble breathes; the mark stays sharp)
-      text(70, y + hh - 9, DIM, 15, SECT[sct]);
-      vita2d_draw_rectangle(70 + text_w(15, SECT[sct]) + 12, y + hh - 15, 30 + RW - (82 + text_w(15, SECT[sct])), 1, with_alpha(FAINT, 90));
+      { float g = 0.5f + 0.5f * sinf(frame_no * 0.05f + sct); // (each section's icon on a disc, a soft glow of the accent round it, pulsing; nothing changes size)
+        float gy = y + hh - 16;
+        for (int k = 4; k >= 1; k--) circle(46, gy, 4 + k * 4, with_alpha(ACC, (int)((8 + 12 * g) * (5 - k) / 4))); // (no disc: only a glow behind the mark)
+        icon(SECT_ICON[sct], 46, gy, ACC); }
+      { // (its name in the accent, bold: drawn twice, a pixel apart)
+        int sw = text_w(17, SECT[sct]) + 1;
+        text(70, y + hh - 8, ACC, 17, SECT[sct]); text(71, y + hh - 8, ACC, 17, SECT[sct]);
+        vita2d_draw_rectangle(70 + sw + 12, y + hh - 15, 30 + RW - (82 + sw), 1, with_alpha(ACC, 60));
+      }
       continue;
     }
     int r = ORDER[k];
@@ -327,7 +429,7 @@ static void draw_settings(void) {
     else rrect(30 + set_slide, y, RW, 54, 14, SURF);
     if (r == set_sel) fy = y;
     int vw = rows[r].value[0] ? text_w(18, rows[r].value) + 24 : 0;
-    { // (each row's icon at its left: the accent when chosen, red on the ones that delete)
+    { // (each row's icon at its left: its own colour when it's on, red on the ones that delete)
       static const char *const ROW_ICON[ST_N] = {
         [ST_SEARCH] = "search", [ST_VOL] = "speaker", [ST_SOUNDS] = "bell", [ST_DBL] = "tap", [ST_GLOW] = "glow",
         [ST_DRIVE] = "cloud", [ST_WIFI] = "wifi", [ST_PIN] = "lock", [ST_DECOY] = "eye_off", [ST_COVER] = "calc",
@@ -339,11 +441,39 @@ static void draw_settings(void) {
         [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco",
       };
       int del = r == ST_DELPICS || r == ST_DELVIDS || r == ST_DELCOMICS || r == ST_DELALL || r == ST_RESET;
-      unsigned ic = del ? RGBA(255, 110, 110, 255) : r == set_sel ? ACC : (r == ST_ECO && cfg.eco) ? ACC : DIM;
+      // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
+      //  the bell yellow...; chosen but off: bright; else dim)
+      const char *rv = rows[r].value;
+      int row_on = !strncmp(rv, "On", 2) || (r == ST_ECO && cfg.eco) || (r == ST_SOUNDS && cfg.sounds > 0)
+                || (r == ST_DRIVE && rv[0]) || ((r == ST_DECOY || r == ST_TLOCK) && rv[0] && strncmp(rv, "Off", 3))
+                || (r == ST_CONV && cfg.conv) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
+                || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6));
+      unsigned on_col;
+      switch (r) {
+        case ST_ECO: on_col = RGBA(92, 206, 112, 255); break;     // (a green leaf)
+        case ST_PIN: on_col = RGBA(246, 196, 76, 255); break;     // (a gold lock)
+        case ST_SOUNDS: on_col = RGBA(255, 170, 64, 255); break;  // (an amber bell)
+        case ST_DRIVE: on_col = RGBA(102, 180, 255, 255); break;  // (a sky-blue cloud)
+        case ST_DECOY: on_col = RGBA(176, 138, 246, 255); break;  // (a violet eye)
+        case ST_TLOCK: on_col = RGBA(255, 128, 72, 255); break;   // (orange)
+        case ST_CONV: on_col = RGBA(72, 206, 190, 255); break;    // (teal)
+        case ST_ACCPIC: on_col = RGBA(240, 110, 200, 255); break; // (a magenta drop)
+        case ST_DBL: on_col = RGBA(255, 105, 150, 255); break;    // (a pink tap: hearts)
+        case ST_SAVEQ: on_col = RGBA(132, 142, 255, 255); break;  // (indigo: kept as they are)
+        case ST_REAR: on_col = RGBA(170, 220, 80, 255); break;    // (lime)
+        case ST_AUTOROT: on_col = RGBA(96, 214, 236, 255); break; // (cyan)
+        case ST_DECOR: on_col = RGBA(255, 222, 90, 255); break;   // (a yellow star)
+        case ST_OTAGS: on_col = RGBA(255, 132, 112, 255); break;  // (a coral tag)
+        case ST_DATEDIV: on_col = RGBA(242, 98, 98, 255); break;  // (a red calendar)
+        default: on_col = ACC;
+      }
+      unsigned ic = del ? RGBA(255, 110, 110, 255) : row_on ? on_col : r == set_sel ? TEXT : DIM;
       float ix = 62 + set_slide, iy = y + 27;
       if (r == ST_ECO && cfg.eco) { float sw = sinf(frame_no * 0.06f); ix += sw * 1.5f; iy -= fabsf(sw); } // (on, its leaf sways a little, as in a breeze)
       if (r == ST_ECO && cfg.eco) { ix = roundf(ix); iy = roundf(iy); }
-      if (ROW_ICON[r]) icon(ROW_ICON[r], ix, iy, ic); // (moved, never scaled: sharp)
+      if (ROW_ICON[r] && row_on && !del) // (on: the icon itself filled with its colour, its lines a deeper shade of it)
+        icon_filled(ROW_ICON[r], ix, iy, on_col, mix_col(on_col, RGBA(30, 10, 20, 255), 0.55f));
+      else if (ROW_ICON[r]) icon(ROW_ICON[r], ix, iy, ic); // (moved, never scaled: sharp)
     }
     text_fit(86 + set_slide, y + 24, TEXT, 18, rows[r].name, RW - 80 - (vw ? 60 : 0));
     text_fit(86 + set_slide, y + 45, FAINT, 14, rows[r].hint, RW - 80 - vw); // (cut short of the value)
@@ -387,16 +517,8 @@ static void draw_settings(void) {
   vita2d_draw_rectangle(0, 0, W, top - 4, BG);
   { // (the title as a logo, filling its row beside the girl: a soft drop in the accent's shade, the
     //  word, a heart for the i's dot, a stroke under it and the count beneath)
-    const int ts = 52, ty = 66;
-    unsigned shade = mix_col(with_alpha(BG, 255), ACC, 0.45f);
-    text(33, ty + 3, shade, ts, "Settings");
-    text(31, ty, TEXT, ts, "Settings");
-    text(30, ty, TEXT, ts, "Settings");
-    float ix = 30 + (text_w(ts, "Sett") + text_w(ts, "Setti")) / 2.0f;
-    float beat = 1 + 0.08f * fmaxf(0, sinf(frame_no * 0.12f)) * (frame_no % 150 < 26); // (a beat now and then)
-    rrect(ix - 9, ty - 48, 19, 19, 2, BG); // (the i's own dot hidden)
-    heart(ix + 1, ty - 35, 15 * beat, ACC);
-    rrect(30, ty + 13, text_w(ts, "Settings") * 0.55f, 5, 2, with_alpha(ACC, 200)); // (a stroke under it)
+    const int ty = 66;
+    page_title(30, ty, "Settings", 4, 1, 255); // (picker.c: the Wi-Fi and Drive pages' titles too)
     textf(31, ty + 36, FAINT, 14, "%d items%s", vault.n, vault.untraceable ? "  ·  Untraceable" : "");
   }
   // (the girl with the peace sign, all of her in the title row at the right, her animation playing)

@@ -3,7 +3,9 @@
 # brought round to the soft rose of the app's loading heart, the zipper is
 # given a faint blush, a thin light-pink outline goes round it, and the same light pink rims the
 # zipper's pieces inside it.
-# make-livearea.py and make-livearea.mjs draw everything else from logo.png. Run with python3.
+# make-livearea.py and make-livearea.mjs draw everything else from logo.png. It also makes splash.png
+# (280 x 270): the logo again, sized for the loading screen, which fills it from the bottom
+# (src/screens/unlock.c). Run with python3.
 import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -56,12 +58,12 @@ lightpink = np.array([255, 196, 216], np.float32) / 255
 zipm = Image.fromarray((((pink < 0.5) & (m > 0)) * 255).astype(np.uint8))
 zipm = zipm.filter(ImageFilter.MinFilter(5)).filter(ImageFilter.MaxFilter(5))   # (the gloss's specks aren't pieces)
 zs = np.asarray(zipm.filter(ImageFilter.GaussianBlur(1.0))).astype(np.float32) / 255
-zg = np.asarray(zipm.filter(ImageFilter.GaussianBlur(3.2))).astype(np.float32) / 255
-rim = np.clip((zg - 0.06) / 0.08, 0, 1) * (1 - zs) * m      # (a ring just outside each piece, in the pink)
+zg = np.asarray(zipm.filter(ImageFilter.GaussianBlur(4.8))).astype(np.float32) / 255
+rim = np.clip((zg - 0.04) / 0.08, 0, 1) * (1 - zs) * m      # (a ring just outside each piece, in the pink: a bold line)
 col = col * (1 - rim[..., None]) + lightpink * rim[..., None]
 
 # 4. a thin light-pink outline round it all (a quarter of the old sticker's)
-ow = 7.5                                                   # (in source pixels: the heart is ~650 across)
+ow = 11.5                                                  # (in source pixels: the heart is ~650 across)
 # (round, not square: the shape blurred wide and cut at a low level grows evenly all round)
 grow = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(ow * 0.75))).astype(np.float32) / 255
 oa = np.clip((grow - 0.09) / 0.12, 0, 1)
@@ -79,3 +81,14 @@ sq = Image.new('RGBA', (side, side), (0, 0, 0, 0))
 sq.alpha_composite(im.crop((cx - side // 2, cy - side // 2, cx - side // 2 + side, cy - side // 2 + side)))
 sq.resize((512, 512), Image.LANCZOS).save(os.path.join(here, '..', 'logo.png'), optimize=True)
 print('logo made')
+
+# 6. the loading screen's heart: the logo itself, full colour, 280 x 270, its point near the foot.
+#    The screen draws it dark and empty, then fills it from the bottom with this, a wave on top.
+SW, SH, SPAN = 280, 270, 252                              # (the texture, and the heart's width in it)
+x0, y0, x1, y1 = im.getbbox()
+k = SPAN / (x1 - x0)
+li = im.crop((x0, y0, x1, y1)).resize((SPAN, round((y1 - y0) * k)), Image.LANCZOS)
+sp = Image.new('RGBA', (SW, SH), (0, 0, 0, 0))
+sp.alpha_composite(li, ((SW - li.width) // 2, SH - 14 - li.height))
+sp.save(os.path.join(here, '..', 'splash.png'), optimize=True)
+print('splash made', li.size)
