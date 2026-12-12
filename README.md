@@ -1,16 +1,25 @@
-<p align="center"><img src="docs/banner.svg" alt="Lewd Vault for PS Vita" width="100%"></p>
+<p align="center"><img src="docs/banner.gif" alt="Lewd Vault for PS Vita" width="100%"></p>
+
 <p align="center">
-<img src="https://img.shields.io/badge/PS%20Vita-native-0b4fb3?style=flat-square&logo=playstation&logoColor=white">
-<img src="https://img.shields.io/badge/C-vita2d-ff5c8a?style=flat-square">
-<img src="https://img.shields.io/github/actions/workflow/status/Mousyexp/Lewd-Vault-Vita/vita.yml?style=flat-square&label=build">
+<img src="https://img.shields.io/badge/PS%20Vita-HENkaku-0b4fb3?style=for-the-badge&logo=playstation&logoColor=white">
+<img src="https://img.shields.io/badge/C-vita2d-ff5c8a?style=for-the-badge&logo=c&logoColor=white">
+<img src="https://img.shields.io/github/actions/workflow/status/Mousyexp/Lewd-Vault-Vita/vita.yml?style=for-the-badge&label=build">
+<img src="https://img.shields.io/github/last-commit/Mousyexp/Lewd-Vault-Vita?style=for-the-badge&color=8a4fff">
+<img src="https://img.shields.io/github/repo-size/Mousyexp/Lewd-Vault-Vita?style=for-the-badge&color=555">
+<br>
+<img src="https://img.shields.io/badge/Google%20Drive-sync-1a73e8?style=for-the-badge&logo=googledrive&logoColor=white">
+<img src="https://img.shields.io/badge/Wi--Fi-transfer-2ea44f?style=for-the-badge&logo=wifi&logoColor=white">
+<img src="https://img.shields.io/badge/Vault-encrypted-b03060?style=for-the-badge&logo=lock&logoColor=white">
+<img src="https://img.shields.io/badge/Works%20with-Windows%20%C2%B7%20iOS%20%C2%B7%20Android-444?style=for-the-badge">
 </p>
-<p align="center">Native PS Vita viewer for <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> vaults. Same format as Windows, iOS and Android.</p>
+
+<p align="center">Private gallery, video player and comic reader for PS Vita. Includes a browser for image, video and comic sites, a PIN lock with disguises, and two-way sync with the <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> desktop and mobile apps.</p>
 
 ## 📚 Library
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Library</b><br><sub>Recently viewed and saved items, grouped by category.</sub><br><img src="docs/screenshots/library.png" alt="Library"></td>
+<td width="50%" valign="top"><b>Library</b><br><sub>Continue watching and saved items by category.</sub><br><img src="docs/screenshots/library.png" alt="Library"></td>
 <td width="50%" valign="top"><b>Pictures</b><br><sub>Thumbnail grid with pinch-to-resize.</sub><br><img src="docs/screenshots/pictures.png" alt="Pictures"></td>
 </tr>
 <tr>
@@ -27,16 +36,16 @@
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Full view</b><br><sub>Swipe, pinch and double-tap zoom.</sub><br><img src="docs/screenshots/viewer.png" alt="Full view"></td>
-<td width="50%" valign="top"><b>Controls</b><br><sub>Filmstrip, favourite, fit and details.</sub><br><img src="docs/screenshots/viewer-controls.png" alt="Controls"></td>
-</tr>
-<tr>
+<td width="50%" valign="top"><b>Full view</b><br><sub>Swipe, pinch zoom, filmstrip and details.</sub><br><img src="docs/screenshots/viewer-controls.png" alt="Full view"></td>
 <td width="50%" valign="top"><b>Clips</b><br><sub>Videos and GIFs with live previews.</sub><br><img src="docs/screenshots/clips.png" alt="Clips"></td>
-<td width="50%" valign="top"><b>Player</b><br><sub>WebM and MP4 playback with seek and lock.</sub><br><img src="docs/screenshots/player.png" alt="Player"></td>
 </tr>
 <tr>
+<td width="50%" valign="top"><b>Player</b><br><sub>WebM and MP4 playback with seek, speed and A-B loop.</sub><br><img src="docs/screenshots/player.png" alt="Player"></td>
 <td width="50%" valign="top"><b>Slideshow</b><br><sub>Timed sessions that step through NSFW levels.</sub><br><img src="docs/screenshots/slideshow.png" alt="Slideshow"></td>
-<td width="50%" valign="top"><b>Cover</b><br><sub>SELECT hides the app behind a clock.</sub><br><img src="docs/screenshots/cover.png" alt="Cover"></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><b>Lock screen</b><br><sub>SELECT hides the app behind a clock.</sub><br><img src="docs/screenshots/cover.png" alt="Lock screen"></td>
+<td width="50%" valign="top"><b>Calculator</b><br><sub>Alternative disguise; the PIN followed by = unlocks.</sub><br><img src="docs/screenshots/calculator.png" alt="Calculator"></td>
 </tr>
 </table>
 
@@ -61,7 +70,7 @@
 <td width="50%" valign="top"><b>Sources</b><br><sub>Sites window with tabs per content type.</sub><br><img src="docs/screenshots/sites.png" alt="Sources"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Comic sources</b><br><sub>MangaDex, E-Hentai and other comic sites.</sub><br><img src="docs/screenshots/sites-comics.png" alt="Comic sources"></td>
+<td width="50%" valign="top"><b>Comic sources</b><br><sub>Doujinshi, hentai manga and webtoon sites.</sub><br><img src="docs/screenshots/sites-comics.png" alt="Comic sources"></td>
 <td width="50%" valign="top"><b>Full view</b><br><sub>Full-size preview with direct save.</sub><br><img src="docs/screenshots/browser-view.png" alt="Full view"></td>
 </tr>
 <tr>
@@ -73,12 +82,17 @@
 <td width="50%" valign="top"><b>Episodes</b><br><sub>Series-style browsing by category.</sub><br><img src="docs/screenshots/browser-episodes.png" alt="Episodes"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Comics</b><br><sub>Comic catalogues with covers and chapters.</sub><br><img src="docs/screenshots/browser-comics.png" alt="Comics"></td>
-<td width="50%" valign="top"><b>First-run setup</b><br><sub>Default picture site, chosen on first launch.</sub><br><img src="docs/screenshots/setup-sites.png" alt="First-run setup"></td>
+<td width="50%" valign="top"><b>Comics</b><br><sub>Comic catalogues with covers and page counts.</sub><br><img src="docs/screenshots/browser-comics.png" alt="Comics"></td>
+<td width="50%" valign="top"><b>First-run setup</b><br><sub>Default source per category and default order.</sub><br><img src="docs/screenshots/setup-sites.png" alt="First-run setup"></td>
 </tr>
+</table>
+
+## ☁️ Sync
+
+<table>
 <tr>
-<td width="50%" valign="top"><b>Default sources</b><br><sub>Clips, episodes and comics, one step each.</sub><br><img src="docs/screenshots/setup-sources.png" alt="Default sources"></td>
-<td width="50%" valign="top"><b>Default order</b><br><sub>Latest, Hot, Top or Random.</sub><br><img src="docs/screenshots/setup-order.png" alt="Default order"></td>
+<td width="50%" valign="top"><b>Google Drive</b><br><sub>Two-way sync with the PC vault; sign-in by QR code.</sub><br><img src="docs/screenshots/drive.png" alt="Google Drive"></td>
+<td width="50%" valign="top"><b>Wi-Fi transfer</b><br><sub>Upload from a phone or PC browser on the same network.</sub><br><img src="docs/screenshots/wifi.png" alt="Wi-Fi transfer"></td>
 </tr>
 </table>
 

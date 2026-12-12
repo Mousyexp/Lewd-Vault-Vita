@@ -74,7 +74,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | A video | tap the bar to jump; drag it for a strip of seven frames along the video | ✕ play/pause; ←/→ 10 s; the stick scrubs; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ next; □ save; △ details; ✕ zoom or play/pause; ○ back |
-| Anywhere | | SELECT covers the screen with a plain clock (again to come back); ○ in the Library, Browser and Settings goes round those three |
+| Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
 
 Settings, in sections (Appearance, Playback, Privacy, Sync and sources, Library): search the Library, video
 volume, interface sounds, **Theme** (the accent: the vault's own, any of ten for the Vita, or **Custom**:
@@ -90,8 +90,7 @@ video down to close it: it follows the finger, smaller, and flies back into its 
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
 
-In **All**, a row over the grid: **Continue watching** (videos stopped part way, with how far) and
-**Recently appreciated** (the ♥ given in the full view, the newest first); it scrolls away with the page, ↑ from the first row goes into it. Pinch the
+In **All**, a row over the grid: **Continue watching** (videos stopped part way, with how far); it scrolls away with the page, ↑ from the first row goes into it. Pinch the
 Library with two fingers to make the cards a size bigger or smaller (the three sizes of Filters' Card
 size). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
 
@@ -206,7 +205,7 @@ tries. It locks the app; an Untraceable vault is what keeps the files themselves
 shows what's in the vault and how it's been looked at. The **rear touchpad** scrolls the Library and
 the Browser, and a swipe across it moves through the full view.
 
-**Hide it** (SELECT, anywhere): a plain clock, or (Settings) a calculator that really calculates;
+**Hide it** (SELECT, anywhere): a lock screen with a clock, or (Settings) a calculator that really calculates;
 the PIN and = gets back in, or with no PIN, holding the display for a second. **Touch lock**: hold L
 and R for a second and touch and buttons do nothing (for the time chosen, or until L and R are held
 again) while a picture, video or slideshow carries on (`src/screens/privacy.c`). **Clean up** (Settings) shows
@@ -219,7 +218,7 @@ vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it ca
 
 ## The Browser
 
-The first time the Browser opens, a small window over a blue backdrop sets it up in five steps
+The first time the Browser opens, a small window over the blurred Browser sets it up in five steps
 (pills, like the sites window's tabs): the default picture site, clips source, episodes source, comics
 source, and the order picture results come in. ✕ picks and goes on, ○ goes back, L / R or a tap on
 the step bar jumps; it's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomic`) and never asked again.
@@ -701,7 +700,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
-| `font.ttf` | DejaVu Sans (see `FONT-LICENSE.txt`); the Vita's own font is used for Japanese |
+| `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |
 | `cacert.pem`, `intermediates.pem`, `certs.bin` | Mozilla's roots and intermediates (MPL-2.0); `certs.bin` made from them by `tools/make-certs.py` |
 
 The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't change it.
