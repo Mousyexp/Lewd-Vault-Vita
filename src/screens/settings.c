@@ -256,7 +256,7 @@ static void draw_settings(void) {
     {"Wi-Fi transfer", "", "Send pictures and videos from a phone or PC on the same Wi-Fi"},
     {"Lock with a PIN", !pin.on || decoy_session ? "Off" : pin.on_wake ? "On, and when it wakes" : "On, when it starts", pin.on ? "✕ a new PIN · ←→ when · □ turns it off" : "A PIN pad before anything shows"},
     {"Decoy PIN", vd, pin.on ? "Another PIN that opens a harmless vault (←→ which, □ off)" : "Needs the PIN lock on"},
-    {"SELECT hides the app behind", cfg.hide ? "A calculator" : "A clock", cfg.hide ? "It calculates; SELECT again gets back (through the PIN pad, if there's a PIN), or your PIN and =" : "A plain clock; SELECT again comes back"},
+    {"SELECT hides the app behind", cfg.hide ? "A calculator" : "A lock screen", cfg.hide ? "It calculates; SELECT again gets back (through the PIN pad, if there's a PIN), or your PIN and =" : "Date, clock and widgets; SELECT again comes back"},
     {"Touch lock", TL_NAMES[cfg.tlock & 3], "Hold L and R for a second: touch and buttons do nothing (again to unlock)"},
     {"Your stats", "", "What's here and how it's been looked at"},
     {"Clean up", "", "One at a time: swipe away what you don't want any more"},

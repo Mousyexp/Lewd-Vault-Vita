@@ -8,7 +8,7 @@
 static vita2d_font *font; // (the first one made: for anything that wants "the" font)
 static uint8_t *font_mem;
 static size_t font_mem_n;
-#define FONT_SIZES 80
+#define FONT_SIZES 200
 static vita2d_font *font_sz[FONT_SIZES];
 static vita2d_font *font_at(int size) {
   if (size < 6) size = 6;

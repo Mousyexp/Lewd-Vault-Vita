@@ -1,4 +1,4 @@
-// The Browser's first start: a small window over a blue backdrop, asking the default source of each
+// The Browser's first start: a small window over the blurred Browser, asking the default source of each
 // kind (Pictures, Clips, Episodes, Comics) and the default order, one step each, its choices as pills.
 // (part of main.c's one translation unit: #included there after web.c, vbrowse.c and manga_ui.c)
 enum { BS_PIC, BS_CLIP, BS_EP, BS_COMIC, BS_SORT, BS_N };
@@ -80,21 +80,7 @@ static void bs_go(int step) {
   bs_dir = step > bs_step ? 1 : -1; bs_step = step; bs_step_at = frame_no; bs_scroll = 0;
   sfx(SFX_TAB);
 }
-// (the blue behind the window: a deep gradient, slow lighter blobs drifting, fading in)
-static void bs_backdrop(float a) {
-  popup_backdrop(60, a);
-  for (int y = 0; y < H; y += 8) {
-    float v = (float)y / H;
-    vita2d_draw_rectangle(0, y, W, 8, RGBA((int)(14 + 10 * v), (int)(34 + 30 * v), (int)(96 + 60 * v), (int)(205 * a)));
-  }
-  float t = frame_no * 0.012f;
-  for (int b = 0; b < 5; b++) { // (soft lights: a few rings each, fainter outwards)
-    float bx = W * (0.1f + 0.2f * b) + sinf(t * (0.6f + b * 0.13f) + b * 1.9f) * 80;
-    float by = H * (b % 2 ? 0.78f : 0.22f) + cosf(t * (0.5f + b * 0.09f) + b) * 50;
-    float r = 150 + 30 * sinf(t * 0.7f + b);
-    for (int k = 0; k < 5; k++) circle(bx, by, r * (1 - k * 0.17f), RGBA(80, 150, 255, (int)(9 * a)));
-  }
-}
+static void bs_backdrop(float a) { popup_backdrop(110, a); } // (the sites window's: the Browser blurred behind)
 static void draw_browser_setup(void) {
   bs_start();
   float close_e = 0;

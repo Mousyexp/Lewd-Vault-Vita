@@ -6,8 +6,8 @@ static void lib_preview_draw(int i, float x, float y, float w, float h, int roun
 // The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 
-// ----- the hero row over All: Continue watching, then Recently appreciated (♥) -----
-// Up to sixteen of what's shown: videos stopped part way, then the ones given a heart most lately. It
+// ----- the hero row over All: Continue watching -----
+// Up to eight of what's shown: videos stopped part way. It
 // sits above the grid as part of the page (the grid's cards move down by its height), so it scrolls
 // away with it. ↑ from the first row goes into it; ←→ along; ✕ opens; ↓ back to the grid.
 // ---- "Favorited": the favourites kept as links (favs.c), a row at the top of Everything, Videos and
@@ -35,12 +35,6 @@ static float frow_cw(int k) { return frow_is_video(k) ? 176 : FROW_BIG ? 107 : 7
 static int lhero[16], lhero_kind[16], nlhero, lhero_on, lhero_sel;
 static float lhero_done[16]; // (how far each was watched: found when the row's made, not each frame)
 static float lhero_x;
-static int cmp_last_like(const void *a, const void *b) {
-  const LvItem *x = &vault.items[*(const int *)a], *y = &vault.items[*(const int *)b];
-  const char *lx = x->view >= 0 && vault.views[x->view].last_like ? vault.views[x->view].last_like : "";
-  const char *ly = y->view >= 0 && vault.views[y->view].last_like ? vault.views[y->view].last_like : "";
-  return strcmp(ly, lx);
-}
 static void lhero_build(void) {
   int had = nlhero, had_f = nfrow;
   nlhero = 0;
@@ -53,23 +47,6 @@ static void lhero_build(void) {
       const LvItem *it = &vault.items[shown[k]];
       if (is_video(it) && it->path && resume_of(it) > 0 && !is_locked(shown[k])) { lhero_kind[nlhero] = 0; lhero[nlhero++] = shown[k]; }
     }
-    // (the latest liked of them all, not the first 64 met: kept in order as they're met, the oldest
-    //  of the 16 dropped for a newer one)
-    int liked[17], nl = 0;
-    for (int k = 0; k < nshown; k++) {
-      int i = shown[k];
-      if (lv_likes_of(&vault, &vault.items[i]) <= 0 || is_locked(i)) continue;
-      if (nl == 16 && cmp_last_like(&i, &liked[15]) >= 0) continue; // (no newer than the 16th)
-      int at = nl < 16 ? nl++ : 15;
-      while (at > 0 && cmp_last_like(&i, &liked[at - 1]) < 0) { liked[at] = liked[at - 1]; at--; }
-      liked[at] = i;
-    }
-    for (int k = 0; k < nl && nlhero < 16; k++) {
-      int dup = 0;
-      for (int j = 0; j < nlhero; j++) dup |= lhero[j] == liked[k];
-      if (!dup) { lhero_kind[nlhero] = 1; lhero[nlhero++] = liked[k]; }
-    }
-    if (nlhero < 2) nlhero = 0; // (one alone isn't a row)
   } else if (book_shelf && !book_inside && !lsearch.n && !selecting && book_read && book_count) {
     // (the Comics shelf: the books left part way, to carry on with)
     for (int k = 0; k < nshown && nlhero < 12; k++) { int i = shown[k]; if (book_read[i] > 0 && book_read[i] < book_count[i]) { lhero_kind[nlhero] = 2; lhero[nlhero++] = i; } }
@@ -225,7 +202,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
   for (int k = 0; k < nlhero; k++) {
     float x = LIB_LX + k * (LHERO_CW + 12) - lhero_x, cy = y + 24;
     if (k == 0 || lhero_kind[k] != lhero_kind[k - 1]) {
-      const char *ttl = lhero_kind[k] == 0 ? "Continue watching" : lhero_kind[k] == 2 ? "Continue reading" : "Recently appreciated";
+      const char *ttl = lhero_kind[k] == 0 ? "Continue watching" : "Continue reading";
       float tx = fmaxf(LIB_LX, x);
       if (tx < W) text(tx, y + 16, DIM, 15, ttl);
     }

@@ -1,6 +1,6 @@
 // The phone's "Hide now" disguise and its touch lock, on the Vita. Compiled inside main.c.
 //
-// SELECT hides the app (Settings → SELECT shows): the plain clock as before, or a calculator that
+// SELECT hides the app (Settings → SELECT shows): the lock screen, or a calculator that
 // really calculates. With a PIN lock, typing the PIN and pressing = gets back in; without one, holding
 // the display for a second does (something nobody tries by accident), as on the phone.
 //
@@ -78,7 +78,7 @@ static void calc_key(const char *k) {
 static void draw_calc(void) {
   // (a plain system-looking calculator: black, grey keys, orange operators)
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
-  static const char *keys[20] = {"C", "±", "%", "÷", "7", "8", "9", "×", "4", "5", "6", "-", "1", "2", "3", "+", "0", ".", "", "="};
+  static const char *keys[20] = {"C", "±", "%", "÷", "7", "8", "9", "×", "4", "5", "6", "-", "1", "2", "3", "+", "0", "", ".", "="}; // (0 is two keys wide)
   int kw = 112, kh = 74, gx = W - 4 * (kw + 8) - 30, gy = 108;
   // the display, on the left
   text(40, 60, RGBA(140, 140, 140, 255), 18, "Calculator");
@@ -111,7 +111,7 @@ static void draw_calc(void) {
   if (in.pressed & SCE_CTRL_DOWN) row = (row + 1) % 5;
   if (in.pressed & SCE_CTRL_UP) row = (row + 4) % 5;
   calc_sel = row * 4 + col;
-  if (calc_sel == 18) calc_sel = (in.pressed & SCE_CTRL_LEFT) ? 16 : (in.pressed & SCE_CTRL_RIGHT) ? 19 : 16;
+  if (calc_sel == 17) calc_sel = (in.pressed & SCE_CTRL_RIGHT) ? 18 : 16; // (the 0's second half)
   if (in.pressed & SCE_CTRL_CROSS) { key_at[calc_sel] = frame_no ? frame_no : 1; calc_key(keys[calc_sel]); }
   if (in.pressed & SCE_CTRL_CIRCLE) { key_at[0] = frame_no ? frame_no : 1; calc_key("C"); }
 }
