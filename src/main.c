@@ -108,6 +108,7 @@
 #include "screens/vbrowse.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
+#include "screens/browser_setup.c"
 #include "app/accent.c"
 #include "app/memory.c"
 #include "app/debug.c"

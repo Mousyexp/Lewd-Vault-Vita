@@ -427,9 +427,11 @@ static int vsource_short(int k) {
   return !strstr(vsource_tags(k), "longest");
 }
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)
+static int vb_pref_of(int want_short); // (browser_setup.c: the default chosen for that kind, -1 none)
 static int vb_first_of(int want_short) {
   int n = nvsources();
   if (want_short && vb_last_clip >= 0 && vb_last_clip < n && vsource_short(vb_last_clip)) return vb_last_clip;
+  { int p = vb_pref_of(want_short); if (p >= 0) return p; }
   for (int k = 0; k < n; k++) if (vsource_short(k) == want_short && !vsource_blocked(k)) return k;
   return -1;
 }

@@ -39,6 +39,8 @@ static struct {
   int eco;     // the battery saver: the clocks at the system's usual, no decorations, lighter (off unless chosen)
   int cel;     // the milestones already celebrated (a bit each; 1 << 30: those reached before there were any, marked)
   int owl;     // opened between midnight and five once (Night owl)
+  int bsetup;  // the Browser's first-start window (default sources and order) done
+  char bclip[48], bep[48], bcomic[48]; // the default Clips, Episodes and Comics sources, by name
 } cfg = {"", 0, 0, 5, 0, 100, 1, 15, 2, "", "", 0, 0, 70, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 330, 65, 100, 0, 0, 0, 0, 0, 0, 0, 0};
 static int glow_v2; // (the config had glowv: its glow is the new one's)
 static void cfg_load(void) {
@@ -102,6 +104,10 @@ static void cfg_load(void) {
     else if (!strcmp(line, "eco")) cfg.eco = atoi(eq) != 0;
     else if (!strcmp(line, "cel")) cfg.cel = atoi(eq);
     else if (!strcmp(line, "owl")) cfg.owl = atoi(eq) != 0;
+    else if (!strcmp(line, "bsetup")) cfg.bsetup = atoi(eq) != 0;
+    else if (!strcmp(line, "bclip")) snprintf(cfg.bclip, sizeof cfg.bclip, "%s", eq);
+    else if (!strcmp(line, "bep")) snprintf(cfg.bep, sizeof cfg.bep, "%s", eq);
+    else if (!strcmp(line, "bcomic")) snprintf(cfg.bcomic, sizeof cfg.bcomic, "%s", eq);
     else if (!strcmp(line, "comic")) sscanf(eq, "%d,%d,%d,%d,%d,%d,%d", &cfg.cmode, &cfg.corient, &cfg.canim, &cfg.cdir, &cfg.ctap, &cfg.cdbl, &cfg.cback);
   }
   fclose(f);
@@ -148,6 +154,7 @@ static void cfg_write(void) {
   mf_printf(&f, "vplayer=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\n", cfg.cspread);
+  mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic);
   mf_printf(&f, "datediv=%d\nreader_light=%d,%d\nstreak=%d,%d,%d\n", cfg.datediv, cfg.rdim, cfg.rwarm, cfg.streak_day, cfg.streak_n, cfg.streak_best);
   file_save(DATA "/config.txt", &f);
 }

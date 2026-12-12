@@ -3213,10 +3213,15 @@ static void open_search_sheet(void) {
 
 // ---------- the grid ----------
 
+static int bs_active(void);          // (browser_setup.c: the first start's window, defaults chosen)
+static void draw_browser_setup(void);
 static void draw_web(void) {
   PT("web in");
   web_start();
   PT("web_start");
+  int bs_live = bs_active();
+  Input bs_in = in; // (the first start's window up: it has the input, the Browser none)
+  if (bs_live) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.tcount = 0; in.dbl = 0; }
   add_site_poll();
   if (add_state == 1) { rrect(W - 210, H - BAR - 52, 194, 40, 20, with_alpha(SURF2, 240)); spinner(W - 186, H - BAR - 32, 10); text(W - 166, H - BAR - 26, DIM, 14, "Looking at the site\u2026"); }
   if (!saved_src && loaded_vault) saved_build();
@@ -3573,6 +3578,7 @@ static void draw_web(void) {
   else if (sheet == SH_SEARCH) draw_search_sheet();
   else if (sheet == SH_FIND) draw_find_sheet();
   if (wkey_ask && !ime_open) { wkey_ask = 0; ime_start(11, "API key", "", 0); }
+  if (bs_live) { in = bs_in; draw_browser_setup(); }
 }
 
 // ---------- the full view's drawing ----------
