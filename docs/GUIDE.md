@@ -712,6 +712,8 @@ The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't cha
   videos: the app's own FFmpeg build (`tools/build-ffmpeg.sh`, after its `tools/build-ffmpeg-vita-hw.sh`)
   reading MP4s, the picture decoded by the Vita's H.264 hardware and shown frame by frame on the
   app's own clock instead of through the system player (`src/media/video.c`).
+- **The PS Vita in the README's banner**: Evan-Amos's photo `PlayStation-Vita-1101-FL.png` from Wikimedia
+  Commons (public domain), with the vault picker put on its screen.
 
 ## Building FFmpeg
 
