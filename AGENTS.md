@@ -5,7 +5,7 @@ Notes for anyone (person or AI) working in this repository. Keep it short and tr
 ## What this is
 
 Lewd Vault for PS Vita: a native viewer (C, vita2d, a VPK) for the vault folder of the main
-[Lewd Vault](https://github.com/Mousyexp/Lewd-Vault) app (Windows, iOS, Android). `README.md` covers
+[Lewd Vault](https://github.com/Mousyexp/Lewd-Vault) app (Windows, iOS, Android). `docs/GUIDE.md` covers
 the features, building it and the code layout. `src/core` and `src/media` compile on their own;
 `src/main.c` `#include`s `src/app/*.c` and `src/screens/*.c` in a fixed order (one translation unit),
 so order matters there.
@@ -24,4 +24,4 @@ so order matters there.
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, and the GIF
   and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers).
 - The VPKs (the app, and the test kit with `-DLV_TESTKIT=ON`) are built by
-  `.github/workflows/vita.yml` in VitaSDK's Docker image; `README.md`, "Building it", has the commands.
+  `.github/workflows/vita.yml` in VitaSDK's Docker image; `docs/GUIDE.md`, "Building it", has the commands.
