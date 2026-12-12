@@ -1,7 +1,7 @@
 # Lewd Vault for PS Vita: the guide
 
-The phone app's library, full view and slideshow, and a Browser for booru sites, made native for the
-Vita (C, vita2d). It opens the same vault as the PC and the phones, Untraceable ones included, writes
+The PC app's library, full view and slideshow, and a Browser for booru sites, made native for the
+Vita (C, vita2d). It opens the same vault as the PC, Untraceable ones included, writes
 views and hearts back into its `views.csv`, and saves what you find in the Browser into it, sized
 for the Vita.
 
@@ -25,7 +25,7 @@ Needs a Vita (or PS TV) with HENkaku/Ensō, and VitaShell.
    release).
 2. Copy it to the Vita (VitaShell: SELECT starts its FTP server; or USB) and install it from VitaShell.
 3. Open it. With no vault on the card yet, **✕ Start a new vault on this Vita** makes an empty one
-   (`ux0:data/LewdVault/My Vault`, in the same format as the PC's, so the PC and the phones can open it
+   (`ux0:data/LewdVault/My Vault`, in the same format as the PC's, so the PC can open it
    later); fill it from the Browser and Comics. No PC needed.
 4. Or, to use the PC app's vault: copy its folder into **`ux0:data/LewdVault/`**. That's the
    `Image Vault data` folder from the PC (or `data.temp` for an Untraceable vault), so it ends up as,
@@ -59,7 +59,7 @@ each row ends in an **All** tile: the whole category in the Browser. The long-fo
 are genres (New, Uncensored, MILF, Elf, Maid, Big breasts, Harem, Romance: each a search on the site;
 one with nothing, or the same as another, isn't shown; a row's repeats are one card). **Your own
 source** (the finder's Videos side, △): a site, the tags to ask it for and a name. The little anime
-girls of the PC and the phones (`decor/`, from `art/decor` by `tools/make-decor.py`; the welcome
+girls of the PC (`decor/`, from `art/decor` by `tools/make-decor.py`; the welcome
 page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art by noezero (gym,
 devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
@@ -133,7 +133,7 @@ looked at; its pages run in order ("page 2" before "page 10"); ○ goes back to 
 and scroll down: drag, flick, the stick, or ↑↓ a screenful at a time (↓ at the foot: the next page).
 The Manga reader does the same.
 
-**The Library's tools** (`src/screens/library_tools.c`), as on the phone: Filters (□) for the kind, NSFW up to, stars,
+**The Library's tools** (`src/screens/library_tools.c`): Filters (□) for the kind, NSFW up to, stars,
 smart albums (Never opened, Forgotten, Long videos, Most loved, 1 star, Continue watching), a
 collection, the card size, the tags panel (✕ adds a tag, □ excludes it) and saved filters. Hold a card
 for its quick actions: stars, the level dial, category, select (then △ for many at once) and delete

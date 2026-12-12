@@ -1,5 +1,5 @@
 # Builds the PS Vita app (a VPK to install with VitaShell) in VitaSDK's own container, and
-# runs its vault core against the golden vaults (tests/fixtures: the same ones the PC and phone tests use).
+# runs its vault core against the golden vaults (tests/fixtures: the same ones the PC tests use).
 #
 # Trigger it by hand (Actions -> Build PS Vita -> Run workflow), or on a push to main or a pull request.
 name: Build PS Vita

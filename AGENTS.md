@@ -5,7 +5,7 @@ Notes for anyone (person or AI) working in this repository. Keep it short and tr
 ## What this is
 
 Lewd Vault for PS Vita: a native viewer (C, vita2d, a VPK) for the vault folder of the main
-[Lewd Vault](https://github.com/Mousyexp/Lewd-Vault) app (Windows, iOS, Android). `docs/GUIDE.md` covers
+[Lewd Vault](https://github.com/Mousyexp/Lewd-Vault) app (Windows). `docs/GUIDE.md` covers
 the features, building it and the code layout. `src/core` and `src/media` compile on their own;
 `src/main.c` `#include`s `src/app/*.c` and `src/screens/*.c` in a fixed order (one translation unit),
 so order matters there.
@@ -13,7 +13,7 @@ so order matters there.
 ## Rules
 
 - **The vault format must not change.** `index.csv`/`views.csv` (BOM, CRLF), the `_app/` layout, the
-  file names and the `LVX1` encryption are shared with the PC and the phones. `tests/fixtures` holds
+  file names and the `LVX1` encryption are shared with the PC. `tests/fixtures` holds
   the main repository's golden vaults byte for byte (`-text` in `.gitattributes`); when they change
   there, copy them here again.
 - No secrets in the repository. The Google Drive key is a build-time secret

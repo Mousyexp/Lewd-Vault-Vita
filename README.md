@@ -8,7 +8,7 @@
 <img src="https://img.shields.io/badge/Google%20Drive-sync-1a73e8?style=for-the-badge&logo=googledrive&logoColor=white">
 </p>
 
-<p align="center">Private gallery, video player and comic reader for PS Vita. Includes a browser for image, video and comic sites, a PIN lock with disguises, and two-way sync with the <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> desktop and mobile apps.</p>
+<p align="center">Private gallery, video player and comic reader for PS Vita. Includes a browser for image, video and comic sites, a PIN lock with disguises, and two-way sync with the <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> desktop app.</p>
 
 ## 📚 Library
 
