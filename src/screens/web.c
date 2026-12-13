@@ -3736,16 +3736,16 @@ static void draw_save_wizard(void) {
     }
     case 2: { // stars, and the site's tags
       text(x0, y, TEXT, 28, "How good is it?");
-      // (five: the stars breathe through the accent's colours, each in turn, and spin round once)
+      // (three, the most: the stars breathe through the accent's colours, each in turn, and hop once)
       static int was5; static unsigned five_at;
-      if (sw_stars == 5 && !was5) five_at = frame_no ? frame_no : 1;
-      was5 = sw_stars == 5;
-      for (int k = 1; k <= 5; k++) {
+      if (sw_stars == 3 && !was5) five_at = frame_no ? frame_no : 1;
+      was5 = sw_stars == 3;
+      for (int k = 1; k <= 3; k++) {
         int bx = x0 + (k - 1) * 84, by = y + 44;
         int lit = k <= sw_stars;
         unsigned c = lit ? ACC : SURF2, bg = lit ? with_alpha(ACC, 50) : SURF2;
         float lift = 0;
-        if (sw_stars == 5) {
+        if (sw_stars == 3) {
           float ph = frame_no * 0.09f - k * 0.55f, w = 0.5f + 0.5f * sinf(ph);
           c = mix_col(mix_col(ACC, RGBA(255, 214, 110, 255), w), RGBA(255, 255, 255, 255), 0.25f * w);
           bg = with_alpha(mix_col(ACC, RGBA(255, 200, 90, 255), w), 60 + (int)(40 * w));
@@ -3759,8 +3759,8 @@ static void draw_save_wizard(void) {
         text_center(bx + 36, by + 50 + lift, c, 36, "\u2605");
         if (hit(bx, by, 72, 72)) { sw_stars = k; sfx(SFX_TICK); }
       }
-      if (sw_stars == 5) text(x0, y + 140, mix_col(ACC, RGBA(255, 214, 110, 255), 0.5f + 0.5f * sinf(frame_no * 0.09f)), 16, "A favourite");
-      if (in.pressed & SCE_CTRL_RIGHT) { if (sw_stars < 5) { sw_stars++; sfx(SFX_TICK); } else sfx_bump(); }
+      if (sw_stars == 3) text(x0, y + 140, mix_col(ACC, RGBA(255, 214, 110, 255), 0.5f + 0.5f * sinf(frame_no * 0.09f)), 16, "A favourite");
+      if (in.pressed & SCE_CTRL_RIGHT) { if (sw_stars < 3) { sw_stars++; sfx(SFX_TICK); } else sfx_bump(); }
       if (in.pressed & SCE_CTRL_LEFT) { if (sw_stars > 1) { sw_stars--; sfx(SFX_TICK); } else sfx_bump(); }
       // the site's tags: kept or not (a rounded switch, its knob gliding across)
       int ty = y + 160;
@@ -3973,7 +3973,7 @@ static void *conv_main(void *arg) {
   snprintf(c.tags, sizeof c.tags, "%s", j->tags);
   now_iso(c.when, sizeof c.when);
   LvNew nw = {.name = c.name, .category = c.cat, .kind = "video", .tags = c.tags, .source = c.page, .added = c.when, .nsfw = j->nsfw,
-              .quality = 5, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path};
+              .quality = 3, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path};
   saver_flush();
   pthread_mutex_lock(&vmx);
   const char *why = NULL;

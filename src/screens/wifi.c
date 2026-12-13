@@ -347,6 +347,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   for (char *p = e2; *p; p++) *p = (char)tolower((unsigned char)*p);
   if (!strcmp(e2, "jpeg")) snprintf(e2, sizeof e2, "jpg");
   int nsfw = m_n[0] ? atoi(m_n) : 0, q = m_q[0] ? atoi(m_q) : 0;
+  if (q > 3) q = 3; // (one to three stars, as on the PC)
   nsfw = nsfw < 0 ? 0 : nsfw > 10 ? 10 : nsfw;
   q = q < 0 ? 0 : q > 3 ? 3 : q;
   LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = tmp,
