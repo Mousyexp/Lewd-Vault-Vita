@@ -10,8 +10,6 @@
 
 <p align="center">Private gallery, video player and comic reader for PS Vita. Includes a browser for image, video and comic sites, a PIN lock with disguises, and two-way sync with the <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> desktop app.</p>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-library.png" alt="📚 Library" height="44"></h2>
 
 <table>
@@ -29,8 +27,6 @@
 </tr>
 </table>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-viewing.png" alt="🎬 Viewing" height="44"></h2>
 
 <table>
@@ -43,8 +39,6 @@
 <td width="50%" valign="top"><b>Slideshow</b><br><img src="docs/screenshots/slideshow.png" alt="Slideshow"></td>
 </tr>
 </table>
-
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
 
 <h2><img src="docs/anim/h-security.png" alt="👀 Security" height="44"></h2>
 
@@ -59,8 +53,6 @@
 </tr>
 </table>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-comics.png" alt="📖 Comics" height="44"></h2>
 
 <table>
@@ -73,8 +65,6 @@
 <td width="50%" valign="top"><b>Reader options</b><br><img src="docs/screenshots/reader-options.png" alt="Reader options"></td>
 </tr>
 </table>
-
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
 
 <h2><img src="docs/anim/h-browser.png" alt="🌐 Browser" height="44"></h2>
 
@@ -101,8 +91,6 @@
 </tr>
 </table>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-sync.png" alt="☁️ Sync" height="44"></h2>
 
 <p align="center"><img src="docs/sync.gif" alt="The same vault on Windows and PS Vita" width="100%"></p>
@@ -113,8 +101,6 @@
 <td width="50%" valign="top"><b>Wi-Fi transfer</b><br><img src="docs/screenshots/wifi.gif" alt="Wi-Fi transfer"></td>
 </tr>
 </table>
-
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
 
 <h2><img src="docs/anim/h-settings.png" alt="⚙️ Settings" height="44"></h2>
 
@@ -129,8 +115,6 @@
 </tr>
 </table>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-start.png" alt="🔐 Start" height="44"></h2>
 
 <table>
@@ -140,16 +124,12 @@
 </tr>
 </table>
 
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
-
 <h2><img src="docs/anim/h-install.png" alt="📦 Install" height="44"></h2>
 
 1. Requires HENkaku/Ensō and VitaShell.
 2. Download `Lewd.Vault.Vita.vpk` from Releases or the **Build PS Vita** workflow.
 3. Install with VitaShell.
 4. Copy a vault folder to `ux0:data/LewdVault/`, or create one on first launch.
-
-<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
 
 <h2><img src="docs/anim/h-build.png" alt="🛠️ Build" height="44"></h2>
 

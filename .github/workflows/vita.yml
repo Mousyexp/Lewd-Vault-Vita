@@ -80,4 +80,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release }}
-        run: gh release upload "$TAG" Lewd.Vault.Vita.vpk --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$TAG" Lewd.Vault.Vita.vpk --clobber --repo "$GITHUB_REPOSITORY"
+          # (the first release's VPK went up under the build's own name)
+          gh release delete-asset "$TAG" LewdVault.vpk -y --repo "$GITHUB_REPOSITORY" || true
