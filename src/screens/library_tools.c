@@ -28,6 +28,52 @@ static void side_set(int open);
 static void edited(void) { edits_at = frame_no ? frame_no : 1; comic_n = -1; }
 // (stars and levels can't make a page a comic's or not: the comics aren't worked out again for them)
 static void edited_plain(void) { edits_at = frame_no ? frame_no : 1; }
+// Videos without a length (sent from the PC or a phone, or saved from a site that didn't say): read from
+// their headers in the background, a batch at a time, so Clips and Episodes tell them apart.
+#define DUR_BATCH 24
+static struct { char uid[16]; char path[1024]; double secs; } dur_job[DUR_BATCH];
+static volatile int dur_state; // 0 idle, 1 reading, 2 done (results waiting)
+static int dur_n, dur_from, dur_vgen = -1;
+static void *dur_main(void *arg) {
+  (void)arg;
+  for (int k = 0; k < dur_n; k++) dur_job[k].secs = lv_media_duration(dur_job[k].path);
+  dur_state = 2;
+  return NULL;
+}
+static void dur_fill_tick(void) {
+  if (!loaded_vault || vault.has_key) return; // (encrypted files: their length is found when played)
+  if (dur_state == 1) return;
+  if (dur_state == 2) {
+    for (int k = 0; k < dur_n; k++) {
+      if (dur_job[k].secs <= 0) continue;
+      for (int i = 0; i < vault.n; i++)
+        if (!strcmp(vault.items[i].uid, dur_job[k].uid) && vault.items[i].duration <= 0) {
+          char ds[32]; lv_num_or_empty(round(dur_job[k].secs * 10) / 10, ds, sizeof ds);
+          if (lv_item_set(&vault, i, "duration", ds) == 0) edited();
+          break;
+        }
+    }
+    dur_state = 0; dur_n = 0;
+    return;
+  }
+  if (frame_no % 30) return; // (looked for twice a second)
+  if (dur_vgen != (int)vgen) { dur_vgen = (int)vgen; dur_from = 0; }
+  if (dur_from >= vault.n) return;
+  dur_n = 0;
+  int i = dur_from;
+  for (; i < vault.n && dur_n < DUR_BATCH; i++) {
+    const LvItem *it = &vault.items[i];
+    if (vault.hot[i].kind != LV_VIDEO || it->duration > 0 || !it->path || !it->uid[0]) continue;
+    snprintf(dur_job[dur_n].uid, sizeof dur_job[dur_n].uid, "%s", it->uid);
+    snprintf(dur_job[dur_n].path, sizeof dur_job[dur_n].path, "%s", it->path);
+    dur_n++;
+  }
+  dur_from = i;
+  if (!dur_n) return;
+  pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64 * 1024);
+  dur_state = 1;
+  if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; }
+}
 static void save_edits_now(void) {
   if (!vault.index_dirty) return;
   if (index_save_async() != 0) { sfx(SFX_ERROR); say("The changes couldn't be written to the card"); }
@@ -176,7 +222,8 @@ static int cmp_pages(const void *x, const void *y) {
   c = natcmp(page_key(a), page_key(b));
   return c ? c : *(const int *)x - *(const int *)y;
 }
-// Each book's cover: its first page, as the pages are ordered (cmp_pages), marked 2 in comic_flag
+// Each book's cover: the page chosen as its cover (collection_cover, set on the PC), else its first page
+// as the pages are ordered (cmp_pages); marked 2 in comic_flag
 static void comics_covers(void) {
   free(cover_pages);
   cover_pages = calloc(vault.n + 1, sizeof *cover_pages);
@@ -187,8 +234,10 @@ static void comics_covers(void) {
   for (int k = 0; k < m; ) {
     int e = k + 1;
     while (e < m && !strcmp(vault.items[idx[e]].collection, vault.items[idx[k]].collection)) e++;
-    comic_flag[idx[k]] = 2;
-    cover_pages[idx[k]] = e - k;
+    int c = idx[k];
+    for (int j = k; j < e; j++) if (vault.items[idx[j]].cover) { c = idx[j]; break; }
+    comic_flag[c] = 2;
+    cover_pages[c] = e - k;
     k = e;
   }
   free(idx);
@@ -227,7 +276,9 @@ static int lib_books(void) {
   for (int k = 0; k < m; ) {
     int e = k + 1;
     while (e < m && !strcmp(vault.items[shown[e]].collection, vault.items[shown[k]].collection)) e++;
-    book_count[shown[k]] = e - k;
+    int cv = shown[k]; // (the book on the shelf: its chosen cover, else its first page)
+    for (int j = k; j < e; j++) if (vault.items[shown[j]].cover) { cv = shown[j]; break; }
+    book_count[cv] = e - k;
     // (how far it's been read: the page looked at last)
     const char *best = "";
     int at = 0;
@@ -235,12 +286,12 @@ static int lib_books(void) {
       const LvItem *p = &vault.items[shown[j]];
       if (p->view >= 0 && vault.views[p->view].last && strcmp(vault.views[p->view].last, best) > 0) { best = vault.views[p->view].last; at = j - k + 1; }
     }
-    book_read[shown[k]] = at;
+    book_read[cv] = at;
     // (a new chapter: a page added in the last three days, past the page read)
     { char since[24]; time_t t3 = time(NULL) - 3 * 86400; struct tm l; lv_local_tm(t3, &l); strftime(since, sizeof since, "%Y-%m-%d", &l);
       int nw = 0; for (int j = k + (at > 0 ? at : 0); j < e && !nw; j++) if (strcmp(vault.items[shown[j]].added, since) >= 0) nw = 1;
-      book_new[shown[k]] = (unsigned char)nw; }
-    shown[nshown++] = shown[k];
+      book_new[cv] = (unsigned char)nw; }
+    shown[nshown++] = cv;
     k = e;
   }
   book_shelf = 1;

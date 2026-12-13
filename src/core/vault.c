@@ -521,8 +521,8 @@ int lv_vault_load(LvVault *v, const char **why) {
   int hn = c.ncells[0];
   int ci[19];
   const char *names[19] = {"id", "uid", "file", "original_name", "category", "kind", "nsfw", "quality", "added",
-                           "width", "height", "duration", "preview_id", "thumb", "collection", "tags", "source", "", ""};
-  for (int k = 0; k < 17; k++) ci[k] = col(h, hn, names[k]);
+                           "width", "height", "duration", "preview_id", "thumb", "collection", "tags", "source", "collection_cover", ""};
+  for (int k = 0; k < 18; k++) ci[k] = col(h, hn, names[k]);
   v->head = arena_cells(&v->arena, hn);
   v->nhead = v->head ? hn : 0;
   for (int k = 0; k < v->nhead; k++) v->head[k] = arena_dup(&v->arena, h[k]);
@@ -561,6 +561,7 @@ int lv_vault_load(LvVault *v, const char **why) {
     it->height = (int)int_of(F(10));
     it->duration = strtod(F(11), NULL);
     it->preview_id = F(12); it->thumb = F(13); it->collection = F(14); it->tags = F(15); it->source = F(16);
+    it->cover = !strcmp(F(17), "1");
 #undef F
     it->view = -1;
     // its file: where the index says (Media/ with Discreet names), else by its number anywhere
@@ -799,6 +800,17 @@ void lv_add_seconds(LvVault *v, LvItem *it, double secs) {
   if (!(secs > 0) || !isfinite(secs)) return;
   row_for(v, it)->seconds += secs;
   v->views_dirty = 1;
+}
+// Counts from another device: each the larger, each time the later (as a fold of views.csv)
+void lv_view_merge(LvVault *v, LvItem *it, long long views, const char *last, long long likes, const char *last_like, double secs) {
+  LvView *w = row_for(v, it);
+  int ch = 0;
+  if (views > w->views) { w->views = views; ch = 1; }
+  if (likes > w->likes) { w->likes = likes; ch = 1; }
+  if (isfinite(secs) && secs > w->seconds) { w->seconds = secs; ch = 1; }
+  if (last && strcmp(last, w->last) > 0) { sfree(w->last); w->last = sdup(last); ch = 1; }
+  if (last_like && strcmp(last_like, w->last_like) > 0) { sfree(w->last_like); w->last_like = sdup(last_like); ch = 1; }
+  if (ch) v->views_dirty = 1;
 }
 long long lv_views_of(const LvVault *v, const LvItem *it) { return it->view >= 0 ? v->views[it->view].views : 0; }
 long long lv_likes_of(const LvVault *v, const LvItem *it) { return it->view >= 0 ? v->views[it->view].likes : 0; }
@@ -1085,6 +1097,7 @@ int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
     v->hot[i].cat = (int16_t)c;
   } else if (!strcmp(column, "tags")) it->tags = x;
   else if (!strcmp(column, "collection")) it->collection = x;
+  else if (!strcmp(column, "collection_cover")) it->cover = !strcmp(x, "1");
   else if (!strcmp(column, "original_name")) it->name = x;
   else if (!strcmp(column, "nsfw")) it->nsfw = (int)int_of(x);
   else if (!strcmp(column, "duration")) it->duration = strtod(x, NULL);
@@ -1345,6 +1358,19 @@ static int log_add(LvVault *v, const char *name, const char *head, const char *r
   int r = b.s ? lv_write_all(p, lv_key(v), b.s, b.n) : -1;
   free(b.s);
   return r;
+}
+// A log as it stands: the file and the rows not written yet (malloc'd, without its byte-order mark)
+char *lv_log_text(LvVault *v, int deleted) {
+  char *t = read_text(v, deleted ? "_app/deleted.csv" : "_app/edits.csv");
+  Buf b = {0};
+  const char *s = t ? t : "";
+  if (!strncmp(s, "\xEF\xBB\xBF", 3)) s += 3;
+  bstr(&b, *s ? s : (deleted ? "id,uid,deleted_at" : "id,column,value,at"));
+  free(t);
+  const Buf *p = deleted ? &pend_deleted : &pend_edits;
+  if (p->n) bput(&b, p->s, p->n);
+  if (!b.s) bstr(&b, "");
+  return b.s;
 }
 int lv_vault_flush_logs(LvVault *v) {
   int r = 0;

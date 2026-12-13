@@ -20,6 +20,7 @@ build discover src/core/discover.c src/core/json.c && "$out-discover"
 build conv src/core/conv.c src/core/json.c && "$out-conv"
 build favmerge src/core/favmerge.c && "$out-favmerge"
 build fuzz src/core/booru.c src/core/manga.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-fuzz" "$fixtures"
+build mediainfo src/core/mediainfo.c && "$out-mediainfo" tests/media
 build gif && "$out-gif" tests/gif
 # (the picture decoder needs libpng, libjpeg-turbo and libwebp's headers: skipped, and said, without them)
 if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then

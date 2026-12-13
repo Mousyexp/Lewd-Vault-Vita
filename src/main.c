@@ -57,6 +57,7 @@
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/manga.h"
+#include "core/mediainfo.h"
 
 // The app, one translation unit: the shared parts (app/) and the screens (screens/), in this order (a part
 // uses what comes before it; the few used earlier are declared ahead). core/ and media/ are compiled on
@@ -108,6 +109,7 @@
 #include "screens/vbrowse.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
+#include "screens/wifi_sync.c"
 #include "screens/browser_setup.c"
 #include "app/accent.c"
 #include "app/memory.c"
@@ -357,6 +359,7 @@ int main(void) {
     if (web_started) web_take_results();
     PT("web_take_results");
     if (loaded_vault) wf_take();
+    wf_sync_tick();
     msave_take();
     conv_take();
     favs_drive_take();
@@ -673,6 +676,7 @@ int main(void) {
         screen = S_LOCKED;
       } else if (load_state == 2 || load_state == 3) finish_open();
     }
+    dur_fill_tick();
     if (edits_at && frame_no - edits_at > 150 && lsheet == LS_NONE && (still || frame_no - edits_at > 60 * 60)) save_edits_now();
     // the slideshow session's clock, and the sleep timer
     if (loaded_vault && show_tick(screen == S_VIEWER && slideshow)) {

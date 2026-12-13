@@ -10,6 +10,7 @@ typedef struct {
   char *id, *uid, *file, *name, *category, *kind, *added, *preview_id, *thumb, *collection, *tags, *source;
   int nsfw, quality, width, height;
   double duration;
+  int cover; // (collection_cover is 1: the page chosen as its book's cover)
   char *path; // its file (NULL: not in the vault folder)
   int view;   // its row in views (-1: none yet)
   char **cells; // every cell of its row, in index.csv's column order (the strings above are these)
@@ -77,6 +78,8 @@ void lv_viewed(LvVault *v, LvItem *it, const char *now);
 void lv_liked(LvVault *v, LvItem *it, const char *now);
 void lv_add_seconds(LvVault *v, LvItem *it, double secs);
 long long lv_views_of(const LvVault *v, const LvItem *it);
+void lv_view_merge(LvVault *v, LvItem *it, long long views, const char *last, long long likes, const char *last_like, double secs);
+char *lv_log_text(LvVault *v, int deleted); // (_app/deleted.csv or edits.csv with the rows not written yet; malloc'd)
 long long lv_likes_of(const LvVault *v, const LvItem *it);
 int lv_vault_save_views(LvVault *v);
 

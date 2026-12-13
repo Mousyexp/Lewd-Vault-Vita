@@ -371,6 +371,45 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   wf_text(c, 200, "ok");
 }
 
+// ---------- syncing with the desktop app: /sync/state, /sync/apply, /sync/health ----------
+// The vault is the drawing thread's: a request is handed to it (wf_sync_tick, in wifi_sync.c) and
+// its answer waited for here, one at a time.
+static pthread_mutex_t wf_smx = PTHREAD_MUTEX_INITIALIZER, wf_jmx = PTHREAD_MUTEX_INITIALIZER;
+static int wf_job, wf_job_gen;     // (1 state, 2 apply, 3 health; under wf_jmx)
+static char *wf_job_in, *wf_job_out; // (malloc'd; under wf_jmx)
+static void wf_sync_call(int c, int job, const char *body, long long len, const char *already, size_t already_n) {
+  char *in = NULL;
+  if (job == 2) { // (the body, whole: up to 16 MB)
+    if (len < 0 || len > 16 * 1024 * 1024) { wf_drop_body(c, len > 0 ? len - (long long)already_n : 0); wf_text(c, 413, "Too much at once"); return; }
+    in = malloc((size_t)len + 1);
+    if (!in) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 500, "The Vita is out of memory"); return; }
+    size_t have = already_n < (size_t)len ? already_n : (size_t)len;
+    memcpy(in, already, have);
+    while ((long long)have < len && wf_run) { int r = recv(c, in + have, (size_t)len - have > 65536 ? 65536 : (int)((size_t)len - have), 0); if (r <= 0) break; have += (size_t)r; }
+    if ((long long)have < len) { free(in); return; }
+    in[have] = 0;
+  }
+  (void)body;
+  pthread_mutex_lock(&wf_smx);
+  pthread_mutex_lock(&wf_jmx);
+  wf_job = job; wf_job_in = in; wf_job_out = NULL;
+  int gen = ++wf_job_gen;
+  pthread_mutex_unlock(&wf_jmx);
+  char *out = NULL;
+  for (int t = 0; t < 2000 && wf_run; t++) { // (20 s at most)
+    pthread_mutex_lock(&wf_jmx);
+    if (wf_job_gen == gen && !wf_job && wf_job_out) { out = wf_job_out; wf_job_out = NULL; }
+    pthread_mutex_unlock(&wf_jmx);
+    if (out) break;
+    sceKernelDelayThread(10000);
+  }
+  pthread_mutex_lock(&wf_jmx);
+  if (wf_job_gen == gen) { wf_job = 0; free(wf_job_in); wf_job_in = NULL; free(wf_job_out); wf_job_out = NULL; wf_job_gen++; }
+  pthread_mutex_unlock(&wf_jmx);
+  pthread_mutex_unlock(&wf_smx);
+  if (out) { wf_reply(c, 200, "application/json; charset=utf-8", out, strlen(out)); free(out); }
+  else wf_text(c, 503, "The Vita is busy: try again");
+}
 static void wf_serve(int c) {
   // the request's head (and maybe the start of its body; each connection has its own)
   char req[8192];
@@ -445,7 +484,7 @@ static void wf_serve(int c) {
     char n[48];
     wf_bstr(&b, "{\"into\":");
     wf_json(&b, cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
-    snprintf(n, sizeof n, ",\"items\":%d,\"cats\":[", loaded_vault ? vault.n : 0);
+    snprintf(n, sizeof n, ",\"items\":%d,\"untraceable\":%d,\"cats\":[", loaded_vault ? vault.n : 0, loaded_vault && vault.untraceable ? 1 : 0);
     wf_bstr(&b, n);
     // (the vault's categories, for the page's category field to suggest)
     if (loaded_vault) {
@@ -498,6 +537,14 @@ static void wf_serve(int c) {
     if (!wf_paired(path)) { wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); return; }
     if (path[1] == 'v') { wf_list(c); wf_paired_n++; }
     else wf_send_item(c, path, path[1] == 't');
+  }
+  else if (!strncmp(path, "/sync/", 6)) {
+    int job = !strcmp(method, "GET") && !strncmp(path, "/sync/state?", 12) ? 1 : !strcmp(method, "POST") && !strncmp(path, "/sync/apply?", 12) ? 2
+            : !strcmp(method, "GET") && !strncmp(path, "/sync/health?", 13) ? 3 : 0;
+    if (!job) wf_text(c, 404, "Nothing here");
+    else if (!wf_paired(path)) { if (job == 2) wf_drop_body(c, len - (long long)body_n); wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); }
+    else if (!loaded_vault) { if (job == 2) wf_drop_body(c, len - (long long)body_n); wf_text(c, 409, "No vault is open on the Vita"); }
+    else { wf_paired_n++; wf_sync_call(c, job, path, len, body, body_n); }
   }
   else if (!strcmp(method, "POST") && !strncmp(path, "/key?svc=", 9)) {
     // a conversion service's key, pasted on the page: handed to the drawing thread (wf_take)
@@ -552,13 +599,34 @@ static void *wf_main(void *arg) {
     wf_run = 0;
     return NULL;
   }
+  // (found by the desktop app: it asks the network "LVVITA?" on UDP 8081, the Vita answers with its port)
+  int u = socket(AF_INET, SOCK_DGRAM, 0);
+  if (u >= 0) {
+    struct sockaddr_in ua;
+    memset(&ua, 0, sizeof ua);
+    ua.sin_family = AF_INET; ua.sin_port = htons(WF_PORT + 1); ua.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(u, (struct sockaddr *)&ua, sizeof ua) != 0) { close(u); u = -1; }
+  }
   while (wf_run) {
     if (wf_workers >= WF_CONNS) { sceKernelDelayThread(20000); continue; }
     fd_set rs;
     FD_ZERO(&rs);
     FD_SET(s, &rs);
+    if (u >= 0) FD_SET(u, &rs);
     struct timeval tv = {0, 300000};
-    if (select(s + 1, &rs, NULL, NULL, &tv) <= 0) continue;
+    if (select((u > s ? u : s) + 1, &rs, NULL, NULL, &tv) <= 0) continue;
+    if (u >= 0 && FD_ISSET(u, &rs)) {
+      char q[16];
+      struct sockaddr_in who;
+      socklen_t wl = sizeof who;
+      int qn = (int)recvfrom(u, q, sizeof q - 1, 0, (struct sockaddr *)&who, &wl);
+      if (qn >= 7 && !memcmp(q, "LVVITA?", 7)) {
+        char a2[64];
+        int an = snprintf(a2, sizeof a2, "LVVITA %d %d", WF_PORT, loaded_vault ? vault.n : 0);
+        sendto(u, a2, (size_t)an, 0, (struct sockaddr *)&who, wl);
+      }
+      if (!FD_ISSET(s, &rs)) continue;
+    }
     struct sockaddr_in from;
     socklen_t fl = sizeof from;
     int c = accept(s, (struct sockaddr *)&from, &fl); // (with somewhere to put the address: NULL is refused)
@@ -583,6 +651,7 @@ static void *wf_main(void *arg) {
     pthread_attr_destroy(&at);
   }
   close(s);
+  if (u >= 0) close(u);
   // (the connections still being served: cut, and waited for, at most 3 s)
   for (int k = 0; k < 150 && wf_workers > 0; k++) {
     pthread_mutex_lock(&wf_cmx);
