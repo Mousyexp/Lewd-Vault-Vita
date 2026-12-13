@@ -33,7 +33,51 @@ static const char *const RD_SPREAD[] = {"Off", "On", "On, cover alone"};
 enum { RO_MODE, RO_SPREAD, RO_ORIENT, RO_ANIM, RO_DIR, RO_TAP, RO_DBL, RO_BACK, RO_DIM, RO_WARM, RO_N };
 static const char *const RO_ICON[RO_N] = {"pages", "book", "rotate", "swipe", "direction", "tap", "zoom", "touchpad", "eye", "flame"};
 static const char *const RO_NAME[RO_N] = {"Reading", "Two pages (landscape)", "Orientation", "Page turn", "Direction", "Taps", "Double tap", "Rear touchpad", "Dimmer", "Warmth (for the night)"};
+// Each book keeps its own reading (pages or strip), direction and two pages once they're changed while
+// reading it (DATA/book_modes.tsv: title, mode, direction, spread); the others follow the settings.
+#define BOOK_MODES DATA "/book_modes.tsv"
+static struct { int cmode, cdir, cspread; } bk; // (the book open: its own, else the settings')
+static char bk_title[200];
+static int bk_own, ro_in_book; // (it has its own; the options were opened from the reader)
+static void bk_open(const char *title) {
+  snprintf(bk_title, sizeof bk_title, "%s", title ? title : "");
+  bk_own = 0;
+  if (bk_title[0]) saver_flush(); // (a setup just changed for another book: written first)
+  FILE *f = bk_title[0] ? fopen(BOOK_MODES, "r") : NULL;
+  char ln[320];
+  while (f && fgets(ln, sizeof ln, f)) {
+    ln[strcspn(ln, "\r\n")] = 0;
+    char *t = strrchr(ln, '\t'); if (!t) continue; *t = 0; int sp = atoi(t + 1);
+    char *u = strrchr(ln, '\t'); if (!u) continue; *u = 0; int dir = atoi(u + 1);
+    char *v = strrchr(ln, '\t'); if (!v) continue; *v = 0; int mode = atoi(v + 1);
+    if (strcmp(ln, bk_title)) continue;
+    bk.cmode = mode == 1; bk.cdir = dir == 1; bk.cspread = sp >= 0 && sp <= 2 ? sp : 0; bk_own = 1;
+  }
+  if (f) fclose(f);
+}
+static void bk_save(void) {
+  if (!bk_title[0]) return;
+  MemF m = {0};
+  FILE *f = fopen(BOOK_MODES, "r");
+  char ln[320];
+  int kept = 0;
+  while (f && fgets(ln, sizeof ln, f) && kept < 400) { // (the newest 400 books)
+    char key[320]; snprintf(key, sizeof key, "%s", ln);
+    char *t = strchr(key, '\t'); if (!t) continue; *t = 0;
+    if (!strcmp(key, bk_title)) continue;
+    mf_printf(&m, "%s", ln); kept++;
+  }
+  if (f) fclose(f);
+  char clean[200]; snprintf(clean, sizeof clean, "%s", bk_title);
+  for (char *c = clean; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+  MemF all = {0};
+  mf_printf(&all, "%s\t%d\t%d\t%d\n%s", clean, bk.cmode, bk.cdir, bk.cspread, m.s ? m.s : "");
+  free(m.s);
+  file_save(BOOK_MODES, &all);
+}
+static int ro_book_key(int k) { return ro_in_book && (k == RO_MODE || k == RO_DIR || k == RO_SPREAD); }
 static int *ro_val(int k) {
+  if (ro_book_key(k)) return k == RO_MODE ? &bk.cmode : k == RO_DIR ? &bk.cdir : &bk.cspread;
   switch (k) {
     case RO_MODE: return &cfg.cmode; case RO_ORIENT: return &cfg.corient; case RO_ANIM: return &cfg.canim;
     case RO_DIR: return &cfg.cdir; case RO_TAP: return &cfg.ctap; case RO_DBL: return &cfg.cdbl; case RO_DIM: return &cfg.rdim; case RO_WARM: return &cfg.rwarm;
@@ -68,6 +112,7 @@ static void draw_reading_options(void) {
     rrect(x + 22, cy - 16, 32, 32, 10, with_alpha(ACC, on ? 255 : 45));
     icon(RO_ICON[k], x + 38, cy, on ? RGBA(20, 12, 16, 255) : ACC);
     text(x + 68, cy + 6, TEXT, 17, RO_NAME[k]);
+    if (ro_book_key(k)) text(x + 76 + text_w(17, RO_NAME[k]), cy + 6, FAINT, 13, "this book");
     const char *v = ro_text(k);
     int vw = text_w(16, v);
     text(x + w - 54 - vw, cy + 6, ACC, 16, v);
@@ -80,7 +125,7 @@ static void draw_reading_options(void) {
   if (in.pressed & SCE_CTRL_UP) ro_sel = (ro_sel + RO_N - 1) % RO_N;
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS)) d = 1;
   if (in.pressed & SCE_CTRL_LEFT) d = -1;
-  if (d) { int *v = ro_val(ro_sel), n = ro_count(ro_sel); *v = (*v + d + n) % n; sfx(SFX_TOGGLE); cfg_save(); }
+  if (d) { int *v = ro_val(ro_sel), n = ro_count(ro_sel); *v = (*v + d + n) % n; sfx(SFX_TOGGLE); if (ro_book_key(ro_sel)) { bk_own = 1; bk_save(); } else cfg_save(); }
   if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && (in.tap_x < x || in.tap_x > x + w || in.tap_y > y + h))) { sfx(SFX_CLOSE); ro_open = 0; }
   in.pressed = 0; in.tap = 0; in.touching = 0; in.dbl = 0; in.flicked = 0;
 }
@@ -120,7 +165,7 @@ static float rd_len(ComicSrc *s, int k) {
 }
 static void rd_go(ComicSrc *s, int k) { s->go(k); s->cur = s->now(); }
 // ----- two pages side by side (landscape, pages one at a time, not zoomed) -----
-static int rd_spread_on(ComicSrc *s) { return cfg.cspread && !rd_portrait() && cfg.cmode == 0 && !s->strip && rd.zoom < 1.01f && s->n > 1; }
+static int rd_spread_on(ComicSrc *s) { return bk.cspread && !rd_portrait() && bk.cmode == 0 && !s->strip && rd.zoom < 1.01f && s->n > 1; }
 static int rd_wide(ComicSrc *s, int k) { // (a page wider than tall, a scan of two: shown alone)
   vita2d_texture *t = s->tex(k);
   float a = t ? vita2d_texture_get_height(t) / fmaxf(1, vita2d_texture_get_width(t)) : s->aspect(k);
@@ -128,7 +173,7 @@ static int rd_wide(ComicSrc *s, int k) { // (a page wider than tall, a scan of t
 }
 // (how many show from page k: two, or one for the cover (when alone), the last, or a wide page)
 static int rd_pair(ComicSrc *s, int k) {
-  if (k < 0 || k + 1 >= s->n || (cfg.cspread == 2 && k == 0)) return 1;
+  if (k < 0 || k + 1 >= s->n || (bk.cspread == 2 && k == 0)) return 1;
   return rd_wide(s, k) || rd_wide(s, k + 1) ? 1 : 2;
 }
 static void rd_turn(ComicSrc *s, int dir) { // (dir: +1 the next page, -1 the one before)
@@ -236,11 +281,12 @@ static int comic_intro(ComicSrc *s) {
   return 0;
 }
 static int comic_reader(ComicSrc *s) {
-  if (rd.who != s->title) { memset(&rd, 0, sizeof rd); rd.who = s->title; rd.zoom = 1; rd.chrome_until = frame_no + 180; }
+  if (rd.who != s->title || strcmp(bk_title, s->title ? s->title : "")) { memset(&rd, 0, sizeof rd); rd.who = s->title; rd.zoom = 1; rd.chrome_until = frame_no + 180; bk_open(s->title); }
+  if (!bk_own) { bk.cmode = cfg.cmode; bk.cdir = cfg.cdir; bk.cspread = cfg.cspread; } // (no setup of its own: the settings', as they change)
   if (!cfg.cintro || ci_closing) { if (!comic_intro(s)) return 0; ci_closing = 0; rd.chrome_until = frame_no + 180; }
   if (ro_open) { draw_reading_options(); return 0; }
   const float RW = rd_rw(), RH = rd_rh();
-  int por = rd_portrait(), rtl = cfg.cdir == 1;
+  int por = rd_portrait(), rtl = bk.cdir == 1;
   // the input, turned into reading space
   float rdx = por ? in.drag_dy : in.drag_dx, rdy = por ? -in.drag_dx : in.drag_dy;
   float rfx = por ? in.fvy : in.fvx, rfy = por ? -in.fvx : in.fvy;
@@ -254,7 +300,7 @@ static int comic_reader(ComicSrc *s) {
   int top_band = in.tap && in.tap_y < 56 && frame_no < rd.chrome_until; // (the controls' own taps)
 
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
-  if (cfg.cmode == 1 || s->strip) {
+  if (bk.cmode == 1 || s->strip) {
     // ===== a continuous strip =====
     if (in.touching) { rd.off += rdy; rd.vel = 0; }
     else if (in.flicked && fabsf(rfy) > fabsf(rfx)) rd.vel = rfy * 1.5f;
@@ -396,7 +442,7 @@ static int comic_reader(ComicSrc *s) {
     if (fabsf(rd.back_sw) > 150) {
       int dir = rd.back_sw < 0 ? 1 : -1;
       rd.back_sw = 0;
-      if (cfg.cmode == 1 || s->strip) rd.vel = -dir * RH * 0.05f; else rd_turn(s, rtl ? -dir : dir);
+      if (bk.cmode == 1 || s->strip) rd.vel = -dir * RH * 0.05f; else rd_turn(s, rtl ? -dir : dir);
     }
   }
   // (dimmer and warmer, for reading at night: a dark veil and an amber one over the pages)
@@ -418,7 +464,7 @@ static int comic_reader(ComicSrc *s) {
     rrect(W - 112, 10, 100, 40, 20, RGBA(0, 0, 0, a / 2));
     icon("sliders", W - 92, 30, with_alpha(ACC, a));
     text(W - 76, 36, with_alpha(TEXT, a), 14, "Options");
-    if (hit(W - 116, 4, 108, 52)) { sfx(SFX_OPEN); ro_open = 1; in.tap = 0; }
+    if (hit(W - 116, 4, 108, 52)) { sfx(SFX_OPEN); ro_open = 1; ro_in_book = 1; in.tap = 0; }
   } else {
     // (just the page, faint, at the foot)
     char pn[32];
@@ -428,7 +474,7 @@ static int comic_reader(ComicSrc *s) {
     rrect(W / 2 - pw / 2, H - 28, pw, 22, 11, RGBA(0, 0, 0, 140));
     text_center(W / 2, H - 12, DIM, 13, pn);
   }
-  if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(SFX_OPEN); ro_open = 1; ro_sel = 0; }
+  if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(SFX_OPEN); ro_open = 1; ro_in_book = 1; ro_sel = 0; }
   if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); s->close(); return 1; }
   return 0;
 }
@@ -490,7 +536,7 @@ static void draw_lib_comic(void) {
   lc_take();
   // the pictures wanted: this page, then the next ones (two in a strip), one at a time
   if (lc_asked < 0) {
-    for (int d = 0; d <= (cfg.cmode == 1 || (cfg.cspread && !rd_portrait()) ? 2 : 1); d++) { // (two pages side by side: the next spread's first too)
+    for (int d = 0; d <= (bk.cmode == 1 || (bk.cspread && !rd_portrait()) ? 2 : 1); d++) { // (two pages side by side: the next spread's first too)
       int k = vk + d;
       if (k >= nshown) break;
       if (!lc_find(shown[k])) { ask_big(shown[k]); lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no; break; }

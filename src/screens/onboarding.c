@@ -226,9 +226,8 @@ static void draw_onboarding(void) {
   };
   static const struct { const char *icon, *text; } LINES[3][5] = {
     {{"photos", "Pictures, videos and comics, on the memory card"},
-     {"refresh", "The same vault as on the PC and the phones"},
+     {"refresh", "The same vault as on the PC, kept in sync"},
      {"lock", "A PIN locks it; a decoy PIN opens a harmless one"},
-     {"calc", "Panic: three fingers or SELECT shows a calculator"},
      {NULL, NULL}},
     {{NULL, NULL}}, // (the gestures step: choices, not lines)
     {{"wifi", "Settings · Wi-Fi transfer shows an address"},
@@ -330,6 +329,24 @@ static void draw_onboarding(void) {
       circle(tx + 17, ry + 13, 9 * pop, RGBA(255, 255, 255, 34 * la / 255)); // (a little light on it)
       icon_sc(LINES[cur][m].icon, tx + 17, ry + 18, 0.9f * pop, RGBA(20, 12, 16, la));
       text_fit((int)(tx + 44 + (1 - e) * 16), (int)ry + 24, with_alpha(TEXT, la), 17, LINES[cur][m].text, (int)tw - 50);
+    }
+    if (cur == 0) { // the panic button, impossible to miss: a lit card with the SELECT key on it
+      float e = OB_IN(22), ry = list_y + 3 * 47 - 3, bh = 50;
+      int la = (int)(A * e);
+      float pulse = 0.5f + 0.5f * sinf(frame_no * 0.09f);
+      rrect_round(tx - 10 - pulse * 2, ry - 4 - pulse * 2, tw + 14 + pulse * 4, bh + 8 + pulse * 4, 18, with_alpha(ACC, (int)(la * (0.18f + 0.22f * pulse))));
+      rrect_round(tx - 6, ry, tw + 6, bh, 15, with_alpha(mix_col(SURF2, ACC, 0.28f), la));
+      // the key: SELECT, as on the Vita
+      float kw = 74, kh = 30, kx = tx + 4, ky = ry + (bh - kh) / 2 + (1 - ob_back(e)) * 6;
+      rrect_round(kx, ky + 3, kw, kh, kh / 2, RGBA(0, 0, 0, 90 * la / 255));
+      rrect_round(kx, ky, kw, kh, kh / 2, with_alpha(RGBA(34, 26, 32, 255), la));
+      rrect_round(kx + 2, ky + 2, kw - 4, kh * 0.45f, kh / 2 - 2, RGBA(255, 255, 255, 26 * la / 255));
+      text_center((int)(kx + kw / 2), (int)ky + 21, with_alpha(TEXT, la), 13, "SELECT");
+      float wx = kx + kw + 14;
+      text((int)wx, (int)ry + 22, with_alpha(ACC, la), 17, "Panic button");
+      text((int)wx + text_w(17, "Panic button") + 10, (int)ry + 22, with_alpha(DIM, la), 13, "press it anywhere");
+      text_fit((int)wx, (int)ry + 41, with_alpha(TEXT, la), 13, cfg.hide ? "A calculator covers everything \u00b7 SELECT again: back"
+                                                                         : "A clock covers everything \u00b7 SELECT again: back", (int)(tx + tw - wx - 6));
     }
   } else { // the choices: a row each, an icon, its name and a switch or its value
     static float kp[OC_N], kv[OC_N]; static int kinit;

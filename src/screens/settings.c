@@ -628,7 +628,7 @@ static void draw_settings(void) {
           sfx(SFX_TOGGLE);
         }
         break;
-      case ST_COMICS: if (cross || d) { sfx(SFX_OPEN); ro_open = 1; ro_sel = 0; } break;
+      case ST_COMICS: if (cross || d) { sfx(SFX_OPEN); ro_open = 1; ro_in_book = 0; ro_sel = 0; } break;
       case ST_VIEW: if (cross || d) { view_options_open(0); } break;
       case ST_TEXT: {
         static const int P[] = {90, 100, 112, 125};

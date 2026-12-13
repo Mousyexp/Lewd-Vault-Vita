@@ -124,8 +124,8 @@ On every screen the chosen card or row has the same ring, gliding from one to th
 still loading shows its shape with a light passing over it and a small loading ring.
 
 **Modes** (the switch beside the title, or L / R): **All** (everything, a comic once: its cover, marked COMIC with its pages, opening the book, ○ back to All), **Pictures** (pictures and GIFs, not
-comics' pages), **Videos**, and **Comics**: a shelf of books, one card each (its first page, its pages
-counted). A book is a collection whose pages are marked as a comic: the category Comics, Manga,
+comics' pages), **Videos**, and **Comics**: a shelf of books, one card each (the page chosen as its
+cover on the PC, else its first page; its pages counted). A book is a collection whose pages are marked as a comic: the category Comics, Manga,
 Doujinshi, Webtoon or Manhwa, or one of those words as a tag, so comics made on the PC or synced
 from Drive show up as they are. A book opens at its first page, or at the page after the one last
 looked at; its pages run in order ("page 2" before "page 10"); ○ goes back to the shelf. **Tall pages**
@@ -135,7 +135,8 @@ The Manga reader does the same.
 
 **The Library's tools** (`src/screens/library_tools.c`): Filters (□) for the kind, NSFW up to, stars,
 smart albums (Never opened, Forgotten, Long videos, Most loved, 1 star, Continue watching), a
-collection, the card size, the tags panel (✕ adds a tag, □ excludes it) and saved filters. Hold a card
+collection (✕ opens **Collections**: a card each, its cover and how many it holds; L / R go through
+them), the card size, the tags panel (✕ adds a tag, □ excludes it) and saved filters. Hold a card
 for its quick actions: stars, the level dial, category, select (then △ for many at once) and delete
 (into the vault's `_trash`, as the PC does for an Untraceable vault). A delete (one card, the ones
 chosen, or Clean up's) is held back for five seconds: a glass pill says "Moved to the trash" with an
@@ -183,7 +184,9 @@ cover alone (wide scans and the last page show alone); **Orientation**
 landscape, or portrait with the Vita on its side (right edge up: the D-pad turns with it); **Page turn**
 slide, fade, zoom or none; **Direction** left to right, or right to left for manga; **Taps** the sides
 turn pages, anywhere turns to the next, or taps only show the controls; **Double tap** zoom or nothing;
-**Rear touchpad** a swipe turns pages, or nothing. In the Comics tab, □ saves the chapter.
+**Rear touchpad** a swipe turns pages, or nothing. Reading, Direction and Two pages changed in the
+reader belong to that book ("this book"), kept for it; in Settings they're the default for the rest
+(`DATA/book_modes.tsv`). In the Comics tab, □ saves the chapter.
 
 **Viewing pictures and videos** (`src/screens/viewopt.c`): how the full views (the Library's and the Browser's)
 show what's open, set apart for pictures and for videos. **Size**: fit to the screen, fill it (cropped),
@@ -363,6 +366,19 @@ category list) and downloads the ones picked. While a phone or PC has the page o
 which (from its browser), and says so when it leaves; leaving the screen stops the server and the page
 says the Vita stopped answering (`src/screens/wifi.c`; the page is `tools/wifi_page.html`, made into
 `src/screens/wifi_page.h` by `tools/embed-wifi-page.py`).
+
+The page sends in 4 MB pieces: a cut connection carries on from what the Vita has (`/upload-at`), and
+up to four browsers are served at once. **Details** set a category, tags, the NSFW level and stars for
+what's sent; a dropped or chosen folder becomes a collection. Browse downloads one file each, or
+**As one ZIP** (made in the browser). On a phone the page can be added to the home screen.
+
+**The desktop app** finds the Vita (it answers `LVVITA?` on UDP 8081 while the screen is open) and
+syncs with it: `/sync/state` gives this vault's `edits.csv`, `deleted.csv`, `views.csv`, places in
+videos and `favorites.tsv`; `/sync/apply` takes what the PC worked out (details, deletions, counts,
+places, its favourites, merged with ours against `DATA/fav_pc_base.tsv`); `/sync/health` lists files
+missing from the card, items without a thumbnail and items in twice. They're done on the drawing
+thread (`src/screens/wifi_sync.c`). Videos without a length (sent from the PC) get it from their file's
+header in the background (`src/core/mediainfo.c`), so Clips and Episodes tell them apart.
 
 ## The LiveArea
 
@@ -701,7 +717,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/vbrowse.c`, `screens/manga_ui.c`, `screens/favs.c` | The video browser; comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
-| `screens/wifi.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer; the Google Drive screen; the LiveArea's frames |
+| `screens/wifi.c`, `screens/wifi_sync.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; the Google Drive screen; the LiveArea's frames |
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |

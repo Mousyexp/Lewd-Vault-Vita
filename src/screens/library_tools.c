@@ -465,7 +465,7 @@ static void saved_apply(int k) {
 }
 
 // ---------- the sheets ----------
-enum { LS_NONE, LS_FILTERS, LS_TAGS, LS_QUICK, LS_BATCH, LS_CATS, LS_SORT };
+enum { LS_NONE, LS_FILTERS, LS_TAGS, LS_QUICK, LS_BATCH, LS_CATS, LS_SORT, LS_COLLS };
 static int lsheet, lsheet_sel, quick_item = -1, delete_armed;
 static unsigned delete_armed_at;
 static unsigned char *picked; // per item: chosen (selecting many)
@@ -653,6 +653,98 @@ static void draw_sort_sheet(void) {
   } else if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) { sheet_close(); was = 0; }
 }
 
+// Collections: every collection of the vault (books are in Comics) as a card, its cover (the item
+// chosen as its cover, else its first) and how many it holds. ✕ or a tap shows it in the Library.
+#define NCOLL_MAX 96
+static struct { const char *name; int cover, n; } colls[NCOLL_MAX];
+static int ncolls, colls_sel, colls_n_at = -1;
+static float colls_scroll;
+static unsigned colls_opened;
+static void colls_list(void) {
+  comics_scan();
+  ncolls = 0;
+  for (int i = 0; i < vault.n; i++) {
+    const LvItem *it = &vault.items[i];
+    if (!it->collection[0] || is_comic(i)) continue;
+    int k = 0;
+    while (k < ncolls && strcmp(colls[k].name, it->collection)) k++;
+    if (k == ncolls) { if (ncolls == NCOLL_MAX) continue; colls[k].name = it->collection; colls[k].cover = i; colls[k].n = 0; ncolls++; }
+    colls[k].n++;
+    if (it->cover) colls[k].cover = i;
+  }
+  colls_n_at = vault.n;
+}
+static void colls_open(void) {
+  colls_list();
+  colls_sel = 0; colls_scroll = 0; colls_opened = frame_no;
+  for (int k = 0; k < ncolls; k++) if (lf.coll[0] && !strcmp(colls[k].name, lf.coll)) colls_sel = k;
+  lsheet = LS_COLLS;
+  sfx(SFX_OPEN);
+}
+static void draw_colls_sheet(void) {
+  if (colls_n_at != vault.n) colls_list();
+  const int cols = 4, cw = 196, chh = 150, gap = 16, top = 86;
+  const float x0 = (W - (cols * cw + (cols - 1) * gap)) / 2.0f;
+  float op = fminf(1, (frame_no - colls_opened) / 12.0f);
+  popup_backdrop((int)(120 * op), op);
+  vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(235 * op)));
+  text(x0, 52, with_alpha(TEXT, (int)(255 * op)), 26, "Collections");
+  char sub[48]; snprintf(sub, sizeof sub, "%d", ncolls);
+  text(x0 + text_w(26, "Collections") + 12, 52, with_alpha(ACC, (int)(255 * op)), 18, sub);
+  text(W - x0 - text_w(13, "✕ open  ·  ○ close"), 50, FAINT, 13, "✕ open  ·  ○ close");
+  if (!ncolls) { text_center(W / 2, H / 2, DIM, 18, "No collections yet: choose some items, then Collection"); }
+  // (the chosen card kept in sight)
+  int row = colls_sel / cols;
+  float want = row * (chh + 38 + gap) - (H - top - (chh + 38)) / 2.0f;
+  int rows = (ncolls + cols - 1) / cols;
+  float maxs = fmaxf(0, rows * (chh + 38 + gap) - gap - (H - top - 16));
+  want = fminf(fmaxf(want, 0), maxs);
+  colls_scroll += (want - colls_scroll) * 0.25f;
+  int wanted[24], nw = 0;
+  vita2d_set_clip_rectangle(0, top - 6, W, H);
+  vita2d_enable_clipping();
+  for (int k = 0; k < ncolls; k++) {
+    float cx = x0 + (k % cols) * (cw + gap), cy = top + (k / cols) * (chh + 38 + gap) - colls_scroll;
+    float e = fminf(1, fmaxf(0, op * 1.8f - (k % 12) * 0.06f)); e = 1 - (1 - e) * (1 - e);
+    cy += (1 - e) * 18;
+    if (cy > H || cy + chh + 38 < top - 6) continue;
+    int on = k == colls_sel, i = colls[k].cover;
+    float grow = on ? 4 : 0;
+    // (a stack: two cards behind the cover, for a collection)
+    rrect_round(cx + 10, cy - 8, cw - 20, chh, 12, with_alpha(mix_col(SURF2, ACC, 0.18f), (int)(150 * e)));
+    rrect_round(cx + 5, cy - 4, cw - 10, chh, 12, with_alpha(mix_col(SURF2, ACC, 0.30f), (int)(220 * e)));
+    rrect_round(cx - grow + 2, cy - grow + 5, cw + 2 * grow, chh + 2 * grow, 12, RGBA(0, 0, 0, (int)(90 * e)));
+    vita2d_texture *t = i >= 0 && i < vault.n ? thumb_of(i) : NULL;
+    if (t) draw_cover_round(t, cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12, RGBA(255, 255, 255, (int)(255 * e)));
+    else { skeleton(cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12); if (i >= 0 && nw < 24 && tstate[i] != 3) { want_size(i, cw, chh); wanted[nw++] = i; } }
+    char cnt[24]; snprintf(cnt, sizeof cnt, "%d", colls[k].n);
+    int tw = text_w(13, cnt);
+    rrect_round(cx + cw - tw - 22 + grow, cy + 8 - grow, tw + 16, 22, 11, RGBA(0, 0, 0, 170));
+    text(cx + cw - tw - 14 + grow, cy + 24 - grow, TEXT, 13, cnt);
+    text_fit((int)cx + 2, (int)(cy + chh + 26), with_alpha(on ? TEXT : DIM, (int)(255 * e)), 16, colls[k].name, cw - 4);
+    if (on) focus_ring((int)(cx - grow), (int)(cy - grow), (int)(cw + 2 * grow), (int)(chh + 2 * grow));
+    if (hit((int)cx, (int)cy, cw, chh + 34)) { colls_sel = k; in.pressed |= SCE_CTRL_CROSS; }
+  }
+  vita2d_disable_clipping();
+  if (nw) ask_thumbs(wanted, nw);
+  int ns = colls_sel;
+  if (in.pressed & SCE_CTRL_RIGHT) ns++;
+  if (in.pressed & SCE_CTRL_LEFT) ns--;
+  if (in.pressed & SCE_CTRL_DOWN) ns += cols;
+  if (in.pressed & SCE_CTRL_UP) ns -= cols;
+  if (ns < 0) ns = 0;
+  if (ns >= ncolls) ns = ncolls - 1;
+  if (ns >= 0 && ns != colls_sel) { colls_sel = ns; sfx(SFX_TICK); }
+  if ((in.pressed & SCE_CTRL_CROSS) && colls_sel >= 0 && colls_sel < ncolls) {
+    sfx(SFX_OPEN);
+    snprintf(lf.coll, sizeof lf.coll, "%s", colls[colls_sel].name);
+    if (cfg.lmode == 3) cfg.lmode = 0;
+    refilter(); sel = 0; scroll = 0;
+    say(colls[colls_sel].name);
+    lsheet = LS_NONE;
+  } else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) sheet_close();
+}
+
 // the vault's collections, for cycling through
 static int coll_next(int d) {
   // (a small list made each time: collections are few)
@@ -722,7 +814,9 @@ static void draw_filters_sheet(void) {
       case F_SEARCH: changed = 0; if ((in.pressed & SCE_CTRL_CROSS) && !ime_open) ime_start(2, "Search: tags, -not, ~any, artist:*", query, 0); break;
       case F_NSFW: lf.nsfw_max = (lf.nsfw_max + d + 11) % 11; break;
       case F_STARS: lf.stars_min = (lf.stars_min + d + 4) % 4; break;
-      case F_COLL: if (!coll_next(d)) { changed = 0; sfx_nope(); say("No collections in this vault"); } break;
+      case F_COLL:
+        if (in.pressed & SCE_CTRL_CROSS) { changed = 0; colls_open(); break; } // (✕: the collections, with their covers; L / R go through them)
+        if (!coll_next(d)) { changed = 0; sfx_nope(); say("No collections in this vault"); } break;
       case F_SAVED:
         if (!nsaved_f) { changed = 0; break; }
         saved_k = (saved_k + d + nsaved_f + 1) % (nsaved_f + 1) - 0;

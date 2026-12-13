@@ -832,5 +832,6 @@ static void draw_library(void) {
   else if (lsheet == LS_BATCH) draw_batch_sheet();
   else if (lsheet == LS_CATS) draw_cats_sheet();
   else if (lsheet == LS_SORT) draw_sort_sheet();
+  else if (lsheet == LS_COLLS) draw_colls_sheet();
   draw_side();
 }
