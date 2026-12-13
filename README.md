@@ -89,6 +89,8 @@
 
 ## ☁️ Sync
 
+<p align="center"><img src="docs/sync.gif" alt="The same vault on Windows and PS Vita" width="100%"></p>
+
 <table>
 <tr>
 <td width="50%" valign="top"><b>Google Drive</b><br><img src="docs/screenshots/drive.png" alt="Google Drive"></td>
