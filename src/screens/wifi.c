@@ -5,9 +5,11 @@
 // is added (its row appended; encrypted in an Untraceable vault).
 // The Lewd Vault desktop app pairs with the code shown on the screen (new each time it opens): with
 // it, GET /vault lists the items, GET /file and /thumb send one's file and thumbnail (decrypted), and
-// an upload may carry its details (category, levels, tags, collection, when it was added). Without
-// the code nothing of the vault can be read; ten wrong codes and none is taken until the screen opens
-// again. Compiled inside main.c.
+// an upload may carry its details (category, levels, tags, collection, when it was added). The page
+// takes the same code to show the vault's items and download them. Without the code nothing of the
+// vault can be read; ten wrong codes and none is taken until the screen opens again. While a browser
+// has the page open (it asks every 2.5 s, and says goodbye when it's left) the screen says what's
+// connected. Compiled inside main.c.
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <unistd.h>
@@ -33,32 +35,11 @@ static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
 static int wf_key_set[CV_N];
 
-static const char WF_PAGE[] =
-  "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
-  "<title>Lewd Vault on the Vita</title><style>body{font:16px system-ui,sans-serif;background:#141015;color:#eee;margin:0;padding:24px;max-width:640px}"
-  "h1{font-size:22px}#d{border:2px dashed #e85d8a;border-radius:16px;padding:32px;text-align:center;margin:16px 0}"
-  "label{background:#e85d8a;color:#140c10;padding:12px 20px;border-radius:24px;cursor:pointer;display:inline-block}"
-  "input{display:none}li{margin:6px 0;list-style:none}small{color:#999}.ok{color:#8fd}.no{color:#f88}</style></head><body>"
-  "<h1>Send to Lewd Vault on the Vita</h1><div id=d><label>Choose pictures and videos<input id=f type=file multiple "
-  "accept='image/*,video/*,.webm,.mkv'></label><p><small>or drop them here. JPEG, PNG, WebP, GIF, MP4, WebM.</small></p></div><ul id=l></ul>"
-  "<script>const l=document.getElementById('l');let q=Promise.resolve();"
-  "function send(f){const li=document.createElement('li');li.textContent=f.name+' \\u2026';l.prepend(li);"
-  "q=q.then(()=>new Promise(r=>{const x=new XMLHttpRequest();x.open('POST','/upload?name='+encodeURIComponent(f.name));"
-  "x.upload.onprogress=e=>{if(e.lengthComputable)li.textContent=f.name+' '+Math.round(e.loaded*100/e.total)+'%'};"
-  "x.onload=()=>{li.textContent=f.name+(x.status==200?' \\u2713 in the vault':' \\u2717 '+x.responseText);li.className=x.status==200?'ok':'no';r()};"
-  "x.onerror=()=>{li.textContent=f.name+' \\u2717 the Vita stopped answering';li.className='no';r()};x.send(f)}))}"
-  "document.getElementById('f').onchange=e=>[...e.target.files].forEach(send);"
-  "const d=document.getElementById('d');d.ondragover=e=>e.preventDefault();d.ondrop=e=>{e.preventDefault();[...e.dataTransfer.files].forEach(send)};"
-  "</script>"
-  "<h2 style='font-size:18px;margin-top:32px'>Video conversion keys</h2><p><small>Offline copies of big videos are made 480p by a "
-  "conversion service, with your own API key: paste one here (it's kept on the Vita's memory card only; the service sees the "
-  "video's address). Tried in this order, when Settings \u203a Video conversion is on (it starts off).</small></p>"
-  "<div id=k></div><script>const S=['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)'];"
-  "S.forEach((n,i)=>{const p=document.createElement('p');p.innerHTML='<b>'+n+'</b><br><textarea rows=2 style=\"width:100%;display:block;"
-  "background:#221a24;color:#eee;border:1px solid #444;border-radius:8px\"></textarea><button>Save on the Vita</button> <small></small>';"
-  "const t=p.querySelector('textarea'),s=p.querySelector('small');p.querySelector('button').onclick=()=>{fetch('/key?svc='+i,"
-  "{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='the Vita stopped answering')};"
-  "document.getElementById('k').appendChild(p)})</script></body></html>";
+#include "wifi_page.h" // (the page a phone or PC opens: tools/wifi_page.html)
+// (who has the page open: its last call, and what it is, from its browser's User-Agent)
+static volatile uint64_t wf_peer_at;
+static char wf_peer[32];
+
 
 static void wf_reply(int c, int code, const char *type, const char *body, size_t n) {
   char h[256];
@@ -350,8 +331,20 @@ static void wf_serve(int c) {
   char method[8] = "", path[1024] = "";
   sscanf(req, "%7s %1023s", method, path);
   long long len = -1;
-  for (char *l = strstr(req, "\r\n"); l; l = strstr(l + 2, "\r\n"))
+  const char *ua = "";
+  for (char *l = strstr(req, "\r\n"); l; l = strstr(l + 2, "\r\n")) {
     if (!strncasecmp(l + 2, "Content-Length:", 15)) len = atoll(l + 17);
+    if (!strncasecmp(l + 2, "User-Agent:", 11)) ua = l + 13;
+  }
+  // (a browser with the page open: what it is, for the screen; the desktop app's calls aren't a browser's)
+  if (strstr(ua, "Mozilla") && strcmp(path, "/bye")) {
+    const char *k = strstr(ua, "iPhone") ? "An iPhone" : strstr(ua, "iPad") ? "An iPad" : strstr(ua, "Android") ? "An Android phone"
+                  : strstr(ua, "Windows") ? "A Windows PC" : strstr(ua, "Macintosh") ? "A Mac" : strstr(ua, "Linux") ? "A Linux PC" : "A browser";
+    pthread_mutex_lock(&wfmx);
+    snprintf(wf_peer, sizeof wf_peer, "%s", k);
+    pthread_mutex_unlock(&wfmx);
+    wf_peer_at = sceKernelGetProcessTimeWide();
+  }
 #ifdef LV_TESTKIT
   // (the test kit's reports: a list, and each one to download; only names in the reports folder)
   if (!strcmp(method, "GET") && (!strcmp(path, "/reports") || !strcmp(path, "/reports/"))) {
@@ -387,6 +380,18 @@ static void wf_serve(int c) {
   }
 #endif
   if (!strcmp(method, "GET") && (!strcmp(path, "/") || !strncmp(path, "/?", 2))) wf_reply(c, 200, "text/html; charset=utf-8", WF_PAGE, sizeof WF_PAGE - 1);
+  else if (!strcmp(method, "GET") && !strcmp(path, "/hello")) {
+    // (the page asks every 2.5 s while it's open: where its files go, and how many items there are)
+    WfBuf b = {0};
+    char n[48];
+    wf_bstr(&b, "{\"into\":");
+    wf_json(&b, cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
+    snprintf(n, sizeof n, ",\"items\":%d}", loaded_vault ? vault.n : 0);
+    wf_bstr(&b, n);
+    wf_reply(c, 200, "application/json; charset=utf-8", b.s ? b.s : "{}", b.s ? b.n : 2);
+    free(b.s);
+  }
+  else if (!strcmp(path, "/bye")) { wf_peer_at = 0; wf_text(c, 200, "bye"); } // (the page was closed or left)
   else if (!strcmp(method, "POST") && !strncmp(path, "/upload", 7)) wf_upload(c, path, len, body, body_n);
   else if (!strcmp(method, "GET") && (!strncmp(path, "/vault?", 7) || !strncmp(path, "/file?", 6) || !strncmp(path, "/thumb?", 7))) {
     if (!wf_paired(path)) { wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); return; }
@@ -465,6 +470,7 @@ static void wf_start(void) {
   lv_random(rnd, sizeof rnd);
   snprintf(wf_code, sizeof wf_code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
   wf_bad = wf_paired_n = 0;
+  wf_peer_at = 0;
   wf_run = 1;
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
   pthread_attr_t at;
@@ -522,6 +528,34 @@ static void draw_wifi(void) {
   { float e = WF_IN(0); int a = (int)(255 * e);
     page_title2(30 - (1 - e) * 20, 66, "Wi-Fi Transfer", 1, 4, 0, a); } // (a heart on each i)
   if (!wf_run && !wf_last[0]) wf_start();
+  { // (a phone or PC with the page open: said once as it comes and goes, and a pill at the top right while it's there)
+    static int was;
+    static char who[32];
+    uint64_t at = wf_peer_at, now = sceKernelGetProcessTimeWide();
+    int on = wf_run && at && (now - at < 7000000ull || wf_busy);
+    if (on) { pthread_mutex_lock(&wfmx); snprintf(who, sizeof who, "%s", wf_peer); pthread_mutex_unlock(&wfmx); }
+    if (!wf_run) was = 0; // (a new visit starts quiet)
+    if (on != was) {
+      char m[64];
+      snprintf(m, sizeof m, on ? "%s connected" : "%s left the page", who);
+      sfx(on ? SFX_OPEN : SFX_BACK);
+      say(m);
+      was = on;
+    }
+    if (on) {
+      float e = WF_IN(2);
+      int pa = (int)(255 * e);
+      char m[64];
+      snprintf(m, sizeof m, "%s is connected", who);
+      int pw = text_w(15, m) + 44, px = W - 20 - pw;
+      float g = 0.5f + 0.5f * sinf(t * 3.0f);
+      rrect_round(px, 44, pw, 32, 16, RGBA(255, 255, 255, 26 * pa / 255));
+      rrect_round(px + 1, 45, pw - 2, 12, 6, RGBA(255, 255, 255, 18 * pa / 255));
+      rrect_round(px + 14 - 3 - 3 * g, 60 - 3 - 3 * g, 6 + 6 * g, 6 + 6 * g, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255));
+      rrect_round(px + 11, 57, 6, 6, 3, RGBA(111, 227, 167, pa));
+      text(px + 26, 65, with_alpha(TEXT, pa), 15, m);
+    }
+  }
   char url[64];
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
@@ -567,13 +601,14 @@ static void draw_wifi(void) {
       snprintf(pc, sizeof pc, "%.3s %.3s", wf_code, wf_code + 3);
       int pw = text_w(22, pc) + 28;
       icon("key", lx + 10, 352, with_alpha(ACC, a));
-      text((int)lx + 30, 358, with_alpha(DIM, a), 15, wf_paired_n ? "Desktop app paired · code" : "Desktop app pair code");
-      int tx = (int)lx + 30 + text_w(15, wf_paired_n ? "Desktop app paired · code" : "Desktop app pair code") + 12;
+      const char *pl = wf_paired_n ? "Paired · code" : "Pair code · desktop app or Browse";
+      text((int)lx + 30, 358, with_alpha(DIM, a), 15, pl);
+      int tx = (int)lx + 30 + text_w(15, pl) + 12;
       rrect_round(tx, 336, pw, 32, 16, RGBA(255, 255, 255, 30 * a / 255));
       text(tx + 14, 360, with_alpha(TEXT, a), 22, pc);
     }
     icon("lock", lx + 10, 388, with_alpha(FAINT, a));
-    text_fit((int)lx + 30, 394, with_alpha(FAINT, a), 14, "Only the app with this code can read the vault. The Vita stays awake.", cw - 60);
+    text_fit((int)lx + 30, 394, with_alpha(FAINT, a), 14, "Only with this code can the vault be read. The Vita stays awake.", cw - 60);
   }
   { // (○ stops it, shown as the pad's button)
     int bw = text_w(15, "Stop and go back");

@@ -357,8 +357,12 @@ category, or "Wi-Fi"), with a card-sized thumbnail for pictures, encrypted in an
 The screen also shows a pair code, new each time it opens. With it, the Lewd Vault desktop app (Add →
 PS Vita) lists the vault, gets items from it and sends items to it with their category, levels, tags
 and collection; an item already there is not taken twice. Without the code nothing in the vault can be
-read from outside; after ten wrong codes none is taken until the screen opens again. The server stops
-when you leave the screen (`src/screens/wifi.c`).
+read from outside; after ten wrong codes none is taken until the screen opens again. The page needs
+no app: **Browse the vault** on it takes the same code, shows the items as thumbnails (search, a
+category list) and downloads the ones picked. While a phone or PC has the page open, the screen shows
+which (from its browser), and says so when it leaves; leaving the screen stops the server and the page
+says the Vita stopped answering (`src/screens/wifi.c`; the page is `tools/wifi_page.html`, made into
+`src/screens/wifi_page.h` by `tools/embed-wifi-page.py`).
 
 ## The LiveArea
 
