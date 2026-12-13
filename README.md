@@ -10,11 +10,13 @@
 
 <p align="center">Private gallery, video player and comic reader for PS Vita. Includes a browser for image, video and comic sites, a PIN lock with disguises, and two-way sync with the <a href="https://github.com/Mousyexp/Lewd-Vault">Lewd Vault</a> desktop app.</p>
 
-## 📚 Library
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-library.png" alt="📚 Library" height="44"></h2>
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Library</b><br><img src="docs/screenshots/library.png" alt="Library"></td>
+<td width="50%" valign="top"><b>Library</b><br><img src="docs/screenshots/library.gif" alt="Library"></td>
 <td width="50%" valign="top"><b>Pictures</b><br><img src="docs/screenshots/pictures.png" alt="Pictures"></td>
 </tr>
 <tr>
@@ -22,16 +24,18 @@
 <td width="50%" valign="top"><b>Sort</b><br><img src="docs/screenshots/order.png" alt="Sort"></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><b>Multi-select</b><br><img src="docs/screenshots/select.png" alt="Multi-select"></td>
+<td width="50%" valign="top"><b>Multi-select</b><br><img src="docs/screenshots/select.gif" alt="Multi-select"></td>
 <td width="50%" valign="top"><b>Details</b><br><img src="docs/screenshots/details.png" alt="Details"></td>
 </tr>
 </table>
 
-## 🎬 Viewing
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-viewing.png" alt="🎬 Viewing" height="44"></h2>
 
 <table>
 <tr>
-<td width="50%" valign="top"><b>Full view</b><br><img src="docs/screenshots/viewer-controls.png" alt="Full view"></td>
+<td width="50%" valign="top"><b>Viewer</b><br><img src="docs/screenshots/viewer.gif" alt="Viewer"></td>
 <td width="50%" valign="top"><b>Clips</b><br><img src="docs/screenshots/clips.png" alt="Clips"></td>
 </tr>
 <tr>
@@ -40,16 +44,24 @@
 </tr>
 </table>
 
-## 👀 Security
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-security.png" alt="👀 Security" height="44"></h2>
 
 <table>
+<tr>
+<td width="50%" valign="top"><b>Panic button</b><br><img src="docs/screenshots/panic.gif" alt="Panic button"></td>
+<td width="50%" valign="top"><b>PIN lock</b><br><img src="docs/screenshots/pin.gif" alt="PIN lock"></td>
+</tr>
 <tr>
 <td width="50%" valign="top"><b>Lock screen</b><br><img src="docs/screenshots/cover.png" alt="Lock screen"></td>
 <td width="50%" valign="top"><b>Calculator</b><br><img src="docs/screenshots/calculator.png" alt="Calculator"></td>
 </tr>
 </table>
 
-## 📖 Comics
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-comics.png" alt="📖 Comics" height="44"></h2>
 
 <table>
 <tr>
@@ -62,7 +74,9 @@
 </tr>
 </table>
 
-## 🌐 Browser
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-browser.png" alt="🌐 Browser" height="44"></h2>
 
 <table>
 <tr>
@@ -87,18 +101,22 @@
 </tr>
 </table>
 
-## ☁️ Sync
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-sync.png" alt="☁️ Sync" height="44"></h2>
 
 <p align="center"><img src="docs/sync.gif" alt="The same vault on Windows and PS Vita" width="100%"></p>
 
 <table>
 <tr>
 <td width="50%" valign="top"><b>Google Drive</b><br><img src="docs/screenshots/drive.png" alt="Google Drive"></td>
-<td width="50%" valign="top"><b>Wi-Fi transfer</b><br><img src="docs/screenshots/wifi.png" alt="Wi-Fi transfer"></td>
+<td width="50%" valign="top"><b>Wi-Fi transfer</b><br><img src="docs/screenshots/wifi.gif" alt="Wi-Fi transfer"></td>
 </tr>
 </table>
 
-## ⚙️ Settings
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-settings.png" alt="⚙️ Settings" height="44"></h2>
 
 <table>
 <tr>
@@ -111,7 +129,9 @@
 </tr>
 </table>
 
-## 🔐 Start
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-start.png" alt="🔐 Start" height="44"></h2>
 
 <table>
 <tr>
@@ -120,14 +140,18 @@
 </tr>
 </table>
 
-## 📦 Install
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-install.png" alt="📦 Install" height="44"></h2>
 
 1. Requires HENkaku/Ensō and VitaShell.
 2. Download `Lewd.Vault.Vita.vpk` from Releases or the **Build PS Vita** workflow.
 3. Install with VitaShell.
 4. Copy a vault folder to `ux0:data/LewdVault/`, or create one on first launch.
 
-## 🛠️ Build
+<p align="center"><img src="docs/anim/divider.png" alt="" width="100%"></p>
+
+<h2><img src="docs/anim/h-build.png" alt="🛠️ Build" height="44"></h2>
 
 ```bash
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
