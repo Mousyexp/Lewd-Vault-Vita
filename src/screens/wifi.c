@@ -2,8 +2,12 @@
 // the screen is open the Vita serves a small page at http://<its address>:8080 (a QR code takes a phone
 // there); the page sends each file chosen (or dropped on it) as the body of a POST, the Vita writes it
 // to the card, makes a card-sized thumbnail for a picture, and adds it to the vault as a Browser save
-// is added (its row appended; encrypted in an Untraceable vault). Nothing is served but that page:
-// no file of the vault can be read from outside. Compiled inside main.c.
+// is added (its row appended; encrypted in an Untraceable vault).
+// The Lewd Vault desktop app pairs with the code shown on the screen (new each time it opens): with
+// it, GET /vault lists the items, GET /file and /thumb send one's file and thumbnail (decrypted), and
+// an upload may carry its details (category, levels, tags, collection, when it was added). Without
+// the code nothing of the vault can be read; ten wrong codes and none is taken until the screen opens
+// again. Compiled inside main.c.
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <unistd.h>
@@ -20,11 +24,13 @@ static pthread_t wf_thread;
 static char wf_ip[32];
 static volatile int wf_got, wf_failed, wf_busy;
 static volatile int64_t wf_bytes, wf_total; // (the file coming now)
-typedef struct { LvNew nw; LvAdded added; char name[200], cat[64], when[40], kind[8]; int vgen; } WfDone;
+typedef struct { LvNew nw; LvAdded added; char name[200], cat[128], when[40], kind[8], tags[2048], col[256], src[1024]; int vgen; } WfDone;
 static WfDone wf_done[8];
 static int nwf_done;
 static pthread_mutex_t wfmx = PTHREAD_MUTEX_INITIALIZER;
 static char wf_key[CV_N][2048]; // (conversion keys pasted on the page, for the drawing thread)
+static char wf_code[8]; // (the pairing code shown while the screen is open)
+static volatile int wf_bad, wf_paired_n;
 static int wf_key_set[CV_N];
 
 static const char WF_PAGE[] =
@@ -76,6 +82,134 @@ static void wf_name(const char *q, char *out, size_t cap) {
   out[o] = 0;
   if (!out[0] || !strcmp(out, ".") || !strcmp(out, "..")) snprintf(out, cap, "upload");
 }
+// a query field's value (%-decoded, as it is: may hold '/'), "" when it isn't there
+static void wf_field(const char *path, const char *key, char *out, size_t cap) {
+  out[0] = 0;
+  const char *q = strchr(path, '?');
+  size_t k = strlen(key);
+  for (const char *p = q; p && *p; p = strchr(p + 1, '&')) {
+    const char *f = p + 1;
+    if (strncmp(f, key, k) || f[k] != '=') continue;
+    size_t o = 0;
+    for (const char *v = f + k + 1; *v && *v != '&' && o + 1 < cap; v++) {
+      char ch = *v;
+      if (ch == '%' && wf_hex(v[1]) >= 0 && wf_hex(v[2]) >= 0) { ch = (char)(wf_hex(v[1]) * 16 + wf_hex(v[2])); v += 2; }
+      else if (ch == '+') ch = ' ';
+      if ((unsigned char)ch < 32) ch = ' ';
+      out[o++] = ch;
+    }
+    out[o] = 0;
+    return;
+  }
+}
+// 1: the request carries the code on the screen
+static int wf_paired(const char *path) {
+  char code[16];
+  wf_field(path, "code", code, sizeof code);
+  if (wf_bad >= 10 || !wf_code[0] || strcmp(code, wf_code)) { if (wf_bad < 10) wf_bad++; return 0; }
+  return 1;
+}
+typedef struct { char *s; size_t n, cap; } WfBuf;
+static void wf_bput(WfBuf *b, const char *s, size_t n) {
+  if (b->n + n + 1 > b->cap) {
+    size_t cap = b->cap ? b->cap * 2 : 4096;
+    while (cap < b->n + n + 1) cap *= 2;
+    char *x = realloc(b->s, cap);
+    if (!x) return;
+    b->s = x; b->cap = cap;
+  }
+  memcpy(b->s + b->n, s, n);
+  b->n += n;
+  b->s[b->n] = 0;
+}
+static void wf_bstr(WfBuf *b, const char *s) { wf_bput(b, s, strlen(s)); }
+static void wf_json(WfBuf *b, const char *s) {
+  wf_bstr(b, "\"");
+  for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+    char t[8];
+    if (*p == '"' || *p == '\\') { t[0] = '\\'; t[1] = (char)*p; wf_bput(b, t, 2); }
+    else if (*p < 32) { snprintf(t, sizeof t, "\\u%04x", *p); wf_bstr(b, t); }
+    else wf_bput(b, (const char *)p, 1);
+  }
+  wf_bstr(b, "\"");
+}
+// GET /vault: the items and their details, for the desktop app to see what it hasn't
+static void wf_list(int c) {
+  if (!loaded_vault) { wf_text(c, 409, "No vault is open on the Vita"); return; }
+  WfBuf b = {0};
+  wf_bstr(&b, "{\"items\":[");
+  pthread_mutex_lock(&vmx);
+  for (int i = 0; i < vault.n; i++) {
+    LvItem *it = &vault.items[i];
+    if (i) wf_bstr(&b, ",");
+    char num[96];
+    wf_bstr(&b, "{\"id\":"); wf_json(&b, it->id);
+    wf_bstr(&b, ",\"uid\":"); wf_json(&b, it->uid);
+    wf_bstr(&b, ",\"name\":"); wf_json(&b, it->name);
+    wf_bstr(&b, ",\"file\":"); wf_json(&b, it->file);
+    wf_bstr(&b, ",\"category\":"); wf_json(&b, it->category);
+    wf_bstr(&b, ",\"kind\":"); wf_json(&b, it->kind);
+    wf_bstr(&b, ",\"added\":"); wf_json(&b, it->added);
+    wf_bstr(&b, ",\"collection\":"); wf_json(&b, it->collection);
+    wf_bstr(&b, ",\"tags\":"); wf_json(&b, it->tags);
+    wf_bstr(&b, ",\"source\":"); wf_json(&b, it->source);
+    snprintf(num, sizeof num, ",\"nsfw\":%d,\"quality\":%d,\"width\":%d,\"height\":%d,\"duration\":%.3f,\"here\":%d}",
+             it->nsfw, it->quality, it->width, it->height, it->duration, it->path ? 1 : 0);
+    wf_bstr(&b, num);
+  }
+  pthread_mutex_unlock(&vmx);
+  wf_bstr(&b, "]}");
+  wf_reply(c, 200, "application/json; charset=utf-8", b.s ? b.s : "{}", b.s ? b.n : 2);
+  free(b.s);
+}
+// GET /file?id= (its bytes, decrypted, sent piece by piece) and /thumb?id=
+static void wf_send_item(int c, const char *path, int thumb) {
+  char id[128];
+  wf_field(path, "id", id, sizeof id);
+  if (!loaded_vault) { wf_text(c, 409, "No vault is open on the Vita"); return; }
+  char p[1100] = "";
+  uint8_t key[32];
+  int has_key = 0;
+  uint8_t *tb = NULL;
+  size_t tn = 0;
+  pthread_mutex_lock(&vmx);
+  for (int i = 0; i < vault.n; i++) {
+    LvItem *it = &vault.items[i];
+    if (strcmp(it->id, id)) continue;
+    if (thumb) tb = lv_thumb_bytes(&vault, it, &tn);
+    else if (it->path) snprintf(p, sizeof p, "%s", it->path);
+    break;
+  }
+  if (vault.has_key) { memcpy(key, vault.key, 32); has_key = 1; }
+  pthread_mutex_unlock(&vmx);
+  if (thumb) {
+    if (tb) wf_reply(c, 200, "application/octet-stream", (const char *)tb, tn); else wf_text(c, 404, "No thumbnail");
+    free(tb);
+    memset(key, 0, sizeof key);
+    return;
+  }
+  LvFile lf;
+  if (!p[0] || lv_open(&lf, p, has_key ? key : NULL) != 0) { memset(key, 0, sizeof key); wf_text(c, 404, "No such item"); return; }
+  memset(key, 0, sizeof key);
+  char h[256];
+  int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n", (unsigned long long)lf.len);
+  send(c, h, hn, 0);
+  static char buf[65536];
+  wf_busy = 1;
+  wf_total = (int64_t)lf.len;
+  wf_bytes = 0;
+  for (uint64_t at = 0; at < lf.len && wf_run;) {
+    size_t n = lv_read_at(&lf, at, buf, lf.len - at > sizeof buf ? sizeof buf : (size_t)(lf.len - at));
+    if (!n) break;
+    size_t sent = 0;
+    while (sent < n) { int s = send(c, buf + sent, n - sent, 0); if (s <= 0) { at = lf.len; break; } sent += (size_t)s; }
+    at += n;
+    wf_bytes = (int64_t)at;
+  }
+  wf_busy = 0;
+  lv_close(&lf);
+  wf_paired_n++;
+}
 static const char *wf_kind(const char *name) {
   const char *d = strrchr(name, '.');
   if (!d) return NULL;
@@ -94,6 +228,35 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
   if (!kind) { wf_text(c, 415, "Not a picture or video the vault takes"); return; }
   if (len <= 0 || len > 4000LL * 1024 * 1024) { wf_text(c, 411, "No size given"); return; }
   if (!loaded_vault) { wf_text(c, 409, "No vault is open on the Vita"); return; }
+  // (from the paired desktop app: the item's details; one already here, by when it was added and its
+  //  name, isn't taken twice)
+  char m_cat[128], m_tags[2048], m_col[256], m_added[40], m_src[1024], m_orig[200], m_n[8], m_q[8], m_d[32];
+  int meta = strstr(query, "code=") && wf_paired(query);
+  if (strstr(query, "code=") && !meta) { wf_text(c, 403, "Wrong pair code"); return; }
+  wf_field(query, "category", m_cat, sizeof m_cat);
+  wf_field(query, "tags", m_tags, sizeof m_tags);
+  wf_field(query, "collection", m_col, sizeof m_col);
+  wf_field(query, "added", m_added, sizeof m_added);
+  wf_field(query, "source", m_src, sizeof m_src);
+  wf_field(query, "orig", m_orig, sizeof m_orig);
+  wf_field(query, "nsfw", m_n, sizeof m_n);
+  wf_field(query, "quality", m_q, sizeof m_q);
+  wf_field(query, "duration", m_d, sizeof m_d);
+  if (!meta) m_cat[0] = m_tags[0] = m_col[0] = m_added[0] = m_src[0] = m_orig[0] = m_n[0] = m_q[0] = m_d[0] = 0;
+  if (meta && m_added[0]) {
+    int have = 0;
+    pthread_mutex_lock(&vmx);
+    for (int i = 0; i < vault.n && !have; i++) have = !strcmp(vault.items[i].added, m_added) && !strcmp(vault.items[i].name, m_orig[0] ? m_orig : name);
+    pthread_mutex_unlock(&vmx);
+    if (have) {
+      // (its body read and dropped: the connection stays in step)
+      static char sink[16384];
+      long long left = len - (long long)already_n;
+      while (left > 0 && wf_run) { int rr = recv(c, sink, left > (long long)sizeof sink ? (int)sizeof sink : (int)left, 0); if (rr <= 0) break; left -= rr; }
+      wf_text(c, 200, "already there");
+      return;
+    }
+  }
   long long room = free_room(vault.root);
   if (room >= 0 && room < len + 16 * 1024 * 1024) { wf_text(c, 507, "Not enough room on the memory card"); return; }
   FILE *f = fopen(WF_TMP, "wb");
@@ -133,16 +296,20 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
       free(b);
     }
   }
-  snprintf(d.name, sizeof d.name, "%s", name);
-  snprintf(d.cat, sizeof d.cat, "%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
+  snprintf(d.name, sizeof d.name, "%s", m_orig[0] ? m_orig : name);
+  snprintf(d.cat, sizeof d.cat, "%s", m_cat[0] ? m_cat : cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
   snprintf(d.kind, sizeof d.kind, "%s", kind);
-  now_iso(d.when, sizeof d.when);
+  snprintf(d.tags, sizeof d.tags, "%s", m_tags);
+  snprintf(d.col, sizeof d.col, "%s", m_col);
+  snprintf(d.src, sizeof d.src, "%s", m_src);
+  if (m_added[0]) snprintf(d.when, sizeof d.when, "%s", m_added); else now_iso(d.when, sizeof d.when);
   const char *ext = strrchr(name, '.') + 1;
   char e2[8];
   snprintf(e2, sizeof e2, "%s", ext);
   for (char *p = e2; *p; p++) *p = (char)tolower((unsigned char)*p);
   if (!strcmp(e2, "jpeg")) snprintf(e2, sizeof e2, "jpg");
-  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = "", .source = "", .added = d.when, .width = w, .height = h, .from = WF_TMP};
+  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = WF_TMP,
+              .collection = d.col, .nsfw = m_n[0] ? atoi(m_n) : 0, .quality = m_q[0] ? atoi(m_q) : 0, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
   saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
   pthread_mutex_lock(&vmx);
   const char *why = NULL;
@@ -221,6 +388,11 @@ static void wf_serve(int c) {
 #endif
   if (!strcmp(method, "GET") && (!strcmp(path, "/") || !strncmp(path, "/?", 2))) wf_reply(c, 200, "text/html; charset=utf-8", WF_PAGE, sizeof WF_PAGE - 1);
   else if (!strcmp(method, "POST") && !strncmp(path, "/upload", 7)) wf_upload(c, path, len, body, body_n);
+  else if (!strcmp(method, "GET") && (!strncmp(path, "/vault?", 7) || !strncmp(path, "/file?", 6) || !strncmp(path, "/thumb?", 7))) {
+    if (!wf_paired(path)) { wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); return; }
+    if (path[1] == 'v') { wf_list(c); wf_paired_n++; }
+    else wf_send_item(c, path, path[1] == 't');
+  }
   else if (!strcmp(method, "POST") && !strncmp(path, "/key?svc=", 9)) {
     // a conversion service's key, pasted on the page: handed to the drawing thread (wf_take)
     int svc = atoi(path + 9);
@@ -289,6 +461,10 @@ static void wf_start(void) {
   else wf_ip[0] = 0;
   wf_got = wf_failed = 0;
   wf_last[0] = 0;
+  uint8_t rnd[4];
+  lv_random(rnd, sizeof rnd);
+  snprintf(wf_code, sizeof wf_code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
+  wf_bad = wf_paired_n = 0;
   wf_run = 1;
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
   pthread_attr_t at;
@@ -299,6 +475,7 @@ static void wf_start(void) {
 }
 static void wf_stop(void) {
   wf_run = 0;
+  wf_code[0] = 0;
   // (a transfer stalled mid-file: its connection cut, so leaving doesn't wait out its 20 s)
   int c = wf_client;
   if (c >= 0) shutdown(c, SHUT_RDWR);
@@ -326,7 +503,7 @@ static void wf_take(void) {
   for (int k = 0; k < n; k++) {
     WfDone *d = &got[k];
     if (d->vgen != vgen || !loaded_vault) continue;
-    d->nw.name = d->name; d->nw.category = d->cat; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.tags = ""; d->nw.source = "";
+    d->nw.name = d->name; d->nw.category = d->cat; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.tags = d->tags; d->nw.source = d->src; d->nw.collection = d->col;
     lv_vault_add_memory(&vault, &d->nw, &d->added);
     sfx(SFX_SAVED);
   }
@@ -385,9 +562,18 @@ static void draw_wifi(void) {
       snprintf(b, sizeof b, "Last: %s", wf_last);
       text_fit((int)lx, 300, with_alpha(FAINT, a), 15, b, cw - 44);
     }
-    icon("lock", lx + 10, 360, with_alpha(FAINT, a));
-    text_fit((int)lx + 30, 366, with_alpha(FAINT, a), 14, "Only this page is served: nothing in the vault can be read from outside.", cw - 60);
-    text_fit((int)lx + 30, 388, with_alpha(FAINT, a), 14, "The Vita stays awake while this is open.", cw - 60);
+    { // (the pair code for the desktop app: its digits in two groups, on a small glass pill)
+      char pc[16];
+      snprintf(pc, sizeof pc, "%.3s %.3s", wf_code, wf_code + 3);
+      int pw = text_w(22, pc) + 28;
+      icon("key", lx + 10, 352, with_alpha(ACC, a));
+      text((int)lx + 30, 358, with_alpha(DIM, a), 15, wf_paired_n ? "Desktop app paired · code" : "Desktop app pair code");
+      int tx = (int)lx + 30 + text_w(15, wf_paired_n ? "Desktop app paired · code" : "Desktop app pair code") + 12;
+      rrect_round(tx, 336, pw, 32, 16, RGBA(255, 255, 255, 30 * a / 255));
+      text(tx + 14, 360, with_alpha(TEXT, a), 22, pc);
+    }
+    icon("lock", lx + 10, 388, with_alpha(FAINT, a));
+    text_fit((int)lx + 30, 394, with_alpha(FAINT, a), 14, "Only the app with this code can read the vault. The Vita stays awake.", cw - 60);
   }
   { // (○ stops it, shown as the pad's button)
     int bw = text_w(15, "Stop and go back");

@@ -354,8 +354,11 @@ Settings → Wi-Fi transfer: while that screen is open, the Vita serves a small 
 `http://<its address>:8080` (shown, with a QR code for a phone). Pick or drop pictures and videos on it
 from a phone or PC on the same Wi-Fi; each goes onto the card and into the vault (the Browser's save
 category, or "Wi-Fi"), with a card-sized thumbnail for pictures, encrypted in an Untraceable vault.
-Only that page is served: nothing in the vault can be read from outside, and the server stops when
-you leave the screen (`src/screens/wifi.c`).
+The screen also shows a pair code, new each time it opens. With it, the Lewd Vault desktop app (Add →
+PS Vita) lists the vault, gets items from it and sends items to it with their category, levels, tags
+and collection; an item already there is not taken twice. Without the code nothing in the vault can be
+read from outside; after ten wrong codes none is taken until the screen opens again. The server stops
+when you leave the screen (`src/screens/wifi.c`).
 
 ## The LiveArea
 
