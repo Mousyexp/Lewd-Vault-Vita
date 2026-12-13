@@ -659,7 +659,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 |---|---|
 | `src/main.c` | The system headers, the order of the parts below, and `main()`: start-up and the frame loop |
 | **`src/core/`** | **No drawing; tested on a PC (`tests/run.sh`)** |
-| `core/vault.c` | `index.csv` / `views.csv`, finding files, thumbnails (packs too) |
+| `core/vault.c` | `index.csv` / `views.csv`, finding files, thumbnails (packs too), the sync logs and the fold of a Drive sync's copies |
 | `core/lvcrypt.c` | The Untraceable format: SHA-256, PBKDF2, ChaCha20, "LVX1" files |
 | `core/booru.c`, `core/json.c` | The sites' searches and answers; a small JSON reader |
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |

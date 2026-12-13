@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int fails;
@@ -336,6 +337,98 @@ int main(int argc, char **argv) {
       CHECK(lv_views_of(&e, &e.items[0]) == 50 && lv_likes_of(&e, &e.items[0]) == 4, "the larger counts: %lld", lv_views_of(&e, &e.items[0]));
       CHECK(!strcmp(e.views[e.items[0].view].last, "2030-01-01T00:00:00.000Z"), "the later time");
       CHECK(lv_vault_merge_conflicts(&e, NULL, NULL) == 0, "nothing more to do");
+      lv_vault_free(&e);
+    }
+    // the sync logs (vaultsync.rs in the main repository): edits, deletions, one number on two devices
+    {
+      lv_vault_init(&e, tmp);
+      CHECK(lv_vault_load(&e, &why) == 0 && e.n >= 3, "load for the logs");
+      // an edit here is noted in _app/edits.csv with the index
+      CHECK(lv_item_set(&e, 0, "tags", "mine") == 0 && lv_vault_save_index(&e) == 0, "an edit");
+      snprintf(p, sizeof p, "%s/_app/edits.csv", tmp);
+      char *log = slurp(p, NULL);
+      CHECK(log && strstr(log, "id,column,value,at") && strstr(log, ",tags,mine,"), "the edit is logged: %s", log ? log : "(none)");
+      free(log);
+      // a deletion here is noted in _app/deleted.csv
+      char del_id[64], keep_id[64], their_id[64], f2[600], c2[300], a2[64];
+      snprintf(del_id, sizeof del_id, "%s", e.items[1].id);
+      snprintf(their_id, sizeof their_id, "%s", e.items[2].id);
+      snprintf(keep_id, sizeof keep_id, "%s", e.items[0].id);
+      char *before = lv_index_csv(&e);
+      CHECK(lv_vault_delete(&e, 1, 1) == 0, "a delete");
+      snprintf(p, sizeof p, "%s/_app/deleted.csv", tmp);
+      log = slurp(p, NULL);
+      CHECK(log && strstr(log, del_id), "the deletion is logged");
+      free(log);
+      // the item numbered like ours on another device: its row and file
+      snprintf(f2, sizeof f2, "%s", e.items[0].file);
+      snprintf(c2, sizeof c2, "%s", e.items[0].category);
+      snprintf(a2, sizeof a2, "%s", e.items[0].added);
+      // (beside where the index puts ours, as a Drive sync leaves it)
+      char theirpath[1300];
+      const char *dot = strrchr(f2, '.');
+      snprintf(p, sizeof p, "%s/%s", tmp, c2);
+      mkdir(p, 0777);
+      snprintf(theirpath, sizeof theirpath, "%s/%s/%.*s (from Drive)%s", tmp, c2, (int)(dot - f2), f2, dot);
+      FILE *f = fopen(theirpath, "wb"); fputs("theirs", f); fclose(f);
+      // Drive's index: the deleted item still there, our first item edited there (logged later), a
+      // detail changed there without a log, and another item with our first one's number
+      size_t blen = strlen(before);
+      char *drive = malloc(blen + 2048);
+      // (the first row's tags and collection changed in their copy)
+      LvCsv cv;
+      lv_csv_parse(before, &cv);
+      int ct = -1, cc = -1, ca = -1, cid = -1;
+      for (int k = 0; k < cv.ncells[0]; k++) {
+        if (!strcmp(cv.rows[0][k], "tags")) ct = k;
+        if (!strcmp(cv.rows[0][k], "collection")) cc = k;
+        if (!strcmp(cv.rows[0][k], "added")) ca = k;
+        if (!strcmp(cv.rows[0][k], "id")) cid = k;
+      }
+      for (int r = 1; r < cv.nrows; r++) if (!strcmp(cv.rows[r][cid], keep_id)) {
+        free(cv.rows[r][ct]); cv.rows[r][ct] = strdup("theirs");
+        free(cv.rows[r][cc]); cv.rows[r][cc] = strdup("Unlogged");
+      }
+      // their other item: a copy of our first row, added at another time
+      char ***rows = malloc((cv.nrows + 1) * sizeof *rows);
+      int *nc = malloc((cv.nrows + 1) * sizeof *nc);
+      for (int r = 0; r < cv.nrows; r++) { rows[r] = cv.rows[r]; nc[r] = cv.ncells[r]; }
+      char **extra = malloc(cv.ncells[1] * sizeof *extra);
+      for (int k = 0; k < cv.ncells[1]; k++) extra[k] = cv.rows[1][k];
+      extra[ca] = "2030-05-05T05:05:05.000Z";
+      extra[ct] = "other";
+      extra[cc] = "";
+      rows[cv.nrows] = extra; nc[cv.nrows] = cv.ncells[1];
+      char *dt = lv_csv_text(rows, nc, cv.nrows + 1);
+      snprintf(p, sizeof p, "%s/index (from Drive).csv", tmp);
+      f = fopen(p, "wb"); fputs(dt, f); fclose(f);
+      free(dt); free(extra); free(rows); free(nc); free(drive); free(before);
+      lv_csv_free(&cv);
+      // their logs: the tags edit made later, and a deletion of our third item
+      snprintf(p, sizeof p, "%s/_app/edits (from Drive).csv", tmp);
+      f = fopen(p, "wb"); fprintf(f, "\xEF\xBB\xBFid,column,value,at\r\n%s,tags,theirs,2099-01-01T00:00:00.000Z", keep_id); fclose(f);
+      snprintf(p, sizeof p, "%s/_app/deleted (from Drive).csv", tmp);
+      f = fopen(p, "wb"); fprintf(f, "\xEF\xBB\xBFid,uid,deleted_at\r\n%s,,2099-01-01T00:00:00.000Z", their_id); fclose(f);
+      int n0 = e.n;
+      lv_vault_free(&e);
+      lv_vault_init(&e, tmp);
+      int added = 0;
+      CHECK(lv_vault_merge_conflicts(&e, &added, NULL) == 3, "three copies handled");
+      CHECK(lv_vault_load(&e, &why) == 0, "load after the fold");
+      int has_del = 0, has_their = 0, renum = -1, first = -1;
+      for (int i = 0; i < e.n; i++) {
+        if (!strcmp(e.items[i].id, del_id)) has_del = 1;
+        if (!strcmp(e.items[i].id, their_id)) has_their = 1;
+        if (!strcmp(e.items[i].id, keep_id)) first = i;
+        if (!strcmp(e.items[i].tags, "other")) renum = i;
+      }
+      CHECK(!has_del, "an item deleted here isn't brought back");
+      CHECK(!has_their, "an item deleted there is taken out here");
+      CHECK(first >= 0 && !strcmp(e.items[first].tags, "theirs"), "the later edit wins: %s", first >= 0 ? e.items[first].tags : "?");
+      CHECK(first >= 0 && strcmp(e.items[first].collection, "Unlogged") != 0, "an unlogged difference keeps ours");
+      CHECK(renum >= 0 && strcmp(e.items[renum].id, keep_id) && e.items[renum].path, "one number on two devices: both kept, theirs renumbered (%d)", renum);
+      CHECK(access(theirpath, F_OK) != 0, "their file renamed");
+      CHECK(e.n == n0, "the count: one out, one in: %d (was %d)", e.n, n0);
       lv_vault_free(&e);
     }
     // searching

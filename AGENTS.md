@@ -15,7 +15,9 @@ so order matters there.
 - **The vault format must not change.** `index.csv`/`views.csv` (BOM, CRLF), the `_app/` layout, the
   file names and the `LVX1` encryption are shared with the PC. `tests/fixtures` holds
   the main repository's golden vaults byte for byte (`-text` in `.gitattributes`); when they change
-  there, copy them here again.
+  there, copy them here again. The main repository's `docs/VAULT_FORMAT.md` is the contract; the
+  sync logs (`_app/deleted.csv`, `_app/edits.csv`) and the fold of a Drive sync's copies follow its
+  `vaultsync.rs` (here: `lv_vault_merge_conflicts` in `src/core/vault.c`).
 - No secrets in the repository. The Google Drive key is a build-time secret
   (`LEWD_VAULT_GOOGLE_TV_CLIENT_ID` / `_SECRET`, repository secrets for CI).
 

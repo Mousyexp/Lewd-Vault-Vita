@@ -118,10 +118,15 @@ void lv_trash_lines(const char *root, char *lines); // (lv_vault_remove's list: 
 extern volatile int lv_trash_left, lv_trash_good; // (lv_trash_lines at work: the files still to go; 1: deleted, not moved)
 char *lv_index_csv(const LvVault *v); // (malloc'd)
 
-// After a sync with Google Drive: "index (from Drive).csv" and "views (from Drive).csv" folded in, as
-// the PC's merge_conflicts does (their rows we haven't; the larger counts and later times), then kept
-// in _app/backups/conflicts. Before the vault is loaded. Returns the copies handled (-1: no folder).
+// After a sync with Google Drive: "index (from Drive).csv", "views (from Drive).csv" and the logs' copies
+// folded in, as the PC's merge_conflicts (vaultsync.rs) does: deleted items stay out, each detail takes
+// the change made last, an item numbered like a different one of ours gets a new number, counts take
+// the larger; the copies kept in _app/backups/conflicts. Before the vault is loaded. Returns the copies
+// handled (-1: no folder).
 int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts);
+// Deletions and edits noted since the last write, into _app/deleted.csv and _app/edits.csv (the sync
+// logs: docs/VAULT_FORMAT.md in the main repository). Called with each index write. 0, or -1.
+int lv_vault_flush_logs(LvVault *v);
 
 // Searching, as the PC does: blue_hair (has it), -sketch (hasn't), ~cat ~dog (any of them),
 // artist:* or blue* (a wildcard at the end). A word matches a tag exactly, or (with no * and no

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -410,6 +411,18 @@ static void map_put(Map *m, const char *k, const char *val) {
     if (!strcmp(m->keys[i], k)) return; // (the first one found wins)
     i = (i + 1) & (m->cap - 1);
     if (++probes >= m->cap) return; // (full: never round and round)
+  }
+  m->keys[i] = sdup(k);
+  m->vals[i] = sdup(val);
+}
+// (the same, a value already there replaced)
+static void map_set(Map *m, const char *k, const char *val) {
+  if (!m->keys || !m->vals) return;
+  size_t i = hash(k) & (m->cap - 1), probes = 0;
+  while (m->keys[i]) {
+    if (!strcmp(m->keys[i], k)) { char *nv = sdup(val); sfree(m->vals[i]); m->vals[i] = nv; return; }
+    i = (i + 1) & (m->cap - 1);
+    if (++probes >= m->cap) return;
   }
   m->keys[i] = sdup(k);
   m->vals[i] = sdup(val);
@@ -1033,11 +1046,23 @@ static int head_col(const LvVault *v, const char *name) {
   return -1;
 }
 
+// (the sync logs: below, with the merge)
+static int is_editable(const char *c);
+static void now_at(char *out, size_t cap);
+static void pend_row(Buf *b, const char **cells, int n);
+static void log_deleted_item(const LvItem *it);
+static Buf pend_deleted, pend_edits; // (rows, each "\r\n"-led)
 int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
   if (i < 0 || i >= v->n) return -1;
   int k = head_col(v, column);
   LvItem *it = &v->items[i];
   if (k < 0 || k >= it->ncells) return -1;
+  if (is_editable(column) && strcmp(it->cells[k] ? it->cells[k] : "", value ? value : "") && it->id && it->id[0]) {
+    char at[40];
+    now_at(at, sizeof at);
+    const char *c[4] = {it->id, column, value ? value : "", at};
+    pend_row(&pend_edits, c, 4);
+  }
   char *x = arena_dup(&v->arena, value);
   it->cells[k] = x;
   // the fields that are this cell
@@ -1087,6 +1112,7 @@ int lv_vault_save_index(LvVault *v) {
   if (!v->index_dirty) return 0;
   if (!v->nhead) return -1; // (never write a file without its columns)
   backup_today(v);
+  lv_vault_flush_logs(v);
   char *t = lv_index_csv(v);
   if (!t) return -1;
   char p[700];
@@ -1128,6 +1154,7 @@ int lv_vault_remove(LvVault *v, const unsigned char *drop, char **trash) {
       continue;
     }
     LvItem *it = &v->items[i];
+    log_deleted_item(it);
     char p[1100];
     if (it->path && it->path[0]) { bstr(&b, it->path); bstr(&b, "\n"); }
     if (lv_clip_path(v, it, p, sizeof p)) { bstr(&b, p); bstr(&b, "\n"); }
@@ -1162,6 +1189,7 @@ void lv_trash_lines(const char *root, char *lines) {
 int lv_vault_delete(LvVault *v, int i, int save) {
   if (i < 0 || i >= v->n) return -1;
   LvItem *it = &v->items[i];
+  log_deleted_item(it);
   // its file, its clip, and its thumbnail when that's a file of its own (not a slice of a pack)
   to_trash(v, it->path);
   char p[1100];
@@ -1262,8 +1290,196 @@ static Map map_new(int n) {
 }
 static double num_of(const char *s) { return s && *s ? atof(s) : 0; }
 
-// Our rows plus theirs that we haven't (by id, and by uid), in our columns. 1: changed.
-static int merge_index(char **ours_text, const char *theirs_text, int *added) {
+// ---------- the sync logs (docs/VAULT_FORMAT.md in the main repository; vaultsync.rs there) ----------
+// _app/deleted.csv (id,uid,deleted_at): items deleted here, never brought back by a fold and taken out
+// where another copy still lists them. _app/edits.csv (id,column,value,at): the last change to each
+// of an item's details; on a fold the latest change wins, column by column. Rows noted here are kept
+// in memory and written with the index (lv_vault_flush_logs).
+static const char *const EDITABLE[] = {"category", "nsfw", "quality", "collection", "collection_cover", "tags", "original_name"};
+#define NEDITABLE 7
+#define TOMBSTONE_DAYS 365
+static int is_editable(const char *c) {
+  for (int k = 0; k < NEDITABLE; k++) if (!strcmp(c, EDITABLE[k])) return 1;
+  return 0;
+}
+static void now_at(char *out, size_t cap) {
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  time_t t = tv.tv_sec;
+  struct tm g;
+  gmtime_r(&t, &g);
+  char d[24];
+  strftime(d, sizeof d, "%Y-%m-%dT%H:%M:%S", &g);
+  snprintf(out, cap, "%s.%03dZ", d, (int)(tv.tv_usec / 1000));
+}
+static void pend_row(Buf *b, const char **cells, int n) {
+  bstr(b, "\r\n");
+  for (int k = 0; k < n; k++) { if (k) bstr(b, ","); csv_cell(b, cells[k]); }
+}
+static void log_deleted_item(const LvItem *it) {
+  char at[40];
+  now_at(at, sizeof at);
+  const char *c[3] = {it->id, it->uid, at};
+  if (it->id && it->id[0]) pend_row(&pend_deleted, c, 3);
+}
+// rows (each "\r\n"-led) added to an _app log, made with its header when it isn't there
+static int log_add(LvVault *v, const char *name, const char *head, const char *rows, size_t n) {
+  if (!n) return 0;
+  char rel[64], p[700];
+  snprintf(rel, sizeof rel, "_app/%s", name);
+  snprintf(p, sizeof p, "%s/_app", v->root);
+  mkdir(p, 0777);
+  snprintf(p, sizeof p, "%s/%s", v->root, rel);
+  char *old = read_text(v, rel);
+  Buf b = {0};
+  if (old && old[0]) {
+    size_t k = strlen(old);
+    while (k && (old[k - 1] == '\r' || old[k - 1] == '\n')) k--;
+    bput(&b, old, k);
+  } else {
+    bstr(&b, "\xEF\xBB\xBF");
+    bstr(&b, head);
+  }
+  free(old);
+  bput(&b, rows, n);
+  int r = b.s ? lv_write_all(p, lv_key(v), b.s, b.n) : -1;
+  free(b.s);
+  return r;
+}
+int lv_vault_flush_logs(LvVault *v) {
+  int r = 0;
+  if (pend_deleted.n && log_add(v, "deleted.csv", "id,uid,deleted_at", pend_deleted.s, pend_deleted.n) == 0) { free(pend_deleted.s); memset(&pend_deleted, 0, sizeof pend_deleted); } else if (pend_deleted.n) r = -1;
+  if (pend_edits.n && log_add(v, "edits.csv", "id,column,value,at", pend_edits.s, pend_edits.n) == 0) { free(pend_edits.s); memset(&pend_edits, 0, sizeof pend_edits); } else if (pend_edits.n) r = -1;
+  return r;
+}
+
+// id -> when deleted (the latest; older than TOMBSTONE_DAYS left out)
+static Map read_tombstones(LvVault *v, int *count) {
+  *count = 0;
+  char *t = read_text(v, "_app/deleted.csv");
+  LvCsv c = {0};
+  if (t) lv_csv_parse(t, &c);
+  Map m = map_new(c.nrows + 8);
+  time_t cutt = time(NULL) - (time_t)TOMBSTONE_DAYS * 86400;
+  struct tm g;
+  gmtime_r(&cutt, &g);
+  char cut[32];
+  strftime(cut, sizeof cut, "%Y-%m-%dT%H:%M:%S", &g);
+  if (c.nrows) {
+    int ci = col(c.rows[0], c.ncells[0], "id"), ca = col(c.rows[0], c.ncells[0], "deleted_at");
+    for (int r = 1; r < c.nrows; r++) {
+      const char *id = cell(c.rows[r], c.ncells[r], ci), *at = cell(c.rows[r], c.ncells[r], ca);
+      if (!*id || (*at && strcmp(at, cut) < 0)) continue;
+      const char *o = map_get(&m, id);
+      if (!o) (*count)++;
+      if (!o || strcmp(at, o) > 0) map_set(&m, id, at);
+    }
+  }
+  lv_csv_free(&c);
+  free(t);
+  return m;
+}
+// "id\x01column" -> "at\x01value", the latest change to each
+static Map read_edits(LvVault *v) {
+  char *t = read_text(v, "_app/edits.csv");
+  LvCsv c = {0};
+  if (t) lv_csv_parse(t, &c);
+  Map m = map_new(c.nrows + 8);
+  if (c.nrows) {
+    char **h = c.rows[0];
+    int nh = c.ncells[0], ci = col(h, nh, "id"), cc = col(h, nh, "column"), cv = col(h, nh, "value"), ca = col(h, nh, "at");
+    for (int r = 1; r < c.nrows; r++) {
+      char **row = c.rows[r];
+      int n = c.ncells[r];
+      const char *id = cell(row, n, ci), *cn = cell(row, n, cc), *at = cell(row, n, ca);
+      if (!*id || !is_editable(cn)) continue;
+      char key[300], val[2048];
+      snprintf(key, sizeof key, "%s\x01%s", id, cn);
+      const char *o = map_get(&m, key);
+      if (o) {
+        char oat[64];
+        snprintf(oat, sizeof oat, "%.*s", (int)strcspn(o, "\x01"), o);
+        if (strcmp(at, oat) <= 0) continue;
+      }
+      snprintf(val, sizeof val, "%s\x01%s", at, cell(row, n, cv));
+      map_set(&m, key, val);
+    }
+  }
+  lv_csv_free(&c);
+  free(t);
+  return m;
+}
+// A copy of a log ("deleted (from Drive).csv" in _app): its rows joined to ours, the copy put away.
+static void park_copy(LvVault *v, const char *from, const char *name);
+static int fold_log_copies(LvVault *v) {
+  char dir[700];
+  snprintf(dir, sizeof dir, "%s/_app", v->root);
+  DIR *d = opendir(dir);
+  if (!d) return 0;
+  char names[8][256];
+  int n = 0, done = 0;
+  struct dirent *e;
+  while ((e = readdir(d)) && n < 8) {
+    if ((is_conflict_copy(e->d_name, "deleted") || is_conflict_copy(e->d_name, "edits")) && strlen(e->d_name) < sizeof names[0])
+      snprintf(names[n++], sizeof names[0], "%s", e->d_name);
+  }
+  closedir(d);
+  for (int k = 0; k < n; k++) {
+    int del = is_conflict_copy(names[k], "deleted");
+    char p[1000];
+    if ((size_t)snprintf(p, sizeof p, "%s/%s", dir, names[k]) >= sizeof p) continue;
+    char *t = (char *)lv_read_all(p, lv_key(v), NULL);
+    if (!t) continue;
+    LvCsv c;
+    lv_csv_parse(t, &c);
+    Buf rows = {0};
+    static const char *dh[] = {"id", "uid", "deleted_at"}, *eh[] = {"id", "column", "value", "at"};
+    const char **h = del ? dh : eh;
+    int nh = del ? 3 : 4;
+    if (c.nrows) {
+      int map[4];
+      for (int j = 0; j < nh; j++) map[j] = col(c.rows[0], c.ncells[0], h[j]);
+      for (int r = 1; r < c.nrows; r++) {
+        const char *cells[4];
+        for (int j = 0; j < nh; j++) cells[j] = cell(c.rows[r], c.ncells[r], map[j]);
+        if (*cells[0]) pend_row(&rows, cells, nh);
+      }
+    }
+    lv_csv_free(&c);
+    free(t);
+    int ok = rows.n ? log_add(v, del ? "deleted.csv" : "edits.csv", del ? "id,uid,deleted_at" : "id,column,value,at", rows.s, rows.n) == 0 : 1;
+    free(rows.s);
+    if (ok) { park_copy(v, p, names[k]); done++; }
+  }
+  return done;
+}
+
+// An item's file name with a new category or levels: the PC's file_name (uid_yymmdd_cNNQ_Category.ext),
+// its day kept from the old name. 0 when the old name isn't one of those (Discreet names, odd ones).
+static int renamed_file(const char *old, const char *uid, const char *kind, const char *category, int nsfw, int quality, char *out, size_t cap) {
+  size_t u = strlen(uid);
+  if (!u || strncmp(old, uid, u) || old[u] != '_' || strlen(old) < u + 13) return 0;
+  const char *day = old + u + 1;
+  for (int k = 0; k < 6; k++) if (!isdigit((unsigned char)day[k])) return 0;
+  if (day[6] != '_') return 0;
+  const char *dot = strrchr(old, '.');
+  char safe[256];
+  safe_name(category, safe, sizeof safe);
+  char code = !strcmp(kind, "video") ? 'v' : !strcmp(kind, "gif") ? 'g' : 'i';
+  snprintf(out, cap, "%s_%.6s_%c%02d%d_%s%s", uid, day, code, nsfw < 0 ? 0 : nsfw, quality > 9 ? 9 : quality < 0 ? 0 : quality, safe, dot ? dot : "");
+  return 1;
+}
+static void item_dir(LvVault *v, const char *category, char *out, size_t cap) {
+  if (v->discreet) snprintf(out, cap, "Media");
+  else safe_name(category, out, cap);
+}
+
+// Our rows plus theirs (by column name), folded the way vaultsync.rs folds them: a row deleted on
+// either side stays out; one we also have takes, detail by detail, the change made last (the edit log;
+// ours when neither logged it); one numbered like a different item of ours gets the next free number
+// (its file renamed); the rest are added. 1: changed. *renamed gets "their id\x01new id\x01new uid"
+// lines for views.csv.
+static int merge_index(LvVault *v, char **ours_text, const char *theirs_text, int *added, const Map *tomb, const Map *edits, Buf *renamed) {
   LvCsv a, b;
   lv_csv_parse(*ours_text, &a);
   lv_csv_parse(theirs_text, &b);
@@ -1272,41 +1488,179 @@ static int merge_index(char **ours_text, const char *theirs_text, int *added) {
     char **ha = a.rows[0], **hb = b.rows[0];
     int na = a.ncells[0], nb = b.ncells[0];
     int ida = col(ha, na, "id"), uida = col(ha, na, "uid"), idb = col(hb, nb, "id"), uidb = col(hb, nb, "uid");
-    Map ids = map_new(a.nrows * 2);
+    int adda = col(ha, na, "added"), filea = col(ha, na, "file"), cata = col(ha, na, "category"), kinda = col(ha, na, "kind");
+    int nsfwa = col(ha, na, "nsfw"), qa = col(ha, na, "quality");
+    Map ids = map_new(a.nrows * 2 + b.nrows * 2);
     if (ida >= 0 && idb >= 0 && ids.cap) {
-      for (int r = 1; r < a.nrows; r++) {
-        const char *id = cell(a.rows[r], a.ncells[r], ida), *u = cell(a.rows[r], a.ncells[r], uida);
-        if (*id) map_put(&ids, id, "");
-        if (*u) { char k[80]; snprintf(k, sizeof k, "\x01%s", u); map_put(&ids, k, ""); }
+      long next = 1;
+      char *st = read_text(v, "_app/state.json");
+      if (st) {
+        char *k = strstr(st, "\"nextUid\"");
+        if (k && (k = strchr(k, ':'))) next = strtol(k + 1, NULL, 10);
+        free(st);
       }
+      for (int r = 1; r < a.nrows; r++) { long u = strtol(cell(a.rows[r], a.ncells[r], uida), NULL, 10); if (u >= next) next = u + 1; }
+      for (int r = 1; r < b.nrows; r++) { long u = strtol(cell(b.rows[r], b.ncells[r], uidb), NULL, 10); if (u >= next) next = u + 1; }
+      long next0 = next;
       int cap = a.nrows + b.nrows;
       char ***rows = malloc(cap * sizeof *rows);
       int *nc = malloc(cap * sizeof *nc);
       int *map = malloc((na + 1) * sizeof *map);
+      // (strings made here: kept until the text is made)
+      char **made = calloc((size_t)cap * 8 + 8, sizeof *made);
+      int nmade = 0;
       int n = 0;
-      if (rows && nc && map) {
+      if (rows && nc && map && made) {
         for (int k = 0; k < na; k++) map[k] = col(hb, nb, ha[k]);
-        for (int r = 0; r < a.nrows; r++) { rows[n] = a.rows[r]; nc[n++] = a.ncells[r]; }
+        for (int r = 0; r < a.nrows; r++) {
+          rows[n] = a.rows[r]; nc[n] = a.ncells[r];
+          if (r) {
+            char ix[16], k[80];
+            snprintf(ix, sizeof ix, "%d", n);
+            const char *id = cell(a.rows[r], a.ncells[r], ida), *u = cell(a.rows[r], a.ncells[r], uida);
+            if (*id) map_put(&ids, id, ix);
+            if (*u) { snprintf(k, sizeof k, "\x01%s", u); map_put(&ids, k, id); }
+          }
+          n++;
+        }
         int first_new = n;
         for (int r = 1; r < b.nrows; r++) {
-          const char *id = cell(b.rows[r], b.ncells[r], idb), *u = cell(b.rows[r], b.ncells[r], uidb);
-          char k[80];
-          snprintf(k, sizeof k, "\x01%s", u);
-          if (!*id || map_get(&ids, id) || (*u && map_get(&ids, k))) continue;
+          char **br = b.rows[r];
+          int bn = b.ncells[r];
+          const char *id = cell(br, bn, idb), *u = cell(br, bn, uidb);
+          if (!*id || map_get(tomb, id)) continue;
           char **row = malloc((na + 1) * sizeof *row);
           if (!row) { lv_oom = 1; break; }
-          for (int c = 0; c < na; c++) row[c] = (char *)cell(b.rows[r], b.ncells[r], map[c]);
-          rows[n] = row;
-          nc[n++] = na;
-          map_put(&ids, id, "");
-          if (*u) map_put(&ids, k, "");
+          for (int c = 0; c < na; c++) row[c] = (char *)cell(br, bn, map[c]);
+          const char *at = map_get(&ids, id);
+          char uk[80];
+          snprintf(uk, sizeof uk, "\x01%s", u);
+          const char *uid_owner = *u ? map_get(&ids, uk) : NULL;
+          int k = at ? atoi(at) : -1;
+          if (k >= first_new) { free(row); continue; } // (twice in their copy)
+          // (one id, two items when they were added at different times: two devices took one number)
+          const char *oa = k >= 0 ? cell(rows[k], nc[k], adda) : "", *ta = adda >= 0 ? row[adda] : "";
+          int same = k >= 0 && (!*oa || !*ta || !strcmp(oa, ta));
+          if (same) {
+            // folded, detail by detail
+            char **o = rows[k];
+            int on = nc[k], any = 0;
+            char **mine = malloc((na + 1) * sizeof *mine);
+            if (!mine) { free(row); continue; }
+            for (int c = 0; c < na; c++) mine[c] = (char *)cell(o, on, c);
+            for (int e = 0; e < NEDITABLE; e++) {
+              int c = col(ha, na, EDITABLE[e]);
+              if (c < 0 || !strcmp(mine[c], row[c])) continue;
+              char key[300];
+              snprintf(key, sizeof key, "%s\x01%s", id, EDITABLE[e]);
+              const char *ed = map_get(edits, key);
+              const char *val = ed ? strchr(ed, '\x01') : NULL;
+              if (val && strcmp(val + 1, mine[c])) { mine[c] = (char *)val + 1; any = 1; }
+            }
+            if (any && filea >= 0 && cata >= 0 && *cell(o, on, uida)) {
+              // a new category or level: the file renamed as an edit here would
+              const char *cat = mine[cata], *ocat = cell(o, on, cata);
+              int nsfw = nsfwa >= 0 ? atoi(mine[nsfwa]) : 0, q = qa >= 0 ? atoi(mine[qa]) : 0;
+              char nm[400];
+              if (renamed_file(cell(o, on, filea), cell(o, on, uida), kinda >= 0 ? mine[kinda] : "image", cat, nsfw, q, nm, sizeof nm) && strcmp(nm, cell(o, on, filea))) {
+                char d0[256], d1[256], from[1300], to[1300];
+                item_dir(v, ocat, d0, sizeof d0);
+                item_dir(v, cat, d1, sizeof d1);
+                snprintf(from, sizeof from, "%s/%s/%s", v->root, d0, cell(o, on, filea));
+                snprintf(to, sizeof to, "%s/%s", v->root, d1);
+                mkdir(to, 0777);
+                snprintf(to, sizeof to, "%s/%s/%s", v->root, d1, nm);
+                struct stat sst;
+                if (stat(to, &sst) != 0 && stat(from, &sst) == 0) {
+                  if (rename(from, to) == 0) { made[nmade] = sdup(nm); mine[filea] = made[nmade++]; }
+                  else { free(mine); free(row); continue; } // (the file couldn't move: the row stays as it was)
+                }
+              }
+            }
+            free(row);
+            if (any) { made[nmade++] = (char *)mine; rows[k] = mine; nc[k] = na; changed = 1; }
+            else free(mine);
+            continue;
+          }
+          if (k >= 0 || (uid_owner && strcmp(uid_owner, id))) {
+            // numbered like a different item of ours: theirs gets the next number, its file renamed
+            const char *file = cell(br, bn, col(hb, nb, "file")), *cat = cell(br, bn, col(hb, nb, "category"));
+            char d[256], plain[1300], from[1300] = "";
+            item_dir(v, cat, d, sizeof d);
+            snprintf(plain, sizeof plain, "%s/%s/%s", v->root, d, file);
+            struct stat sst;
+            int same_path = 0;
+            if (k >= 0) {
+              char d0[256];
+              item_dir(v, cell(rows[k], nc[k], cata), d0, sizeof d0);
+              same_path = !strcmp(d0, d) && !strcmp(cell(rows[k], nc[k], filea), file);
+            }
+            if (!same_path && stat(plain, &sst) == 0) snprintf(from, sizeof from, "%s", plain);
+            else if (*file) {
+              const char *dot = strrchr(file, '.');
+              int stem = dot && dot != file ? (int)(dot - file) : (int)strlen(file);
+              snprintf(from, sizeof from, "%s/%s/%.*s (from Drive)%s", v->root, d, stem, file, dot && dot != file ? dot : "");
+              if (stat(from, &sst) != 0) from[0] = 0;
+            }
+            if (!from[0] || filea < 0) { free(row); continue; } // (its file isn't here (yet))
+            char nuid[16], nid[24], nm[400];
+            snprintf(nuid, sizeof nuid, "%06ld", next);
+            snprintf(nid, sizeof nid, "item-%s", nuid);
+            const char *kind = kinda >= 0 ? row[kinda] : "image";
+            const char *dot = strrchr(file, '.');
+            if (v->discreet) snprintf(nm, sizeof nm, "%s_file%s", nuid, dot ? dot : "");
+            else if (!renamed_file(file, cell(br, bn, uidb), kind, cat, nsfwa >= 0 ? atoi(row[nsfwa]) : 0, qa >= 0 ? atoi(row[qa]) : 0, nm, sizeof nm)) {
+              char safe[256];
+              safe_name(cat, safe, sizeof safe);
+              const char *ad = adda >= 0 ? row[adda] : "";
+              char ymd[8] = "000000";
+              if (strlen(ad) >= 10) snprintf(ymd, sizeof ymd, "%.2s%.2s%.2s", ad + 2, ad + 5, ad + 8);
+              char code = !strcmp(kind, "video") ? 'v' : !strcmp(kind, "gif") ? 'g' : 'i';
+              snprintf(nm, sizeof nm, "%s_%s_%c%02d%d_%s%s", nuid, ymd, code, nsfwa >= 0 ? atoi(row[nsfwa]) : 0, qa >= 0 ? atoi(row[qa]) % 10 : 0, safe, dot ? dot : "");
+            } else {
+              // (renamed_file kept their number: ours goes in front)
+              char t2[420];
+              snprintf(t2, sizeof t2, "%s%s", nuid, nm + strlen(cell(br, bn, uidb)));
+              if (strlen(t2) >= sizeof nm) { free(row); continue; }
+              memcpy(nm, t2, strlen(t2) + 1);
+            }
+            char to[1300];
+            snprintf(to, sizeof to, "%s/%s/%s", v->root, d, nm);
+            if (rename(from, to) != 0) { free(row); continue; }
+            next++;
+            made[nmade] = sdup(nuid); row[uida] = made[nmade++];
+            made[nmade] = sdup(nid); row[ida] = made[nmade++];
+            made[nmade] = sdup(nm); row[filea] = made[nmade++];
+            static const char *helpers[] = {"thumb", "thumb_size", "thumbhash", "preview_id", "stream_id"};
+            for (int h = 0; h < 5; h++) { int c = col(ha, na, helpers[h]); if (c >= 0) row[c] = (char *)""; }
+            char ix[16];
+            snprintf(ix, sizeof ix, "%d", n);
+            map_put(&ids, nid, ix);
+            snprintf(uk, sizeof uk, "\x01%s", nuid);
+            map_put(&ids, uk, nid);
+            bstr(renamed, id); bstr(renamed, "\x01"); bstr(renamed, nid); bstr(renamed, "\x01"); bstr(renamed, nuid); bstr(renamed, "\n");
+            rows[n] = row; nc[n++] = na;
+            (*added)++;
+            changed = 1;
+            continue;
+          }
+          char ix[16];
+          snprintf(ix, sizeof ix, "%d", n);
+          map_put(&ids, id, ix);
+          if (*u) map_put(&ids, uk, id);
+          rows[n] = row; nc[n++] = na;
+          (*added)++;
+          changed = 1;
         }
-        if (n > first_new) {
+        if (changed) {
           char *t = lv_csv_text(rows, nc, n);
-          if (t) { sfree(*ours_text); *ours_text = t; changed = 1; *added += n - first_new; }
+          if (t) { sfree(*ours_text); *ours_text = t; } else changed = 0;
         }
         for (int r = first_new; r < n; r++) free(rows[r]);
+        if (next > next0 && changed) save_next_uid(v, next);
       }
+      for (int m = 0; m < nmade; m++) free(made[m]);
+      free(made);
       free(rows); free(nc); free(map);
     }
     if (ids.cap) map_free(&ids);
@@ -1317,7 +1671,20 @@ static int merge_index(char **ours_text, const char *theirs_text, int *added) {
 }
 
 // The counts: the larger of the two, the later times; their rows we haven't, added. 1: changed.
-static int merge_views(char **ours_text, const char *theirs_text, int *counts) {
+static const char *renamed_id(const char *renamed, const char *id, char *nid, char *nuid) {
+  size_t n = strlen(id);
+  for (const char *p = renamed; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL) {
+    if (!strncmp(p, id, n) && p[n] == '\x01') {
+      const char *a = p + n + 1, *b = strchr(a, '\x01'), *e = b ? strchr(b, '\n') : NULL;
+      if (!b || !e) return NULL;
+      snprintf(nid, 24, "%.*s", (int)(b - a), a);
+      snprintf(nuid, 16, "%.*s", (int)(e - b - 1), b + 1);
+      return nid;
+    }
+  }
+  return NULL;
+}
+static int merge_views(char **ours_text, const char *theirs_text, int *counts, const Map *tomb, const char *renamed) {
   LvCsv a, b;
   lv_csv_parse(*ours_text, &a);
   lv_csv_parse(theirs_text, &b);
@@ -1337,9 +1704,11 @@ static int merge_views(char **ours_text, const char *theirs_text, int *counts) {
         if (r && a.ncells[r] >= 7 && *a.rows[r][0]) { char ix[16]; snprintf(ix, sizeof ix, "%d", n); map_put(&at, a.rows[r][0], ix); }
         n++;
       }
+      char (*ren)[2][24] = calloc((size_t)b.nrows + 1, sizeof *ren);
       for (int r = 1; r < b.nrows; r++) {
-        if (b.ncells[r] < 7 || !*b.rows[r][0]) continue;
+        if (b.ncells[r] < 7 || !*b.rows[r][0] || map_get(tomb, b.rows[r][0])) continue;
         char **t = b.rows[r];
+        if (ren && renamed && *renamed && renamed_id(renamed, t[0], ren[r][0], ren[r][1])) { t[0] = ren[r][0]; t[1] = ren[r][1]; }
         const char *ix = map_get(&at, t[0]);
         if (!ix) { // (a row only they have)
           char nx[16];
@@ -1380,6 +1749,7 @@ static int merge_views(char **ours_text, const char *theirs_text, int *counts) {
         if (text) { sfree(*ours_text); *ours_text = text; }
         else changed = 0;
       }
+      free(ren);
     }
     free(rows); free(nc); free(mine); free(nums);
     if (at.cap) map_free(&at);
@@ -1389,12 +1759,100 @@ static int merge_views(char **ours_text, const char *theirs_text, int *counts) {
   return changed != 0;
 }
 
+static void park_copy(LvVault *v, const char *from, const char *name) {
+  // (kept, out of the way, as the PC keeps it)
+  char dir[700], to[1300];
+  snprintf(dir, sizeof dir, "%s/_app/backups", v->root);
+  mkdir(dir, 0777);
+  snprintf(dir, sizeof dir, "%s/_app/backups/conflicts", v->root);
+  mkdir(dir, 0777);
+  time_t t = time(NULL);
+  struct tm l;
+  lv_local_tm(t, &l);
+  char stamp[32];
+  strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &l);
+  snprintf(to, sizeof to, "%s/%s_%s", dir, stamp, name);
+  if (rename(from, to) != 0) remove(from);
+}
+
+// What another copy deleted, out of index.csv and views.csv here (the files to _trash). How many.
+static int sweep_tombstones(LvVault *v, const Map *tomb) {
+  int gone = 0;
+  char *t = read_text(v, "index.csv");
+  if (t) {
+    LvCsv c;
+    lv_csv_parse(t, &c);
+    if (c.nrows) {
+      char **h = c.rows[0];
+      int nh = c.ncells[0], ci = col(h, nh, "id"), cf = col(h, nh, "file"), cc = col(h, nh, "category");
+      static const char *helpers[] = {"thumb", "preview_id", "stream_id"};
+      char ***kept = malloc(c.nrows * sizeof *kept);
+      int *kn = malloc(c.nrows * sizeof *kn);
+      if (!kept || !kn) { free(kept); free(kn); lv_csv_free(&c); free(t); return 0; }
+      kept[0] = c.rows[0]; kn[0] = c.ncells[0];
+      int w = 1;
+      for (int r = 1; r < c.nrows; r++) {
+        const char *id = cell(c.rows[r], c.ncells[r], ci);
+        if (!*id || !map_get(tomb, id)) { kept[w] = c.rows[r]; kn[w++] = c.ncells[r]; continue; }
+        char d[256], p[1300];
+        item_dir(v, cell(c.rows[r], c.ncells[r], cc), d, sizeof d);
+        snprintf(p, sizeof p, "%s/%s/%s", v->root, d, cell(c.rows[r], c.ncells[r], cf));
+        to_trash(v, p);
+        for (int k = 0; k < 3; k++) {
+          const char *hid = cell(c.rows[r], c.ncells[r], col(h, nh, helpers[k]));
+          if (*hid && !strchr(hid, ':') && app_file(v, hid, p, sizeof p)) to_trash(v, p);
+        }
+        gone++;
+      }
+      if (gone) {
+        backup_today(v);
+        char *out = lv_csv_text(kept, kn, w);
+        char p[700];
+        snprintf(p, sizeof p, "%s/index.csv", v->root);
+        if (out) lv_write_all(p, lv_key(v), out, strlen(out));
+        free(out);
+      }
+      free(kept); free(kn);
+    }
+    lv_csv_free(&c);
+    free(t);
+  }
+  t = read_text(v, "views.csv");
+  if (t && gone) {
+    LvCsv c;
+    lv_csv_parse(t, &c);
+    char ***kept = c.nrows ? malloc(c.nrows * sizeof *kept) : NULL;
+    int *kn = c.nrows ? malloc(c.nrows * sizeof *kn) : NULL;
+    int w = 0, out_n = 0;
+    for (int r = 0; kept && kn && r < c.nrows; r++) {
+      if (r && c.ncells[r] && map_get(tomb, c.rows[r][0])) { out_n++; continue; }
+      kept[w] = c.rows[r]; kn[w++] = c.ncells[r];
+    }
+    if (out_n) {
+      char *out = lv_csv_text(kept, kn, w);
+      char p[700];
+      snprintf(p, sizeof p, "%s/views.csv", v->root);
+      if (out) lv_write_all(p, lv_key(v), out, strlen(out));
+      free(out);
+    }
+    free(kept); free(kn);
+    lv_csv_free(&c);
+  }
+  free(t);
+  return gone;
+}
+
+// Conflict copies of index.csv, views.csv and the two logs (what a Drive sync leaves when both sides
+// changed one) folded into the real ones, as vaultsync.rs folds them, then what another copy deleted
+// taken out. How many copies were handled.
 int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts) {
   int a0 = 0, c0 = 0;
   if (!added) added = &a0;
   if (!counts) counts = &c0;
+  lv_vault_flush_logs(v);
+  int done = fold_log_copies(v);
   DIR *d = opendir(v->root);
-  if (!d) return -1;
+  if (!d) return done ? done : -1;
   char names[16][256];
   int kinds[16], n = 0;
   struct dirent *e;
@@ -1405,8 +1863,18 @@ int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts) {
     kinds[n++] = k;
   }
   closedir(d);
-  if (!n) return 0;
-  int done = 0;
+  // (the index first: views follow its new numbers)
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && kinds[j] < kinds[j - 1]; j--) {
+      char t[256]; int tk = kinds[j];
+      memcpy(t, names[j], 256); memcpy(names[j], names[j - 1], 256); memcpy(names[j - 1], t, 256);
+      kinds[j] = kinds[j - 1]; kinds[j - 1] = tk;
+    }
+  int ntomb = 0;
+  Map tomb = read_tombstones(v, &ntomb);
+  Map edits = n ? read_edits(v) : map_new(1);
+  Buf renamed = {0};
+  bstr(&renamed, "");
   for (int k = 0; k < n; k++) {
     char p[900];
     snprintf(p, sizeof p, "%s/%s", v->root, names[k]);
@@ -1415,7 +1883,7 @@ int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts) {
     const char *base = kinds[k] == 1 ? "index.csv" : "views.csv";
     char *ours = read_text(v, base);
     if (!ours) ours = sdup("");
-    int changed = kinds[k] == 1 ? merge_index(&ours, theirs, added) : merge_views(&ours, theirs, counts);
+    int changed = kinds[k] == 1 ? merge_index(v, &ours, theirs, added, &tomb, &edits, &renamed) : merge_views(&ours, theirs, counts, &tomb, renamed.s);
     int ok = 1;
     if (changed) {
       backup_today(v);
@@ -1426,20 +1894,12 @@ int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts) {
     sfree(ours);
     free(theirs);
     if (!ok) continue;
-    // the copy is kept, out of the way, as the PC keeps it
-    char dir[700], to[1300];
-    snprintf(dir, sizeof dir, "%s/_app/backups", v->root);
-    mkdir(dir, 0777);
-    snprintf(dir, sizeof dir, "%s/_app/backups/conflicts", v->root);
-    mkdir(dir, 0777);
-    time_t t = time(NULL);
-    struct tm l;
-    lv_local_tm(t, &l);
-    char stamp[32];
-    strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &l);
-    snprintf(to, sizeof to, "%s/%s_%s", dir, stamp, names[k]);
-    if (rename(p, to) != 0) remove(p);
+    park_copy(v, p, names[k]);
     done++;
   }
+  if (ntomb) sweep_tombstones(v, &tomb);
+  free(renamed.s);
+  if (tomb.cap) map_free(&tomb);
+  if (edits.cap) map_free(&edits);
   return done;
 }

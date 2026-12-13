@@ -195,6 +195,7 @@ static int index_save_async(void) {
   pthread_mutex_unlock(&vmx);
   if (!rows || !nc) { free(rows); free(nc); return -1; }
   vault.index_dirty = 0;
+  lv_vault_flush_logs(&vault); // (the deletions and edits it holds, noted for a sync: small, written now)
   vault_job("index.csv", NULL, rows, nc, nrows);
   return 0;
 }

@@ -485,6 +485,7 @@ typedef struct { Local *l; int nl, capl; Remote *r; int nr, capr; Synced *m; int
 
 static int ok_path(const char *rel) {
   if (!strcmp(rel, "_app/cache") || !strncmp(rel, "_app/cache/", 11) || !strncmp(rel, "_app/.incoming", 14) || !strncmp(rel, "_app/backups", 12)) return 0;
+  if (!strcmp(rel, "_trash") || !strncmp(rel, "_trash/", 7)) return 0; // (deleted files stay on the device that deleted them)
   size_t n = strlen(rel);
   if (n >= 5 && !strcmp(rel + n - 5, ".part")) return 0;
   if (strstr(rel, CONFLICT) || strstr(rel, ".drive.part")) return 0;
