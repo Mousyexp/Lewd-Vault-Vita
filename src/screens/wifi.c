@@ -175,19 +175,21 @@ static void wf_send_item(int c, const char *path, int thumb) {
   char h[256];
   int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n", (unsigned long long)lf.len);
   send(c, h, hn, 0);
-  static char buf[65536];
-  wf_busy = 1;
+  char *buf = malloc(65536);
+  if (!buf) { lv_close(&lf); return; }
+  __sync_fetch_and_add(&wf_busy, 1);
   wf_total = (int64_t)lf.len;
   wf_bytes = 0;
   for (uint64_t at = 0; at < lf.len && wf_run;) {
-    size_t n = lv_read_at(&lf, at, buf, lf.len - at > sizeof buf ? sizeof buf : (size_t)(lf.len - at));
+    size_t n = lv_read_at(&lf, at, buf, lf.len - at > 65536 ? 65536 : (size_t)(lf.len - at));
     if (!n) break;
     size_t sent = 0;
     while (sent < n) { int s = send(c, buf + sent, n - sent, 0); if (s <= 0) { at = lf.len; break; } sent += (size_t)s; }
     at += n;
     wf_bytes = (int64_t)at;
   }
-  wf_busy = 0;
+  __sync_fetch_and_sub(&wf_busy, 1);
+  free(buf);
   lv_close(&lf);
   wf_paired_n++;
 }
@@ -200,20 +202,77 @@ static const char *wf_kind(const char *name) {
   return NULL;
 }
 
-// One file in: the body onto the card, then into the vault.
+// (one upload at a time onto the card: the page's other calls and downloads go on meanwhile)
+static pthread_mutex_t wf_upmx = PTHREAD_MUTEX_INITIALIZER;
+// (a piece-by-piece upload's file, by the token the page gave it: letters and digits only)
+static int wf_part_path(const char *query, char *out, size_t cap) {
+  char tok[40];
+  wf_field(query, "up", tok, sizeof tok);
+  if (!tok[0] || strlen(tok) > 32) return 0;
+  for (const char *p = tok; *p; p++) if (!isalnum((unsigned char)*p)) return 0;
+  snprintf(out, cap, DATA "/incoming-%s.part", tok);
+  return 1;
+}
+static long long wf_file_size(const char *p) {
+  SceIoStat st;
+  return sceIoGetstat(p, &st) < 0 ? -1 : (long long)st.st_size;
+}
+// the body (len bytes, the first already_n of them read with the head) onto the end of f
+static int wf_take_body(int c, FILE *f, long long len, const char *already, size_t already_n, long long base) {
+  long long got = 0;
+  if (already_n) { size_t k = already_n > (size_t)len ? (size_t)len : already_n; if (fwrite(already, 1, k, f) != k) return 0; got = (long long)k; }
+  char *buf = malloc(65536);
+  if (!buf) return 0;
+  int ok = 1;
+  while (got < len && wf_run) {
+    int r = recv(c, buf, len - got > 65536 ? 65536 : (int)(len - got), 0);
+    if (r <= 0) { ok = 0; break; }
+    if (fwrite(buf, 1, (size_t)r, f) != (size_t)r) { ok = 0; break; }
+    got += r;
+    wf_bytes = base + got;
+  }
+  free(buf);
+  return ok && got == len;
+}
+// (a body not wanted: read and dropped, so the connection stays in step)
+static void wf_drop_body(int c, long long left) {
+  char sink[4096];
+  while (left > 0 && wf_run) { int rr = recv(c, sink, left > (long long)sizeof sink ? (int)sizeof sink : (int)left, 0); if (rr <= 0) break; left -= rr; }
+}
+// One file in: the body onto the card, then into the vault. Whole in one POST, or in pieces
+// (up=<token>&at=<where this piece starts>&total=<the file's size>): a cut connection loses only the
+// piece it was sending, and GET /upload-at?up= says how much is here to carry on from.
+static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n);
 static void wf_upload(int c, const char *query, long long len, const char *already, size_t already_n) {
+  pthread_mutex_lock(&wf_upmx);
+  __sync_fetch_and_add(&wf_busy, 1);
+  wf_upload_locked(c, query, len, already, already_n);
+  __sync_fetch_and_sub(&wf_busy, 1);
+  pthread_mutex_unlock(&wf_upmx);
+}
+static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n) {
   char name[200];
   const char *nq = strstr(query, "name=");
   wf_name(nq ? nq + 5 : "upload", name, sizeof name);
   const char *kind = wf_kind(name);
-  if (!kind) { wf_text(c, 415, "Not a picture or video the vault takes"); return; }
-  if (len <= 0 || len > 4000LL * 1024 * 1024) { wf_text(c, 411, "No size given"); return; }
-  if (!loaded_vault) { wf_text(c, 409, "No vault is open on the Vita"); return; }
-  // (from the paired desktop app: the item's details; one already here, by when it was added and its
-  //  name, isn't taken twice)
+  if (!kind) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 415, "Not a picture or video the vault takes"); return; }
+  if (len < 0 || len > 4000LL * 1024 * 1024) { wf_text(c, 411, "No size given"); return; }
+  if (!loaded_vault) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 409, "No vault is open on the Vita"); return; }
+  // pieces: where this one goes, and whether it's the last
+  char part[200], fv[32];
+  int pieces = wf_part_path(query, part, sizeof part);
+  long long at = 0, total = len;
+  if (pieces) {
+    wf_field(query, "at", fv, sizeof fv); at = atoll(fv);
+    wf_field(query, "total", fv, sizeof fv); total = atoll(fv);
+    if (total <= 0 || total > 4000LL * 1024 * 1024 || at < 0 || at + len > total) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 400, "The pieces don't add up"); return; }
+  } else if (len <= 0) { wf_text(c, 411, "No size given"); return; }
+  // (details: from the paired desktop app, or typed on the page; the code isn't needed for those, as
+  //  anyone on the Wi-Fi can send a file. One already here, by when it was added and its name, isn't
+  //  taken twice: only the paired app sends "added")
   char m_cat[128], m_tags[2048], m_col[256], m_added[40], m_src[1024], m_orig[200], m_n[8], m_q[8], m_d[32];
-  int meta = strstr(query, "code=") && wf_paired(query);
-  if (strstr(query, "code=") && !meta) { wf_text(c, 403, "Wrong pair code"); return; }
+  int paired = strstr(query, "code=") && wf_paired(query);
+  if (strstr(query, "code=") && !paired) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 403, "Wrong pair code"); return; }
   wf_field(query, "category", m_cat, sizeof m_cat);
   wf_field(query, "tags", m_tags, sizeof m_tags);
   wf_field(query, "collection", m_col, sizeof m_col);
@@ -223,42 +282,40 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
   wf_field(query, "nsfw", m_n, sizeof m_n);
   wf_field(query, "quality", m_q, sizeof m_q);
   wf_field(query, "duration", m_d, sizeof m_d);
-  if (!meta) m_cat[0] = m_tags[0] = m_col[0] = m_added[0] = m_src[0] = m_orig[0] = m_n[0] = m_q[0] = m_d[0] = 0;
-  if (meta && m_added[0]) {
+  if (!paired) m_added[0] = m_src[0] = m_orig[0] = m_d[0] = 0;
+  for (char *p = m_cat; *p; p++) if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 32) *p = '_'; // (a category is a folder)
+  if (paired && m_added[0] && at == 0) {
     int have = 0;
     pthread_mutex_lock(&vmx);
     for (int i = 0; i < vault.n && !have; i++) have = !strcmp(vault.items[i].added, m_added) && !strcmp(vault.items[i].name, m_orig[0] ? m_orig : name);
     pthread_mutex_unlock(&vmx);
-    if (have) {
-      // (its body read and dropped: the connection stays in step)
-      static char sink[16384];
-      long long left = len - (long long)already_n;
-      while (left > 0 && wf_run) { int rr = recv(c, sink, left > (long long)sizeof sink ? (int)sizeof sink : (int)left, 0); if (rr <= 0) break; left -= rr; }
-      wf_text(c, 200, "already there");
-      return;
-    }
+    if (have) { wf_drop_body(c, len - (long long)already_n); if (pieces) remove(part); wf_text(c, 200, "already there"); return; }
   }
-  long long room = free_room(vault.root);
-  if (room >= 0 && room < len + 16 * 1024 * 1024) { wf_text(c, 507, "Not enough room on the memory card"); return; }
-  FILE *f = fopen(WF_TMP, "wb");
-  if (!f) { wf_text(c, 500, "The card can't be written"); return; }
-  wf_busy = 1;
-  wf_total = len;
-  wf_bytes = 0;
+  const char *tmp = pieces ? part : WF_TMP;
+  if (at == 0) {
+    long long room = free_room(vault.root);
+    if (room >= 0 && room < total + 16 * 1024 * 1024) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 507, "Not enough room on the memory card"); return; }
+  } else if (wf_file_size(tmp) != at) { // (a piece out of step: the page asks where to carry on from)
+    wf_drop_body(c, len - (long long)already_n);
+    char m[48];
+    snprintf(m, sizeof m, "%lld", wf_file_size(tmp) < 0 ? 0 : wf_file_size(tmp));
+    wf_text(c, 409, m);
+    return;
+  }
+  FILE *f = fopen(tmp, at == 0 ? "wb" : "ab");
+  if (!f) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 500, "The card can't be written"); return; }
+  wf_total = total;
+  wf_bytes = at;
   snprintf(wf_last, sizeof wf_last, "%s", name);
-  long long got = 0;
-  if (already_n) { size_t k = already_n > (size_t)len ? (size_t)len : already_n; fwrite(already, 1, k, f); got = k; }
-  static char buf[65536];
-  int ok = 1;
-  while (got < len && wf_run) {
-    int r = recv(c, buf, len - got > (long long)sizeof buf ? (int)sizeof buf : (int)(len - got), 0);
-    if (r <= 0) { ok = 0; break; }
-    if (fwrite(buf, 1, r, f) != (size_t)r) { ok = 0; break; }
-    got += r;
-    wf_bytes = got;
-  }
+  int ok = wf_take_body(c, f, len, already, already_n, at);
   if (fclose(f) != 0) ok = 0;
-  if (!ok || got != len) { remove(WF_TMP); wf_busy = 0; wf_failed++; if (wf_run) wf_text(c, 500, "The file didn't all arrive"); return; }
+  if (!ok) {
+    if (!pieces) { remove(tmp); wf_failed++; }
+    if (wf_run) wf_text(c, 500, "The file didn't all arrive");
+    return;
+  }
+  if (at + len < total) { wf_text(c, 200, "piece"); return; } // (more to come)
+  len = total;
   // a picture: its size and a card-sized thumbnail (as the Browser's saves have)
   WfDone d;
   memset(&d, 0, sizeof d);
@@ -267,7 +324,7 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
   int w = 0, h = 0, tw = 0, th = 0;
   if (!strcmp(kind, "image") && len < 48LL * 1024 * 1024) {
     size_t n = 0;
-    uint8_t *b = lv_read_all(WF_TMP, NULL, &n);
+    uint8_t *b = lv_read_all(tmp, NULL, &n);
     if (b) {
       lv_image_size(b, n, &w, &h);
       LvPixels px;
@@ -289,8 +346,11 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
   snprintf(e2, sizeof e2, "%s", ext);
   for (char *p = e2; *p; p++) *p = (char)tolower((unsigned char)*p);
   if (!strcmp(e2, "jpeg")) snprintf(e2, sizeof e2, "jpg");
-  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = WF_TMP,
-              .collection = d.col, .nsfw = m_n[0] ? atoi(m_n) : 0, .quality = m_q[0] ? atoi(m_q) : 0, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
+  int nsfw = m_n[0] ? atoi(m_n) : 0, q = m_q[0] ? atoi(m_q) : 0;
+  nsfw = nsfw < 0 ? 0 : nsfw > 10 ? 10 : nsfw;
+  q = q < 0 ? 0 : q > 3 ? 3 : q;
+  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = tmp,
+              .collection = d.col, .nsfw = nsfw, .quality = q, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
   saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
   pthread_mutex_lock(&vmx);
   const char *why = NULL;
@@ -300,8 +360,7 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
   d.vgen = vgen;
   pthread_mutex_unlock(&vmx);
   free(thumb);
-  remove(WF_TMP);
-  wf_busy = 0;
+  remove(tmp);
   if (r != 0) { wf_failed++; wf_text(c, 500, why ? why : "It couldn't be added"); return; }
   d.nw = nw;
   // (the loaded vault gets it on the drawing thread: wf_take)
@@ -313,8 +372,8 @@ static void wf_upload(int c, const char *query, long long len, const char *alrea
 }
 
 static void wf_serve(int c) {
-  // the request's head (and maybe the start of its body)
-  static char req[8192];
+  // the request's head (and maybe the start of its body; each connection has its own)
+  char req[8192];
   size_t n = 0;
   char *end = NULL;
   while (n < sizeof req - 1 && wf_run) {
@@ -386,13 +445,55 @@ static void wf_serve(int c) {
     char n[48];
     wf_bstr(&b, "{\"into\":");
     wf_json(&b, cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
-    snprintf(n, sizeof n, ",\"items\":%d}", loaded_vault ? vault.n : 0);
+    snprintf(n, sizeof n, ",\"items\":%d,\"cats\":[", loaded_vault ? vault.n : 0);
     wf_bstr(&b, n);
+    // (the vault's categories, for the page's category field to suggest)
+    if (loaded_vault) {
+      const char *seen[40];
+      int ns = 0;
+      pthread_mutex_lock(&vmx);
+      for (int i = 0; i < vault.n && ns < 40; i++) {
+        const char *k = vault.items[i].category;
+        if (!k || !*k) continue;
+        int dup = 0;
+        for (int j = 0; j < ns && !dup; j++) dup = !strcmp(seen[j], k);
+        if (dup) continue;
+        if (ns) wf_bstr(&b, ",");
+        wf_json(&b, k);
+        seen[ns++] = k;
+      }
+      pthread_mutex_unlock(&vmx);
+    }
+    wf_bstr(&b, "]}");
     wf_reply(c, 200, "application/json; charset=utf-8", b.s ? b.s : "{}", b.s ? b.n : 2);
     free(b.s);
   }
+  else if (!strcmp(method, "GET") && !strcmp(path, "/manifest.json")) { // (so a phone can put the page on its home screen)
+    static const char M[] = "{\"name\":\"Lewd Vault · PS Vita\",\"short_name\":\"Lewd Vault\",\"start_url\":\"/\",\"display\":\"standalone\","
+                            "\"background_color\":\"#1c0a15\",\"theme_color\":\"#1c0a15\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"128x128\",\"type\":\"image/png\"}]}";
+    wf_reply(c, 200, "application/manifest+json", M, sizeof M - 1);
+  }
+  else if (!strcmp(method, "GET") && !strcmp(path, "/icon.png")) {
+    static char *ico; static int ico_n; // (the bubble's icon, read once)
+    if (!ico) {
+      FILE *f = fopen("app0:sce_sys/icon0.png", "rb");
+      if (f) {
+        char *t = malloc(64 * 1024);
+        int n = t ? (int)fread(t, 1, 64 * 1024, f) : 0;
+        fclose(f);
+        if (n > 0) { ico_n = n; ico = t; } else free(t);
+      }
+    }
+    if (ico) wf_reply(c, 200, "image/png", ico, (size_t)ico_n); else wf_text(c, 404, "No icon");
+  }
   else if (!strcmp(path, "/bye")) { wf_peer_at = 0; wf_text(c, 200, "bye"); } // (the page was closed or left)
-  else if (!strcmp(method, "POST") && !strncmp(path, "/upload", 7)) wf_upload(c, path, len, body, body_n);
+  else if (!strcmp(method, "POST") && !strncmp(path, "/upload?", 8)) wf_upload(c, path, len, body, body_n);
+  else if (!strcmp(method, "GET") && !strncmp(path, "/upload-at?", 11)) { // (how much of a piece-by-piece upload is here)
+    char part[200], m[32];
+    long long have = wf_part_path(path, part, sizeof part) ? wf_file_size(part) : -1;
+    snprintf(m, sizeof m, "%lld", have < 0 ? 0 : have);
+    wf_text(c, 200, m);
+  }
   else if (!strcmp(method, "GET") && (!strncmp(path, "/vault?", 7) || !strncmp(path, "/file?", 6) || !strncmp(path, "/thumb?", 7))) {
     if (!wf_paired(path)) { wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); return; }
     if (path[1] == 'v') { wf_list(c); wf_paired_n++; }
@@ -401,7 +502,7 @@ static void wf_serve(int c) {
   else if (!strcmp(method, "POST") && !strncmp(path, "/key?svc=", 9)) {
     // a conversion service's key, pasted on the page: handed to the drawing thread (wf_take)
     int svc = atoi(path + 9);
-    static char key[2048];
+    char key[2048];
     size_t have = body_n < sizeof key - 1 ? body_n : sizeof key - 1;
     memcpy(key, body, have);
     while (len > 0 && (long long)have < len && have < sizeof key - 1 && wf_run) { int r = recv(c, key + have, sizeof key - 1 - have, 0); if (r <= 0) break; have += (size_t)r; }
@@ -417,7 +518,22 @@ static void wf_serve(int c) {
   else wf_text(c, 404, "Nothing here");
 }
 
-static volatile int wf_client = -1; // (the connection being served, if any)
+// (connections are served side by side, each on its own thread: the page's calls and thumbnails go on
+//  while a big file comes in. At most WF_CONNS at once; more wait to be accepted)
+#define WF_CONNS 4
+static volatile int wf_client[WF_CONNS] = {-1, -1, -1, -1}; // (the connections being served, to cut on stop)
+static volatile int wf_workers;
+static pthread_mutex_t wf_cmx = PTHREAD_MUTEX_INITIALIZER;
+static void *wf_worker(void *arg) {
+  int slot = (int)(intptr_t)arg, c = wf_client[slot];
+  if (wf_run) wf_serve(c);
+  pthread_mutex_lock(&wf_cmx);
+  wf_client[slot] = -1;
+  wf_workers--;
+  pthread_mutex_unlock(&wf_cmx);
+  close(c);
+  return NULL;
+}
 static void *wf_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
@@ -430,13 +546,14 @@ static void *wf_main(void *arg) {
   a.sin_family = AF_INET;
   a.sin_port = htons(WF_PORT);
   a.sin_addr.s_addr = htonl(INADDR_ANY);
-  if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 4) != 0) {
+  if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) {
     snprintf(wf_last, sizeof wf_last, "Port %d is taken", WF_PORT);
     close(s);
     wf_run = 0;
     return NULL;
   }
   while (wf_run) {
+    if (wf_workers >= WF_CONNS) { sceKernelDelayThread(20000); continue; }
     fd_set rs;
     FD_ZERO(&rs);
     FD_SET(s, &rs);
@@ -448,12 +565,31 @@ static void *wf_main(void *arg) {
     if (c < 0) continue;
     struct timeval to = {20, 0};
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
-    wf_client = c;
-    if (wf_run) wf_serve(c);
-    wf_client = -1;
-    close(c);
+    pthread_mutex_lock(&wf_cmx);
+    int slot = -1;
+    for (int k = 0; k < WF_CONNS && slot < 0; k++) if (wf_client[k] < 0) slot = k;
+    if (slot >= 0) { wf_client[slot] = c; wf_workers++; }
+    pthread_mutex_unlock(&wf_cmx);
+    if (slot < 0) { close(c); continue; }
+    pthread_t t;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 512 * 1024); // (it makes thumbnails)
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&t, &at, wf_worker, (void *)(intptr_t)slot) != 0) {
+      pthread_mutex_lock(&wf_cmx); wf_client[slot] = -1; wf_workers--; pthread_mutex_unlock(&wf_cmx);
+      close(c);
+    }
+    pthread_attr_destroy(&at);
   }
   close(s);
+  // (the connections still being served: cut, and waited for, at most 3 s)
+  for (int k = 0; k < 150 && wf_workers > 0; k++) {
+    pthread_mutex_lock(&wf_cmx);
+    for (int j = 0; j < WF_CONNS; j++) if (wf_client[j] >= 0) shutdown(wf_client[j], SHUT_RDWR);
+    pthread_mutex_unlock(&wf_cmx);
+    sceKernelDelayThread(20000);
+  }
   return NULL;
 }
 
@@ -475,7 +611,7 @@ static void wf_start(void) {
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
   pthread_attr_t at;
   pthread_attr_init(&at);
-  pthread_attr_setstacksize(&at, 512 * 1024); // (it makes thumbnails)
+  pthread_attr_setstacksize(&at, 64 * 1024); // (it only accepts: each connection has its own thread)
   wf_started = pthread_create(&wf_thread, &at, wf_main, NULL) == 0;
   if (!wf_started) wf_run = 0;
 }
@@ -483,8 +619,9 @@ static void wf_stop(void) {
   wf_run = 0;
   wf_code[0] = 0;
   // (a transfer stalled mid-file: its connection cut, so leaving doesn't wait out its 20 s)
-  int c = wf_client;
-  if (c >= 0) shutdown(c, SHUT_RDWR);
+  pthread_mutex_lock(&wf_cmx);
+  for (int k = 0; k < WF_CONNS; k++) if (wf_client[k] >= 0) shutdown(wf_client[k], SHUT_RDWR);
+  pthread_mutex_unlock(&wf_cmx);
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
 }
 // (on the drawing thread: what came in, into the loaded vault)
