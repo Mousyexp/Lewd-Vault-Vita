@@ -29,3 +29,15 @@ if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n'
 else
   echo "image: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi
+# The Wi-Fi page (tools/wifi_page.html) in Chromium against a stand-in for the Vita's server: needs
+# python3, node and Playwright with its Chromium (skipped, and said, without them)
+pw=$(node -e 'try{console.log(require.resolve("playwright"))}catch{try{console.log(require("path").join(require("child_process").execSync("npm root -g").toString().trim(),"playwright","index.js"))}catch{}}' 2>/dev/null)
+if command -v python3 >/dev/null && [ -n "$pw" ] && [ -f "$pw" ]; then
+  d=$(mktemp -d); port=$((20000 + $$ % 20000))
+  python3 tests/wifi/stand_in.py tools/wifi_page.html $port "$d" & srv=$!
+  sleep 1
+  r=0; node tests/wifi/page_test.mjs "$pw" "http://127.0.0.1:$port/" "$d" || r=$?
+  kill $srv; rm -rf "$d"; [ $r = 0 ]
+else
+  echo "wifi page: skipped (no python3, node or Playwright here)"
+fi

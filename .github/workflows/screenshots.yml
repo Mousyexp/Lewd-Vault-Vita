@@ -1,0 +1,57 @@
+# Screenshots of the latest app build in the Vita3K emulator, with the golden vault (tests/fixtures):
+# started by hand (Actions → Screenshots → Run workflow); the pictures are the run's artifact.
+name: Screenshots
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: read
+jobs:
+  shoot:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Latest VPK built on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" -w "Build PS Vita" -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$run" -R "$GITHUB_REPOSITORY" -n LewdVault-vpk -D vpk
+          ls vpk
+      - name: Vita3K and a screen without a display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick mesa-vulkan-drivers libvulkan1 libsdl2-2.0-0 libgtk-3-0 >/dev/null
+          curl -sSL -o v3k.AppImage https://github.com/Vita3K/Vita3K/releases/download/continuous/Vita3K-x86_64.AppImage
+          chmod +x v3k.AppImage && ./v3k.AppImage --appimage-extract >/dev/null
+          mkdir -p ~/.config/Vita3K
+          printf 'initial-setup: false\nbackend-renderer: Vulkan\nshow-welcome: false\ncheck-for-updates-mode: 0\npref-path: %s/.local/share/Vita3K/Vita3K\n' "$HOME" > ~/.config/Vita3K/config.yml
+      - name: Install the app with the golden vault
+        env:
+          DISPLAY: ":9"
+          SHARUN_ALLOW_SYS_VKICD: "1"
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          (cd squashfs-root && timeout 90 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/vpk/*.vpk || true)
+          ux0="$HOME/.local/share/Vita3K/Vita3K/ux0"
+          mkdir -p "$ux0/data/LewdVault" "$ux0/data/LWDV00001"
+          cp -r tests/fixtures/golden-vault "$ux0/data/LewdVault/Lewd Vault"
+          printf 'vault=ux0:data/LewdVault/Lewd Vault\nlocal_vault=ux0:data/LewdVault/Lewd Vault\nonboarded=1\n' > "$ux0/data/LWDV00001/config.txt"
+      - name: Shoot
+        env:
+          DISPLAY: ":9"
+          SHARUN_ALLOW_SYS_VKICD: "1"
+        run: |
+          export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          mkdir -p shots
+          (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDV00001 > ../shots/vita3k.log 2>&1 &)
+          shot() { import -window root shots/full-$1.png; convert shots/full-$1.png -crop 960x544+160+128 +repage shots/$1.png || true; }
+          tap() { xdotool mousemove $((160+$1)) $((128+$2)) mousedown 1; sleep 0.3; xdotool mouseup 1; }
+          sleep 60; shot 01-library
+          tap 683 32; sleep 3; shot 02-filters; xdotool key c; sleep 2
+          tap 813 32; sleep 3; shot 03-order; xdotool key c; sleep 2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
