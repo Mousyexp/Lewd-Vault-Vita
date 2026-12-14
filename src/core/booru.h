@@ -5,11 +5,13 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
 
+// (BK_MIO: miohentai.com, a WordPress site: its lists from the site's own JSON (wp-json), each episode's
+//  page naming its MP4 in data-video-src)
 // (BK_HMOON: hentai-moon.com, a KVS site with its own list pages: each video's page names its MP4s
 //  (lv_kvs_video), the page's cookie going with it. BK_HGASM: hentaigasm.com, its episode pages name the
 //  MP4 (lv_item_check). BK_4CHAN: a 4chan board's catalog (JSON), its threads' pictures. BK_BOORUORG:

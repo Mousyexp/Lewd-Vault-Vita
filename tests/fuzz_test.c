@@ -76,6 +76,8 @@ static const char *const PAGES[] = {
   "tests/booru/hworld_episode.html",
   "tests/booru/hworld_list.html",
   "tests/booru/kvs_list.html",
+  "tests/booru/mio_episode.html",
+  "tests/booru/mio_list.json",
   "tests/booru/kvs_video.html",
   "tests/booru/moebooru.json",
   "tests/booru/sakugabooru.json",

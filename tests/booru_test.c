@@ -169,6 +169,28 @@ int main(void) {
       free(gq.file);
       free(gt);
     }
+    // MioHentai: its posts as JSON (a search, Random further along); an episode's MP4
+    {
+      LvSite mh = {"MioHentai", BK_MIO, "https://miohentai.com", NULL, 0, 0, NULL, NULL, NULL, 1};
+      char mu[600];
+      lv_booru_url_ex(&mh, "big_boobs", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 2, mu, sizeof mu);
+      CHECK(strstr(mu, "/wp-json/wp/v2/posts?per_page=24&page=2&search=big+boobs&"), "mio url %s", mu);
+      char *mt = slurp("tests/booru/mio_list.json", &n);
+      int mc = 0;
+      LvPost *mp = lv_booru_parse(&mh, mt, n, LV_R_ALL, &mc);
+      CHECK(mp && mc >= 20, "mio cards %d", mc);
+      for (int k = 0; mp && k < mc; k++)
+        CHECK(mp[k].id > 0 && !strncmp(mp[k].page, "https://miohentai.com/", 22) && !strncmp(mp[k].preview, "https://", 8) && mp[k].tags[0], "mio card %d", k);
+      CHECK(mp && strstr(mp[0].tags, "creampie"), "mio tags %s", mp ? mp[0].tags : "");
+      lv_posts_free(mp, mc);
+      free(mt);
+      mt = slurp("tests/booru/mio_episode.html", &n);
+      LvPost mq = {0};
+      mq.file = strdup("x"); mq.tags = strdup("big boobs");
+      CHECK(lv_item_check(&mh, &mq, mt) == 1 && !strncmp(mq.file, "https://cdn.miohentai.com/index.php?data=", 41), "mio file %s", mq.file);
+      free(mq.file); free(mq.tags);
+      free(mt);
+    }
     // 4chan: a board's catalog, 40 pictures a page, the words searched in a thread's subject or text
     {
       LvSite fc = {"4chan /h/", BK_4CHAN, "https://a.4cdn.org/h", "https://boards.4chan.org/h", 0, 0, NULL, NULL, NULL, 0};

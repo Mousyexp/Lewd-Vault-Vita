@@ -19,6 +19,7 @@ static const VSource VSRC_BUILTIN[] = {
   {"HentaiWorld", "HentaiWorld", "", "hentaiworld", "Hentai episodes, 480p", 0},
   {"Hentai Moon", "Hentai Moon", "", "hentaimoon", "Hentai episodes, new each week", 0},
   {"Hentaigasm", "Hentaigasm", "", "hentaigasm", "Hentai episodes and 3D, 720p", 0},
+  {"MioHentai", "MioHentai", "", "miohentai", "Hentai episodes, 720p", 0},
   {"R34V Longest", "Rule34Video", "longest", "rule34video", "The longest hentai videos", 0},
   {"Rule34Video", "Rule34Video", "hentai", "rule34video", "Hentai animations", 0},
   {"Genshin Impact", "Rule34Video", "genshin-impact", "r34anime", "Genshin animations (Rule34Video)", 0},
@@ -172,7 +173,7 @@ static int vsource_site(int k);
 static void vrows_for(int src) {
   int site = src >= 0 ? vsource_site(src) : -1, kind = site >= 0 ? LV_SITES[site].kind : -1;
   const char *tags = src >= 0 ? VSRC[src].tags : "";
-  int genres = kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_XV || kind == BK_HMOON || kind == BK_HGASM ||
+  int genres = kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_XV || kind == BK_HMOON || kind == BK_HGASM || kind == BK_MIO ||
                (kind == BK_KVS && tags && !strcmp(tags, "hentai"));
   const VRowDef *from = genres ? VROWS_GENRES : VROWS_ORDERS;
   vb_nrows = genres ? (int)(sizeof VROWS_GENRES / sizeof *VROWS_GENRES) : (int)(sizeof VROWS_ORDERS / sizeof *VROWS_ORDERS);
@@ -426,7 +427,7 @@ static int vsource_short(int k) {
   int site = vsource_site(k);
   if (site < 0) return 0;
   int kind = LV_SITES[site].kind;
-  if (kind == BK_XV || kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_HOCEAN || kind == BK_HMOON || kind == BK_HGASM) return 0;
+  if (kind == BK_XV || kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_HOCEAN || kind == BK_HMOON || kind == BK_HGASM || kind == BK_MIO) return 0;
   return !strstr(vsource_tags(k), "longest");
 }
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)

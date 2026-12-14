@@ -57,6 +57,7 @@ const SITES = {
   missav: ['#ff8a4a', '#a3300e', 'M'],
   hentaimoon: ['#ffe08a', '#b7791f', 'HM'],
   hentaigasm: ['#ff7eb6', '#9d174d', 'HG'],
+  miohentai: ['#8fd3ff', '#1e4fa3', 'MH'],
   '4chan': ['#9be38f', '#2f7a2b', '4'],
   allgirl: ['#ffb3d9', '#b83280', 'AG'],
   hgoon: ['#f6ad55', '#9c4221', 'HG'],

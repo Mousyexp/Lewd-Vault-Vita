@@ -341,6 +341,7 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/missav.png sites/missav.png
   FILE sites/hentaimoon.png sites/hentaimoon.png
   FILE sites/hentaigasm.png sites/hentaigasm.png
+  FILE sites/miohentai.png sites/miohentai.png
   FILE sites/4chan.png sites/4chan.png
   FILE sites/allgirl.png sites/allgirl.png
   FILE sites/hgoon.png sites/hgoon.png

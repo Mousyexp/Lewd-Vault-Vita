@@ -53,11 +53,12 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Dominatrix", BK_BOORUORG, "https://dominatrix.booru.org", NULL, 0, 0, "dominatrix", "Femdom art (booru.org)"},
   {"Blacked", BK_BOORUORG, "https://blacked.booru.org", NULL, 0, 0, "blacked", "Interracial hentai (booru.org)"},
   {"DrunkenPumken", BK_BOORUORG, "https://drunkenpumken.booru.org", NULL, 0, 0, "drunkenpumken", "An artist's hentai (booru.org)"},
+  {"MioHentai", BK_MIO, "https://miohentai.com", NULL, 0, 0, "miohentai", "Hentai episodes, 720p", NULL, 1},
 };
-const int LV_NBUILTIN = 31; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 31;
-int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG; }
-int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && (s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM))); }
+const int LV_NBUILTIN = 32; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 32;
+int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO; }
+int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && (s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO))); }
 int lv_site_is_booru(const LvSite *s) { return s->kind <= BK_E621; }
 // (the strings of the sites added by hand, kept here)
 static char added_names[LV_MAX_SITES][48], added_bases[LV_MAX_SITES][160];
@@ -278,6 +279,17 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     else snprintf(out, cap, "%s/", s->base);
     return;
   }
+  if (s->kind == BK_MIO) {
+    // (its posts as JSON, newest first, 24 a page; Random somewhere further along; a search: its words)
+    char w[300], e[700] = "";
+    snprintf(w, sizeof w, "%s", clean);
+    for (char *c = w; *c; c++) if (*c == '_') *c = ' ';
+    if (w[0]) enc(w, e, sizeof e);
+    int pg = sort == LV_SORT_RANDOM && !w[0] ? 2 + (int)(time(NULL) / 60 % 120) + page - 1 : page;
+    snprintf(out, cap, "%s/wp-json/wp/v2/posts?per_page=24&page=%d%s%s&_fields=id,link,title,class_list,yoast_head_json.og_image",
+             s->base, pg < 1 ? 1 : pg, e[0] ? "&search=" : "", e);
+    return;
+  }
   if (s->kind == BK_4CHAN) {
     // (the board's catalog, every thread: handed out 40 pictures at a time, the words searched kept for
     //  this thread's parse, each in a thread's subject or text)
@@ -452,6 +464,20 @@ static void unent(char *s) {
     int done = 0;
     for (size_t k = 0; k < sizeof E / sizeof *E && *p == '&'; k++)
       if (!strncmp(p, E[k].e, strlen(E[k].e))) { *o++ = E[k].c; p += strlen(E[k].e); done = 1; break; }
+    // (&#8211; and &#x2013;: as UTF-8, never longer than the entity it replaces)
+    if (!done && p[0] == '&' && p[1] == '#') {
+      int hex = p[2] == 'x' || p[2] == 'X';
+      char *e;
+      unsigned long v = strtoul(p + 2 + hex, &e, hex ? 16 : 10);
+      if (*e == ';' && e > p + 2 + hex && v > 0 && v < 0x110000) {
+        if (v < 0x80) *o++ = (char)v;
+        else if (v < 0x800) { *o++ = (char)(0xC0 | v >> 6); *o++ = (char)(0x80 | (v & 63)); }
+        else if (v < 0x10000) { *o++ = (char)(0xE0 | v >> 12); *o++ = (char)(0x80 | (v >> 6 & 63)); *o++ = (char)(0x80 | (v & 63)); }
+        else { *o++ = (char)(0xF0 | v >> 18); *o++ = (char)(0x80 | (v >> 12 & 63)); *o++ = (char)(0x80 | (v >> 6 & 63)); *o++ = (char)(0x80 | (v & 63)); }
+        p = e + 1;
+        done = 1;
+      }
+    }
     if (!done) *o++ = *p++;
   }
   *o = 0;
@@ -840,6 +866,48 @@ static LvPost *hgasm_parse(const char *text, int *n) {
   }
   return out;
 }
+// MioHentai: its posts as JSON: [{id, link, title:{rendered}, class_list:["tag-big-boobs", ...],
+// yoast_head_json:{og_image:[{url}]}}]
+static LvPost *mio_parse(const LvSite *s, const char *text, size_t len, int *n) {
+  Json j;
+  if (json_parse(&j, text, len) != 0) return NULL;
+  if (j.t[0].type != J_ARR) { json_free(&j); return NULL; }
+  LvPost *out = calloc((size_t)j.t[0].size + 1, sizeof *out);
+  if (!out) { json_free(&j); return NULL; }
+  for (int k = 0; k < j.t[0].size; k++) {
+    int it = json_at(&j, 0, k);
+    char page[400], title[300], img[600] = "", tags[900], words[900];
+    json_gs(&j, it, "link", page, sizeof page);
+    json_gs(&j, json_get(&j, it, "title"), "rendered", title, sizeof title);
+    int yo = json_get(&j, it, "yoast_head_json"), og = yo >= 0 ? json_get(&j, yo, "og_image") : -1;
+    if (og >= 0 && j.t[og].size > 0) json_gs(&j, json_at(&j, og, 0), "url", img, sizeof img);
+    if (strncmp(page, s->base, strlen(s->base)) || strncmp(img, "https://", 8) || !title[0]) continue;
+    // (its tags, "tag-big-boobs" as "big boobs", with the title's words: what's checked and searched)
+    unent(title);
+    size_t o = (size_t)snprintf(tags, sizeof tags, "%s", title);
+    int cl = json_get(&j, it, "class_list");
+    for (int c = 0; cl >= 0 && c < j.t[cl].size && o + 2 < sizeof tags; c++) {
+      char t[96];
+      json_str(&j, json_at(&j, cl, c), t, sizeof t);
+      if (strncmp(t, "tag-", 4)) continue;
+      for (char *x = t; *x; x++) if (*x == '-') *x = ' ';
+      o += (size_t)snprintf(tags + o, sizeof tags - o, " %s", t + 4);
+      if (o >= sizeof tags) o = sizeof tags - 1;
+    }
+    words_of(tags, words, sizeof words);
+    if (any_never(words)) continue;
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.id = (long long)json_gn(&j, it, "id");
+    if (q.id <= 0) continue;
+    q.width = 268; q.height = 394;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    q.rating = LV_R_EXPLICIT;
+    if (post_fill(&q, img, page, page, "", words)) out[(*n)++] = q;
+  }
+  json_free(&j);
+  return out;
+}
 // 4chan: a board's catalog, pages of threads, each with its first picture and its latest replies'
 static struct { pthread_t t; int used, page; char q[128]; } fcq[8];
 static pthread_mutex_t fcq_mx = PTHREAD_MUTEX_INITIALIZER;
@@ -1006,8 +1074,8 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
       if (o >= sizeof text) o = sizeof text - 1;
     }
   }
-  // (booru.org: the post's tags, its page's title)
-  if (s->kind == BK_BOORUORG && post->tags && o + 2 < sizeof text) {
+  // (booru.org: the post's tags, its page's title; MioHentai: its tags, from the list)
+  if ((s->kind == BK_BOORUORG || s->kind == BK_MIO) && post->tags && o + 2 < sizeof text) {
     o += (size_t)snprintf(text + o, sizeof text - o, " %s", post->tags);
     if (o >= sizeof text) o = sizeof text - 1;
   }
@@ -1015,6 +1083,19 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
   char words[4000];
   words_of(text, words, sizeof words);
   if (any_never(words)) return 0;
+  // (MioHentai: its player's MP4, data-video-src="https://cdn.miohentai.com/index.php?data=...")
+  if (s->kind == BK_MIO) {
+    const char *f = strstr(html, "data-video-src=");
+    char url[1200];
+    if (!f) return 0;
+    attr(f, f + strlen(f), "data-video-src=", url, sizeof url);
+    if (strncmp(url, "https://", 8)) return 0;
+    char *d = sdup(url);
+    if (!d) return 0;
+    free(post->file);
+    post->file = d;
+    return 1;
+  }
   // (Hentaigasm: its player's file: "https://...mp4", spaces in it)
   if (s->kind == BK_HGASM) {
     const char *f = strstr(html, "file: \"");
@@ -1431,6 +1512,7 @@ static LvPost *booru_parse_all(const LvSite *s, const char *text, size_t len, in
   if (s->kind == BK_HMOON) return hmoon_parse(text, n);
   if (s->kind == BK_HGASM) return hgasm_parse(text, n);
   if (s->kind == BK_4CHAN) return fourchan_parse(s, text, len, n);
+  if (s->kind == BK_MIO) return mio_parse(s, text, len, n);
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_HOCEAN) return hocean_parse(text, n);
   if (s->kind == BK_ESHUU || s->kind == BK_BOORUIO) return image_site_parse(s, text, len, ratings, n);
