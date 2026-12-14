@@ -175,7 +175,7 @@ typedef struct { int site; char q[128]; } WSearch;
 static WSearch wrecent[10], wmarks[30];
 static int nwrecent, nwmarks, wlists_loaded;
 static char whidden[512];
-static char wkeys[32][200]; // (per site)
+static char wkeys[LV_MAX_SITES][200]; // (per site)
 static char wkey_user[80];
 static int wkey_ask;
 static void wlist_load(const char *path, WSearch *a, int cap, int *n) {
@@ -207,7 +207,7 @@ static void hidden_save(void) {
 static void wkeys_save(void) {
   FILE *f = fopen(DATA "/web_keys.txt", "w");
   if (!f) return;
-  for (int k = 0; k < LV_NSITES && k < 32; k++) if (wkeys[k][0]) fprintf(f, "%s\t%s\n", LV_SITES[k].name, wkeys[k]);
+  for (int k = 0; k < LV_NSITES; k++) if (wkeys[k][0]) fprintf(f, "%s\t%s\n", LV_SITES[k].name, wkeys[k]);
   fclose(f);
 }
 static void wlists_load(void) {
@@ -224,7 +224,7 @@ static void wlists_load(void) {
     char *t = strchr(ln, '\t');
     if (!t) continue;
     *t = 0;
-    for (int k = 0; k < LV_NSITES && k < 32; k++) if (!strcmp(LV_SITES[k].name, ln)) snprintf(wkeys[k], sizeof wkeys[k], "%s", t + 1);
+    for (int k = 0; k < LV_NSITES; k++) if (!strcmp(LV_SITES[k].name, ln)) snprintf(wkeys[k], sizeof wkeys[k], "%s", t + 1);
   }
   if (f) fclose(f);
 }
@@ -815,7 +815,7 @@ static void *sample_main(void *arg) {
     int base_site = (site_asked >= 0 && site_asked < LV_NSITES) ? site_asked : job_q.site;
     int site_of_post = have && post.site1 > 0 && post.site1 <= LV_NSITES ? post.site1 - 1 : base_site;
     int site_kind = site_of_post >= 0 && site_of_post < LV_NSITES ? LV_SITES[site_of_post].kind : -1;
-    int kvs = site_kind == BK_KVS || site_kind == BK_XV; // (a video whose MP4 is named on its page)
+    int kvs = site_kind == BK_KVS || site_kind == BK_XV || site_kind == BK_HMOON; // (a video whose MP4 is named on its page)
     *cancelp = 0;
     lv_http_progress_reset(&big_progress);
     pthread_mutex_unlock(&wmx);
@@ -2027,6 +2027,9 @@ static void custom_sites_load(void) {
     lv_booru_add_site(ln, atoi(a + 1), b + 1);
   }
   if (f) fclose(f);
+  // (a site added by hand, chosen before the built-in ones grew from 21: its place moved along with them)
+  if (!site_v2 && cfg.site >= 21) cfg.site += LV_NBUILTIN - 21;
+  site_v2 = 1;
   if (cfg.site >= LV_NSITES || LV_SITES[cfg.site].hidden) cfg.site = 1; // (Yande.re: the default)
 }
 static void custom_sites_save(void) {
@@ -2449,11 +2452,13 @@ static void draw_find_sheet(void) {
 static int sites_tab;      // 0 pictures, 1 clips (short videos), 2 manga, 3 episodes (long videos)
 static int sites_return;   // (opened from the videos or the comics: closed without a pick, back there; 0 the Browser's own)
 static float sites_scroll;
-// (the icons by slot: the sites 0-30, the add tile 31, the video sources 32-63, the comics' 64-95)
-static vita2d_texture *site_tex[96];
-static int site_tex_tried[96];
+// (the icons by slot: the sites 0-30, the add tile 31, the video sources 32-63, the comics' 64-95, the sites past 30 from 96)
+// (the sites from the 32nd on: slots 96 and up)
+#define SITE_SLOT(k) ((k) < 31 ? (k) : 96 + (k) - 31)
+static vita2d_texture *site_tex[96 + LV_MAX_SITES];
+static int site_tex_tried[96 + LV_MAX_SITES];
 static vita2d_texture *site_icon_named(int slot, const char *name) {
-  if (slot < 0 || slot >= 96 || !name) return NULL;
+  if (slot < 0 || slot >= 96 + LV_MAX_SITES || !name) return NULL;
   // (three new ones a frame at most: a window of forty fills in over a few frames, none of them late)
   static unsigned frame; static int loads;
   if (frame != frame_no) { frame = frame_no; loads = 0; }
@@ -2795,7 +2800,7 @@ static void draw_sites_sheet(void) {
     if (add) { name = vt == 2 ? "More comics" : vt ? "Add a source" : "Add a site"; about = vt == 2 ? "Found for you, one press" : "Type its address"; ic = "add"; cur = 0; slot = 31; }
     else if (vt == 2) { name = msource_name(k); about = msource_about(k); ic = msource_icon(k); cur = screen == S_MANGA && k == mg_src_now(); slot = 64 + k; }
     else if (vt) { name = vsource_name(k); about = vsource_about(k); ic = vsource_icon(k); cur = k == vb_cur; blocked = vsource_blocked(k); slot = 32 + k; }
-    else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; cur = site == cfg.site; slot = site; }
+    else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; cur = site == cfg.site; slot = SITE_SLOT(site); }
     rrect(x, y, tw, th, 18, on ? SURF2 : with_alpha(SURF2, 140));
     if (on) focus_ring(x, y, tw, th);
     vita2d_texture *t = site_icon_named(slot, ic);
@@ -3487,7 +3492,7 @@ static void draw_web(void) {
   vita2d_draw_rectangle(0, hy, W, TOP_FULL, with_alpha(BG, 250));
   char site[80];
   snprintf(site, sizeof site, "%s", wvgrid >= 0 ? vsource_name(wvgrid) : LV_SITES[cfg.site].name);
-  int chip_slot = wvgrid >= 0 ? 32 + wvgrid : cfg.site;
+  int chip_slot = wvgrid >= 0 ? 32 + wvgrid : SITE_SLOT(cfg.site);
   const char *chip_ic = wvgrid >= 0 ? vsource_icon(wvgrid) : LV_SITES[cfg.site].icon;
   int ws;
   ws = 6 + 36 + 10 + text_w(17, site) + 30; if (ws > 236) ws = 236; // (logo, name, chevron; a long name fades)

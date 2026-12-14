@@ -339,5 +339,16 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/sakugabooru.png sites/sakugabooru.png
   FILE sites/hanime.png sites/hanime.png
   FILE sites/missav.png sites/missav.png
+  FILE sites/hentaimoon.png sites/hentaimoon.png
+  FILE sites/hentaigasm.png sites/hentaigasm.png
+  FILE sites/4chan.png sites/4chan.png
+  FILE sites/allgirl.png sites/allgirl.png
+  FILE sites/hgoon.png sites/hgoon.png
+  FILE sites/myfapbooru.png sites/myfapbooru.png
+  FILE sites/censored.png sites/censored.png
+  FILE sites/dominatrix.png sites/dominatrix.png
+  FILE sites/blacked.png sites/blacked.png
+  FILE sites/drunkenpumken.png sites/drunkenpumken.png
+  FILE sites/comicporn.png sites/comicporn.png
   FILE sites/add.png sites/add.png
 )

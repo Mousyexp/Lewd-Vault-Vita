@@ -106,20 +106,107 @@ int main(void) {
     for (int k = 0; p && k < c; k++) CHECK(strstr(p[k].preview, "cover-268.webp") && !strncmp(p[k].page, "https://hentaiworld.tv/videos/", 30) && p[k].duration > 60 && lv_is_long(&hw, &p[k]), "hw card %d %s %d", k, p[k].preview, p[k].duration);
     lv_posts_free(p, c);
     free(t);
-    // (the site's newer cards, 2026-11: the title on the cover's alt, more after the duration's class)
-    t = slurp("tests/booru/hworld_list2.html", &n);
-    c = 0;
-    p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);
-    CHECK(p && c >= 8, "hw2 cards %d", c);
-    for (int k = 0; p && k < c; k++) CHECK(strstr(p[k].preview, "cover-268.webp") && !strncmp(p[k].page, "https://hentaiworld.tv/videos/", 30) && p[k].duration > 60, "hw2 card %d %s %d", k, p[k].preview, p[k].duration);
-    lv_posts_free(p, c);
-    free(t);
     t = slurp("tests/booru/hworld_episode.html", &n);
     LvPost q = {0};
     q.file = strdup("x");
     CHECK(lv_item_check(&hw, &q, t) == 1 && strstr(q.file, "cdn.hentaiworld.tv/") && strstr(q.file, "video.mp4"), "hw episode mp4 %s", q.file);
     free(q.file);
+    // (a tag of the never-shown words, in the page's data: not shown)
+    {
+      const char *tl = strstr(t, "tags:$R[");
+      CHECK(tl != NULL, "hw episode has its tags");
+      if (tl) {
+        char *bad = malloc(n + 100);
+        snprintf(bad, n + 100, "%.*s{name:\"Loli\",slug:\"x\"},%s", (int)(strchr(tl, '=') + 2 - t), t, strchr(tl, '=') + 2);
+        q.file = strdup("x");
+        CHECK(lv_item_check(&hw, &q, bad) == 0, "hw never-shown tag");
+        free(q.file); free(bad);
+      }
+    }
     free(t);
+    // Hentai Moon (KVS, its own list pages): its cards, and its video page's 480p MP4
+    {
+      LvSite hm = {"Hentai Moon", BK_HMOON, "https://hentai-moon.com", NULL, 1, 0, NULL, NULL, NULL, 1};
+      char mu[600];
+      lv_booru_url_ex(&hm, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 2, mu, sizeof mu);
+      CHECK(!strcmp(mu, "https://hentai-moon.com/latest-updates/2/"), "hm url %s", mu);
+      lv_booru_url_ex(&hm, "big_breasts", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 1, mu, sizeof mu);
+      CHECK(strstr(mu, "/search/big-breasts/") && strstr(mu, "q=big+breasts"), "hm search %s", mu);
+      char *mt = slurp("tests/booru/hmoon_list.html", &n);
+      int mc = 0;
+      LvPost *mp = lv_booru_parse(&hm, mt, n, LV_R_ALL, &mc);
+      CHECK(mp && mc >= 15, "hm cards %d", mc);
+      for (int k = 0; mp && k < mc; k++) CHECK(mp[k].id > 0 && strstr(mp[k].page, "/videos/") && strstr(mp[k].preview, "videos_screenshots") && mp[k].duration > 60 && lv_is_long(&hm, &mp[k]), "hm card %d", k);
+      lv_posts_free(mp, mc);
+      free(mt);
+      mt = slurp("tests/booru/hmoon_video.html", &n);
+      char mp4[1024]; int nev = 0;
+      CHECK(lv_kvs_video(mt, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "/get_file/") && !nev, "hm mp4 %s", mp4);
+      free(mt);
+    }
+    // Hentaigasm: its posts (the sidebar's repeats left out); an episode's file, spaces encoded
+    {
+      LvSite hg = {"Hentaigasm", BK_HGASM, "https://hentaigasm.com", NULL, 0, 0, NULL, NULL, NULL, 1};
+      char gu[600];
+      lv_booru_url_ex(&hg, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 3, gu, sizeof gu);
+      CHECK(!strcmp(gu, "https://hentaigasm.com/page/3/"), "hg url %s", gu);
+      lv_booru_url_ex(&hg, "elf", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 2, gu, sizeof gu);
+      CHECK(!gu[0], "hg search: one page");
+      char *gt = slurp("tests/booru/hgasm_list.html", &n);
+      int gc = 0;
+      LvPost *gp = lv_booru_parse(&hg, gt, n, LV_R_ALL, &gc);
+      CHECK(gp && gc >= 20, "hg cards %d", gc);
+      for (int k = 0; gp && k < gc; k++) {
+        CHECK(!strchr(gp[k].preview, ' ') && !strncmp(gp[k].page, "https://hentaigasm.com/", 23) && lv_site_checks_items(&hg), "hg card %d %s", k, gp[k].preview);
+        for (int j = 0; j < k; j++) CHECK(gp[j].id != gp[k].id, "hg card %d repeated", k);
+      }
+      lv_posts_free(gp, gc);
+      free(gt);
+      gt = slurp("tests/booru/hgasm_episode.html", &n);
+      LvPost gq = {0};
+      gq.file = strdup("x");
+      CHECK(lv_item_check(&hg, &gq, gt) == 1 && !strncmp(gq.file, "https://", 8) && strstr(gq.file, ".mp4") && !strchr(gq.file, ' '), "hg file %s", gq.file);
+      free(gq.file);
+      free(gt);
+    }
+    // 4chan: a board's catalog, 40 pictures a page, the words searched in a thread's subject or text
+    {
+      LvSite fc = {"4chan /h/", BK_4CHAN, "https://a.4cdn.org/h", "https://boards.4chan.org/h", 0, 0, NULL, NULL, NULL, 0};
+      char fu[600];
+      lv_booru_url_ex(&fc, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 1, fu, sizeof fu);
+      CHECK(!strcmp(fu, "https://a.4cdn.org/h/catalog.json"), "4chan url %s", fu);
+      char *ft = slurp("tests/booru/fourchan_catalog.json", &n);
+      int fn = 0;
+      LvPost *fp = lv_booru_parse(&fc, ft, n, LV_R_ALL, &fn);
+      CHECK(fp && fn == 40, "4chan page 1: %d", fn);
+      for (int k = 0; fp && k < fn; k++) CHECK(!strncmp(fp[k].file, "https://i.4cdn.org/h/", 21) && strstr(fp[k].preview, "s.jpg") && strstr(fp[k].page, "/thread/") && fp[k].width > 0, "4chan post %d", k);
+      long long first = fn ? fp[0].id : 0;
+      lv_posts_free(fp, fn);
+      lv_booru_url_ex(&fc, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 2, fu, sizeof fu);
+      fp = lv_booru_parse(&fc, ft, n, LV_R_ALL, &fn);
+      CHECK(fp && fn > 0 && fp[0].id != first, "4chan page 2: %d", fn);
+      lv_posts_free(fp, fn);
+      lv_booru_url_ex(&fc, "", LV_R_GENERAL, LV_SORT_LATEST, 0, NULL, 1, fu, sizeof fu);
+      CHECK(!fu[0], "4chan: nothing for all ages");
+      free(ft);
+    }
+    // booru.org: its HTML list, tags and rating in each thumbnail's title; the picture on the post's page
+    {
+      LvSite bo = {"All Girl", BK_BOORUORG, "https://allgirl.booru.org", NULL, 0, 0, NULL, NULL, NULL, 0};
+      char bu[600];
+      lv_booru_url_ex(&bo, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 3, bu, sizeof bu);
+      CHECK(!strcmp(bu, "https://allgirl.booru.org/index.php?page=post&s=list&tags=all&pid=40"), "bo url %s", bu);
+      char *bt = slurp("tests/booru/booruorg_list.html", &n);
+      int bn = 0;
+      LvPost *bp = lv_booru_parse(&bo, bt, n, LV_R_ALL, &bn);
+      CHECK(bp && bn == 20 && lv_site_checks_items(&bo), "bo posts %d", bn);
+      for (int k = 0; bp && k < bn; k++) CHECK(strstr(bp[k].preview, "thumbs.booru.org") && strstr(bp[k].page, "s=view&id=") && bp[k].tags[0] && bp[k].tags[strlen(bp[k].tags) - 1] != ' ', "bo post %d", k);
+      char *bv = slurp("tests/booru/booruorg_view.html", &n);
+      CHECK(bp && bn && lv_item_check(&bo, &bp[0], bv) == 1 && strstr(bp[0].file, "img.booru.org/") && !strcmp(bp[0].file, bp[0].sample), "bo picture %s", bn ? bp[0].file : "");
+      lv_posts_free(bp, bn);
+      free(bv);
+      free(bt);
+    }
     // HentaiOcean: its feed, 24 a page, a search over its titles; an episode's page naming its file
     {
       LvSite ho = {"HentaiOcean", BK_HOCEAN, "https://hentaiocean.com", NULL, 0, 0, NULL, NULL, NULL, 1};

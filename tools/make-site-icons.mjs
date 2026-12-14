@@ -2,7 +2,7 @@
 // squircle in a two-tone gradient of the site's colour with a bold white monogram (or a glyph), a soft
 // light across its top; and add.png, the "+" tile that adds a site. Drawn as SVG, rendered by Chromium
 // (Playwright) at twice the size, then made smaller with Pillow (smooth edges).
-//   node tools/make-site-icons.mjs
+//   node tools/make-site-icons.mjs [key ...]
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
@@ -55,6 +55,17 @@ const SITES = {
   manhwaden: ['#86efac', '#166534', 'MD'],
   hanime: ['#ff5aa8', '#8c1a5a', 'h'],
   missav: ['#ff8a4a', '#a3300e', 'M'],
+  hentaimoon: ['#ffe08a', '#b7791f', 'HM'],
+  hentaigasm: ['#ff7eb6', '#9d174d', 'HG'],
+  '4chan': ['#9be38f', '#2f7a2b', '4'],
+  allgirl: ['#ffb3d9', '#b83280', 'AG'],
+  hgoon: ['#f6ad55', '#9c4221', 'HG'],
+  myfapbooru: ['#fc8181', '#9b2c2c', 'MF'],
+  censored: ['#cbd5e0', '#4a5568', 'C'],
+  dominatrix: ['#b794f4', '#44337a', 'D'],
+  blacked: ['#718096', '#1a202c', 'B'],
+  drunkenpumken: ['#fbd38d', '#c05621', 'DP'],
+  comicporn: ['#fbb6ce', '#97266d', 'CP'],
   add: ['#3a2f3c', '#241c26', '@plus'],
 };
 
@@ -101,7 +112,12 @@ const icon = (key, [a, b, mono]) => {
 mkdirSync(join(root, 'sites'), { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 224, height: 224 } });
+// (keys given on the command line: only those made)
+const only = process.argv.slice(2);
+let made = 0;
 for (const [key, spec] of Object.entries(SITES)) {
+  if (only.length && !only.includes(key)) continue;
+  made++;
   await page.setContent(`<body style="margin:0;background:transparent">${icon(key, spec)}</body>`);
   await page.waitForTimeout(50);
   const big = join(root, 'sites', `${key}.big.png`);
@@ -109,4 +125,4 @@ for (const [key, spec] of Object.entries(SITES)) {
   execFileSync('python3', ['-c', 'from PIL import Image; import os, sys; Image.open(sys.argv[1]).resize((112, 112), Image.LANCZOS).save(sys.argv[2], optimize=True); os.remove(sys.argv[1])', big, join(root, 'sites', `${key}.png`)]);
 }
 await browser.close();
-console.log(`made ${Object.keys(SITES).length} icons in sites/`);
+console.log(`made ${made} icons in sites/`);

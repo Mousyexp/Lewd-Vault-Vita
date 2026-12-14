@@ -12,7 +12,7 @@ static int bs_opts(int step, BsOpt *o, int cap) {
   int n = 0;
   if (step == BS_PIC) {
     int vis[LV_MAX_SITES], nv = sites_visible(vis);
-    for (int i = 0; i < nv && n < cap; i++) o[n++] = (BsOpt){vis[i], LV_SITES[vis[i]].name, LV_SITES[vis[i]].icon, vis[i], 0};
+    for (int i = 0; i < nv && n < cap; i++) o[n++] = (BsOpt){vis[i], LV_SITES[vis[i]].name, LV_SITES[vis[i]].icon, SITE_SLOT(vis[i]), 0};
   } else if (step == BS_CLIP || step == BS_EP) {
     for (int k = 0; k < nvsources() && n < cap; k++)
       if (vsource_short(k) == (step == BS_CLIP) && !vsource_blocked(k)) o[n++] = (BsOpt){k, vsource_name(k), vsource_icon(k), 32 + k, 0};

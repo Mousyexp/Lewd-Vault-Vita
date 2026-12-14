@@ -229,8 +229,12 @@ the step bar jumps; it's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomi
 Anime and hentai boorus: Danbooru, Yande.re, Konachan, Xbooru, Hypnohub, Safebooru, Sakugabooru,
 Gelbooru, and Xbooru's and Danbooru's comics, read through their JSON APIs; and **image sites** that
 aren't boorus, marked IMAGE SITE in the sites window after the boorus: **E-Shuushuu** (anime art; its
-own API, a search word looked up as its tag number first) and **booru.io** (anime and hentai art, one
-page of 50 a search). Each is a kind of its own in `src/core/booru.c` (`BK_ESHUU`, `BK_BOORUIO`), with
+own API, a search word looked up as its tag number first), **booru.io** (anime and hentai art, one
+page of 50 a search), **4chan /h/** (the board's catalog: its threads' pictures, 40 a page, a search
+matched against a thread's subject and text) and seven **booru.org** boards (All Girl, HGoon,
+MyFapBooru, Censored, Dominatrix, Blacked, DrunkenPumken: their HTML list, each post's page read for
+its picture). Each is a kind of its own in `src/core/booru.c` (`BK_ESHUU`, `BK_BOORUIO`, `BK_4CHAN`,
+`BK_BOORUORG`), with
 tests against saved answers (the same four kinds of site as the desktop's Discover: `src/core/booru.c`), so no web page
 loads. The grid is the Library's; the site button is the tab bar (L/R step through it), Filter picks
 the ratings (General, Sensitive, Questionable, Explicit), the search and which category saves go into,
@@ -242,7 +246,7 @@ pages with ←/→, a tap at either side or a swipe, L / R for the chapters, ✕
 vault as a comic: its pages as they are, the category Comics, the book's tags and `comic`, one
 collection, so it's a book in the Library's Comics mode). Each comic source's tile says what it has:
 **MANGA** (MangaDex: manga of all kinds), **H MANGA** (E-Hentai, HentaiFox, AsmHentai, HentaiEra,
-nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, Pururin, HentaiManga: doujinshi and hentai manga, one gallery a
+nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, Pururin, HentaiManga, ComicPorn: doujinshi and hentai manga, one gallery a
 book), **H WEBTOON** (Manhwa18, HentaiWebtoon, MangaDistrict, Manga18fx, ManhwaDen: adult webtoons, a series with its chapters, read as one continuous strip) or **SHORT
 COMICS** (Multporn, FreeAdultComix: short adult comics on one page). They're read from the sites'
 own pages as a browser would get them (`LV_MSRC` in `src/core/manga.c`), with the app's own User-Agent; a
@@ -313,10 +317,11 @@ own `inet_pton` (`src/core/net.c`): the Vita C library's answers -1 for a host n
 for "an IP address" and then sends no server name (SNI) in its TLS hello, which most sites refuse.
 
 **Favourites and long videos.** A long video (8 minutes or more, or from a source of whole episodes:
-**HentaiWorld**, **HentaiCloud** and **HentaiCity** (each episode's own page read before it's shown:
+**HentaiWorld**, **HentaiCloud**, **HentaiCity** and **Hentaigasm** (each episode's own page read before it's shown:
 its title, description, categories or tags checked against the never-shown words, its MP4 found
 there; the answers kept for the session), Hentai Episodes and Uncensored Episodes (xvideos' hentai
-search of 10 minutes and longer), R34V Longest (Rule34Video's longest)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
+search of 10 minutes and longer), R34V Longest (Rule34Video's longest), **Hentai Moon** (a KVS site like
+Rule34Video: a video's page names its MP4s, its cookie going along with the file)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
 only its link (□), **↓ Offline** downloads it into the vault (START; asked while it's still coming, the
 save page opens once it's all here). A comic's page has the same two (□ and △). The **Favourites**
 screen (the ♥ in the Library's Videos and Comics modes) lists them, a tab each: Play or Read, Make

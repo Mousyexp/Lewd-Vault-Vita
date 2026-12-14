@@ -79,7 +79,7 @@ static const char *res_extra(void) {
   for (int k = 0; k < ATLASES; k++) at += atlas[k] != NULL;
   for (int k = 0; k < 6; k++) sb += scr_buf[k] != NULL;
   for (int k = 0; k < UI_ICONS; k++) ui += ui_icons[k].t != NULL;
-  for (int k = 0; k < 96; k++) st += site_tex[k] != NULL;
+  for (int k = 0; k < 96 + LV_MAX_SITES; k++) st += site_tex[k] != NULL;
   for (int k = 0; k < MG_TEX; k++) mt += mg.tex[k] != NULL;
   for (int k = 0; k < 3; k++) mt += mg.ptex[k] != NULL;
   for (int r = 0; r < VB_ROWS; r++) for (int k = 0; k < VB_PER; k++) vt += vrows[r].tex[k] != NULL;

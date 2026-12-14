@@ -316,6 +316,7 @@ const LvMSrc LV_MSRC[MS_N] = {
   {"HentaiManga", "hentaimanga", "Hentai manga, in chapters", MF_SERIES, MK_HMANGA, "https://hentaimanga.me", NULL, "/manga/?q=%s", "/manga/", NULL, "/assets/images/chapters/"},
   {"Manga18fx", "manga18fx", "Adult webtoons, some raw (Korean)", MF_SERIES, MK_HWEBTOON, "https://manga18fx.com", "/page/%d", "/search?q=%s&page=%d", "/manga/", NULL, "/chapters/|/uploads/"},
   {"ManhwaDen", "manhwaden", "Adult manhwa", MF_SERIES, MK_HWEBTOON, "https://www.manhwaden.com", "/page/%d/", "/page/%d/?s=%s&post_type=wp-manga", "/manga/", NULL, "-Chapter-|/WP-manga/data/|/manga_", 0, 1},
+  {"ComicPorn", "comicporn", "Hentai manga and doujinshi", MF_GALLERY, MK_HMANGA, "https://comicporn.xxx", "/?page=%d", "/search/?key=%s&page=%d", "/gallery/"},
 };
 
 void lv_ms_url(int src, const char *path, char *out, size_t cap) {

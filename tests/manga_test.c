@@ -120,6 +120,20 @@ int main(void) {
     if (got > 0) lv_strings_free(u, got);
     free(t);
   }
+  // ComicPorn (an IMHentai-family gallery site): its list, and a gallery's pages from its server and folder
+  {
+    char **u = NULL;
+    LvBook bk[64];
+    t = slurp("tests/manga/comicporn_list.html", &n);
+    int got = t ? lv_ms_parse_list(MS_COMICPORN, t, bk, 64) : 0;
+    CHECK(got >= 15 && !strncmp(bk[0].id, "/gallery/", 9) && !strncmp(bk[0].cover, "https://", 8), "comicporn list: %d", got);
+    free(t);
+    t = slurp("tests/manga/comicporn_gallery.html", &n);
+    got = t ? lv_ms_parse_gallery(MS_COMICPORN, t, &u) : 0;
+    CHECK(got >= 5 && strstr(u[0], ".comicporn.xxx/") && strstr(u[0], "/1."), "comicporn pages: %d", got);
+    if (got > 0) lv_strings_free(u, got);
+    free(t);
+  }
   // a webtoon's strip with its size: bands about a page's shape; a plain page stays one
   {
     char **u = NULL;

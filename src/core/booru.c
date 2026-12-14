@@ -11,6 +11,7 @@
 #include <time.h>
 #include <pthread.h>
 static void hocean_note(int page, const char *q);
+static void fourchan_note(int page, const char *q);
 
 // No account needed for these, but Gelbooru and Rule34 (the last two) want an account's API key.
 LvSite LV_SITES[LV_MAX_SITES] = {
@@ -40,11 +41,23 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"HentaiCloud", BK_HCLOUD, "https://www.hentaicloud.com", NULL, 1, 0, "hentaicloud", "Hentai episodes", NULL, 1},
   {"HentaiCity", BK_HCITY, "https://www.hentaicity.com", NULL, 1, 0, "hentaicity", "Hentai episodes, 8 min and longer", NULL, 1},
   {"HentaiOcean", BK_HOCEAN, "https://hentaiocean.com", NULL, 0, 0, "hentaiocean", "Hentai episodes, new each day", NULL, 1},
+  // (added 2026-12: two more episode sites, only in the video browser; 4chan's /h/ and the booru.org
+  //  boards, image sites)
+  {"Hentai Moon", BK_HMOON, "https://hentai-moon.com", NULL, 1, 0, "hentaimoon", "Hentai episodes", NULL, 1},
+  {"Hentaigasm", BK_HGASM, "https://hentaigasm.com", NULL, 0, 0, "hentaigasm", "Hentai episodes and 3D", NULL, 1},
+  {"4chan /h/", BK_4CHAN, "https://a.4cdn.org/h", "https://boards.4chan.org/h", 0, 0, "4chan", "Hentai threads, their pictures"},
+  {"All Girl", BK_BOORUORG, "https://allgirl.booru.org", NULL, 0, 0, "allgirl", "Yuri art (booru.org)"},
+  {"HGoon", BK_BOORUORG, "https://hgoon.booru.org", NULL, 0, 0, "hgoon", "Hentai (booru.org)"},
+  {"MyFapBooru", BK_BOORUORG, "https://myfapbooru.booru.org", NULL, 0, 0, "myfapbooru", "Hentai (booru.org)"},
+  {"Censored", BK_BOORUORG, "https://censored.booru.org", NULL, 0, 0, "censored", "Censored hentai (booru.org)"},
+  {"Dominatrix", BK_BOORUORG, "https://dominatrix.booru.org", NULL, 0, 0, "dominatrix", "Femdom art (booru.org)"},
+  {"Blacked", BK_BOORUORG, "https://blacked.booru.org", NULL, 0, 0, "blacked", "Interracial hentai (booru.org)"},
+  {"DrunkenPumken", BK_BOORUORG, "https://drunkenpumken.booru.org", NULL, 0, 0, "drunkenpumken", "An artist's hentai (booru.org)"},
 };
-const int LV_NBUILTIN = 21; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 21;
-int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN; }
-int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && (s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN))); }
+const int LV_NBUILTIN = 31; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 31;
+int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG; }
+int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && (s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM))); }
 int lv_site_is_booru(const LvSite *s) { return s->kind <= BK_E621; }
 // (the strings of the sites added by hand, kept here)
 static char added_names[LV_MAX_SITES][48], added_bases[LV_MAX_SITES][160];
@@ -228,6 +241,56 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     hocean_note(page, clean);
     if (page > 34) { out[0] = 0; return; }
     snprintf(out, cap, "%s/rss.xml", s->base);
+    return;
+  }
+  if (s->kind == BK_HMOON) {
+    // (its lists: newest, most watched, best rated; a search: its words, "big_breasts" as "big breasts")
+    char w[300], e[700];
+    snprintf(w, sizeof w, "%s", clean);
+    for (char *c = w; *c; c++) if (*c == '_') *c = ' ';
+    enc(w, e, sizeof e);
+    if (w[0]) {
+      char slug[700];
+      snprintf(slug, sizeof slug, "%s", e);
+      for (char *c = slug; *c; c++) if (*c == '+') *c = '-';
+      snprintf(out, cap, "%s/search/%s/?mode=async&function=get_block&block_id=list_videos_videos_list_search_result&q=%s&from_videos=%d", s->base, slug, e, page < 1 ? 1 : page);
+    } else {
+      const char *by = sort == LV_SORT_HOT || sort == LV_SORT_RANDOM ? "most-populars" : sort == LV_SORT_TOP ? "top-rated" : "latest-updates";
+      int pg = sort == LV_SORT_RANDOM ? 1 + (int)(time(NULL) / 60 % 30) + page - 1 : page;
+      if (pg > 1) snprintf(out, cap, "%s/%s/%d/", s->base, by, pg);
+      else snprintf(out, cap, "%s/%s/", s->base, by);
+    }
+    return;
+  }
+  if (s->kind == BK_HGASM) {
+    // (its search: one page; its list: newest first, Random somewhere further along)
+    if (clean[0]) {
+      if (page > 1) { out[0] = 0; return; }
+      char w[300], e[700];
+      snprintf(w, sizeof w, "%s", clean);
+      for (char *c = w; *c; c++) if (*c == '_') *c = ' ';
+      enc(w, e, sizeof e);
+      snprintf(out, cap, "%s/?s=%s", s->base, e);
+      return;
+    }
+    int pg = sort == LV_SORT_RANDOM ? 2 + (int)(time(NULL) / 60 % 40) + page - 1 : page;
+    if (pg > 1) snprintf(out, cap, "%s/page/%d/", s->base, pg);
+    else snprintf(out, cap, "%s/", s->base);
+    return;
+  }
+  if (s->kind == BK_4CHAN) {
+    // (the board's catalog, every thread: handed out 40 pictures at a time, the words searched kept for
+    //  this thread's parse, each in a thread's subject or text)
+    fourchan_note(page, clean);
+    if (page > 12 || !(ratings & LV_R_EXPLICIT)) { out[0] = 0; return; }
+    snprintf(out, cap, "%s/catalog.json", s->base);
+    return;
+  }
+  if (s->kind == BK_BOORUORG) {
+    // (Gelbooru 0.1: its HTML list, 20 a page; "all" for everything)
+    char e[700];
+    enc(clean[0] ? clean : "all", e, sizeof e);
+    snprintf(out, cap, "%s/index.php?page=post&s=list&tags=%s&pid=%d", s->base, e, (page < 1 ? 0 : page - 1) * 20);
     return;
   }
   if (s->kind == BK_HCITY) {
@@ -637,6 +700,270 @@ static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
+// ---------- the sites added 2026-12 ----------
+static unsigned long long fnv(const char *x) { unsigned long long h = 1469598103934665603ull; for (; *x; x++) h = (h ^ (unsigned char)*x) * 1099511628211ull; return h >> 1; }
+// (a quoted value after key, in a page's own data: key:"..." (escapes as / kept out))
+static int jsval(const char *p, const char *end, const char *key, char *out, size_t cap) {
+  out[0] = 0;
+  const char *a = strstr(p, key);
+  if (!a || a >= end) return 0;
+  a += strlen(key);
+  size_t o = 0;
+  for (; *a && *a != '"' && a < end && o + 1 < cap; a++) {
+    if (*a == '\\' && a[1] == 'u' && a + 6 <= end) { unsigned v = 0; sscanf(a + 2, "%4x", &v); out[o++] = v < 128 ? (char)v : '?'; a += 5; continue; }
+    if (*a == '\\' && a[1]) a++;
+    out[o++] = *a;
+  }
+  out[o] = 0;
+  return o > 0;
+}
+// (an address with spaces in it, as Hentaigasm's are: each one as %20)
+static void spaces_enc(const char *in, char *out, size_t cap) {
+  size_t o = 0;
+  for (; *in && o + 4 < cap; in++) { if (*in == ' ') { memcpy(out + o, "%20", 3); o += 3; } else out[o++] = *in; }
+  out[o] = 0;
+}
+static int post_fill(LvPost *q, const char *img, const char *file, const char *page, const char *src, const char *tags) {
+  q->preview = sdup(img); q->sample = sdup(img); q->file = sdup(file); q->page = sdup(page); q->source = sdup(src); q->tags = sdup(tags);
+  if (q->preview && q->sample && q->file && q->page && q->source && q->tags) return 1;
+  free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags);
+  return 0;
+}
+// HentaiWorld: its cards draw their covers with script, the page's data names them all:
+// slug:"...",title:"...", ... coverSmallUrl:"...", ... durationSec:975
+static LvPost *hworld_parse(const LvSite *s, const char *text, int *n) {
+  int cap = 0;
+  for (const char *p = strstr(text, ",slug:\""); p; p = strstr(p + 1, ",slug:\"")) cap++;
+  LvPost *out = calloc(cap + 1, sizeof *out);
+  if (!out) return NULL;
+  for (const char *p = strstr(text, ",slug:\""); p; p = strstr(p + 1, ",slug:\"")) {
+    const char *next = strstr(p + 1, ",slug:\"");
+    const char *end = next ? next : text + strlen(text);
+    char slug[200], title[300], img[600], dur[16];
+    if (!jsval(p, end, ",slug:\"", slug, sizeof slug) || !jsval(p, end, ",title:\"", title, sizeof title)) continue;
+    if (!jsval(p, end, "coverSmallUrl:\"", img, sizeof img) && !jsval(p, end, "thumbSmallUrl:\"", img, sizeof img)) continue;
+    if (strncmp(img, "http", 4)) continue;
+    const char *d = strstr(p, "durationSec:");
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.duration = d && d < end ? atoi(d + 12) : 0;
+    snprintf(dur, sizeof dur, "%d:%02d", q.duration / 60, q.duration % 60);
+    char page[400], tags[600];
+    snprintf(page, sizeof page, "%s/videos/%s", s->base, slug);
+    int dup = 0;
+    for (int k = 0; k < *n; k++) if (!strcmp(out[k].page, page)) dup = 1;
+    if (dup) continue;
+    unent(title);
+    words_of(title, tags, sizeof tags);
+    if (any_never(tags)) continue;
+    q.id = (long long)fnv(page);
+    q.width = 268; q.height = 394;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    q.rating = LV_R_EXPLICIT;
+    if (post_fill(&q, img, page, page, dur, tags)) out[(*n)++] = q;
+  }
+  return out;
+}
+// Hentai Moon: its cards, <div class="item"> with the video's link and title, the picture's
+// data-original, the length in class="duration"
+static LvPost *hmoon_parse(const char *text, int *n) {
+  static const char mark[] = "<div class=\"item";
+  int cap = 0;
+  for (const char *p = strstr(text, mark); p; p = strstr(p + 1, mark)) cap++;
+  LvPost *out = calloc(cap + 1, sizeof *out);
+  if (!out) return NULL;
+  for (const char *p = strstr(text, mark); p; ) {
+    const char *next = strstr(p + 1, mark);
+    const char *end = next ? next : text + strlen(text);
+    char page[400] = "", title[300] = "", img[600] = "", dur[24] = "";
+    const char *a = strstr(p, "href=\"");
+    if (a && a < end) attr(a, end, "href=", page, sizeof page);
+    if (a && a < end) attr(a, end, "title=", title, sizeof title);
+    const char *im = strstr(p, "data-original=");
+    if (im && im < end) attr(im, end, "data-original=", img, sizeof img);
+    const char *d = strstr(p, "class=\"duration\">");
+    if (d && d < end) { d += 17; size_t k = 0; while (d[k] && d[k] != '<' && k < sizeof dur - 1) { dur[k] = d[k]; k++; } dur[k] = 0; }
+    p = next;
+    const char *v = strstr(page, "/videos/");
+    if (!v || strncmp(page, "http", 4) || strncmp(img, "http", 4)) continue;
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.id = atoll(v + 8);
+    if (!q.id) continue;
+    unent(title);
+    char tags[600];
+    words_of(title, tags, sizeof tags);
+    if (any_never(tags)) continue;
+    q.duration = dur_of(dur);
+    q.width = 854; q.height = 480;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    q.rating = LV_R_EXPLICIT;
+    if (post_fill(&q, img, page, page, dur, tags)) out[(*n)++] = q; // (its video page: lv_kvs_video finds the MP4 there)
+  }
+  return out;
+}
+// Hentaigasm: its posts' clip links (data-id, title, href), each with its picture
+static LvPost *hgasm_parse(const char *text, int *n) {
+  static const char mark[] = "class=\"clip-link\"";
+  int cap = 0;
+  for (const char *p = strstr(text, mark); p; p = strstr(p + 1, mark)) cap++;
+  LvPost *out = calloc(cap + 1, sizeof *out);
+  if (!out) return NULL;
+  for (const char *p = strstr(text, mark); p; ) {
+    const char *next = strstr(p + 1, mark);
+    const char *end = next ? next : text + strlen(text);
+    char id[24] = "", title[300] = "", page[400] = "", raw[600] = "", img[700];
+    const char *tagend = strchr(p, '>');
+    if (!tagend || tagend > end) tagend = end;
+    attr(p, tagend, "data-id=", id, sizeof id);
+    attr(p, tagend, "title=", title, sizeof title);
+    attr(p, tagend, "href=", page, sizeof page);
+    const char *im = strstr(p, "<img");
+    if (im && im < end) attr(im, end, "src=", raw, sizeof raw);
+    p = next;
+    if (!atoll(id) || strncmp(page, "https://hentaigasm.com/", 23) || strncmp(raw, "http", 4)) continue; // (its own posts: not its ads)
+    int dup = 0; // (its sidebar repeats some of the list's)
+    for (int k = 0; k < *n; k++) if (out[k].id == atoll(id)) dup = 1;
+    if (dup) continue;
+    spaces_enc(raw, img, sizeof img);
+    unent(title);
+    char tags[600];
+    words_of(title, tags, sizeof tags);
+    if (any_never(tags)) continue;
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.id = atoll(id);
+    q.width = 320; q.height = 180;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    q.rating = LV_R_EXPLICIT;
+    if (post_fill(&q, img, page, page, "", tags)) out[(*n)++] = q;
+  }
+  return out;
+}
+// 4chan: a board's catalog, pages of threads, each with its first picture and its latest replies'
+static struct { pthread_t t; int used, page; char q[128]; } fcq[8];
+static pthread_mutex_t fcq_mx = PTHREAD_MUTEX_INITIALIZER;
+static void fourchan_note(int page, const char *q) {
+  pthread_mutex_lock(&fcq_mx);
+  int k = 0;
+  for (k = 0; k < 8; k++) if (fcq[k].used && pthread_equal(fcq[k].t, pthread_self())) break;
+  if (k == 8) { for (k = 0; k < 8 && fcq[k].used; k++) {} if (k == 8) k = 0; }
+  fcq[k].used = 1; fcq[k].t = pthread_self(); fcq[k].page = page; snprintf(fcq[k].q, sizeof fcq[k].q, "%s", q);
+  pthread_mutex_unlock(&fcq_mx);
+}
+static int fc_post(const LvSite *s, const Json *j, int obj, long long thread, const char *words, LvPost *o) {
+  char ext[16], tim[32];
+  json_gs(j, obj, "ext", ext, sizeof ext);
+  json_gs(j, obj, "tim", tim, sizeof tim);
+  if (!tim[0] || (strcmp(ext, ".jpg") && strcmp(ext, ".png") && strcmp(ext, ".gif"))) return 0;
+  if (json_gn(j, obj, "filedeleted") > 0) return 0;
+  char board[16] = "h";
+  const char *sl = strrchr(s->base, '/');
+  if (sl) snprintf(board, sizeof board, "%s", sl + 1);
+  char file[200], prev[200], page[300], tags[600];
+  snprintf(file, sizeof file, "https://i.4cdn.org/%s/%s%s", board, tim, ext);
+  snprintf(prev, sizeof prev, "https://i.4cdn.org/%s/%ss.jpg", board, tim);
+  long long no = (long long)json_gn(j, obj, "no");
+  snprintf(page, sizeof page, "%s/thread/%lld#p%lld", s->page_base ? s->page_base : s->base, thread, no);
+  snprintf(tags, sizeof tags, "%s", words);
+  memset(o, 0, sizeof *o);
+  o->id = no;
+  o->width = (int)json_gn(j, obj, "w"); o->height = (int)json_gn(j, obj, "h");
+  snprintf(o->ext, sizeof o->ext, "%s", ext + 1);
+  o->rating = LV_R_EXPLICIT;
+  return post_fill(o, prev, file, page, page, tags);
+}
+static LvPost *fourchan_parse(const LvSite *s, const char *text, size_t len, int *n) {
+  int page = 1; char q[128] = "";
+  pthread_mutex_lock(&fcq_mx);
+  for (int i = 0; i < 8; i++) if (fcq[i].used && pthread_equal(fcq[i].t, pthread_self())) { page = fcq[i].page; snprintf(q, sizeof q, "%s", fcq[i].q); }
+  pthread_mutex_unlock(&fcq_mx);
+  for (char *c = q; *c; c++) if (*c == '_') *c = ' ';
+  Json j;
+  if (json_parse(&j, text, len) != 0) return NULL;
+  if (j.t[0].type != J_ARR) { json_free(&j); return NULL; }
+  LvPost *out = calloc(41, sizeof *out);
+  char *txt = malloc(4096), *words = malloc(600);
+  if (!out || !txt || !words) { free(out); free(txt); free(words); json_free(&j); return NULL; }
+  int match = 0, first = (page - 1) * 40;
+  for (int pg = 0; pg < j.t[0].size && *n < 40; pg++) {
+    int threads = json_get(&j, json_at(&j, 0, pg), "threads");
+    for (int t = 0; threads >= 0 && t < j.t[threads].size && *n < 40; t++) {
+      int th = json_at(&j, threads, t);
+      if (json_gn(&j, th, "sticky") > 0) continue;
+      // (the thread's words: its subject and its first post's text, tags stripped: what's searched and checked)
+      char sub[300], com[3000];
+      json_gs(&j, th, "sub", sub, sizeof sub);
+      json_gs(&j, th, "com", com, sizeof com);
+      size_t o = (size_t)snprintf(txt, 4096, "%s ", sub);
+      int in = 0;
+      for (const char *c = com; *c && o + 2 < 4096; c++) { if (*c == '<') in = 1; else if (*c == '>') { in = 0; txt[o++] = ' '; } else if (!in) txt[o++] = *c; }
+      txt[o] = 0;
+      unent(txt);
+      char low[4096];
+      words_of(txt, low, sizeof low);
+      if (any_never(low)) continue;
+      int ok = 1; char w[128]; const char *qp = q; int wn;
+      while (ok && sscanf(qp, "%127s%n", w, &wn) == 1) { qp += wn; if (!strcasestr(txt, w)) ok = 0; }
+      if (!ok) continue;
+      words_of(sub, words, 600);
+      long long thread = (long long)json_gn(&j, th, "no");
+      // (the thread's picture, then its latest replies')
+      int reps = json_get(&j, th, "last_replies");
+      int count = 1 + (reps >= 0 ? j.t[reps].size : 0);
+      for (int r = 0; r < count && *n < 40; r++) {
+        int obj = r == 0 ? th : json_at(&j, reps, r - 1);
+        LvPost p;
+        if (obj < 0 || !fc_post(s, &j, obj, thread, words, &p)) continue;
+        if (match++ < first) { free(p.preview); free(p.sample); free(p.file); free(p.page); free(p.source); free(p.tags); continue; }
+        out[(*n)++] = p;
+      }
+    }
+  }
+  free(txt); free(words);
+  json_free(&j);
+  return out;
+}
+// booru.org (Gelbooru 0.1): its list's thumbnails, each with its tags, score and rating in its title;
+// the picture itself is on the post's page (lv_item_check)
+static LvPost *booruorg_parse(const LvSite *s, const char *text, int ratings, int *n) {
+  static const char mark[] = "<span class=\"thumb\">";
+  int cap = 0;
+  for (const char *p = strstr(text, mark); p; p = strstr(p + 1, mark)) cap++;
+  LvPost *out = calloc(cap + 1, sizeof *out);
+  if (!out) return NULL;
+  for (const char *p = strstr(text, mark); p; ) {
+    const char *next = strstr(p + 1, mark);
+    const char *end = next ? next : text + strlen(text);
+    char id[24] = "", img[600] = "", title[2000] = "";
+    const char *a = strstr(p, "id=\"p");
+    if (a && a < end) sscanf(a + 5, "%23[0-9]", id);
+    const char *im = strstr(p, "<img");
+    if (im && im < end) { attr(im, end, "src=", img, sizeof img); attr(im, end, "title=", title, sizeof title); }
+    p = next;
+    if (!atoll(id) || strncmp(img, "http", 4)) continue;
+    unent(title);
+    int rating = strstr(title, "rating:Explicit") ? LV_R_EXPLICIT : strstr(title, "rating:Questionable") ? LV_R_QUESTIONABLE : LV_R_GENERAL;
+    if (!(ratings & rating)) continue;
+    const char *sc = strstr(title, "score:");
+    char *cut = strstr(title, " score:");
+    if (cut) *cut = 0;
+    char *t0 = title;
+    while (*t0 == ' ') t0++;
+    for (size_t tl = strlen(t0); tl && t0[tl - 1] == ' '; ) t0[--tl] = 0;
+    if (any_never(t0) || lv_booru_never_tags(t0)) continue;
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.id = atoll(id);
+    q.score = sc ? atoi(sc + 6) : 0;
+    q.rating = rating;
+    char page[300];
+    snprintf(page, sizeof page, "%s/index.php?page=post&s=view&id=%lld", s->base, q.id);
+    snprintf(q.ext, sizeof q.ext, "jpg");
+    if (post_fill(&q, img, page, page, page, t0)) out[(*n)++] = q;
+  }
+  return out;
+}
 int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
   char text[4000] = "", meta[1200];
   size_t o = 0;
@@ -668,10 +995,60 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
     }
     text[o] = 0;
   }
+  // (HentaiWorld: its tags in the page's data, {name:"Big Boobs",slug:"big-boobs"})
+  if (s->kind == BK_HWORLD) {
+    const char *tl = strstr(html, "tags:$R[");
+    const char *te = tl ? strstr(tl, "],") : NULL;
+    for (const char *t = tl; t && te && (t = strstr(t, "{name:\"")) && t < te && o + 2 < sizeof text; t += 7) {
+      char nm[96];
+      jsval(t, te, "{name:\"", nm, sizeof nm);
+      o += (size_t)snprintf(text + o, sizeof text - o, " %s", nm);
+      if (o >= sizeof text) o = sizeof text - 1;
+    }
+  }
+  // (booru.org: the post's tags, its page's title)
+  if (s->kind == BK_BOORUORG && post->tags && o + 2 < sizeof text) {
+    o += (size_t)snprintf(text + o, sizeof text - o, " %s", post->tags);
+    if (o >= sizeof text) o = sizeof text - 1;
+  }
   unent(text);
   char words[4000];
   words_of(text, words, sizeof words);
   if (any_never(words)) return 0;
+  // (Hentaigasm: its player's file: "https://...mp4", spaces in it)
+  if (s->kind == BK_HGASM) {
+    const char *f = strstr(html, "file: \"");
+    if (!f) f = strstr(html, "file:\"");
+    if (!f) return 0;
+    f = strchr(f, '"') + 1;
+    const char *fe = strchr(f, '"');
+    if (!fe || fe - f > 500 || strncmp(f, "http", 4)) return 0;
+    char raw[600], url[800];
+    memcpy(raw, f, (size_t)(fe - f)); raw[fe - f] = 0;
+    spaces_enc(raw, url, sizeof url);
+    char *d = sdup(url);
+    if (!d) return 0;
+    free(post->file);
+    post->file = d;
+    return 1;
+  }
+  // (booru.org: the picture, <img ... id="image">; the sample too, the list's being a thumbnail)
+  if (s->kind == BK_BOORUORG) {
+    const char *im = strstr(html, "id=\"image\"");
+    if (!im) return 0;
+    const char *st = im;
+    while (st > html && strncmp(st, "<img", 4)) st--;
+    char src[600], e[8];
+    if (!attr(st, im, "src=", src, sizeof src) || strncmp(src, "http", 4)) return 0;
+    ext_of(src, e);
+    if (!pic(src) && strcmp(e, "gif")) return 0;
+    char *d = sdup(src), *d2 = sdup(src);
+    if (!d || !d2) { free(d); free(d2); return 0; }
+    free(post->file); post->file = d;
+    free(post->sample); post->sample = d2;
+    snprintf(post->ext, sizeof post->ext, "%s", e);
+    return 1;
+  }
   // (HentaiOcean: its page names the file on its player's server, "...play?vid=<file>")
   if (s->kind == BK_HOCEAN) {
     const char *v = strstr(html, "/play?vid=");
@@ -698,8 +1075,11 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
   if (s->kind == BK_HWORLD || s->kind == BK_HCITY) {
     char mp4[600] = "";
     if (s->kind == BK_HWORLD) {
-      const char *v = strstr(html, "property=\"og:video\" content=");
-      if (v) attr(v, v + strlen(v), "content=", mp4, sizeof mp4);
+      // (its 480p MP4: the page's "contentUrl", else its player's mp4Url, else an og:video)
+      const char *v = strstr(html, "\"contentUrl\":\"");
+      if (v) jsval(v, v + 700, "\"contentUrl\":\"", mp4, sizeof mp4);
+      if (!strstr(mp4, ".mp4") && (v = strstr(html, "mp4Url:\""))) jsval(v, v + 700, "mp4Url:\"", mp4, sizeof mp4);
+      if (!strstr(mp4, ".mp4") && (v = strstr(html, "property=\"og:video\" content="))) attr(v, v + strlen(v), "content=", mp4, sizeof mp4);
     } else {
       // (the copy for phones, .../flv/0329/38347/mobile.mp4: about two thirds of the 480p one's size
       //  (69 MB against 106 for a 25-minute episode), so it's here and playing that much sooner)
@@ -1046,7 +1426,12 @@ static LvPost *booru_parse_all(const LvSite *s, const char *text, size_t len, in
   *n = 0;
   if (s->kind == BK_KVS) return kvs_parse(text, len, n);
   if (s->kind == BK_XV) return xv_parse(text, len, n);
-  if (s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY) return episodes_parse(s, text, n);
+  if (s->kind == BK_HWORLD) return hworld_parse(s, text, n);
+  if (s->kind == BK_HCLOUD || s->kind == BK_HCITY) return episodes_parse(s, text, n);
+  if (s->kind == BK_HMOON) return hmoon_parse(text, n);
+  if (s->kind == BK_HGASM) return hgasm_parse(text, n);
+  if (s->kind == BK_4CHAN) return fourchan_parse(s, text, len, n);
+  if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_HOCEAN) return hocean_parse(text, n);
   if (s->kind == BK_ESHUU || s->kind == BK_BOORUIO) return image_site_parse(s, text, len, ratings, n);
   Json j;

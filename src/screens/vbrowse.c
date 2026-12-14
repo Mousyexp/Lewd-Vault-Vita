@@ -11,11 +11,14 @@ static int vb_src = -1;
 typedef struct { const char *name, *site, *tags, *icon, *about; int blocked; } VSource;
 static const VSource VSRC_BUILTIN[] = {
   // (whole episodes, 8-10 minutes and longer: kept as a favourite or made available offline.
-  //  HentaiCity first, the default; HentaiWorld, the XVideos episode lists, Sakugabooru, Xbooru,
-  //  hanime.tv and MissAV taken off the list, 2026-11)
+  //  HentaiCity first, the default; the XVideos episode lists, Sakugabooru, Xbooru, hanime.tv and
+  //  MissAV taken off the list, 2026-11; HentaiWorld back, Hentai Moon and Hentaigasm added, 2026-12)
   {"HentaiCity", "HentaiCity", "", "hentaicity", "Hentai episodes, 8 min+", 0},
   {"HentaiOcean", "HentaiOcean", "", "hentaiocean", "Hentai episodes, new each day", 0},
   {"HentaiCloud", "HentaiCloud", "", "hentaicloud", "Hentai episodes, English subs", 0},
+  {"HentaiWorld", "HentaiWorld", "", "hentaiworld", "Hentai episodes, 480p", 0},
+  {"Hentai Moon", "Hentai Moon", "", "hentaimoon", "Hentai episodes, new each week", 0},
+  {"Hentaigasm", "Hentaigasm", "", "hentaigasm", "Hentai episodes and 3D, 720p", 0},
   {"R34V Longest", "Rule34Video", "longest", "rule34video", "The longest hentai videos", 0},
   {"Rule34Video", "Rule34Video", "hentai", "rule34video", "Hentai animations", 0},
   {"Genshin Impact", "Rule34Video", "genshin-impact", "r34anime", "Genshin animations (Rule34Video)", 0},
@@ -169,7 +172,7 @@ static int vsource_site(int k);
 static void vrows_for(int src) {
   int site = src >= 0 ? vsource_site(src) : -1, kind = site >= 0 ? LV_SITES[site].kind : -1;
   const char *tags = src >= 0 ? VSRC[src].tags : "";
-  int genres = kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_XV ||
+  int genres = kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_XV || kind == BK_HMOON || kind == BK_HGASM ||
                (kind == BK_KVS && tags && !strcmp(tags, "hentai"));
   const VRowDef *from = genres ? VROWS_GENRES : VROWS_ORDERS;
   vb_nrows = genres ? (int)(sizeof VROWS_GENRES / sizeof *VROWS_GENRES) : (int)(sizeof VROWS_ORDERS / sizeof *VROWS_ORDERS);
@@ -423,7 +426,7 @@ static int vsource_short(int k) {
   int site = vsource_site(k);
   if (site < 0) return 0;
   int kind = LV_SITES[site].kind;
-  if (kind == BK_XV || kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_HOCEAN) return 0;
+  if (kind == BK_XV || kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_HOCEAN || kind == BK_HMOON || kind == BK_HGASM) return 0;
   return !strstr(vsource_tags(k), "longest");
 }
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)
@@ -565,7 +568,7 @@ static int vb_series(const LvPost *p, int episode_site, char *key, size_t cap, i
   *ep = num;
   return 1;
 }
-static int vb_episode_site(void) { int st = vsource_site(vb_src); return st >= 0 && (lv_site_checks_items(&LV_SITES[st]) || LV_SITES[st].kind == BK_XV); }
+static int vb_episode_site(void) { int st = vsource_site(vb_src); return st >= 0 && (lv_site_checks_items(&LV_SITES[st]) || LV_SITES[st].kind == BK_XV || LV_SITES[st].kind == BK_HMOON); }
 // An episode site's row: one card a show, the others of it kept aside (from `from` on: what's new)
 static void vb_group(VRow *row, int from) {
   int es = vb_episode_site();
