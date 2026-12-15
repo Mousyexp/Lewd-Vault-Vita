@@ -5,11 +5,13 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
 
+// (BK_HMAMA: hentaimama.io: its episode pages checked; its MP4 found when played: the episode's players
+//  asked for (a form posted, lv_hmama_post/lv_hmama_embed), then the player's page read (lv_hmama_file))
 // (BK_MIO: miohentai.com, a WordPress site: its lists from the site's own JSON (wp-json), each episode's
 //  page naming its MP4 in data-video-src)
 // (BK_HMOON: hentai-moon.com, a KVS site with its own list pages: each video's page names its MP4s
@@ -101,3 +103,8 @@ int lv_xv_video(const char *html, char *out, size_t cap, int *never);
 int lv_is_long(const LvSite *s, const LvPost *p);
 int lv_booru_never_tags(const char *tags); // (1: one of the never-shown words, as a whole tag)
 int lv_ai_made(const char *tags); // (1: AI-made, by its tags or title: not offered)
+// HentaiMama: the episode page's post number (for its players); the player to read, from the players'
+// answer (JSON, iframes: its MP4 one first); the MP4 named on that player's page (480p first). 0: found.
+int lv_hmama_post(const char *html, char *id, size_t cap);
+int lv_hmama_embed(const char *json, char *url, size_t cap);
+int lv_hmama_file(const char *html, char *url, size_t cap);

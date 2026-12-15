@@ -317,7 +317,7 @@ own `inet_pton` (`src/core/net.c`): the Vita C library's answers -1 for a host n
 for "an IP address" and then sends no server name (SNI) in its TLS hello, which most sites refuse.
 
 **Favourites and long videos.** A long video (8 minutes or more, or from a source of whole episodes:
-**HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm** and **MioHentai** (its lists from the site's own JSON) (each episode's own page read before it's shown:
+**HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its 480p MP4 found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
 its title, description, categories or tags checked against the never-shown words, its MP4 found
 there; the answers kept for the session), Hentai Episodes and Uncensored Episodes (xvideos' hentai
 search of 10 minutes and longer), R34V Longest (Rule34Video's longest), **Hentai Moon** (a KVS site like

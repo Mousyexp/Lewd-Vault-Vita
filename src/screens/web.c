@@ -334,6 +334,31 @@ static struct { unsigned long long h; signed char ok; char *file; } icheck[ICHEC
 static pthread_mutex_t icmx = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long long page_hash(const char *s) { unsigned long long h = 1469598103934665603ull; while (*s) h = (h ^ (unsigned char)*s++) * 1099511628211ull; return h | 1; }
 // (one item's check: its page read and looked through, or the answer kept from before. 1 keep, 0 not)
+// HentaiMama: an episode's MP4: its page (for its players' number), its players asked for (a form
+// posted, as its own page does), then its MP4 player's page, which names the files
+static int hmama_video(LvHttp *h, const char *page, char *mp4, size_t cap, volatile int *cancel, const char **err) {
+  uint8_t *b = NULL;
+  size_t n = 0;
+  char id[24] = "", body[64], embed[1000] = "", ref[600];
+  int ok = lv_http_get(h, page, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b && lv_hmama_post((char *)b, id, sizeof id) == 0;
+  free(b); b = NULL;
+  if (!ok) return -1;
+  snprintf(body, sizeof body, "action=get_player_contents&a=%s", id);
+  snprintf(ref, sizeof ref, "Referer: %s", page);
+  const char *hd[] = {"Content-Type: application/x-www-form-urlencoded", "X-Requested-With: XMLHttpRequest", ref, NULL};
+  LvReq rq;
+  memset(&rq, 0, sizeof rq);
+  rq.method = "POST"; rq.headers = hd; rq.body = body; rq.body_len = strlen(body);
+  ok = lv_http_req(h, "https://hentaimama.io/wp-admin/admin-ajax.php", &rq, &b, &n, 1u << 20, cancel, err) == 200 && b && lv_hmama_embed((char *)b, embed, sizeof embed) == 0;
+  free(b); b = NULL;
+  if (!ok) { if (err) *err = "The episode has no player"; return -1; }
+  lv_http_set_referer(h, page);
+  ok = lv_http_get(h, embed, &b, &n, 2u << 20, cancel, NULL, err) == 200 && b && lv_hmama_file((char *)b, mp4, cap) == 0;
+  lv_http_set_referer(h, NULL);
+  free(b);
+  if (!ok && err) *err = "The episode has no file";
+  return ok ? 0 : -1;
+}
 static int check_one(LvHttp *h, const LvSite *s, LvPost *q) {
   unsigned long long ph = page_hash(q->page);
   int slot = (int)(ph % ICHECK_N), ok = -1;
@@ -815,7 +840,7 @@ static void *sample_main(void *arg) {
     int base_site = (site_asked >= 0 && site_asked < LV_NSITES) ? site_asked : job_q.site;
     int site_of_post = have && post.site1 > 0 && post.site1 <= LV_NSITES ? post.site1 - 1 : base_site;
     int site_kind = site_of_post >= 0 && site_of_post < LV_NSITES ? LV_SITES[site_of_post].kind : -1;
-    int kvs = site_kind == BK_KVS || site_kind == BK_XV || site_kind == BK_HMOON; // (a video whose MP4 is named on its page)
+    int kvs = site_kind == BK_KVS || site_kind == BK_XV || site_kind == BK_HMOON || site_kind == BK_HMAMA; // (a video whose MP4 is named on its page)
     *cancelp = 0;
     lv_http_progress_reset(&big_progress);
     pthread_mutex_unlock(&wmx);
@@ -836,8 +861,12 @@ static void *sample_main(void *arg) {
       size_t n = 0;
       const char *err = NULL;
       char mp4[1024];
-      int nev = 0, ok = lv_http_get(h, post.page, &b, &n, 3u << 20, cancelp, NULL, &err) == 200 && b && (site_kind == BK_XV ? lv_xv_video((char *)b, mp4, sizeof mp4, &nev) : lv_kvs_video((char *)b, mp4, sizeof mp4, &nev)) == 0;
-      free(b);
+      int nev = 0, ok;
+      if (site_kind == BK_HMAMA) ok = hmama_video(h, post.page, mp4, sizeof mp4, cancelp, &err) == 0;
+      else {
+        ok = lv_http_get(h, post.page, &b, &n, 3u << 20, cancelp, NULL, &err) == 200 && b && (site_kind == BK_XV ? lv_xv_video((char *)b, mp4, sizeof mp4, &nev) : lv_kvs_video((char *)b, mp4, sizeof mp4, &nev)) == 0;
+        free(b);
+      }
       if (ok) { free(post.file); post.file = strdup(mp4); ok = post.file != NULL; }
       if (!ok) {
         d.kind = save ? WD_SAVE : WD_SAMPLE;

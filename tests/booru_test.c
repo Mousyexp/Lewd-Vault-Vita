@@ -169,6 +169,38 @@ int main(void) {
       free(gq.file);
       free(gt);
     }
+    // HentaiMama: its episodes; a page's players' number, the MP4 player, its 480p file
+    {
+      LvSite hm = {"HentaiMama", BK_HMAMA, "https://hentaimama.io", NULL, 0, 0, NULL, NULL, NULL, 1};
+      char hu[600];
+      lv_booru_url_ex(&hm, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 2, hu, sizeof hu);
+      CHECK(!strcmp(hu, "https://hentaimama.io/episodes/page/2/"), "hmama url %s", hu);
+      lv_booru_url_ex(&hm, "elf", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 1, hu, sizeof hu);
+      CHECK(!hu[0], "hmama: no search");
+      char *ht = slurp("tests/booru/hmama_list.html", &n);
+      int hc = 0;
+      LvPost *hp = lv_booru_parse(&hm, ht, n, LV_R_ALL, &hc);
+      CHECK(hp && hc >= 20, "hmama cards %d", hc);
+      for (int k = 0; hp && k < hc; k++)
+        CHECK(hp[k].id > 0 && !strncmp(hp[k].page, "https://hentaimama.io/episodes/", 31) && !strncmp(hp[k].preview, "https://", 8) && lv_post_is_video(&hp[k]), "hmama card %d", k);
+      lv_posts_free(hp, hc);
+      free(ht);
+      ht = slurp("tests/booru/hmama_episode.html", &n);
+      char id[24];
+      CHECK(lv_hmama_post(ht, id, sizeof id) == 0 && !strcmp(id, "84626"), "hmama post %s", id);
+      LvPost hq = {0};
+      hq.file = strdup("x");
+      CHECK(lv_item_check(&hm, &hq, ht) == 1, "hmama check");
+      free(hq.file);
+      free(ht);
+      ht = slurp("tests/booru/hmama_players.json", &n);
+      char eu[1000];
+      CHECK(lv_hmama_embed(ht, eu, sizeof eu) == 0 && strstr(eu, "dt_embed=hls-mp4&p=") && !strchr(eu, '\\'), "hmama embed %s", eu);
+      free(ht);
+      ht = slurp("tests/booru/hmama_player.html", &n);
+      CHECK(lv_hmama_file(ht, eu, sizeof eu) == 0 && strstr(eu, "480p") && !strncmp(eu, "https://", 8) && !strchr(eu, '\\'), "hmama file %s", eu);
+      free(ht);
+    }
     // MioHentai: its posts as JSON (a search, Random further along); an episode's MP4
     {
       LvSite mh = {"MioHentai", BK_MIO, "https://miohentai.com", NULL, 0, 0, NULL, NULL, NULL, 1};
