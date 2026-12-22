@@ -145,6 +145,52 @@ jobs:
                   try: gdb.execute("add-symbol-file %s -o %#x" % (f, a), to_string=True)
                   except gdb.error as e: print(f, e)
           gdb.execute("bt 60")
+          # (after where.py) the functions of the chain in the emulator, with the texts they refer to, and the registers
+          import subprocess
+          base = maps[prog]
+          fdes = []
+          for l in subprocess.run(["objdump", "--dwarf=frames", prog], capture_output=True, text=True).stdout.splitlines():
+              m = re.search(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", l)
+              if m: fdes.append((int(m[1], 16), int(m[2], 16)))
+          segs = []
+          for l in subprocess.run(["readelf", "-lW", prog], capture_output=True, text=True).stdout.splitlines():
+              m = re.match(r"\s+LOAD\s+(0x\S+)\s+(0x\S+)\s+0x\S+\s+(0x\S+)", l)
+              if m: segs.append((int(m[2], 16), int(m[1], 16), int(m[3], 16)))
+          data = open(prog, "rb").read()
+          def text_at(va):
+              for v, o, n in segs:
+                  if v <= va < v + n:
+                      s = data[o + va - v:o + va - v + 160].split(b"\0")[0]
+                      if len(s) >= 4 and all(32 <= c < 127 for c in s): return s.decode()
+              return None
+          f = gdb.newest_frame()
+          done = set()
+          k = 0
+          while f is not None and k < 14:
+              pc = f.pc()
+              f.select()
+              print("\n=== frame %d, pc %#x (emulator %+#x)" % (k, pc, pc - base))
+              regs = {}
+              for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
+                  try: regs[r] = int(f.read_register(r)) & (2 ** 64 - 1)
+                  except (gdb.error, ValueError): pass
+              if k >= 5:
+                  for r, v in regs.items():
+                      try: w = struct.unpack("<24I", bytes(inf.read_memory(v, 96)))
+                      except gdb.error: w = None
+                      print("  %-4s %#x%s" % (r, v, "  -> " + " ".join("%08x" % x for x in w) if w else ""))
+              off = pc - base
+              fn = next((x for x in fdes if x[0] < off <= x[1]), None)
+              if 5 < k < 13 and fn and fn not in done:
+                  done.add(fn)
+                  d = subprocess.run(["objdump", "-d", "--no-show-raw-insn", "--start-address=%#x" % fn[0], "--stop-address=%#x" % min(fn[1], fn[0] + 0x3000), prog], capture_output=True, text=True).stdout
+                  print("  function %#x..%#x" % fn)
+                  for l in d.splitlines()[7:]:
+                      m = re.search(r"# ([0-9a-f]+)", l) or re.search(r"\$0x([0-9a-f]{6,})", l)
+                      t = text_at(int(m[1], 16)) if m else None
+                      print("  " + l.strip()[:110] + ('   "%s"' % t if t else ""))
+              f = f.older()
+              k += 1
           PY
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
@@ -155,7 +201,7 @@ jobs:
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
               ls -la squashfs-root squashfs-root/shared/bin | cut -c1-160
               sudo PROG="$(find "$PWD/squashfs-root/" -path '*shared/bin/Vita3K' | head -1)" gdb -batch -nx -ex "set confirm off" \
-                -ex "core-file $core" -x where.py 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-400 | head -300
+                -ex "core-file $core" -x where.py 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-330 | head -30000
             }
             exit 1
           }
