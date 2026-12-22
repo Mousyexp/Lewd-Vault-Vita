@@ -460,13 +460,13 @@ static void draw_viewer(void) {
       vctl_can_lock = 0;
       uint64_t d = lv_video_duration(vid);
       // the loop's ends, the speed, and what the buttons do
-      const float bw = W - 80 - 92;
-      if (d && ab_a >= 0) rrect(40 + bw * fminf(1, ab_a / (float)d) - 2, H - 36, 4, 18, 2, with_alpha(ACC2, a));
-      if (d && ab_b >= 0) rrect(40 + bw * fminf(1, ab_b / (float)d) - 2, H - 36, 4, 18, 2, with_alpha(ACC2, a));
+      if (d && ab_a >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_a / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
+      if (d && ab_b >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_b / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
+      const int ha = (int)(a * (1 - vc_grow)); // (none while it's being moved along the bar)
       char hint[96];
       snprintf(hint, sizeof hint, "%s\u2190\u2192 next  \u00b7  \u2191 speed  \u00b7  \u2193 A-B loop",
                lv_video_speed(vid) == 200 ? "2\u00d7  \u00b7  " : lv_video_speed(vid) == 400 ? "4\u00d7  \u00b7  " : "");
-      text_center(W / 2, H - 52, with_alpha(DIM, a), 13, hint);
+      if (ha > 0) text_center(W / 2, H - 52, with_alpha(DIM, ha), 13, hint);
     }
   }
 
@@ -481,6 +481,7 @@ static void draw_viewer(void) {
     int a = frame_no + 30 > chrome_until ? (int)((chrome_until - frame_no) * 8) : 240;
     if (a > 240 || a < 0) a = 240;
     grad(0, H - 90, W, 90, RGBA(0, 0, 0, 255), 0, 90 * a / 300, 0);
+    if (vid && !vid_clip) a = (int)(a * (1 - vc_grow)); // (the bar moved along: its own strip is there)
     // (the strip glides to the new one, the ones near the middle growing as they come to it, and the
     //  highlight gives a little bounce each time it lands on another)
     static float fs_pos = -100;
@@ -496,13 +497,13 @@ static void draw_viewer(void) {
       if (u >= 1) fs_changed = 0; else pop = sinf(u * 3.14159f) * (1 - u) * 0.12f;
     }
     // the highlight: in the middle, a rounded ring of the accent (a glow behind it), springing
-    {
+    if (a > 0) {
       float hs = 66 * (1 + pop), hx = W / 2.0f - hs / 2, hy = H - 14 - 66 / 2.0f - hs / 2 - lift;
       rrect(hx - 7, hy - 7, hs + 14, hs + 14, 16, with_alpha(ACC, a * 50 / 255));
       rrect(hx - 3, hy - 3, hs + 6, hs + 6, 13, with_alpha(ACC, a));
     }
     int c0 = (int)floorf(fs_pos + 0.5f);
-    for (int d = -7; d <= 7; d++) {
+    for (int d = -7; a > 0 && d <= 7; d++) {
       int k = c0 + d;
       if (k < 0 || k >= nshown) continue;
       float off = k - fs_pos, dist = fminf(1, fabsf(off));

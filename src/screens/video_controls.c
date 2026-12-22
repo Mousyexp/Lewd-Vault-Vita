@@ -148,9 +148,12 @@ static void vctl_flash_draw(void) {
 // left, a download button at the right; back ten, play/pause, on ten in the middle; the volume at the
 // top right. have: the share downloaded (0-1), or negative for all of it.
 #define VC_BAR_Y (H - 60) // (everything here about 1.6x the old size: easy to hit on the small screen)
+#define VC_BAR_X 28
+#define VC_BAR_W (W - 56)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
 static int vc_scrub; static float vc_scrub_f; // (moved along the bar: by a finger (1) or the left stick (2); where to)
 static unsigned vc_of, vc_from;               // (the video the controls are for, by its number; the frame it came)
+static float vc_grow;                         // (0-1: the bar grows as it's moved, and what its pictures would cover fades out)
 // (another video: whatever was moving the last one doesn't move it. Before, the next one went to the place
 //  under a finger still on the bar, or to where the last one had been let go of)
 static void vc_meet(const LvVideo *v) { if (vc_of != lv_video_id(v)) { vc_of = lv_video_id(v); vc_from = frame_no; vc_scrub = 0; } }
@@ -281,8 +284,7 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
   grad(0, H - 150, W, 150, RGBA(0, 0, 0, 255), 0, 150 * a / 240, 0);
   grad(0, 0, W, 70, RGBA(0, 0, 0, 255), 90 * a / 240, 0, 0);
   unsigned ink = with_alpha(TEXT, a);
-  // (moved along: the bar grows, and what the strip and the picture over it would cover fades out)
-  static float vc_grow; vc_grow += ((vc_scrub ? 1.0f : 0.0f) - vc_grow) * ease(0.3f);
+  vc_grow += ((vc_scrub ? 1.0f : 0.0f) - vc_grow) * ease(0.3f);
   if (vc_grow < 0.01f) vc_grow = 0;
   const int ra = (int)(a * (1 - vc_grow));
   // the middle: back ten, play/pause, on ten (bare, white, as the reference: no discs behind; each has a
@@ -331,7 +333,7 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     icon_sc(vctl_saved ? "check" : "save", dx, dy, 1.35f, vctl_saved ? RGBA(20, 12, 16, ra) : with_alpha(TEXT, ra));
   }
   // the bar: thick, the whole, what's here, what's played; under a finger it grows and follows it
-  const float bx = 28, bw = W - 56;
+  const float bx = VC_BAR_X, bw = VC_BAR_W;
   float th = 22 + vc_grow * 14, by = VC_BAR_Y - th / 2;
   float shown_f = vc_scrub ? vc_scrub_f : f;
   rrect(bx, by, bw, th, th / 2, with_alpha(TEXT, a / 4));
