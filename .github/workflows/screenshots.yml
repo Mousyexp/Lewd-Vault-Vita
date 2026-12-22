@@ -10,6 +10,10 @@ jobs:
   shoot:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # (no sound card there, and the player's clock is its sound: SDL's silent one, which keeps time)
+    env:
+      SDL_AUDIODRIVER: dummy
+      SDL_AUDIO_DRIVER: dummy
     steps:
       - uses: actions/checkout@v4
       - name: Latest VPKs built on this branch
@@ -54,17 +58,18 @@ jobs:
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDV00001 > ../shots/vita3k.log 2>&1 &)
           shot() { import -window root shots/full-$1.png; convert shots/full-$1.png -crop 960x544+160+128 +repage shots/$1.png || true; }
           tap() { xdotool mousemove $((160+$1)) $((128+$2)) mousedown 1; sleep 0.3; xdotool mouseup 1; }
+          key() { xdotool keydown $1; sleep 0.3; xdotool keyup $1; } # (held a moment: a frame can take that long here)
           sleep 60; shot 01-library
-          tap 683 32; sleep 3; shot 02-filters; xdotool key c; sleep 2
-          tap 813 32; sleep 3; shot 03-order; xdotool key c; sleep 2
+          tap 683 32; sleep 3; shot 02-filters; key c; sleep 2
+          tap 813 32; sleep 3; shot 03-order; key c; sleep 2
           # the video: playing; paused, its controls up; its bar dragged; let go of, playing from there
           tap 330 150; sleep 12; shot 04-video
-          xdotool key x; sleep 3; shot 05-controls
+          key x; sleep 3; shot 05-controls
           at() { xdotool mousemove $((160+$1)) $((128+484)); }
           at 208; xdotool mousedown 1; sleep 0.5
           for x in $(seq 208 12 568); do at $x; sleep 0.1; done
           sleep 2; shot 06-dragged; xdotool mouseup 1; sleep 3
-          xdotool key x; sleep 6; shot 07-from-there
+          key x; sleep 6; shot 07-from-there
           pkill -f LWDV00001 || true
       # (the kit runs them by itself when tk_autorun.txt names them, and says when it's done)
       - name: The test kit's video and save tests
