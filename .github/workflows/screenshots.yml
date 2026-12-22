@@ -113,12 +113,68 @@ jobs:
           sed -i '/^log-/d' ~/.config/Vita3K/config.yml; printf 'log-imports: true\nlog-exports: false\nlog-level: 0\n' >> ~/.config/Vita3K/config.yml; cat ~/.config/Vita3K/config.yml
           rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
           sudo sysctl -q kernel.core_pattern=/tmp/core.%p; ulimit -c unlimited
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
+          cat > trace.py <<'PY'
+          # (attached to the running emulator) every list of drawing commands it takes, counted; the odd ones shown
+          import gdb, os, struct, time
+          from collections import Counter, deque
+          prog, pid = os.environ["PROG"], int(os.environ["PID"])
+          head = open(prog, "rb").read(64)
+          mem = os.open("/proc/%d/mem" % pid, os.O_RDONLY)
+          base = None
+          for l in open("/proc/%d/maps" % pid):
+              a = int(l.split("-")[0], 16)
+              try:
+                  if os.pread(mem, 64, a) == head: base = a; break
+              except OSError: pass
+          print("the emulator at %#x" % base)
+          for s in ("SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGPIPE", "SIGUSR1", "SIGUSR2", "SIGALRM"): gdb.execute("handle %s nostop noprint pass" % s, to_string=True)
+          OP = {2: "map", 3: "unmap", 4: "draw", 5: "copy", 6: "downscale", 7: "fill", 8: "nop", 9: "state", 10: "context", 11: "sync", 12: "flush", 13: "signal", 14: "wait", 15: "notify", 16: "frame", 17: "endtarget", 18: "endcontext"}
+          t0, before, kinds, lines, broken = time.time(), None, Counter(), deque(maxlen=260), 0
+          def show(b): return "%s/%d%s %s" % (OP.get(b[0], b[0]), b[1], " %d" % struct.unpack_from("<H", b, 2)[0] if b[0] == 9 else "", " ".join("%x" % v for v in struct.unpack_from("<5I", b, 4)))
+          class Lists(gdb.Breakpoint):
+              def stop(self):
+                  global before, broken
+                  try:
+                      r12 = int(gdb.parse_and_eval("(unsigned long)$r12"))
+                      first, last, ctx = struct.unpack("<3Q", os.pread(mem, 24, r12))
+                      c, n, all_ = first, 0, []
+                      while c and n < 100000:
+                          b = os.pread(mem, 0x38, c)
+                          all_.append(b); n += 1
+                          c = struct.unpack_from("<Q", b, 0x30)[0]
+                      ops = Counter(OP.get(b[0], b[0]) for b in all_)
+                      line = "%8.3f %5d commands, first %#x, context %#x, %d of the app's own: %s" % (time.time() - t0, n, first, ctx, sum(1 for b in all_ if not b[1] & 1), " ".join("%s %d" % (k, v) for k, v in ops.items()))
+                      kind = "whole" if ops["context"] and ops["sync"] else "the first part" if ops["context"] else "the rest" if ops["sync"] else "of drawings alone" if ops["draw"] or ops["state"] else "other: " + " ".join(sorted(map(str, ops)))
+                      kinds[kind] += 1
+                      lines.append(line + " (" + kind + ")")
+                      if kind in ("the first part", "the rest", "of drawings alone"):
+                          broken += 1
+                          if broken < 60:
+                              print("ODD " + line + " (" + kind + ")")
+                              for b in all_[:7]: print("      starts " + show(b))
+                              for b in all_[-7:]: print("      ends   " + show(b))
+                              gdb.flush()
+                      before = all_
+                  except Exception as e: print("?", repr(e))
+                  return False
+          Lists("*%#x" % (base + 0x1024b1b), internal=True).silent = True
+          try: gdb.execute("continue")
+          except gdb.error as e: print("ended:", e)
+          print("the lists taken:", dict(kinds))
+          print("the last ones:"); print("\n".join(lines))
+          try: gdb.execute("bt 24")
+          except gdb.error as e: print(e)
+          PY
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
+          sleep 5; for p in $(pgrep -f LWDT00001); do sudo grep -q libQt6Core "/proc/$p/maps" && pid=$p; done; echo "attached to $pid"
+          (sudo PID="$pid" PROG="$(find "$PWD/squashfs-root/" -path '*shared/bin/Vita3K' | head -1)" gdb -p "$pid" -batch -nx -ex "set confirm off" -ex "set pagination off" -x trace.py > trace.txt 2>&1 &)
           for i in $(seq 72); do
             sleep 5
             [ -f "$data/reports/autorun-done.txt" ] && break
             pgrep -f LWDT00001 >/dev/null || { echo "the emulator is gone"; break; }
           done
+          sleep 3; echo "the lists:"; grep -v "^\[New LWP\|^warning\|^\[Thread" trace.txt | cut -c1-300 | head -6000
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
           cat > where.py <<'PY'
