@@ -68,14 +68,22 @@ jobs:
           tap 683 32; sleep 3; shot 02-filters; key c; sleep 2
           tap 813 32; sleep 3; shot 03-order; key c; sleep 2
           # the video: playing; paused, its controls up; its bar dragged; let go of, playing from there
-          tap 330 150; sleep 12; shot 04-video
-          key x; sleep 3; shot 05-controls
+          tap 330 150; sleep 12; shot 04-video; sleep 1; shot 04-video-later
+          key x; sleep 3; shot 05-controls; sleep 1; shot 05-controls-later
           at() { xdotool mousemove $((160+$1)) $((128+484)); }
           at 208; xdotool mousedown 1; sleep 0.5
           for x in $(seq 208 12 568); do at $x; sleep 0.1; done
           sleep 2; shot 06-dragged; xdotool mouseup 1; sleep 3
-          key x; sleep 6; shot 07-from-there
+          key x; sleep 6; shot 07-from-there; sleep 1; shot 07-from-there-later
+          pgrep -f LWDV00001 >/dev/null && echo "the app still runs" || echo "the app is gone"
           pkill -f LWDV00001 || true
+          # (between the controls: what the video's six bars look like, and how much of it changed in a second)
+          area() { convert shots/$1.png -crop 960x300+0+120 +repage $2; }
+          for s in 04-video 05-controls 07-from-there; do
+            area $s a.png; area $s-later b.png
+            echo "$s: $(convert a.png -resize 6x1! -depth 8 txt:- | grep -o '#[0-9A-F]*' | tr '\n' ' '), $(compare -metric AE -fuzz 10% a.png b.png null: 2>&1 || true) pixels changed"
+          done
+          grep -v "|T|\||I|" shots/vita3k.log | tail -40
       # (the kit runs them by itself when tk_autorun.txt names them, and says when it's done)
       - name: The test kit's video and save tests
         env:
@@ -84,13 +92,21 @@ jobs:
         run: |
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           data="$HOME/.local/share/Vita3K/Vita3K/ux0/data/LWDV00001"
-          (cd squashfs-root && timeout 60 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
+          (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
           rm -rf "$data/reports"; printf 'vidfmt save exit\n' > "$data/tk_autorun.txt"
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
-          for i in $(seq 72); do [ -f "$data/reports/autorun-done.txt" ] && break; sleep 5; done
+          for i in $(seq 72); do
+            sleep 5
+            [ -f "$data/reports/autorun-done.txt" ] && break
+            pgrep -f LWDT00001 >/dev/null || { echo "the emulator is gone"; break; }
+          done
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
-          [ -f "$data/reports/autorun-done.txt" ] || { echo "the kit didn't finish its tests"; exit 1; }
+          [ -f "$data/reports/autorun-done.txt" ] || {
+            echo "the kit didn't finish its tests. The end of its log:"; tail -60 "$data/log.txt"
+            echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
+            exit 1
+          }
           sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt
           grep -q PASS kit.txt && ! grep -E "FAIL|NOT|no vault" kit.txt
       - uses: actions/upload-artifact@v4
