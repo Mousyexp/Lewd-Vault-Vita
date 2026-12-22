@@ -125,24 +125,28 @@ static vita2d_texture *cell_copy(vita2d_texture *c, int maxs) {
 }
 
 // A window's backdrop: what was on screen, blurred, then dimmed. The frame on the display when the
-// window opened is read once (the front buffer: a few ms), shrunk eight times by averaging, blurred
-// once more there, and drawn stretched back with smooth filtering: a soft frosted copy behind it.
+// window opened is read once (a few ms), shrunk eight times by averaging, blurred once more there,
+// and drawn stretched back with smooth filtering: a soft frosted copy behind it.
 #define BLUR_W 240
 #define BLUR_H 136
-#define FB_STRIDE 960 // (vita2d's display buffers: rows of exactly 960 pixels; reading them as 1024 sheared every row)
 static vita2d_texture *blur_tex;
 static unsigned blur_last;
 static void blur_snap(void) {
-  // (the GPU finishes what it was given first: read while it was still drawing, the copy came out in
-  //  bands, part this frame and part an older one)
-  vita2d_wait_rendering_done();
-  const uint32_t *fb = vita2d_get_current_fb();
-  if (!fb) return;
+  // (the frame the display was given last: a whole one, and nothing's drawn into it before this one is
+  //  handed over. Not the last one drawn (vita2d_get_current_fb): the GPU may still be at it, the copy came
+  //  out in bands, and it can't be waited for here, in the middle of a frame's drawing: sceGxmFinish isn't
+  //  for there, and Vita3K then lost what the frame had drawn so far, and could crash)
+  SceDisplayFrameBuf on;
+  memset(&on, 0, sizeof on);
+  on.size = sizeof on;
+  if (sceDisplayGetFrameBuf(&on, SCE_DISPLAY_SETBUF_NEXTFRAME) < 0 || !on.base || on.width < W || on.height < H) return;
+  const uint32_t *fb = on.base;
+  const size_t stride = on.pitch; // (vita2d's: 960)
   // (the same screen as the last blur, as when a menu is opened again or Filter follows Sort: that
   //  blur, as it is; 256 pixels looked at to know)
   static uint32_t blur_fp;
   uint32_t fp = 2166136261u;
-  for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) { fp ^= fb[(size_t)(y * 34 + 17) * FB_STRIDE + x * 60 + 30]; fp *= 16777619u; }
+  for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) { fp ^= fb[(size_t)(y * 34 + 17) * stride + x * 60 + 30]; fp *= 16777619u; }
   if (blur_tex && fp == blur_fp) return;
   blur_fp = fp;
   if (!blur_tex) {
@@ -155,7 +159,7 @@ static void blur_snap(void) {
   //  out as a smooth Gaussian, no blocks or streaks when stretched back)
   static uint16_t ch[3][BLUR_W * BLUR_H], tmp[BLUR_W * BLUR_H];
   for (int by = 0; by < BLUR_H; by++) {
-    const uint32_t *r1 = fb + (size_t)(by * 4 + 1) * FB_STRIDE, *r3 = r1 + 2 * FB_STRIDE;
+    const uint32_t *r1 = fb + (size_t)(by * 4 + 1) * stride, *r3 = r1 + 2 * stride;
     for (int bx = 0; bx < BLUR_W; bx++) {
       uint32_t c0 = r1[bx * 4], c1 = r1[bx * 4 + 2], c2 = r3[bx * 4 + 1], c3 = r3[bx * 4 + 3];
       unsigned r = (c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255);
@@ -191,9 +195,9 @@ static void blur_snap(void) {
     }
   }
   uint8_t *d = vita2d_texture_get_datap(blur_tex);
-  unsigned stride = vita2d_texture_get_stride(blur_tex);
+  unsigned ds = vita2d_texture_get_stride(blur_tex);
   for (int y = 0; y < BLUR_H; y++) {
-    uint32_t *o = (uint32_t *)(d + (size_t)y * stride);
+    uint32_t *o = (uint32_t *)(d + (size_t)y * ds);
     for (int x = 0; x < BLUR_W; x++) { int i = y * BLUR_W + x; o[x] = RGBA(ch[0][i] >> 8, ch[1][i] >> 8, ch[2][i] >> 8, 255); }
   }
 }
@@ -201,7 +205,7 @@ static void blur_snap(void) {
 //  fade: 0-1 as it comes in)
 static int backdrop_light; // (set by a window for one call: half the blur, a third of the dim; the filter and sort menus)
 static void popup_backdrop(int a, float fade) {
-  if (frame_no - blur_last > 2) blur_snap(); // (just opened: what's behind it now)
+  if (frame_no - blur_last > 3) blur_snap(); // (just opened: what's behind it now. The display can be three frames behind: a window closed since then could still be on it)
   blur_last = frame_no;
   if (fade > 1) fade = 1;
   float bl = 1;
