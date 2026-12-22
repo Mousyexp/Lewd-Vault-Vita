@@ -8,6 +8,13 @@ on:
       build:
         description: "Another branch's build instead (main: to compare with)"
         default: ''
+      kit:
+        description: "Only the test kit's tests, no screenshots"
+        type: boolean
+        default: false
+      tests:
+        description: "The test kit's tests"
+        default: vidfmt save
 permissions:
   actions: read
   contents: read
@@ -51,7 +58,7 @@ jobs:
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
           sleep 2
-          (cd squashfs-root && timeout 90 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/vpk/*.vpk || true)
+          ${{ inputs.kit }} || (cd squashfs-root && timeout 90 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/vpk/*.vpk || true)
           ux0="$HOME/.local/share/Vita3K/Vita3K/ux0"
           mkdir -p "$ux0/data/LewdVault" "$ux0/data/LWDV00001"
           cp -r tests/fixtures/golden-vault "$ux0/data/LewdVault/Lewd Vault"
@@ -61,6 +68,7 @@ jobs:
             -b:v 600k -g 90 -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart "$ux0/data/LewdVault/Lewd Vault/Clips/000124_261016_v013_Clips.mp4"
           printf 'vault=ux0:data/LewdVault/Lewd Vault\nlocal_vault=ux0:data/LewdVault/Lewd Vault\nonboarded=1\n' > "$ux0/data/LWDV00001/config.txt"
       - name: Shoot
+        if: ${{ !inputs.kit }}
         env:
           DISPLAY: ":9"
           SHARUN_ALLOW_SYS_VKICD: "1"
@@ -96,11 +104,13 @@ jobs:
         env:
           DISPLAY: ":9"
           SHARUN_ALLOW_SYS_VKICD: "1"
+          TESTS: ${{ inputs.tests }}
         run: |
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           data="$HOME/.local/share/Vita3K/Vita3K/ux0/data/LWDV00001"
           (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
-          rm -rf "$data/reports"; printf 'vidfmt save exit\n' > "$data/tk_autorun.txt"
+          rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
+          sudo sysctl -q kernel.core_pattern=/tmp/core.%p; ulimit -c unlimited
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
           for i in $(seq 72); do
             sleep 5
@@ -112,6 +122,13 @@ jobs:
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
+            # (it crashed: in which functions, by the names its libraries give them)
+            core=$(ls /tmp/core.* 2>/dev/null | head -1)
+            [ -z "$core" ] || {
+              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
+              sudo gdb -batch -nx -ex "bt 40" -ex "info registers" -ex "info sharedlibrary" -ex "info proc mappings" \
+                "$(find "$PWD/squashfs-root" -name 'ld-linux*' | head -1)" "$core" 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-240 | head -900
+            }
             exit 1
           }
           sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt
