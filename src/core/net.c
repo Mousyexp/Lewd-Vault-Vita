@@ -242,7 +242,7 @@ int lv_net_base(void) {
 // All of it, with libcurl and OpenSSL (seconds on a cold start): only ever on the threads that fetch,
 // the first time one does (perform), never on the drawing thread, and never before anything's fetched
 int lv_net_init(void) {
-  if (up) return 0;
+  if (__atomic_load_n(&up, __ATOMIC_ACQUIRE)) return 0;
   if (lv_net_base() < 0) return -1;
   pthread_mutex_lock(&init_mx);
   int r = up ? 0 : net_init_locked();
@@ -251,7 +251,7 @@ int lv_net_init(void) {
 }
 static int net_init_locked(void) {
   curl_global_init(CURL_GLOBAL_ALL);
-  up = 1;
+  __atomic_store_n(&up, 1, __ATOMIC_RELEASE); // (lv_net_init looks without the lock)
   return 0;
 }
 
@@ -652,8 +652,8 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   sp->code = -1; // (until curl has tried: no network, offline)
   why[0] = 0;
   if (err) *err = why;
-  if (!up) lv_net_init(); // (the first request: libcurl and OpenSSL started here, on this worker)
-  if (!up || !h) { snprintf(why, sizeof why, "No network"); return -1; }
+  // (the first request: libcurl and OpenSSL started here, on this worker)
+  if (lv_net_init() < 0 || !h) { snprintf(why, sizeof why, "No network"); return -1; }
   // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
   if (!lv_net_online()) { snprintf(why, sizeof why, "Offline: turn on Wi-Fi in the Vita's settings"); return -1; }
   // (woken up since the last request: a fresh handle, no connections from before)
@@ -697,7 +697,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
                    "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ALL:!COMPLEMENTOFDEFAULT:!eNULL");
   curl_easy_setopt(c, CURLOPT_TLS13_CIPHERS, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384");
 #endif
-  if ((ca_tried && ca_meth) || ca_load() == 0) {
+  if (ca_load() == 0) {
     curl_easy_setopt(c, CURLOPT_CAINFO, NULL);
     curl_easy_setopt(c, CURLOPT_CAPATH, NULL);
     curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, ca_into_ctx);
