@@ -290,8 +290,10 @@ static int cmp_u64(const void *a, const void *b) {
   return x < y ? -1 : x > y;
 }
 static unsigned saved_ver; // (one more with each save: is_saved's answers kept until then)
+static int saved_vgen;     // (the vault they were read from, as it was)
 static void saved_build(void) {
   free(saved_src);
+  saved_vgen = vgen;
   capsaved = vault.n + 64;
   saved_src = malloc(capsaved * sizeof *saved_src);
   nsaved = 0;
@@ -300,16 +302,20 @@ static void saved_build(void) {
   for (int i = 0; i < vault.n; i++) if (vault.items[i].source[0]) saved_src[nsaved++] = fnv64(vault.items[i].source);
   qsort(saved_src, nsaved, sizeof *saved_src, cmp_u64);
 }
+// (read again once another vault was opened or something was deleted: what's gone can be saved again)
+static void saved_look(void) { if (loaded_vault && (!saved_src || saved_vgen != vgen)) saved_build(); }
 static int is_saved(const LvPost *p) {
+  saved_look();
   if (!saved_src) return 0;
-  // (asked for every card on screen every frame: the answer kept per post, keyed by its page string
-  //  and the saves' count; a hash and a search only when either changed)
-  static struct { const char *page; unsigned ver; signed char ans; } memo[256];
-  unsigned slot = ((uintptr_t)p->page >> 3) & 255;
-  if (memo[slot].page == p->page && memo[slot].ver == saved_ver) return memo[slot].ans;
+  // (asked for every card on screen every frame: what the search found kept until the next save. By what
+  //  the page's address says, not by where it lies in memory: the next search's posts come to lie in the
+  //  same places, and one of them was then "already in your vault" because the one before it was)
+  static struct { unsigned long long h; unsigned ver; signed char ans; } memo[256];
   unsigned long long h = fnv64(p->page);
+  unsigned slot = (unsigned)h & 255;
+  if (memo[slot].h == h && memo[slot].ver == saved_ver) return memo[slot].ans;
   int ans = bsearch(&h, saved_src, nsaved, sizeof h, cmp_u64) != NULL;
-  memo[slot].page = p->page; memo[slot].ver = saved_ver; memo[slot].ans = (signed char)ans;
+  memo[slot].h = h; memo[slot].ver = saved_ver; memo[slot].ans = (signed char)ans;
   return ans;
 }
 static void saved_add(const char *src) {
@@ -3289,7 +3295,7 @@ static void draw_web(void) {
   if (bs_live) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.tcount = 0; in.dbl = 0; }
   add_site_poll();
   if (add_state == 1) { rrect(W - 210, H - BAR - 52, 194, 40, 20, with_alpha(SURF2, 240)); spinner(W - 186, H - BAR - 32, 10); text(W - 166, H - BAR - 26, DIM, 14, "Looking at the site\u2026"); }
-  if (!saved_src && loaded_vault) saved_build();
+  saved_look();
   PT("saved_build");
   if (!nposts && !wloading && !wend && !werr[0]) {
     web_search();

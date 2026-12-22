@@ -2,8 +2,9 @@
 // which can lose a wake-up: its sem_post counts the system's semaphore up even when nobody waits for it,
 // so the gate inside that holds a thread back from waiting again until the others have woken stays open,
 // and it takes the wake-up of one that's only just falling asleep. That one then slept on until the next
-// signal: a save, a page or a video that stood still. It also woke every waiting thread 2,000 times a
-// second, to see whether it was cancelled (nothing here cancels a thread, nor do the libraries).
+// signal (one save in eleven hung like that in the test kit's save test, in Vita3K). It also woke every
+// waiting thread 2,000 times a second, to see whether it was cancelled (nothing here cancels a thread,
+// nor do the libraries).
 //
 // Here each waiting thread has a semaphore of its own, and they're woken in the order they came: a signal
 // is for one thread, nobody else can take it, and until then that thread sleeps.

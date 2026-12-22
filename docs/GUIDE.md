@@ -616,8 +616,8 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
   per frame. A rounded box is one draw (`stretched` in `app/text.c`), and so is each mark of the video
   controls, drawn once into a small picture as the app starts (`Mark` in `screens/video_controls.c`).
 - **Threads waiting for each other:** the app has its own condition variables (`core/cond.c`). VitaSDK's
-  lose a wake-up now and then (a save or a page then hung until something else woke its thread), and
-  wake every waiting thread 2,000 times a second, about ten of them all the while a video plays.
+  lose a wake-up now and then (a save hung until something else woke its thread), and wake every
+  waiting thread 2,000 times a second, about ten of them all the while a video plays.
 - **The video player:** the sound is the clock. Pictures are decoded ahead on a thread of their own
   and each is shown on the screen its time falls on (`media/pace.h`). Behind, pictures nothing else
   needs aren't decoded at all; after a seek, sound and picture start together.
