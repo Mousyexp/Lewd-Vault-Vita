@@ -121,6 +121,7 @@ jobs:
           (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
           rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
+          (while sleep 0.1; do cmp -s "$data/save_trail.txt" last.txt || { cp "$data/save_trail.txt" last.txt; echo "--- $(date +%T.%N | cut -c1-12)"; cat last.txt; }; done > trails.txt 2>/dev/null &)
           for i in $(seq 72); do
             sleep 5
             [ -f "$data/reports/autorun-done.txt" ] && break
@@ -133,6 +134,7 @@ jobs:
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
             exit 1
           }
+          echo "the trails:"; cat trails.txt; echo "the log:"; cat "$data/log.txt" | tail -300
           sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt
           grep -q PASS kit.txt && ! grep -E "FAIL|NOT|no vault" kit.txt
       - uses: actions/upload-artifact@v4
