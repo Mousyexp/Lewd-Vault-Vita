@@ -80,7 +80,9 @@ jobs:
           for i in $(seq 72); do [ -f "$data/reports/autorun-done.txt" ] && break; sleep 5; done
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
-          cat "$data"/reports/test-*.txt | sed -n '/^== /,$p' | head -40
+          [ -f "$data/reports/autorun-done.txt" ] || { echo "the kit didn't finish its tests"; exit 1; }
+          sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt
+          grep -q PASS kit.txt && ! grep -E "FAIL|NOT|no vault" kit.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
