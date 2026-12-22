@@ -95,16 +95,6 @@ static void pin_to_core(int core) {
   int mask = core <= 0 ? SCE_KERNEL_CPU_MASK_USER_0 : (SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), mask);
 }
-// A thread's wait for a condition is one wait. VitaSDK's pthread library makes it out of slices of half
-// a millisecond, to see between two of them whether the thread was cancelled: every thread with nothing
-// to do woke 2,000 times a second, about ten of them all the while a video plays. Nothing here cancels a
-// thread (nor do the libraries), so this takes its place, with the library's own wait for a thread that
-// can't be cancelled. (The app's own code is linked first, and the first one counts: CMakeLists.txt.)
-int pte_osSemaphorePend(int sem, unsigned *ms);
-int pte_osSemaphoreCancellablePend(int sem, unsigned *ms) {
-  unsigned least = 1; // (0: its time is up already)
-  return pte_osSemaphorePend(sem, ms && !*ms ? &least : ms);
-}
 // The C heap: 128 MB. Measured in use: a few MB browsing, ~30 MB at most while a big picture is
 // decoded (a vault of 10,000 items adds a few MB of strings). What it doesn't take is left to the
 // textures that don't fit in video memory (tex_new), the video player and the system: a Vita app has

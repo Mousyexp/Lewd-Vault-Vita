@@ -40,6 +40,8 @@ for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videode
   psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
   mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
 done
+# (the threads' waiting for each other)
+build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
 if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h vpx/vpx_decoder.h; then
   build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lvpx -lpthread

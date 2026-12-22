@@ -615,6 +615,9 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
   AI-made check runs once per post as it's read (and once over favourites when they load), never
   per frame. A rounded box is one draw (`stretched` in `app/text.c`), and so is each mark of the video
   controls, drawn once into a small picture as the app starts (`Mark` in `screens/video_controls.c`).
+- **Threads waiting for each other:** the app has its own condition variables (`core/cond.c`). VitaSDK's
+  lose a wake-up now and then (a save or a page then hung until something else woke its thread), and
+  wake every waiting thread 2,000 times a second, about ten of them all the while a video plays.
 - **The video player:** the sound is the clock. Pictures are decoded ahead on a thread of their own
   and each is shown on the screen its time falls on (`media/pace.h`). Behind, pictures nothing else
   needs aren't decoded at all; after a seek, sound and picture start together.
@@ -711,6 +714,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/net.c` | libcurl over the Vita's network |
+| `core/cond.c` | Condition variables, in place of the pthread library's |
 | `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c` | WebP/JPEG/PNG to pixels at the size they're shown |
@@ -745,6 +749,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
+| `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |

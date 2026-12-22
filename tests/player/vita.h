@@ -1,12 +1,12 @@
-// The little of the Vita's system that src/media/video.c and src/core/net.c use, for their tests on a
-// PC (player_test.c, net_test.c): what the SDK's headers declare (run.sh gives this file their names:
-// psp2/audioout.h, vita2d.h...).
+// The little of the Vita's system that src/media/video.c, src/core/net.c and src/core/cond.c use, for
+// their tests on a PC (player_test.c, net_test.c, cond_test.c): what the SDK's headers declare (run.sh
+// gives this file their names: psp2/audioout.h, vita2d.h...).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
 typedef int SceUID;
-typedef unsigned SceSize;
+typedef unsigned SceSize, SceUInt;
 typedef int64_t SceOff;
 typedef uintptr_t SceAvPlayerHandle; // (an address: wider here)
 
@@ -23,6 +23,11 @@ int sceKernelChangeThreadPriority(SceUID t, int prio);
 SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt);
 int sceKernelStartThread(SceUID t, SceSize n, void *arg);
 int sceKernelExitDeleteThread(int r);
+SceUID sceKernelCreateSema(const char *name, SceUInt attr, int val, int max, void *opt);
+int sceKernelDeleteSema(SceUID s);
+int sceKernelSignalSema(SceUID s, int n);
+int sceKernelWaitSema(SceUID s, int n, SceUInt *us);
+int sceKernelPollSema(SceUID s, int n);
 SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt);
 int sceKernelGetMemBlockBase(SceUID m, void **base);
 int sceKernelFreeMemBlock(SceUID m);

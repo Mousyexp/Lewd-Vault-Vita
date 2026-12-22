@@ -39,7 +39,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--al
 # drawing, tested on the PC by tests/run.sh) and src/media (pictures, videos, sounds) compile on their own.
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
-  src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/drive.c src/core/mediainfo.c
+  src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/drive.c src/core/mediainfo.c src/core/cond.c
   src/media/image.c src/media/video.c src/media/stream.c src/media/sfx.c
   src/third_party/qrcodegen.c)
 # Google Drive: a build can carry a "TVs and Limited Input devices" key of the PC's Google Cloud project
