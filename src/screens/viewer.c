@@ -221,10 +221,8 @@ static void closer_start(void) {
   pthread_attr_setstacksize(&at, 512 * 1024); // (it opens videos: FFmpeg and libvpx want room)
   closer_on = pthread_create(&t, &at, closer_main, NULL) == 0 ? 1 : -1;
 }
-static const void *vs_of; // (the video the scrub strip's frames are of: forgotten when it closes)
 static void videos_close_now(void) {
   if (!nclosing) return;
-  for (int k = 0; k < nclosing; k++) if (closing[k] == vs_of) vs_of = NULL;
   closer_start();
   pthread_mutex_lock(&cmx);
   int64_t now = (int64_t)sceKernelGetProcessTimeWide();

@@ -531,6 +531,18 @@ static void t_grow_loop(void) { // (a clip that comes slowly: round again whole 
   grow_end();
 }
 
+static void t_ids(void) { // (each one opened is told apart from the last, which often had the same address)
+  unsigned was = 0;
+  CHECK(lv_video_id(NULL) == 0, "no video has a number");
+  for (int k = 0; k < 3; k++) {
+    if (!open_it("a.mov", 30, 0)) return;
+    unsigned id = lv_video_id(V);
+    CHECK(id && id != was, "the last one's number: %u", id);
+    was = id;
+    close_it();
+  }
+}
+
 // ---- anything at any time ----
 static void t_any(void) {
   static const char *const names[] = {"a.mov", "vp9.mkv", "mp4v.avi", "clip.mov", "shortsnd.mov", "mute.mov", "hole.mkv", "longgop.mov"};
@@ -571,5 +583,5 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails},
   {"grow_seek", t_grow_seek}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
-  {"grow_webm", t_grow_webm}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted},
+  {"grow_webm", t_grow_webm}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

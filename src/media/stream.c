@@ -28,7 +28,8 @@ typedef struct {
   char *key, *url, *page, *cookies; // (which video; where its file was found, from which page, and with what cookies)
   uint64_t url_at;
   unsigned used, ver;               // (when it was last wanted; one more with each video put here)
-  int busy, kept, brought;          // (a thread's to download; read by so many; its end was asked for, whatever came of it)
+  volatile int busy;                // (a thread's to download)
+  int kept, brought;                // (read by so many; its end was asked for, whatever came of it)
   uint8_t *tail;                    // (g.tail's memory)
 } Slot;
 static Slot sl[SLOTS];

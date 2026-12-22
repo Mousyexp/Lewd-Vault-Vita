@@ -149,7 +149,11 @@ static void vctl_flash_draw(void) {
 // top right. have: the share downloaded (0-1), or negative for all of it.
 #define VC_BAR_Y (H - 60) // (everything here about 1.6x the old size: easy to hit on the small screen)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
-static int vc_scrub; static float vc_scrub_f; static const LvVideo *vc_scrub_of; // (moved along the bar: by a finger (1) or the left stick (2); where to; which video)
+static int vc_scrub; static float vc_scrub_f; // (moved along the bar: by a finger (1) or the left stick (2); where to)
+static unsigned vc_of, vc_from;               // (the video the controls are for, by its number; the frame it came)
+// (another video: whatever was moving the last one doesn't move it. Before, the next one went to the place
+//  under a finger still on the bar, or to where the last one had been let go of)
+static void vc_meet(const LvVideo *v) { if (vc_of != lv_video_id(v)) { vc_of = lv_video_id(v); vc_from = frame_no; vc_scrub = 0; } }
 static vita2d_texture *vc_frame; static int vc_fw, vc_fh;
 // ----- the scrub strip: a row of small frames along the video, shown over the bar while it's dragged -----
 // Each slot is a seventh of the video; a frame shown while the video is in a slot's middle (playing,
@@ -158,11 +162,13 @@ static vita2d_texture *vc_frame; static int vc_fw, vc_fh;
 enum { VS_N = 7, VS_W = 112, VS_H = 64 };
 static vita2d_texture *vs_tex[VS_N];
 static unsigned char vs_have[VS_N];
-static uint64_t vs_dur; static unsigned vs_seek_at;
+static uint64_t vs_dur; static unsigned vs_of, vs_seek_at; // (vs_of: the video they're of)
+static void vs_new(const LvVideo *v, uint64_t d) { if (vs_of != lv_video_id(v) || vs_dur != d) { vs_of = lv_video_id(v); vs_dur = d; memset(vs_have, 0, sizeof vs_have); } }
 static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   uint64_t d = v ? lv_video_duration(v) : 0;
+  if (v) vc_meet(v);
   if (!v || !t || d < 4000 || fw < 16 || fh < 16) return;
-  if (vs_of != v || vs_dur != d) { vs_of = v; vs_dur = d; memset(vs_have, 0, sizeof vs_have); }
+  vs_new(v, d);
   if (frame_no - vs_seek_at < 14 || lv_video_shown(v) < 0) return; // (the system player just moved: the frame may still be the one before)
   uint64_t q = (uint64_t)lv_video_shown(v);
   int j = (int)(q * VS_N / d);
@@ -211,7 +217,7 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
 // The strip, centred over the bar at y; the slot under the drag lit
 static void vs_draw(const LvVideo *v, float y, float f, int a) {
   uint64_t d = lv_video_duration(v);
-  if (vs_of != v || vs_dur != d) { vs_of = v; vs_dur = d; memset(vs_have, 0, sizeof vs_have); }
+  vs_new(v, d);
   const int gap = 6, tot = VS_N * VS_W + (VS_N - 1) * gap;
   float x0 = (W - tot) / 2.0f;
   int cur = (int)(f * VS_N); if (cur >= VS_N) cur = VS_N - 1;
@@ -260,15 +266,16 @@ static float vc_most(uint64_t d, float have) { return have < 0 ? 1 : fmaxf(0, fm
 static int vctl_stick(const LvVideo *v, float have) {
   uint64_t d = lv_video_duration(v);
   float p = (fabsf(in.lx) - 0.4f) / 0.6f;
+  if (v) vc_meet(v);
   if (p <= 0 || !d || vc_scrub == 1) return 0;
-  if (!vc_scrub || vc_scrub_of != v) { vc_scrub = 2; vc_scrub_of = v; vc_scrub_f = fminf(1, lv_video_pos(v) / (float)d); }
+  if (!vc_scrub) { vc_scrub = 2; vc_scrub_f = fminf(1, lv_video_pos(v) / (float)d); }
   p = (0.08f + 0.92f * p * p) * fminf(1 / 6.0f, 80000.0f / d) * ft / 60;
   vc_scrub_f = fmaxf(0, fminf(vc_most(d, have), vc_scrub_f + (in.lx > 0 ? p : -p)));
   return 1;
 }
 static void vctl_draw(const LvVideo *v, int a, float have) {
   if (!v) return;
-  if (vc_scrub && vc_scrub_of != v) vc_scrub = 0; // (another video's: left while it was being moved)
+  vc_meet(v);
   uint64_t d = lv_video_duration(v), q = lv_video_pos(v);
   float f = d ? fminf(1, q / (float)d) : 0;
   grad(0, H - 150, W, 150, RGBA(0, 0, 0, 255), 0, 150 * a / 240, 0);
@@ -353,7 +360,7 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     static unsigned seek_at; static float seek_f = -1;
     if (!lv_video_scrub((LvVideo *)v, (int64_t)(d * vc_scrub_f)) && frame_no - seek_at > 30 && fabsf(vc_scrub_f - seek_f) * d > 2000) { seek_at = vs_seek_at = frame_no; seek_f = vc_scrub_f; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
     // (the strip of frames along the video just over the bar; the picture of where it is above that)
-    int strip = d >= 4000 && v == vs_of;
+    int strip = d >= 4000 && vs_of == lv_video_id(v);
     float sy0 = VC_BAR_Y - VC_BAND - VS_H - 6;
     if (strip) vs_draw(v, sy0, vc_scrub_f, a);
     float pw = 192, ph = 108, pcx = fminf(W - 20 - pw / 2, fmaxf(20 + pw / 2, bx + bw * vc_scrub_f)), py = (strip ? sy0 - 14 : VC_BAR_Y - VC_BAND) - ph;
@@ -372,9 +379,9 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     text_center((int)pcx, (int)(py + ph - 12), with_alpha(TEXT, a), 15, pt);
   }
   // (dragging the bar: the place follows the finger, as far as it has downloaded; let go, it plays from there)
-  if (in.touching && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) {
+  if (in.touching && (int)(in.down_frame - vc_from) >= 0 && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) {
     static int told;
-    if (vc_scrub != 1) { vc_scrub = 1; vc_scrub_of = v; told = 0; }
+    if (vc_scrub != 1) { vc_scrub = 1; told = 0; }
     float to = (in.tx - bx) / bw, most = vc_most(d, have);
     if (to > most + 0.02f && most < 1 && !told) { told = 1; say("Only as far as it has downloaded"); }
     vc_scrub_f = fmaxf(0, fminf(most, to));

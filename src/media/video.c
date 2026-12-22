@@ -73,6 +73,7 @@ void lv_log_line(const char *b, int n);
 enum { HOLD_NONE, HOLD_START, HOLD_NET, HOLD_SCRUB };
 
 struct LvVideo {
+  unsigned id;
   int sw; // 0: sceAvPlayer, 1: our own player
   LvFile lf;
   uint8_t key[32];
@@ -1510,8 +1511,10 @@ int lv_video_seeking(const LvVideo *v) { return v && v->sw && (v->seek_to >= 0 |
 
 int lv_video_sys_only; // (Settings › Video player: the system player for MP4s)
 static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow *g, int sw) {
+  static unsigned ids;
   LvVideo *v = calloc(1, sizeof *v);
   if (!v) return NULL;
+  v->id = __sync_add_and_fetch(&ids, 1);
   snprintf(v->path, sizeof v->path, "%s", path);
   if (key) { memcpy(v->key, key, 32); v->has_key = 1; }
   v->loop = loop;
@@ -1549,6 +1552,7 @@ LvVideo *lv_video_open(const char *path, const uint8_t *key, int loop) { return 
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys) { return video_open2(path, NULL, loop, g, !sys && mp4_ours()); }
 LvVideo *lv_video_open_sys(const char *path, const uint8_t *key, int loop) { return video_open2(path, key, loop, NULL, 0); }
 
+unsigned lv_video_id(const LvVideo *v) { return v ? v->id : 0; }
 vita2d_texture *lv_video_frame(LvVideo *v) {
   if (!v) return NULL;
   return v->sw ? sw_frame(v) : av_frame(v);

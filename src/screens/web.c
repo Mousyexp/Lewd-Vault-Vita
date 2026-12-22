@@ -1832,7 +1832,7 @@ static void web_take_results(void) {
         { int nx = wv + wv_dir;
           if (nx >= 0 && nx < nposts && ahead_ok()) {
             if (lv_post_is_video(&posts[nx])) web_warm(&posts[nx], post_site(&posts[nx]));
-            else if (pf_post != nx && pf_busy != nx) { pf_want = nx; pthread_cond_broadcast(&wcv); }
+            else if (pf_post != nx && pf_busy != nx) { pthread_mutex_lock(&wmx); pf_want = nx; pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); }
           } }
         if (d->cut) say("The download broke off: it plays as far as it came");
         if (d->err[0]) { snprintf(wv_err, sizeof wv_err, "%s", d->err); wv_failed = !(d->px.rgba); }
@@ -4571,8 +4571,8 @@ static void draw_webview(void) {
   }
   // a video playing as it downloads: paused when it catches up with the download, until there's a
   // margin again ("Buffering"), so the player never reads past what has come (auto_paused: above)
-  static const LvVideo *paused_vid;
-  if (paused_vid != wv_vid) { auto_paused = 0; paused_vid = wv_vid; } // (another video: its own state)
+  static unsigned paused_vid;
+  if (paused_vid != lv_video_id(wv_vid)) { auto_paused = 0; paused_vid = lv_video_id(wv_vid); } // (another video: its own state)
   if (auto_paused == 1 && wv_vid && (!wv_stream || wv_stream->done)) { lv_video_pause(wv_vid, 0); auto_paused = 0; } // (all here now)
   // (no more pausing here when the picture fell behind the sound: it waited for a queue that never fills
   //  (frames are kept back for the GPU), so each time stood still two and a half seconds; and the

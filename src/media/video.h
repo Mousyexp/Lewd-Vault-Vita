@@ -28,6 +28,10 @@ typedef struct LvGrow {
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys);
 // Any thread may open and close them; the rest is the drawing thread's.
 
+// Each one opened has its own, never 0 (0: no video). To tell two apart: the next one opened often gets
+// the address of the one just closed.
+unsigned lv_video_id(const LvVideo *v);
+
 // The newest frame (call once a frame; the texture is the player's own buffer), or NULL so far.
 vita2d_texture *lv_video_frame(LvVideo *v);
 extern volatile int64_t lv_video_vsync_us; // (main(): when the last vertical blank was waited for; frames are timed by it, not by when drawing got to them)
