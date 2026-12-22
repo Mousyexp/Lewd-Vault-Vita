@@ -145,52 +145,37 @@ jobs:
                   try: gdb.execute("add-symbol-file %s -o %#x" % (f, a), to_string=True)
                   except gdb.error as e: print(f, e)
           gdb.execute("bt 60")
-          # (after where.py) the functions of the chain in the emulator, with the texts they refer to, and the registers
-          import subprocess
-          base = maps[prog]
-          fdes = []
-          for l in subprocess.run(["objdump", "--dwarf=frames", prog], capture_output=True, text=True).stdout.splitlines():
-              m = re.search(r"pc=([0-9a-f]+)\.\.([0-9a-f]+)", l)
-              if m: fdes.append((int(m[1], 16), int(m[2], 16)))
-          segs = []
-          for l in subprocess.run(["readelf", "-lW", prog], capture_output=True, text=True).stdout.splitlines():
-              m = re.match(r"\s+LOAD\s+(0x\S+)\s+(0x\S+)\s+0x\S+\s+(0x\S+)", l)
-              if m: segs.append((int(m[2], 16), int(m[1], 16), int(m[3], 16)))
-          data = open(prog, "rb").read()
-          def text_at(va):
-              for v, o, n in segs:
-                  if v <= va < v + n:
-                      s = data[o + va - v:o + va - v + 160].split(b"\0")[0]
-                      if len(s) >= 4 and all(32 <= c < 127 for c in s): return s.decode()
-              return None
+          # (after where.py) the frame's commands, one after the other: opcode, and for a state which one; << the one it was at
           f = gdb.newest_frame()
-          done = set()
-          k = 0
-          while f is not None and k < 14:
-              pc = f.pc()
-              f.select()
-              print("\n=== frame %d, pc %#x (emulator %+#x)" % (k, pc, pc - base))
-              regs = {}
-              for r in ("rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
-                  try: regs[r] = int(f.read_register(r)) & (2 ** 64 - 1)
-                  except (gdb.error, ValueError): pass
-              if k >= 5:
-                  for r, v in regs.items():
-                      try: w = struct.unpack("<24I", bytes(inf.read_memory(v, 96)))
-                      except gdb.error: w = None
-                      print("  %-4s %#x%s" % (r, v, "  -> " + " ".join("%08x" % x for x in w) if w else ""))
-              off = pc - base
-              fn = next((x for x in fdes if x[0] < off <= x[1]), None)
-              if 5 < k < 13 and fn and fn not in done:
-                  done.add(fn)
-                  d = subprocess.run(["objdump", "-d", "--no-show-raw-insn", "--start-address=%#x" % fn[0], "--stop-address=%#x" % min(fn[1], fn[0] + 0x3000), prog], capture_output=True, text=True).stdout
-                  print("  function %#x..%#x" % fn)
-                  for l in d.splitlines()[7:]:
-                      m = re.search(r"# ([0-9a-f]+)", l) or re.search(r"\$0x([0-9a-f]{6,})", l)
-                      t = text_at(int(m[1], 16)) if m else None
-                      print("  " + l.strip()[:110] + ('   "%s"' % t if t else ""))
-              f = f.older()
-              k += 1
+          for k in range(11): f = f.older()
+          def reg(r): return int(f.read_register(r)) & (2 ** 64 - 1)
+          def rd(a, n):
+              try: return bytes(inf.read_memory(a, n))
+              except gdb.error: return None
+          r12, r13, rbx = reg("r12"), reg("r13"), reg("rbx")
+          lst = struct.unpack("<3Q", rd(r12, 24))
+          print("list: first %#x last %#x context %#x" % lst)
+          c, n, out = lst[0], 0, []
+          while c and n < 60000:
+              b = rd(c, 0x40)
+              if not b: print("unreadable at", hex(c)); break
+              op, fl, st = b[0], b[1], struct.unpack("<H", b[2:4])[0]
+              w = struct.unpack("<11I", b[4:0x30])
+              out.append((n, c, op, fl, st, w))
+              c = struct.unpack("<Q", b[0x30:0x38])[0]
+              n += 1
+          print("commands: %d" % len(out))
+          at = next((i for i, x in enumerate(out) if x[1] == r13), -1)
+          print("at: %d" % at)
+          from collections import Counter
+          print("before:", Counter((x[2], x[4] if x[2] == 9 else -1) for x in out[:max(at, 0)]).most_common(40))
+          print("after:", Counter((x[2], x[4] if x[2] == 9 else -1) for x in out[max(at, 0):]).most_common(40))
+          for x in out[:260] + (out[max(260, at - 200):at + 200] if at >= 0 else []):
+              print("%5d %s op %d/%d%s  %s" % (x[0], "<<" if x[1] == r13 else "  ", x[2], x[3], " state %d" % x[4] if x[2] == 9 else " %04x" % x[4], " ".join("%x" % v for v in x[5][:7])))
+          ctx = lst[2]
+          print("context 0x1200..0x1400:")
+          b = rd(ctx + 0x1200, 0x200)
+          for i in range(0, 0x200, 32): print("  %#x: %s" % (0x1200 + i, " ".join("%016x" % v for v in struct.unpack("<4Q", b[i:i + 32]))))
           PY
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
