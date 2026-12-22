@@ -169,8 +169,8 @@ static void wf_send_item(int c, const char *path, int thumb) {
     memset(key, 0, sizeof key);
     return;
   }
-  LvFile lf;
-  if (!p[0] || lv_open(&lf, p, has_key ? key : NULL) != 0) { memset(key, 0, sizeof key); wf_text(c, 404, "No such item"); return; }
+  LvFile lf; // (read in 64 KB pieces: straight from the file)
+  if (!p[0] || lv_open_direct(&lf, p, has_key ? key : NULL) != 0) { memset(key, 0, sizeof key); wf_text(c, 404, "No such item"); return; }
   memset(key, 0, sizeof key);
   char h[256];
   int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n", (unsigned long long)lf.len);

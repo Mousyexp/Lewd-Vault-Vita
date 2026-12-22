@@ -71,7 +71,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 |---|---|---|
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
 | Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom; pull up for details | ←/→ or L/R next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
-| A video | tap the bar to jump; drag it for a strip of seven frames along the video | ✕ play/pause; ←/→ 10 s; the stick scrubs; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
+| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; ←/→ 10 s; the stick scrubs, the picture following; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ next; □ save; △ details; ✕ zoom or play/pause; ○ back |
 | Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
@@ -323,7 +323,7 @@ there; the answers kept for the session), Hentai Episodes and Uncensored Episode
 search of 10 minutes and longer), R34V Longest (Rule34Video's longest), **Hentai Moon** (a KVS site like
 Rule34Video: a video's page names its MP4s, its cookie going along with the file)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
 only its link (□), **↓ Offline** downloads it into the vault (START; asked while it's still coming, the
-save page opens once it's all here). A comic's page has the same two (□ and △). The **Favourites**
+save goes on with its download). A comic's page has the same two (□ and △). The **Favourites**
 screen (the ♥ in the Library's Videos and Comics modes) lists them, a tab each: Play or Read, Make
 available offline, Remove (`src/screens/favs.c`, `ux0:data/LWDV00001/favorites.tsv`). Signed in to Google
 Drive, the list is **shared both ways** by every Vita on the same Google account: when the screen
@@ -347,13 +347,22 @@ in Settings › Video conversion, or paste them on the Wi-Fi transfer page (they
 in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's address. With no key,
 such a video stays a favourite.
 
-**Videos play as they download.** The MP4 goes straight to the card and the system player starts as
-soon as the first 768 KB are there, its reads waiting for the bytes still coming (`lv_video_open_growing`
-in `src/media/video.c`, `lv_http_stream_file` in `src/core/net.c`); a thin line under the controls shows how much
-has come. (An MP4 whose index is at its end waits for the end.) It starts with a head start (2 MB, or
-2% of the file), pauses with "Buffering" if it catches up with the download, and seeks (a tap on the
-bar, the left stick, ↑ ↓ ten seconds) only as far as has come. Leaving the video stops its download;
-the Vita stays awake while one runs; last time's videos are deleted from the card at the start.
+**Videos play as they download.** The file goes straight to the card (`src/media/stream.c`,
+`lv_http_stream_file` in `src/core/net.c`) and its player reads it as it grows (`lv_video_open_growing`
+in `src/media/video.c`): it starts once there's enough to go on with, about a second of it when it
+comes faster than it plays, up to twelve when it comes slower, and waits with "Buffering" if it catches
+up. An MP4 whose index is at its end has that part fetched first, from sites that send parts of
+files; from the others it waits for the end. A lighter part of the bar shows how much has come, and
+seeking (a tap on the bar, a drag, the left stick, ↑ ↓ ten seconds) goes as far as that. Four files are
+kept: the video shown, the one before, the first 4 MB of the next (or of the episode chosen on a
+video's page), fetched when nothing else is, and the one being saved. So going back plays at once, and
+a video left part way goes on downloading from where it stopped. With no Wi-Fi a download waits up to
+two minutes for it. The Vita stays awake while one runs; last time's files are deleted from the card at
+the start.
+
+**Saves run in the background**, one after another, up to sixteen waiting, whatever you watch
+meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
+
 AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
 
 ## Wi-Fi transfer
@@ -427,9 +436,9 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 ## What plays
 
 - Pictures: WebP, JPEG, PNG (decoded at screen size; zoom goes to 1920 px).
-- Videos: **MP4/M4V/MOV** (H.264) play in the Vita's hardware decoder, through sceAvPlayer.
-  **MKV and AVI with H.264** are read by FFmpeg and decoded by the same hardware (sceAvcdec, as the
-  open-source Vita players do it). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
+- Videos: **MP4/M4V/MOV, MKV and AVI with H.264** are read by FFmpeg and decoded by the Vita's hardware
+  (sceAvcdec, as the open-source Vita players do it); an MP4 that can't be played so, or a build without
+  the app's own FFmpeg, uses the system player (sceAvPlayer). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
   AVIs, old 3GPs) play in software, with Opus/Vorbis/AAC/MP3 sound: up to about 480p smoothly;
   bigger VP9 is more than one Cortex-A9 core can decode in time. GIFs and videos the Vita can't play
   show their preview clip (`_app/clips`).
@@ -601,8 +610,12 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
   are first used, not at launch or when a vault opens. The sound mixer sleeps until a sound plays.
   Each frame's hand-offs from the workers are skipped without locking when nothing is waiting. The
   AI-made check runs once per post as it's read (and once over favourites when they load), never
-  per frame.
-- **Network:** the Net module, `sceNetInit` (its 1 MB buffer static), then `sceNetCtlInit`, quickly
+  per frame. A rounded box is one draw (`stretched` in `app/text.c`), and so is each mark of the video
+  controls, drawn once into a small picture as the app starts (`Mark` in `screens/video_controls.c`).
+- **The video player:** the sound is the clock. Pictures are decoded ahead on a thread of their own
+  and each is shown on the screen its time falls on (`media/pace.h`). Behind, pictures nothing else
+  needs aren't decoded at all; after a seek, sound and picture start together.
+- **Network:** the Net module, `sceNetInit` (its 2 MB buffer static), then `sceNetCtlInit`, quickly
   and only when something needs it. libcurl and OpenSSL (seconds on a cold start) start on the first
   worker thread that fetches, never on the drawing thread. No SceSsl/SceHttp module is loaded. Each request first
   checks `sceNetCtlInetGetState`: with no Wi-Fi it fails at once ("Offline"). TLS is libcurl with
@@ -610,7 +623,8 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
   that looks expired or not yet valid gets a message to set the Vita's date and time. Connect times
   out at 15 s and a stalled transfer after 20 s. A connection that breaks before anything arrives is
   tried once more on a new connection (never the same socket). Downloads go to `.part` files, which
-  are removed on failure.
+  are removed on failure. A video that breaks off, or hardly comes for 10 s, is gone on with from where
+  it was, up to five tries in a row that bring nothing.
 - **Sleep:** the power callback, or the wall clock jumping more than 5 s between frames, starts every
   connection afresh, stops the videos and restarts Wi-Fi transfer.
 - **Power:** `sceKernelPowerTick` keeps the Vita awake while a video plays, a slideshow runs or anything
@@ -697,7 +711,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c` | WebP/JPEG/PNG to pixels at the size they're shown |
-| `media/video.c`, `media/h264_sps.h` | sceAvPlayer for MP4; FFmpeg + libvpx for WebM/MKV; the H.264 header reader |
+| `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or libvpx, else sceAvPlayer; when each picture is shown; the H.264 header reader |
+| `media/stream.c` | The Browser's videos as they download: the four files kept |
 | `media/sfx.c` | The sound engine and its packs |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
 | `app/base.c` | The debug log, memory and textures (`tex_new`), worker threads, the layout constants |
@@ -725,6 +740,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/wifi.c`, `screens/wifi_sync.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; the Google Drive screen; the LiveArea's frames |
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
+| `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
+| `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |

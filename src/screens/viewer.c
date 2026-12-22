@@ -47,7 +47,8 @@ static pthread_cond_t ccv = PTHREAD_COND_INITIALIZER;
 // ...and videos are opened there too (opening a file, reading its streams, starting its decoder: too
 // slow for the drawing thread): the full view asks, shows the thumbnail meanwhile, and takes the player
 // when it's ready, if it's still for the same picture (vopen_gen).
-static struct { char path[800], clip[800]; int loop, sys, web, post; uint8_t key[32]; int has_key, gen; } vopen_job; // (sys: the system player only)
+static struct { char path[800], clip[800]; int loop, sys, web, post; uint8_t key[32]; int has_key, gen; LvGrow *grow; } vopen_job; // (sys: the system player only; grow: a Browser video's download, played as it comes)
+static LvGrow *vopen_on; // (the one being opened now: it can be waiting for its first bytes, until it's told to stop)
 static volatile int vopen_want, vopen_gen, vopen_ready_gen = -1, vopen_ready_clip, vopen_ready_web, vopen_ready_post = -1, vopen_fail_gen = -1, vopen_fail_web;
 static LvVideo *volatile vopen_ready;
 static void vid_trail(const char *fmt, ...); // (web.c: the video trail on the card)
@@ -68,13 +69,16 @@ static void *closer_main(void *arg) {
     }
     typeof(vopen_job) j = vopen_job;
     vopen_want = 0;
+    vopen_on = j.grow;
+    if (j.grow) j.grow->stop = 0;
     pthread_mutex_unlock(&cmx);
     int clip = 0;
-    LvVideo *v = j.path[0] ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
+    LvVideo *v = j.grow ? lv_video_open_growing(j.path, j.grow, j.loop, j.sys) : j.path[0] ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
     if (!v && j.clip[0]) { v = lv_video_open(j.clip, j.has_key ? j.key : NULL, 1); clip = 1; }
     if (j.web) vid_trail("open %s (%s): %s %dx%d", j.path, j.sys ? "system player" : "ours", v ? "ok" : "FAILED", v ? lv_video_width(v) : 0, v ? lv_video_height(v) : 0);
     memset(j.key, 0, sizeof j.key);
     pthread_mutex_lock(&cmx);
+    vopen_on = NULL;
     if (!v && j.gen == vopen_gen) { vopen_fail_gen = j.gen; vopen_fail_web = j.web; } // (nothing to play: the spinner stops)
     if (v && j.gen == vopen_gen && !vopen_ready) { vopen_ready = v; vopen_ready_gen = j.gen; vopen_ready_clip = clip; vopen_ready_web = j.web; vopen_ready_post = j.post; v = NULL; }
     pthread_mutex_unlock(&cmx);
@@ -87,18 +91,20 @@ static void videos_close_now(void);
 static void closer_start(void);
 static void lib_preview_drop(void);
 static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
-static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys) {
+static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys, LvGrow *grow) {
   if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
   make_room(32u << 20); // (a player: its buffers and frames, ~25 MB)
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
   pthread_mutex_lock(&cmx);
   vopen_gen++;
+  if (vopen_on) vopen_on->stop = 1;
   snprintf(vopen_job.path, sizeof vopen_job.path, "%s", path ? path : "");
   snprintf(vopen_job.clip, sizeof vopen_job.clip, "%s", clip ? clip : "");
   vopen_job.loop = loop;
   vopen_job.sys = sys;
   vopen_job.web = web;
+  vopen_job.grow = grow;
   vopen_job.post = post;
   vopen_job.has_key = !web && vault.has_key;
   if (vopen_job.has_key) memcpy(vopen_job.key, vault.key, 32);
@@ -110,16 +116,17 @@ static void video_open_async_ex(const char *path, const char *clip, int loop, in
 static void video_open_async(const char *path, const char *clip, int loop) {
   int sys = vopen_sys_next;
   vopen_sys_next = 0;
-  video_open_async_ex(path, clip, loop, 0, -1, sys);
+  video_open_async_ex(path, clip, loop, 0, -1, sys, NULL);
 }
-static void web_video_open_async(const char *path, int post, int sys) {
-  video_open_async_ex(path, NULL, 1, 1, post, sys);
+static void web_video_open_async(const char *path, LvGrow *g, int loop, int post, int sys) {
+  video_open_async_ex(path, NULL, loop, 1, post, sys, g);
 }
 // (a player opened for a picture no longer shown, or not yet taken: let go)
 static void video_open_cancel(void) {
   pthread_mutex_lock(&cmx);
   vopen_gen++;
   vopen_want = 0;
+  if (vopen_on) vopen_on->stop = 1;
   LvVideo *v = vopen_ready;
   vopen_ready = NULL;
   pthread_mutex_unlock(&cmx);
@@ -162,7 +169,7 @@ static void lib_preview_tick(int item) {
     int can = it->path && ext_is(it->path, "mp4", "m4v", "mov");
     if (has_clip || can) {
       lp_opening = 1;
-      video_open_async_ex(has_clip ? NULL : it->path, has_clip ? clip : NULL, 1, 0, -1, 0);
+      video_open_async_ex(has_clip ? NULL : it->path, has_clip ? clip : NULL, 1, 0, -1, 0, NULL);
       lp_opening = 0;
       lp_gen = vopen_gen; lp_clip = has_clip; lp_start = -1;
     } else lp_gen = -2;
@@ -186,8 +193,13 @@ static void lib_preview_draw(int i, float x, float y, float w, float h, int roun
   LvVideo *v = NULL; float a = 0;
   if (i == lp_item && lp_vid && round) { // (only ever on the card the cursor is on)
     int ready = lp_clip || (lp_start >= 0 && frame_no - lp_seek_at > 8); // (the seek done before it shows)
-    // (frames really coming: its length known and its clock moving; a broken file leaves the card as it was)
-    if (!ready || lv_video_width(lp_vid) < 1 || lv_video_failed(lp_vid) || lv_video_duration(lp_vid) == 0 || lv_video_pos(lp_vid) == 0) return;
+    // (frames really coming: its length known and its clock moving, the seek's first picture here; a broken
+    //  file leaves the card as it was. Its frames are taken meanwhile, not drawn: the H.264 player only
+    //  moves on as they're taken, and with none taken its position stayed 0 and the preview never showed)
+    if (!ready || lv_video_width(lp_vid) < 1 || lv_video_failed(lp_vid) || lv_video_duration(lp_vid) == 0 || lv_video_pos(lp_vid) == 0 || lv_video_seeking(lp_vid)) {
+      if (ready && !lv_video_failed(lp_vid)) lv_video_frame(lp_vid);
+      return;
+    }
     if (!lp_show_at) lp_show_at = frame_no;
     v = lp_vid; a = fminf(1, (frame_no - lp_show_at) / 12.0f);
   } else if (i == lp_old_item && lp_old && lp_old_a > 0) { v = lp_old; a = lp_old_a * (1 - (frame_no - lp_old_at) / 10.0f); }

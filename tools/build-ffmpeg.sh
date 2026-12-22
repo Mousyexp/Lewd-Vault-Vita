@@ -5,12 +5,15 @@
 # couldn't be read; with it, MP4 videos play through FFmpeg and the Vita's own H.264 hardware
 # (sceAvcdec) as MKVs do, frame by frame on the app's clock, the way VitaMediaDeck plays them,
 # instead of through the system player. Needs VITASDK. Run once; the CMake build uses it when present.
+# Built for speed, not size (no --enable-small: FFmpeg's -O3 and its faster code paths and tables
+# instead of -Os): the software decoders (MPEG-4, H.263, AAC, Opus, Vorbis) and the MP4/MKV readers
+# run on the Vita's CPU while a video plays, and a few more KB of code cost nothing there.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 prefix="$here/deps/ffmpeg"
 ver=9.0.2
 sha=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov2" ] && { echo "FFmpeg $ver (with mov/h264) already built"; exit 0; }
+[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov3" ] && { echo "FFmpeg $ver (with mov/h264) already built"; exit 0; }
 : "${VITASDK:?VITASDK is not set}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -27,12 +30,12 @@ cd "$work/ffmpeg-$ver"
   --enable-muxer=aac,ac3,aiff,ape,asf,avi,caf,flac,matroska,mp3,mp4,m4a,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,ogg,opus,tta,wav,webm,wv \
   --enable-encoder=aac,alac,ape,ac3,flac,libmp3lame,mpeg4,opus,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,tta,vorbis,wmalossless,wavpack \
   --enable-parser=aac,ac3,flac,h263,h264,mpeg4video,mpegaudio,opus,vorbis \
-  --enable-protocol=file --enable-static --enable-small --disable-debug \
+  --enable-protocol=file --enable-static --disable-debug \
   --arch=armv7-a --cpu=cortex-a9 --enable-neon --disable-armv6t2 --target-os=none \
   --extra-cflags=" -std=gnu11 -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wl,-q -O2 -ftree-vectorize -fomit-frame-pointer -ffast-math -D_BSD_SOURCE" \
   --extra-ldflags=" -L$VITASDK/lib " --extra-libs=-lmpg123 \
   --disable-bzlib --disable-iconv --disable-lzma --disable-sdl2 --disable-securetransport --disable-xlib --enable-pthreads >/dev/null
 make -j"$(nproc)" >/dev/null
 make install >/dev/null
-echo "$ver-mov2" > "$prefix/.ver"
+echo "$ver-mov3" > "$prefix/.ver"
 echo "FFmpeg $ver with mov+h264: $prefix"

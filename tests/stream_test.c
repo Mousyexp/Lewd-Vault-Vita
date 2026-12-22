@@ -1,0 +1,238 @@
+// The Browser's downloads (src/media/stream.c, src/core/net.c) on this PC against tests/net/stand_in.py:
+// stream_test http://127.0.0.1:PORT DIR
+#pragma GCC diagnostic ignored "-Wunused-function"
+#define NET_ONLY_HELP
+#include "net_test.c"
+#include "../src/media/stream.c"
+
+static char keep[2][300];
+static int nfind; static const char *found; // (how often a page was read for its file's address; which it gave)
+static int find(LvHttp *hh, const char *page, char *out, size_t cap, volatile int *c, const char **e, void *u) {
+  uint8_t *b; size_t n;
+  nfind++;
+  int st = lv_http_get(hh, page, &b, &n, 1000, c, NULL, e);
+  free(b);
+  if (st != 200) return -1;
+  snprintf(out, cap, "%s", found);
+  return 0;
+}
+static int other(const char *u, char *out, size_t cap) { if (!strstr(u, "/missing/")) return -1; snprintf(out, cap, "%s", keep[0]); return 0; }
+static long long room = -1;
+static long long room_now(void) { return room; }
+static LvWant want(const char *key, const char *file) { return (LvWant){key, NULL, file, NULL, NULL, other, "mp4", 0}; }
+static int slot;
+static int get(LvWant w, int64_t upto) { w.upto = upto; cancel = 0; int st = lv_stream_get(h, &w, &cancel, NULL, &slot, &err); if (st == 200) lv_stream_checked(slot, 1); return st; }
+static int slot_right(int64_t n) { snprintf(path, sizeof path, "%s", lv_stream_path(slot)); int ok = file_right(n); snprintf(path, sizeof path, "%s/file", dir_of); return ok; }
+static int there(const char *key) { char p[200]; LvGrow *g = lv_stream_of(key, p, sizeof p); return !g ? 0 : g->done ? 2 : 1; }
+
+static void s_ahead(void) { // (its start fetched ahead, then the rest: one file, nothing twice)
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("plain", N));
+  LvWant w = want("a", u);
+  CHECK(!there("a"), "there before it was asked for");
+  CHECK(get(w, 700000) == 206 && lv_stream_have(slot) == 700000 && slot_right(700000), "its start: %lld bytes, %s", (long long)lv_stream_have(slot), err);
+  CHECK(there("a") == 1, "not there");
+  CHECK(get(w, 700000) == 206 && lv_stream_have(slot) == 700000, "its start again");
+  CHECK(get(w, 0) == 200 && slot_right(N) && there("a") == 2, "the rest: %lld bytes, %s", (long long)lv_stream_have(slot), err);
+  int was = slot;
+  CHECK(get(w, 0) == 200 && slot == was, "again: another place");
+  CHECK(lv_stream_wipe() && !there("a"), "still there after a wipe");
+}
+static void s_turns(void) { // (four in turn; one a player is on is left alone; the one longest not wanted gives way)
+  static char u[5][300], z[300];
+  for (int k = 0; k < 5; k++) snprintf(u[k], sizeof u[k], "%s", at("plain", 100000 + k));
+  snprintf(z, sizeof z, "%s", at("plain", 90000));
+  CHECK(get(want("z", z), 0) == 200, "%s", err);
+  LvGrow *gz = lv_stream_of("z", NULL, 0);
+  lv_stream_keep(slot, 1); // (being copied from, all along)
+  int sz = slot;
+  int sa, sb;
+  CHECK(get(want("a", u[0]), 0) == 200, "%s", err); sa = slot;
+  CHECK(get(want("b", u[1]), 0) == 200 && slot != sa, "%s", err); sb = slot;
+  CHECK(get(want("c", u[2]), 0) == 200 && slot != sa && slot != sb && there("a") && there("b"), "%s", err);
+  char p[200];
+  LvGrow *g = lv_stream_of("a", p, sizeof p);
+  g->held = 1; // (played, and longest not wanted after b and c are looked at again)
+  there("b"); there("c");
+  CHECK(get(want("d", u[3]), 0) == 200 && slot == sb && there("a") == 2 && !there("b"), "d went to %d", slot);
+  CHECK(!lv_stream_wipe() && there("a") == 2 && there("z") == 2 && !there("c") && !there("d"), "a wipe with a player on one");
+  CHECK(get(want("b", u[1]), 0) == 200 && get(want("c", u[2]), 0) == 200, "%s", err);
+  LvGrow *gb = lv_stream_of("b", p, sizeof p), *gc = lv_stream_of("c", p, sizeof p);
+  gb->held = gc->held = 1; nwaits = 0;
+  int st = get(want("e", u[4]), 0);
+  CHECK(st == -1 && slot == -1 && nwaits == 60 && strstr(err, "closing"), "all played: %d after %d waits, %s", st, nwaits, err);
+  g->held = gb->held = gc->held = 0;
+  CHECK(!lv_stream_wipe() && there("z") == 2 && gz->done, "one that's read let go");
+  lv_stream_keep(sz, 0);
+  CHECK(lv_stream_wipe(), "something left");
+}
+static long sent(const char *u) { // (how much of that file the site has sent)
+  char a[400];
+  uint8_t *b = NULL; size_t n = 0;
+  volatile int no = 0;
+  snprintf(a, sizeof a, "%s/sent/0%s", base, u + strlen(base));
+  lv_http_get(h, a, &b, &n, 100, &no, NULL, NULL);
+  long r = b ? atol((char *)b) : -1;
+  free(b);
+  return r;
+}
+static struct { LvWant w; volatile int cancel; int st, slot; int64_t have; } beside; // (what a second thread downloads)
+static void *beside_main(void *a) {
+  LvHttp *hh = lv_http_new();
+  beside.st = lv_stream_get(hh, &beside.w, &beside.cancel, NULL, &beside.slot, NULL);
+  if (beside.st == 200) lv_stream_checked(beside.slot, 1);
+  beside.have = lv_stream_have(beside.slot);
+  lv_http_free(hh);
+  return a;
+}
+static pthread_t beside_start(const char *key, const char *u) {
+  pthread_t t;
+  memset(&beside, 0, sizeof beside);
+  beside.w = want(key, u);
+  pthread_create(&t, NULL, beside_main, NULL);
+  while (!there(key)) usleep(5000);
+  return t;
+}
+static void *stop_beside(void *a) { usleep(200000); beside.cancel = 1; return a; }
+static void s_two(void) { // (one looked at and one saved at the same time, or the same one)
+  enum { M = 2500000 };
+  char u[300], v[300];
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  snprintf(v, sizeof v, "%s", at("slow", M + 1));
+  pthread_t t = beside_start("a", u);
+  int st = get(want("b", v), 0);
+  CHECK(st == 200 && slot_right(M + 1), "another: %d, %s", st, err);
+  pthread_join(t, NULL);
+  slot = beside.slot;
+  CHECK(beside.st == 200 && slot_right(M), "the one beside it: %d", beside.st);
+  lv_stream_wipe();
+  // (the same: waited for, then there, and downloaded once)
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  t = beside_start("a", u);
+  st = get(want("a", u), 0);
+  pthread_join(t, NULL);
+  CHECK(st == 200 && beside.st == 200 && slot == beside.slot && slot_right(M) && sent(u) == M, "the same: %d and %d, %ld bytes sent", st, beside.st, sent(u));
+  lv_stream_wipe();
+  // (the first lets go part way: the second goes on from there)
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  t = beside_start("a", u);
+  pthread_t t2;
+  pthread_create(&t2, NULL, stop_beside, NULL);
+  st = get(want("a", u), 0);
+  pthread_join(t, NULL); pthread_join(t2, NULL);
+  long out = sent(u);
+  CHECK(st == 200 && beside.st == -1 && slot_right(M) && out >= M && out < M + 1500000, "taken over: %d and %d, %ld bytes sent", st, beside.st, out);
+  lv_stream_wipe();
+  // (the one waiting lets go: the other isn't stopped by that)
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  t = beside_start("a", u);
+  pthread_create(&t2, NULL, cancel_soon, NULL);
+  cancel = 0;
+  st = lv_stream_get(h, &(LvWant){"a", NULL, u, NULL, NULL, NULL, "mp4", 0}, &cancel, NULL, &slot, &err);
+  pthread_join(t, NULL); pthread_join(t2, NULL);
+  CHECK(st == -1 && beside.st == 200 && there("a") == 2 && !lv_stream_busy(), "the one waiting stopped: %d and %d", st, beside.st);
+  lv_stream_wipe();
+}
+static void s_stopped(void) { // (let go of part way: what came is kept, and it isn't said to have failed)
+  char u[300], p[200];
+  snprintf(u, sizeof u, "%s", at("slow", 20000000));
+  pthread_t t;
+  pthread_create(&t, NULL, cancel_soon, NULL);
+  int st = get(want("a", u), 0);
+  pthread_join(t, NULL);
+  LvGrow *g = lv_stream_of("a", p, sizeof p);
+  int64_t came = lv_stream_have(slot);
+  CHECK(st == -1 && g && came > 0 && came < 20000000 && !g->failed && !g->done && !lv_stream_busy(), "%d, %lld bytes", st, (long long)came);
+  CHECK(get(want("a", u), came + 500000) == 206 && slot_right(came + 500000), "on from there: %lld, %s", (long long)lv_stream_have(slot), err);
+  lv_stream_wipe();
+}
+static void s_address(void) { // (an address read from a page: used again, and read again when it has run out)
+  char page[300], u[300];
+  snprintf(page, sizeof page, "%s", at("page", 4));
+  snprintf(u, sizeof u, "%s", at("expired", N));
+  snprintf(keep[1], sizeof keep[1], "%s", at("plain", N));
+  LvWant w = {page, page, NULL, find, NULL, NULL, "mp4", 0};
+  found = u; nfind = 0;
+  int st = get(w, 700000);
+  CHECK(st == 403 && nfind == 2 && lv_stream_have(slot) == 280000, "%d, %lld bytes, read %d times", st, (long long)lv_stream_have(slot), nfind);
+  found = keep[1]; nfind = 0;
+  CHECK(get(w, 0) == 200 && nfind == 1 && slot_right(N), "%lld bytes, read %d times, %s", (long long)lv_stream_have(slot), nfind, err);
+  lv_stream_wipe();
+  nfind = 0;
+  CHECK(get(w, 500000) == 206 && get(w, 0) == 200 && nfind == 1, "read %d times", nfind);
+  lv_stream_wipe();
+  CHECK(get(w, 500000) == 206, "%s", err);
+  nfind = 0; extra += 700000000;
+  CHECK(get(w, 0) == 200 && nfind == 1 && slot_right(N), "an old address: read %d times", nfind);
+  lv_stream_wipe();
+  // (the page's gone)
+  char gone[300];
+  snprintf(gone, sizeof gone, "%s", at("missing", 10));
+  w.key = w.page = gone;
+  st = get(w, 0);
+  CHECK(st == -1 && strstr(err, "404"), "%d, %s", st, err);
+}
+static void s_other(void) {
+  char u[300], v[300];
+  snprintf(keep[0], sizeof keep[0], "%s", at("plain", 50000));
+  snprintf(u, sizeof u, "%s", at("missing", N));
+  CHECK(get(want("a", u), 0) == 200 && slot_right(50000), "its other copy: %s", err);
+  // (another file there by now: from its start, but not under a player)
+  snprintf(v, sizeof v, "%s", at("other", N));
+  int st = get(want("b", v), 0);
+  CHECK(st == 200 && slot_right(N + 1000), "another file: %d, %lld, %s", st, (long long)lv_stream_have(slot), err);
+  snprintf(v, sizeof v, "%s", at("swap", N));
+  CHECK(get(want("c", v), 500000) == 206 && slot_right(500000), "%s", err);
+  char p[200]; LvGrow *g = lv_stream_of("c", p, sizeof p);
+  g->held = 1;
+  st = get(want("c", v), 0);
+  CHECK(st == -2 && slot_right(500000) && g->failed, "another file under a player: %d, %lld", st, (long long)lv_stream_have(slot));
+  g->held = 0;
+  lv_stream_wipe();
+}
+static void s_room(void) {
+  char u[3][300];
+  for (int k = 0; k < 3; k++) snprintf(u[k], sizeof u[k], "%s", at("plain", N));
+  lv_stream_room = room_now;
+  room = 2000 * MB;
+  CHECK(get(want("a", u[0]), 0) == 200 && get(want("b", u[1]), 0) == 200, "%s", err);
+  room = 250 * MB;
+  CHECK(get(want("c", u[2]), 500000) == -1 && there("a") == 2, "fetched ahead with no room, or something let go for it");
+  CHECK(get(want("c", u[2]), 0) == 200 && !there("a") && !there("b"), "the old ones still there: %s", err);
+  lv_stream_wipe();
+  room = -1;
+}
+static void s_end(void) { // (its index at its end: that part ahead, by its player, and with its start when that's fetched ahead)
+  char u[300], p[200];
+  snprintf(u, sizeof u, "%s", at("mp4", 5000000));
+  volatile int no = 0;
+  CHECK(get(want("a", u), 500000) == 206, "%s", err);
+  LvGrow *g = lv_stream_of("a", p, sizeof p);
+  CHECK(g && g->tail && g->tail_from == 4800000 && g->tail_n == 200000 && right(g->tail, 4800000, 200000), "with its start: %lld bytes from %lld", (long long)g->tail_n, (long long)g->tail_from);
+  lv_stream_wipe();
+  snprintf(u, sizeof u, "%s", at("plain", 5000000));
+  CHECK(get(want("b", u), 500000) == 206, "%s", err);
+  g = lv_stream_of("b", p, sizeof p);
+  CHECK(g && !g->tail, "a file that's no MP4");
+  g->bring(g, 4900000, &no);
+  CHECK(g->tail && g->tail_n == 100000 && right(g->tail, 4900000, 100000), "by its player");
+  lv_stream_wipe();
+}
+int main(int argc, char **argv) {
+  (void)argc;
+  snprintf(base, sizeof base, "%s", argv[1]);
+  snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
+  snprintf(path, sizeof path, "%s/file", dir_of);
+  static const struct { const char *name; void (*f)(void); } T[] = {{"ahead", s_ahead}, {"turns", s_turns}, {"two", s_two}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room}, {"end", s_end}};
+  lv_net_base();
+  snprintf(path, sizeof path, "%s/play1.webm", dir_of);
+  fclose(fopen(path, "w"));
+  lv_stream_start(dir_of);
+  test = "start";
+  CHECK(fopen(path, "r") == NULL, "what an earlier run left is still there");
+  snprintf(path, sizeof path, "%s/file", dir_of);
+  for (unsigned k = 0; k < sizeof T / sizeof *T; k++) { test = T[k].name; h = lv_http_new(); T[k].f(); lv_http_free(h); }
+  if (bad) return 1;
+  printf("stream: ok\n");
+  return 0;
+}

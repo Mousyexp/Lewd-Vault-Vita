@@ -23,9 +23,11 @@ so order matters there.
 
 ## Checking your work
 
-- `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, and the GIF
-  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), and the
-  Wi-Fi page in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright).
+- `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, the GIF
+  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), the video
+  player on a made-up Vita (`tests/player_test.c`; needs FFmpeg, its libraries and libvpx), the
+  downloads against `tests/net/stand_in.py` (needs libcurl), and the Wi-Fi page in Chromium against
+  `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped, and said.
 - `.github/workflows/screenshots.yml` (run by hand) shoots the latest VPK in Vita3K with the golden vault.
 - The VPKs (the app, and the test kit with `-DLV_TESTKIT=ON`) are built by
   `.github/workflows/vita.yml` in VitaSDK's Docker image; `docs/GUIDE.md`, "Building it", has the commands.

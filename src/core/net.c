@@ -14,6 +14,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 
 #define UA "LewdVault/1.0 (PS Vita)"
 
@@ -217,9 +218,13 @@ int lv_net_base(void) {
   pthread_mutex_lock(&init_mx);
   if (!base_up) {
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
-    static char mem[1024 * 1024]; // (sceNetInit's memory: it keeps using it)
+    // (sceNetInit's memory: it keeps using it. Two megabytes: the sockets' buffers come from here,
+    //  and a video downloaded as it plays has a bigger receive window; the old one megabyte if the
+    //  system won't take that)
+    static char mem[2 * 1024 * 1024];
     SceNetInitParam p = {mem, sizeof mem, 0};
     int r = sceNetInit(&p);
+    if (r < 0 && r != (int)0x80410201) { p.size = sizeof mem / 2; r = sceNetInit(&p); }
     if (r >= 0 || r == (int)0x80410201) { sceNetCtlInit(); base_up = 1; } // (0x80410201: already)
 #ifdef LV_DEBUG
     // (debug builds in an emulator behind a proxy: its address, and its authority for HTTPS)
@@ -293,12 +298,41 @@ LvHttp *lv_http_new(void) {
   return h;
 }
 int lv_http_has_conn(const LvHttp *h) { return h && h->open; }
-void lv_http_drop(LvHttp *h) {
-  if (!h || !h->open) return;
-  curl_easy_cleanup(h->c); // (its connection closed: the socket and its TLS state given back)
+char *lv_http_cookies(LvHttp *h) {
+  struct curl_slist *ck = NULL;
+  char *o = NULL;
+  size_t n = 0;
+  if (h && h->c) curl_easy_getinfo(h->c, CURLINFO_COOKIELIST, &ck);
+  for (struct curl_slist *x = ck; x; x = x->next) {
+    size_t k = strlen(x->data);
+    char *b = realloc(o, n + k + 2);
+    if (!b) break;
+    o = b;
+    memcpy(o + n, x->data, k);
+    n += k;
+    o[n++] = '\n'; o[n] = 0;
+  }
+  curl_slist_free_all(ck);
+  return o;
+}
+void lv_http_add_cookies(LvHttp *h, const char *list) {
+  if (!h || !h->c || !list || !list[0]) return;
+  curl_easy_setopt(h->c, CURLOPT_COOKIEFILE, "");
+  char *b = strdup(list), *at = NULL;
+  for (char *l = b ? strtok_r(b, "\n", &at) : NULL; l; l = strtok_r(NULL, "\n", &at)) curl_easy_setopt(h->c, CURLOPT_COOKIELIST, l);
+  free(b);
+}
+// (a new handle for the old one: its connections closed, their sockets and TLS state given back. Its
+//  cookies go over: a video page's goes with its file, asked for later or picked up after a sleep)
+static void renew(LvHttp *h) {
+  char *ck = lv_http_cookies(h);
+  curl_easy_cleanup(h->c);
   h->c = curl_easy_init();
   h->open = 0;
+  lv_http_add_cookies(h, ck);
+  free(ck);
 }
+void lv_http_drop(LvHttp *h) { if (h && h->open) renew(h); }
 void lv_http_free(LvHttp *h) {
   if (!h) return;
   curl_easy_cleanup(h->c);
@@ -315,20 +349,57 @@ typedef struct {
   volatile int64_t *have, *total; // (a file played as it comes: what's on the card, and the whole)
   size_t flushed;                  // (written through to the card up to here)
   CURL *curl;                      // (its request: the size it said, for the first allocation)
+  uint64_t flushed_at;             // (when it last was)
+  int64_t from, to;                // (a part of a file: its first byte, and its last; to 0: on to the end)
+  int64_t all, at;                 // (the answer to that: the whole file's size, and where it starts)
+  size_t skip;                     // (a server that only sends whole files: this much of it is here already)
+  int begun, full, enough, other;  // (this answer's first bytes are in; the card is full; as far as asked; it isn't the rest of what's here)
+  int code;                        // (curl's answer to the last try: whether it's worth picking up)
 } Sink;
 
 static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   Sink *s = u;
   size_t n = sz * nm;
   if (s->cancel && *s->cancel) return 0;
+  if (!s->begun && (s->total || s->to > 0)) {
+    s->begun = 1;
+    long code = 0;
+    curl_off_t len = -1;
+    curl_easy_getinfo(s->curl, CURLINFO_RESPONSE_CODE, &code);
+    if (curl_easy_getinfo(s->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &len) != CURLE_OK) len = -1;
+    if (!s->total && code != 206) return 0; // (a part asked for, and all of it sent)
+    if (code != 206) { s->all = len > 0 ? (int64_t)len : 0; s->skip = (size_t)s->from; }
+    else if (s->at != s->from) { s->other = 1; return 0; }
+    if (s->total) { // (how long all of it is, before any of it is said to be here)
+      if (code == 206 && s->all <= 0 && !s->to && len > 0) s->all = s->from + (int64_t)len;
+      // (picked up part way, and it isn't the length it was: another file by now, not the rest of this one)
+      if (s->from > 0 && s->all > 0 && *s->total > 0 && s->all != *s->total) { s->other = 1; return 0; }
+      if (s->all > 0) *s->total = s->all;
+    }
+  }
+  if (s->skip) {
+    size_t k = n < s->skip ? n : s->skip;
+    s->skip -= k; p += k; n -= k;
+    if (!n) return sz * nm;
+  }
   if (s->n + n > s->max) { s->too_big = 1; return 0; }
   if (s->f) {
-    if (fwrite(p, 1, n, s->f) != n) return 0;
+    if (fwrite(p, 1, n, s->f) != n) { s->full = 1; return 0; }
     s->n += n;
+    if (s->to > 0 && (int64_t)s->n > s->to + 1) { s->enough = 1; return 0; } // (all of it sent where a part was asked for: that's it for now)
     // (on the card before it's said to be; a quarter of a megabyte at a time: the card is slow at
-    //  many small writes)
-    if (s->have && (s->n - s->flushed >= 256 * 1024 || s->n < 256 * 1024)) { fflush(s->f); s->flushed = s->n; *s->have = (int64_t)s->n; }
-    return n;
+    //  many small writes. A slow download is also written through every quarter second, so a player
+    //  waiting on it isn't held up until a whole quarter megabyte has come)
+    if (s->have) {
+      uint64_t t = sceKernelGetProcessTimeWide();
+      if (s->n - s->flushed >= 256 * 1024 || s->n < 256 * 1024 || (s->n > s->flushed && t - s->flushed_at >= 250000)) {
+        fflush(s->f);
+        s->flushed = s->n;
+        s->flushed_at = t;
+        *s->have = (int64_t)s->n;
+      }
+    }
+    return sz * nm;
   }
   if (s->n + n + 1 > s->cap) {
     size_t cap = s->cap ? s->cap : 64 * 1024;
@@ -350,7 +421,7 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   }
   memcpy(s->b + s->n, p, n);
   s->n += n;
-  return n;
+  return sz * nm;
 }
 // (the bytes behind each progress pointer: a transfer's size and how far, for those who show it)
 static struct { volatile float *p; volatile int64_t now, total; } prog_bytes[4];
@@ -365,6 +436,8 @@ void lv_http_progress_reset(volatile float *p) {
 }
 static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut, curl_off_t un) {
   Sink *s = u;
+  // (a file played as it comes: all of it, whichever part this request is for; never an error page's size)
+  if (s->total) { now = (curl_off_t)s->n; total = (curl_off_t)*s->total; }
   if (s->progress && total > 0) *s->progress = (float)now / (float)total;
   if (s->progress) {
     int k = 0;
@@ -372,7 +445,6 @@ static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut,
     if (k == 4) k = 0;
     prog_bytes[k].p = s->progress; prog_bytes[k].now = now; prog_bytes[k].total = total;
   }
-  if (s->total && total > 0) *s->total = (int64_t)total;
   return s->cancel && *s->cancel;
 }
 
@@ -418,21 +490,83 @@ int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, si
   return st;
 }
 
+// (a download that broke part way and is worth picking up where it stopped: the connection broke,
+//  stalled or couldn't be made again, or the network was gone for a moment (-1: before curl). Never
+//  a cancel, a full card or "too big")
+static int resumable(int code) {
+  switch (code) {
+    case -1: case CURLE_PARTIAL_FILE: case CURLE_RECV_ERROR: case CURLE_SEND_ERROR: case CURLE_OPERATION_TIMEDOUT:
+    case CURLE_GOT_NOTHING: case CURLE_SSL_CONNECT_ERROR: case CURLE_COULDNT_CONNECT: case CURLE_COULDNT_RESOLVE_HOST:
+    case CURLE_HTTP2: case CURLE_HTTP2_STREAM:
+      return 1;
+  }
+  return 0;
+}
+static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 503 || st == 504; }
+
 // Straight into path (no .part: a player reads it as it grows), *have and *total kept up to date.
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, size_t max, volatile int *cancel,
+// from: how much of it is there already, the rest added to it; upto: only as far as there for now (0:
+// all of it). 200: it's all there; 206: as far as asked; else what went wrong, what came kept (-2: this
+// can't be added to it).
+// A connection that breaks or stalls part way is picked up where it stopped (the rest asked for with a
+// Range request; a server that only sends whole files: from its start again, what's here passed over)
+// instead of leaving the video cut short: up to five times without real progress, a little longer
+// apart each time. While there's no Wi-Fi at all it isn't tried: waited for, two minutes.
+int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, int64_t upto, size_t max, volatile int *cancel,
                         volatile float *progress, volatile int64_t *have, volatile int64_t *total, const char **err) {
-  Sink s = {NULL, fopen(path, "wb"), 0, 0, max, cancel, progress, 0, have, total};
-  if (!s.f) { if (err) *err = "No room on the memory card"; return -1; }
+  Sink s = {NULL, fopen(path, from > 0 ? "r+b" : "wb"), 0, 0, max, cancel, progress, 0, have, total};
+  if (s.f && from > 0 && (fseeko(s.f, 0, SEEK_END) != 0 || ftello(s.f) < (off_t)from || fseeko(s.f, (off_t)from, SEEK_SET) != 0)) { fclose(s.f); s.f = NULL; }
+  if (!s.f) { if (err) *err = from > 0 ? "What was there of it is gone" : "No room on the memory card"; return from > 0 ? -2 : -1; }
   // (written to the card in big pieces: the default buffer is small, and the card is slow at many small
   //  writes; they also held up everything else that read the card meanwhile)
   char *vb = malloc(256 * 1024);
   if (vb) setvbuf(s.f, vb, _IOFBF, 256 * 1024);
-  int st = perform(h, url, &s, err, NULL);
-  int ok = fclose(s.f) == 0 && st == 200;
+  s.n = s.flushed = (size_t)(from > 0 ? from : 0);
+  int st = -1;
+  for (int tries = 0, off = 0;;) {
+    size_t before = s.n;
+    s.from = (int64_t)s.n;
+    s.to = upto > s.from ? upto - 1 : 0;
+    st = perform(h, url, &s, err, NULL);
+    if (s.n > 0 && *total > 0 && (int64_t)s.n >= *total) { st = 200; break; } // (all of it; if only the goodbye failed, no matter)
+    if (s.enough) { st = 206; break; }
+    if (st == 200) break;
+    if (st == 206) {
+      if (upto > 0 && (int64_t)s.n >= upto) break;
+      if (upto <= 0 && *total <= 0) { st = 200; break; }
+      if (s.n == before) { st = -1; break; }
+      continue; // (sent less than it was asked for: the rest)
+    }
+    // (nothing left to send of a file whose length was never said: that was all)
+    if (st == 416) { st = *total > 0 ? -2 : 200; break; }
+    if (s.other) { st = -2; if (err) *err = "The site has another file there now"; break; }
+    if (s.n == 0 || s.too_big || s.full || (cancel && *cancel) || !(st < 0 ? resumable(s.code) : busy(st))) break;
+    if (s.n - before >= 64 * 1024) tries = 0;
+    if (tries == 5) break;
+    LOG("net: download broke (%d, %d) at %u bytes: picking it up there\n", st, s.code, (unsigned)s.n);
+    fflush(s.f); // (everything so far on the card, for the player, while it waits)
+    s.flushed = s.n;
+    *have = (int64_t)s.n;
+    for (int w = 0; w < (10 << tries) && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
+    for (; off < 1200 && !lv_net_online() && !(cancel && *cancel); off++) sceKernelDelayThread(100000);
+    if (cancel && *cancel) { st = -1; break; }
+    tries++;
+  }
+  if (fclose(s.f) != 0) { s.full = 1; if (st == 200 || st == 206) st = -1; }
   free(vb);
-  if (have) *have = (int64_t)s.n;
-  if (!ok) return st < 0 ? st : st == 200 ? -1 : st;
-  if (total) *total = (int64_t)s.n;
+  if (s.full && err) *err = "No room on the memory card";
+  *have = (int64_t)s.n;
+  if (st == 200) *total = (int64_t)s.n;
+  return st;
+}
+// Bytes from-to of a file (both counted in), into memory: 206, or why not (200: the server sends only whole files).
+int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err) {
+  Sink s = {NULL, NULL, 0, 0, (size_t)(to - from + 1), cancel, NULL, 0};
+  s.from = from; s.to = to;
+  *out = NULL; *n = 0;
+  int st = perform(h, url, &s, err, NULL);
+  if (st != 206 || !s.b) { free(s.b); return st == 206 ? -1 : st; }
+  *out = s.b; *n = s.n;
   return st;
 }
 
@@ -447,10 +581,18 @@ static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
   pc->left -= n;
   return n;
 }
-typedef struct { char *out; size_t cap; } Hdr;
+typedef struct { char *out; size_t cap; Sink *s; } Hdr;
 static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
   Hdr *hd = u;
   size_t n = sz * nm;
+  if (hd->s && n > 5 && !strncasecmp(p, "HTTP/", 5)) hd->s->all = 0; // (another answer, after a redirect)
+  if (hd->s && n > 14 && !strncasecmp(p, "content-range:", 14)) { // ("bytes 0-99/1234": from where, and how long all of it is)
+    char v[80];
+    snprintf(v, sizeof v, "%.*s", (int)(n - 14 < sizeof v - 1 ? n - 14 : sizeof v - 1), p + 14);
+    const char *from = v + strcspn(v, "0123456789/"), *sl = strchr(v, '/');
+    hd->s->at = *from && *from != '/' ? strtoll(from, NULL, 10) : -1;
+    hd->s->all = sl && sl[1] >= '0' && sl[1] <= '9' ? strtoll(sl + 1, NULL, 10) : 0;
+  }
   if (n > 9 && !strncasecmp(p, "location:", 9) && hd->out && hd->cap) {
     const char *v = p + 9;
     size_t m = n - 9;
@@ -486,9 +628,28 @@ int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *pa
   return st;
 }
 
+// (a video's connection, before it connects: a receive window of 192 KB (128 KB if that's refused).
+//  The system's small default caps a download at a window per round trip, so a far-away server sent
+//  slower than the Wi-Fi could take. Only ever more, and the connection goes ahead either way)
+static int on_sockopt(void *u, curl_socket_t fd, curlsocktype purpose) {
+  (void)u;
+  if (purpose != CURLSOCKTYPE_IPCXN) return CURL_SOCKOPT_OK;
+  int was = 0, want = 192 * 1024;
+  socklen_t len = sizeof was;
+  if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &was, &len) == 0 && was >= want) return CURL_SOCKOPT_OK;
+  if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &want, sizeof want) != 0) {
+    want = 128 * 1024;
+    if (was >= want || setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &want, sizeof want) != 0) want = was;
+  }
+  static int said;
+  if (!said) { said = 1; LOG("net: video receive window %d -> %d bytes\n", was, want); }
+  return CURL_SOCKOPT_OK;
+}
+
 static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const LvReq *rq) {
   static __thread char why[CURL_ERROR_SIZE];
   Sink s0 = *sp;
+  sp->code = -1; // (until curl has tried: no network, offline)
   why[0] = 0;
   if (err) *err = why;
   if (!up) lv_net_init(); // (the first request: libcurl and OpenSSL started here, on this worker)
@@ -496,17 +657,15 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
   if (!lv_net_online()) { snprintf(why, sizeof why, "Offline: turn on Wi-Fi in the Vita's settings"); return -1; }
   // (woken up since the last request: a fresh handle, no connections from before)
-  if (h->gen != net_gen) {
-    curl_easy_cleanup(h->c);
-    h->c = curl_easy_init();
-    h->gen = net_gen;
-    if (!h->c) { snprintf(why, sizeof why, "No network"); return -1; }
-  }
+  if (h->gen != net_gen) { renew(h); h->gen = net_gen; }
   if (!h->c && !(h->c = curl_easy_init())) { snprintf(why, sizeof why, "No network"); return -1; }
   h->open = 1;
   Sink *s = sp;
   CURL *c = h->c;
   s->curl = c;
+  s->begun = s->enough = 0;
+  s->all = 0; s->at = -1; s->skip = 0;
+  const size_t n0 = s->n; // (what's here from before: a download picked up)
   curl_easy_reset(c); // (the connection itself stays open for the next request)
   curl_easy_setopt(c, CURLOPT_URL, url);
   curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
@@ -516,8 +675,28 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
   curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https,http");
   // (the JSON comes compressed: a fraction of its size; if unpacking ever fails, everything after
-  // comes plain, as Vita3K's zlib needs)
-  if (!no_compress) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
+  // comes plain, as Vita3K's zlib needs. Not a video played as it comes: it's compressed already, the
+  // player needs the file's own bytes and sizes, and a download picked up part way asks for a range
+  // of those)
+  if (!no_compress && !s->have && !s->to) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
+  if (s->to > 0 || s->from > 0) { // (a part of a file; on_data sees to what comes)
+    char part[64];
+    int k = snprintf(part, sizeof part, "%lld-", (long long)s->from);
+    if (s->to > 0) snprintf(part + k, sizeof part - k, "%lld", (long long)s->to);
+    curl_easy_setopt(c, CURLOPT_RANGE, part);
+  }
+  // (a file's bytes only, never an error page's written among them)
+  if (s->have || s->to > 0) curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+  // (TLS: ChaCha20-Poly1305 asked for first, then AES-128-GCM, then OpenSSL's usual list. VitaSDK's
+  //  OpenSSL (1.1.1) is built without assembly, so the Vita's CPU decrypts every byte of a video in
+  //  plain C while it plays it: ChaCha20-Poly1305 is a few adds, XORs and rotates per byte, around a
+  //  third of what AES-GCM's table lookups cost there. The big sites and CDNs follow a client that puts
+  //  it first; servers that choose for themselves still do. 1.2 and 1.3 have separate lists)
+#if !defined(OPENSSL_NO_CHACHA) && !defined(OPENSSL_NO_POLY1305)
+  curl_easy_setopt(c, CURLOPT_SSL_CIPHER_LIST, "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
+                   "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ALL:!COMPLEMENTOFDEFAULT:!eNULL");
+  curl_easy_setopt(c, CURLOPT_TLS13_CIPHERS, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384");
+#endif
   if ((ca_tried && ca_meth) || ca_load() == 0) {
     curl_easy_setopt(c, CURLOPT_CAINFO, NULL);
     curl_easy_setopt(c, CURLOPT_CAPATH, NULL);
@@ -525,12 +704,18 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   } else curl_easy_setopt(c, CURLOPT_CAINFO, cafile); // (none could be read: OpenSSL tries, and says why)
   curl_easy_setopt(c, CURLOPT_CA_CACHE_TIMEOUT, 0L); // (the store is filled by ca_into_ctx: nothing of curl's to keep)
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 200L);
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 20L);
+  // (a video played as it comes: a connection that has all but stopped (under 1 KB a second for 10
+  //  seconds, a Wi-Fi hiccup the socket never hears of) is given up sooner, and picked up again where
+  //  it stopped on a new one; see lv_http_stream_file)
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, s->have ? 1024L : 200L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->have ? 10L : 20L);
   // (a page (an answer to read, not a file being downloaded with its progress shown): 45 seconds at
   //  most in all. A server trickling bytes held a thread for minutes: "stuck loading")
   if (!s->f && !s->progress && !s->have && s->max && s->max <= (8u << 20)) curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
-  curl_easy_setopt(c, CURLOPT_BUFFERSIZE, 64L * 1024);
+  // (a video played as it comes: bigger reads from the socket, fewer passes through the write
+  //  callback, and a bigger receive window on its connection)
+  curl_easy_setopt(c, CURLOPT_BUFFERSIZE, s->have ? 256L * 1024 : 64L * 1024);
+  if (s->have) curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_sockopt);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, s);
@@ -541,7 +726,12 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   if (proxy[0]) { curl_easy_setopt(c, CURLOPT_PROXY, proxy); curl_easy_setopt(c, CURLOPT_NOPROXY, "127.0.0.1,localhost"); }
   struct curl_slist *hl = NULL;
   Piece piece = {NULL, 0, s->cancel};
-  Hdr hd = {NULL, 0};
+  Hdr hd = {NULL, 0, NULL};
+  if (s->total || s->to > 0) {
+    hd.s = s;
+    curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
+    curl_easy_setopt(c, CURLOPT_HEADERDATA, &hd);
+  }
   if (rq) {
     for (const char *const *x = rq->headers; x && *x; x++) hl = curl_slist_append(hl, *x);
     hl = curl_slist_append(hl, "Expect:"); // (no waiting for "100 Continue")
@@ -582,9 +772,9 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   //  one that died in a sleep: once more on a new connection, never the same socket. Only requests
   //  that send nothing, and only when nothing was written yet.)
   int fresh_ok = !rq || (!rq->body && !rq->body_path && (!rq->method || !strcmp(rq->method, "GET")));
-  if (fresh_ok && s->n == 0 && !(s->cancel && *s->cancel) &&
+  if (fresh_ok && s->n == n0 && !(s->cancel && *s->cancel) &&
       (r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR || r == CURLE_GOT_NOTHING || r == CURLE_SSL_CONNECT_ERROR || r == CURLE_PARTIAL_FILE || r == CURLE_COULDNT_CONNECT)) {
-    if (s->f) rewind(s->f);
+    s->begun = 0; s->all = 0; s->at = -1; s->skip = 0;
     curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
     curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
     why[0] = 0;
@@ -592,6 +782,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
     curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 0L);
     curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 0L);
   }
+  s->code = (int)r;
   if (piece.f) fclose(piece.f);
   curl_slist_free_all(hl);
   if (r == CURLE_BAD_CONTENT_ENCODING && !no_compress) {
@@ -604,6 +795,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   }
   long status = 0;
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+  if (r == CURLE_HTTP_RETURNED_ERROR && status >= 400) r = CURLE_OK; // (the site's answer, said below)
   if (r != CURLE_OK) {
     if (s->too_big) snprintf(why, sizeof why, "Too big for the Vita");
     else if (s->cancel && *s->cancel) snprintf(why, sizeof why, "Cancelled");

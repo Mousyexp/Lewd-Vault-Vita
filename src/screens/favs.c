@@ -225,7 +225,7 @@ static void fav_take(void) {
 static float bar_busy(void) {
   if (msave_on && msave_total > 0) return fminf(1, msave_done / (float)msave_total);
   if (conv_on) return 2;
-  if (saving) return big_progress > 0 ? fminf(1, big_progress) : 2;
+  if (saving) return ndl && dls[0].total > 0 ? fminf(1, (float)dls[0].have / (float)dls[0].total) : 2;
   return -1;
 }
 static void fav_thread_start(void) {
@@ -335,9 +335,8 @@ static void fav_play(int at, int offline) {
   wdetails = 0; wdetails_y = 0; wchrome_until = frame_no + 180;
   wv_back = S_FAVS;
   screen = S_WEBVIEW;
-  fav_offline_next = offline ? open_at + 1 : 0;
   wv_show(open_at);
-  if (offline) say("Downloading it to make it available offline… (it plays meanwhile)");
+  if (offline) wv_offline();
 }
 // A comic favourite: its book opens (the list holds it alone), as from the Comics tab.
 static void fav_read(int at, int offline) {

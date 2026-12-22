@@ -1,0 +1,38 @@
+#!/bin/sh
+# player_media.sh DIR: the videos tests/player_test.c plays, made with ffmpeg. Each picture shows its number
+# as 13 black and white bars (its bits); every 64 samples of the sound have one value, one more each time.
+set -e
+d=$1
+pic() { echo "color=s=26x2:r=$1:d=$2,geq=lum='if(mod(floor(N/pow(2,floor(X/2))),2),235,16)':cb=128:cr=128,scale=${3:-338:180}:flags=neighbor,format=yuv420p"; }
+snd() { echo "aevalsrc='(1+floor(n/64))/32768|5000/32768':s=48000:d=$1"; }
+x264="-c:v libx264 -preset veryfast -bf 2 -x264-params scenecut=0"
+pcm="-c:a pcm_s16le"
+f() { ffmpeg -v error -nostdin -y "$@"; }
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" $x264 -g 60 $pcm -movflags +faststart "$d/a.mov" &
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" $x264 -g 60 $pcm "$d/end.mov" & # (its index at the end)
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" $x264 -g 360 $pcm "$d/longgop.mov" &
+f -f lavfi -i "$(pic 30 2)" -f lavfi -i "$(snd 2)" $x264 -g 60 $pcm "$d/clip.mov" &
+wait
+f -f lavfi -i "$(pic 30 6)" -f lavfi -i "$(snd 2)" $x264 -g 60 $pcm "$d/shortsnd.mov" &
+f -f lavfi -i "$(pic 30 3)" -f lavfi -i "$(snd 5)" $x264 -g 60 $pcm "$d/longsnd.mov" &
+f -f lavfi -i "$(pic 30 8)" -f lavfi -i "$(snd 8)" -af "aselect='not(between(t,2,4))'" $x264 -g 60 $pcm "$d/hole.mkv" &
+f -f lavfi -i "$(pic 30 8)" -f lavfi -i "$(snd 8)" -af "aselect='gte(t,3)'" $x264 -g 60 $pcm "$d/latesnd.mkv" &
+wait
+f -f lavfi -i "$(pic 30 8)" $x264 -g 60 "$d/mute.mov" &
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" $x264 -g 60 $pcm -output_ts_offset 7 "$d/offset.mkv" &
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 60 $pcm "$d/vp9.mkv" &
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" -c:v mpeg4 -q:v 4 -bf 2 -g 60 $pcm "$d/mp4v.avi" &
+wait
+for r in 24000/1001 24 25 30000/1001 50 60000/1001 60; do
+  f -f lavfi -i "$(pic $r 8)" -f lavfi -i "$(snd 8)" $x264 -g 100 $pcm "$d/r$(echo $r | tr / _).mov" &
+done
+wait
+f -f lavfi -i "$(pic 30 6 1300:720)" -f lavfi -i "$(snd 6)" -c:v libvpx -deadline realtime -cpu-used 8 -b:v 900k -g 60 $pcm "$d/big.mkv" &
+f -f lavfi -i "$(pic 30 6 480:854)" -f lavfi -i "$(snd 6)" -c:v libvpx -deadline realtime -cpu-used 8 -b:v 500k -g 60 $pcm "$d/tall.mkv" &
+# (its last third's bytes come ten times as thick: noise under the bars)
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "color=s=338x60:r=30:d=12,noise=alls=70:allf=t:enable='gte(t,8)',format=yuv420p" -f lavfi -i "$(snd 12)" \
+  -filter_complex "[0][1]overlay=0:120" -map 2:a $x264 -g 60 -c:a aac -b:a 64k -movflags +faststart "$d/uneven.mov" &
+beep() { echo "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.1)':s=$1:d=20"; } # (a beep every second)
+f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 44100)" $x264 -g 60 -c:a aac -b:a 128k -movflags +faststart "$d/beeps.mp4" &
+f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 48000)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 60 -c:a libopus -b:a 96k "$d/beeps.webm" &
+wait

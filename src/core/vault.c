@@ -728,7 +728,7 @@ uint8_t *lv_thumb_bytes(LvVault *v, const LvItem *it, size_t *n) {
       unsigned long long off = strtoull(c1 + 1, NULL, 10), len = strtoull(c2 + 1, NULL, 10);
       if (!len || len > 16u * 1024 * 1024 || !app_file(v, pack, path, sizeof path)) return NULL;
       LvFile f;
-      if (lv_open(&f, path, lv_key(v)) != 0) return NULL;
+      if (lv_open_direct(&f, path, lv_key(v)) != 0) return NULL; // (one read, the whole slice)
       uint8_t *b = malloc((size_t)len);
       size_t got = b ? lv_read_at(&f, off, b, (size_t)len) : 0;
       lv_close(&f);

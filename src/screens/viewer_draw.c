@@ -356,8 +356,7 @@ static void draw_viewer(void) {
       else { ab_a = ab_b = -1; say("Loop off"); }
       chrome_until = frame_no + 360;
     }
-    // the left stick scrubs: further for a harder push
-    if (fabsf(in.lx) > 0.4f && frame_no % 6 == 0) { lv_video_seek(vid, (int64_t)lv_video_pos(vid) + (int64_t)(in.lx * 4000)); chrome_until = frame_no + 240; }
+    if (vctl_stick(vid, -1)) chrome_until = frame_no + 240; // (the left stick: along it)
   } else if (!vid && !details && !tall_fit && zoom < 1.01f && (in.pressed & SCE_CTRL_UP)) {
     view_options_open(0); return; // (↑ on a picture: Viewing)
   } else if (zoom > 1.01f || (!tall_fit && (lv_mx > 1 || lv_my > 1))) {
@@ -471,6 +470,7 @@ static void draw_viewer(void) {
     }
   }
 
+  if (vid && !vid_clip && is_frame && lv_video_buffering(vid)) dot_ring(W / 2, H / 2, 26, 8); // (a seek taking a moment)
   if (vid && !vid_clip) vctl_flash_draw();
   // --- the filmstrip: the ones either side, to jump to (with the controls; not over a video's bar) ---
   // (a video: the strip rides higher, over its title and bar, sliding up and back down as it goes)

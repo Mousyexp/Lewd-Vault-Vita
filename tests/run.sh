@@ -2,7 +2,7 @@
 # The Vita app's portable parts on this PC: the vault core (src/core) against the golden vaults, the
 # sites' readers against saved answers, both fed broken input (fuzz_test.c); the GIF decoder
 # (gif_test.c) and the picture decoder (src/media/image.c, image_test.c) against saved files and broken
-# copies of them.
+# copies of them; the video player and the Browser's downloads (src/media, src/core/net.c).
 set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/lv-vita-test"
@@ -29,6 +29,42 @@ if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n'
 else
   echo "image: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi
+# (which picture of a video is for which refresh of the screen)
+build pace && "$out-pace"
+# The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, against a
+# site that breaks off, is busy or expires: tests/net/stand_in.py): tests/player/vita.h stands in for the
+# Vita's own headers. Need FFmpeg, its libraries and libvpx, and libcurl and python3 (skipped, and said,
+# without them)
+sdk=$(mktemp -d)
+for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videodec psp2/io/fcntl psp2/net/net \
+  psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
+  mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
+done
+has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
+if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h vpx/vpx_decoder.h; then
+  build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lvpx -lpthread
+  d=$(mktemp -d); sh tests/player_media.sh "$d"
+  # (what FFmpeg says of a download broken off is no news)
+  r=0; "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }
+  rm -rf "$d"; [ $r = 0 ]
+else
+  echo "player: skipped (no FFmpeg, its libraries or libvpx here)"
+fi
+if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
+  port=$((20000 + ($$ + 1) % 20000))
+  for t in net stream; do
+    build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" -lcurl -lssl -lcrypto -lpthread
+    d=$(mktemp -d)
+    python3 tests/net/stand_in.py $port & srv=$!
+    sleep 1
+    r=0; "$out-$t" "http://127.0.0.1:$port" "$d" || r=$?
+    kill $srv; rm -rf "$d"; [ $r = 0 ]
+    port=$((port + 1))
+  done
+else
+  echo "net, stream: skipped (no python3 or libcurl here)"
+fi
+rm -rf "$sdk"
 # The Wi-Fi page (tools/wifi_page.html) in Chromium against a stand-in for the Vita's server: needs
 # python3, node and Playwright with its Chromium (skipped, and said, without them)
 pw=$(node -e 'try{console.log(require.resolve("playwright"))}catch{try{console.log(require("path").join(require("child_process").execSync("npm root -g").toString().trim(),"playwright","index.js"))}catch{}}' 2>/dev/null)

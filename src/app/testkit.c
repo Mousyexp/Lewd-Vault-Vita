@@ -469,7 +469,7 @@ static void tk_step(void) {
         // (wend set: the Browser must not fetch another page from the network for these fake posts;
         // state 3: no previews asked for either)
         list_want = 0; wloading = 0; nwwant = 0; wend = 1; werr[0] = 0;
-        saving = 0; save_inflight = 0; ndlq = 0; ndl = 0;
+        saving = 0; save_inflight = 0; ndl = 0;
         sv_old_posts = posts; sv_old_n = nposts;
         sv_old_wstate = wstate; sv_old_wslot = wslot_of;
         sv_old_wv = wv; sv_old_site = cfg.site;
@@ -563,7 +563,7 @@ static void tk_step(void) {
         posts = sv_old_posts; nposts = sv_old_n;
         wstate = sv_old_wstate; wslot_of = sv_old_wslot;
         wv = sv_old_wv; cfg.site = sv_old_site;
-        sw_cat[0] = 0; ndl = 0; ndlq = 0;
+        sw_cat[0] = 0; ndl = 0;
         free(wv_raw); wv_raw = NULL; wv_rawn = 0; wv_raw_post = -1;
         wend = sv_old_wend; wloading = sv_old_wloading;
         pthread_mutex_unlock(&wmx);

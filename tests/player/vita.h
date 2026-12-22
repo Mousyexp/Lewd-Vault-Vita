@@ -1,0 +1,117 @@
+// The little of the Vita's system that src/media/video.c and src/core/net.c use, for their tests on a
+// PC (player_test.c, net_test.c): what the SDK's headers declare (run.sh gives this file their names:
+// psp2/audioout.h, vita2d.h...).
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+typedef int SceUID;
+typedef unsigned SceSize;
+typedef int64_t SceOff;
+typedef uintptr_t SceAvPlayerHandle; // (an address: wider here)
+
+// ---- threads, time, memory, files ----
+enum { SCE_KERNEL_CPU_MASK_USER_0 = 0x10000, SCE_KERNEL_CPU_MASK_USER_1 = 0x20000, SCE_KERNEL_CPU_MASK_USER_2 = 0x40000 };
+enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW = 1, SCE_O_RDONLY = 1 };
+typedef struct { unsigned size, attr, alignment; } SceKernelAllocMemBlockOpt;
+typedef struct { int size, size_user, size_cdram, size_phycont; } SceKernelFreeMemorySizeInfo;
+uint64_t sceKernelGetProcessTimeWide(void);
+int sceKernelDelayThread(unsigned us);
+int sceKernelGetThreadId(void);
+int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask);
+int sceKernelChangeThreadPriority(SceUID t, int prio);
+SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt);
+int sceKernelStartThread(SceUID t, SceSize n, void *arg);
+int sceKernelExitDeleteThread(int r);
+SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt);
+int sceKernelGetMemBlockBase(SceUID m, void **base);
+int sceKernelFreeMemBlock(SceUID m);
+SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n);
+int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i);
+SceUID sceIoOpen(const char *path, int flags, int mode);
+int sceIoClose(SceUID f);
+int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at);
+int sceIoRead(SceUID f, void *buf, SceSize n);
+SceOff sceIoLseek(SceUID f, SceOff at, int whence);
+enum { SCE_SEEK_SET, SCE_SEEK_CUR, SCE_SEEK_END };
+enum { SCE_SYSMODULE_AVPLAYER, SCE_SYSMODULE_AVCDEC, SCE_SYSMODULE_NET };
+int sceSysmoduleLoadModule(int m);
+
+// ---- the network (net_test.c) ----
+typedef struct { void *memory; int size, flags; } SceNetInitParam;
+enum { SCE_NETCTL_STATE_CONNECTED = 3 };
+int sceNetInit(SceNetInitParam *p);
+int sceNetCtlInit(void);
+int sceNetCtlInetGetState(int *state);
+
+// ---- the sound ----
+enum { SCE_AUDIO_OUT_PORT_TYPE_MAIN, SCE_AUDIO_OUT_PORT_TYPE_BGM, SCE_AUDIO_OUT_MODE_MONO = 0, SCE_AUDIO_OUT_MODE_STEREO = 1 };
+enum { SCE_AUDIO_VOLUME_FLAG_L_CH = 1, SCE_AUDIO_VOLUME_FLAG_R_CH = 2, SCE_AUDIO_VOLUME_0DB = 32768 };
+int sceAudioOutOpenPort(int type, int len, int freq, int mode);
+int sceAudioOutSetVolume(int port, int ch, int *vol);
+int sceAudioOutSetConfig(int port, SceSize len, int freq, int mode);
+int sceAudioOutOutput(int port, const void *buf);
+int sceAudioOutReleasePort(int port);
+
+// ---- the GPU ----
+typedef struct { uint8_t *data; int fmt, w, h, stride; } SceGxmTexture;
+enum { SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_MEMORY_ATTRIB_READ = 1, SCE_GXM_MEMORY_ATTRIB_WRITE = 2 };
+int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips);
+int sceGxmTextureInitLinearStrided(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned stride);
+int sceGxmTextureSetMinFilter(SceGxmTexture *t, int f);
+int sceGxmTextureSetMagFilter(SceGxmTexture *t, int f);
+int sceGxmMapMemory(void *p, SceSize n, int attr);
+int sceGxmUnmapMemory(void *p);
+typedef struct { SceGxmTexture gxm_tex; } vita2d_texture;
+vita2d_texture *vita2d_create_empty_texture(unsigned w, unsigned h);
+void vita2d_free_texture(vita2d_texture *t);
+void *vita2d_texture_get_datap(const vita2d_texture *t);
+void vita2d_wait_rendering_done(void);
+
+// ---- the H.264 hardware ----
+enum { SCE_VIDEODEC_TYPE_HW_AVCDEC = 0x1001, SCE_AVCDEC_PIXELFORMAT_RGBA8888 = 0 };
+typedef struct { uint32_t size, horizontal, vertical, numOfRefFrames, numOfStreams; } SceVideodecQueryInitInfoHwAvcdec;
+typedef struct { uint32_t horizontal, vertical, numOfRefFrames; } SceAvcdecQueryDecoderInfo;
+typedef struct { uint32_t frameMemSize; } SceAvcdecDecoderInfo;
+typedef struct { void *pBuf; uint32_t size; } SceAvcdecBuf;
+typedef struct { uint32_t handle; SceAvcdecBuf frameBuf; } SceAvcdecCtrl;
+typedef struct { uint32_t upper, lower; } SceVideodecTimeStamp;
+typedef struct { SceVideodecTimeStamp pts, dts; SceAvcdecBuf es; } SceAvcdecAu;
+typedef struct {
+  uint32_t size;
+  struct { uint32_t pixelType, framePitch, frameWidth, frameHeight; void *pPicture[2]; } frame;
+  struct { SceVideodecTimeStamp pts; } info;
+} SceAvcdecPicture;
+typedef struct { uint32_t numOfOutput, numOfElm; SceAvcdecPicture **pPicture; } SceAvcdecArrayPicture;
+int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i);
+int sceVideodecTermLibrary(int codec);
+int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d);
+int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q);
+int sceAvcdecDeleteDecoder(SceAvcdecCtrl *c);
+int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out);
+
+// ---- the system's own player: not here (it never opens anything) ----
+enum { SCE_FALSE, SCE_TRUE, SCE_AVPLAYER_VIDEO = 0, SCE_AVPLAYER_AUDIO };
+typedef struct {
+  struct { void *objectPointer; void *(*allocate)(void *, uint32_t, uint32_t); void (*deallocate)(void *, void *); void *(*allocateTexture)(void *, uint32_t, uint32_t); void (*deallocateTexture)(void *, void *); } memoryReplacement;
+  struct { void *objectPointer; int (*open)(void *, const char *); int (*close)(void *); int (*readOffset)(void *, uint8_t *, uint64_t, uint32_t); uint64_t (*size)(void *); } fileReplacement;
+  struct { void *objectPointer; void (*eventCallback)(void *, int32_t, int32_t, void *); } eventReplacement;
+  int basePriority, numOutputVideoFrameBuffers, autoStart;
+} SceAvPlayerInitData;
+typedef struct { int type; uint64_t duration; } SceAvPlayerStreamInfo;
+typedef struct { uint8_t *pData; union { struct { unsigned width, height; } video; struct { unsigned sampleRate, channelCount, size; } audio; } details; } SceAvPlayerFrameInfo;
+SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i);
+int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path);
+int sceAvPlayerSetLooping(SceAvPlayerHandle h, int on);
+int sceAvPlayerGetStreamInfo(SceAvPlayerHandle h, uint32_t k, SceAvPlayerStreamInfo *i);
+int sceAvPlayerStart(SceAvPlayerHandle h);
+int sceAvPlayerStop(SceAvPlayerHandle h);
+int sceAvPlayerClose(SceAvPlayerHandle h);
+int sceAvPlayerIsActive(SceAvPlayerHandle h);
+int sceAvPlayerGetAudioData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f);
+int sceAvPlayerGetVideoData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f);
+uint64_t sceAvPlayerCurrentTime(SceAvPlayerHandle h);
+int sceAvPlayerJumpToTime(SceAvPlayerHandle h, uint64_t ms);
+int sceAvPlayerPause(SceAvPlayerHandle h);
+int sceAvPlayerResume(SceAvPlayerHandle h);
+int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct);

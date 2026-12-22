@@ -9,36 +9,120 @@ static unsigned vflash_at;
 static int vflash_dir;
 static void vflash(int dir) { vflash_at = frame_no ? frame_no : 1; vflash_dir = dir; }
 #define VC_BTN_Y (H / 2)
-static void vc_tri(float cx, float cy, float s, unsigned c) { // (a play triangle, pointing right)
-  for (int k = 0; k < (int)(s * 1.6f); k++) vita2d_draw_rectangle(cx - s * 0.55f + k, cy - s * 0.8f + k / 2.0f, 1, s * 1.6f - k, c);
+// ----- the marks: play, pause, the round arrows, the padlock, the speaker -----
+// Each is drawn once, by how far each pixel is from its outline, into a small picture of its own (white,
+// its edge soft; for one that lies on a video, a soft shadow round it), and is one quad from then on. They
+// were put together from discs and one-pixel columns every frame: a play mark was a hundred draws, the
+// controls over seven hundred. Made as the app starts (marks_make), so that no frame has to.
+typedef struct {
+  float (*out)(float x, float y, float s); // (how far outside its outline a point is, negative inside; 0, 0 its middle)
+  float s;                                 // (its size, as out takes it)
+  short w, h;
+  float shadow;                            // (how dark the shadow is, 0 to 1)
+  vita2d_texture *t;
+} Mark;
+static float line_out(float x, float y, float ax, float ay, float bx, float by) { // (how far from the line between two points)
+  float dx = bx - ax, dy = by - ay, t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  dx = x - ax - dx * t; dy = y - ay - dy * t;
+  return sqrtf(dx * dx + dy * dy);
 }
-// (a play mark with soft round corners, pointing right: s is its half height)
-static void round_tri(float cx, float cy, float s, unsigned c) {
-  float rr = s * 0.28f; // (the corners' roundness)
-  float ax = cx - s * 0.62f + rr, ay = cy - s + rr * 1.6f, bx = ax, by = cy + s - rr * 1.6f, tx = cx + s * 0.9f - rr * 1.3f;
-  // (the inside, then the edges walked with discs: rounded corners, smooth sides)
-  for (float x = ax; x <= tx; x += 1) { float f = (x - ax) / (tx - ax), h = (by - ay) * (1 - f); vita2d_draw_rectangle(x, cy - h / 2, 1.2f, h, c); }
-  float P[3][2] = {{ax, ay}, {tx, cy}, {bx, by}};
-  for (int e = 0; e < 3; e++) {
-    float *p0 = P[e], *p1 = P[(e + 1) % 3];
-    int steps = (int)(hypotf(p1[0] - p0[0], p1[1] - p0[1]) / 1.5f) + 1;
-    for (int k = 0; k <= steps; k++) { float t = k / (float)steps; circle(p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t, rr, c); }
-  }
+static float box_out(float x, float y, float hw, float hh, float r) { // (a box round 0, 0, its corners of radius r)
+  float qx = fabsf(x) - hw + r, qy = fabsf(y) - hh + r, ox = fmaxf(qx, 0), oy = fmaxf(qy, 0);
+  return sqrtf(ox * ox + oy * oy) + fminf(fmaxf(qx, qy), 0) - r;
 }
+static float point_right_out(float x, float y, float left, float half, float tip) { // (a triangle: its left side at left, half high either way, its tip on the right)
+  y = fabsf(y);
+  float d = fminf(line_out(x, y, left, 0, left, half), line_out(x, y, left, half, tip, 0));
+  return x > left && y * (tip - left) < half * (tip - x) ? -d : d;
+}
+static float play_out(float x, float y, float s) { return point_right_out(x, y, -s * 0.55f, s * 0.8f, s * 1.05f); }
+static float round_play_out(float x, float y, float s) { // (its corners round: a smaller one, grown by their radius)
+  float r = s * 0.28f;
+  return point_right_out(x, y, -s * 0.62f + r, s - r * 1.6f, s * 0.9f - r * 1.3f) - r;
+}
+static float pause_out(float x, float y, float s) { return box_out(fabsf(x) - 15.5f, y, 8.5f, s, 6.5f); }
+static float dot_out(float x, float y, float px, float py) { x -= px; y -= py; return sqrtf(x * x + y * y); }
+static float arrow_out(float x, float y, float s) { // (a round arrow, open at the top; s its radius, below 0: turning back)
+  if (s < 0) { s = -s; x = -x; }
+  const float from = 0.35f, to = 5.95f; // (round the long way, from just past the top to just short of it)
+  float a = atan2f(x, -y);
+  if (a < 0) a += 6.2832f;
+  float ring = a >= from && a <= to ? fabsf(dot_out(x, y, 0, 0) - s) : fminf(dot_out(x, y, sinf(from) * s, -cosf(from) * s), dot_out(x, y, sinf(to) * s, -cosf(to) * s));
+  float head = fminf(line_out(x, y, 3, -s, -4.6f, -s - 6.4f), line_out(x, y, 3, -s, -4.6f, -s + 6.4f));
+  return fminf(ring - 2.2f, head - 2);
+}
+static float padlock_out(float x, float y, float s) { // (s: how far aside its shackle is: open)
+  float d = fminf(y < -3 ? fabsf(dot_out(x, y, s, -3) - 6) : 99, line_out(x, y, s + 6, -3, s + 6, 1));
+  if (s == 0) d = fminf(d, line_out(x, y, -6, -3, -6, 1));
+  return fminf(d - 1.3f, box_out(x, y - 6.5f, 9, 6.5f, 3.5f));
+}
+static float speaker_out(float x, float y, float s) { // (its box and its cone)
+  (void)s;
+  return fminf(box_out(x + 8, y, 4, 6, 2), fmaxf(fmaxf(-6 - x, x - 5), (fabsf(y) - 10 - x) * 0.7071f));
+}
+static float wave_out(float x, float y, float s) { // (a wave of sound: a piece of a circle of radius s round 0, 0, 0.75 of a radian either way)
+  y = fabsf(y);
+  return (y <= x * 0.9316f ? fabsf(dot_out(x, y, 0, 0) - s) : dot_out(x, y, 0.7317f * s, 0.6816f * s)) - 1.3f;
+}
+static float pad_tri_out(float x, float y, float s) { // (the pad's △, in line; s the radius of the button it's on)
+  float r = s * 0.54f;
+  x = fabsf(x);
+  return fminf(line_out(x, y, 0, -r, r * 0.866f, r * 0.5f), line_out(x, y, 0, r * 0.5f, r * 0.866f, r * 0.5f)) - s / 10;
+}
+static Mark M_PLAY[] = {{play_out, 7, 18, 16}, {play_out, 10, 26, 20}, {play_out, 12, 30, 24}, {play_out, 15, 36, 28}};
+static Mark M_RPLAY[] = {{round_play_out, 15, 32, 32}, {round_play_out, 34, 80, 88, 0.6f}};
+static Mark M_PAUSE = {pause_out, 35, 64, 88, 0.6f};
+static Mark M_BACK10 = {arrow_out, -24, 72, 82, 0.6f}, M_ON10 = {arrow_out, 24, 72, 82, 0.6f};
+static Mark M_LOCK = {padlock_out, 0, 32, 32}, M_UNLOCK = {padlock_out, 5, 32, 32};
+static Mark M_SPEAKER = {speaker_out, 0, 28, 32};
+static Mark M_WAVE[3] = {{wave_out, 7, 20, 20}, {wave_out, 14, 34, 34}, {wave_out, 21, 48, 48}};
+static Mark M_PAD_TRI[] = {{pad_tri_out, 10, 16, 16}, {pad_tri_out, 12, 18, 18}};
+#define COUNT(a) ((int)(sizeof a / sizeof *a))
+static void mark_make(Mark *m) {
+  vita2d_texture *t = tex_new(m->w, m->h);
+  if (!t) return;
+  uint8_t *d = vita2d_texture_get_datap(t);
+  unsigned stride = vita2d_texture_get_stride(t);
+  for (int j = 0; j < m->h; j++)
+    for (int i = 0; i < m->w; i++) {
+      float x = i + 0.5f - m->w / 2.0f, y = j + 0.5f - m->h / 2.0f, c = 0.5f - m->out(x, y, m->s), dark = 0;
+      c = c < 0 ? 0 : c > 1 ? 1 : c;
+      if (c < 1 && m->shadow > 0) { float k = 1 - fmaxf(0, m->out(x, y - 2, m->s)) / 6; dark = k > 0 ? m->shadow * k * k * (1 - c) : 0; } // (a little below it, gone 6 px out)
+      uint8_t *p = d + j * stride + i * 4;
+      p[0] = p[1] = p[2] = dark > 0 ? (uint8_t)(c / (c + dark) * 255) : 255;
+      p[3] = (uint8_t)((c + dark) * 255);
+    }
+  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  m->t = t;
+}
+// m with its middle at cx, cy, sx and sy times its size, turned by turn
+static void mark(Mark *m, float cx, float cy, float sx, float sy, float turn, unsigned c) {
+  DRAW_GUARD(cx, cy, sx, sy, turn);
+  if (!m->t) mark_make(m);
+  if (m->t) vita2d_draw_texture_tint_scale_rotate(m->t, cx, cy, sx, sy, turn, c);
+}
+// (the one of its size, exactly as it was made; while it grows or shrinks, the next bigger one, smaller)
+static void mark_sized(Mark *m, int n, float cx, float cy, float s, unsigned c) {
+  while (n > 1 && m->s < s - 0.01f) m++, n--;
+  mark(m, cx, cy, s / m->s, s / m->s, 0, c);
+}
+static void marks_make(void) {
+  Mark *one[] = {&M_PAUSE, &M_BACK10, &M_ON10, &M_LOCK, &M_UNLOCK, &M_SPEAKER};
+  for (int k = 0; k < COUNT(one); k++) mark_make(one[k]);
+  for (int k = 0; k < COUNT(M_PLAY); k++) mark_make(&M_PLAY[k]);
+  for (int k = 0; k < COUNT(M_RPLAY); k++) mark_make(&M_RPLAY[k]);
+  for (int k = 0; k < COUNT(M_WAVE); k++) mark_make(&M_WAVE[k]);
+  for (int k = 0; k < COUNT(M_PAD_TRI); k++) mark_make(&M_PAD_TRI[k]);
+}
+static void vc_tri(float cx, float cy, float s, unsigned c) { mark_sized(M_PLAY, COUNT(M_PLAY), cx, cy, s, c); } // (a play triangle, pointing right)
+static void round_tri(float cx, float cy, float s, unsigned c) { mark_sized(M_RPLAY, COUNT(M_RPLAY), cx, cy, s, c); } // (the same with round corners: s is its half height)
 // (a round arrow, open at the top, its head on the side it turns to, "10" inside: as the system players)
 static float vc_spin(int dir); // (a skip just tapped: its arrow goes round once)
-static void vc_skip_icon(float cx, float cy, int dir, unsigned c) {
-  const float r = 24, rot = vc_spin(dir), cr = cosf(rot), sr = sinf(rot);
-  for (int k = 0; k <= 40; k++) { // (from the top, round the long way to just short of the top again)
-    float t = k / 40.0f, ang = -1.5708f + dir * (0.35f + t * 5.6f) + rot;
-    circle(cx + cosf(ang) * r, cy + sinf(ang) * r, 2.2f, c);
-  }
-  // (its head: at the top, pointing the way round; turned with the arrow)
-  for (int k = 0; k < 9; k++) for (int sd = -1; sd <= 1; sd += 2) {
-    float px = dir * 3.0f - dir * k * 0.95f, py = -r + sd * k * 0.8f;
-    circle(cx + px * cr - py * sr, cy + px * sr + py * cr, 2.0f, c);
-  }
-  text_center(cx, cy + 7, c, 18, "10");
+static void vc_skip_icon(float cx, float cy, int dir, int a) {
+  mark(dir < 0 ? &M_BACK10 : &M_ON10, cx, cy, 1, 1, vc_spin(dir), with_alpha(TEXT, a));
+  text_center(cx, cy + 9, RGBA(0, 0, 0, 110 * a / 240), 18, "10");
+  text_center(cx, cy + 7, with_alpha(TEXT, a), 18, "10");
 }
 // (what the controls say: set by the screen that plays before it draws them)
 static char vctl_title[160], vctl_sub[80];
@@ -60,12 +144,12 @@ static void vctl_flash_draw(void) {
   text_center(cx, H / 2 + 7, with_alpha(TEXT, (int)(255 * a)), 20, vflash_dir > 0 ? "+10 s" : "−10 s");
 }
 // The controls drawn at alpha a (0-240), laid out as a phone's player: the time bar across the foot,
-// thick, growing under a finger (dragged: the picture follows on letting go); the title over it at the
+// thick, growing under a finger (dragged: the picture follows it); the title over it at the
 // left, a download button at the right; back ten, play/pause, on ten in the middle; the volume at the
 // top right. have: the share downloaded (0-1), or negative for all of it.
 #define VC_BAR_Y (H - 60) // (everything here about 1.6x the old size: easy to hit on the small screen)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
-static int vc_scrub; static float vc_scrub_f;
+static int vc_scrub; static float vc_scrub_f; static const LvVideo *vc_scrub_of; // (moved along the bar: by a finger (1) or the left stick (2); where to; which video)
 static vita2d_texture *vc_frame; static int vc_fw, vc_fh;
 // ----- the scrub strip: a row of small frames along the video, shown over the bar while it's dragged -----
 // Each slot is a seventh of the video; a frame shown while the video is in a slot's middle (playing,
@@ -79,8 +163,8 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   uint64_t d = v ? lv_video_duration(v) : 0;
   if (!v || !t || d < 4000 || fw < 16 || fh < 16) return;
   if (vs_of != v || vs_dur != d) { vs_of = v; vs_dur = d; memset(vs_have, 0, sizeof vs_have); }
-  if (frame_no - vs_seek_at < 14 || lv_video_buffering(v)) return; // (just moved: the frame may still be the one before)
-  uint64_t q = lv_video_pos(v);
+  if (frame_no - vs_seek_at < 14 || lv_video_shown(v) < 0) return; // (the system player just moved: the frame may still be the one before)
+  uint64_t q = (uint64_t)lv_video_shown(v);
   int j = (int)(q * VS_N / d);
   if (j < 0 || j >= VS_N || vs_have[j]) return;
   uint64_t mid = d * (2 * j + 1) / (2 * VS_N);
@@ -162,42 +246,49 @@ static int vc_in_pill(int x, int y) { (void)x; (void)y; return 0; } // (the spee
 #define VC_LOCK_Y 108
 #define VC_SKIP_DX 190 // (back ten and on ten: this far either side of play)
 #define VC_VOL_Y 92    // (the volume's row, top right)
-// a small padlock: its shackle (open when unlocked), its body
+// a small padlock: its shackle (open when unlocked), its body, its keyhole
 static void padlock(float cx, float cy, int open, unsigned c) {
-  for (int k = 0; k <= 16; k++) { float an = 3.14159f + k / 16.0f * 3.14159f; float ox = open ? 5 : 0; circle(cx + ox + cosf(an) * 6, cy - 3 + sinf(an) * 6, 1.4f, c); }
-  if (!open) { rrect(cx - 7, cy - 4, 2, 5, 1, c); }
-  rrect(cx + 5 + (open ? 5 : 0), cy - 4, 2, 5, 1, c);
-  rrect(cx - 9, cy, 18, 13, 3, c);
+  mark(open ? &M_UNLOCK : &M_LOCK, cx, cy, 1, 1, 0, c);
   circle(cx, cy + 6, 2, RGBA(20, 12, 16, 255));
+}
+// How far along it can go: as far as it has downloaded, less a second and a half to go on with (have:
+// the share that has, or negative for all of it)
+static float vc_most(uint64_t d, float have) { return have < 0 ? 1 : fmaxf(0, fminf(1, have) - 1500.0f / d); }
+// The left stick: on or back along the video, further the harder it's pushed (at most all of it in six
+// seconds, and 80 seconds of it a second), the picture following as it does a finger on the bar; let go,
+// it plays from there. 1 while it's pushed: the controls stay up (they do the moving)
+static int vctl_stick(const LvVideo *v, float have) {
+  uint64_t d = lv_video_duration(v);
+  float p = (fabsf(in.lx) - 0.4f) / 0.6f;
+  if (p <= 0 || !d || vc_scrub == 1) return 0;
+  if (!vc_scrub || vc_scrub_of != v) { vc_scrub = 2; vc_scrub_of = v; vc_scrub_f = fminf(1, lv_video_pos(v) / (float)d); }
+  p = (0.08f + 0.92f * p * p) * fminf(1 / 6.0f, 80000.0f / d) * ft / 60;
+  vc_scrub_f = fmaxf(0, fminf(vc_most(d, have), vc_scrub_f + (in.lx > 0 ? p : -p)));
+  return 1;
 }
 static void vctl_draw(const LvVideo *v, int a, float have) {
   if (!v) return;
+  if (vc_scrub && vc_scrub_of != v) vc_scrub = 0; // (another video's: left while it was being moved)
   uint64_t d = lv_video_duration(v), q = lv_video_pos(v);
   float f = d ? fminf(1, q / (float)d) : 0;
   grad(0, H - 150, W, 150, RGBA(0, 0, 0, 255), 0, 150 * a / 240, 0);
   grad(0, 0, W, 70, RGBA(0, 0, 0, 255), 90 * a / 240, 0, 0);
   unsigned ink = with_alpha(TEXT, a);
-  // the middle: back ten, play/pause, on ten (bare, white, as the reference: no discs behind)
-  // (a soft dark shadow under each, so they read on a light picture too)
-  unsigned sh = RGBA(0, 0, 0, 110 * a / 240);
-  // (each icon's shadow is the icon itself, faint, drawn a little around and below it: a soft edge
-  //  that follows its shape, not a disc behind it)
-  static const float sho[][2] = {{-2, 1}, {2, 1}, {0, 3}}; // (three passes: soft enough, and light to draw every frame)
-  sh = RGBA(0, 0, 0, 60 * a / 240);
-  // (play and pause turn into each other: one shrinks and fades as the other grows in)
+  // (moved along: the bar grows, and what the strip and the picture over it would cover fades out)
+  static float vc_grow; vc_grow += ((vc_scrub ? 1.0f : 0.0f) - vc_grow) * ease(0.3f);
+  if (vc_grow < 0.01f) vc_grow = 0;
+  const int ra = (int)(a * (1 - vc_grow));
+  // the middle: back ten, play/pause, on ten (bare, white, as the reference: no discs behind; each has a
+  // soft shadow of its own shape, so it reads on a light picture too)
+  // (play and pause turn into each other: one shrinks and fades as the other grows in. Waiting, neither:
+  //  the ring of dots goes round there)
   static float pz = 1;
   pz += ((lv_video_paused(v) ? 0.0f : 1.0f) - pz) * ease(0.3f);
-  float tri_s = 34 * (0.55f + 0.45f * (1 - pz)), bar_h = 70 * (0.55f + 0.45f * pz);
-  for (int o = 0; o < 3; o++) {
-    float ox = sho[o][0], oy = sho[o][1];
-    if (pz < 0.5f) { if (o == 2) round_tri(W / 2 + 2 + ox, VC_BTN_Y + oy, tri_s, sh); } // (the rounded one's shadow: once, below)
-    else { rrect(W / 2 - 24 + ox, VC_BTN_Y - bar_h / 2 + oy, 17, bar_h, 6, sh); rrect(W / 2 + 7 + ox, VC_BTN_Y - bar_h / 2 + oy, 17, bar_h, 6, sh); }
-    vc_skip_icon(W / 2 - VC_SKIP_DX + ox, VC_BTN_Y + oy, -1, sh); vc_skip_icon(W / 2 + VC_SKIP_DX + ox, VC_BTN_Y + oy, 1, sh);
+  if (!lv_video_buffering(v) && ra > 3) {
+    if (pz < 0.98f) round_tri(W / 2 + 2, VC_BTN_Y, 34 * (0.55f + 0.45f * (1 - pz)), with_alpha(TEXT, (int)(ra * (1 - pz)))); // (its middle on the button's)
+    if (pz > 0.02f) mark(&M_PAUSE, W / 2, VC_BTN_Y, 1, 0.55f + 0.45f * pz, 0, with_alpha(TEXT, (int)(ra * pz)));
   }
-  if (pz < 0.98f) round_tri(W / 2 + 2, VC_BTN_Y, tri_s, with_alpha(TEXT, (int)(a * (1 - pz)))); // (rounded corners; its middle on the button's)
-  if (pz > 0.02f) { unsigned bi = with_alpha(TEXT, (int)(a * pz)); rrect(W / 2 - 24, VC_BTN_Y - bar_h / 2, 17, bar_h, 6, bi); rrect(W / 2 + 7, VC_BTN_Y - bar_h / 2, 17, bar_h, 6, bi); }
-  vc_skip_icon(W / 2 - VC_SKIP_DX, VC_BTN_Y, -1, ink);
-  vc_skip_icon(W / 2 + VC_SKIP_DX, VC_BTN_Y, 1, ink);
+  if (ra > 3) { vc_skip_icon(W / 2 - VC_SKIP_DX, VC_BTN_Y, -1, ra); vc_skip_icon(W / 2 + VC_SKIP_DX, VC_BTN_Y, 1, ra); }
   // the volume, top right: a bar and a speaker
   { float vx = W - 250, vy = VC_VOL_Y, vw = 180, fv = fminf(1, cfg.volume / 100.0f);
     static float vgrow;
@@ -210,14 +301,13 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     rrect(vx, vy - vt / 2, fmaxf(vt, vw * fv), vt, vt / 2, with_alpha(heat, a));
     circle(vx + vw * fv, vy, 12 + vgrow * 8, with_alpha(TEXT, a));
     float sx = vx + vw + 30; // (the speaker: its box, its cone, two waves)
-    rrect(sx - 12, vy - 6, 8, 12, 2, ink);
-    for (int k = 0; k < 9; k++) vita2d_draw_rectangle(sx - 4 + k, vy - 6 - k, 1, 12 + k * 2, ink);
+    mark(&M_SPEAKER, sx, vy, 1, 1, 0, ink);
     // (its waves: as many as it's loud, three at most; held, they pulse outwards)
     for (int w2 = 1; w2 <= 3; w2++) {
       float on_w = fminf(1, fmaxf(0, fv * 3 - (w2 - 1)));
       if (on_w <= 0) break;
-      float rr = 7 * w2 + vgrow * 1.6f * sinf(frame_no * 0.25f - w2 * 0.9f);
-      for (int j = -5; j <= 5; j++) { float an = j * 0.15f; circle(sx + 7 + cosf(an) * rr, vy + sinf(an) * rr, 1.3f, with_alpha(TEXT, (int)(a * on_w))); }
+      float grown = 1 + vgrow * 1.6f * sinf(frame_no * 0.25f - w2 * 0.9f) / M_WAVE[w2 - 1].s;
+      mark(&M_WAVE[w2 - 1], sx + 7, vy, grown, grown, 0, with_alpha(TEXT, (int)(a * on_w)));
     } }
   if (vctl_can_lock) { // the lock: a glass button under the back button
     circle(VC_LOCK_X, VC_LOCK_Y + 2, 31, RGBA(0, 0, 0, a / 3));
@@ -225,17 +315,16 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     padlock(VC_LOCK_X, VC_LOCK_Y - 1, 1, ink);
   }
   // the title over the bar, at the left: what it's from, small, then its name, bold, with ›
-  if (vctl_sub[0]) text_fit(28, VC_BAR_Y - 54, with_alpha(TEXT, a * 200 / 255), 15, vctl_sub, W / 2);
-  if (vctl_title[0]) { char t[180]; snprintf(t, sizeof t, "%s \u203a", vctl_title); text_fit(29, VC_BAR_Y - 26, ink, 22, t, W - 220); text_fit(28, VC_BAR_Y - 26, ink, 22, t, W - 220); }
+  if (vctl_sub[0] && ra > 3) text_fit(28, VC_BAR_Y - 54, with_alpha(TEXT, ra * 200 / 255), 15, vctl_sub, W / 2);
+  if (vctl_title[0] && ra > 3) { char t[180]; snprintf(t, sizeof t, "%s \u203a", vctl_title); text_fit(29, VC_BAR_Y - 26, with_alpha(TEXT, ra), 22, t, W - 220); text_fit(28, VC_BAR_Y - 26, with_alpha(TEXT, ra), 22, t, W - 220); }
   // the download button at the right, over the bar
-  if (vctl_can_save) {
+  if (vctl_can_save && ra > 3) {
     float dx = W - 60, dy = VC_BAR_Y - VC_DL_UP; // (well clear of the bar)
-    circle(dx, dy, 28, vctl_saved ? with_alpha(ACC, a) : with_alpha(TEXT, a / 5));
-    icon_sc(vctl_saved ? "check" : "save", dx, dy, 1.35f, vctl_saved ? RGBA(20, 12, 16, a) : ink);
+    circle(dx, dy, 28, vctl_saved ? with_alpha(ACC, ra) : with_alpha(TEXT, ra / 5));
+    icon_sc(vctl_saved ? "check" : "save", dx, dy, 1.35f, vctl_saved ? RGBA(20, 12, 16, ra) : with_alpha(TEXT, ra));
   }
   // the bar: thick, the whole, what's here, what's played; under a finger it grows and follows it
   const float bx = 28, bw = W - 56;
-  static float vc_grow; vc_grow += ((vc_scrub ? 1.0f : 0.0f) - vc_grow) * ease(0.3f);
   float th = 22 + vc_grow * 14, by = VC_BAR_Y - th / 2;
   float shown_f = vc_scrub ? vc_scrub_f : f;
   rrect(bx, by, bw, th, th / 2, with_alpha(TEXT, a / 4));
@@ -243,7 +332,7 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
   if (have >= 0 && have < 0.995f) { // (still coming: a shimmer runs along the part not here yet)
     float h0 = bx + bw * fmaxf(0, have), span = bx + bw - h0, ph = fmodf(frame_no / 70.0f, 1.0f), sw = fminf(60, span);
     float sx0 = h0 + (span - sw) * ph;
-    for (int g = 0; g < 6; g++) rrect(sx0 + g * sw / 6, by, sw / 6 + 1, th, th / 3, with_alpha(TEXT, (int)(a / 5 * sinf((g + 0.5f) / 6 * 3.14159f))));
+    grad(sx0, by, sw / 2, th, TEXT, 0, a / 5, 1); grad(sx0 + sw / 2, by, sw / 2, th, TEXT, a / 5, 0, 1);
   }
   rrect(bx, by, fmaxf(th, bw * shown_f), th, th / 2, with_alpha(mix_col(ACC, TEXT, 0.25f), a)); // (played: a touch of pink)
   rrect(bx + 2, by + 1, fmaxf(th, bw * shown_f) - 4, th * 0.4f, th * 0.2f, with_alpha(TEXT, a / 4));
@@ -257,11 +346,12 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
   text(bx + bw - text_w(17, t2), VC_BAR_Y + 40, with_alpha(TEXT, a * 200 / 255), 17, t2);
   // (the speed: no button any more; when it isn't 1×, a small mark under the bar says so)
   { int sp = lv_video_speed(v); if (sp != 100) { char sl[8]; snprintf(sl, sizeof sl, "%d\u00d7", sp / 100); text_center(W / 2, VC_BAR_Y + 40, with_alpha(ACC, a), 17, sl); } }
-  // (dragging: a small picture of where it is floats over the finger. The video itself is moved there
-  //  now and then while dragging (twice a second, and only for a real change), not every frame)
+  // (dragging: a small picture of where it is floats over the finger. The video itself goes there too, a
+  //  key frame at a time as they're ready. The system player can't: it's moved now and then instead,
+  //  twice a second, and only for a real change)
   if (vc_scrub && d) {
     static unsigned seek_at; static float seek_f = -1;
-    if (frame_no - seek_at > 30 && fabsf(vc_scrub_f - seek_f) * d > 2000) { seek_at = vs_seek_at = frame_no; seek_f = vc_scrub_f; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
+    if (!lv_video_scrub((LvVideo *)v, (int64_t)(d * vc_scrub_f)) && frame_no - seek_at > 30 && fabsf(vc_scrub_f - seek_f) * d > 2000) { seek_at = vs_seek_at = frame_no; seek_f = vc_scrub_f; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
     // (the strip of frames along the video just over the bar; the picture of where it is above that)
     int strip = d >= 4000 && v == vs_of;
     float sy0 = VC_BAR_Y - VC_BAND - VS_H - 6;
@@ -281,9 +371,15 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     ob_glass(pcx - tw / 2, py + ph - 32, tw, 28, 14, a); // (its time in a glass capsule)
     text_center((int)pcx, (int)(py + ph - 12), with_alpha(TEXT, a), 15, pt);
   }
-  // (dragging the bar: the place follows the finger; let go, it plays from there)
-  if (in.touching && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) { vc_scrub = 1; vc_scrub_f = fminf(1, fmaxf(0, (in.tx - bx) / bw)); }
-  else if (vc_scrub) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
+  // (dragging the bar: the place follows the finger, as far as it has downloaded; let go, it plays from there)
+  if (in.touching && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) {
+    static int told;
+    if (vc_scrub != 1) { vc_scrub = 1; vc_scrub_of = v; told = 0; }
+    float to = (in.tx - bx) / bw, most = vc_most(d, have);
+    if (to > most + 0.02f && most < 1 && !told) { told = 1; say("Only as far as it has downloaded"); }
+    vc_scrub_f = fmaxf(0, fminf(most, to));
+  }
+  else if (vc_scrub == 1 || (vc_scrub && fabsf(in.lx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
 }
 // (a touch that began on the bar or the volume while the controls show: theirs, nothing else moves)
 static int vctl_owns_touch(int shown) {

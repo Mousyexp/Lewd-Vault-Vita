@@ -24,6 +24,9 @@ void lv_http_free(LvHttp *h);
 // buffers back to the Vita's small network pool); the next request opens one again.
 void lv_http_drop(LvHttp *h);
 int lv_http_has_conn(const LvHttp *h);
+// Its cookies, a line each (malloc'd, NULL when there are none), for another to go by.
+char *lv_http_cookies(LvHttp *h);
+void lv_http_add_cookies(LvHttp *h, const char *list);
 // GET into memory (malloc'd, NUL-terminated). Returns the HTTP status (200...), or -1 when nothing
 // came back; *err gets a short reason. Stops at max bytes, or when *cancel turns non-zero;
 // *progress (0..1) follows the download when the size is known.
@@ -31,9 +34,14 @@ int lv_http_has_conn(const LvHttp *h);
 int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, size_t max, volatile int *cancel,
                      volatile float *progress, const char **err);
 // The same, straight into path while *have (bytes on the card) and *total (the whole, once the answer
-// says) are kept up to date: for a video played while it downloads.
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, size_t max, volatile int *cancel,
+// says) are kept up to date: for a video played while it downloads. from: the bytes of it there already
+// (the rest is added to them); upto: only as far as there for now (0: all of it). 200: all of it is
+// there, 206: as far as asked, -2: what's there can't be added to (another file by now, or it's gone),
+// else as lv_http_get. Broken off, it's picked up again where it stopped, for up to minutes.
+int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, int64_t upto, size_t max, volatile int *cancel,
                         volatile float *progress, volatile int64_t *have, volatile int64_t *total, const char **err);
+// Bytes from-to of a file (both counted in), into memory (malloc'd): 206 when they came.
+int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err);
 // After the Vita wakes up: every handle drops its connections before its next request.
 void lv_net_reset(void);
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,

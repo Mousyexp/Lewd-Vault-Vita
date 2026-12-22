@@ -23,6 +23,10 @@ typedef struct {
 
 // key: NULL for a normal vault. 0 on success.
 int lv_open(LvFile *lf, const char *path, const uint8_t *key);
+// The same, for reading in big pieces (32 KB and up): no buffer between, each lv_read_at one read of
+// the file straight into buf. (The C library's buffer is 1 KB on the Vita: a big read went to the
+// memory card a kilobyte at a time.) Many small reads are slower this way.
+int lv_open_direct(LvFile *lf, const char *path, const uint8_t *key);
 size_t lv_read_at(LvFile *lf, uint64_t off, void *buf, size_t n);
 void lv_close(LvFile *lf);
 // The whole file, decrypted (malloc'd, NUL-terminated; *n without the NUL). NULL if it can't.

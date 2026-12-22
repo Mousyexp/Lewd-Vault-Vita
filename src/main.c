@@ -54,6 +54,7 @@
 #include "core/drive.h"
 #include "core/favmerge.h"
 #include "core/net.h"
+#include "media/stream.h"
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/manga.h"
@@ -154,6 +155,7 @@ int main(void) {
   make_disc();
   make_sqdisc();
   make_ring();
+  marks_make();
   splash_tex = vita2d_load_PNG_file("app0:splash.png");
   sfx_init(); // (no sounds read yet: the first one played reads the pack chosen, below)
   lv_video_release_texture = free_later;
@@ -317,8 +319,8 @@ int main(void) {
       //  come back; then it's said, before a change fails to be written unexplained)
       if (loaded_vault) { SceIoStat st; if (sceIoGetstat(vault.root, &st) < 0) say("The memory card isn't answering after the sleep: changes can't be saved until it's back"); }
       if (vid) { stop_video(); say("Paused while the Vita slept"); }
-      // (a Browser video streaming when it slept: its download's socket is gone, so it's fetched again
-      //  from the start and played on from where it was (wv_drop notes the place, wres_arm takes it up))
+      // (a Browser video playing when it slept: opened again on what's there of it, its download going on
+      //  from there, and played on from where it was (wv_drop notes the place, wres_arm takes it up))
       if (screen == S_WEBVIEW && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
       else if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
       // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
@@ -336,7 +338,7 @@ int main(void) {
     if (pin_after_load && screen != S_UNLOCKING && load_state != 1 && frame_no >= splash_until) { pin_after_load = 0; pin_lock(screen); }
     // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
     if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || drive.state == DRV_SYNCING || drive.state == DRV_CODE || wf_run ||
-        dl_post >= 0 || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
+        lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
       // (once a second: the dimming and sleep timers are minutes long, a call every frame is wasted)
       static unsigned tick_at;
       if (frame_no - tick_at >= 60) { tick_at = frame_no; sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT); }

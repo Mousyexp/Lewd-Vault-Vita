@@ -1,0 +1,484 @@
+// The video player (src/media/video.c, as it is) on a Vita made of thin air: a screen of 59.94 a second,
+// a sound port that plays its blocks one after the other, H.264 "hardware" that takes its time and hands
+// pictures out late, a memory card, downloads that come slowly, stop or fail. Time is made up too: it
+// moves on only when every thread waits, so a minute of video takes a second, a run is the same every
+// time, and threads that wait for each other for good are caught.
+// The videos (player_media.sh) carry their own time, in each picture (its number, as black and white
+// bars) and in the sound: so what's on the screen is checked against what's heard then.
+#define _GNU_SOURCE
+#include "../src/core/lvcrypt.h"
+#include <fcntl.h>
+#include <math.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vpx/vp8dx.h>
+#include <vpx/vpx_decoder.h>
+
+// ======================= time and threads =======================
+static pthread_mutex_t G = PTHREAD_MUTEX_INITIALIZER;
+typedef struct Wait { struct Wait *next; const void *on; int64_t at; int woken; pthread_cond_t c; } Wait;
+static Wait *waits;       // (newest first)
+static int running = 1;   // (threads not waiting)
+static int64_t vtime = 1000000;
+static const char *test = "";
+static int bad;
+static void fail(const char *f, ...) {
+  va_list a;
+  va_start(a, f);
+  fprintf(stderr, "player: %s: ", test); vfprintf(stderr, f, a); fprintf(stderr, " (at %.3f s)\n", vtime / 1e6);
+  va_end(a);
+  bad++;
+}
+#define CHECK(x, ...) do { if (!(x)) fail(__VA_ARGS__); } while (0)
+static void advance(void) { // (nobody's running: on to the first who waits for a time)
+  Wait **best = NULL;
+  for (Wait **p = &waits; *p; p = &(*p)->next) if (!(*p)->on && (!best || (*p)->at <= (*best)->at)) best = p;
+  if (!best) { fail("every thread waits for another"); fflush(stderr); _exit(2); }
+  Wait *w = *best;
+  *best = w->next;
+  if (w->at > vtime) vtime = w->at;
+  w->woken = 1; running++;
+  pthread_cond_signal(&w->c);
+}
+static void wait_here(Wait *w) {
+  w->next = waits; waits = w;
+  if (--running == 0) advance();
+  while (!w->woken) pthread_cond_wait(&w->c, &G);
+}
+static void sleep_until(int64_t at) {
+  pthread_mutex_lock(&G);
+  Wait w = {.at = at, .c = PTHREAD_COND_INITIALIZER};
+  if (at > vtime) wait_here(&w);
+  pthread_mutex_unlock(&G);
+}
+static void sleep_us(int64_t us) { sleep_until(vtime + us); }
+static int sim_cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
+  pthread_mutex_lock(&G);
+  Wait w = {.on = c, .c = PTHREAD_COND_INITIALIZER};
+  pthread_mutex_unlock(m);
+  wait_here(&w);
+  pthread_mutex_unlock(&G);
+  return pthread_mutex_lock(m);
+}
+static int sim_cond_broadcast(pthread_cond_t *c) {
+  pthread_mutex_lock(&G);
+  for (Wait **p = &waits; *p;) {
+    Wait *w = *p;
+    if (w->on != c) { p = &w->next; continue; }
+    *p = w->next;
+    w->woken = 1; running++;
+    pthread_cond_signal(&w->c);
+  }
+  pthread_mutex_unlock(&G);
+  return 0;
+}
+typedef struct { void *(*f)(void *); void *arg; } Start;
+static int nthreads, nconds; // (made and not ended: nothing left behind)
+static void *thread_main(void *p) {
+  Start s = *(Start *)p;
+  free(p);
+  void *r = s.f(s.arg);
+  pthread_mutex_lock(&G);
+  nthreads--;
+  if (--running == 0) advance();
+  pthread_mutex_unlock(&G);
+  return r;
+}
+static int sim_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
+  Start *s = malloc(sizeof *s);
+  *s = (Start){f, arg};
+  pthread_mutex_lock(&G);
+  running++; nthreads++;
+  pthread_mutex_unlock(&G);
+  return pthread_create(t, NULL, thread_main, s);
+}
+static int sim_cond_init(pthread_cond_t *c, const pthread_condattr_t *a) { nconds++; return pthread_cond_init(c, a); }
+static int sim_cond_destroy(pthread_cond_t *c) { nconds--; return pthread_cond_destroy(c); }
+
+// ======================= the machine =======================
+static int64_t card_us = 700, card_rate = 9;   // (the memory card: what a read costs, and its MB/s)
+static int64_t dec_us = 7000, dec_key_us = 15000, soft_us = 9000; // (a picture decoded: by the hardware, a key one, in software)
+static int cdram = 60 << 20;                   // (video memory left)
+static int hw_times = 1;                       // (the hardware gives its pictures their times back)
+static int64_t card_stops;                     // (it stops for this long, once, at its next read)
+static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
+  size_t got = lv_read_at(lf, off, buf, n);
+  int64_t stop = card_stops;
+  card_stops = 0;
+  if (stop) sleep_us(stop);
+  sleep_us(card_us + (int64_t)got / card_rate);
+  return got;
+}
+static vpx_codec_err_t sim_vpx_decode(vpx_codec_ctx_t *c, const uint8_t *d, unsigned n, void *p, long dl) { sleep_us(soft_us); return vpx_codec_decode(c, d, n, p, dl); }
+#define pthread_cond_wait sim_cond_wait
+#define pthread_cond_broadcast sim_cond_broadcast
+#define pthread_cond_init sim_cond_init
+#define pthread_cond_destroy sim_cond_destroy
+#define pthread_create sim_create
+#define lv_read_at sim_read_at
+#define vpx_codec_decode sim_vpx_decode
+#ifdef LV_DEBUG
+void lv_log_line(const char *b, int n) { fprintf(stderr, "[%8.3f] %.*s", vtime / 1e6, n, b); }
+#endif
+#include "../src/media/video.c"
+#undef vpx_codec_decode
+#undef lv_read_at
+
+uint64_t sceKernelGetProcessTimeWide(void) { return (uint64_t)vtime; }
+int sceKernelDelayThread(unsigned us) { sleep_us(us); return 0; }
+int sceKernelGetThreadId(void) { return 1; }
+int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask) { return 0; }
+int sceKernelChangeThreadPriority(SceUID t, int prio) { return 0; }
+SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt) { return -1; }
+int sceKernelStartThread(SceUID t, SceSize n, void *arg) { return -1; }
+int sceKernelExitDeleteThread(int r) { return r; }
+static void *blocks[8];
+SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) { for (int k = 1; k < 8; k++) if (!blocks[k]) { blocks[k] = malloc(size); return k; } return -1; }
+int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m]; return 0; }
+int sceKernelFreeMemBlock(SceUID m) { free(blocks[m]); blocks[m] = NULL; return 0; }
+SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { return -1; }
+int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = cdram; return 0; }
+SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, O_RDONLY); }
+int sceIoClose(SceUID f) { return close(f); }
+int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at) { int r = (int)pread(f, buf, n, at); sleep_us(card_us + r / card_rate); return r; }
+int sceSysmoduleLoadModule(int m) { return 0; }
+
+static int ntex;
+vita2d_texture *vita2d_create_empty_texture(unsigned w, unsigned h) {
+  size_t n = (size_t)((w + 7) & ~7u) * h * 4;
+  if ((size_t)cdram < n) return NULL;
+  cdram -= (int)n;
+  vita2d_texture *t = calloc(1, sizeof *t);
+  t->gxm_tex = (SceGxmTexture){malloc(n), 0, (int)w, (int)h, (int)((w + 7) & ~7u) * 4};
+  ntex++;
+  return t;
+}
+void vita2d_free_texture(vita2d_texture *t) { cdram += t->gxm_tex.stride * t->gxm_tex.h; free(t->gxm_tex.data); free(t); ntex--; }
+void *vita2d_texture_get_datap(const vita2d_texture *t) { return t->gxm_tex.data; }
+void vita2d_wait_rendering_done(void) {}
+static int main_mem; // (textures tex_new may make in main memory)
+vita2d_texture *tex_new(unsigned w, unsigned h) {
+  if (main_mem <= 0) return NULL;
+  main_mem--;
+  int was = cdram;
+  cdram = 1 << 30;
+  vita2d_texture *t = vita2d_create_empty_texture(w, h);
+  cdram = was;
+  return t;
+}
+int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips) { return 0; }
+int sceGxmTextureInitLinearStrided(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned stride) {
+  CHECK(stride % 4 == 0 && stride >= w * 4 && w && h && w <= 4096 && h <= 4096, "a texture of %u x %u, %u bytes a line", w, h, stride);
+  *t = (SceGxmTexture){(uint8_t *)(uintptr_t)p, fmt, (int)w, (int)h, (int)stride};
+  return 0;
+}
+int sceGxmTextureSetMinFilter(SceGxmTexture *t, int f) { return 0; }
+int sceGxmTextureSetMagFilter(SceGxmTexture *t, int f) { return 0; }
+int sceGxmMapMemory(void *p, SceSize n, int attr) { return 0; }
+int sceGxmUnmapMemory(void *p) { return 0; }
+
+SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i) { return 0; }
+int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path) { return -1; }
+int sceAvPlayerSetLooping(SceAvPlayerHandle h, int on) { return 0; }
+int sceAvPlayerStreamCount(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerEnableStream(SceAvPlayerHandle h, uint32_t s) { return 0; }
+int sceAvPlayerGetStreamInfo(SceAvPlayerHandle h, uint32_t k, SceAvPlayerStreamInfo *i) { return -1; }
+int sceAvPlayerStart(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerStop(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerClose(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerIsActive(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerGetAudioData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) { return 0; }
+int sceAvPlayerGetVideoData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) { return 0; }
+uint64_t sceAvPlayerCurrentTime(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerJumpToTime(SceAvPlayerHandle h, uint64_t ms) { return 0; }
+int sceAvPlayerPause(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerResume(SceAvPlayerHandle h) { return 0; }
+int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct) { return 0; }
+
+// ---- the H.264 hardware: libavcodec, a picture in, at most one out, as late as its B-frames need ----
+static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib; } hw;
+int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib) return -1; hw.lib = 1; return 0; }
+int sceVideodecTermLibrary(int codec) { hw.lib = 0; return 0; }
+int sceAvcdecSetDecodeMode(int codec, int mode) { return 0; }
+int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { d->frameMemSize = 1 << 20; return 0; }
+int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) {
+  const AVCodec *h = avcodec_find_decoder(AV_CODEC_ID_H264);
+  hw.c = avcodec_alloc_context3(h);
+  hw.c->thread_count = 1;
+  hw.f = av_frame_alloc();
+  return avcodec_open2(hw.c, h, NULL);
+}
+int sceAvcdecDeleteDecoder(SceAvcdecCtrl *c) { avcodec_free_context(&hw.c); av_frame_free(&hw.f); sws_freeContext(hw.sws); hw.sws = NULL; return 0; }
+int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
+  AVPacket *p = av_packet_alloc();
+  av_new_packet(p, (int)au->es.size);
+  memcpy(p->data, au->es.pBuf, au->es.size);
+  p->pts = au->pts.lower;
+  int key = au->es.size > 4 && (((uint8_t *)au->es.pBuf)[4] & 0x1f) == 7;
+  sleep_us(key ? dec_key_us : dec_us);
+  int r = avcodec_send_packet(hw.c, p);
+  av_packet_free(&p);
+  out->numOfOutput = 0;
+  if (r < 0) return -1;
+  if (avcodec_receive_frame(hw.c, hw.f) < 0) return 0;
+  SceAvcdecPicture *pic = out->pPicture[0];
+  hw.sws = sws_getCachedContext(hw.sws, hw.f->width, hw.f->height, hw.f->format, hw.f->width, hw.f->height, AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
+  uint8_t *d[1] = {pic->frame.pPicture[0]};
+  int st[1] = {(int)pic->frame.framePitch * 4};
+  sws_scale(hw.sws, (const uint8_t *const *)hw.f->data, hw.f->linesize, 0, hw.f->height, d, st);
+  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = (uint32_t)hw.f->pts; }
+  out->numOfOutput = 1;
+  return 0;
+}
+
+// ---- the sound port: a block begins where the one before ends; handing one over waits until then ----
+typedef struct { int64_t at, media; int loud; } Block; // (when it's heard; the sound's own time in samples, -1 silence, -2 something else; where it gets loud, -1 nowhere)
+static Block *heard; static int nheard, port_open;
+static int64_t port_free;
+static const void *port_ptr[2]; static uint32_t port_sum[2];
+static uint32_t sum_of(const void *b) { uint32_t s = 0; for (int k = 0; k < GRAIN; k++) s = s * 31 + ((const uint32_t *)b)[k]; return s; }
+// (the sound: each 64 samples have one value, one more each time, left; 5000 right)
+static int64_t media_of(const int16_t *b) {
+  int all0 = 1;
+  for (int k = 256; k < GRAIN; k++) all0 &= !b[k * 2] && !b[k * 2 + 1];
+  if (all0) return -1;
+  for (int k = 300; k + 1 < GRAIN; k++)
+    if (b[k * 2 + 2] == b[k * 2] + 1 && b[k * 2] > 0) return b[k * 2 + 3] == 5000 ? (int64_t)b[k * 2] * 64 - k - 1 : -2;
+  return -2;
+}
+static int loud_at(const int16_t *b) { for (int k = 0; k < GRAIN; k++) if (abs(b[k * 2]) > 3000) return k; return -1; }
+int sceAudioOutOpenPort(int type, int len, int freq, int mode) { CHECK(len == GRAIN && freq == 48000, "an odd sound port"); port_open++; port_free = 0; port_ptr[0] = port_ptr[1] = NULL; return 3; }
+int sceAudioOutSetVolume(int port, int ch, int *vol) { return 0; }
+int sceAudioOutSetConfig(int port, SceSize len, int freq, int mode) { return 0; }
+int sceAudioOutReleasePort(int port) { port_open--; return 0; }
+int sceAudioOutOutput(int port, const void *buf) {
+  // (the block still playing, and the one before it a moment ago: as they were handed over)
+  if (port_ptr[0]) CHECK(sum_of(port_ptr[0]) == port_sum[0], "a block of sound written over while it played");
+  if (!buf) { sleep_until(port_free); port_ptr[0] = NULL; return 0; }
+  int64_t t = vtime, at = port_free > t ? port_free : t;
+  port_ptr[0] = buf; port_sum[0] = sum_of(buf);
+  heard = realloc(heard, sizeof *heard * (size_t)(nheard + 1));
+  heard[nheard++] = (Block){at, media_of(buf), loud_at(buf)};
+  port_free = at + (int64_t)GRAIN * 1000000 / 48000;
+  sleep_until(at);
+  return 0;
+}
+// (the sound's time heard at `t`, ms; -1 none)
+static double heard_ms(int64_t t) {
+  for (int k = nheard - 1; k >= 0 && k > nheard - 400; k--)
+    if (heard[k].at <= t) return heard[k].media < 0 || t - heard[k].at > 21400 ? -1 : (double)heard[k].media / 48 + (double)(t - heard[k].at) / 1000;
+  return -1;
+}
+
+// ======================= the app: a picture asked for on every screen =======================
+#define SCREEN 16683.35
+typedef struct { int64_t at; int num; int64_t pos; int buf; } Shot; // (when it shows; the picture's number, -1 none; the position said then)
+static Shot shot[60000]; static int nshot;
+static LvVideo *V;
+static double fps;
+static unsigned rnd = 1;
+static int rand_to(int n) { rnd = rnd * 1103515245u + 12345u; return (int)((rnd >> 8) % (unsigned)n); }
+static int num_of(const vita2d_texture *t) {
+  int n = 0;
+  const SceGxmTexture *g = &t->gxm_tex;
+  for (int b = 0; b < 13; b++) {
+    const uint8_t *p = g->data + g->h / 2 * g->stride + (b * 2 + 1) * g->w / 26 * 4;
+    if (p[0] > 128) n |= 1 << b;
+  }
+  return n;
+}
+static SceGxmTexture was[2]; static int wasn[2]; // (the two pictures shown before this one)
+static void screen_goes_by(void) {
+  static int64_t k;
+  k = k ? k + 1 : (int64_t)(vtime / SCREEN) + 1;
+  while ((double)k * SCREEN <= (double)vtime) k++;
+  sleep_until((int64_t)((double)k * SCREEN) + rand_to(500)); // (the wait for the blank wakes a little late)
+  lv_video_vsync_us = vtime;
+  sleep_us(1000 + rand_to(8000));                            // (what's drawn before the video)
+  vita2d_texture *t = lv_video_frame(V);
+  int n = t ? num_of(t) : -1;
+  // (the two shown before: still as they were, the GPU may be drawing them)
+  for (int q = 0; q < 2; q++) if (was[q].data) { vita2d_texture x = {was[q]}; int now = num_of(&x); CHECK(now == wasn[q], "picture %d written over by %d while it's shown", wasn[q], now); }
+  if (t) { was[1] = was[0]; wasn[1] = wasn[0]; was[0] = t->gxm_tex; wasn[0] = n; }
+  if (nshot < 60000) shot[nshot++] = (Shot){(int64_t)((double)(k + 1) * SCREEN), n, (int64_t)lv_video_pos(V), lv_video_buffering(V)};
+}
+static void play(double secs) { for (int k = (int)(secs * 59.94 + 0.5); k > 0; k--) screen_goes_by(); }
+static double pic_ms(int num) { return num * 1000.0 / fps; }
+static char dir[512], file[600];
+static struct { char from[600], to[600]; double rate, stop_at, stop_for, fail_at, brings; LvGrow g; uint8_t *all; volatile int quit, over; } dl; // (a download, grow_it)
+static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
+static int open_it(const char *name, double f, int loop) {
+  fps = f;
+  nshot = nheard = 0;
+  V = lv_video_open(media(name), NULL, loop);
+  CHECK(V != NULL, "%s didn't open", name);
+  return V != NULL;
+}
+static void close_it(void) {
+  lv_video_close(V);
+  V = NULL;
+  memset(was, 0, sizeof was);
+  lv_video_pool_trim();
+  int mine = dl.all && !dl.over; // (the download's)
+  CHECK(nthreads == mine, "%d threads left", nthreads - mine);
+  CHECK(nconds == 0, "%d conditions left", nconds);
+  CHECK(ntex == 0, "%d frames left", ntex);
+  CHECK(port_open == 0, "the sound port left open");
+  CHECK(!hw.lib, "the H.264 hardware left on");
+}
+
+// ---- what's asked of what was shown, from screen a to b ----
+// How far ahead of the sound heard with it each new picture is, ms (the player counts a block as played
+// when it's handed over: 21 ms, the same all the time), and how even the pictures are
+typedef struct { double lo, hi, mean; int n, uneven, skipped, back, none; } Look;
+static Look look(int a, int b) {
+  Look r = {1e9, -1e9, 0, 0, 0, 0, 0, 0};
+  double per = 59.94 / fps;
+  int run = 0, whole = 0;
+  for (int k = a < 1 ? 1 : a; k < b; k++) {
+    if (shot[k].num < 0) { r.none++; continue; }
+    if (shot[k].num == shot[k - 1].num) { run++; continue; }
+    double h = heard_ms(shot[k].at);
+    if (h >= 0) { double off = pic_ms(shot[k].num) - h; r.lo = fmin(r.lo, off); r.hi = fmax(r.hi, off); r.mean += off; r.n++; }
+    if (shot[k].num < shot[k - 1].num) r.back++;
+    else if (shot[k].num > shot[k - 1].num + (per < 1 ? 2 : 1)) r.skipped += shot[k].num - shot[k - 1].num - 1;
+    if (whole && (run + 1 < floor(per + 0.01) || run + 1 > ceil(per - 0.01))) r.uneven++;
+    run = 0; whole = 1;
+  }
+  if (r.n) r.mean /= r.n;
+  if (getenv("LV_SHOW")) printf("%s: screens %d-%d: %d pictures with sound, %.1f ms ahead (%.1f to %.1f), %d uneven, %d skipped, %d back, %d none\n", test, a, b, r.n, r.mean, r.lo, r.hi, r.uneven, r.skipped, r.back, r.none);
+  return r;
+}
+static double late_by; // (the file's own fault)
+static void in_sync(int a, int b, const char *what) {
+  Look l = look(a, b);
+  l.lo += late_by; l.hi += late_by; l.mean += late_by;
+  CHECK(l.n > 0, "%s: no picture with sound to compare", what);
+  CHECK(l.mean > 7 && l.mean < 36 && l.lo > 1 && l.hi < 44, "%s: pictures %.1f ms ahead of the sound (%.1f to %.1f)", what, l.mean, l.lo, l.hi);
+}
+static void smooth(int a, int b, int uneven, const char *what) {
+  Look l = look(a, b);
+  CHECK(!l.none && !l.back && !l.skipped && l.uneven <= uneven, "%s: %d uneven, %d skipped, %d backward, %d screens without one", what, l.uneven, l.skipped, l.back, l.none);
+}
+static int first_shot(int from) { while (from < nshot && shot[from].num < 0) from++; return from; }
+// (the sound: no holes, nothing twice, from block a on)
+static void sound_whole(int a, const char *what) {
+  int gaps = 0, jumps = 0, odd = 0, b = nheard;
+  while (b > a && heard[b - 1].media == -1) b--; // (up to its end)
+  for (int k = a + 1; k < b; k++) {
+    if (heard[k].media == -2) odd++;
+    if (heard[k].media >= 0 && heard[k - 1].media >= 0 && heard[k].media != heard[k - 1].media + GRAIN) jumps++;
+    if (heard[k].media < 0 && heard[k - 1].media >= 0) gaps++;
+  }
+  CHECK(!gaps && !jumps && !odd, "%s: the sound has %d holes, %d jumps, %d blocks unlike the file's", what, gaps, jumps, odd);
+}
+static int first_heard(int from) { while (from < nheard && heard[from].media < 0) from++; return from; }
+
+// ---- a download into a file, played as it comes ----
+static void *down_main(void *p) {
+  FILE *o = fopen(dl.to, "wb");
+  double t0 = (double)vtime;
+  for (int64_t at = 0; at < dl.g.total && !dl.quit;) {
+    sleep_us(50000);
+    double t = ((double)vtime - t0) / 1e6;
+    if (dl.stop_for > 0 && t >= dl.stop_at && t < dl.stop_at + dl.stop_for) { t0 += 50000; dl.stop_for -= 0.05; continue; }
+    if (dl.fail_at > 0 && t >= dl.fail_at) { dl.g.failed = 1; break; }
+    int64_t to = (int64_t)(t * dl.rate);
+    if (to > dl.g.total) to = dl.g.total;
+    fwrite(dl.all + at, 1, (size_t)(to - at), o);
+    fflush(o);
+    at = to;
+    dl.g.have = at;
+  }
+  fclose(o);
+  if (!dl.g.failed) { dl.g.done = 1; dl.g.hurry = 1; }
+  dl.over = 1;
+  return NULL;
+}
+static int nbrought;
+static void bring_it(LvGrow *g, int64_t from, volatile int *cancel) { // (the part the player waits for, fetched beside it: here that much later, on its own thread)
+  if (dl.brings <= 0) return;
+  for (int t = 0; t < (int)(dl.brings * 100); t++) { if (*cancel) return; sleep_us(10000); }
+  nbrought++;
+  g->tail_from = from; g->tail_n = g->total - from;
+  __sync_synchronize();
+  g->tail = dl.all + from;
+}
+static pthread_t dl_thread;
+static int unwanted; // (it's not to open)
+// (speed: of the download, times as fast as it plays; head: bytes there before it's opened)
+static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
+  size_t n;
+  snprintf(dl.from, sizeof dl.from, "%s", media(name));
+  snprintf(dl.to, sizeof dl.to, "%s/grow-%s-%d%s", dir, test, (int)getpid(), strrchr(name, '.'));
+  dl.all = lv_read_all(dl.from, NULL, &n);
+  memset(&dl.g, 0, sizeof dl.g);
+  dl.g.total = (int64_t)n;
+  dl.g.bring = bring_it;
+  nbrought = 0;
+  dl.rate = (double)n / secs * speed;
+  dl.quit = dl.over = 0;
+  pthread_create(&dl_thread, NULL, down_main, NULL);
+  do sleep_us(20000); while (dl.g.have < head && !dl.g.done && !dl.g.failed);
+  fps = f;
+  nshot = nheard = 0;
+  V = lv_video_open_growing(dl.to, &dl.g, loop, 0);
+  CHECK(V != NULL || dl.fail_at > 0 || unwanted, "%s didn't open while it came", name);
+  return V != NULL;
+}
+static void grow_end(void) {
+  dl.quit = 1;
+  if (V) close_it();
+  CHECK(!dl.g.held, "%d players still on it", dl.g.held);
+  while (!dl.over) sleep_us(10000);
+  pthread_join(dl_thread, NULL);
+  remove(dl.to);
+  free(dl.all);
+  memset(&dl, 0, sizeof dl);
+}
+// (the times it stopped to wait, and for how many screens, once it had started)
+static int waits_from(int a, int *screens) {
+  int n = 0, all = 0;
+  while (a < nshot && shot[a].buf) a++;
+  for (int k = a; k < nshot; k++) { all += shot[k].buf; n += shot[k].buf && (k == a || !shot[k - 1].buf); }
+  if (screens) *screens = all;
+  return n;
+}
+
+#include "player/tests.h"
+
+int main(int argc, char **argv) {
+  if (argc < 2) return 2;
+  snprintf(dir, sizeof dir, "%s", argv[1]);
+  av_log_set_level(AV_LOG_ERROR);
+  int n = (int)(sizeof tests / sizeof *tests), failed = 0, live = 0;
+  if (argc > 2) {
+    for (int k = 0; k < n; k++) if (!strcmp(tests[k].name, argv[2])) {
+      test = tests[k].name;
+      rnd = argc > 3 ? (unsigned)atoi(argv[3]) : 1;
+      tests[k].f();
+      free(heard);
+      return bad ? 1 : 0;
+    }
+    return 2;
+  }
+  // (each in a process of its own, a few at a time)
+  for (int k = 0; k < n || live;) {
+    if (k < n && live < 4) {
+      if (fork() == 0) { alarm(120); execl("/proc/self/exe", argv[0], argv[1], tests[k].name, NULL); _exit(3); }
+      live++; k++;
+      continue;
+    }
+    int st;
+    wait(&st);
+    live--;
+    if (!WIFEXITED(st) || WEXITSTATUS(st)) { failed++; if (!WIFEXITED(st)) fprintf(stderr, "player: one of the tests was stopped by signal %d\n", WTERMSIG(st)); }
+  }
+  if (!failed) printf("player: ok (%d tests)\n", n);
+  return failed ? 1 : 0;
+}

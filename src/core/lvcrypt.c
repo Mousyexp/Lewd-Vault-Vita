@@ -153,10 +153,13 @@ void lv_random(uint8_t *out, size_t n) {
 }
 
 // ---------- files ----------
-int lv_open(LvFile *lf, const char *path, const uint8_t *key) {
+static int open_file(LvFile *lf, const char *path, const uint8_t *key, int direct) {
   memset(lf, 0, sizeof *lf);
   lf->f = fopen(path, "rb");
   if (!lf->f) return -1;
+  // (read straight into the caller's buffer: the C library's own is 1 KB on the Vita, and a big read
+  //  went to the memory card a kilobyte at a time, ~64 card reads for each 64 KB of a video)
+  if (direct) setvbuf(lf->f, NULL, _IONBF, 0);
   fseek(lf->f, 0, SEEK_END);
   long size = ftell(lf->f);
   fseek(lf->f, 0, SEEK_SET);
@@ -173,6 +176,8 @@ int lv_open(LvFile *lf, const char *path, const uint8_t *key) {
   }
   return 0;
 }
+int lv_open(LvFile *lf, const char *path, const uint8_t *key) { return open_file(lf, path, key, 0); }
+int lv_open_direct(LvFile *lf, const char *path, const uint8_t *key) { return open_file(lf, path, key, 1); }
 size_t lv_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
   if (!lf->f || off >= lf->len) return 0;
   if (off + n > lf->len) n = (size_t)(lf->len - off);
@@ -185,7 +190,7 @@ void lv_close(LvFile *lf) { if (lf->f) fclose(lf->f); lf->f = NULL; }
 
 uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n) {
   LvFile lf;
-  if (lv_open(&lf, path, key) != 0) return NULL;
+  if (lv_open_direct(&lf, path, key) != 0) return NULL; // (one read, the whole file)
   uint8_t *b = malloc((size_t)lf.len + 1);
   if (!b) { lv_close(&lf); return NULL; }
   size_t got = lv_read_at(&lf, 0, b, (size_t)lf.len);

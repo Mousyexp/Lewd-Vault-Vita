@@ -802,6 +802,7 @@ static int vbd_on, vbd_row, vbd_card, vbd_sel, vbd_focus, vbd_btn, vbd_n;
 static unsigned vbd_at;
 static LvPost *vbd_eps; // (copies: the episodes in order, or the one video)
 static int vbd_epn[64];
+static int vbd_look, vbd_warmed; static unsigned vbd_look_at; // (the one looked at, since when; the one whose start was fetched ahead)
 static void vbd_close(void) { lv_posts_free(vbd_eps, vbd_n); vbd_eps = NULL; vbd_n = 0; vbd_on = 0; }
 static void vb_detail_open(int r, int k) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
@@ -819,6 +820,7 @@ static void vb_detail_open(int r, int k) {
     LvPost t = l[b]; l[b] = l[b - 1]; l[b - 1] = t; int te = vbd_epn[b]; vbd_epn[b] = vbd_epn[b - 1]; vbd_epn[b - 1] = te; }
   vbd_eps = l; vbd_n = n; vbd_row = r; vbd_card = k; vbd_sel = 0; vbd_focus = 0; vbd_btn = 0;
   vbd_on = 1; vbd_at = frame_no; sfx(SFX_OPEN);
+  vbd_look = vbd_warmed = -1;
 }
 // (a round Play button: its disc, light on top, the triangle; at: when it was tapped (0 not), from
 //  which it swells and settles, a ring and a flash bursting out, the triangle leaping forward)
@@ -852,6 +854,9 @@ static void draw_vb_detail(void) {
   if (vbd_play_at && frame_no - vbd_play_at >= PLAY_POP) { vbd_play_at = 0; vbd_act(0); return; }
   VRow *row = &vrows[vbd_row];
   const LvPost *p = &vbd_eps[vbd_sel];
+  // (looked at for a moment: the start of what Play plays, fetched ahead)
+  if (vbd_look != vbd_sel) { vbd_look = vbd_sel; vbd_look_at = frame_no; }
+  if (vbd_warmed != vbd_sel && frame_no - vbd_look_at > 24) { vbd_warmed = vbd_sel; web_start(); web_warm(p, vsource_site(vb_src)); }
   float e = fminf(1, (frame_no - vbd_at) / 16.0f); e = 1 - (1 - e) * (1 - e) * (1 - e);
   vita2d_draw_rectangle(0, 0, W, H, RGBA(8, 6, 10, 255));
   // the picture: the card's, over the right of the page, fading into it
@@ -1195,7 +1200,7 @@ static void draw_videos(void) {
     ry += VB_CH + 52;
     int ry0 = ry - (VB_CH + 52); // (this row's top)
     #define ry ry0
-    if (ry > H || ry + VB_CH + 40 < 0) continue;
+    if (ry > H || ry + VB_CH + 52 < hh) continue; // (below the screen, or wholly under the banner)
     if (vb_row_head(r, ry, vb_row_icon(r), VROWS[r].title, row->state == 2 && row->n > 0) && in.tap_y < H - BAR && in.tap_y > hh) { sfx(SFX_OPEN); vb_all_row = r; vb_all_scroll = 0; vb_all_at = frame_no; in.tap = 0; }
     if (row->state == 3) { text(30, ry + 60, FAINT, 14, row->err[0] ? row->err : "Nothing here"); continue; }
     if (row->state < 2) { for (int k = 0; k < 5; k++) skeleton(30 + k * (VB_CW + 12), ry + 32, VB_CW, VB_CH, 10); spinner(30 + VB_CW / 2, ry + 32 + VB_CH / 2, 12); if (r == vb_row && !in.touching) focus_ring(30, ry + 32, VB_CW, VB_CH); continue; } // (the ring on its first while it loads)
@@ -1299,7 +1304,7 @@ static void draw_videos(void) {
   // ---- Up next: the favourite videos, after the rows ----
   if (nup) {
     const int r = VB_ROWS;
-    if (ry < H && ry + VB_CH + 40 > 0) {
+    if (ry < H && ry + VB_CH + 40 > hh) {
       vb_row_head(r, ry, "heart", "Up next \u00b7 your Favourites", 0);
       float want = vb_col[r] * (VB_CW + 12) - (W - 60 - VB_CW) / 2.0f;
       if (want < 0) want = 0;
