@@ -31,14 +31,19 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      # the vault core on the runner's own compiler first: the format must match the PC byte for byte
-      # (and the picture decoder, which needs the same image libraries the Vita build links; the video
-      # player and the downloads, which need FFmpeg, libvpx and libcurl)
-      - name: Vault core tests
+      # (the picture decoder's test needs the same image libraries the Vita build links; the video player's
+      # and the downloads', FFmpeg, libvpx and libcurl)
+      - name: Libraries for the tests
+        timeout-minutes: 10
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq libpng-dev libturbojpeg0-dev libjpeg-turbo8-dev libwebp-dev \
-            ffmpeg libavformat-dev libavcodec-dev libswresample-dev libswscale-dev libavutil-dev libvpx-dev libcurl4-openssl-dev libssl-dev >/dev/null
-          sh tests/run.sh
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            libpng-dev libturbojpeg0-dev libjpeg-turbo8-dev libwebp-dev ffmpeg libavformat-dev libavcodec-dev \
+            libswresample-dev libswscale-dev libavutil-dev libvpx-dev libcurl4-openssl-dev libssl-dev
+      # the vault core on the runner's own compiler first: the format must match the PC byte for byte
+      - name: Vault core, player and download tests
+        timeout-minutes: 10
+        run: sh tests/run.sh
       # the app's own FFmpeg (VitaSDK's version and options, with the MP4 reader added: MP4s then play
       # through FFmpeg and the Vita's H.264 hardware); built once, kept between runs
       - uses: actions/cache@v4

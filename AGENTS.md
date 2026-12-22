@@ -28,6 +28,8 @@ so order matters there.
   player on a made-up Vita (`tests/player_test.c`; needs FFmpeg, its libraries and libvpx), the
   downloads against `tests/net/stand_in.py` (needs libcurl), and the Wi-Fi page in Chromium against
   `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped, and said.
-- `.github/workflows/screenshots.yml` (run by hand) shoots the latest VPK in Vita3K with the golden vault.
+- `.github/workflows/screenshots.yml` (run by hand, on any branch with a build) runs that branch's latest
+  VPKs in Vita3K: screenshots with the golden vault and a video playing, and the test kit's own video and
+  save tests.
 - The VPKs (the app, and the test kit with `-DLV_TESTKIT=ON`) are built by
   `.github/workflows/vita.yml` in VitaSDK's Docker image; `docs/GUIDE.md`, "Building it", has the commands.
