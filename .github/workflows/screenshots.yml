@@ -90,17 +90,26 @@ jobs:
           for x in $(seq 208 12 568); do at $x; sleep 0.1; done
           sleep 2; shot 06-dragged; xdotool mouseup 1; sleep 3
           key x; sleep 6; shot 07-from-there; sleep 1; shot 07-from-there-later
-          pgrep -f LWDV00001 >/dev/null && echo "the app still runs" || echo "the app is gone"
+          bad=0
+          pgrep -f LWDV00001 >/dev/null && echo "the app still runs" || { echo "the app is gone"; bad=1; }
           pkill -f LWDV00001 || true
-          # (between the controls: what the video's six bars look like, and how much of it changed in a second)
+          # (between the controls: the video's six bars there (red, green, yellow, blue, magenta, cyan), and
+          #  how much of it changed in a second: a lot, or nothing while it's paused)
           area() { convert shots/$1.png -crop 960x300+0+120 +repage $2; }
+          bars='#[B-F]?[0-4]?[0-4]? #[0-6]?[B-F]?[0-4]? #[B-F]?[B-F]?[0-5]? #[0-5]?[0-4]?[B-F]? #[A-F]?[0-5]?[B-F]? #[0-5]?[B-F]?[B-F]?'
           for s in 04-video 05-controls 07-from-there; do
             area $s a.png; area $s-later b.png
-            echo "$s: $(convert a.png -resize 6x1! -depth 8 txt:- | grep -o '#[0-9A-F]*' | tr '\n' ' '), $(compare -metric AE -fuzz 10% a.png b.png null: 2>&1 || true) pixels changed"
+            seen=$(convert a.png -resize 6x1! -depth 8 txt:- | grep -o '#[0-9A-F]\{6\}' | xargs)
+            moved=$(compare -metric AE -fuzz 10% a.png b.png null: 2>&1 || true)
+            echo "$s: $seen, $moved pixels changed"
+            [[ "$seen" == $bars ]] || { echo "  that isn't the video"; bad=1; }
+            if [ $s = 05-controls ]; then [ "$moved" -lt 200 ]; else [ "$moved" -gt 2000 ]; fi || { echo "  it $([ $s = 05-controls ] && echo "goes on while paused" || echo "stands still")"; bad=1; }
           done
           grep -v "|T|\||I|" shots/vita3k.log | tail -40
+          exit $bad
       # (the kit runs them by itself when tk_autorun.txt names them, and says when it's done)
       - name: The test kit's video and save tests
+        if: ${{ !cancelled() }}
         env:
           DISPLAY: ":9"
           SHARUN_ALLOW_SYS_VKICD: "1"
@@ -110,128 +119,18 @@ jobs:
           data="$HOME/.local/share/Vita3K/Vita3K/ux0/data/LWDV00001"
           mkdir -p shots
           (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
-          sed -i '/^log-/d' ~/.config/Vita3K/config.yml; printf 'log-imports: true\nlog-exports: false\nlog-level: 0\n' >> ~/.config/Vita3K/config.yml; cat ~/.config/Vita3K/config.yml
           rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
-          sudo sysctl -q kernel.core_pattern=/tmp/core.%p; ulimit -c unlimited
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
-          cat > trace.py <<'PY'
-          # (attached to the running emulator) every list of drawing commands it takes, counted; the odd ones shown
-          import gdb, os, struct, time
-          from collections import Counter, deque
-          prog, pid = os.environ["PROG"], int(os.environ["PID"])
-          head = open(prog, "rb").read(64)
-          mem = os.open("/proc/%d/mem" % pid, os.O_RDONLY)
-          base = None
-          for l in open("/proc/%d/maps" % pid):
-              a = int(l.split("-")[0], 16)
-              try:
-                  if os.pread(mem, 64, a) == head: base = a; break
-              except OSError: pass
-          print("the emulator at %#x" % base)
-          for s in ("SIGSEGV", "SIGBUS", "SIGILL", "SIGFPE", "SIGPIPE", "SIGUSR1", "SIGUSR2", "SIGALRM"): gdb.execute("handle %s nostop noprint pass" % s, to_string=True)
-          OP = {2: "map", 3: "unmap", 4: "draw", 5: "copy", 6: "downscale", 7: "fill", 8: "nop", 9: "state", 10: "context", 11: "sync", 12: "flush", 13: "signal", 14: "wait", 15: "notify", 16: "frame", 17: "endtarget", 18: "endcontext"}
-          t0, before, kinds, lines, broken = time.time(), None, Counter(), deque(maxlen=260), 0
-          def show(b): return "%s/%d%s %s" % (OP.get(b[0], b[0]), b[1], " %d" % struct.unpack_from("<H", b, 2)[0] if b[0] == 9 else "", " ".join("%x" % v for v in struct.unpack_from("<5I", b, 4)))
-          class Lists(gdb.Breakpoint):
-              def stop(self):
-                  global before, broken
-                  try:
-                      r12 = int(gdb.parse_and_eval("(unsigned long)$r12"))
-                      first, last, ctx = struct.unpack("<3Q", os.pread(mem, 24, r12))
-                      c, n, all_ = first, 0, []
-                      while c and n < 100000:
-                          b = os.pread(mem, 0x38, c)
-                          all_.append(b); n += 1
-                          c = struct.unpack_from("<Q", b, 0x30)[0]
-                      ops = Counter(OP.get(b[0], b[0]) for b in all_)
-                      line = "%8.3f %5d commands, first %#x, context %#x, %d of the app's own: %s" % (time.time() - t0, n, first, ctx, sum(1 for b in all_ if not b[1] & 1), " ".join("%s %d" % (k, v) for k, v in ops.items()))
-                      kind = "whole" if ops["context"] and ops["sync"] else "the first part" if ops["context"] else "the rest" if ops["sync"] else "of drawings alone" if ops["draw"] or ops["state"] else "other: " + " ".join(sorted(map(str, ops)))
-                      kinds[kind] += 1
-                      lines.append(line + " (" + kind + ")")
-                      if kind in ("the first part", "the rest", "of drawings alone"):
-                          broken += 1
-                          if broken < 60:
-                              print("ODD " + line + " (" + kind + ")")
-                              for b in all_[:7]: print("      starts " + show(b))
-                              for b in all_[-7:]: print("      ends   " + show(b))
-                              gdb.flush()
-                      before = all_
-                  except Exception as e: print("?", repr(e))
-                  return False
-          Lists("*%#x" % (base + 0x1024b1b), internal=True).silent = True
-          try: gdb.execute("continue")
-          except gdb.error as e: print("ended:", e)
-          print("the lists taken:", dict(kinds))
-          print("the last ones:"); print("\n".join(lines))
-          try: gdb.execute("bt 24")
-          except gdb.error as e: print(e)
-          PY
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
-          sleep 5; for p in $(pgrep -f LWDT00001); do sudo grep -q libQt6Core "/proc/$p/maps" && pid=$p; done; echo "attached to $pid"
-          (sudo PID="$pid" PROG="$(find "$PWD/squashfs-root/" -path '*shared/bin/Vita3K' | head -1)" gdb -p "$pid" -batch -nx -ex "set confirm off" -ex "set pagination off" -x trace.py > trace.txt 2>&1 &)
           for i in $(seq 72); do
             sleep 5
             [ -f "$data/reports/autorun-done.txt" ] && break
             pgrep -f LWDT00001 >/dev/null || { echo "the emulator is gone"; break; }
           done
-          sleep 3; echo "the lists:"; grep -v "^\[New LWP\|^warning\|^\[Thread" trace.txt | cut -c1-300 | head -6000
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
-          cat > where.py <<'PY'
-          # Run by gdb on a core whose program was loaded by hand (an AppImage's loader): each library mapped from
-          # a file is named to gdb, and the program itself, found in memory by its header.
-          import gdb, os, re, struct, sys
-          prog = os.environ["PROG"]
-          maps = {}
-          for l in gdb.execute("info proc mappings", to_string=True).splitlines():
-              m = re.match(r"\s*(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+\S+\s+(0x[0-9a-f]+)\s+(/\S+)$", l)
-              if m and int(m[3], 16) == 0 and m[4] not in maps: maps[m[4]] = int(m[1], 16)
-          inf = gdb.selected_inferior()
-          seen = set(maps.values())
-          want = open(prog, "rb").read(64)
-          for l in gdb.execute("maint info sections", to_string=True).splitlines():
-              m = re.search(r"(0x[0-9a-f]+)->(0x[0-9a-f]+) at .*: load", l)
-              if not m: continue
-              a = int(m[1], 16)
-              try: head = bytes(inf.read_memory(a, 64))
-              except gdb.error: continue
-              if head[:4] == b"\x7fELF": print("a program or library at", hex(a), "(the emulator)" if head == want else "", [k for k, v in maps.items() if v == a])
-              if head == want: maps[prog] = a
-          for f, a in maps.items():
-              if os.path.exists(f) and open(f, "rb").read(4) == b"\x7fELF":
-                  try: gdb.execute("add-symbol-file %s -o %#x" % (f, a), to_string=True)
-                  except gdb.error as e: print(f, e)
-          gdb.execute("bt 60")
-          # (after where.py) the commands still to come in the frame's list
-          f = gdb.newest_frame()
-          for k in range(11): f = f.older()
-          def reg(r): return int(f.read_register(r)) & (2 ** 64 - 1)
-          def rd(a, n):
-              try: return bytes(inf.read_memory(a, n))
-              except gdb.error: return None
-          c, n, out = reg("r13"), 0, []
-          while c and n < 60000:
-              b = rd(c, 0x38)
-              if not b: print("unreadable at", hex(c)); break
-              out.append((b[0], b[1], struct.unpack("<H", b[2:4])[0], struct.unpack("<11I", b[4:0x30])))
-              c = struct.unpack("<Q", b[0x30:0x38])[0]
-              n += 1
-          from collections import Counter
-          print("still to come: %d commands; %s" % (len(out), Counter((x[0], x[2] if x[0] == 9 else -1) for x in out).most_common(40)))
-          for i, x in enumerate(out[:160] + out[-40:]): print("%5d op %d/%d %s  %s" % (i, x[0], x[1], x[2] if x[0] == 9 else "-", " ".join("%x" % v for v in x[3][:8])))
-          PY
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
-            ls -la shots/vita3k-kit.log; echo "its last calls:"; tail -c 30000000 shots/vita3k-kit.log | grep -a "|T|" | grep -av "sceKernelGetProcessTime\|pthread\|LwMutex\|sceKernelGetTLSAddr" | sed 's/^\[[^]]*\] //' | uniq -c | tail -9000
-            # (it crashed: in which functions, by the names its libraries give them)
-            core=$(ls /tmp/core.* 2>/dev/null | head -1)
-            [ -z "$core" ] || {
-              sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
-              ls -la squashfs-root squashfs-root/shared/bin | cut -c1-160
-              sudo PROG="$(find "$PWD/squashfs-root/" -path '*shared/bin/Vita3K' | head -1)" gdb -batch -nx -ex "set confirm off" \
-                -ex "core-file $core" -x where.py 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-330 | head -30000
-            }
             exit 1
           }
           sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt

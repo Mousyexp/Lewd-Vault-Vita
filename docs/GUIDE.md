@@ -467,12 +467,15 @@ which makes `build/LewdVault.vpk`. `.github/workflows/vita.yml` does the same in
 in an emulator, reads a password from `debug_password.txt` there and an HTTP proxy from
 `debug_proxy.txt` (with its authority in `debug_ca.pem`).
 
-Testing in Vita3K works for the library, pictures, the Untraceable unlock, WebM and the Browser
-(searching, previews, the full view, saving). Vita3K's
-sceAvPlayer stand-in can't play MP4 (it hangs or crashes the emulator), and its NEON emulation
-garbles WebP *encoding* and zlib's unpacking: the thumbnail cache checks every thumbnail it writes by
-reading it back, and if a compressed download ever fails to unpack the app asks for plain ones from
-then on. Neither should happen on a Vita.
+Testing in Vita3K works for the library, pictures, the Untraceable unlock, VP8 and VP9 video and the
+Browser (searching, previews, the full view, saving). H.264 plays there with its sound and its clock,
+but black: Vita3K's decoder can't give the RGBA pictures the app asks for (and with B-frames they come
+in decoding order, two of three too late to show). Its sceAvPlayer stand-in can't play MP4 (it hangs or
+crashes the emulator), and its NEON emulation garbles WebP *encoding* and zlib's unpacking: the
+thumbnail cache checks every thumbnail it writes by reading it back, and if a compressed download ever
+fails to unpack the app asks for plain ones from then on. None of that should happen on a Vita. What
+does matter on both: no `vita2d_wait_rendering_done()` while a frame is being drawn. It isn't allowed
+there, and Vita3K loses what the frame had drawn so far.
 
 ## Speed
 
