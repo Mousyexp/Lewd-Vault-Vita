@@ -110,6 +110,7 @@ jobs:
           data="$HOME/.local/share/Vita3K/Vita3K/ux0/data/LWDV00001"
           mkdir -p shots
           (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
+          sed -i '/^log-/d' ~/.config/Vita3K/config.yml; printf 'log-imports: true\nlog-exports: false\nlog-level: 0\n' >> ~/.config/Vita3K/config.yml; cat ~/.config/Vita3K/config.yml
           rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
           sudo sysctl -q kernel.core_pattern=/tmp/core.%p; ulimit -c unlimited
           (cd squashfs-root && ./AppRun --frontend sdl -B Vulkan -r LWDT00001 > ../shots/vita3k-kit.log 2>&1 &)
@@ -145,41 +146,28 @@ jobs:
                   try: gdb.execute("add-symbol-file %s -o %#x" % (f, a), to_string=True)
                   except gdb.error as e: print(f, e)
           gdb.execute("bt 60")
-          # (after where.py) the frame's commands, one after the other: opcode, and for a state which one; << the one it was at
+          # (after where.py) the commands still to come in the frame's list
           f = gdb.newest_frame()
           for k in range(11): f = f.older()
           def reg(r): return int(f.read_register(r)) & (2 ** 64 - 1)
           def rd(a, n):
               try: return bytes(inf.read_memory(a, n))
               except gdb.error: return None
-          r12, r13, rbx = reg("r12"), reg("r13"), reg("rbx")
-          lst = struct.unpack("<3Q", rd(r12, 24))
-          print("list: first %#x last %#x context %#x" % lst)
-          c, n, out = lst[0], 0, []
+          c, n, out = reg("r13"), 0, []
           while c and n < 60000:
-              b = rd(c, 0x40)
+              b = rd(c, 0x38)
               if not b: print("unreadable at", hex(c)); break
-              op, fl, st = b[0], b[1], struct.unpack("<H", b[2:4])[0]
-              w = struct.unpack("<11I", b[4:0x30])
-              out.append((n, c, op, fl, st, w))
+              out.append((b[0], b[1], struct.unpack("<H", b[2:4])[0], struct.unpack("<11I", b[4:0x30])))
               c = struct.unpack("<Q", b[0x30:0x38])[0]
               n += 1
-          print("commands: %d" % len(out))
-          at = next((i for i, x in enumerate(out) if x[1] == r13), -1)
-          print("at: %d" % at)
           from collections import Counter
-          print("before:", Counter((x[2], x[4] if x[2] == 9 else -1) for x in out[:max(at, 0)]).most_common(40))
-          print("after:", Counter((x[2], x[4] if x[2] == 9 else -1) for x in out[max(at, 0):]).most_common(40))
-          for x in out[:260] + (out[max(260, at - 200):at + 200] if at >= 0 else []):
-              print("%5d %s op %d/%d%s  %s" % (x[0], "<<" if x[1] == r13 else "  ", x[2], x[3], " state %d" % x[4] if x[2] == 9 else " %04x" % x[4], " ".join("%x" % v for v in x[5][:7])))
-          ctx = lst[2]
-          print("context 0x1200..0x1400:")
-          b = rd(ctx + 0x1200, 0x200)
-          for i in range(0, 0x200, 32): print("  %#x: %s" % (0x1200 + i, " ".join("%016x" % v for v in struct.unpack("<4Q", b[i:i + 32]))))
+          print("still to come: %d commands; %s" % (len(out), Counter((x[0], x[2] if x[0] == 9 else -1) for x in out).most_common(40)))
+          for i, x in enumerate(out[:160] + out[-40:]): print("%5d op %d/%d %s  %s" % (i, x[0], x[1], x[2] if x[0] == 9 else "-", " ".join("%x" % v for v in x[3][:8])))
           PY
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
+            ls -la shots/vita3k-kit.log; echo "its last calls:"; tail -c 30000000 shots/vita3k-kit.log | grep -a "|T|" | grep -av "sceKernelGetProcessTime\|pthread\|LwMutex\|sceKernelGetTLSAddr" | sed 's/^\[[^]]*\] //' | uniq -c | tail -9000
             # (it crashed: in which functions, by the names its libraries give them)
             core=$(ls /tmp/core.* 2>/dev/null | head -1)
             [ -z "$core" ] || {
