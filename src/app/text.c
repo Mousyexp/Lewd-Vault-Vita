@@ -181,6 +181,23 @@ static void make_sqdisc(void) {
     }
   vita2d_texture_set_filters(sqdisc, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
 }
+// A disc pulled apart to fill a rectangle: its quarters at the corners, r across, its middle in between.
+// One draw, a strip of triangles over the nine parts, where it was three rectangles and four pictures:
+// each card, chip, bar and button is one or more of these, a hundred and more on a busy screen.
+static void stretched(const vita2d_texture *t, float x, float y, float w, float h, float r, unsigned c) {
+  enum { N = 3 * 8 + 2 * 2 }; // (three rows of eight points, and two more between rows: triangles of no size)
+  vita2d_texture_vertex *m = vita2d_pool_memalign(N * sizeof *m, 16);
+  if (!m) return;
+  const float xs[4] = {x, x + r, x + w - r, x + w}, ys[4] = {y, y + r, y + h - r, y + h}, uv[4] = {0, 0.5f, 0.5f, 1};
+  for (int j = 0; j < 3; j++) {
+    if (j) {
+      *m++ = (vita2d_texture_vertex){xs[3], ys[j], 0.5f, 1, uv[j]};
+      *m++ = (vita2d_texture_vertex){xs[0], ys[j], 0.5f, 0, uv[j]};
+    }
+    for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) *m++ = (vita2d_texture_vertex){xs[i], ys[j + k], 0.5f, uv[i], uv[j + k]};
+  }
+  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m - N, N, c);
+}
 // A rounded rectangle with circular corners: the tab bar's pill and its bubble, which are round
 static void rrect_round(float x, float y, float w, float h, float r, unsigned c);
 // A rounded rectangle, its corners squircles. A pill (a chip, a button rounded right round) is made a
@@ -193,28 +210,14 @@ static void rrect(float x, float y, float w, float h, float r, unsigned c) {
   if (r * 2 > h) r = h / 2;
   if (r * 2 > w) r = w / 2;
   if (r < 1) { vita2d_draw_rectangle(x, y, w, h, c); return; }
-  vita2d_draw_rectangle(x + r, y, w - 2 * r, h, c);
-  vita2d_draw_rectangle(x, y + r, r, h - 2 * r, c);
-  vita2d_draw_rectangle(x + w - r, y + r, r, h - 2 * r, c);
-  float s = r / (DISC / 2.0f), q = DISC / 2.0f;
-  vita2d_draw_texture_tint_part_scale(sqdisc, x, y, 0, 0, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(sqdisc, x + w - r, y, q, 0, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(sqdisc, x, y + h - r, 0, q, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(sqdisc, x + w - r, y + h - r, q, q, q, q, s, s, c);
+  stretched(sqdisc, x, y, w, h, r, c);
 }
 static void rrect_round(float x, float y, float w, float h, float r, unsigned c) {
   DRAW_GUARD(x, y, w, h, r);
   if (r * 2 > h) r = h / 2;
   if (r * 2 > w) r = w / 2;
   if (r < 1 || !disc) { vita2d_draw_rectangle(x, y, w, h, c); return; }
-  vita2d_draw_rectangle(x + r, y, w - 2 * r, h, c);
-  vita2d_draw_rectangle(x, y + r, r, h - 2 * r, c);
-  vita2d_draw_rectangle(x + w - r, y + r, r, h - 2 * r, c);
-  float s = r / (DISC / 2.0f), q = DISC / 2.0f;
-  vita2d_draw_texture_tint_part_scale(disc, x, y, 0, 0, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(disc, x + w - r, y, q, 0, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(disc, x, y + h - r, 0, q, q, q, s, s, c);
-  vita2d_draw_texture_tint_part_scale(disc, x + w - r, y + h - r, q, q, q, q, s, s, c);
+  stretched(disc, x, y, w, h, r, c);
 }
 // A rounded outline (a ring 64 px across, 3 px thick, radius 16), drawn 9-sliced to any size: the
 // focus ring, on top of whatever it marks (it never covers the cards next to it while it moves).
