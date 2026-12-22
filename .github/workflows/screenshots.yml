@@ -108,6 +108,7 @@ jobs:
         run: |
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           data="$HOME/.local/share/Vita3K/Vita3K/ux0/data/LWDV00001"
+          mkdir -p shots
           (cd squashfs-root && timeout 40 ./AppRun --frontend sdl -B Vulkan "$GITHUB_WORKSPACE"/kit/*.vpk >/dev/null 2>&1 || true)
           rm -rf "$data/reports"; echo "$TESTS exit" > "$data/tk_autorun.txt"
           sudo sysctl -q kernel.core_pattern=/tmp/core.%p; ulimit -c unlimited
