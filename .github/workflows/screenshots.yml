@@ -120,6 +120,32 @@ jobs:
           done
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
+          cat > where.py <<'PY'
+          # Run by gdb on a core whose program was loaded by hand (an AppImage's loader): each library mapped from
+          # a file is named to gdb, and the program itself, found in memory by its header.
+          import gdb, os, re, struct, sys
+          prog = os.environ["PROG"]
+          maps = {}
+          for l in gdb.execute("info proc mappings", to_string=True).splitlines():
+              m = re.match(r"\s*(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+\S+\s+(0x[0-9a-f]+)\s+(/\S+)$", l)
+              if m and int(m[3], 16) == 0 and m[4] not in maps: maps[m[4]] = int(m[1], 16)
+          inf = gdb.selected_inferior()
+          seen = set(maps.values())
+          want = open(prog, "rb").read(64)
+          for l in gdb.execute("maint info sections", to_string=True).splitlines():
+              m = re.search(r"(0x[0-9a-f]+)->(0x[0-9a-f]+) at .*: load", l)
+              if not m: continue
+              a = int(m[1], 16)
+              try: head = bytes(inf.read_memory(a, 64))
+              except gdb.error: continue
+              if head[:4] == b"\x7fELF": print("a program or library at", hex(a), "(the emulator)" if head == want else "", [k for k, v in maps.items() if v == a])
+              if head == want: maps[prog] = a
+          for f, a in maps.items():
+              if os.path.exists(f) and open(f, "rb").read(4) == b"\x7fELF":
+                  try: gdb.execute("add-symbol-file %s -o %#x" % (f, a), to_string=True)
+                  except gdb.error as e: print(f, e)
+          gdb.execute("bt 60")
+          PY
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
@@ -127,8 +153,9 @@ jobs:
             core=$(ls /tmp/core.* 2>/dev/null | head -1)
             [ -z "$core" ] || {
               sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends gdb >/dev/null
-              sudo gdb -batch -nx -ex "bt 40" -ex "info registers" -ex "info sharedlibrary" -ex "info proc mappings" \
-                "$(find "$PWD/squashfs-root" -name 'ld-linux*' | head -1)" "$core" 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-240 | head -900
+              ls -la squashfs-root squashfs-root/shared/bin | cut -c1-160
+              sudo PROG="$(find "$PWD/squashfs-root/" -path '*shared/bin/Vita3K' | head -1)" gdb -batch -nx -ex "set confirm off" \
+                -ex "core-file $core" -x where.py 2>&1 | grep -v "^\[New LWP\|^warning" | cut -c1-400 | head -300
             }
             exit 1
           }
