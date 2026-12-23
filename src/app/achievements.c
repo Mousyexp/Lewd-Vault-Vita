@@ -369,7 +369,7 @@ static void cel_draw(void) {
   }
   sx = fmaxf(0.05f, sx); sy = fmaxf(0.05f, sy);
   cel_fx(fx, 1, cx, cy, age, a, bx, by, bw, bh);
-  float gl = 0.5f + 0.5f * sinf(frame_no * 0.07f), r = 38, bcx = cx + dx, bcy = cy + dy;
+  float gl = 0.5f + 0.5f * wave(0.07f, 0), r = 38, bcx = cx + dx, bcy = cy + dy;
   float rx = r * sx, ry2 = r * sy;
   if (fabsf(sx - sy) < 0.01f) {
     glow(bcx, bcy, rx + 30 + gl * 8 + rot_glow * 10, with_alpha(rot_glow ? RGBA(150, 160, 255, 255) : ACC, a * 3 / 4));

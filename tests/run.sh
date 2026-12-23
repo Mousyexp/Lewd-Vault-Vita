@@ -42,6 +42,8 @@ for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videode
 done
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
+# (what everything on the screen moves by)
+build motion -std=gnu11 -I"$sdk" && "$out-motion"
 # (the memory card's own upkeep)
 build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }

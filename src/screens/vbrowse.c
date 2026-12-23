@@ -649,7 +649,7 @@ static void vb_take(void) {
       vita2d_texture *t = mine && d->px.rgba ? upload(&d->px) : NULL;
       pthread_mutex_lock(&vbmx);
       for (int b = 0; b < 3 && mine; b++) if (vb_big[b].state == 4 && vb_big[b].r == d->row && vb_big[b].k == d->card && vb_big[b].rg == d->rg) {
-        vb_big[b].t = t; vb_big[b].state = t ? 2 : 3; vb_big[b].at = frame_no;
+        vb_big[b].t = t; vb_big[b].state = t ? 2 : 3; vb_big[b].at = now_at();
         t = NULL;
         break;
       }
@@ -816,7 +816,7 @@ static int vb_big_draw(int r, int k, float x, float y, float w, float h, float a
   int b = 0;
   while (b < 3 && !(vb_big[b].state == 2 && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg)) b++;
   vita2d_texture *t[2] = {vb_tex(&vrows[r], k), b < 3 ? vb_big[b].t : NULL};
-  float in_ = b < 3 ? fminf(1, (frame_no - vb_big[b].at) / 14.0f) : 0;
+  float in_ = b < 3 ? run(vb_big[b].at, 14) : 0;
   if (b < 3) vb_big[b].used = drawn_no;
   if (!t[0]) in_ = 1;
   if (BAD1(x) || BAD1(w) || BAD1(h)) return 1;
