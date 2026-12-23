@@ -48,6 +48,7 @@ static void accent_follow(void) {
     }
   }
   unsigned want = has && item >= 0 ? target : acc_theme;
+  acc_goal = want;
   if (ACC != want) {
     ACC = mix_col(ACC, want, ease(0.1f)) | 0xFF000000u;
     unsigned dr = abs((int)(ACC & 255) - (int)(want & 255)) + abs((int)((ACC >> 8) & 255) - (int)((want >> 8) & 255)) + abs((int)((ACC >> 16) & 255) - (int)((want >> 16) & 255));

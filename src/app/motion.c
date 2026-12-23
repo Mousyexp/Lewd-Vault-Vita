@@ -50,6 +50,8 @@ static float run(unsigned at, float n) {
 static unsigned now_at(void) { return frame_no ? frame_no : 1; } // (when something begins: never 0, which is "not at all")
 // Up and down for ever, -1 to 1: a breath, something floating. `by`: how much of a turn (6.28) each frame
 static float wave(float by, float from) { float_no = drawn_no; return sinf(fmodf(frame_no * by, 6.2831853f) + from); }
+// Up and back down for `n` frames, then still until `each` frames have gone by since it began: a heart that beats now and then
+static float beat(float each, float n) { float_no = drawn_no; return cv_bump(fmodf((float)frame_no, each) / n); }
 // Round and round, 0 to 1, once every n frames: a wait, a shine passing
 static float turning(float n) { live(); return fmodf((float)frame_no, n) / n; }
 

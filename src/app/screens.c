@@ -108,14 +108,31 @@ static void find_vaults(void) {
 }
 
 static unsigned acc_theme; // (the theme's accent: where the picture's colour goes back to)
+static unsigned acc_goal;  // (where the accent is, or is on its way to: for pictures made in its colour)
 static void apply_theme_base(void);
+// (a theme or a background chosen comes in over a quarter of a second: every colour on its way there from what it was)
+static unsigned *const TH_COL[8] = {&ACC, &ACC2, &BG, &SURF, &SURF2, &TEXT, &DIM, &FAINT};
+static unsigned th_was[8], th_to[8], th_at;
+static void theme_on(void) { // (each frame, before anything's drawn)
+  if (!th_at) return;
+  const float u = cv_soft(run(th_at, 16));
+  for (int k = cfg.accpic ? 1 : 0; k < 8; k++) *TH_COL[k] = u >= 1 ? th_to[k] : mix_col(th_was[k], th_to[k], u) | 0xFF000000u; // (an accent taken from the picture goes its own way: accent.c)
+  vita2d_set_clear_color(BG);
+  if (u >= 1) th_at = 0;
+}
 static void apply_theme(void) {
+  for (int k = 0; k < 8; k++) th_was[k] = *TH_COL[k];
   apply_theme_base();
   if (cfg.eco) { // (the battery saver on: the accent a little greener and calmer, so it shows at a glance)
     const unsigned LEAF = RGBA(120, 200, 150, 255);
     ACC = mix_col(ACC, LEAF, 0.3f); ACC2 = mix_col(ACC2, LEAF, 0.3f);
   }
   acc_theme = ACC;
+  if (!cfg.accpic) acc_goal = ACC;
+  if (drawn_no < 30 || lean()) { th_at = 0; return; } // (as the app starts: at once)
+  for (int k = 0; k < 8; k++) { th_to[k] = *TH_COL[k]; *TH_COL[k] = th_was[k]; }
+  vita2d_set_clear_color(BG);
+  th_at = now_at();
 }
 static void apply_theme_base(void) {
   int b = cfg.bgstyle >= 0 && cfg.bgstyle < 4 ? cfg.bgstyle : 0;

@@ -107,7 +107,7 @@ static int ro_open, ro_sel;
 static void draw_reading_options(void) {
   const int w = 560, rh = 46, x = (W - w) / 2, y = 4, h = RO_N * rh + 66;
   WINDOW(117, GO_BACK, x, y, w, h);
-  popup_backdrop(110, win_up);
+  popup_alone(110, win_up);
   rrect(x, y, w, h, 22, SURF);
   icon("book", x + 30, y + 30, ACC);
   text(x + 50, y + 37, TEXT, 20, "Reading comics");
@@ -152,7 +152,7 @@ static struct {
   Spring by;                     // (strip, a tall page: how far a button has it still to go)
   float push;                    // (and how fast the stick has it going)
   unsigned chrome_until; Spring chrome; // (the controls: until when they're shown, and how far they're in)
-  float back_sw;                 // (the rear touchpad's swipe so far)
+  float back_sw; int back_done;  // (the rear touchpad's swipe so far; it has turned its page)
 } rd;
 #define RD_GAP (s->strip ? 0 : 8) // (between pages in a strip; a webtoon's bands meet)
 static int rd_portrait(void) { return cfg.corient == 1; }
@@ -547,7 +547,7 @@ static void comic_intro(void) {
   if (!ci_on) { ci_on = 1; ci_row = 0; ci_turn = (Spring){cfg.corient ? 1 : 0, 0}; memset(ci_knob, 0, sizeof ci_knob); }
   const float w = 560, h = 372, x = (W - w) / 2, y = (H - h) / 2;
   WINDOW(118, GO_BACK, x, y, w, h);
-  popup_backdrop(150, win_up);
+  popup_alone(150, win_up);
   glass_panel(x, y, w, h, 30, 255);
   // its icon: a little Vita, turning as it's to be held
   const float ix = x + 46, iy = y + 46, ang = spring(&ci_turn, cfg.corient ? 1 : 0, 0.22f, 0.5f, 0.002f) * 1.5708f;
@@ -610,10 +610,11 @@ static int comic_reader(ComicSrc *s) {
   if (strip) rd_strip(s, &i); else rd_pages(s, &i);
   // the rear touchpad: a swipe along it turns the page (or scrolls the strip)
   if (cfg.cback == 0) {
-    if (in.back_on) rd.back_sw += por ? in.bdy : in.bdx; else rd.back_sw = 0;
+    if (!in.back_on) rd.back_sw = rd.back_done = 0;
+    else if (!rd.back_done) rd.back_sw += por ? in.bdy : in.bdx;
     if (fabsf(rd.back_sw) > 150) {
       const int dir = rd.back_sw < 0 ? 1 : -1;
-      rd.back_sw = 0;
+      rd.back_sw = 0; rd.back_done = !strip; // (one swipe, one page; a strip goes on for as long as the finger does)
       if (strip) rd.by.x -= dir * rd_rh() * 0.7f; else rd_turn(s, rtl ? -dir : dir, 0);
     }
   }

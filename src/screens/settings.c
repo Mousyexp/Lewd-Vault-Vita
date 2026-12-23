@@ -36,7 +36,10 @@ static int conv_any_key(void) {
 static int wheel_open;
 static vita2d_texture *wheel_tex;
 static void draw_wheel(void) {
-  const int D = 220;
+  const int D = 220, wx = 14, wy = 12, ww = W - 28, wh = H - 24;
+  WINDOW(119, GO_BACK, wx, wy, ww, wh);
+  popup_alone(120, win_up);
+  rrect(wx, wy, ww, wh, 26, SURF);
   if (!wheel_tex && (wheel_tex = tex_new(D, D))) {
     uint32_t *px = vita2d_texture_get_datap(wheel_tex);
     unsigned st = vita2d_texture_get_stride(wheel_tex) / 4;
@@ -49,32 +52,47 @@ static void draw_wheel(void) {
       }
     vita2d_texture_set_filters(wheel_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   }
-  text(30, 44, TEXT, 26, "Your colour"); // (the background: the frame's clear colour already)
-  text(30 + text_w(26, "Your colour") + 16, 44, FAINT, 13, "Touch the wheel  \u00b7  \u2190\u2192 hue  \u00b7  \u2191\u2193 colourfulness  \u00b7  L R brightness  \u00b7  \u25cb done");
-  const float cx = 250, cy = 290, R = D / 2.f;
-  if (wheel_tex) vita2d_draw_texture_tint(wheel_tex, cx - R, cy - R, hsv(0, 0, cfg.acc_v / 100.f));
+  text(38, 56, TEXT, 26, "Your colour");
+  text(38 + text_w(26, "Your colour") + 16, 56, FAINT, 13, "Touch the wheel  \u00b7  \u2190\u2192 hue  \u00b7  \u2191\u2193 colourfulness  \u00b7  L R brightness  \u00b7  \u25cb done");
+  const float cx = 250, cy = 290, R = D / 2.f, turn_in = win_item(0);
+  if (wheel_tex) { // (it turns into its place as the window opens)
+    const float s = 0.82f + 0.18f * turn_in;
+    if (turn_in < 1) vita2d_draw_texture_tint_scale_rotate(wheel_tex, cx, cy, s, s, (1 - turn_in) * -1.4f, with_alpha(hsv(0, 0, cfg.acc_v / 100.f), (int)(255 * turn_in)));
+    else vita2d_draw_texture_tint(wheel_tex, cx - R, cy - R, hsv(0, 0, cfg.acc_v / 100.f));
+  }
   // the brightness slider
   const float sx = 420, sy = 180, sw = 30, sh = 220;
   rrect_round(sx - 1, sy - 1, sw + 2, sh + 2, 9, with_alpha(TEXT, 60));
   shade_box(sx, sy, sw, sh, 8, 0, sh, hsv(cfg.acc_h, cfg.acc_s / 100.f, 1), hsv(cfg.acc_h, cfg.acc_s / 100.f, 0.25f));
-  float ky = sy + (1 - (cfg.acc_v - 25) / 75.f) * sh;
-  rrect(sx - 6, ky - 4, sw + 12, 8, 4, TEXT);
-  // the knob on the wheel
-  float a = cfg.acc_h / 57.2958f, rr = cfg.acc_s / 100.f * R;
-  circle(cx + cosf(a) * rr, cy + sinf(a) * rr, 11, TEXT);
-  circle(cx + cosf(a) * rr, cy + sinf(a) * rr, 8, ACC);
+  // (its knob and the wheel's on springs: a tap far off sends them there, a finger dragging has them right under it)
+  static Spring kx, ky, kv;
+  static unsigned k_seen;
+  const float a = cfg.acc_h / 57.2958f, rr = cfg.acc_s / 100.f * R, k_to[3] = {cosf(a) * rr, sinf(a) * rr, (1 - (cfg.acc_v - 25) / 75.f) * sh};
+  if (fresh(&k_seen)) { kx = (Spring){0, 0}; ky = (Spring){0, 0}; kv = (Spring){sh, 0}; }
+  spring(&kx, k_to[0], 0.55f, 1, 0.1f); spring(&ky, k_to[1], 0.55f, 1, 0.1f); spring(&kv, k_to[2], 0.55f, 1, 0.1f);
+  const int on_wheel = in.touching && in.down_x < sx - 20, on_slide = in.touching && !on_wheel && in.down_x < sx + sw + 30;
+  const float kg = follow_from(key_of(37, 0, 0), 0, on_wheel, 0.4f), sg = follow_from(key_of(37, 0, 1), 0, on_slide, 0.4f);
+  {
+    SOFT(1);
+    rrect(sx - 6 - 2 * sg, sy + kv.x - 4 - sg, sw + 12 + 4 * sg, 8 + 2 * sg, 4 + sg, TEXT);
+    circle(cx + kx.x, cy + ky.x + 1.5f, 12 + 6 * kg, RGBA(0, 0, 0, 70));
+    circle(cx + kx.x, cy + ky.x, 11 + 6 * kg, TEXT); // (bigger while a finger's on it, so it's seen round the finger)
+    circle(cx + kx.x, cy + ky.x, 8 + 5 * kg, ACC);
+  }
   // the result, on the things it colours
   float px = 520, py = 160;
-  rrect(px, py, 380, 260, 20, SURF);
+  const float look = win_item(3);
+  GROUP(30 * (1 - look), 0, 1, 0, 0, look);
+  rrect(px, py, 380, 260, 20, SURF2);
   text(px + 24, py + 40, TEXT, 20, "How it looks");
   rrect(px + 24, py + 64, 150, 40, 20, ACC);
   text_center(px + 99, py + 90, BG, 16, "\u2665 Favorite");
-  rrect(px + 190, py + 64, 150, 40, 20, SURF2);
+  rrect(px + 190, py + 64, 150, 40, 20, mix_col(SURF2, TEXT, 0.08f));
   text_center(px + 265, py + 90, ACC, 16, "\u2193 Offline");
   grad(px + 24, py + 124, 332, 60, ACC, 200, 0, 1);
   grad(px + 24, py + 124, 332, 60, ACC2, 0, 200, 1);
-  rrect(px + 24, py + 204, 332, 8, 4, SURF2);
-  rrect(px + 24, py + 204, 200, 8, 4, ACC);
+  rrect(px + 24, py + 204, 332, 8, 4, mix_col(SURF2, TEXT, 0.1f));
+  rrect(px + 24, py + 204, 332 * (0.25f + 0.35f * (1 + wave(0.02f, 0))), 8, 4, ACC);
   textf(px + 24, py + 244, FAINT, 13, "Hue %d\u00b0  \u00b7  colour %d%%  \u00b7  brightness %d%%", cfg.acc_h, cfg.acc_s, cfg.acc_v);
   // touch: on the wheel, the hue and colourfulness; on the slider, the brightness
   int ch = 0;
@@ -97,10 +115,11 @@ static void draw_wheel(void) {
     // (the D-pad and L/R held, changing it, count as the finger: let go, the same ripple)
     unsigned keys = held & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER);
     if ((in.touching && ch) || keys) dragging = 1;
-    else if (dragging && !in.touching) { dragging = 0; rip_at = frame_no ? frame_no : 1; rip_x = cx + cosf(a) * rr; rip_y = cy + sinf(a) * rr; }
-    if (rip_at && frame_no - rip_at < 34) {
-      float p = (frame_no - rip_at) / 34.0f, e = 1 - (1 - p) * (1 - p);
-      for (int g = 0; g < 3; g++) circle(rip_x, rip_y, 20 + e * 1100 - g * 40, with_alpha(ACC, (int)(34 * (1 - p))));
+    else if (dragging && !in.touching) { dragging = 0; rip_at = now_at(); rip_x = cx + k_to[0]; rip_y = cy + k_to[1]; }
+    const float p = run(rip_at, 38);
+    if (rip_at && p < 1) {
+      GROUP_NONE(); CLIP(wx, wy, wx + ww, wy + wh);
+      for (int g = 0; g < 3; g++) circle(rip_x, rip_y, fmaxf(1, 20 + cv_out2(p) * 1100 - g * 40), with_alpha(ACC, (int)(34 * (1 - p))));
     } else rip_at = 0;
   }
   if (held & SCE_CTRL_UP) { cfg.acc_s = cfg.acc_s < 100 ? cfg.acc_s + 1 : 100; ch = 1; }
@@ -108,7 +127,8 @@ static void draw_wheel(void) {
   if (held & SCE_CTRL_RTRIGGER) { cfg.acc_v = cfg.acc_v < 100 ? cfg.acc_v + 1 : 100; ch = 1; }
   if (held & SCE_CTRL_LTRIGGER) { cfg.acc_v = cfg.acc_v > 25 ? cfg.acc_v - 1 : 25; ch = 1; }
   if (ch) apply_theme();
-  if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS)) {
+  win_done(26);
+  if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_CROSS)) || (in.tap && (in.tap_y < wy || in.tap_y > wy + wh))) {
     sfx(SFX_CLOSE); wheel_open = 0; cfg_save();
     if (wheel_tex) { free_later(wheel_tex); wheel_tex = NULL; } // (its 190 KB of video memory back; made again if it's opened again)
   }
@@ -119,8 +139,6 @@ static void draw_rear_window(void);
 static void rear_window_open(void);
 static int rear_of(int right);
 static const char *const REAR_SHORT[] = {"", "Both", "Scroll", "Swipe", "Volume", "Zoom", "Off"};
-static int set_slide; // (a row's slide as Settings opens)
-static float sb_snap = -1; // (the scroll bar let go: the section start it glides to)
 // Clearing the thumbnail cache: thousands of files, off the screen's thread (it was a freeze of seconds)
 static volatile int cache_clearing;
 static void clear_rest(int ms) { (void)ms; card_rest(0); } // (asked for: as fast as it goes, but for a video)
@@ -153,24 +171,49 @@ static void ring_px(uint8_t *q, unsigned c, int k, float x, float y, float lit, 
   r = r * m + 255 * shine; g = g * m + 255 * shine; b = b * m + 255 * shine;
   q[0] = (uint8_t)fminf(255, r); q[1] = (uint8_t)fminf(255, g); q[2] = (uint8_t)fminf(255, b); q[3] = (uint8_t)(255 * a);
 }
-static void store_ring(float cx, float cy, float ro, float ri, const int64_t *parts, int64_t tot, float rg, const unsigned *pc) {
-  enum { SC = 2 };
-  static vita2d_texture *t; static char key[160]; static int S;
-  if (!t) { S = (int)((ro + 2) * 2 * SC); t = tex_new(S, S); if (!t) return; vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR); }
+// It's painted a few rows a frame (all at once was a frame lost), then swept round from its top by drawing more and more
+// of it: nothing is painted again for that.
+static void ring_slice(vita2d_texture *t, float cx, float cy, float r, float u) { // (a square picture's part from its top round to u, 0 to 1)
+  enum { N = 48 };
+  if (u <= 0) return;
+  const int n = u >= 1 ? N : (int)ceilf(u * N);
+  vita2d_texture_vertex *v = vita2d_pool_memalign((n + 1) * 2 * sizeof *v, 16);
+  if (!v) return;
+  for (int k = 0; k <= n; k++) {
+    const float an = 6.2831853f * fminf(k / (float)N, u), s = sinf(an), c = cosf(an), q = 0.5f / fmaxf(fabsf(s), fabsf(c)); // (out to the picture's edge)
+    v[k * 2] = (vita2d_texture_vertex){cx, cy, 0.5f, 0.5f, 0.5f};
+    v[k * 2 + 1] = (vita2d_texture_vertex){cx + s * q * 2 * r, cy - c * q * 2 * r, 0.5f, 0.5f + s * q, 0.5f - c * q};
+  }
+  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, (size_t)(n + 1) * 2, 0xFFFFFFFFu);
+}
+static int store_ring(float cx, float cy, float ro, float ri, const int64_t *parts, int64_t tot, float rg, const unsigned *pc) { // (1 once it's all painted)
+  enum { SC = 2, ROWS = 14 };
+  static vita2d_texture *tt[2]; static char key[160]; static unsigned col[4]; static int S, row, again; static unsigned from; // (the track; the parts on it. row: the next to be painted; again: only in other colours, over what's there)
+  if (!tt[1]) {
+    S = (int)((ro + 2) * 2 * SC);
+    for (int k = 0; k < 2; k++) {
+      if (!tt[k]) tt[k] = tex_new(S, S);
+      if (!tt[k]) return 0;
+      vita2d_texture_set_filters(tt[k], SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    }
+    key[0] = 0;
+  }
   char k2[160];
-  snprintf(k2, sizeof k2, "%lld %lld %lld %lld %d %08x %08x %08x %08x", (long long)parts[0], (long long)parts[1], (long long)parts[2], (long long)parts[3], (int)(rg * 90), pc[0], pc[1], pc[2], pc[3]);
-  if (strcmp(k2, key)) {
-    strcpy(key, k2);
-    uint8_t *d = vita2d_texture_get_datap(t); unsigned st = vita2d_texture_get_stride(t);
+  snprintf(k2, sizeof k2, "%lld %lld %lld %lld %lld", (long long)parts[0], (long long)parts[1], (long long)parts[2], (long long)parts[3], (long long)tot);
+  if (strcmp(k2, key) || memcmp(col, pc, sizeof col)) { again = !strcmp(k2, key) && (again || row >= S); strcpy(key, k2); memcpy(col, pc, sizeof col); row = 0; from = drawn_no; }
+  if (row < S && (drawn_no - from > 2 || from < 3)) { // (once the GPU is done with what it was)
+    live();
     float st_a[4], en_a[4], acc = 0; int np = 0;
-    for (int k = 0; k < 4; k++) { float f = tot > 0 && parts[k] > 0 ? parts[k] / (float)tot : 0; st_a[k] = acc * rg; acc += f; en_a[k] = acc * rg; np += f > 0; }
+    for (int k = 0; k < 4; k++) { float f = tot > 0 && parts[k] > 0 ? parts[k] / (float)tot : 0; st_a[k] = acc; acc += f; en_a[k] = acc; np += f > 0; }
     float R0 = ro * SC, R1 = ri * SC, mid = S / 2.0f, gap = np > 1 ? 2.2f * SC : 0;
-    for (int py = 0; py < S; py++)
+    const int end = row + ROWS < S ? row + ROWS : S;
+    for (int py = row; py < end; py++)
       for (int px = 0; px < S; px++) {
+        uint8_t *track = (uint8_t *)vita2d_texture_get_datap(tt[0]) + py * vita2d_texture_get_stride(tt[0]) + px * 4, *d = vita2d_texture_get_datap(tt[1]); const unsigned st = vita2d_texture_get_stride(tt[1]);
         uint8_t *q = d + py * st + px * 4;
         float dx = px + 0.5f - mid, dy = py + 0.5f - mid, r = sqrtf(dx * dx + dy * dy);
         float cov = fminf(1, fmaxf(0, fminf(R0 - r, r - R1) + 0.5f));
-        if (cov <= 0) { q[0] = q[1] = q[2] = q[3] = 0; continue; }
+        if (cov <= 0) { q[0] = q[1] = q[2] = q[3] = track[0] = track[1] = track[2] = track[3] = 0; continue; }
         float ang = atan2f(dx, -dy); if (ang < 0) ang += 6.2832f;
         float f = ang / 6.2832f, tt = (r - R1) / (R0 - R1), ny = dy / (r + 0.01f);
         int seg = -1; float edge = 0;
@@ -178,7 +221,8 @@ static void store_ring(float cx, float cy, float ro, float ri, const int64_t *pa
         // (the track: pressed in, darker towards the top where the lip shades it)
         float tl = 0.10f + 0.10f * tt + 0.06f * ny;
         uint8_t tr[4] = {(uint8_t)(255 * tl * 0.5f), (uint8_t)(255 * tl * 0.3f), (uint8_t)(255 * tl * 0.4f), 255};
-        if (seg < 0) { q[0] = tr[0]; q[1] = tr[1]; q[2] = tr[2]; q[3] = (uint8_t)(200 * cov); continue; }
+        track[0] = tr[0]; track[1] = tr[1]; track[2] = tr[2]; track[3] = (uint8_t)(200 * cov);
+        if (seg < 0) { q[0] = tr[0]; q[1] = tr[1]; q[2] = tr[2]; q[3] = 0; continue; }
         float ca = gap > 0 ? fminf(1, fmaxf(0, edge - gap / 2 + 0.5f)) : 1; // (the gap before the next part; one part alone: no seam)
         float bev = sinf(tt * 3.14159f), lit = 0.35f + 0.45f * bev - 0.25f * ny;
         float shine = powf(fmaxf(0, bev), 8) * 0.22f * fmaxf(0, -ny + 0.2f);
@@ -186,9 +230,13 @@ static void store_ring(float cx, float cy, float ro, float ri, const int64_t *pa
         for (int c = 0; c < 3; c++) q[c] = (uint8_t)(tr[c] + (sp[c] - tr[c]) * ca);
         q[3] = (uint8_t)(255 * cov * (0.78f + 0.22f * ca));
       }
+    row = end;
   }
   circle(cx, cy + 1.5f, ro + 1, RGBA(0, 0, 0, 60)); // (its shadow)
-  vita2d_draw_texture_scale(t, cx - S / (2.0f * SC), cy - S / (2.0f * SC), 1.0f / SC, 1.0f / SC);
+  if (row < S && !again) return 0;
+  vita2d_draw_texture_scale(tt[0], cx - S / (2.0f * SC), cy - S / (2.0f * SC), 1.0f / SC, 1.0f / SC);
+  ring_slice(tt[1], cx, cy, S / (2.0f * SC), rg);
+  return 1;
 }
 // (a legend's swatch: a part's band, square, size `w`)
 static void store_swatch(int k, float x, float y, float w, unsigned c) {
@@ -311,47 +359,50 @@ static void draw_settings(void) {
   enum { NORD = sizeof ORDER / sizeof *ORDER };
   const int rh = 58, hh = 40, top = 112, room = H - BAR - top + 8, PCARD_H = 112;
   float ypos[NORD], total = PCARD_H; // (your card first, above the rows)
+  static unsigned set_seen;
+  const int came = fresh(&set_seen); // (Settings just opened)
   int at = 0;
   for (int k = 0; k < NORD; k++) { ypos[k] = total; total += ORDER[k] < 0 ? hh : rh; if (ORDER[k] == set_sel) at = k; }
-  // (the chosen row kept in sight, its section's header too when it's the first)
-  // (only while going by the D-pad: a touch or the stick scrolls freely, the choice stays where it is)
+  // (the chosen row's kept in sight, its section's header too when it's the first: the list glides there under the
+  //  light, which waits where the row will be. Only while going by the D-pad: a touch or the stick scrolls freely,
+  //  the choice stays where it is)
   static int set_follow = 1;
-  float want = at <= 1 ? 0 : ypos[at] - (at > 0 && ORDER[at - 1] < 0 ? hh : 0); // (the first row: up to the very top, your card too)
-  if (set_follow && ypos[at] + rh - set_scroll > room) set_scroll = ypos[at] + rh - room;
-  if (set_follow && want < set_scroll) set_scroll = want;
-  float fy = -1;
-  // (the preview has a column of its own at the right while Theme or Background is chosen: the rows
-  //  narrow smoothly to make room, so it never covers their values)
-  static float rw_now = 0;
-  int pv = 0; // (no preview column: the rows keep their width, and the screen stays light)
-  float rw_want = pv ? W - 60 - 262 : W - 60;
-  if (rw_now < 1) rw_now = rw_want;
-  rw_now += (rw_want - rw_now) * ease(0.3f);
-  if (fabsf(rw_want - rw_now) < 0.5f) rw_now = rw_want;
-  const int RW = (int)rw_now - 12; // (room for the scroll bar)
-  { // your card, at the top of the list (scrolls with it): the vault, its size, your streak, and where the room goes (a ring) the vault, its size, your streak, and where the room goes (a ring)
+  static float set_to, set_v; static Spring set_go; // (where the list is going; what's left of a flick)
+  const float hi = fmaxf(0, total - room);
+  if (set_follow) {
+    const float want = at <= 1 ? 0 : ypos[at] - (ORDER[at - 1] < 0 ? hh : 0); // (the first row: up to the very top, your card too)
+    if (ypos[at] + rh - set_to > room) set_to = ypos[at] + rh - room;
+    if (want < set_to) set_to = want;
+    set_to = floorf(fminf(fmaxf(set_to, 0), hi));
+    if (came) { set_scroll = set_to; set_go.v = 0; }
+    set_go.x = set_scroll; set_scroll = spring(&set_go, set_to, 0.26f, 1, 0.1f);
+    set_v = 0;
+  } else { set_to = set_scroll; set_go.v = 0; }
+  const float at_y = floorf(set_scroll + 0.5f);
+  const int RW = W - 72; // (room for the scroll bar)
+  GROUP_AS(list, grp_with(0, at_y - set_scroll, 1, 0, 0, 1)); // (the list moves by fractions of a pixel, and rests on whole ones)
+  { // your card, at the top of the list (scrolls with it): the vault, its size, your streak, and where the room goes (a ring)
     // (beside it, at its right, the same card smaller: Switch vault, back to the vault picker)
-    const float SWW = 176, px = 30, py = top + 4 - set_scroll, pw = RW - SWW - 10, ph = PCARD_H - 16;
+    const float SWW = 176, px = 30, py = top + 4 - at_y, pw = RW - SWW - 10, ph = PCARD_H - 16;
+    const int under = in.touching && !in.moved && in.down_y > top && in.down_y >= py && in.down_y < py + ph; // (a finger on one of the two)
     if (py + ph > top - 10) {
     { // the switch card: the same glass, a disc of the accent with a light heart folder in it, its words
       float sx = px + pw + 10;
-      static unsigned sw_at;
-      int held = in.touching && !in.moved && in.down_x >= sx && in.down_x < sx + SWW && in.down_y >= py && in.down_y < py + ph && in.down_y > top;
-      float sq = held ? 2 : 0;
-      glass(sx + sq, py + sq, SWW - 2 * sq, ph - 2 * sq, 0);
-      float u = sw_at ? (frame_no - sw_at) / 14.0f : 1, pop = u < 1 ? 1 + 0.25f * sinf(u * 3.14159f) : 1;
-      circle(sx + 38, py + ph / 2, 24 * pop, ACC); gloss(sx + 38, py + ph / 2, 24 * pop, RGBA(255, 255, 255, 80));
+      GROUP(0, 0, sink(key_of(38, 1, 0), under && in.down_x >= sx && in.down_x < sx + SWW), sx + SWW / 2, py + ph / 2, 1);
+      glass(sx, py, SWW, ph, 0);
+      circle(sx + 38, py + ph / 2, 24, ACC); gloss(sx + 38, py + ph / 2, 24, RGBA(255, 255, 255, 80));
       // (the folder light, its heart dark: as the vault card's dark heart beside it)
-      icon_sc("fd_heart", sx + 38, py + ph / 2 + 1, 0.95f * pop, RGBA(255, 242, 247, 255));
-      heart(sx + 38, py + ph / 2 + 5.5f * pop, 7 * pop, with_alpha(BG, 255));
+      icon_sc("fd_heart", sx + 38, py + ph / 2 + 1, 0.95f, RGBA(255, 242, 247, 255));
+      heart(sx + 38, py + ph / 2 + 5.5f, 7, with_alpha(BG, 255));
       text(sx + 70, py + 44, TEXT, 17, "Switch");
       text(sx + 70, py + 64, TEXT, 17, "vault");
       icon_sc("chev_r", sx + SWW - 18, py + ph / 2, 0.8f, FAINT);
       if (hit((int)sx, (int)py, (int)SWW, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) {
-        sw_at = frame_no ? frame_no : 1; sfx(SFX_OPEN);
+        sfx(SFX_OPEN);
         views_save_async(); resume_save(); find_vaults(); screen = S_PICK; return;
       }
     }
+    GROUP(0, 0, sink(key_of(38, 1, 1), under && in.down_x >= px && in.down_x < px + pw), px + pw / 2, py + ph / 2, 1);
     glass(px, py, pw, ph, 0);
     // (the accent as an avatar, a heart in it)
     circle(px + 38, py + ph / 2, 24, ACC); gloss(px + 38, py + ph / 2, 24, RGBA(255, 255, 255, 80));
@@ -369,13 +420,16 @@ static void draw_settings(void) {
     float rcx = px + 72 + tw0 + 58, rcy = py + ph / 2, ro = 38, ri = 25;
     int64_t parts[4] = {store_kind[0], store_kind[1], store_kind[2], store_data}, tot = 0;
     for (int k = 0; k < 4; k++) tot += parts[k] > 0 ? parts[k] : 0;
-    unsigned pc[4] = {with_alpha(ACC, 255), RGBA(90, 160, 240, 255), RGBA(240, 170, 70, 255), RGBA(176, 164, 174, 255)};
+    unsigned pc[4] = {with_alpha(acc_goal ? acc_goal : ACC, 255), RGBA(90, 160, 240, 255), RGBA(240, 170, 70, 255), RGBA(176, 164, 174, 255)};
     const char *pn[4] = {"Pictures", "Videos", "Comics", "App data"};
-    static unsigned ring_at; if (!ring_at || store_state != 2) ring_at = frame_no;
-    float rg = fminf(1, (frame_no - ring_at) / 30.0f); rg = 1 - (1 - rg) * (1 - rg) * (1 - rg); // (it fills round as it opens)
-    store_ring(rcx, rcy, ro, ri, parts, store_state == 2 ? tot : 0, rg, pc);
+    static unsigned ring_at; // (when it began to fill round: each time Settings opens, once it's measured and painted)
+    if (came || store_state != 2) ring_at = 0;
+    const float rg = ring_at ? cv_out3(run(ring_at, 44)) : 0;
+    if (store_ring(rcx, rcy, ro, ri, parts, store_state == 2 ? tot : 0, rg, pc) && !ring_at && store_state == 2) ring_at = now_at() + (came ? 12 : 0);
+    if (store_state != 2) { const float t = turning(70); arc(rcx, rcy, (ro + ri) / 2, ro - ri - 5, t, t + 0.16f, with_alpha(ACC, 150)); } // (being measured: a light going round it)
     char tb[24]; double gb = tot / 1073741824.0;
-    if (store_state != 2) snprintf(tb, sizeof tb, "…"); else if (gb >= 1) snprintf(tb, sizeof tb, "%.1f", gb); else snprintf(tb, sizeof tb, "%.0f", tot / 1048576.0);
+    const double up = tot * (double)rg; // (the number goes up as the ring fills)
+    if (store_state != 2) snprintf(tb, sizeof tb, "…"); else if (gb >= 1) snprintf(tb, sizeof tb, "%.1f", up / 1073741824.0); else snprintf(tb, sizeof tb, "%.0f", up / 1048576.0);
     text_center((int)rcx, (int)rcy + 4, TEXT, 17, tb);
     text_center((int)rcx + 1, (int)rcy + 4, TEXT, 17, tb);
     text_center((int)rcx, (int)rcy + 16, DIM, 10, store_state != 2 ? "" : gb >= 1 ? "GB" : "MB");
@@ -393,14 +447,21 @@ static void draw_settings(void) {
     }
   }
   }
+  // (the rows, then the chosen one's light over them: it glides from one to the next)
   for (int k = 0; k < NORD; k++) {
-    int y = top + (int)ypos[k] - (int)set_scroll;
+    const int y = top + (int)ypos[k] - (int)at_y;
+    if (ORDER[k] >= 0 && y + rh >= top - 10 && y <= H - BAR) rrect(30, y, RW, 54, 14, SURF);
+  }
+  const float sel_y = follow_from(key_of(38, 0, set_follow), set_follow ? top + ypos[at] - set_to : ypos[at], set_follow ? top + ypos[at] - set_to : ypos[at], 0.42f) + (set_follow ? set_scroll - at_y : top - at_y);
+  if (sel_y > top - 60 && sel_y < H - BAR) { SOFT(sel_y != floorf(sel_y)); glass(30, sel_y, RW, 54, 0); }
+  for (int k = 0; k < NORD; k++) {
+    const int y = top + (int)ypos[k] - (int)at_y;
     if (y + rh < top - 10 || y > H - BAR) continue;
     if (ORDER[k] < 0) {
       int sct = -ORDER[k] - 1;
-      { float g = 0.5f + 0.5f * sinf(frame_no * 0.05f + sct); // (each section's icon on a disc, a soft glow of the accent round it, pulsing; nothing changes size)
+      { const float g = 0.5f + 0.5f * wave(0.05f, sct); // (each section's icon, a soft glow of the accent behind it, breathing; nothing changes size)
         float gy = y + hh - 16;
-        glow(46, gy, 24, with_alpha(ACC, (int)(24 + 34 * g))); // (no disc: only a glow behind the mark)
+        glow(46, gy, 24, with_alpha(ACC, (int)(24 + 34 * g)));
         icon(SECT_ICON[sct], 46, gy, ACC); }
       { // (its name in the accent, bold: drawn twice, a pixel apart)
         int sw = text_w(17, SECT[sct]) + 1;
@@ -409,21 +470,26 @@ static void draw_settings(void) {
       }
       continue;
     }
-    int r = ORDER[k];
-    // (opening Settings: the rows slide in from the right, one after another)
-    { static unsigned seen_at, opened; if (fresh(&seen_at)) opened = frame_no;
-      float u = fminf(1, fmaxf(0, (frame_no - opened - k * 1.2f) / 14.0f)); u = 1 - (1 - u) * (1 - u) * (1 - u);
-      (void)u; set_slide = 0; } // (no slide on opening: they start where they belong)
-    if (r == set_sel) { // (newly chosen: the glass swells out from the row's middle into place)
-      static int was_sel = -1; static unsigned sel_at;
-      if (was_sel != set_sel) { was_sel = set_sel; sel_at = frame_no; }
-      float u = fminf(1, (frame_no - sel_at) / 9.0f), e = 1 - (1 - u) * (1 - u) * (1 - u), ins = (1 - e) * 8;
-      rrect(30 + set_slide, y, RW, 54, 14, SURF);
-      glass(30 + set_slide + ins * 2, y + ins * 0.5f, RW - ins * 4, 54 - ins, 0);
-    }
-    else rrect(30 + set_slide, y, RW, 54, 14, SURF);
-    if (r == set_sel) fy = y;
+    const int r = ORDER[k], del = r == ST_DELPICS || r == ST_DELVIDS || r == ST_DELCOMICS || r == ST_DELALL || r == ST_RESET;
+    const float lit = on_off(key_of(39, 0, r), r == set_sel);
+    GROUP(0, 0, sink(key_of(39, 5, r), in.touching && !in.moved && in.down_y > top && in.down_x <= W - 42 && in.down_y >= y && in.down_y < y + 54), 30 + RW / 2, y + 27, 1);
     int vw = rows[r].value[0] ? text_w(18, rows[r].value) + 24 : 0;
+    // (a value just changed: a pill of the accent sweeps open behind it and thins away, what changed of it rolls
+    //  over, and the row's icon hops)
+    static char prevv[ST_N][24]; static unsigned tog_at[ST_N];
+    if (strncmp(prevv[r], rows[r].value, 23)) { if (prevv[r][0] && !came) tog_at[r] = now_at(); snprintf(prevv[r], sizeof prevv[r], "%s", rows[r].value); }
+    const float ch = run(tog_at[r], 24), pop = tog_at[r] ? pop_sc_at(tog_at[r]) : 1;
+    if (ch >= 1 && pop == 1) tog_at[r] = 0;
+    if (del) { // (asked once: red, a line running out under it while the second press counts)
+      const int armed = r == set_sel && delete_armed && frame_no - delete_armed_at < 180;
+      const float ar = on_off(key_of(39, 4, r), armed);
+      if (ar > 0) {
+        rrect(30, y, RW, 54, 14, RGBA(255, 60, 70, (int)(60 * ar)));
+        if (armed) { SOFT(1); vita2d_draw_rectangle(46, y + 49, (RW - 32) * (1 - run(delete_armed_at, 180)), 2, RGBA(255, 120, 120, (int)(255 * ar))); }
+        GROUP(14 * (1 - ar), 0, 1, 0, 0, ar);
+        text(30 + RW - 24 - text_w(17, "\u2715 again"), y + 33, RGBA(255, 150, 150, 255), 17, "\u2715 again");
+      }
+    }
     { // (each row's icon at its left: its own colour when it's on, red on the ones that delete)
       static const char *const ROW_ICON[ST_N] = {
         [ST_SEARCH] = "search", [ST_VOL] = "speaker", [ST_SOUNDS] = "bell", [ST_DBL] = "tap", [ST_GLOW] = "glow",
@@ -435,7 +501,6 @@ static void draw_settings(void) {
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
         [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film",
       };
-      int del = r == ST_DELPICS || r == ST_DELVIDS || r == ST_DELCOMICS || r == ST_DELALL || r == ST_RESET;
       // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
       //  the bell yellow...; chosen but off: bright; else dim)
       const char *rv = rows[r].value;
@@ -462,53 +527,45 @@ static void draw_settings(void) {
         case ST_DATEDIV: on_col = RGBA(242, 98, 98, 255); break;  // (a red calendar)
         default: on_col = ACC;
       }
-      unsigned ic = del ? RGBA(255, 110, 110, 255) : row_on ? on_col : r == set_sel ? TEXT : DIM;
-      float ix = 62 + set_slide, iy = y + 27;
-      if (r == ST_ECO && cfg.eco) { float sw = sinf(frame_no * 0.06f); ix += sw * 1.5f; iy -= fabsf(sw); } // (on, its leaf sways a little, as in a breeze)
-      if (r == ST_ECO && cfg.eco) { ix = roundf(ix); iy = roundf(iy); }
-      if (ROW_ICON[r] && row_on && !del) // (on: the icon itself filled with its colour, its lines a deeper shade of it)
-        icon_filled(ROW_ICON[r], ix, iy, on_col, mix_col(on_col, RGBA(30, 10, 20, 255), 0.55f));
-      else if (ROW_ICON[r]) icon(ROW_ICON[r], ix, iy, ic); // (moved, never scaled: sharp)
+      const float on = on_off(key_of(39, 1, r), row_on && !del);
+      const unsigned ic = del ? RGBA(255, 110, 110, 255) : mix_col4(DIM, TEXT, lit);
+      float ix = 62, iy = y + 27;
+      SOFT(r == ST_ECO && cfg.eco);
+      if (r == ST_ECO && cfg.eco) { const float sw = wave(0.06f, 0); ix += sw * 1.5f; iy -= fabsf(sw); } // (on, its leaf sways a little, as in a breeze)
+      GROUP(0, 0, pop, ix, iy, 1);
+      if (ROW_ICON[r] && on > 0) // (on: the icon itself filled with its colour, its lines a deeper shade of it)
+        icon_filled(ROW_ICON[r], ix, iy, with_alpha(on_col, (int)(255 * on)), with_alpha(mix_col(on_col, RGBA(30, 10, 20, 255), 0.55f), (int)(255 * on)));
+      if (ROW_ICON[r] && on < 1) icon(ROW_ICON[r], ix, iy, with_alpha(ic, (int)((ic >> 24) * (1 - on))));
     }
-    text_fit(86 + set_slide, y + 24, TEXT, 18, rows[r].name, RW - 80 - (vw ? 60 : 0));
-    text_fit(86 + set_slide, y + 45, FAINT, 14, rows[r].hint, RW - 80 - vw); // (cut short of the value)
+    text_fit(86, y + 24, TEXT, 18, rows[r].name, RW - 80 - (vw ? 60 : 0));
+    text_fit(86, y + 45, mix_col(FAINT, DIM, lit), 14, rows[r].hint, RW - 80 - vw); // (cut short of the value; a little brighter on the light)
     if (rows[r].value[0]) {
-      // (a value just changed: a burst of the accent behind it, the words popping, a ring going out)
-      static char prevv[ST_N][24]; static unsigned tog_at[ST_N];
-      if (strncmp(prevv[r], rows[r].value, 23)) { if (prevv[r][0]) tog_at[r] = frame_no ? frame_no : 1; snprintf(prevv[r], sizeof prevv[r], "%s", rows[r].value); }
-      int vw0 = text_w(18, rows[r].value), vcx = 30 + set_slide + RW - 24 - vw0 / 2;
-      // (a value just changed: a pill of the accent sweeps open behind it and fades, and the new value
-      //  rises into place as it comes in)
-      float vu = 1, vrise = 0; int va = 255;
-      if (tog_at[r] && frame_no - tog_at[r] < 16) {
-        float u = (frame_no - tog_at[r]) / 16.0f, e = 1 - (1 - u) * (1 - u) * (1 - u);
-        float pw = (vw0 + 28) * (0.4f + 0.6f * e);
-        rrect_round(vcx - pw / 2, y + 12, pw, 30, 15, with_alpha(ACC, (int)(120 * (1 - u))));
-        vu = fminf(1, u * 2); vrise = (1 - vu) * (1 - vu) * 10; va = (int)(255 * vu);
-      } else tog_at[r] = 0;
-      int vx = 30 + set_slide + RW - 24 - text_w(18, rows[r].value);
+      const int vw0 = text_w(18, rows[r].value), vr = 30 + RW - 24; // (its right edge)
+      if (ch < 1) { SOFT(1); const float pw = (vw0 + 28) * (0.4f + 0.6f * cv_out3(ch)); rrect_round(vr - vw0 / 2.0f - pw / 2, y + 12, pw, 30, 15, with_alpha(ACC, (int)(120 * (1 - ch)))); }
       int is_on = !strcmp(rows[r].value, "On"), is_off = !strcmp(rows[r].value, "Off");
       if (is_on || is_off) {
-        // an on/off: a switch whose knob slides across on a spring, a little past and back
-        static float kp[ST_N], kv[ST_N]; static int kinit[ST_N];
-        if (!kinit[r]) { kinit[r] = 1; kp[r] = is_on; }
-        kv[r] = (kv[r] + ((is_on ? 1.0f : 0.0f) - kp[r]) * 0.09f * ft) * decay(0.74f);
-        kp[r] += kv[r] * ft;
-        const float sw = 50, shh = 28, sx0 = 30 + set_slide + RW - 24 - sw, sy0 = y + 13;
-        float kpos = fminf(1.12f, fmaxf(-0.12f, kp[r])), on_mix = fminf(1, fmaxf(0, kp[r]));
+        // an on/off: a switch whose knob goes across on a spring, a little past and back, drawn out while it's on its way
+        static Spring kp[ST_N]; static int kinit[ST_N];
+        if (!kinit[r] || came) { kinit[r] = 1; kp[r] = (Spring){is_on, 0}; }
+        spring(&kp[r], is_on, 0.34f, 0.62f, 0.002f);
+        const float sw = 50, shh = 28, sx0 = vr - sw, sy0 = y + 13, long_ = fminf(9, fabsf(kp[r].v) * 60);
+        const float kpos = fminf(1.08f, fmaxf(-0.08f, kp[r].x)), on_mix = cv_01(kp[r].x), kd = shh - 6;
+        SOFT(kp[r].v != 0);
         rrect_round(sx0, sy0, sw, shh, shh / 2, mix_col(SURF2, ACC, on_mix));
         sheen(sx0, sy0, sw, shh, shh / 2, 0, 0.6f, 30);
-        float kx = sx0 + shh / 2 + kpos * (sw - shh);
-        circle(kx, sy0 + shh / 2 + 1.5f, shh / 2 - 3, RGBA(0, 0, 0, 80));
-        circle(kx, sy0 + shh / 2, shh / 2 - 3, RGBA(250, 246, 248, 255));
+        const float kx = sx0 + 3 + kpos * (sw - 6 - kd) - long_ / 2;
+        rrect_round(kx, sy0 + 4.5f, kd + long_, kd, kd / 2, RGBA(0, 0, 0, 80));
+        rrect_round(kx, sy0 + 3, kd + long_, kd, kd / 2, RGBA(250, 246, 248, 255));
+      } else {
+        const unsigned vc = changed[r] ? mix_col(TEXT, ACC, 0.45f) : DIM;
+        roll_text(key_of(39, 2, r), vr, y + 34, vc, 18, rows[r].value, 1);
+        if (changed[r]) text(vr - vw0 + 1, y + 34, with_alpha(vc, (int)(110 * cv_part(ch, 0.7f, 1))), 18, rows[r].value); // (a touch bolder: once it has rolled over)
       }
-      else if (changed[r]) { unsigned vc = mix_col(TEXT, ACC, 0.45f); text(vx + 1, y + 34 + vrise, with_alpha(vc, 110 * va / 255), 18, rows[r].value); text(vx, y + 34 + vrise, with_alpha(vc, va), 18, rows[r].value); }
-      else text(vx, y + 34 + vrise, with_alpha(DIM, va * ((DIM >> 24) & 255) / 255), 18, rows[r].value);
-      (void)vu;
     }
-    if (hit(30, y, RW, 54) && in.tap_y > top && in.tap_y < H - BAR && in.down_x <= W - 42) { set_sel = r; in.pressed |= SCE_CTRL_CROSS; }
+    if (hit(30, y, RW, 54) && in.tap_y > top && in.tap_y < H - BAR && in.down_x <= W - 42) { if (set_sel != r) delete_armed = 0; set_sel = r; in.pressed |= SCE_CTRL_CROSS; }
   }
-  if (fy >= 0) focus_ring(30, fy, RW, 54);
+  grp_back_to(&list);
+  if (set_follow) focus_ring(30, top + ypos[at] - set_to, RW, 54); // (scrolled freely: it's for finding your place with the buttons)
   vita2d_draw_rectangle(0, 0, W, top - 4, BG);
   { // (the title as a logo, filling its row beside the girl: a soft drop in the accent's shade, the
     //  word, a heart for the i's dot, a stroke under it and the count beneath)
@@ -526,32 +583,27 @@ static void draw_settings(void) {
   static int sb_drag, sb_last_sec = -1;
   if (total > room) {
     const float bt = top + 20, bh2 = H - 28 - bt; // (as long as it can be: the title row to the screen's foot, beside the tab bar; fixed whether that's tucked or not)
-    float span = total - room;
-    if (in.touching && !sb_drag && in.down_x > W - 42 && in.down_y > top && frame_no - in.down_frame < 2) { sb_drag = 1; sb_last_sec = -1; }
-    int sec_k = -1; // (the section the bar is in)
-    if (sb_drag && in.touching) {
-      float f = fminf(fmaxf((in.ty - bt - 15) / (bh2 - 30), 0), 1);
-      set_scroll = f * span; // (straight where the finger is: no pull onto the sections, no settling after)
+    const float span = total - room;
+    if (in.touching && !sb_drag && in.down_x > W - 42 && in.down_y > top && frame_no - in.down_frame < 2 * beats) { sb_drag = 1; sb_last_sec = -1; }
+    if (!in.touching) sb_drag = 0;
+    if (sb_drag) { // (to where the finger is: no pull onto the sections, no settling after)
+      glide(&set_scroll, cv_01((in.ty - bt - 15) / (bh2 - 30)) * span, 0.55f, 0.5f);
+      set_v = 0; set_follow = 0;
     }
-    if (sb_drag && !in.touching) sb_drag = 0;
+    int sec_k = -1; // (the section the bar is in)
     for (int k = 0; k < NORD; k++) if (ORDER[k] < 0 && fminf(ypos[k], span) <= set_scroll + 1) sec_k = k;
     if (sb_drag && sec_k != sb_last_sec) { if (sb_last_sec >= 0) sfx(SFX_TICK); sb_last_sec = sec_k; }
     tube_bar(W - 33, bt, bh2, set_scroll / span, sb_drag, sb_drag && sec_k >= 0 ? SECT[-ORDER[sec_k] - 1] : NULL);
   }
   // touch and the left stick scroll, whatever row they're over; a flick keeps going
-  static float set_v;
-  if (sb_drag || sb_snap >= 0) set_follow = 0;
-  if (sb_snap >= 0) { set_scroll += (sb_snap - set_scroll) * ease(0.25f); if (fabsf(sb_snap - set_scroll) < 0.5f) { set_scroll = sb_snap; sb_snap = -1; } }
-  if (in.touching && in.down_y > top && in.down_x <= W - 42) { set_scroll -= in.drag_dy; set_v = 0; sb_snap = -1; if (in.moved) set_follow = 0; }
-  if (in.flicked && in.down_y > top && in.down_x <= W - 42) { set_v = -in.fvy * 1.4f; set_follow = 0; }
-  if (fabsf(in.ly) > 0.05f) { set_scroll += in.ly * 14 * ft; set_follow = 0; }
-  set_scroll += set_v * ft;
-  set_v *= decay(0.93f);
+  const int on_list = in.down_y > top && in.down_x <= W - 42;
+  if (in.touching && on_list && !sb_drag) { if (in.moved) set_follow = 0; if (!set_follow) scroll_drag(&set_scroll, -in.drag_dy, hi); set_v = 0; }
+  if (in.flicked && on_list) { set_v = -in.fvy * 1.4f; set_follow = 0; }
+  if (fabsf(in.ly) > 0.05f) { scroll_drag(&set_scroll, in.ly * 14 * ft, hi); set_v = 0; set_follow = 0; }
+  else if (!in.touching && !set_follow) scroll_run(&set_scroll, &set_v, hi);
   { static float last_ss; chrome_follow(set_scroll - last_ss, set_scroll); last_ss = set_scroll; } // (the tab bar tucks as it scrolls down)
-  if (set_scroll < 0) { set_scroll = 0; set_v = 0; }
-  if (set_scroll > total - room) { set_scroll = total - room > 0 ? total - room : 0; set_v = 0; }
-  if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) {
+    sfx(SFX_TICK); delete_armed = 0; // (asked for one thing, a press on another isn't its yes)
     int step = (in.pressed & SCE_CTRL_DOWN) ? 1 : -1, k = at;
     if (!set_follow) {
       // (scrolled away: the D-pad picks up from the first row in sight)

@@ -259,8 +259,8 @@ static int lhero_draw(float y, int *want, int nwant_max) {
 // (a section). f: 0 at the top, 1 at the foot. (The Library has none: its page is moved by touch, the
 // sticks and the D-pad.)
 static void tube_bar(float x, float bt, float bh2, float f, int drag, const char *label) {
-  const float tw2 = drag ? 26.25f : 25;
-  if (drag) x -= 1.25f;
+  const float grab = on_off(key_of(38, 2, 0), drag), tw2 = 25 + 1.25f * grab; // (a finger on it: a little bigger)
+  x -= 1.25f * grab;
   unsigned dk = with_alpha(mix_col(with_alpha(BG, 255), RGBA(0, 0, 0, 255), 0.35f), 255);
   rrect(x - 1, bt - 21, tw2 + 2, bh2 + 42, 13, RGBA(0, 0, 0, 140));
   rrect(x, bt - 20, tw2, bh2 + 40, 12, mix_col(dk, TEXT, 0.10f));
@@ -274,7 +274,8 @@ static void tube_bar(float x, float bt, float bh2, float f, int drag, const char
   { float cx = x + tw2 / 2, cy = bt + bh2 + 9; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 4.5f + r, cy + r, 9 - r * 2, 1, with_alpha(TEXT, 130)); } // (▼)
   f = fminf(1, fmaxf(0, f));
   float th2 = 30, ty2 = bt + (bh2 - th2) * f;
-  float g = drag ? 2 : 0, hx = x + 3 - g, hw = tw2 - 6 + g * 2;
+  float g = 2 * grab, hx = x + 3 - g, hw = tw2 - 6 + g * 2;
+  SOFT(ty2 != floorf(ty2) || g != floorf(g));
   rrect(hx, ty2 + 2, hw, th2, 9, RGBA(0, 0, 0, 100));
   rrect(hx, ty2, hw, th2, 9, mix_col(ACC, RGBA(0, 0, 0, 255), 0.35f));
   { // (rounder towards its middle, and light along it)
@@ -285,11 +286,14 @@ static void tube_bar(float x, float bt, float bh2, float f, int drag, const char
     grad(m - hw * 0.08f, ty2 + 4, hw * 0.18f, th2 - 8, RGBA(255, 255, 255, 255), 90, 0, 1);
   }
   for (int r = -1; r <= 1; r++) vita2d_draw_rectangle(hx + 5, ty2 + th2 / 2 + r * 4, hw - 10, 1, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.5f), 200)); // (ridges)
-  if (drag && label && label[0]) {
-    int bw2 = text_w(15, label) + 28, bx2 = (int)x - bw2 - 10, by2 = (int)(ty2 + th2 / 2 - 17);
+  static char said[48]; // (the part it's in, in a bubble beside it, which comes out of it and goes back in)
+  if (label && label[0]) snprintf(said, sizeof said, "%s", label);
+  if (grab > 0 && said[0]) {
+    const float bw2 = follow(key_of(38, 2, 1), text_w(15, said) + 28), bx2 = x - bw2 - 10, by2 = ty2 + th2 / 2 - 17;
+    GROUP(0, 0, 0.8f + 0.2f * grab, x, by2 + 17, grab);
     rrect(bx2, by2, bw2, 34, 12, RGBA(0, 0, 0, 160));
     for (int r = 0; r < 6; r++) vita2d_draw_rectangle(bx2 + bw2, by2 + 11 + r, 6 - r, 1, RGBA(0, 0, 0, 160)); // (its point)
-    text(bx2 + 14, by2 + 23, TEXT, 15, label);
+    roll_text(key_of(38, 2, 2), bx2 + 14, by2 + 23, TEXT, 15, said, 0);
   }
 }
 

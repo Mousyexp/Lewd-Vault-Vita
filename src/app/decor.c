@@ -8,8 +8,8 @@ enum { DEC_BIKINI, DEC_CORSET, DEC_CROPTOP, DEC_SONICO, DEC_SUIT, DEC_TEARJU, DE
        DEC_GYM, DEC_WINK, DEC_DEVIL, DEC_SHORTS, DEC_N };
 static const char *const DEC_FILE[DEC_N] = {"bikini", "corset", "croptop", "sonico", "suit", "tearju", "yoruichi", "peace",
                                            "gym", "wink", "devil", "shorts"};
-static vita2d_texture *dec_tex[DEC_N];
-static unsigned dec_acc[DEC_N];
+static vita2d_texture *dec_tex[DEC_N], *dec_was[DEC_N]; // (was: in the accent before, while the new one comes in over it)
+static unsigned dec_acc[DEC_N], dec_came[DEC_N]; // (came: when)
 static unsigned dec_bounce_at[DEC_N];
 static int dec_failed[DEC_N];
 static int dec_always; // (set while the welcome page draws: its girls aren't decorations, shown with them off too)
@@ -78,23 +78,37 @@ static void *dec_main(void *arg) {
 }
 static vita2d_texture *dec_get(int k) {
   if (k < 0 || k >= DEC_N || dec_failed[k]) return NULL;
-  if (dec_tex[k] && dec_acc[k] == ACC) return dec_tex[k];
+  const unsigned acc = acc_goal ? acc_goal : ACC;
+  if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
   // (one finished: uploaded)
   pthread_mutex_lock(&dec_mx);
   if (dec_done_k >= 0) {
     int dk = dec_done_k; dec_done_k = -1;
     if (dec_done_fail) dec_failed[dk] = 1;
-    else { vita2d_texture *t = upload(&dec_done_px); if (dec_tex[dk]) free_later(dec_tex[dk]); dec_tex[dk] = t; dec_acc[dk] = dec_done_acc; }
+    else {
+      vita2d_texture *t = upload(&dec_done_px);
+      if (dec_was[dk]) free_later(dec_was[dk]);
+      dec_was[dk] = dec_tex[dk]; dec_tex[dk] = t; dec_acc[dk] = dec_done_acc; dec_came[dk] = now_at();
+    }
     free(dec_done_px.rgba); dec_done_px.rgba = NULL;
   }
   pthread_mutex_unlock(&dec_mx);
-  if (dec_tex[k] && dec_acc[k] == ACC) return dec_tex[k];
+  if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
   if (!dec_busy) {
-    dec_busy = 1; dec_job_k = k; dec_job_acc = ACC;
+    dec_busy = 1; dec_job_k = k; dec_job_acc = acc;
     pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 128 * 1024);
     if (pthread_create(&th, &at, dec_main, NULL) == 0) pthread_detach(th); else dec_busy = 0;
   }
   return dec_tex[k]; // (the one made for the accent before, meanwhile, if there is one)
+}
+// (one picture of her, or of her sheet: at x, y, sx and sy times its size)
+static void dec_pic(vita2d_texture *t, int f, float x, float y, float sx, float sy, float a) {
+  const unsigned tint = RGBA(255, 255, 255, (int)(255 * cv_01(a) + 0.5f));
+  if (f < 0) { vita2d_draw_texture_tint_scale(t, x, y, sx, sy, tint); return; }
+  // (each frame read a pixel and a half inside its own square: smoothed, the next frame's arm along the shared edge bled
+  //  in as a flicker down her right side)
+  const float in = 1.5f, tw = vita2d_texture_get_width(t) / 5.0f, th = vita2d_texture_get_height(t) / 5.0f;
+  vita2d_draw_texture_tint_part_scale(t, x + in * sx, y + in * sy, f % 5 * tw + in, f / 5 * th + in, tw - 2 * in, th - 2 * in, sx, sy, tint);
 }
 // One standing with her feet at (cx, bottom): breathing, a bounce when tapped (a tap on her says 1).
 // A negative alpha: still, no breathing, bobbing or bounce.
@@ -104,35 +118,40 @@ static int decor_draw(int k, float cx, float bottom, float h, int alpha) {
   vita2d_texture *t = dec_get(k);
   if (!t) return 0;
   float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-  int sheet = k == DEC_PEACE; // (an animation: 25 frames in a 5 x 5 sheet, 70 ms each)
-  float fx = 0, fy = 0;
-  if (sheet) { int f = (int)(frame_no * 1000 / 60 / 70) % 25; tw /= 5; th /= 5; fx = (f % 5) * tw; fy = (f / 5) * th; }
-  float sc = h / th;
-  int alpha_in = alpha;
-  int still = alpha < 0 || k == DEC_PEACE; // (a negative alpha: drawn still, no breathing, bobbing or bounce; the animated one moves by itself)
+  const int sheet = k == DEC_PEACE; // (an animation: 25 frames in a 5 x 5 sheet, 70 ms each)
+  const int frozen = alpha < 0, still = frozen || sheet; // (drawn still on purpose, no bounce when tapped either; the animated one moves by itself)
   if (alpha < 0) alpha = -alpha;
-  float t_s = still ? 0 : frame_no / 60.0f;
-  float breath = 1 + 0.012f * sinf(t_s * 1.6f + k);       // (a slow breath: taller and back)
-  float bob = still ? 0 : sinf(t_s * 1.1f + k * 1.7f) * 2.5f;
-  if (still) breath = 1;
-  int frozen = alpha_in < 0; // (drawn still on purpose: no bounce when tapped either)
+  if (sheet) { tw /= 5; th /= 5; }
+  const float sc = h / th;
+  const float breath = still ? 1 : 1 + 0.012f * wave(1.6f / 60, k); // (a slow breath: taller and back)
+  const float bob = still ? 0 : wave(1.1f / 60, k * 1.7f) * 2.5f;
   float hop = 0, squash = 1;
   if (frozen) dec_bounce_at[k] = 0;
   if (dec_bounce_at[k]) {
-    float u = (frame_no - dec_bounce_at[k]) / 36.0f;       // (a hop: up, down, a little squash as she lands)
+    const float u = run(dec_bounce_at[k], 36);       // (a hop: up, down, a little squash as she lands)
     if (u >= 1) dec_bounce_at[k] = 0;
     else { hop = sinf(u * 3.14159f) * 26 * (1 - u * 0.3f); squash = 1 + 0.06f * sinf(u * 6.28318f) * (1 - u); }
   }
-  float w = tw * sc / squash, hh = th * sc * breath * squash;
-  float x = cx - w / 2, y = bottom - hh - hop + bob;
-  if (sheet) { // (each frame read a pixel and a half inside its own square: smoothed, the next frame's arm along the
-               //  shared edge bled in as a flicker down her right side)
-    const float in = 1.5f, sx = w / tw, sy = hh / th;
-    vita2d_draw_texture_tint_part_scale(t, x + in * sx, y + in * sy, fx + in, fy + in, tw - 2 * in, th - 2 * in, sx, sy, RGBA(255, 255, 255, alpha));
+  const float w = tw * sc / squash, hh = th * sc * breath * squash;
+  const float x = cx - w / 2, y = bottom - hh - hop + bob;
+  // (come in softly once her picture's read; turned to another accent, over how she was)
+  const float in_ = run(dec_came[k], 18), a = alpha / 255.0f;
+  if (in_ >= 1 && dec_was[k]) { free_later(dec_was[k]); dec_was[k] = NULL; }
+  SOFT(!still);
+  for (int j = dec_was[k] ? 0 : 1; j < 2; j++) {
+    vita2d_texture *p = j ? t : dec_was[k];
+    const float pa = j ? a * cv_soft(in_) : a;
+    if (!sheet) { dec_pic(p, -1, x, y, w / tw, hh / th, pa); continue; }
+    // (each of its frames melts into the next, at every one of the screen's: the next comes up over it, then it goes
+    //  from under that, so she's never seen through)
+    const float at = fmodf(frame_no * (1000 / 59.94f / 70), 25), part = at - floorf(at);
+    const int f = (int)at % 25;
+    float_no = drawn_no;
+    dec_pic(p, f, x, y, w / tw, hh / th, pa * (part < 0.5f ? 1 : 2 - 2 * part));
+    dec_pic(p, (f + 1) % 25, x, y, w / tw, hh / th, pa * (part < 0.5f ? 2 * part : 1));
   }
-  else vita2d_draw_texture_tint_scale(t, x, y, w / tw, hh / th, RGBA(255, 255, 255, alpha));
   if (!frozen && in.tap && in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < bottom) {
-    dec_bounce_at[k] = frame_no ? frame_no : 1;
+    dec_bounce_at[k] = now_at();
     sfx(SFX_TICK);
     in.tap = 0;
     return 1;

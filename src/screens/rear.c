@@ -91,14 +91,15 @@ static int sign_next_y = 8;
 // show: 0..1, how far in it has slid (it slides in from the right and back out there, fading as it goes)
 static void sign_box(int slot, const char *ic, unsigned col, const char *msg, float show, int compact) {
   if (show <= 0) return;
-  float e = 1 - (1 - show) * (1 - show) * (1 - show); // (ease out)
+  const float e = show;
   int full = (int)(255 * e), a = (int)(105 * e); // (the card well see-through, its words clear)
   const int w = 140, pad = 10;
   int lines = sign_wrap_lines(msg, 12, compact ? w - pad * 2 - 26 : w - pad * 2);
   if (lines > 4) lines = 4;
   int h = compact ? 16 + lines * 16 : 34 + lines * 16 + 10;
   if (!compact && h < 76) h = 76; // (nearly square, small)
-  int x = W - w - 8 + (int)((1 - e) * (w + 16)), y = slot ? sign_next_y : 8;
+  const int x = W - w - 8, y = slot ? sign_next_y : 8;
+  GROUP((1 - e) * (w + 16), 0, 1, 0, 0, 1);
   sign_next_y = y + h + 6;
   unsigned tint = mix_col(SURF2, col, 0.22f);
   rrect(x, y + 2, w, h, 6, RGBA(0, 0, 0, a * 60 / 255));             // (its shadow)
@@ -113,34 +114,34 @@ static void sign_box(int slot, const char *ic, unsigned col, const char *msg, fl
 }
 // (the app's own events: a wider card reaching further in from the right, its icon in a disc and a
 //  few large words beside it, no head)
+static unsigned ev_at;
 static void ev_box(int slot, const char *ic, unsigned col, const char *msg, float show) {
   if (show <= 0) return;
-  float e = 1 - (1 - show) * (1 - show) * (1 - show);
+  const float e = cv_01(show);
   int full = (int)(255 * e), a = (int)(150 * e);
   const int w = 250;
   int lines = sign_wrap_lines(msg, 17, w - 78);
   if (lines > 2) lines = 2;
   int h = lines > 1 ? 74 : 56;
-  int x = W - w - 14 + (int)((1 - e) * (w + 24)), y = slot ? sign_next_y : 8;
+  const int x = W - w - 14; const float y0 = slot ? sign_next_y : 8, yf = follow(key_of(37, 3, 0), y0), y = floorf(yf); // (another sign above it come or gone: it makes room)
+  GROUP((1 - show) * (w + 24), yf - y, 1, 0, 0, 1);
   sign_next_y = y + h + 6;
   unsigned tint = mix_col(SURF2, col, 0.22f);
   rrect_round(x, y + 3, w, h, 18, RGBA(0, 0, 0, a * 70 / 255));
   rrect_round(x, y, w, h, 18, with_alpha(tint, a + 60 > 255 ? 255 : a + 60));
-  circle(x + 32, y + h / 2, 17, with_alpha(col, full * 110 / 255));
-  icon(ic, x + 32, y + h / 2, with_alpha(TEXT, full));
+  { const float pop = 1 + 0.35f * cv_bump(run(ev_at + 8, 20)); circle(x + 32, y + h / 2, 17 * pop, with_alpha(col, full * 110 / 255)); icon_pop(ic, x + 32, y + h / 2, pop, with_alpha(TEXT, full)); }
   text_wrap(x + 60, y + (lines > 1 ? 31 : 35), with_alpha(TEXT, full), 17, msg, w - 72, 22);
 }
 // The sign: at the top right (sign_box), the touchpad's icon and what that half is doing; two seconds at
 // least, fading in and out
 static void rear_sign_draw(void) {
   if (!rear_seen_at || screen == S_CALC || screen == S_COVER || screen == S_PIN) return;
-  unsigned since_start = frame_no - (rear_first_at ? rear_first_at : rear_seen_at), since_last = frame_no - rear_seen_at;
-  int hold = 120; // (two seconds)
-  float in_a = fminf(1, (since_start + 1) / 10.0f);
-  float out_a = since_last < (unsigned)hold ? 1 : fmaxf(0, 1 - (since_last - hold) / 20.0f);
-  if (rear_first_at == 0 && since_last >= (unsigned)hold + 20) { rear_seen_at = 0; return; }
-  float show = fminf(in_a, out_a);
-  if (show <= 0) return;
+  static Spring in_;
+  static unsigned seen;
+  if (fresh(&seen)) in_ = (Spring){0, 0};
+  const int stay = frame_no - rear_seen_at < 120; // (two seconds)
+  const float show = spring(&in_, stay, stay ? 0.3f : 0.24f, 1, 0.003f);
+  if (!stay && show <= 0) { rear_seen_at = 0; return; }
   const char *what = REAR_NAME[rear_of(rear_half)];
   char l[80];
   snprintf(l, sizeof l, "Rear touchpad: %s", what);
@@ -151,8 +152,9 @@ static void rear_sign_draw(void) {
 static int rw_half, rw_sel; // (rw_open: screens/settings.c)
 static void rear_window_open(void) { rw_open = 1; rw_half = 0; rw_sel = rear_of(0) - 1; sfx(SFX_OPEN); }
 static void draw_rear_window(void) {
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 170));
   const int px = 24, py = 20, pw = W - 48, ph = H - 40;
+  WINDOW(120, GO_BACK, px, py, pw, ph);
+  popup_alone(120, win_up);
   rrect(px, py, pw, ph, 24, SURF);
   icon("touchpad", px + 34, py + 32, ACC);
   text(px + 56, py + 40, TEXT, 22, "Rear touchpad");
@@ -166,34 +168,53 @@ static void draw_rear_window(void) {
   circle(bx + bw / 2, by + 22, 3, with_alpha(ACC, 120));
   text_center(bx + bw / 2, by + bh - 16, FAINT, 11, "PS Vita");
   const float tx = bx + 78, ty = by + 46, tw = bw - 156, th = bh - 90;
+  static unsigned set_at[2]; // (when a half was given something else to do)
+  for (int h = 0; h < 2; h++) rrect(tx + h * tw / 2 + (h ? 1 : 0), ty, tw / 2 - 1, th, 16, with_alpha(BG, 255));
+  { // (the chosen half's light, going across from one to the other)
+    static Slide half;
+    const float hx = tx + rw_half * tw / 2 + (rw_half ? 1 : 0);
+    SOFT(slide_to(&half, hx, tw / 2 - 1));
+    const float lx_ = half.l.x, lw_ = half.r.x - half.l.x;
+    rrect(lx_, ty, lw_, th, 16, with_alpha(ACC, 70));
+    ring9(lx_ - 3, ty - 3, lw_ + 6, th + 6, ACC);
+  }
   for (int h = 0; h < 2; h++) {
-    float hx = tx + h * tw / 2, on = h == rw_half;
-    rrect(hx + (h ? 1 : 0), ty, tw / 2 - 1, th, 16, on ? with_alpha(ACC, 70) : with_alpha(BG, 255));
-    if (on) ring9(hx + (h ? 1 : 0) - 3, ty - 3, tw / 2 + 5, th + 6, ACC);
-    icon(REAR_ICON[rear_of(h)], hx + tw / 4, ty + th / 2 - 12, on ? ACC : DIM);
-    text_center(hx + tw / 4, ty + th / 2 + 18, on ? TEXT : DIM, 12, REAR_NAME[rear_of(h)]);
+    float hx = tx + h * tw / 2;
+    const float on = on_off(key_of(37, 1, h), h == rw_half);
+    icon_pop(REAR_ICON[rear_of(h)], hx + tw / 4, ty + th / 2 - 12, set_at[h] ? pop_sc_at(set_at[h]) : 1, mix_col(DIM, ACC, on));
+    text_center(hx + tw / 4, ty + th / 2 + 18, mix_col(DIM, TEXT, on), 12, REAR_NAME[rear_of(h)]);
     if (hit(hx, ty, tw / 2, th)) { rw_half = h; rw_sel = rear_of(h) - 1; sfx(SFX_TICK); }
   }
   // the finger grips either side, and a dot where a finger is on the real one now
   rrect_round(bx + 22, by + bh / 2 - 34, 30, 68, 15, with_alpha(BG, 200));
   rrect_round(bx + bw - 52, by + bh / 2 - 34, 30, 68, 15, with_alpha(BG, 200));
   text_center(bx + bw / 2, ty - 8, FAINT, 11, "your left hand's side  ·  your right hand's side");
-  if (in.back_on) {
-    float fxp = in.back_x0 >= 0 ? tx + (in.back_x0 / (float)W) * tw : tx;
-    circle(fxp, ty + th / 2, 9, with_alpha(ACC, 200));
+  {
+    static Spring fx_; static float fy_; // (the pad's own place for it: seen only while it's touched)
+    const float seen_ = follow_from(key_of(37, 1, 2), 0, in.back_on, 0.35f);
+    if (in.back_on) {
+      const float to = tx + (in.back_x0 >= 0 ? in.back_x0 / (float)W : 0) * tw;
+      if (seen_ < 0.1f) { fx_ = (Spring){to, 0}; fy_ = 0; }
+      spring(&fx_, to, 0.5f, 1, 0.2f);
+      fy_ = fminf(th / 2 - 14, fmaxf(14 - th / 2, fy_ + in.bdy * 0.25f));
+    }
+    if (seen_ > 0) { SOFT(1); circle(fx_.x, ty + th / 2 + fy_, 9 * seen_, with_alpha(ACC, (int)(200 * seen_))); ring(fx_.x, ty + th / 2 + fy_, 9 + 7 * turning(45) * seen_, 1.5f, with_alpha(ACC, (int)(160 * seen_ * (1 - turning(45))))); }
   }
   // the presets for the chosen half
   const float lx = bx + bw + 30, lw = px + pw - 24 - lx;
-  text(lx, py + 86, DIM, 14, rw_half ? "The right half" : "The left half");
+  roll_text(key_of(37, 1, 3), lx, py + 86, DIM, 14, rw_half ? "The right half" : "The left half", 0);
+  for (int k = 0; k < REAR_N - 1; k++) { const float e = win_item(k); GROUP(0, 14 * (1 - e), 1, 0, 0, e); rrect(lx, py + 100 + k * 46, lw, 40, 14, with_alpha(SURF2, 110)); }
+  row_light(37, lx, py + 100 + rw_sel * 46, 0, lw, 40, 14, SURF2);
   for (int k = 0; k < REAR_N - 1; k++) {
     int v = k + 1, on = k == rw_sel, cur = rear_of(rw_half) == v;
     float ry = py + 100 + k * 46;
-    rrect(lx, ry, lw, 40, 14, on ? SURF2 : with_alpha(SURF2, 110));
-    if (cur) rrect(lx, ry, 5, 40, 2, ACC);
-    icon(REAR_ICON[v], lx + 24, ry + 20, cur ? ACC : DIM);
-    text_fit(lx + 44, ry + 26, cur ? TEXT : DIM, 15, REAR_NAME[v], lw - 80);
-    if (cur) text(lx + lw - 30, ry + 27, ACC, 18, "\u2713");
-    if (on) ring9(lx - 3, ry - 3, lw + 6, 46, ACC);
+    const float e = win_item(k), is = on_off(key_of(37, 2, k), cur);
+    GROUP(0, 14 * (1 - e), 1, 0, 0, e);
+    if (is > 0) rrect(lx, ry + 20 * (1 - is), 5, fmaxf(1, 40 * is), 2, ACC);
+    icon(REAR_ICON[v], lx + 24, ry + 20, mix_col(DIM, ACC, is));
+    text_fit(lx + 44, ry + 26, mix_col(DIM, TEXT, is), 15, REAR_NAME[v], lw - 80);
+    if (is > 0) { GROUP(0, 0, 0.5f + 0.5f * cv_back(is), lx + lw - 24, ry + 20, is); text(lx + lw - 30, ry + 27, ACC, 18, "\u2713"); }
+    if (on) focus_ring(lx, ry, lw, 40);
     if (hit(lx, ry, lw, 40)) { rw_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
   text_fit(bx, by + bh + 34, FAINT, 13, REAR_ABOUT[rw_sel + 1], bw + 20);
@@ -201,10 +222,12 @@ static void draw_rear_window(void) {
   if (in.pressed & SCE_CTRL_DOWN) { rw_sel = (rw_sel + 1) % (REAR_N - 1); sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_UP) { rw_sel = (rw_sel + REAR_N - 2) % (REAR_N - 1); sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_CROSS) {
+    if (rear_of(rw_half) != rw_sel + 1) set_at[rw_half] = now_at();
     if (rw_half) cfg.rear_r = rw_sel + 1; else cfg.rear_l = rw_sel + 1;
     cfg_save();
     sfx(SFX_TOGGLE);
   }
+  win_done(24);
   if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && (in.tap_x < px || in.tap_x > px + pw || in.tap_y < py || in.tap_y > py + ph))) { rw_open = 0; sfx(SFX_CLOSE); }
   in.pressed = 0; in.tap = 0; in.touching = 0;
 }
@@ -215,14 +238,13 @@ static void draw_rear_window(void) {
 // before. Two and a half seconds at least, fading in and out.
 static char ev_text[96];
 static const char *ev_icon;
-static unsigned ev_at;
 static unsigned ev_col;
 static void ev_notice(const char *ic, unsigned col, const char *fmt, ...) {
   va_list a;
   va_start(a, fmt);
   vsnprintf(ev_text, sizeof ev_text, fmt, a);
   va_end(a);
-  ev_icon = ic; ev_col = col; ev_at = frame_no ? frame_no : 1;
+  ev_icon = ic; ev_col = col; ev_at = now_at();
 }
 // (each frame: what changed, said)
 static void ev_watch(void) {
@@ -239,12 +261,12 @@ static void ev_watch(void) {
 }
 static void ev_sign_draw(void) {
   if (!ev_at || screen == S_CALC || screen == S_COVER || screen == S_PIN) return;
-  unsigned since = frame_no - ev_at;
-  const unsigned hold = 150; // (two and a half seconds)
-  if (since > hold + 20) { ev_at = 0; return; }
-  float in_a = fminf(1, (since + 1) / 14.0f), out_a = since < hold ? 1 : fmaxf(0, 1 - (since - hold) / 20.0f);
-  float show = fminf(in_a, out_a);
-  if (show <= 0) return;
+  static Spring in_;
+  static unsigned seen;
+  if (fresh(&seen)) in_ = (Spring){0, 0};
+  const int stay = frame_no - ev_at < 150; // (two and a half seconds)
+  const float show = spring(&in_, stay, stay ? 0.26f : 0.24f, stay ? 0.8f : 1, 0.003f);
+  if (!stay && show <= 0) { ev_at = 0; return; }
   int rear_up = rear_seen_at && frame_no - rear_seen_at < 140;
   ev_box(rear_up ? 1 : 0, ev_icon ? ev_icon : "info", ev_col, ev_text, show);
 }

@@ -214,10 +214,10 @@ static void page_title_dot(float x, int ty, const char *word, int dot, int plain
     memcpy(pre, word, n); pre[n] = 0; float w0 = text_w(ts, pre);
     pre[n] = word[n]; pre[n + 1] = 0; float w1 = text_w(ts, pre);
     float ix = x + (w0 + w1) / 2.0f;
-    float beat = 1 + 0.08f * fmaxf(0, sinf(frame_no * 0.12f)) * (frame_no % 150 < 26); // (a beat now and then)
+    const float b = 1 + 0.1f * beat(150, 26); // (a beat now and then)
     if (plain) rrect(ix - 9, ty - 48, 19, 19, 2, BG);
     else heart(ix + 4, ty - 32, 15, shade); // (its drop, as the letters': the heart itself covers the dot)
-    heart(ix + 1, ty - 35, 15 * beat, with_alpha(ACC, a));
+    heart(ix + 1, ty - 35, 15 * b, with_alpha(ACC, a));
   }
 }
 // (a title in the script (Great Vibes, SIL OFL), its words drawn apart (the script's own space is too narrow), a soft drop

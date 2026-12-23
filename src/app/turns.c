@@ -117,7 +117,8 @@ static void blur_take(void) {
   grab_of(blur_job.from)->busy = 0;
   pthread_mutex_lock(&blur_job.m); blur_job.state = 0; pthread_mutex_unlock(&blur_job.m);
 }
-static void blur_snap(void) {
+// (the copy it's made from back, when there is a new one)
+static vita2d_texture *blur_snap(void) {
   // (the same screen as the last blur, as when a menu is opened again or Filter follows Sort: that blur, as it is;
   //  256 pixels looked at to know)
   static uint32_t was;
@@ -127,17 +128,17 @@ static void blur_snap(void) {
   if (sceDisplayGetFrameBuf(&on, SCE_DISPLAY_SETBUF_NEXTFRAME) >= 0 && on.base && on.width >= W && on.height >= H) {
     uint32_t fp = 2166136261u;
     for (int k = 0; k < 256; k++) { fp ^= ((const uint32_t *)on.base)[(size_t)(k / 16 * 34 + 17) * on.pitch + k % 16 * 60 + 30]; fp *= 16777619u; }
-    if (blur_tex && fp == was) return;
+    if (blur_tex && fp == was) return NULL;
     was = fp;
   }
   blur_tex = NULL; blur_at = 0;
-  if (blur_job.th && blur_state()) return; // (the last one's still being made: this window has the dim alone)
+  if (blur_job.th && blur_state()) return NULL; // (the last one's still being made: this window has the dim alone)
   vita2d_texture *t = grab_rows(0, H);
-  if (!t || (!blur_job.out && !(blur_job.out = malloc(BLUR_W * BLUR_H * 4)))) return;
+  if (!t || (!blur_job.out && !(blur_job.out = malloc(BLUR_W * BLUR_H * 4)))) return t;
   if (!blur_job.th) {
     pthread_t th; pthread_attr_t at;
     pthread_attr_init(&at); pthread_attr_setstacksize(&at, 32 * 1024);
-    if (pthread_create(&th, &at, blur_main, NULL) != 0) return;
+    if (pthread_create(&th, &at, blur_main, NULL) != 0) return t;
     pthread_detach(th);
     blur_job.th = 1;
   }
@@ -148,6 +149,7 @@ static void blur_snap(void) {
   blur_job.state = 1;
   pthread_cond_signal(&blur_job.c);
   pthread_mutex_unlock(&blur_job.m);
+  return t;
 }
 static int backdrop_light; // (set by a window for one call: half the blur, a third of the dim; the filter and sort menus)
 static struct { int dim; float blur; } back; // (as it was drawn last: a window going away takes it along)
@@ -165,6 +167,19 @@ static void popup_backdrop(int a, float fade) {
   back.dim = backdrop_light ? a / 3 : a; back.blur = backdrop_light ? 0.45f : 1;
   backdrop_light = 0;
   backdrop_draw(cv_01(fade));
+}
+// (a window with nothing drawn under it, its page left out for being hidden: that page as it was stands in for it
+//  until the blur has come up over it)
+static vita2d_texture *still;
+static void popup_alone(int a, float fade) {
+  if (drawn_no - blur_last > 3) {
+    still = blur_snap();
+    if (!still) still = grab_rows(0, H);
+    blur_last = drawn_no;
+  }
+  if (still && blur_tex && run(blur_at, 12) >= 1 && fade >= 1) still = NULL;
+  if (still) { GROUP_NONE(); vita2d_draw_texture(still, 0, 0); grab_drawn(still); }
+  popup_backdrop(a, fade);
 }
 // (over a video that plays on, or a full picture: only darker)
 static void popup_dim(int a, float fade) {
@@ -356,6 +371,6 @@ static void turn_stop(void) { turn.at = 0; turn.old = NULL; }
 // (memory short: the copies go, but for one the blur's being made from)
 static void turns_free(void) {
   turn_stop();
-  win_gone.at = 0; win_gone.t = NULL;
+  win_gone.at = 0; win_gone.t = still = NULL;
   for (int k = 0; k < 2; k++) if (grabs[k].mem && !grabs[k].busy) { free_later(grabs[k].mem); grabs[k].mem = NULL; }
 }

@@ -103,7 +103,7 @@ static void view_options_open(int video) { vo_open = 1; vo_sel = video ? VO_VFIT
 static void draw_view_options(void) {
   const int w = 560, rh = 60, x = (W - w) / 2, h = VO_N * rh + 70, y = (H - h) / 2;
   WINDOW(90, GO_BACK, x, y, w, h);
-  popup_dim(160, win_up);
+  if (screen == S_SETTINGS) popup_alone(110, win_up); else popup_dim(160, win_up);
   rrect(x, y, w, h, 22, SURF);
   icon("image", x + 30, y + 30, ACC);
   text(x + 50, y + 37, TEXT, 20, "Viewing");

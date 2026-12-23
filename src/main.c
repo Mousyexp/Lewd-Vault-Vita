@@ -272,6 +272,7 @@ int main(void) {
   unsigned idle_save = 0;
   for (;;) {
     clock_on(sceKernelGetProcessTimeWide());
+    theme_on();
 #ifdef LV_DEBUG
     uint64_t perf_t0 = sceKernelGetProcessTimeWide();
 #endif
