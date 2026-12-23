@@ -169,12 +169,12 @@ static void lib_preview_tick(int item) {
     lp_gen = -1;
     if (lp_vid) { // (the one shown fades out where it was)
       if (lp_old) video_close_later(lp_old);
-      lp_old_a = lp_show_at ? fminf(1, (frame_no - lp_show_at) / 12.0f) : 0;
-      lp_old = lp_vid; lp_old_item = lp_item; lp_old_at = frame_no; lp_vid = NULL;
+      lp_old_a = lp_show_at ? run(lp_show_at, 14) : 0;
+      lp_old = lp_vid; lp_old_item = lp_item; lp_old_at = now_at(); lp_vid = NULL;
     }
     lp_item = item; lp_since = frame_no; lp_show_at = 0;
   }
-  if (lp_old && frame_no - lp_old_at >= 10) { video_close_later(lp_old); lp_old = NULL; lp_old_item = -1; }
+  if (lp_old && frame_no - lp_old_at >= 12) { video_close_later(lp_old); lp_old = NULL; lp_old_item = -1; }
   if (lp_item >= 0 && lp_gen == -1 && !lp_vid && !lp_old && frame_no - lp_since >= 30) {
     LvItem *it = &vault.items[lp_item];
     char clip[800];
@@ -213,13 +213,13 @@ static void lib_preview_draw(int i, float x, float y, float w, float h, int roun
       if (ready && !lv_video_failed(lp_vid)) lv_video_frame(lp_vid);
       return;
     }
-    if (!lp_show_at) lp_show_at = frame_no;
-    v = lp_vid; a = fminf(1, (frame_no - lp_show_at) / 12.0f);
-  } else if (i == lp_old_item && lp_old && lp_old_a > 0) { v = lp_old; a = lp_old_a * (1 - (frame_no - lp_old_at) / 10.0f); }
+    if (!lp_show_at) lp_show_at = now_at();
+    v = lp_vid; a = run(lp_show_at, 14);
+  } else if (i == lp_old_item && lp_old && lp_old_a > 0) { v = lp_old; a = lp_old_a * (1 - run(lp_old_at, 12)); }
   if (!v || a <= 0) return;
   vita2d_texture *t = lv_video_frame(v);
   if (!t) return;
-  a = a * a * (3 - 2 * a);
+  a = cv_soft(a);
   cover_src_w = lv_video_width(v); cover_src_h = lv_video_height(v);
   unsigned tint = RGBA(255, 255, 255, (int)(255 * a));
   if (round) { round_exp = 2; draw_cover_round(t, x, y, w, h, 11.2f, tint); round_exp = 3.5f; }

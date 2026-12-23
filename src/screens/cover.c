@@ -15,18 +15,17 @@ static void cov_wallpaper(void) {
   shade_rows(0, W, ys, cs, ROWS);
   // (soft lights drifting very slowly)
   static const unsigned lc[4] = {RGBA(255, 150, 190, 66), RGBA(120, 140, 255, 66), RGBA(255, 190, 140, 66), RGBA(190, 120, 255, 66)};
-  float t = frame_no * 0.004f;
   for (int b = 0; b < 4; b++) {
-    float bx = W * (0.15f + 0.24f * b) + sinf(t * (0.7f + b * 0.2f) + b * 2.1f) * 90;
-    float by = H * (b % 2 ? 0.8f : 0.35f) + cosf(t * (0.6f + b * 0.15f) + b) * 60;
+    float bx = W * (0.15f + 0.24f * b) + wave(0.004f * (0.7f + b * 0.2f), b * 2.1f) * 90;
+    float by = H * (b % 2 ? 0.8f : 0.35f) + wave(0.004f * (0.6f + b * 0.15f), b + 1.5708f) * 60;
     glow(bx, by, 250, lc[b]);
   }
   shade_box(0, 0, W, 150, 0, 0, 150, RGBA(0, 0, 0, 50), 0); // (the text above reads)
 }
 static void draw_cover_screen(void) {
   static unsigned seen, open_at;
-  if (fresh(&seen)) open_at = frame_no;
-  float u = fminf(1, (frame_no - open_at) / 20.0f), e = 1 - (1 - u) * (1 - u) * (1 - u);
+  if (fresh(&seen)) open_at = now_at();
+  const float e = cv_out3(run(open_at, 22));
   int A = (int)(255 * e);
   cov_wallpaper();
   time_t now = time(NULL);
@@ -47,19 +46,28 @@ static void draw_cover_screen(void) {
     text(bx - 8 - text_w(15, b), by + 13, wh, 15, b);
     icon("wifi", bx - 22 - text_w(15, b) - 12, by + 7, wh);
   }
-  icon("lock", W / 2, 34 - (1 - e) * 10, soft);
+  { GROUP(0, (e - 1) * 10, 1, 0, 0, 1); icon("lock", W / 2, 34, soft); }
   // the date over the time
   static const char *days[7] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
   static const char *months[12] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
   char d[48], tm_s[8];
   snprintf(d, sizeof d, "%s, %s %d", days[l.tm_wday % 7], months[l.tm_mon % 12], l.tm_mday);
-  float rise = (1 - e) * 18;
-  for (int o = 0; o < 2; o++) text_center(W / 2 + o, (int)(98 + rise), soft, 23, d);
+  GROUP(0, (1 - e) * 18, 1, 0, 0, 1);
+  for (int o = 0; o < 2; o++) text_center(W / 2 + o, 98, soft, 23, d);
   snprintf(tm_s, sizeof tm_s, "%d:%02d", l.tm_hour, l.tm_min);
-  int tw = text_w(150, tm_s);
-  for (int o = 0; o < 6; o++) for (int v = 0; v < 3; v++) text(W / 2 - tw / 2 - 3 + o, (int)(230 + rise) + v, wh, 150, tm_s); // (bold: drawn a few pixels apart)
+  { // (the time in bold: drawn a few pixels apart. A new minute comes up as the last one goes)
+    static char now_[8], was[8]; static unsigned at;
+    if (strcmp(now_, tm_s)) { memcpy(was, now_, sizeof was); snprintf(now_, sizeof now_, "%s", tm_s); at = e < 1 ? 0 : now_at(); }
+    const float m = run(at, 26), k = cv_out3(m);
+    for (int j = m < 1 ? 0 : 1; j < 2; j++) {
+      GROUP(0, j ? 26 * (1 - k) : -26 * k, 1, 0, 0, j ? k : 1 - k);
+      const char *s = j ? now_ : was;
+      const int tw = text_w(150, s);
+      for (int o = 0; o < 6; o++) for (int v = 0; v < 3; v++) text(W / 2 - tw / 2 - 3 + o, 230 + v, wh, 150, s);
+    }
+  }
   // three round widgets: the battery, a small clock face, the calendar
-  float wy = 318 + rise, gap = 96;
+  float wy = 318, gap = 96;
   unsigned glassc = RGBA(255, 255, 255, 40 * A / 255), dim = RGBA(255, 255, 255, 70 * A / 255);
   for (int k = 0; k < 3; k++) circle(W / 2 + (k - 1) * gap, wy, 34, glassc);
   {
@@ -76,7 +84,9 @@ static void draw_cover_screen(void) {
     float mh = (l.tm_min + l.tm_sec / 60.0f) * 0.10472f - 1.5708f, hh = ((l.tm_hour % 12) + l.tm_min / 60.0f) * 0.5236f - 1.5708f;
     line(cx, wy, cx + cosf(hh) * 13, wy + sinf(hh) * 13, 1.8f, wh);
     line(cx, wy, cx + cosf(mh) * 20, wy + sinf(mh) * 20, 1.3f, wh);
-    float sh = l.tm_sec * 0.10472f - 1.5708f;
+    static int sec = -1; static unsigned sec_at; // (the second hand sweeps: how far into this second)
+    if (sec != l.tm_sec) { sec = l.tm_sec; sec_at = now_at(); }
+    float sh = (l.tm_sec + fminf(1, (frame_no - sec_at) / 60.0f)) * 0.10472f - 1.5708f;
     line(cx, wy, cx + cosf(sh) * 21, wy + sinf(sh) * 21, 0.6f, RGBA(255, 150, 120, A));
     circle(cx, wy, 2.6f, wh);
   }

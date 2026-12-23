@@ -5,12 +5,11 @@ static void open_drive(int from); // (drive_ui.c)
 static void icon(const char *name, float cx, float cy, unsigned col);
 static void ob_glass(float x, float y, float w, float h, float r, int a);
 static void ob_bubble(const char *ic, float cx, float cy, float e, int k, int a);
-static void ob_backdrop(float par, int A);
 static void icon_sc(const char *name, float cx, float cy, float sc, unsigned col);
 static void icon_pop(const char *name, float cx, float cy, float sc, unsigned col);
 // (a 3D surface you press: onboarding.c draws it; style 0 grey, 1 the accent, 2 grey lit by the accent
 //  (the chosen one); returns 1 once its press has played out; *face_y: where its face is, for what's on it)
-typedef struct { float d, dv; unsigned rel_at, fire; int was_held; } ObBtn;
+typedef struct { Spring s; unsigned rel_at, fire; int was_held; } ObBtn; // (s: how far in it is)
 static int ob_press3d(ObBtn *b, float x, float y, float w, float h, int style, int a, int focus, float *face_y);
 static void ob_btn_kick(ObBtn *b);
 
@@ -86,44 +85,69 @@ static void vault_folder(const char *path, float cx, float cy, float sc, int big
 static int look_open = -1, look_row; // (which vault in found[], or -1; the row: designs, colours)
 static unsigned look_born;
 static void look_close(void) { look_open = -1; looks_save(); sfx(SFX_CLOSE); }
+static void look_show(int k) { look_open = k; look_row = 0; look_born = now_at(); sfx(SFX_OPEN); }
 static void draw_look(void) {
   int k = look_of(found[look_open], 1), untr = lv_is_untraceable(found[look_open]);
-  float u = fminf(1, (frame_no - look_born) / 14.0f), e = cv_back(u);
-  int a = (int)(255 * fminf(1, u * 1.6f));
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 150 * a / 255));
-  const int pw = 600, ph = 370, px = (W - pw) / 2;
-  float py = (H - ph) / 2 + (1 - e) * 40;
+  enum { a = 255 };
+  const int pw = 600, ph = 370, px = (W - pw) / 2, py = (H - ph) / 2;
+  WINDOW(121, GO_BACK, px, py, pw, ph);
+  popup_backdrop(150, win_up);
   ob_glass(px, py, pw, ph, 26, a);
   const char *nm = strrchr(found[look_open], '/');
   icon("palette", px + 34, py + 34, with_alpha(ACC, a));
   text_fit(px + 56, py + 41, with_alpha(TEXT, a), 20, nm ? nm + 1 : found[look_open], pw - 90);
-  vault_folder(found[look_open], px + pw / 2, py + 120, e, 1, untr, a);
+  // (a new look: the folder squeezes, and springs back as it)
+  static unsigned new_at; static int was_d = -1, was_c, was_k = -1;
+  if (was_k != look_open) new_at = 0;
+  else if (was_d != looks[k].d || was_c != looks[k].c) new_at = now_at();
+  was_k = look_open; was_d = looks[k].d; was_c = looks[k].c;
+  const float in_ = cv_back(run(look_born + 3, 18));
+  { SOFT(1); pop_ring_at(new_at, px + pw / 2, py + 120, 50, look_col(looks[k].c)); }
+  { GROUP(0, 0, in_ * pop_sc_at(new_at), px + pw / 2, py + 120, 1); vault_folder(found[look_open], px + pw / 2, py + 120, 1, 1, untr, a); }
   // (the designs: a tile each, the colour it'll have)
   unsigned col = look_col(looks[k].c);
   const int tw = 76, tg = 10, tx0 = px + (pw - NFD * tw - (NFD - 1) * tg) / 2;
   float ty = py + 196;
+  static Slide lens; static Spring dot; static unsigned seen;
+  const int came = fresh(&seen);
+  for (int j = 0; j < NFD; j++) { GROUP(0, 14 * (1 - win_item(1 + j)), 1, 0, 0, win_item(1 + j)); rrect_round(tx0 + j * (tw + tg), ty, tw, 62, 16, with_alpha(SURF2, 150)); }
+  { // (the light behind the chosen one, going from one to the next)
+    const float in2 = win_item(1 + looks[k].d);
+    GROUP(0, 14 * (1 - in2), 1, 0, 0, in2);
+    SOFT(slide_to(&lens, tx0 + looks[k].d * (tw + tg), tw));
+    rrect_round(lens.l.x, ty, lens.r.x - lens.l.x, 62, 16, with_alpha(mix_col(SURF2, col, 0.3f), 230));
+  }
   for (int j = 0; j < NFD; j++) {
-    int x = tx0 + j * (tw + tg), on = j == looks[k].d;
-    rrect_round(x, ty, tw, 62, 16, with_alpha(on ? mix_col(SURF2, col, 0.3f) : SURF2, (on ? 230 : 150) * a / 255));
-    icon(FD_NAME[j], x + tw / 2, ty + 31, with_alpha(on ? col : DIM, a));
+    const int x = tx0 + j * (tw + tg), on = j == looks[k].d;
+    const float lit = on_off(key_of(45, j, 1), on);
+    { GROUP(0, 14 * (1 - win_item(1 + j)), sink(key_of(45, j, 3), in.touching && !in.moved && in.down_x >= x && in.down_x < x + tw && in.down_y >= ty && in.down_y < ty + 62), x + tw / 2, ty + 31, win_item(1 + j)); icon_pop(FD_NAME[j], x + tw / 2, ty + 31, 1 + 0.12f * lit, mix_col(DIM, col, lit)); }
     if (on && look_row == 0) focus_ring(x, ty, tw, 62);
     if (hit(x, ty, tw, 62)) { look_row = 0; if (!on) { looks[k].d = j; sfx(SFX_TICK); } }
   }
   // (the colours: a dot each)
   float cy = py + 296;
   const int cg = 52, cx0 = px + pw / 2 - (NLC - 1) * cg / 2;
+  if (came) dot = (Spring){cx0 + looks[k].c * cg, 0};
+  spring(&dot, cx0 + looks[k].c * cg, 0.42f, 0.75f, 0.1f);
+  { // (the ring round the chosen one, going along the row)
+    const float in2 = win_item(4 + looks[k].c / 2);
+    GROUP(0, 14 * (1 - in2), 1, 0, 0, in2);
+    SOFT(dot.v != 0);
+    ring(dot.x, cy, 19.5f, 1.5f, look_row == 1 ? ACC : TEXT);
+  }
   for (int j = 0; j < NLC; j++) {
-    int x = cx0 + j * cg, on = j == looks[k].c;
-    if (on) circle(x, cy, 21, with_alpha(look_row == 1 ? ACC : TEXT, a));
-    if (on) circle(x, cy, 18, with_alpha(BG, a));
-    circle(x, cy, 15, with_alpha(look_col(j), a));
-    circle(x, cy - 5, 8, RGBA(255, 255, 255, 40 * a / 255));
+    const int x = cx0 + j * cg, on = j == looks[k].c;
+    const float in2 = win_item(4 + j / 2);
+    GROUP(0, 14 * (1 - in2), sink(key_of(45, j, 4), in.touching && !in.moved && hypotf(in.down_x - x, in.down_y - cy) < 22), x, cy, in2);
+    circle(x, cy, 15, look_col(j));
+    circle(x, cy - 5, 8, RGBA(255, 255, 255, 40));
     if (hit(x - 22, cy - 22, 44, 44)) { look_row = 1; if (!on) { looks[k].c = j; sfx(SFX_TICK); } }
   }
   char b[64];
   snprintf(b, sizeof b, "%s  ·  %s", FD_LABEL[looks[k].d], LC_LABEL[looks[k].c]);
   text_center(px + pw / 2, cy + 44, with_alpha(DIM, a), 14, b);
   text(px + pw - 24 - text_w(13, "○ done"), py + 40, with_alpha(FAINT, a), 13, "○ done");
+  win_done(26);
   if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int r = look_row; look_row = in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (r == look_row) sfx_bump(); else sfx(SFX_TICK); }
   int dx = (in.pressed & SCE_CTRL_RIGHT) ? 1 : (in.pressed & SCE_CTRL_LEFT) ? -1 : 0;
   if (dx) {
@@ -143,6 +167,7 @@ static void draw_look(void) {
 #define PK_P 240
 #define PK_TH 320 // (PK_TH * 0.75 = PK_P: the tile meets itself top to bottom)
 static vita2d_texture *pk_tile;
+static float pk_t(void) { return drift(0.016, PK_P / 20.7); } // (how far along they are)
 static void pk_stripes(float t, int a) {
   if (!pk_tile && (pk_tile = tex_new(PK_P, PK_TH))) {
     uint8_t *d = vita2d_texture_get_datap(pk_tile);
@@ -238,14 +263,15 @@ static float pk_script(float x, float y, int size, const char *s, int a) {
 static void draw_pick(void) {
   // (the same liquid look as the first start, so one flows into the other; each piece comes in after the last)
   static unsigned born, last_seen;
-  if (fresh(&last_seen) || !born) born = frame_no;
-  float age = frame_no - born, t = frame_no * 0.016f;
-  #define PK_IN(d) cv_out3((age - (d)) / 16.0f)
-  pk_stripes(t, 255);
+  if (fresh(&last_seen) || !born) born = now_at();
+  const float age = frame_no - born;
+  #define PK_IN(d) cv_out3(run(born + (unsigned)(d), 18))
+  pk_stripes(pk_t(), 255);
   { // the title: the heart beating beside the name, in a script
-    float e = PK_IN(0), beat = powf(fmaxf(0, sinf(t * 2.4f)), 6);
-    heart(62, 76 + (1 - e) * 10, 16 * (1 + 0.12f * beat) * (0.4f + 0.6f * cv_back(e)), with_alpha(ACC, (int)(255 * e)));
-    pk_script(92 - (1 - e) * 20, 97, 62, "Lewd Vault", (int)(255 * e));
+    const float e = PK_IN(0), thump = beat(164, 30);
+    { SOFT(1); heart(62, 76 + (1 - e) * 10, 16 * (1 + 0.12f * thump) * (0.4f + 0.6f * cv_back(e)), with_alpha(ACC, (int)(255 * e))); }
+    GROUP((e - 1) * 20, 0, 1, 0, 0, e);
+    pk_script(92, 97, 62, "Lewd Vault", 255);
   }
   unsigned ink = RGBA(20, 12, 16, 255);
   // (the buttons are the welcome page's 3D ones (ob_press3d): pressed in, they sink; let go, they spring
@@ -254,20 +280,21 @@ static void draw_pick(void) {
   if (nfound == 0) {
     // the first start: a new vault here (nothing else needed), or the PC's copied over, or Drive's
     float e0 = PK_IN(6);
-    text(40 + (1 - e0) * 30, 160, with_alpha(TEXT, (int)(255 * e0)), 22, "No vault on this Vita yet");
-    text(40 + (1 - e0) * 30, 188, with_alpha(DIM, (int)(255 * e0)), 16, "A vault is where your saved pictures, videos and comics go.");
+    { GROUP((1 - e0) * 30, 0, 1, 0, 0, e0); text(40, 160, TEXT, 22, "No vault on this Vita yet"); text(40, 188, DIM, 16, "A vault is where your saved pictures, videos and comics go."); }
     int bx = 40, by = 206, bw = W - 80;
     int go_new = 0, go_pc = 0, go_drive = 0;
     if (in.pressed & SCE_CTRL_CROSS) ob_btn_kick(&b_new);
     if (in.pressed & SCE_CTRL_TRIANGLE) ob_btn_kick(&b_pc);
     if (in.pressed & SCE_CTRL_SQUARE) ob_btn_kick(&b_drive);
     { // the main button: the accent, raised, a glint now and then
-      float e = PK_IN(10), y = by + (1 - cv_back(e)) * 30, fy;
-      int a = (int)(255 * fminf(1, e * 1.4f));
-      float glow = 0.5f + 0.5f * sinf(t * 3.2f), h = 74;
+      const float e = PK_IN(10), y = by; float fy;
+      const int a = 255;
+      const float glow = 0.5f + 0.5f * wave(0.051f, 0), h = 74;
+      GROUP(0, (1 - cv_back(e)) * 30, 1, 0, 0, fminf(1, e * 1.4f));
       rrect_round(bx - 6, y - 6, bw + 12, h + 18, 24, with_alpha(ACC, (int)((14 + 22 * glow) * a / 255)));
       go_new = ob_press3d(&b_new, bx, y, bw, h, 1, a, 0, &fy);
-      float gl = fmodf(t * 0.4f, 1.8f);
+      const float gl = fmodf((float)frame_no, 281) / 156; // (a glint now and then)
+      SOFT(1);
       if (gl < 1) rrect_round(bx + 20 + gl * (bw - 60), fy + 4, 22, h - 8, 11, RGBA(255, 255, 255, (int)(36 * sinf(gl * 3.14159f) * a / 255)));
       circle(bx + 40, fy + h / 2, 22, RGBA(255, 255, 255, 60 * a / 255));
       icon_sc("plus", bx + 40, fy + h / 2, 1.1f + 0.08f * glow, with_alpha(ink, a));
@@ -277,8 +304,9 @@ static void draw_pick(void) {
     }
     int y2 = by + 96;
     { // the PC's vault: a raised grey card, its lines each with an icon
-      float e = PK_IN(16), x = bx + (1 - cv_back(e)) * 40, fy;
-      int a = (int)(255 * fminf(1, e * 1.4f));
+      const float e = PK_IN(16), x = bx; float fy;
+      const int a = 255;
+      GROUP((1 - cv_back(e)) * 40, 0, 1, 0, 0, fminf(1, e * 1.4f));
       go_pc = ob_press3d(&b_pc, x, y2, bw, 120, 0, a, 0, &fy);
       ob_bubble("refresh", x + 36, fy + 38, e, 0, a);
       text(x + 66, fy + 32, with_alpha(TEXT, a), 17, "Or use the vault from the PC app (optional)");
@@ -288,16 +316,16 @@ static void draw_pick(void) {
       text(x + 86, fy + 105, with_alpha(FAINT, a), 13, "An Untraceable vault stays encrypted on the card and opens with its password.");
     }
     { // Google Drive: a raised capsule at the foot
-      float e = PK_IN(22), fy;
-      int a = (int)(255 * fminf(1, e * 1.4f)), dw = 320;
-      float dy = H - 76 + (1 - e) * 20;
+      const float e = PK_IN(22), dy = H - 76; float fy;
+      const int a = 255, dw = 320;
+      GROUP(0, (1 - e) * 20, 1, 0, 0, fminf(1, e * 1.4f));
       go_drive = ob_press3d(&b_drive, 40, dy, dw, 52, 0, a, 0, &fy);
       ob_bubble("save", 72, fy + 26, e, 1, a);
       text(102, fy + 32, with_alpha(TEXT, a), 17, "From Google Drive");
       pad_badge(40 + dw - 30, fy + 26, 13, PB_SQUARE, a);
     }
     if (go_drive) { sfx(SFX_OPEN); open_drive(S_PICK); return; }
-    if (go_pc) { born = frame_no - 10; find_vaults(); if (!nfound) say("Still no vault in ux0:data/LewdVault/"); return; }
+    if (go_pc) { born = frame_no > 10 ? frame_no - 10 : 1; find_vaults(); if (!nfound) say("Still no vault in ux0:data/LewdVault/"); return; }
     if (go_new) {
       const char *why = NULL;
       static const char NEWV[] = "ux0:data/LewdVault/My Vault";
@@ -310,7 +338,7 @@ static void draw_pick(void) {
     }
     return;
   }
-  { float e = PK_IN(6); text(40 + (1 - e) * 20, 150, with_alpha(DIM, (int)(255 * e)), 18, "Choose a vault"); }
+  { const float e = PK_IN(6); GROUP((1 - e) * 20, 0, 1, 0, 0, e); text(40, 150, DIM, 18, "Choose a vault"); }
   // (with the look chooser open, the rows take nothing)
   int keep_tap = in.tap, keep_touch = in.touching;
   if (look_open >= 0) { in.tap = 0; in.touching = 0; }
@@ -318,10 +346,11 @@ static void draw_pick(void) {
   for (int k = 0; k < nfound && k < 32; k++) {
     int y = 162 + k * 70;
     int on = k == pick_sel;
-    float e = PK_IN(10 + k * 4), x = 40 + (1 - cv_back(e)) * 50, fy;
-    int a = (int)(255 * fminf(1, e * 1.4f));
+    const float e = PK_IN(10 + k * 4), x = 40; float fy;
+    const int a = 255;
+    GROUP((1 - cv_back(e)) * 50, 0, 1, 0, 0, fminf(1, e * 1.4f));
     // (its folder: tapped, the look chooser; before the row's own press takes the tap)
-    if (look_open < 0 && hit(40, y, 60, 56)) { pick_sel = k; look_open = k; look_row = 0; look_born = frame_no; sfx(SFX_OPEN); in.tap = 0; }
+    if (look_open < 0 && hit(40, y, 60, 56)) { pick_sel = k; look_show(k); in.tap = 0; }
     int go = ob_press3d(&b_rows[k], x, y, W - 80, 56, on ? 2 : 0, a, on && age > 16, &fy);
     int untr = lv_is_untraceable(found[k]);
     vault_folder(found[k], x + 34, fy + 28, cv_back(e), 0, untr, a);
@@ -333,14 +362,14 @@ static void draw_pick(void) {
       rrect_round(W - 100 - uw, fy + 14, uw, 28, 14, with_alpha(mix_col(SURF2, ACC, 0.4f), a));
       text(W - 100 - uw + 11, fy + 33, with_alpha(TEXT, a), 14, "Untraceable");
     }
-    icon_sc("chev_r", W - 70 + (on ? sinf(t * 5) * 2 : 0), fy + 28, 1, with_alpha(on ? ACC : DIM, a));
+    { const float lit = on_off(key_of(45, 50 + k, 1), on); SOFT(on); icon_sc("chev_r", W - 70 + (on ? wave(0.08f, 0) * 2 : 0), fy + 28, 1, with_alpha(mix_col(DIM, ACC, lit), a)); }
     if (b_rows[k].was_held) pick_sel = k;
     if (go && look_open < 0) { pick_sel = k; sfx(SFX_SELECT); open_vault(found[k]); return; }
   }
   if (look_open >= 0) { in.tap = keep_tap; in.touching = keep_touch; }
   if (look_open >= nfound) look_open = -1;
   if (look_open >= 0) { draw_look(); return; }
-  if (in.pressed & SCE_CTRL_TRIANGLE) { look_open = pick_sel; look_row = 0; look_born = frame_no; sfx(SFX_OPEN); return; }
+  if (in.pressed & SCE_CTRL_TRIANGLE) look_show(pick_sel);
   { // (the hint for △, small, at the right of the heading)
     float e = PK_IN(8);
     const char *hs = "the look of a vault  \u00b7  tap its folder";
@@ -352,9 +381,9 @@ static void draw_pick(void) {
   if (in.pressed & SCE_CTRL_UP) { pick_sel = (pick_sel + nfound - 1) % nfound; sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_SQUARE) ob_btn_kick(&b_drive);
   { // Google Drive: a raised capsule at the foot
-    float e = PK_IN(14 + nfound * 4), fy;
-    int a = (int)(255 * fminf(1, e * 1.4f)), dw = 300;
-    float dy = H - 70 + (1 - e) * 20;
+    const float e = PK_IN(14 + nfound * 4), dy = H - 70; float fy;
+    const int a = 255, dw = 300;
+    GROUP(0, (1 - e) * 20, 1, 0, 0, fminf(1, e * 1.4f));
     int go = ob_press3d(&b_drive, 40, dy, dw, 48, 0, a, 0, &fy);
     ob_bubble("save", 70, fy + 24, e, 2, a);
     text(98, fy + 30, with_alpha(TEXT, a), 16, "From Google Drive");

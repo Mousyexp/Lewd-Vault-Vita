@@ -6,6 +6,7 @@ static int bs_step, bs_sel[BS_N] = {-1, -1, -1, -1, -1};
 static unsigned bs_open_at, bs_step_at, bs_close_at;
 static int bs_dir;
 static float bs_scroll;
+static vita2d_texture *bs_was; // (the step before, going as the next one comes: a picture of it)
 // (the choices of a step: what each pill shows; returns how many)
 typedef struct { int k; const char *name, *ic; int slot, off; } BsOpt;
 static int bs_opts(int step, BsOpt *o, int cap) {
@@ -49,7 +50,7 @@ static int bs_active(void) {
 }
 static void bs_start(void) {
   if (bs_open_at) return;
-  bs_open_at = bs_step_at = frame_no ? frame_no : 1;
+  bs_open_at = bs_step_at = now_at();
   bs_step = 0; bs_dir = 0; bs_scroll = 0;
   BsOpt o[64]; int n;
   bs_sel[BS_PIC] = cfg.site;
@@ -77,25 +78,16 @@ static void bs_finish(void) {
 }
 static void bs_go(int step) {
   if (step < 0 || step >= BS_N || step == bs_step) return;
-  bs_dir = step > bs_step ? 1 : -1; bs_step = step; bs_step_at = frame_no; bs_scroll = 0;
+  bs_was = grab_rows((H - 404) / 2, (H + 404) / 2);
+  bs_dir = step > bs_step ? 1 : -1; bs_step = step; bs_step_at = now_at(); bs_scroll = 0;
   sfx(SFX_TAB);
 }
-static void bs_backdrop(float a) { popup_backdrop(110, a); } // (the sites window's: the Browser blurred behind)
 static void draw_browser_setup(void) {
+  if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
   bs_start();
-  float close_e = 0;
-  if (bs_close_at) {
-    float cu = fminf(1, (frame_no - bs_close_at) / 12.0f);
-    close_e = cu * cu * (3 - 2 * cu);
-    in.pressed = 0; in.tap = 0; in.touching = 0;
-    if (cu >= 1) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; }
-  }
-  float ou = fminf(1, (frame_no - bs_open_at) / 18.0f), spring = 1 - expf(-5 * ou) * cosf(6 * ou);
-  float fade = fminf(1, ou * 2) * (1 - close_e);
-  bs_backdrop(fade);
-  const int ww = 640, wh = 404;
-  int wx = (W - ww) / 2, wy = (H - wh) / 2 - (int)((1 - spring) * 70) + (int)(close_e * 60);
-  int A = (int)(255 * fade);
+  enum { ww = 640, wh = 404, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
+  WINDOW(122, GO_DOWN, wx, wy, ww, wh);
+  popup_backdrop(110, win_up);
   rrect(wx, wy + 6, ww, wh, 28, RGBA(0, 0, 0, 90 * A / 255));
   rrect(wx, wy, ww, wh, 28, with_alpha(SURF, A));
   // the steps: one pill, the glass lens sliding to the step shown, a check on the ones passed
@@ -103,30 +95,32 @@ static void draw_browser_setup(void) {
   static const char *icons[BS_N] = {"kind_image_l", "kind_clip_l", "kind_camera_l", "kind_book_l", "sort"};
   const int segh = 64, segw = ww - 40, segx = wx + 20, segy = wy + 18, tw5 = segw / BS_N;
   {
-    static float lens = -1;
-    float want = segx + 4 + bs_step * tw5;
-    if (lens < 0) lens = want;
-    lens += (want - lens) * ease(0.3f);
-    if (fabsf(want - lens) < 0.3f) lens = want;
+    static Slide lens;
+    SOFT(slide_to(&lens, segx + 4 + bs_step * tw5, tw5 - 8));
     rrect_round(segx - 1, segy - 1, segw + 2, segh + 2, (segh + 2) / 2.0f, RGBA(0, 0, 0, 110 * A / 255));
     rrect_round(segx, segy, segw, segh, segh / 2.0f, with_alpha(mix_col(SURF2, BG, 0.25f), A));
-    glass(lens, segy + 4, tw5 - 8, segh - 8, 1);
+    glass(lens.l.x, segy + 4, lens.r.x - lens.l.x, segh - 8, 1);
   }
   for (int s = 0; s < BS_N; s++) {
     int cx = segx + s * tw5 + tw5 / 2, on = s == bs_step;
-    icon(icons[s], cx, segy + 26, on ? ACC : s < bs_step ? TEXT : DIM);
-    text_center(cx, segy + 55, on ? TEXT : DIM, 12, names[s]);
-    if (s < bs_step) { circle(cx + 20, segy + 16, 8, ACC); icon_sc("check", cx + 20, segy + 16, 0.45f, RGBA(20, 12, 16, 255)); }
+    const float lit = on_off(key_of(46, s, 1), on), dn = on_off(key_of(46, s, 2), s < bs_step);
+    icon_pop(icons[s], cx, segy + 26, 1 + 0.1f * lit, mix_col(s < bs_step ? TEXT : DIM, ACC, lit));
+    text_center(cx, segy + 55, mix_col(DIM, TEXT, lit), 12, names[s]);
+    if (dn > 0) { const float p = cv_back(dn); SOFT(dn < 1); circle(cx + 20, segy + 16, 8 * p, ACC); icon_sc("check", cx + 20, segy + 16, 0.45f * p, RGBA(20, 12, 16, 255)); }
     if (hit(segx + s * tw5, segy, tw5, segh)) { bs_go(s); in.tap = 0; }
   }
   // the question
   static const char *ask[BS_N] = {"Default picture site", "Default clips source", "Default episodes source", "Default comics source", "Default order"};
   static const char *sub[BS_N] = {"Opens when the Browser starts.", "Opens from the Clips tab.", "Opens from the Episodes tab.", "Opens from the Comics tab.", "How picture results are sorted."};
-  float su = fminf(1, (frame_no - bs_step_at) / 14.0f), se = 1 - (1 - su) * (1 - su) * (1 - su);
-  int slide = (int)((1 - se) * 70 * bs_dir);
-  int ty = segy + segh + 40;
-  text(wx + 28 + slide, ty, with_alpha(TEXT, (int)(A * se)), 22, ask[bs_step]);
-  text(wx + 28 + slide, ty + 24, with_alpha(DIM, (int)(A * se)), 14, sub[bs_step]);
+  // (from step to step, the way it's gone: the one before goes out as this one comes in)
+  const float su = run(bs_step_at, 20), se = cv_out3(su);
+  const int ty = segy + segh + 40;
+  old_part(&bs_was, su, -bs_dir * 80, wx + 8, segy + segh + 8, ww - 16, wh - 78 - segh - (segy - wy));
+  {
+    GROUP((1 - se) * 70 * bs_dir, 0, 1, 0, 0, se);
+    text(wx + 28, ty, TEXT, 22, ask[bs_step]);
+    text(wx + 28, ty + 24, DIM, 14, sub[bs_step]);
+  }
   // the choices: pills in rows, the chosen one glass with the accent's ring
   BsOpt o[64];
   int n = bs_opts(bs_step, o, 64);
@@ -143,14 +137,17 @@ static void draw_browser_setup(void) {
   { float want = bs_scroll;
     if (n && pys[sel] - want > ph_area - ph) want = pys[sel] - (ph_area - ph);
     if (n && pys[sel] < want) want = pys[sel];
-    bs_scroll += (want - bs_scroll) * ease(0.35f); }
+    glide(&bs_scroll, want, 0.3f, 0.3f); }
   clip_to(wx + 4, py0 - 4, wx + ww - 4, py0 + ph_area + 4);
+  const float at_y = floorf(bs_scroll + 0.5f);
   for (int i = 0; i < n; i++) {
-    float x = pxs[i] + slide, y = py0 + pys[i] - bs_scroll;
+    const float x = pxs[i], y = py0 + pys[i] - at_y;
     if (y + ph < py0 - 4 || y > py0 + ph_area + 4) continue;
-    int on = i == sel;
-    float d = fminf(1, fmaxf(0, (frame_no - bs_step_at - i * 1.2f) / 10.0f)); // (each pill comes in a moment after the last)
-    int a = (int)(A * d);
+    const int on = i == sel;
+    const float d = cv_out3(run(bs_step_at + (unsigned)(i * 1.2f), 16)); // (each pill comes in a moment after the last)
+    const int a = A;
+    const int down = in.touching && !in.moved && in.down_x >= x && in.down_x < x + pws[i] && in.down_y >= y && in.down_y < y + ph;
+    GROUP((1 - d) * (24 + 46 * (bs_dir != 0)) * (bs_dir < 0 ? -1 : 1), at_y - bs_scroll, sink(key_of(46, 40 + i, 3), down), x + pws[i] / 2.0f, y + ph / 2.0f, d);
     if (on) { glass(x, y, pws[i], ph, 1); rrect_round(x - 2, y - 2, pws[i] + 4, ph + 4, (ph + 4) / 2.0f, with_alpha(ACC, 70 * a / 255)); glass(x, y, pws[i], ph, 1); }
     else rrect_round(x, y, pws[i], ph, ph / 2.0f, with_alpha(SURF2, 220 * a / 255));
     unsigned tc = o[i].off ? FAINT : on ? TEXT : DIM;
@@ -179,19 +176,30 @@ static void draw_browser_setup(void) {
   int nw = text_w(16, nl) + 70, nx = wx + ww - 24 - nw;
   rrect_round(nx, fy + 3, nw, bh, bh / 2.0f, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.45f), A));
   int ndown = in.touching && in.down_x >= nx && in.down_x < nx + nw && in.down_y >= fy && in.down_y < fy + bh;
-  rrect_round(nx, fy + (ndown ? 2 : 0), nw, bh, bh / 2.0f, with_alpha(ACC, A));
-  sheen(nx, fy + (ndown ? 2 : 0), nw, bh, bh / 2.0f, 0, 0.6f, 75 * A / 255);
-  text(nx + 22, fy + bh / 2 + 7 + (ndown ? 2 : 0), RGBA(255, 255, 255, A), 16, "✕");
-  text(nx + 46, fy + bh / 2 + 7 + (ndown ? 2 : 0), RGBA(255, 255, 255, A), 16, nl);
+  {
+    GROUP(0, follow_from(key_of(46, 1, 5), 0, ndown ? 3 : 0, 0.5f), 1, 0, 0, 1);
+    rrect_round(nx, fy, nw, bh, bh / 2.0f, with_alpha(ACC, A));
+    sheen(nx, fy, nw, bh, bh / 2.0f, 0, 0.6f, 75 * A / 255);
+    text(nx + 22, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, "✕");
+    text(nx + 46, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, nl);
+  }
   int bw = text_w(15, "Back") + 64, bx = wx + 24;
-  if (bs_step > 0) {
+  const float bin = on_off(key_of(46, 2, 5), bs_step > 0); // (Back: from the second step on)
+  if (bin > 0) {
+    GROUP(-20 * (1 - bin), 0, 1, 0, 0, bin);
     rrect_round(bx, fy, bw, bh, bh / 2.0f, with_alpha(SURF2, A));
     text(bx + 20, fy + bh / 2 + 6, DIM, 15, "○");
     text(bx + 42, fy + bh / 2 + 6, TEXT, 15, "Back");
   }
-  for (int s = 0; s < BS_N; s++) circle(wx + ww / 2 - (BS_N - 1) * 9 + s * 18, fy + bh / 2, s == bs_step ? 5 : 3.5f, s == bs_step ? ACC : with_alpha(TEXT, s < bs_step ? 140 : 60));
+  { // (the steps as dots, the light going from one to the next)
+    static Slide dot;
+    const float x0 = wx + ww / 2 - (BS_N - 1) * 9;
+    for (int s = 0; s < BS_N; s++) circle(x0 + s * 18, fy + bh / 2, 3.5f, with_alpha(TEXT, s < bs_step ? 140 : 60));
+    SOFT(slide_to(&dot, x0 + bs_step * 18 - 5, 10));
+    rrect_round(dot.l.x, fy + bh / 2 - 5, dot.r.x - dot.l.x, 10, 5, ACC);
+  }
+  win_done(28);
   // input
-  if (bs_close_at) { in.pressed = 0; in.tap = 0; return; }
   int cols_sel = sel;
   if (n && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT))) {
     int d = (in.pressed & SCE_CTRL_RIGHT) ? 1 : -1, i = sel;
@@ -213,7 +221,7 @@ static void draw_browser_setup(void) {
   if (in.pressed & SCE_CTRL_RTRIGGER) bs_go(bs_step + 1);
   int next = (in.pressed & SCE_CTRL_CROSS) || hit(nx, fy, nw, bh);
   int back = (bs_step > 0 && ((in.pressed & SCE_CTRL_CIRCLE) || hit(bx, fy, bw, bh)));
-  if (next) { if (last) { bs_close_at = frame_no ? frame_no : 1; } else bs_go(bs_step + 1); }
+  if (next) { if (last) { bs_close_at = now_at(); } else bs_go(bs_step + 1); }
   else if (back) bs_go(bs_step - 1);
   in.pressed = 0; in.tap = 0;
 }

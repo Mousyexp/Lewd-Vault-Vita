@@ -1,19 +1,35 @@
 // An Untraceable vault's password, and the loading screen.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ----- an Untraceable vault: the password -----
+static unsigned locked_bad; // (a wrong password: since when)
 static void draw_locked(void) {
-  float cx = W / 2.0f;
-  circle(cx, 170, 48, with_alpha(ACC, 60));
-  rrect(cx - 22, 160, 44, 36, 6, ACC);
-  circle(cx, 158, 16, ACC);
-  circle(cx, 158, 9, BG);
-  vita2d_draw_rectangle(cx - 9, 158, 18, 4, ACC);
-  text_center(cx, 260, TEXT, 26, "This vault is Untraceable");
-  text_center(cx, 292, DIM, 17, "Its files stay encrypted on the card. Enter its password to open it.");
-  rrect(cx - 140, 330, 280, 52, 26, ACC);
-  text_center(cx, 363, RGBA(20, 12, 16, 255), 20, "Enter the password");
-  rrect(cx - 140, 396, 280, 44, 22, SURF);
-  text_center(cx, 424, DIM, 17, "Another vault");
+  enum { cx = W / 2 };
+  static unsigned seen, at;
+  if (fresh(&seen)) at = now_at();
+  #define LK_IN(d) cv_out3(run(at + (d), 20))
+  const float bad = locked_bad ? 1 - run(locked_bad, 32) : 0, shake = bad > 0 ? sinf((1 - bad) * 20) * 15 * bad * bad : 0;
+  { // (a padlock, its shackle coming down shut; a wrong password: it shakes its head)
+    const float e = LK_IN(0), up = 11 * (1 - cv_back(run(at + 14, 14)));
+    const unsigned c = bad > 0 ? mix_col(ACC, RGBA(255, 86, 96, 255), cv_01(bad * 2)) : ACC;
+    GROUP(shake, 16 * (1 - e), 0.8f + 0.2f * cv_back(run(at, 22)), cx, 170, e);
+    SOFT(1);
+    glow(cx, 172, 84 + 6 * wave(0.045f, 0), with_alpha(c, 60));
+    circle(cx, 170, 48, with_alpha(c, 60));
+    arc(cx, 158 - up, 12.5f, 3.5f, 0.75f, 1.25f, c);
+    rrect_round(cx - 16, 158 - up, 7, 10 + up, 3, c); rrect_round(cx + 9, 158 - up, 7, 10, 3, c);
+    rrect(cx - 22, 162, 44, 36, 6, c);
+    circle(cx, 177, 4.5f, with_alpha(BG, 230)); rrect_round(cx - 1.75f, 178, 3.5f, 11, 1.7f, with_alpha(BG, 230));
+  }
+  { const float e = LK_IN(5); GROUP(0, 16 * (1 - e), 1, 0, 0, e); text_center(cx, 260, TEXT, 26, "This vault is Untraceable"); text_center(cx, 292, DIM, 17, "Its files stay encrypted on the card. Enter its password to open it."); }
+  for (int b = 0; b < 2; b++) {
+    const int y = b ? 396 : 330, h = b ? 44 : 52, down = in.touching && !in.moved && in.down_x >= cx - 140 && in.down_x < cx + 140 && in.down_y >= y && in.down_y < y + h;
+    const float e = LK_IN(10 + b * 4);
+    GROUP(0, 16 * (1 - e), sink(key_of(49, b, 1), down), cx, y + h / 2, e);
+    rrect(cx - 140, y, 280, h, h / 2, b ? SURF : ACC);
+    if (!b) sheen(cx - 140, y, 280, h, h / 2, 1, 0.55f, 40);
+    text_center(cx, y + h / 2 + (b ? 6 : 7), b ? DIM : RGBA(20, 12, 16, 255), b ? 17 : 20, b ? "Another vault" : "Enter the password");
+  }
+  #undef LK_IN
 #ifdef LV_DEBUG
   // (debug builds only: the emulator's keyboard can't be typed into by a script)
   FILE *dp = fopen(DATA "/debug_password.txt", "r");
@@ -126,8 +142,38 @@ static void fl_liquid(float ox, float oy, float level, float amp, float k, float
   }
 }
 static unsigned splash_restore_acc, splash_restore_text;
-static void draw_splash(const char *line, int alpha) {
+// The icon, filled: from a wave down to its foot, as one shape (it was a draw for each column, 560 a frame). y0: how high
+// it stands; amp, k, ph: the wave; tilt: how much it leans; sc: the icon's size
+static float fl_wave(float x, float y0, float amp, float k, float ph, float tilt) { return fminf(FL_H, fmaxf(0, y0 + amp * sinf(k * x + ph) + tilt * (x - FL_W / 2.0f))); }
+static void fl_fill(float ox, float oy, float sc, float y0, float amp, float k, float ph, float tilt, unsigned c) {
+  enum { STEP = 5, N = FL_W / STEP + 1 };
+  vita2d_texture_vertex *v = vita2d_pool_memalign(N * 2 * sizeof *v, 16);
+  if (!v) return;
+  for (int j = 0; j < N; j++) {
+    const float x = j * STEP, y = fl_wave(x, y0, amp, k, ph, tilt);
+    v[j * 2] = (vita2d_texture_vertex){ox + x * sc, oy + y * sc, 0.5f, x / FL_W, y / FL_H};
+    v[j * 2 + 1] = (vita2d_texture_vertex){ox + x * sc, oy + FL_H * sc, 0.5f, x / FL_W, 1};
+  }
+  vita2d_draw_array_textured(fl_tex, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, N * 2, c);
+}
+// (and the light on its crest, where that's inside the icon)
+static void fl_crest(float ox, float oy, float sc, float y0, float amp, float k, float ph, float tilt, unsigned c) {
+  static Rib p[FL_W / 5 + 1];
+  int n = 0;
+  for (int x = 0; x <= FL_W; x += 5) {
+    const int in_ = x < FL_W ? x : FL_W - 1;
+    const float y = fl_wave(x, y0, amp, k, ph, tilt), on = fl_in_top[in_] < 0 ? 0 : cv_01((y - fl_in_top[in_] - 1) / 6) * cv_01((fl_in_bot[in_] - 1 - y) / 6);
+    if (on > 0) p[n++] = (Rib){ox + x * sc, oy + y * sc, 0, 1, 0.9f * on};
+    else if (n > 1) break;
+    else n = 0;
+  }
+  if (n > 1) ribbon(p, n, c);
+}
+// (done: the vault is open, the bar goes all the way; the whole of it fades with its group)
+static void draw_splash(const char *line, int done) {
+  enum { alpha = 255 };
   make_flask();
+  live();
   float t = frame_no / 60.0f;
   // (the launch picture's and the LiveArea poster's colours: a deep plum fading to near-black, the
   //  liquid their rose, so moving from one to the other isn't a jump)
@@ -137,6 +183,7 @@ static void draw_splash(const char *line, int alpha) {
   grad(0, 0, W, H, SP_TOP, alpha, 0, 0);
   // the heart comes in (rising, a little spring), then beats now and then, softly
   float in_t = fminf(1.0f, frame_no / 30.0f);
+  SOFT(1);
   float spring = 1.0f - expf(-5.0f * in_t) * cosf(7.0f * in_t);
   // (the heart, the pill and the line together, centred down the screen)
   float ox = W / 2.0f - FL_W / 2.0f, oy = 74 + (1 - spring) * 30;
@@ -144,8 +191,8 @@ static void draw_splash(const char *line, int alpha) {
   // (how far along: the bar and, with the icon, how full it is. It eases towards full while the vault
   //  opens, and goes all the way once it's open)
   static float shown_f;
-  { float target = alpha < 255 ? 1.0f : 0.92f * (1 - expf(-t / 1.4f));
-    shown_f += (target - shown_f) * (alpha < 255 ? 0.25f : 0.08f); }
+  { float target = done ? 1.0f : 0.92f * (1 - expf(-t / 1.4f));
+    shown_f += (target - shown_f) * ease(done ? 0.25f : 0.08f); }
   pk_stripes_over(t, with_alpha(SP_ROSE, 9 * alpha / 255)); // (the picker's stripes, barely there)
   if (fl_tex && fl_logo) {
     float cx = ox + FL_W / 2.0f;
@@ -156,18 +203,10 @@ static void draw_splash(const char *line, int alpha) {
     vita2d_draw_texture_tint_scale(fl_tex, cx - FL_W * bs / 2, oy + FL_H / 2.0f - FL_H * bs / 2, bs, bs, RGBA(70, 34, 54, fa * 230 / 255));
     // the fill: the icon in its own colours below the wave, a darker wave just behind it
     float span = fl_tip - fl_top_y, level = fl_tip - span * (0.08f + 0.92f * shown_f);
-    float tilt = 0.06f * sinf(t * 1.7f);
-    for (int x = 0; x < FL_W; x++) {
-      if (fl_in_top[x] < 0) continue;
-      float wb = level - 6 + 5 * sinf(0.040f * x - t * 2.6f + 1.3f) + tilt * 0.7f * (x - FL_W / 2.0f);
-      float wf = level + 6 * sinf(0.034f * x + t * 3.1f) - tilt * (x - FL_W / 2.0f);
-      float tb = fmaxf(0, floorf(wb)), tf = fmaxf(0, floorf(wf));
-      float px = cx - FL_W * bs / 2 + x * bs, py = oy + FL_H / 2.0f - FL_H * bs / 2;
-      if (tb < tf) vita2d_draw_texture_tint_part_scale(fl_tex, px, py + tb * bs, x, tb, 1, tf - tb, bs, bs, with_alpha(mix_col(SP_DEEP, TEXT, 0.15f), fa));
-      if (tf < FL_H) vita2d_draw_texture_tint_part_scale(fl_tex, px, py + tf * bs, x, tf, 1, FL_H - tf, bs, bs, RGBA(255, 255, 255, fa));
-      // (the wave's crest, lit)
-      if (wf > fl_in_top[x] + 1 && wf < fl_in_bot[x] - 1) vita2d_draw_rectangle(px, py + wf * bs, bs, 1.5f, RGBA(255, 230, 238, fa * 150 / 255));
-    }
+    const float tilt = 0.06f * sinf(t * 1.7f), fx = cx - FL_W * bs / 2, fy = oy + FL_H / 2.0f - FL_H * bs / 2;
+    fl_fill(fx, fy, bs, level - 6, 5, 0.040f, 1.3f - t * 2.6f, tilt * 0.7f, with_alpha(mix_col(SP_DEEP, TEXT, 0.15f), fa));
+    fl_fill(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 255, 255, fa));
+    fl_crest(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 230, 238, fa * 170 / 255));
     // bubbles rising through the filled part
     for (int k = 0; k < 7; k++) {
       float sp = 0.32f + 0.08f * k, ph = fmodf(t * sp + k * 0.37f, 1.0f);
@@ -216,19 +255,19 @@ static void draw_splash(const char *line, int alpha) {
     glow(hx, hy, ph / 2 + 12 + 6 * hb, RGBA(255, 196, 216, ta * 150 / 255));
     circle(hx, hy, ph / 2 - 1, RGBA(255, 236, 242, ta));
     char pc[8]; snprintf(pc, sizeof pc, "%d%%", (int)(fminf(1, shown_f) * 100 + 0.5f));
-    text((int)(px + pw + 14), (int)(py + 12), with_alpha(TEXT, ta * 180 / 255), 15, pc);
+    text(roundf(px + pw + 14), roundf(py + 12), with_alpha(TEXT, ta * 180 / 255), 15, pc);
   }
   splash_restore_acc = keep_acc; splash_restore_text = keep_text;
   char msg[96];
   snprintf(msg, sizeof msg, "%s", line);
   size_t n = strlen(msg);
   if (n >= 3 && !strcmp(msg + n - 3, "\u2026")) msg[n - 3] = 0;
-  int w = text_w(24, msg), dots = (int)(t * 2.5f) % 4;
+  const int w = text_w(24, msg);
   float lx = W / 2.0f - (w + 40) / 2.0f, ly = oy + FL_H + 88;
-  text((int)lx, (int)ly, with_alpha(TEXT, ta), 24, msg);
-  for (int k = 0; k < 3; k++) {
-    float on = k < dots ? 1 : 0.25f;
-    circle(lx + w + 12 + k * 13, ly - 7, 4.0f, with_alpha(TEXT, (int)(ta * on)));
+  text(roundf(lx), roundf(ly), with_alpha(TEXT, ta), 24, msg);
+  for (int k = 0; k < 3; k++) { // (three dots, each hopping up and lighting in its turn)
+    const float on = cv_bump(cv_part(fmodf(t * 0.9f, 1), k * 0.16f, 0.42f + k * 0.16f));
+    circle(lx + w + 12 + k * 13, ly - 7 - 5 * on, 4.0f, with_alpha(TEXT, (int)(ta * (0.3f + 0.7f * on))));
   }
   ACC = splash_restore_acc; TEXT = splash_restore_text; // (the app's own colours back)
 }
@@ -241,7 +280,7 @@ static void draw_unlocking(int stage) {
     text_center(W / 2, H / 2 + 40, DIM, 16, stage ? "Opening the vault\u2026" : "Checking the password\u2026");
     return;
   }
-  draw_splash(stage ? "Opening the vault\u2026" : "Checking the password\u2026", 255);
+  draw_splash(stage ? "Opening the vault\u2026" : "Checking the password\u2026", 0);
 }
 
 static int set_sel, plan_sel;

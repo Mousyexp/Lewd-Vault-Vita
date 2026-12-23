@@ -579,12 +579,14 @@ int main(void) {
     fav_pop_draw(); // (a favourite just added: its hearts)
     // the loading screen at start, fading into whatever is behind it once the vault is open
     // (with a PIN the pad comes up as the loading screen ends: the heart fades into it, once)
-    if (splash_until && frame_no < splash_until + 24) {
+    if (splash_until && frame_no < splash_until + 26) {
       static int splash_over; // (the PIN pad has come: the loading screen isn't held up again)
       if (screen == S_PIN) splash_over = 1;
       if (!splash_over && frame_no >= splash_until && (screen == S_UNLOCKING || load_state == 1)) splash_until = frame_no + 1; // (still opening)
-      int a = frame_no < splash_until ? 255 : (int)(255 * (splash_until + 24 - frame_no) / 24.0f);
-      if (screen != S_LOCKED || frame_no < splash_until) draw_splash(screen == S_LOCKED ? "Untraceable vault" : "Opening the vault\u2026", a);
+      const float u = frame_no < splash_until ? 0 : run(splash_until, 26);
+      if (!u) turn_rise(); // (the vault comes up from behind it as it's gone through)
+      GROUP(0, 0, 1 + 0.14f * cv_in2(u), W / 2, H / 2, 1 - cv_soft(u));
+      draw_splash(screen == S_LOCKED ? "Untraceable vault" : "Opening the vault\u2026", frame_no >= splash_until);
     }
     if (screen == S_PIN) pin_was_shown = 1;
     { // (a big delete's files going, on the writer thread: how many are left, in the message pill, kept up)
@@ -605,12 +607,9 @@ int main(void) {
     cel_draw();
     message_draw();
     ev_watch();
-    if (beat_at && frame_no - beat_at < 64) { // (a heart given: the screen beats pink twice, lub-dub)
-      float u = (frame_no - beat_at) / 64.0f, b = 0;
-      float p1 = u / 0.18f, p2 = (u - 0.28f) / 0.18f;
-      if (p1 >= 0 && p1 < 1) b = sinf(p1 * 3.14159f);
-      if (p2 >= 0 && p2 < 1) b = fmaxf(b, 0.8f * sinf(p2 * 3.14159f));
-      b *= 1 - u * 0.5f;
+    if (beat_at && run(beat_at, 64) < 1) { // (a heart given: the screen beats pink twice, lub-dub)
+      const float u = run(beat_at, 64), b = fmaxf(cv_bump(cv_part(u, 0, 0.2f)), 0.8f * cv_bump(cv_part(u, 0.27f, 0.5f))) * (1 - u * 0.5f);
+      SOFT(1);
       vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(95 * b)));
       heart(W / 2, H / 2, 40 + 30 * b, RGBA(255, 120, 170, (int)(170 * b)));
     } else beat_at = 0;
@@ -675,6 +674,7 @@ int main(void) {
       if (load_state == 0) start_load(vault.untraceable && !vault.has_key);
       else if (load_state == 4 || load_state == 5) {
         say(load_state == 4 ? "That password isn't right" : "The vault's password check is missing");
+        if (load_state == 4) locked_bad = now_at();
         load_state = 0;
         screen = S_LOCKED;
       } else if (load_state == 2 || load_state == 3) finish_open();

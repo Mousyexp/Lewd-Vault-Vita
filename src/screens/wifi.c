@@ -728,13 +728,11 @@ static void wf_take(void) {
 
 static void draw_wifi(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
-  float t = frame_no * 0.016f;
   static unsigned seen, born;
-  if (fresh(&seen)) born = frame_no;
-  #define WF_IN(d) cv_out3((frame_no - born - (d)) / 16.0f)
-  pk_stripes(t, 255);
-  { float e = WF_IN(0); int a = (int)(255 * e);
-    page_title2(30 - (1 - e) * 20, 66, "Wi-Fi Transfer", 1, 4, 0, a); } // (a heart on each i)
+  if (fresh(&seen)) born = now_at();
+  #define WF_IN(d) cv_out3(run(born + (d), 18))
+  pk_stripes(pk_t(), 255);
+  { const float e = WF_IN(0); GROUP((e - 1) * 20, 0, 1, 0, 0, e); page_title2(30, 66, "Wi-Fi Transfer", 1, 4, 0, 255); } // (a heart on each i)
   if (!wf_run && !wf_last[0]) wf_start();
   { // (a phone or PC with the page open: said once as it comes and goes, and a pill at the top right while it's there)
     static int was;
@@ -750,16 +748,17 @@ static void draw_wifi(void) {
       say(m);
       was = on;
     }
-    if (on) {
-      float e = WF_IN(2);
-      int pa = (int)(255 * e);
+    const float e = follow_from(key_of(51, 1, 1), 0, on, 0.26f); // (it comes in from the side, and goes the same way)
+    if (e > 0 && who[0]) {
+      const int pa = 255;
       char m[64];
       snprintf(m, sizeof m, "%s is connected", who);
       int pw = text_w(15, m) + 44, px = W - 20 - pw;
-      float g = 0.5f + 0.5f * sinf(t * 3.0f);
+      const float g = 0.5f + 0.5f * wave(0.048f, 0);
+      GROUP((1 - e) * (pw + 24), 0, 1, 0, 0, cv_01(e * 1.5f));
       rrect_round(px, 44, pw, 32, 16, RGBA(255, 255, 255, 26 * pa / 255));
       sheen(px, 44, pw, 32, 16, 0, 0.6f, 32 * pa / 255);
-      circle(px + 14, 60, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255));
+      { SOFT(1); circle(px + 14, 60, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255)); }
       circle(px + 14, 60, 3, RGBA(111, 227, 167, pa));
       text(px + 26, 65, with_alpha(TEXT, pa), 15, m);
     }
@@ -768,13 +767,15 @@ static void draw_wifi(void) {
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
   if (qr) { // (the code on a glass card, coming up)
-    float e = WF_IN(4), dy = (1 - cv_back(e)) * 30;
-    ob_glass(20, 92 + dy, 316, 316, 24, (int)(255 * e));
-    if (e > 0.5f) draw_qr(url, 28, 100 + (int)dy, 300);
+    const float e = WF_IN(4);
+    GROUP(0, 0, 0.88f + 0.12f * cv_back(run(born + 4, 24)), 178, 250, e);
+    ob_glass(20, 92, 316, 316, 24, 255);
+    draw_qr(url, 28, 100, 300);
   }
-  int x = qr ? 356 : 20, cw = W - x - 20;
-  float e = WF_IN(8), cx = x + (1 - cv_back(e)) * 40;
-  int a = (int)(255 * e);
+  const int x = qr ? 356 : 20, cw = W - x - 20;
+  const float e = WF_IN(8), cx = x;
+  enum { a = 255 };
+  GROUP_AS(card, grp_with((1 - e) * 40, 0, 1, 0, 0, e));
   ob_glass(cx, 92, cw, 316, 24, a);
   static int online = 1;
   if (every(60)) online = lv_net_online(); // (once a second, not every frame)
@@ -785,7 +786,7 @@ static void draw_wifi(void) {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
     { // (the address: a pill of the accent, a light breathing round it)
       int uw = text_w(28, url) + 40;
-      float g = 0.5f + 0.5f * sinf(t * 2.4f);
+      const float g = 0.5f + 0.5f * wave(0.038f, 0);
       glow_box(lx, 146, uw, 44, 22, 12, with_alpha(ACC, (int)((60 + 60 * g) * a / 255)));
       rrect_round(lx, 146, uw, 44, 22, with_alpha(ACC, a));
       sheen(lx, 146, uw, 44, 22, 0, 0.6f, 80 * a / 255);
@@ -794,8 +795,13 @@ static void draw_wifi(void) {
     text((int)lx, 222, with_alpha(DIM, a), 17, "(or scan the code) and send pictures and videos.");
     char b[200];
     snprintf(b, sizeof b, "They go into “%s”  ·  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
-    icon("save", lx + 10, 258, with_alpha(ACC, a));
-    text_fit((int)lx + 30, 264, with_alpha(TEXT, a), 17, b, cw - 60);
+    { // (one more in: the count rolls on, and the mark pops)
+      static int got_was; static unsigned got_at;
+      if (wf_got != got_was) { if (wf_got > got_was) got_at = now_at(); got_was = wf_got; }
+      pop_ring_at(got_at, lx + 10, 258, 12, ACC);
+      { GROUP(0, 0, pop_sc_at(got_at), lx + 10, 258, 1); icon("save", lx + 10, 258, ACC); }
+      if (text_w(17, b) <= cw - 60) roll_text(key_of(51, 2, 1), lx + 30, 264, TEXT, 17, b, 0); else text_fit((int)lx + 30, 264, TEXT, 17, b, cw - 60);
+    }
     if (wf_busy && wf_total > 0) {
       float f = (float)wf_bytes / (float)wf_total;
       pill_progress(lx, 282, cw - 44, 20, f, a);
@@ -813,11 +819,12 @@ static void draw_wifi(void) {
       text((int)lx + 30, 358, with_alpha(DIM, a), 15, pl);
       int tx = (int)lx + 30 + text_w(15, pl) + 12;
       rrect_round(tx, 336, pw, 32, 16, RGBA(255, 255, 255, 30 * a / 255));
-      text(tx + 14, 360, with_alpha(TEXT, a), 22, pc);
+      code_text(born + 16, tx + 14, 360, TEXT, 22, pc);
     }
     icon("lock", lx + 10, 388, with_alpha(FAINT, a));
     text_fit((int)lx + 30, 394, with_alpha(FAINT, a), 14, "Only with this code can the vault be read. The Vita stays awake.", cw - 60);
   }
+  grp_back_to(&card);
   { // (○ stops it, shown as the pad's button)
     int bw = text_w(15, "Stop and go back");
     text(W - 30 - bw, 436, with_alpha(DIM, a), 15, "Stop and go back");

@@ -272,7 +272,7 @@ static int sel_in_view(const void *grid, int sel, float scroll, float view_h) {
 // A line with a number in it: when it changes, only the part of it that did rolls over to the new one, up for more
 // and down for less. Kept by a key of its own; x is where it begins (align 0), its middle (0.5) or its end (1).
 static void roll_text(unsigned key, float x, float y, unsigned col, int size, const char *s, float align) {
-  typedef struct { unsigned key, seen, at; int up; char now[40], was[40]; } Roll;
+  typedef struct { unsigned key, seen, at; int up; char now[96], was[96]; } Roll;
   static Roll r[16];
   int at = -1, old = 0;
   for (int k = 0; k < 16; k++) { if (r[k].seen && r[k].key == key) at = k; if (r[k].seen < r[old].seen) old = k; }
@@ -288,7 +288,7 @@ static void roll_text(unsigned key, float x, float y, unsigned col, int size, co
   while (p && ((unsigned char)n[p] & 0xC0) == 0x80) p--;
   while (q < nn - p && q < nw - p && n[nn - 1 - q] == w[nw - 1 - q]) q++;
   while (q && ((unsigned char)n[nn - q] & 0xC0) == 0x80) q--;
-  char a[40], b[40], c[40];
+  char a[96], b[96], c[96];
   snprintf(a, sizeof a, "%.*s", (int)p, n); snprintf(b, sizeof b, "%.*s", (int)(nn - p - q), n + p); snprintf(c, sizeof c, "%.*s", (int)(nw - p - q), w + p);
   const float e = cv_out3(u), wa = text_w(size, a), wm = cv_mix(text_w(size, c), text_w(size, b), e), lift = size * 0.75f * o->up;
   SOFT(1);
@@ -297,6 +297,18 @@ static void roll_text(unsigned key, float x, float y, unsigned col, int size, co
   { GROUP(0, -lift * e, 1, 0, 0, 1 - e); text(x + wa, y, col, size, c); }
   { GROUP(0, lift * (1 - e), 1, 0, 0, e); text(x + wa, y, col, size, b); }
   text(x + wa + wm, y, col, size, n + nn - q);
+}
+// A code, its letters popping in one after another since `at`
+static void code_text(unsigned at, float x, float y, unsigned col, int size, const char *s) {
+  const int n = (int)strlen(s);
+  if (run(at, 16 + n * 3) >= 1) { text(x, y, col, size, s); return; }
+  SOFT(1);
+  for (int k = 0; k < n; k++) { // (letters and digits only: a byte each)
+    char c[2] = {s[k], 0};
+    const float w = text_w(size, c), u = run(at + (unsigned)(k * 3), 16);
+    { GROUP(0, 0, 0.4f + 0.6f * cv_back(u), x + w / 2, y - size * 0.36f, cv_01(u * 2)); text(x, y, col, size, c); }
+    x += w;
+  }
 }
 // (a small button pressed: it squeezes in, springs back a little past its size and settles, and a ring
 //  of its colour spreads out from it and fades)
@@ -308,16 +320,6 @@ static float pop_sc_at(unsigned at) {
   if (p < 0.15f) return 1 - 0.2f * cv_out2(p / 0.15f);
   float q = p - 0.15f;
   return 1 - 0.2f * expf(-q * 7) * cosf(q * 16);
-}
-// ---------- the light behind the chosen one of a few, side by side ----------
-// On its way to another its front edge goes first, so it stretches, and it draws together again as it gets there.
-typedef struct { Spring l, r; unsigned seen; } Slide; // (its two sides)
-static int slide_to(Slide *s, float x, float w) { // (1 while it's on its way)
-  const int here = s->seen && drawn_no - s->seen <= 2, right = x + w > s->r.x;
-  s->seen = drawn_no;
-  if (!here) { s->l = (Spring){x, 0}; s->r = (Spring){x + w, 0}; return 0; }
-  spring(&s->l, x, right ? 0.26f : 0.42f, 1, 0.2f); spring(&s->r, x + w, right ? 0.42f : 0.26f, 1, 0.2f);
-  return s->l.x != x || s->r.x != x + w;
 }
 // ---------- a page pulled down past its top ----------
 // The loading ring's dots come one by one as it's pulled; far enough, it pops, and let go then, the page is asked for

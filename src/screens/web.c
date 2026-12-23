@@ -3488,18 +3488,16 @@ static void draw_web(void) {
     if (in.pressed & SCE_CTRL_DOWN) wsel = grid_move(&wgrid, wsel, 1);
     if (in.pressed & SCE_CTRL_UP) wsel = grid_move(&wgrid, wsel, -1);
     // (the chosen card brought into sight by gliding the page there, not a jump)
-    static float glide_to = -1; static Spring glide_sp;
+    static Glide glide;
     if (wsel == before && nposts && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_RIGHT))) sfx_bump(); // (already at the end that way; ↓ at the bottom loads more)
     if (wsel != before && wsel < wgrid.n) {
       sfx(SFX_TICK);
       const Rect r = wgrid.r[wsel];
-      const float from = glide_to >= 0 ? glide_to : wscroll, to = r.y < from ? r.y : r.y + r.h > from + view_h ? r.y + r.h - view_h + 10 : -1;
-      if (to >= 0) { if (glide_to < 0) glide_sp.v = wscroll_v; glide_to = floorf(fminf(to, max_scroll)); }
+      glide_see(&glide, wscroll, wscroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
     }
-    if (in.touching || glide_to > max_scroll) glide_to = -1;
+    if (in.touching) glide.on = 0;
     // (by a spring: held down, the D-pad moves the page on without a stop at every row)
-    if (glide_to >= 0) { glide_sp.x = wscroll; wscroll = spring(&glide_sp, glide_to, 0.24f, 1, 0.12f); wscroll_v = 0; if (wscroll == glide_to) glide_to = -1; }
-    else if (!in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
+    if (!glide_run(&glide, &wscroll, &wscroll_v, max_scroll) && !in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
     // pulled down past the top, and let go once the ring goes round: a fresh search
     if (pull_down(wscroll, TOP, nposts > 0)) { sfx(SFX_OPEN); say("Refreshing\u2026"); web_search(); }
   }

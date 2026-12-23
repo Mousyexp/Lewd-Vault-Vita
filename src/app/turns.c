@@ -38,6 +38,16 @@ static vita2d_texture *grab_rows(int y0, int y1) {
 static void grab_drawn(const vita2d_texture *t) { for (int k = 0; k < 2; k++) if (t == &grabs[k].v) grabs[k].used = drawn_no; }
 static Grab *grab_of(const vita2d_texture *t) { return t == &grabs[0].v ? &grabs[0] : &grabs[1]; }
 
+// What stood in one part of the page (*was: a grab_rows of it), going as something else comes in there: u: how far
+// that has come, 0 to 1; dx: how far along the old goes on its way out
+static void old_part(vita2d_texture **was, float u, float dx, float x, float y, float w, float h) {
+  if (!*was || u >= 1) { *was = NULL; return; }
+  CLIP(x, y, x + w, y + h);
+  GROUP(dx * cv_out3(u), 0, 1, 0, 0, 1 - cv_out3(cv_part(u, 0, 0.75f)));
+  vita2d_draw_texture_tint_part(*was, x, y, x, y, w, h, 0xFFFFFFFFu);
+  grab_drawn(*was);
+}
+
 // ---------- a window's backdrop ----------
 // What was on screen, blurred, then dimmed. It's blurred on a thread of its own (some 30 ms of work: on the drawing
 // thread it was two frames lost just as a window began to open) and comes up under the window a moment after the dim.
@@ -271,13 +281,14 @@ static void win_end(int turned) {
 // ---------- one page giving way to the next ----------
 // Between the bar's tabs, and the Browser's kinds, the pages pass sideways, the way the bar's capsule goes; a page
 // further in comes up from a little behind and the way back is the reverse. The new page is drawn as always, on
-// its way to its place; the old one, a picture now, is over it, going and thinning away. Never to or from the cover, the
-// calculator, the PIN pad or an untraceable vault's lock: those are there at once, with nothing of what was.
-enum { TURN_NONE, TURN_SIDE, TURN_IN, TURN_OUT, TURN_CIRCLE, TURN_CIRCLE_BACK, TURN_OWN }; // (OWN: the new page has a way in of its own)
+// its way to its place; the old one, a picture now, is over it, going and thinning away. The cover, the calculator, the
+// PIN pad and an untraceable vault's lock are there at once, with nothing of what was. On the way back from them the cover
+// is lifted off, as a phone's lock screen is; the others are gone, and the page comes up out of the background.
+enum { TURN_NONE, TURN_SIDE, TURN_IN, TURN_OUT, TURN_CIRCLE, TURN_CIRCLE_BACK, TURN_LIFT, TURN_THROUGH, TURN_OWN }; // (THROUGH: the loading screen, gone through; OWN: the new page has a way in of its own)
 #define TURN_LONG 20
-static struct { int kind, dir, bar; unsigned at, over; vita2d_texture *old; } turn; // (over: the frame the old page was drawn in last)
+static struct { int kind, dir, bar, bare; unsigned at, over; vita2d_texture *old; } turn; // (over: the frame the old page was drawn in last)
 static int turn_own; // (set before a change of page: the next page has a way in of its own)
-static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_UNLOCKING || s == S_LOCKED; }
+static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_LOCKED; }
 static int page_depth(int s) {
   switch (s) {
     case S_LIBRARY: case S_WEB: case S_VIDEOS: case S_MANGA: case S_SHOW: case S_SETTINGS: case S_PICK: return 0;
@@ -287,13 +298,16 @@ static int page_depth(int s) {
 }
 static int tab_of(int s) { const int keep = screen; screen = s; const int t = tab_of_screen(); screen = keep; return t; }
 static void turn_start(int from, int to) {
-  turn.at = 0; turn.old = NULL;
+  turn.at = 0; turn.old = NULL; turn.bare = 0;
   const int own = turn_own;
   turn_own = 0;
-  if (from == to || from < 0 || page_private(from) || page_private(to) || to == S_TEST || from == S_TEST) return;
+  if (from == to || from < 0 || page_private(to) || to == S_TEST || from == S_TEST) return;
   const int fd = page_depth(from), td = page_depth(to), ft_ = tab_of(from), tt = tab_of(to);
   turn.dir = 1; turn.bar = 0;
-  if (own) turn.kind = TURN_OWN;
+  if (page_private(from) && from != S_COVER) { turn.kind = TURN_IN; turn.at = frame_no > 1 ? frame_no - 1 : 1; return; }
+  if (from == S_COVER) turn.kind = TURN_LIFT;
+  else if (from == S_UNLOCKING) turn.kind = TURN_THROUGH;
+  else if (own) turn.kind = TURN_OWN;
   else if (from == S_LIBRARY && to == S_STATS) turn.kind = TURN_CIRCLE;
   else if (from == S_STATS && to == S_LIBRARY) turn.kind = TURN_CIRCLE_BACK;
   else if (!fd && !td && ft_ >= 0 && tt >= 0) {
@@ -304,6 +318,8 @@ static void turn_start(int from, int to) {
   turn.old = grab_rows(0, H);
   turn.at = frame_no > 1 ? frame_no - 1 : 1; // (on its way in its very first frame)
 }
+// (the loading screen over it goes: the page comes up from behind, nothing else over it)
+static void turn_rise(void) { turn.kind = TURN_THROUGH; turn.old = NULL; turn.bare = 1; turn.at = now_at(); }
 static float turn_u(void) { return turn.at ? run(turn.at, TURN_LONG) : 1; }
 // The new page's place, for the whole of its drawing
 static Group turn_page(void) {
@@ -313,6 +329,7 @@ static Group turn_page(void) {
   switch (turn.kind) {
     case TURN_SIDE: return grp_with(turn.dir * 70 * left, 0, 1, 0, 0, 1);
     case TURN_IN: return grp_with(0, 0, 1 - 0.045f * left, W / 2, H / 2, 1);
+    case TURN_LIFT: case TURN_THROUGH: return grp_with(0, 0, 1 - 0.07f * left, W / 2, H / 2, 1);
     case TURN_OUT: return grp_with(0, 0, 1 + 0.035f * left, W / 2, H / 2, 1);
   }
   return grp;
@@ -342,7 +359,7 @@ static void turn_circle(float r, int back, float a) {
 }
 // The old page over the new one: called where the tab bar's about to be drawn, or at the end of the page
 static void turn_old(void) {
-  if (!turn.at || turn.over == drawn_no || turn.kind == TURN_OWN) return;
+  if (!turn.at || turn.over == drawn_no || turn.kind == TURN_OWN || turn.bare) return;
   const float u = turn_u();
   turn.over = drawn_no;
   if (u >= 1) { turn.at = 0; turn.old = NULL; return; }
@@ -352,8 +369,14 @@ static void turn_old(void) {
   if (turn.kind == TURN_CIRCLE || turn.kind == TURN_CIRCLE_BACK) {
     const int back = turn.kind == TURN_CIRCLE_BACK;
     turn_circle(back ? 1120 - 1070 * cv_soft(u) : 50 + 1070 * cv_soft(u), back, 1);
+  } else if (turn.kind == TURN_LIFT) { // (up and away, the page under it dark at first)
+    const float up = H * cv_mix(cv_soft(u), cv_out3(u), 0.6f);
+    vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(150 * (1 - cv_out2(u)))));
+    GROUP(0, -up, 1, 0, 0, 1);
+    vita2d_draw_texture(turn.old, 0, 0);
+    grad(0, H, W, 36, RGBA(0, 0, 0, 255), 110, 0, 0);
   } else {
-    GROUP(turn.kind == TURN_SIDE ? -turn.dir * 50 * e : 0, 0, turn.kind == TURN_IN ? 1 + 0.04f * e : turn.kind == TURN_OUT ? 1 - 0.045f * e : 1, W / 2, H / 2, 1);
+    GROUP(turn.kind == TURN_SIDE ? -turn.dir * 50 * e : 0, 0, turn.kind == TURN_IN ? 1 + 0.04f * e : turn.kind == TURN_THROUGH ? 1 + 0.16f * e : turn.kind == TURN_OUT ? 1 - 0.045f * e : 1, W / 2, H / 2, 1);
     turn_picture(1 - cv_out3(cv_part(u, 0, 0.8f)));
   }
   grab_drawn(turn.old);

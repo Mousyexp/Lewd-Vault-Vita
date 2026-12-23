@@ -14,6 +14,7 @@ static double calc_acc;
 static char calc_op;
 static int calc_fresh = 1, calc_sel = 12;
 static unsigned calc_hold;
+static char calc_asked[16]; // (typed before an =: whether it's the PIN is being worked out, pin.c's pin_hash_of)
 static void calc_show(double v) {
   if (fabs(v) >= 1e12 || (v != 0 && fabs(v) < 1e-6)) snprintf(calc_disp, sizeof calc_disp, "%.6g", v);
   else { snprintf(calc_disp, sizeof calc_disp, "%.10f", v); char *e = calc_disp + strlen(calc_disp) - 1; while (*e == '0') *e-- = 0; if (*e == '.') *e = 0; }
@@ -23,7 +24,7 @@ static double calc_apply(double a, char op, double b) {
   switch (op) { case '+': return a + b; case '-': return a - b; case '*': return a * b; case '/': return b != 0 ? a / b : NAN; }
   return b;
 }
-static void calc_reset(void) { strcpy(calc_disp, "0"); calc_typed[0] = 0; calc_acc = 0; calc_op = 0; calc_fresh = 1; }
+static void calc_reset(void) { strcpy(calc_disp, "0"); memset(calc_typed, 0, sizeof calc_typed); memset(calc_asked, 0, sizeof calc_asked); calc_acc = 0; calc_op = 0; calc_fresh = 1; }
 static int calc_return;
 static void calc_open(int from) { calc_return = from; calc_reset(); screen = S_CALC; }
 static void calc_leave(void) {
@@ -47,21 +48,7 @@ static void calc_key(const char *k) {
   else if (c == '%') calc_show(atof(calc_disp) / 100);
   else if (c == '=') {
     // the PIN, then =: back in (the digits typed since the last operator or clear)
-    if (pin.on && calc_typed[0]) {
-      char h[65];
-      pin_hash(calc_typed, pin.salt, h);
-      // (the PIN or the decoy's: opened as the PIN pad opens it, its own way)
-      if (!strcmp(h, pin.hash) || (pin.decoy_hash[0] && !strcmp(h, pin.decoy_hash))) {
-        char typed[16];
-        snprintf(typed, sizeof typed, "%s", calc_typed);
-        int back = calc_return;
-        calc_reset();
-        pin_lock(back); // (the pad, its typing cleared)
-        snprintf(pin_typed, sizeof pin_typed, "%s", typed);
-        pin_try();      // (and at once: its welcome, then in)
-        return;
-      }
-    }
+    if (pin.on && calc_typed[0] && strlen(calc_typed) <= 6) memcpy(calc_asked, calc_typed, sizeof calc_asked);
     if (calc_op) { double r = calc_apply(calc_acc, calc_op, atof(calc_disp)); if (isnan(r)) strcpy(calc_disp, "Error"); else calc_show(r); calc_op = 0; }
     calc_fresh = 1;
     calc_typed[0] = 0;
@@ -76,6 +63,21 @@ static void calc_key(const char *k) {
   }
 }
 static void draw_calc(void) {
+  char h[65];
+  if (calc_asked[0] && pin_hash_of(calc_asked, h)) {
+    // (the PIN or the decoy's: opened as the PIN pad opens it, its own way)
+    char typed[16];
+    memcpy(typed, calc_asked, sizeof typed);
+    memset(calc_asked, 0, sizeof calc_asked);
+    if (pin_right(h)) {
+      int back = calc_return;
+      calc_reset();
+      pin_lock(back); // (the pad, its typing cleared)
+      snprintf(pin_typed, sizeof pin_typed, "%s", typed);
+      pin_try();      // (and at once: its welcome, then in)
+      return;
+    }
+  }
   // (a plain system-looking calculator: black, grey keys, orange operators)
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
   static const char *keys[20] = {"C", "±", "%", "÷", "7", "8", "9", "×", "4", "5", "6", "-", "1", "2", "3", "+", "0", "", ".", "="}; // (0 is two keys wide)
@@ -98,11 +100,11 @@ static void draw_calc(void) {
     unsigned bg = op ? RGBA(255, 159, 10, 255) : top ? RGBA(165, 165, 165, 255) : RGBA(51, 51, 51, 255);
     if (k == calc_sel) bg = op ? RGBA(255, 200, 120, 255) : RGBA(110, 110, 110, 255);
     int held = in.touching && in.tx >= x && in.tx < x + w && in.ty >= y && in.ty < y + kh;
-    float lit = held ? 1 : key_at[k] && frame_no - key_at[k] < 14 ? 1 - (frame_no - key_at[k]) / 14.0f : 0;
+    float lit = held ? 1 : key_at[k] ? 1 - run(key_at[k], 14) : 0;
     if (lit > 0) bg = mix_col(bg, RGBA(255, 255, 255, 255), (op ? 0.35f : 0.3f) * lit);
     rrect(x, y, w, kh, kh / 2, bg);
     text_center(x + w / 2, y + kh / 2 + 12, top ? RGBA(0, 0, 0, 255) : RGBA(255, 255, 255, 255), 32, keys[k]);
-    if (hit(x, y, w, kh)) { calc_sel = k; key_at[k] = frame_no ? frame_no : 1; calc_key(keys[k]); }
+    if (hit(x, y, w, kh)) { calc_sel = k; key_at[k] = now_at(); calc_key(keys[k]); }
   }
   // the D-pad goes round the keys, ✕ presses
   int col = calc_sel % 4, row = calc_sel / 4;
@@ -112,8 +114,8 @@ static void draw_calc(void) {
   if (in.pressed & SCE_CTRL_UP) row = (row + 4) % 5;
   calc_sel = row * 4 + col;
   if (calc_sel == 17) calc_sel = (in.pressed & SCE_CTRL_RIGHT) ? 18 : 16; // (the 0's second half)
-  if (in.pressed & SCE_CTRL_CROSS) { key_at[calc_sel] = frame_no ? frame_no : 1; calc_key(keys[calc_sel]); }
-  if (in.pressed & SCE_CTRL_CIRCLE) { key_at[0] = frame_no ? frame_no : 1; calc_key("C"); }
+  if (in.pressed & SCE_CTRL_CROSS) { key_at[calc_sel] = now_at(); calc_key(keys[calc_sel]); }
+  if (in.pressed & SCE_CTRL_CIRCLE) { key_at[0] = now_at(); calc_key("C"); }
 }
 
 // ---------- touch lock ----------
@@ -138,14 +140,18 @@ static int touch_lock_filter(void) {
   return 1;
 }
 static void draw_touch_lock(void) {
-  if (!tl_on) return;
-  char b[48];
-  if (tl_until) { unsigned s = (tl_until - frame_no) / 60 + 1; snprintf(b, sizeof b, "Locked  %u:%02u", s / 60, s % 60); }
-  else snprintf(b, sizeof b, "Locked");
-  int w = text_w(15, b) + 52, x = W / 2 - w / 2, poked = frame_no - tl_poked < 40;
-  rrect(x, 8, w, 30, 15, RGBA(0, 0, 0, poked ? 220 : 150));
+  static Spring in_; static char b[48]; // (it comes down from the top, and goes back up)
+  const float u = spring(&in_, tl_on, 0.3f, 0.78f, 0.002f);
+  if (u <= 0.002f) return;
+  if (tl_on && tl_until) { unsigned s = (tl_until - frame_no) / 60 + 1; snprintf(b, sizeof b, "Locked  %u:%02u", s / 60, s % 60); }
+  else if (tl_on) snprintf(b, sizeof b, "Locked");
+  const int w = text_w(15, b) + 52, x = W / 2 - w / 2;
+  const float since = tl_poked ? run(tl_poked, 26) : 1, poked = on_off(key_of(43, 1, 1), tl_on && tl_poked && frame_no - tl_poked < 60);
+  GROUP(since < 1 ? sinf(since * 19) * 7 * (1 - since) : 0, (u - 1) * 52, 1, 0, 0, cv_01(u * 1.3f)); // (touched: it shakes its head)
+  rrect(x, 8, w, 30, 15, RGBA(0, 0, 0, (int)(150 + 70 * poked)));
   icon_sc("tlock", x + 20, 23, 0.8f, ACC);
-  text(x + 34, 29, TEXT, 15, b);
-  if (poked) text_center(W / 2, 56, with_alpha(TEXT, 200), 14, "Touch is locked · hold L and R to unlock");
-  if (tl_hold) { float f = (frame_no - tl_hold) / 60.0f; rrect(x, 40, w * (f > 1 ? 1 : f), 3, 1, ACC); }
+  roll_text(key_of(43, 2, 1), x + 34, 29, TEXT, 15, b, 0);
+  if (poked > 0) { GROUP(0, -8 * (1 - poked), 1, 0, 0, poked); text_center(W / 2, 56, with_alpha(TEXT, 200), 14, "Touch is locked \u00b7 hold L and R to unlock"); }
+  const float f = tl_hold ? run(tl_hold, 60) : 0;
+  if (f > 0) { SOFT(1); rrect_round(x, 40, fmaxf(3, w * f), 3, 1.5f, ACC); }
 }

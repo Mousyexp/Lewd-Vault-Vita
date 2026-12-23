@@ -6,11 +6,13 @@ static int *cl_order, cl_n, cl_k;   // the items to look at (never opened first,
 static unsigned char *cl_gone;      // per item: let go
 static int cl_ngone, cl_kept;
 static int cl_hist[64], cl_nhist;   // (for undo)
-static float cl_swipe, cl_swipe_y;
+static signed char cl_hway[64];     // (and the way each went: 0 kept, 1 let go, 2 hearted)
+static Spring cl_sx, cl_sy;         // (how far the card is from its place: under the finger, or on its way back)
+static Spring cl_up;                // (how far the card has come up from under the one before it: 0 to 1)
 static int cl_confirm;
-// (the card on its way off the screen after a decision: which way, how far along, which item)
-static float cl_fly_x, cl_fly_y, cl_fly_t;
-static int cl_fly_item = -1;
+// (the card on its way off the screen after a decision: since when, from where, how fast, which item)
+static struct { unsigned at; float x, y, vx, vy; int item; } cl_fly = {.item = -1};
+static unsigned cl_btn_at[3];       // (each button's last press)
 
 #define CL_PW (W - 160) // (the most room its picture has)
 #define CL_PH (H - 130)
@@ -25,7 +27,8 @@ static void clean_open(void) {
   cl_gone = calloc(vault.n + 1, 1);
   cl_score = malloc((vault.n + 1) * sizeof *cl_score);
   cl_n = cl_k = cl_ngone = cl_kept = cl_nhist = cl_confirm = 0;
-  cl_swipe = 0;
+  cl_sx = cl_sy = (Spring){0, 0}; cl_up = (Spring){0, 0};
+  cl_fly.at = 0; cl_fly.item = -1; memset(cl_btn_at, 0, sizeof cl_btn_at);
   if (!cl_order || !cl_gone || !cl_score) { say("Not enough memory"); return; }
   // (from the Library as it's filtered now: the ones looked at least, and rated lowest, first)
   for (int k = 0; k < nshown; k++) {
@@ -42,15 +45,19 @@ static void clean_open(void) {
 // gone: 1 let go, 0 keep, 2 keep and heart it (it sorts to Most loved)
 static void clean_next(int gone) {
   int i = cl_order[cl_k];
-  cl_fly_item = i; cl_fly_t = 0;
-  cl_fly_x = gone == 1 ? -1 : gone == 0 ? 1 : 0; cl_fly_y = gone == 2 ? -1 : 0;
+  static const signed char DX[3] = {1, -1, 0}, DY[3] = {0, 0, -1};
+  cl_fly.item = i; cl_fly.at = now_at();
+  cl_fly.x = cl_sx.x; cl_fly.y = fminf(0, cl_sy.x); // (from where the finger left it, at its speed or faster)
+  cl_fly.vx = DX[gone] * fmaxf(26, fabsf(cl_sx.v)); cl_fly.vy = DY[gone] * fmaxf(20, fabsf(cl_sy.v));
+  cl_up = (Spring){0.5f * cv_01(hypotf(cl_sx.x, cl_sy.x) / 260), 0};
+  cl_btn_at[gone == 1 ? 0 : gone == 2 ? 1 : 2] = now_at();
   if (gone == 1) { cl_gone[i] = 1; cl_ngone++; sfx(SFX_DELETE); }
   else if (gone == 2) { char now[40]; now_iso(now, sizeof now); lv_liked(&vault, &vault.items[i], now); cl_kept++; sfx(SFX_DONE); }
   else { cl_kept++; sfx(SFX_TICK); }
-  cl_swipe_y = 0;
-  if (cl_nhist < 64) cl_hist[cl_nhist++] = cl_k; else { memmove(cl_hist, cl_hist + 1, 63 * sizeof *cl_hist); cl_hist[63] = cl_k; }
+  if (cl_nhist == 64) { memmove(cl_hist, cl_hist + 1, 63 * sizeof *cl_hist); memmove(cl_hway, cl_hway + 1, 63); cl_nhist--; }
+  cl_hway[cl_nhist] = (signed char)gone; cl_hist[cl_nhist++] = cl_k;
   cl_k++;
-  cl_swipe = 0;
+  cl_sx = cl_sy = (Spring){0, 0};
   if (cl_k < cl_n) ask_big(cl_order[cl_k]);
 }
 // the ones let go, into _trash (from the end, so the numbers of the rest don't move under it)
@@ -62,73 +69,79 @@ static void clean_finish(void) {
   if (n) library_shrank();
   screen = S_LIBRARY;
 }
+// A card of it: its picture, sc times the size it has at rest, turned
+static void cl_card(vita2d_texture *t, float x, float y, float sc, float turned, int a) {
+  const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t), s = fminf(CL_PW / tw, CL_PH / th) * sc;
+  if (sc == 1 && turned == 0 && a == 255 && own_size(tw, th, tw * s, th * s)) { vita2d_draw_texture(t, on_px(x, tw) - tw / 2, on_px(y, th) - th / 2); return; }
+  vita2d_draw_texture_tint_scale_rotate(t, x, y, s, s, turned, RGBA(255, 255, 255, a));
+}
+static vita2d_texture *cl_pic(int i) { vita2d_texture *t = big_item == i ? big_tex : thumb_of(i); if (!t) { int w[1] = {i}; ask_thumbs(w, 1); } return t; }
 static void draw_clean(void) {
+  enum { CX = W / 2, CY = H / 2 - 20 };
+  const unsigned bad = RGBA(220, 70, 80, 255), good = RGBA(70, 190, 120, 255);
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
-  if (cl_confirm) {
-    char m[120];
-    snprintf(m, sizeof m, "Let %d go? They go into the vault's _trash (the PC can restore them).", cl_ngone);
-    text_center(W / 2, H / 2 - 30, TEXT, 20, m);
-    rrect(W / 2 - 230, H / 2, 220, 48, 24, RGBA(220, 70, 80, 255));
-    text_center(W / 2 - 120, H / 2 + 31, TEXT, 18, "✕ Let them go");
-    rrect(W / 2 + 10, H / 2, 220, 48, 24, SURF2);
-    text_center(W / 2 + 120, H / 2 + 31, TEXT, 18, "○ Keep them all");
-    if ((in.pressed & SCE_CTRL_CROSS) || hit(W / 2 - 230, H / 2, 220, 48)) { clean_finish(); return; }
-    if ((in.pressed & SCE_CTRL_CIRCLE) || hit(W / 2 + 10, H / 2, 220, 48)) { cl_confirm = 0; screen = S_LIBRARY; say("Nothing deleted"); }
-    return;
-  }
+  const Input all = in;
+  if (cl_confirm) in_none();
   if (cl_k >= cl_n) {
-    empty_mark(cl_n ? "big_check" : "big_tray", W / 2, H / 2 - 100, ACC);
-    text_center(W / 2, H / 2 - 20, TEXT, 22, cl_n ? "That's all of them" : "Nothing to look at here");
+    static unsigned seen, at;
+    if (fresh(&seen)) at = now_at();
+    const float e = cv_out3(run(at, 22));
+    GROUP(0, 16 * (1 - e), 1, 0, 0, e);
+    empty_mark(cl_n ? "big_check" : "big_tray", CX, H / 2 - 100, ACC);
+    text_center(CX, H / 2 - 20, TEXT, 22, cl_n ? "That's all of them" : "Nothing to look at here");
     char m[96];
     snprintf(m, sizeof m, "%d kept, %d to let go  ·  ✕ done  ·  △ undo", cl_kept, cl_ngone);
-    text_center(W / 2, H / 2 + 14, DIM, 16, m);
+    text_center(CX, H / 2 + 14, DIM, 16, m);
     if (in.pressed & SCE_CTRL_CROSS) { if (cl_ngone) cl_confirm = 1; else screen = S_LIBRARY; }
   } else {
-    int i = cl_order[cl_k];
-    vita2d_texture *t = big_item == i ? big_tex : thumb_of(i);
-    if (!t) { int w[1] = {i}; ask_thumbs(w, 1); }
-    // the next one, waiting under it (its thumbnail asked for now, so it's there when it comes up)
-    if (cl_k + 1 < cl_n) {
-      int j = cl_order[cl_k + 1];
-      vita2d_texture *tn = thumb_of(j);
-      if (!tn) { int w[1] = {j}; ask_thumbs(w, 1); }
-      else { float tw = vita2d_texture_get_width(tn), th = vita2d_texture_get_height(tn), s = fminf((W - 220) / tw, (H - 160) / th); vita2d_draw_texture_tint_scale(tn, W / 2 - tw * s / 2, H / 2 - 10 - th * s / 2, s, s, RGBA(255, 255, 255, 70)); }
-    }
+    const int i = cl_order[cl_k];
+    vita2d_texture *t = cl_pic(i);
     // the card follows the finger; let go of it far enough, or flicked, and it's decided (the
     // distance is read before it springs back)
     int decided = -1;
-    if (in.touching) { cl_swipe += in.drag_dx; cl_swipe_y += in.drag_dy; }
-    else {
+    if (in.touching) {
+      cl_sx = (Spring){cl_sx.x + in.drag_dx, in.drag_dx / ft}; cl_sy = (Spring){cl_sy.x + in.drag_dy, in.drag_dy / ft};
+    } else {
       float vx = in.flicked ? in.fvx : 0, vy = in.flicked ? in.fvy : 0;
-      if (cl_swipe < -140 || vx < -14) decided = 1;
-      else if (cl_swipe > 140 || vx > 14) decided = 0;
-      else if (cl_swipe_y < -120 || vy < -14) decided = 2;
-      cl_swipe *= decay(0.7f); cl_swipe_y *= decay(0.7f);
+      if (cl_sx.x < -140 || vx < -14) decided = 1;
+      else if (cl_sx.x > 140 || vx > 14) decided = 0;
+      else if (cl_sy.x < -120 || vy < -14) decided = 2;
+      else { spring(&cl_sx, 0, 0.3f, 0.62f, 0.05f); spring(&cl_sy, 0, 0.3f, 0.62f, 0.05f); }
     }
-    float f = cl_swipe / 300.0f;
-    if (t) {
-      float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-      float s = fminf(CL_PW / tw, CL_PH / th), cx = W / 2 + cl_swipe, cy = H / 2 - 20 + fminf(0, cl_swipe_y) + fabsf(cl_swipe) * 0.1f;
-      // (the one behind moves up into the gap as the last one flies off: from smaller and lower, to its place)
-      float up = cl_fly_item >= 0 && cl_fly_t < 1 ? cl_fly_t : 1; up = 1 - (1 - up) * (1 - up);
-      if (up == 1 && fabsf(cl_swipe) < 0.5f && fabsf(cl_swipe_y) < 0.5f && own_size(tw, th, tw * s, th * s)) { s = 1; f = 0; cx = on_px(W / 2, tw); cy = on_px(H / 2 - 20, th); }
-      s *= 0.86f + 0.14f * up;
-      vita2d_draw_texture_scale_rotate(t, cx, cy + (1 - up) * 24, s, s, f * 0.25f);
-    } else spinner(W / 2 + cl_swipe, H / 2, 22);
-    if (cl_swipe < -20) { int a = (int)fminf(220, -cl_swipe * 1.4f); text_center(W / 2 - 300, H / 2, RGBA(240, 80, 90, a), 30, "LET GO"); }
-    if (cl_swipe > 20) { int a = (int)fminf(220, cl_swipe * 1.4f); text_center(W / 2 + 300, H / 2, RGBA(90, 220, 140, a), 30, "KEEP"); }
-    if (cl_swipe_y < -20 && fabsf(cl_swipe) < 60) { int a = (int)fminf(220, -cl_swipe_y * 1.6f); heart(W / 2, 70, 16, with_alpha(ACC, a)); }
-    // three big round buttons along the foot, for a tap instead of a swipe
+    const float sx = cl_sx.x, sy = fminf(0, cl_sy.x), pulled = cv_01(hypotf(sx, sy) / 260);
+    // the next one, waiting under it (its thumbnail asked for now, so it's there when it comes up): it comes nearer
+    // as this one's pulled away
+    if (cl_k + 1 < cl_n) {
+      vita2d_texture *tn = cl_pic(cl_order[cl_k + 1]);
+      const float u = 0.5f * pulled;
+      if (tn) cl_card(tn, CX, CY + (1 - u) * 24, 0.86f + 0.14f * u, 0, (int)(40 + 150 * u));
+    }
     {
-      static const int bx[3] = {W / 2 - 150, W / 2, W / 2 + 150};
+      const float up = spring(&cl_up, 1, 0.3f, 0.8f, 0.002f);
+      if (t) cl_card(t, CX + sx, CY + sy + fabsf(sx) * 0.1f + (1 - up) * 24, 0.86f + 0.14f * up, sx / 300.0f * 0.25f, (int)(40 + 215 * cv_01(up)));
+      else spinner(CX + sx, H / 2, 22);
+    }
+    { // (what letting go of it now would do)
+      const float l = cv_01((-sx - 20) / 120), r = cv_01((sx - 20) / 120), h = fabsf(sx) < 60 ? cv_01((-sy - 20) / 100) : 0;
+      if (l > 0) { GROUP(0, 0, 0.7f + 0.3f * cv_back(l), CX - 300, H / 2 - 10, l); text_center(CX - 300, H / 2, RGBA(240, 80, 90, 235), 30, "LET GO"); }
+      if (r > 0) { GROUP(0, 0, 0.7f + 0.3f * cv_back(r), CX + 300, H / 2 - 10, r); text_center(CX + 300, H / 2, RGBA(90, 220, 140, 235), 30, "KEEP"); }
+      if (h > 0) { SOFT(1); heart(CX, 70, 10 + 8 * cv_back(h), with_alpha(ACC, (int)(235 * h))); }
+      // three big round buttons along the foot, for a tap instead of a swipe: each grows as the card goes its way
+      static const int bx[3] = {CX - 150, CX, CX + 150};
       static const char *bl[3] = {"Let go", "Heart", "Keep"};
-      unsigned bc[3] = {RGBA(220, 70, 80, 255), ACC, RGBA(70, 190, 120, 255)};
+      const unsigned bc[3] = {bad, ACC, good};
+      const float near_[3] = {l, h, r};
       for (int b = 0; b < 3; b++) {
-        circle(bx[b], H - 52, 30, with_alpha(SURF2, 230));
-        circle(bx[b], H - 52, 27, with_alpha(bc[b], 60));
-        if (b == 0) icon("xmark", bx[b], H - 52, bc[b]);
-        else if (b == 1) heart(bx[b], H - 52, 9, bc[b]);
-        else icon("chev_r", bx[b], H - 52, bc[b]);
+        const int down = in.touching && !in.moved && hypotf(in.down_x - bx[b], in.down_y - (H - 52)) < 34;
+        pop_ring_at(cl_btn_at[b], bx[b], H - 52, 28, bc[b]);
+        {
+          GROUP(0, 0, sink(key_of(47, b, 1), down) * pop_sc_at(cl_btn_at[b]) * (1 + 0.16f * near_[b]), bx[b], H - 52, 1);
+          circle(bx[b], H - 52, 30, with_alpha(SURF2, 230));
+          circle(bx[b], H - 52, 27, with_alpha(bc[b], (int)(60 + 100 * near_[b])));
+          if (b == 0) icon("xmark", bx[b], H - 52, bc[b]);
+          else if (b == 1) heart(bx[b], H - 52, 9, bc[b]);
+          else icon("chev_r", bx[b], H - 52, bc[b]);
+        }
         text_center(bx[b], H - 8, FAINT, 12, bl[b]);
         if (hit(bx[b] - 34, H - 86, 68, 68)) decided = b == 0 ? 1 : b == 1 ? 2 : 0;
       }
@@ -136,21 +149,22 @@ static void draw_clean(void) {
     const LvItem *it = &vault.items[i];
     char m[200];
     snprintf(m, sizeof m, "%d of %d  ·  seen %lld  ·  %d★  ·  %s", cl_k + 1, cl_n, lv_views_of(&vault, it), it->quality, it->category);
-    text_center(W / 2, 30, DIM, 15, m);
+    text_center(CX, 30, DIM, 15, m);
     text(16, H - 12, FAINT, 12, "\u2190 let go  \u2192 keep  \u2191 heart  \u25b3 undo  \u25cb finish");
-    if (decided >= 0) { clean_next(decided); return; }
-    if (in.pressed & SCE_CTRL_LEFT) { clean_next(1); return; }
-    if (in.pressed & SCE_CTRL_RIGHT) { clean_next(0); return; }
-    if (in.pressed & SCE_CTRL_UP) { clean_next(2); return; }
+    if (in.pressed & SCE_CTRL_LEFT) decided = 1;
+    else if (in.pressed & SCE_CTRL_RIGHT) decided = 0;
+    else if (in.pressed & SCE_CTRL_UP) decided = 2;
+    if (decided >= 0) { clean_next(decided); in.pressed = 0; in.tap = 0; }
   }
-  // the one just decided, flying off the way it went
-  if (cl_fly_item >= 0 && cl_fly_t < 1) {
-    vita2d_texture *ft = thumb_of(cl_fly_item);
-    cl_fly_t += 0.12f;
-    if (ft) {
-      float tw = vita2d_texture_get_width(ft), th = vita2d_texture_get_height(ft), s = fminf((W - 160) / tw, (H - 130) / th);
-      float e = cl_fly_t * cl_fly_t;
-      vita2d_draw_texture_tint_scale_rotate(ft, W / 2 + cl_fly_x * e * 900, H / 2 - 20 + cl_fly_y * e * 600, s, s, cl_fly_x * e * 0.5f, RGBA(255, 255, 255, (int)(255 * (1 - cl_fly_t))));
+  // the one just decided, flying off the way it went, faster and faster
+  if (cl_fly.item >= 0 && cl_fly.at) {
+    enum { FLY = 22 };
+    const float n = run(cl_fly.at, FLY) * FLY;
+    vita2d_texture *t = big_item == cl_fly.item ? big_tex : thumb_of(cl_fly.item);
+    if (n >= FLY) cl_fly.at = 0;
+    else if (t) {
+      const float x = cl_fly.x + cl_fly.vx * n + (cl_fly.vx > 0 ? 1 : cl_fly.vx < 0 ? -1 : 0) * n * n * 1.6f, y = cl_fly.y + cl_fly.vy * n + (cl_fly.vy < 0 ? -1.4f : 0) * n * n;
+      cl_card(t, CX + x, CY + y + fabsf(x) * 0.1f, 1 - 0.1f * n / FLY, x / 300.0f * 0.25f, (int)(255 * (1 - cv_part(n, 8, FLY))));
     }
   }
   if ((in.pressed & SCE_CTRL_TRIANGLE) && cl_nhist) {
@@ -158,11 +172,38 @@ static void draw_clean(void) {
     int i = cl_order[cl_k];
     if (cl_gone[i]) { cl_gone[i] = 0; cl_ngone--; } else cl_kept--;
     sfx(SFX_BACK);
+    // (it comes back from the side it went to)
+    const int way = cl_hway[cl_nhist];
+    cl_sx = (Spring){way == 1 ? -900 : way == 0 ? 900 : 0, 0}; cl_sy = (Spring){way == 2 ? -600 : 0, 0};
+    cl_up = (Spring){1, 0}; cl_fly.at = 0;
     ask_big(i);
   }
   if (in.pressed & SCE_CTRL_CIRCLE) { if (cl_ngone) cl_confirm = 1; else { sfx(SFX_BACK); screen = S_LIBRARY; } }
+  in = all;
+  if (!cl_confirm || screen != S_CLEAN) return;
+  // (all of them looked at, or enough: once more, before anything goes)
+  static int asked; static unsigned seen;
+  if (fresh(&seen)) { asked = 0; sfx(SFX_OPEN); }
+  enum { ww = 620, wh = 170, wx = (W - ww) / 2, wy = (H - wh) / 2 };
+  WINDOW(123, GO_BACK, wx, wy, ww, wh);
+  popup_backdrop(130, win_up);
+  rrect(wx, wy, ww, wh, 24, SURF);
+  char m[120];
+  snprintf(m, sizeof m, "Let %d go? They go into the vault's _trash", cl_ngone);
+  text_center(CX, wy + 44, TEXT, 20, m);
+  text_center(CX, wy + 68, DIM, 14, "(the PC can restore them)");
+  const int yes = (in.pressed & SCE_CTRL_CROSS) || hit(CX - 230, wy + 96, 220, 48), no = (in.pressed & SCE_CTRL_CIRCLE) || hit(CX + 10, wy + 96, 220, 48);
+  for (int b = 0; b < 2; b++) {
+    const int bx = b ? CX + 10 : CX - 230, down = in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + 220 && in.down_y >= wy + 96 && in.down_y < wy + 144;
+    GROUP(0, 14 * (1 - win_item(1 + b)), sink(key_of(47, b, 2), down), bx + 110, wy + 120, win_item(1 + b));
+    rrect(bx, wy + 96, 220, 48, 24, b ? SURF2 : bad);
+    text_center(bx + 110, wy + 127, TEXT, 18, b ? "○ Keep them all" : "✕ Let them go");
+  }
+  win_done(24);
+  if (!asked) { asked = 1; return; } // (the press that opened it isn't its answer)
+  if (yes) { cl_confirm = 0; clean_finish(); }
+  else if (no) { cl_confirm = 0; screen = S_LIBRARY; say("Nothing deleted"); }
 }
-
 // ---------- the health check ----------
 static struct { int done, missing, stale_views, dup_ids, orphans, no_size; } hc;
 static unsigned hc_at; // (when the look round ended: the checks pop in from then)
@@ -204,7 +245,7 @@ static void health_scan(void) {
   }
   if (d) closedir(d);
   free(ids); free(files);
-  hc.done = 1; hc_at = frame_no;
+  hc.done = 1; hc_at = now_at();
 }
 static int hc_sel;
 static void draw_health(void) {
@@ -230,8 +271,11 @@ static void draw_health(void) {
   for (int k = 0; k < 5; k++) {
     int y = 70 + k * 72;
     if (rows[k].n) all_ok = 0;
-    rrect(30, y, W - 60, 64, 14, k == hc_sel ? SURF2 : SURF);
-    if (k == hc_sel) rrect(30, y, 5, 64, 3, ACC);
+    const float e = cv_out3(run(hc_at + (unsigned)(k * 3), 18)), lit = on_off(key_of(48, k, 1), k == hc_sel); // (a row after the one above)
+    const int down = in.touching && !in.moved && in.down_x >= 30 && in.down_x < W - 30 && in.down_y >= y && in.down_y < y + 64;
+    GROUP(0, 20 * (1 - e), sink(key_of(48, k, 2), down), W / 2, y + 32, e);
+    rrect(30, y, W - 60, 64, 14, mix_col(SURF, SURF2, lit));
+    if (lit > 0) { SOFT(lit < 1); rrect(30, y + 32 * (1 - lit), 5, 64 * lit, 3, ACC); }
     char b[16];
     snprintf(b, sizeof b, "%d", rows[k].n);
     // (each kind its mark, in a small bubble: the accent's when something's wrong, green when not)
@@ -242,8 +286,7 @@ static void draw_health(void) {
     text(98, y + 52, FAINT, 14, rows[k].n ? rows[k].fix : "All good");
     if (rows[k].n) text(W - 60 - text_w(22, b), y + 40, ACC2, 22, b);
     else { // (nothing wrong: a check that pops in, a row after the one above)
-      float u = fminf(1, fmaxf(0, (frame_no - hc_at - k * 4) / 14.0f));
-      icon_pop("check", W - 72, y + 32, cv_back(u), good);
+      icon_pop("check", W - 72, y + 32, cv_back(run(hc_at + (unsigned)(10 + k * 5), 16)), good);
     }
     if (hit(30, y, W - 60, 64)) { hc_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }

@@ -13,6 +13,7 @@
 static Tray mg_tray = {.fewer = 1};
 static PicRef mg_cov[MG_MAX + 1]; // (each book's cover, there)
 static int mg_moved;              // (how many books were put in at the front of the list since it began)
+static unsigned mg_book_at, mg_big_at, mg_ch_at; // (a book opened, its big cover come, its chapters come: when)
 
 static const char *MD_ORDER[3] = {"Popular", "Latest", "New"};
 
@@ -90,10 +91,10 @@ static void mg_push(int kind, int a, int b, const char *url) {
 }
 // ---------- the Continue row's covers: a few kept by their address (the books may be from any source) ----------
 enum { PC_N = 8 };
-static struct { char url[400]; vita2d_texture *t; int state, gen; unsigned used, asked; } pcov[PC_N]; // (state: 0, 1 asked, 2 here, 3 failed)
+static struct { char url[400]; vita2d_texture *t; int state, gen; unsigned used, asked, at; } pcov[PC_N]; // (state: 0, 1 asked, 2 here (at: since when), 3 failed)
 static int pc_hash(const char *s) { unsigned h = 2166136261u; while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; } return (int)(h & 0x7FFFFFFF); }
 static void mg_push(int kind, int a, int b, const char *url);
-static vita2d_texture *pcov_get(const char *url) {
+static vita2d_texture *pcov_get(const char *url, unsigned *at) {
   if (!url || !url[0]) return NULL;
   int k = -1;
   for (int s = 0; s < PC_N && k < 0; s++) if (pcov[s].state && !strcmp(pcov[s].url, url)) k = s;
@@ -108,13 +109,14 @@ static vita2d_texture *pcov_get(const char *url) {
   // (its fetch dropped with a new list, or lost from a full queue: asked again)
   if (pcov[k].state == 1 && (pcov[k].gen != mg_gen || frame_no - pcov[k].asked > 900)) pcov[k].state = 0;
   if (pcov[k].state == 0) { pcov[k].state = 1; pcov[k].gen = mg_gen; pcov[k].asked = frame_no; mg_push(MJ_PCOVER, k, pc_hash(url), url); }
+  *at = pcov[k].at;
   return pcov[k].state == 2 ? pcov[k].t : NULL;
 }
 static void pcov_done(int k, int hash, const LvPixels *px) {
   if (k < 0 || k >= PC_N || pcov[k].state != 1 || pc_hash(pcov[k].url) != hash) return; // (its slot gone to another since)
   release_tex(pcov[k].t);
   pcov[k].t = px->rgba ? upload(px) : NULL;
-  pcov[k].state = pcov[k].t ? 2 : 3;
+  pcov[k].state = pcov[k].t ? 2 : 3; pcov[k].at = now_at();
 }
 // (the Comics tab left: the covers waiting to be fetched dropped, asked again when it's back)
 static void mg_drop_covers(void) {
@@ -326,7 +328,7 @@ static void *mg_main(void *arg) {
         { // (seen before: from the card)
           int kept = pv_cache_get(j.url, &b, &n);
           if ((kept || mg_get(h, j.url, &b, &n, 4u << 20, &err) == 200) &&
-              decode_exact(b, n, j.kind == MJ_COVER ? MG_CW : j.kind == MJ_PCOVER ? PC_W : MG_BIG_W, j.kind == MJ_COVER ? MG_CH : j.kind == MJ_PCOVER ? PC_H : MG_BIG_H, &d.px) == 0 && !kept) pv_cache_put(j.url, b, n);
+              decode_exact(b, n, j.kind == MJ_COVER ? MG_CW + 2 * CARD_GROW : j.kind == MJ_PCOVER ? PC_W : MG_BIG_W, j.kind == MJ_COVER ? MG_CH + 2 * CARD_GROW : j.kind == MJ_PCOVER ? PC_H : MG_BIG_H, &d.px) == 0 && !kept) pv_cache_put(j.url, b, n);
         }
         break;
       case MJ_CHAPTERS:
@@ -698,6 +700,8 @@ static void mg_list_more(void) {
   mg_push(MJ_LIST, 0, 0, url);
 }
 static int mg_book_back = S_MANGA;   // (where ○ on a book goes: the list, or the Favourites)
+static Flight bfly;                  // (a book's cover, between its card and its page)
+static int mg_from_cont;             // (its card is the one in the Continue row)
 static int mg_offline_pending;       // (opened to be made available offline: its pages saved once here)
 static int msave_from_book;          // (that save: shown as its own screen over the reader, closed when done)
 static int fav_toggle_comic(const LvBook *b, int src);
@@ -756,7 +760,8 @@ static void mg_free_pages(void) {
   mg_look = 2;
 }
 static void mg_open_book(int k) {
-  mg.book = k;
+  mg.book = k; mg_book_at = now_at(); mg_from_cont = 0;
+  fly_end(&bfly);
   free(mg.ch); mg.ch = NULL;
   mg.nch = 0; mg.ch_sel = 0; mg.ch_scroll = 0;
   release_tex(mg.big_cover); mg.big_cover = NULL;
@@ -954,20 +959,20 @@ static void mg_take(void) {
         d->a += mg_moved - d->moved;
         if (!mg.cstate || d->a < 0 || d->a >= mg.nbooks) { free(d->px.rgba); break; }
         if (!d->px.rgba) { mg.cstate[d->a] = 3; break; }
-        mg_cov[d->a] = tray_keep(&mg_tray, &d->px, MG_CH);
+        mg_cov[d->a] = tray_keep(&mg_tray, &d->px, MG_CH + 2 * CARD_GROW);
         mg.cstate[d->a] = mg_cov[d->a].id ? 2 : 0; // (no room just now: asked for again)
         free(d->px.rgba);
         break;
       }
       case MJ_BIGCOVER:
-        if (d->a == mg.book && d->px.rgba) { release_tex(mg.big_cover); mg.big_cover = upload(&d->px); }
+        if (d->a == mg.book && d->px.rgba) { release_tex(mg.big_cover); mg.big_cover = upload(&d->px); mg_big_at = now_at(); }
         free(d->px.rgba);
         break;
       case MJ_PCOVER: pcov_done(d->a, d->b, &d->px); free(d->px.rgba); break;
       case MJ_CHAPTERS:
         mg.ch_loading = 0;
         if (d->a == mg.book) {
-          free(mg.ch); mg.ch = d->ch; mg.nch = d->n < 0 ? 0 : d->n;
+          free(mg.ch); mg.ch = d->ch; mg.nch = d->n < 0 ? 0 : d->n; mg_ch_at = now_at();
           if (d->n < 0) snprintf(mg.err, sizeof mg.err, "%s", d->err);
           else if (d->n == 0 && d->b == 0 && mg.src == MS_MANGADEX && d->a >= 0 && d->a < mg.nbooks) {
             // (no English chapter with its pages on MangaDex: every language's, then)
@@ -1028,6 +1033,55 @@ static vita2d_texture *mg_cover(int i) {
   vita2d_texture *t = tray_tex(&mg_tray, mg_cov[i]);
   if (!t && mg.cstate && mg.cstate[i] == 2) mg.cstate[i] = 0; // (it's made room for others)
   return t;
+}
+// A book's cover goes from its card to its place on the book's page, and home again: the card's own picture until the
+// big one is here. (All of a cover: its shadow, its rim, the picture. g: where that place is meanwhile)
+#define BK_X 34
+#define BK_Y 64
+static vita2d_texture *fav_cover(const char *page); // (favs.c: a favourite's, when it's here)
+static vita2d_texture *book_small(void) {
+  if (mg.book < 0 || mg.book >= mg.nbooks) return NULL;
+  vita2d_texture *t = mg_cover(mg.book);
+  if (!t) t = fav_cover(mg.books[mg.book].id);
+  for (int s = 0; s < PC_N && !t; s++) if (pcov[s].state == 2 && !strcmp(pcov[s].url, mg.books[mg.book].cover)) t = pcov[s].t;
+  return t;
+}
+static void book_cover(Group g) {
+  GROUP_TO(g);
+  rrect(BK_X - 3, BK_Y + 5, MG_BIG_W + 6, MG_BIG_H + 4, 16, RGBA(0, 0, 0, 120));
+  rrect(BK_X - 3, BK_Y - 3, MG_BIG_W + 6, MG_BIG_H + 6, 16, with_alpha(TEXT, 40));
+  const float in_ = mg.big_cover ? cv_soft(run(mg_big_at, 16)) : 0;
+  if (in_ < 1) {
+    vita2d_texture *s = book_small();
+    if (s) draw_cover_round(s, BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, 0xFFFFFFFFu);
+    else { rrect(BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, SURF); if (!mg.big_cover) spinner(BK_X + MG_BIG_W / 2, BK_Y + MG_BIG_H / 2, 16); }
+  }
+  if (mg.big_cover) draw_cover_round(mg.big_cover, BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, RGBA(255, 255, 255, (int)(255 * in_)));
+}
+static Group book_at(const Place *p, float a) { // (that place, laid over p)
+  const float sc = p->w / MG_BIG_W;
+  return (Group){sc, p->x + p->w / 2 - sc * (BK_X + MG_BIG_W / 2), p->y + p->h / 2 - sc * (BK_Y + MG_BIG_H / 2), a};
+}
+// (a book's just been opened from a card, r as it lies on the screen: its cover sets off from there)
+static void book_fly(Rect r, int cont) {
+  if (mg.book < 0 || mg.book >= mg.nbooks) return;
+  mg_from_cont = cont;
+  fly_out(&bfly, addr_key(mg.books[mg.book].id));
+  bfly.card = r; bfly.seen = drawn_no;
+}
+// Home, over the page its card is on (drawn just before the tab bar)
+static void book_fly_draw(void) {
+  if (bfly.phase != FLY_HOME) return;
+  const int has = bfly.seen != 0; // (its card's in sight)
+  const float g = run(bfly.at, has ? 22 : 15);
+  if (g >= 1 || mg.book < 0) { fly_end(&bfly); return; }
+  turn_old(); // (over the book's page, as that goes)
+  const Place c = {bfly.card.x, bfly.card.y, bfly.card.w, bfly.card.h, 0, 1};
+  Place p = bfly.was;
+  if (has) p = place_mix(&bfly.was, &c, spring(&bfly.u, 1, 0.36f, 1, 0.001f));
+  else { p.y += 26 * cv_in2(g); p.w *= 1 - 0.14f * cv_out2(g); p.x += (bfly.was.w - p.w) / 2; }
+  SOFT(1);
+  book_cover(book_at(&p, has ? 1 - cv_soft(cv_part(g, 0.72f, 1)) : 1 - cv_out2(g)));
 }
 // ---------- where each book was left: picked up again (ux0:data/LWDV00001/comic_progress.tsv) ----------
 // A line each, the most recent first: the source, the book (its address, title, cover), the chapter
@@ -1133,32 +1187,62 @@ static int prog_continue(int k) {
   return 1;
 }
 
+// (what's to come, until it does)
+static void mg_ghosts(float a, float top) {
+  GROUP(0, 0, 1, 0, 0, a);
+  for (int i = 0; i < 12; i++) {
+    const float x = (W - 6 * MG_CW - 60) / 2 + (i % 6) * (MG_CW + 12), y = top + (i / 6) * (MG_CH + 52);
+    skeleton(x, y, MG_CW, MG_CH, 10);
+    rrect_round(x + 2, y + MG_CH + 10, 96 + (i * 37) % 44, 11, 5, with_alpha(SURF2, 150));
+  }
+}
+// (how far along a book in the Continue row is: a ring, the share of it read in it; a chapter's: its page, small, in a dark capsule)
+static void cont_mark(const Prog *g, float x, float y) {
+  const float f = g->total > 0 ? fminf(1, (g->page + 1) / (float)g->total) : -1;
+  if (f >= 0 && !g->chlabel[0]) {
+    const float rcx = x + PC_W - 18, rcy = y + PC_H - 18, rr = 11;
+    circle(rcx, rcy, rr + 4, RGBA(0, 0, 0, 160));
+    ring(rcx, rcy, rr, 1.5f, with_alpha(TEXT, 40));
+    arc(rcx, rcy, rr, 1.5f, 0, follow_from(key_of(52, x, 3), 0, f, 0.1f), ACC); // (swept round as the page is opened)
+    char pc[8]; if (f >= 1) snprintf(pc, sizeof pc, "\u2713"); else snprintf(pc, sizeof pc, "%d", (int)(f * 100));
+    text_center((int)rcx, (int)rcy + 4, TEXT, f >= 1 ? 12 : 9, pc);
+  } else {
+    char pc[16]; snprintf(pc, sizeof pc, "p. %d", g->page + 1);
+    const int pw = text_w(11, pc) + 14;
+    rrect_round(x + PC_W - pw - 6, y + PC_H - 26, pw, 20, 10, RGBA(0, 0, 0, 170));
+    text(x + PC_W - pw + 1, y + PC_H - 12, TEXT, 11, pc);
+  }
+}
 static void draw_manga(void) {
   mg_take();
   // (the background: the frame is cleared to it already)
-  const int cols = 6, gap = 12, x0 = (W - cols * MG_CW - (cols - 1) * gap) / 2;
-  int rows = (mg.nbooks + cols - 1) / cols;
+  static Cards cards; static int cards_gen; static float v; static Glide glide;
+  const int cols = 6, gap = 12, x0 = (W - cols * MG_CW - (cols - 1) * gap) / 2, rowh = MG_CH + 52;
+  const int rows = (mg.nbooks + cols - 1) / cols;
   // the Continue row: the books left part way, from any source (not while searching)
   prog_load();
-  int ncont = !mg.query[0] ? (nprog < 8 ? nprog : 8) : 0, cont_h = ncont ? PC_H + 74 : 0;
-  float content = rows * (MG_CH + 52) + 20 + cont_h, view_h = H - TOP - BAR + 40;
-  float max_scroll = fmaxf(0, content - view_h);
-  // moving: touch, the stick, the D-pad
-  if (in.touching && in.ty > TOP) mg.scroll -= in.drag_dy;
-  mg.scroll -= in.bdy * 1.5f;
+  const int ncont = !mg.query[0] ? (nprog < 8 ? nprog : 8) : 0, cont_h = ncont ? PC_H + 74 : 0;
+  const float view_h = H - TOP - BAR + 40, max_scroll = fmaxf(0, rows * rowh + 20 + cont_h - view_h);
+  const int anew = cards_gen != mg_gen;
+  if (anew) { cards_gen = mg_gen; v = 0; glide.on = 0; }
+  // moving: a finger, a flick after it, the rear pad, the stick or the D-pad (the chosen one's row glides into sight)
+  if (in.touching && in.down_y > TOP && in.down_y < H - BAR) { scroll_drag(&mg.scroll, -in.drag_dy, max_scroll); v = 0; glide.on = 0; }
+  if (in.flicked && in.down_y > TOP) v = -in.fvy * 1.6f;
+  if (in.bdy) { scroll_drag(&mg.scroll, -in.bdy * 1.5f, max_scroll); v = 0; glide.on = 0; }
   in.pressed |= stick_dirs(); // (the left stick moves the selection, as the D-pad)
-  if (mg.sel >= 0 && mg.nbooks && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP))) {
+  enum { DIRS = SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP };
+  if (mg.sel >= 0 && mg.nbooks && (in.pressed & DIRS) && !glide.on) {
     // (scrolled away from it: the first cover in sight is where the D-pad starts)
-    float y = (mg.sel / cols) * (MG_CH + 52) + cont_h;
+    float y = (mg.sel / cols) * rowh + cont_h;
     if (y + MG_CH < mg.scroll || y > mg.scroll + view_h - 40) {
-      int row = (int)((mg.scroll - cont_h + MG_CH + 51) / (MG_CH + 52));
+      int row = (int)((mg.scroll - cont_h + MG_CH + 51) / rowh);
       if (row < 0) row = 0;
-      int v = row * cols;
-      if (v >= mg.nbooks) v = mg.nbooks - 1;
-      mg.sel = v; in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP); sfx(SFX_TICK);
+      int first = row * cols;
+      if (first >= mg.nbooks) first = mg.nbooks - 1;
+      mg.sel = first; in.pressed &= ~DIRS; sfx(SFX_TICK);
     }
   }
-  int before = mg.sel;
+  const int before = mg.sel;
   if (mg.sel < 0) { // (in the Continue row: -1 its first)
     int c = -1 - mg.sel;
     if (in.pressed & SCE_CTRL_RIGHT) c = c + 1 < ncont ? c + 1 : c;
@@ -1175,113 +1259,137 @@ static void draw_manga(void) {
     if (mg.sel >= mg.nbooks) mg.sel = mg.nbooks - 1;
     if (mg.sel < 0 && !(ncont && mg.sel == -1 && (in.pressed & SCE_CTRL_UP))) mg.sel = 0;
   }
-  if (mg.sel == before && mg.nbooks && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP))) sfx_bump(); // (already at the end that way)
-  if (mg.sel != before && mg.sel < 0) { sfx(SFX_TICK); mg.scroll = 0; }
-  else if (mg.sel != before) {
+  if (mg.sel == before && mg.nbooks && (in.pressed & DIRS)) sfx_bump(); // (already at the end that way)
+  if (mg.sel != before) {
     sfx(SFX_TICK);
-    float y = (mg.sel / cols) * (MG_CH + 52) + cont_h;
-    if (y < mg.scroll) mg.scroll = y;
-    if (y + MG_CH + 52 > mg.scroll + view_h) mg.scroll = y + MG_CH + 52 - view_h;
+    if (mg.sel < 0) glide_see(&glide, mg.scroll, v, 0, cont_h, view_h, max_scroll);
+    else { const float y = (mg.sel / cols) * rowh + cont_h; glide_see(&glide, mg.scroll, v, y, y + rowh, view_h, max_scroll); }
   }
-  if (mg.scroll > max_scroll) mg.scroll = max_scroll;
-  if (mg.scroll < 0) mg.scroll = 0;
-  int last = 0;
-  if (ncont) {
-    // the books left part way: their covers, a ring in the corner for how far, the chapter or page under
-    float cy = TOP + 8 - floorf(mg.scroll + 0.5f);
-    if (cy + cont_h > TOP) {
-      icon_sc("book", x0 + 12, cy + 9, 0.8f, FAINT);
-      text(x0 + 26, cy + 14, FAINT, 13, "Continue reading");
-      const int step = PC_W + 14;
-      for (int k = 0; k < ncont; k++) {
-        float x = x0 + k * step, y = cy + 26;
-        if (x + PC_W > W - 4) break;
-        int on = mg.sel == -1 - k;
-        float lift = on ? 4 : 0;
-        y -= lift;
-        rrect_round(x + 2, y + 4, PC_W - 4, PC_H, 10, RGBA(0, 0, 0, 70));
-        vita2d_texture *t = pcov_get(prog[k].cover);
-        if (t) draw_cover_round(t, x, y, PC_W, PC_H, 10, RGBA(255, 255, 255, 255));
-        else { skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
-        float f = prog[k].total > 0 ? fminf(1, (prog[k].page + 1) / (float)prog[k].total) : -1;
-        if (f >= 0 && !prog[k].chlabel[0]) { // (how far: a ring, the share in it)
-          float rcx = x + PC_W - 18, rcy = y + PC_H - 18, rr = 11;
-          circle(rcx, rcy, rr + 4, RGBA(0, 0, 0, 160));
-          ring(rcx, rcy, rr, 1.5f, with_alpha(TEXT, 40));
-          arc(rcx, rcy, rr, 1.5f, 0, f, ACC);
-          char pc[8]; if (f >= 1) snprintf(pc, sizeof pc, "\u2713"); else snprintf(pc, sizeof pc, "%d", (int)(f * 100));
-          text_center((int)rcx, (int)rcy + 4, TEXT, f >= 1 ? 12 : 9, pc);
-        } else { // (a chapter's: its page, small, in a dark capsule)
-          char pc[16]; snprintf(pc, sizeof pc, "p. %d", prog[k].page + 1);
-          int pw = text_w(11, pc) + 14;
-          rrect_round(x + PC_W - pw - 6, y + PC_H - 26, pw, 20, 10, RGBA(0, 0, 0, 170));
-          text(x + PC_W - pw + 1, y + PC_H - 12, TEXT, 11, pc);
-        }
-        text_fit((int)x, (int)(y + PC_H + 18), on ? TEXT : DIM, 13, prog[k].title, PC_W);
-        char sub[96];
-        if (prog[k].chlabel[0]) snprintf(sub, sizeof sub, "%s", prog[k].chlabel);
-        else if (prog[k].total > 0) snprintf(sub, sizeof sub, "Page %d of %d", prog[k].page + 1, prog[k].total);
-        else snprintf(sub, sizeof sub, "Page %d", prog[k].page + 1);
-        text_fit((int)x, (int)(y + PC_H + 34), FAINT, 11, sub, PC_W);
-        if (on) focus_ring(x, y, PC_W, PC_H);
-        if (hit((int)x, (int)y, PC_W, PC_H + 40) && in.tap_y > TOP) { prog_open(k); return; }
-      }
-    }
-  }
-  for (int i = 0; i < mg.nbooks; i++) {
-    float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + 10 + cont_h + (i / cols) * (MG_CH + 52) - floorf(mg.scroll + 0.5f);
-    if (y > H) break;
-    if (y + MG_CH + 52 < TOP) continue;
-    last = i;
-    int on = i == mg.sel && !in.touching;
-    vita2d_texture *t = mg_cover(i);
-    if (t) draw_cover(t, x, y, MG_CW, MG_CH, RGBA(255, 255, 255, 255));
-    else {
-      if (mg.cstate && mg.cstate[i] == 3) { rrect(x, y, MG_CW, MG_CH, 10, SURF); text_center(x + MG_CW / 2, y + MG_CH / 2, FAINT, 13, "No cover"); }
-      else {
-        skeleton(x, y, MG_CW, MG_CH, 10);
-        spinner(x + MG_CW / 2, y + MG_CH / 2, 10);
-        // (asked for once the list isn't moving fast: covers flown past aren't fetched for nothing)
-        if (mg.cstate && mg.cstate[i] == 0 && mg.books[i].cover[0] && !(in.touching && abs(in.drag_dy) > 25) && !(mg_tray.full_at && frame_no - mg_tray.full_at < 30)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, mg.books[i].cover); }
-      }
-    }
-    { // (started reading: a ribbon of the accent at its top left, where it was left at its foot)
-      int pk = prog_find(LV_MSRC[mg.src].name, mg.books[i].id);
-      if (pk >= 0) {
-        grad(x, y + MG_CH - 40, MG_CW, 40, RGBA(0, 0, 0, 255), 0, 190, 0);
-        float rx = x + 10, rw = 18, rh = 28;
-        vita2d_draw_rectangle(rx, y, rw, rh - 6, ACC);
-        for (int q = 0; q < 6; q++) { vita2d_draw_rectangle(rx, y + rh - 6 + q, rw / 2 - q * 1.5f, 1, ACC); vita2d_draw_rectangle(rx + rw / 2 + q * 1.5f, y + rh - 6 + q, rw / 2 - q * 1.5f, 1, ACC); } // (its notch)
-        vita2d_draw_rectangle(rx + 2, y, 2, rh - 8, RGBA(255, 255, 255, 70));
-        char where[96];
-        if (prog[pk].chlabel[0]) snprintf(where, sizeof where, "%s", prog[pk].chlabel);
-        else snprintf(where, sizeof where, "Page %d", prog[pk].page + 1);
-        text_fit(x + 8, y + MG_CH - 9, TEXT, 12, where, MG_CW - 16);
-        if (!prog[pk].chlabel[0] && mg.books[i].pages > 0) {
-          float f = fminf(1, (prog[pk].page + 1) / (float)mg.books[i].pages);
-          rrect(x + 6, y + MG_CH - 5, MG_CW - 12, 3, 1.5f, RGBA(255, 255, 255, 50));
-          rrect(x + 6, y + MG_CH - 5, (MG_CW - 12) * f, 3, 1.5f, ACC);
+  if (!glide_run(&glide, &mg.scroll, &v, max_scroll) && !in.touching && !in.bdy) scroll_run(&mg.scroll, &v, max_scroll);
+  // pulled down past the top, and let go once the ring goes round: the list again
+  if (pull_down(mg.scroll, TOP, mg.nbooks > 0)) { sfx(SFX_OPEN); say("Refreshing\u2026"); mg_search(); }
+  const float at = floorf(mg.scroll + 0.5f);
+  int last = 0, open_ = -1, cont = -1; // (tapped: a card, one in the Continue row)
+  {
+    SCROLLED(0, at - mg.scroll);
+    float fr_x = 0, fr_y = 0, fr_w = 0, fr_h = 0;
+    if (ncont) {
+      // the books left part way: their covers, how far along each is, the chapter or page under
+      const float cy = TOP + 8 - at;
+      if (cy + cont_h > TOP) {
+        icon_sc("book", x0 + 12, cy + 9, 0.8f, FAINT);
+        text(x0 + 26, cy + 14, FAINT, 13, "Continue reading");
+        const int step = PC_W + 14;
+        for (int k = 0; k < ncont; k++) {
+          const float x = x0 + k * step, y = cy + 26;
+          if (x + PC_W > W - 4) break;
+          const int on = mg.sel == -1 - k && !in.touching;
+          if (mg_from_cont && fly_card(&bfly, addr_key(prog[k].id), x, y, PC_W, PC_H)) continue;
+          const float lu = on_off(key_of(52, k, 1), on);
+          GROUP(0, -4 * lu, sink(key_of(52, k, 2), touch_on(x, y, PC_W, PC_H + 40) && in.down_y > TOP), x + PC_W / 2, y + PC_H / 2, 1);
+          rrect_round(x + 2, y + 4 + 3 * lu, PC_W - 4, PC_H, 10, RGBA(0, 0, 0, (int)(70 + 40 * lu)));
+          unsigned came = 0;
+          vita2d_texture *t = pcov_get(prog[k].cover, &came);
+          const float in_ = t ? cv_soft(run(came, 16)) : 0;
+          if (in_ < 1) { skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
+          if (t) draw_cover_round(t, x, y, PC_W, PC_H, 10, RGBA(255, 255, 255, (int)(255 * in_)));
+          cont_mark(&prog[k], x, y);
+          text_fit((int)x, (int)(y + PC_H + 18), mix_col(DIM, TEXT, lu), 13, prog[k].title, PC_W);
+          char sub[96];
+          if (prog[k].chlabel[0]) snprintf(sub, sizeof sub, "%s", prog[k].chlabel);
+          else if (prog[k].total > 0) snprintf(sub, sizeof sub, "Page %d of %d", prog[k].page + 1, prog[k].total);
+          else snprintf(sub, sizeof sub, "Page %d", prog[k].page + 1);
+          text_fit((int)x, (int)(y + PC_H + 34), FAINT, 11, sub, PC_W);
+          if (on) { fr_x = x; fr_y = y - 4; fr_w = PC_W; fr_h = PC_H; }
+          if (hit((int)x, (int)y, PC_W, PC_H + 40) && in.tap_y > TOP) cont = k;
         }
       }
     }
-    if (on) focus_ring(x, y, MG_CW, MG_CH);
-    if (mg.books[i].pages) {
-      char p[16];
-      snprintf(p, sizeof p, "%dp", mg.books[i].pages);
-      rrect(x + MG_CW - text_w(11, p) - 16, y + 6, text_w(11, p) + 10, 18, 9, RGBA(0, 0, 0, 160));
-      text(x + MG_CW - text_w(11, p) - 11, y + 19, TEXT, 11, p);
+    cards_begin(&cards, (unsigned)mg_moved * 2 + (ncont > 0), anew);
+    for (int i = at > cont_h + 10 ? (int)((at - cont_h - 10) / rowh) * cols : 0; i < mg.nbooks; i++) {
+      const float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + 10 + cont_h + (i / cols) * rowh - at;
+      if (y > H) break;
+      if (y + rowh < TOP) continue;
+      last = i;
+      const LvBook *b = &mg.books[i];
+      vita2d_texture *t = mg_cover(i);
+      Pic *pic = t ? tray_find(&mg_tray, mg_cov[i]) : NULL;
+      CardAt go;
+      Card *card = card_here(&cards, addr_key(b->id), x, y, MG_CW, MG_CH, pic, 0, &go);
+      if (!mg_from_cont && fly_card(&bfly, addr_key(b->id), x + go.dx, y + go.dy, MG_CW, MG_CH)) { card->lift = (Spring){0, 0}; continue; }
+      const int on = i == mg.sel && !in.touching;
+      const float lu = spring(&card->lift, on, 0.42f, 0.78f, 0.004f), g = roundf(3 * cv_01(lu)), in_ = t ? pic_in(pic) : 0;
+      GROUP(go.dx, go.dy, go.sc * sink(key_of(52, i & 4095, 4), touch_on(x, y, MG_CW, MG_CH + 30) && in.down_y > TOP && in.down_y < H - BAR), x + MG_CW / 2, y + MG_CH / 2, go.a);
+      {
+        SCROLLED(0, -3 * lu); // (the chosen one lifts a little, a soft shadow under it)
+        if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, MG_CW + 2 * g - 6, MG_CH + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
+        if (in_ < 1 && mg.cstate && mg.cstate[i] == 3) { rrect(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 10, SURF); text_center(x + MG_CW / 2, y + MG_CH / 2, FAINT, 13, "No cover"); }
+        else if (in_ < 1) {
+          skeleton(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 10);
+          if (!t) spinner(x + MG_CW / 2, y + MG_CH / 2, 10);
+          // (asked for once the list isn't moving fast: covers flown past aren't fetched for nothing)
+          if (mg.cstate && mg.cstate[i] == 0 && b->cover[0] && fabsf(v) < 25 && !(in.touching && abs(in.drag_dy) > 25) && !(mg_tray.full_at && frame_no - mg_tray.full_at < 30)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, b->cover); }
+        }
+        if (t) draw_cover(t, x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, RGBA(255, 255, 255, (int)(255 * in_)));
+        // (started reading: a ribbon of the accent at its top left, where it was left at its foot)
+        const int pk = prog_find(LV_MSRC[mg.src].name, b->id);
+        if (pk >= 0) {
+          grad(x, y + MG_CH - 40, MG_CW, 40, RGBA(0, 0, 0, 255), 0, 190, 0);
+          const float rx = x + 10, rw = 18, rh = 28;
+          ribbon((Rib[3]){{rx, y + rh / 2, 0, 1, rh / 2}, {rx + rw / 2, y + rh / 2 - 3, 0, 1, rh / 2 - 3}, {rx + rw, y + rh / 2, 0, 1, rh / 2}}, 3, ACC); // (its notch at the foot)
+          vita2d_draw_rectangle(rx + 2, y, 2, rh - 8, RGBA(255, 255, 255, 70));
+          char where[96];
+          if (prog[pk].chlabel[0]) snprintf(where, sizeof where, "%s", prog[pk].chlabel);
+          else snprintf(where, sizeof where, "Page %d", prog[pk].page + 1);
+          text_fit(x + 8, y + MG_CH - 9, TEXT, 12, where, MG_CW - 16);
+          if (!prog[pk].chlabel[0] && b->pages > 0) {
+            const float f = fminf(1, (prog[pk].page + 1) / (float)b->pages);
+            rrect(x + 6, y + MG_CH - 5, MG_CW - 12, 3, 1.5f, RGBA(255, 255, 255, 50));
+            rrect(x + 6, y + MG_CH - 5, (MG_CW - 12) * f, 3, 1.5f, ACC);
+          }
+        }
+        if (b->pages) {
+          char p[16];
+          snprintf(p, sizeof p, "%dp", b->pages);
+          rrect(x + MG_CW - text_w(11, p) - 16, y + 6, text_w(11, p) + 10, 18, 9, RGBA(0, 0, 0, 160));
+          text(x + MG_CW - text_w(11, p) - 11, y + 19, TEXT, 11, p);
+        }
+      }
+      text_fit(x + 2, y + MG_CH + 20, on ? TEXT : DIM, 14, b->title, MG_CW - 4);
+      if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = MG_CW + 6; fr_h = MG_CH + 6; }
+      if (hit((int)x, (int)y, MG_CW, MG_CH + 30) && in.tap_y > TOP && in.tap_y < H - BAR) open_ = i;
     }
-    text_fit(x + 2, y + MG_CH + 20, on ? TEXT : DIM, 14, mg.books[i].title, MG_CW - 4);
-    if (hit((int)x, (int)y, MG_CW, MG_CH + 30) && in.tap_y > TOP && in.tap_y < H - BAR) { mg.sel = i; sfx(SFX_SELECT); mg_open_book(i); return; }
+    cards_end(&cards);
+    if (fr_w > 0) focus_ring(fr_x, fr_y, fr_w, fr_h);
+    if ((in.pressed & SCE_CTRL_CROSS) && mg.sel < 0) cont = -1 - mg.sel;
+    else if ((in.pressed & SCE_CTRL_CROSS) && mg.nbooks) open_ = mg.sel;
   }
   // more, before the end is reached
   if (last + cols * 4 >= mg.nbooks) mg_list_more(); // (asked for four rows ahead: never a wait at the end)
-  if (!mg.nbooks) {
-    if (mg.loading) spinner(W / 2, TOP + 150, 22);
-    else { if (!mg.err[0]) empty_mark("big_search", W / 2, TOP + 80, ACC); text_center(W / 2, TOP + 150, DIM, 17, mg.err[0] ? mg.err : "Nothing found"); }
-  } else if (mg.loading) spinner(W / 2, H - BAR - 20, 12);
+  {
+    static unsigned load_at; static int load_gen;
+    if (load_gen != mg_gen) { load_gen = mg_gen; load_at = now_at(); }
+    const int waits = !mg.nbooks && mg.loading;
+    const float a = follow_from(key_of(52, 1, 5), 0, waits && frame_no - load_at > 8, 0.2f), more = follow_from(key_of(52, 2, 5), 0, mg.nbooks && mg.loading && last + cols >= mg.nbooks, 0.3f);
+    if (a > 0.01f && (waits || !mg.nbooks)) mg_ghosts(a, TOP + 10 + cont_h);
+    if (waits) spinner(W / 2, pull_ring_y(TOP + 150), 22);
+    else if (!mg.nbooks) { if (!mg.err[0]) empty_mark("big_search", W / 2, TOP + 80 + cont_h / 2, ACC); text_center(W / 2, TOP + 150 + cont_h / 2, DIM, 17, mg.err[0] ? mg.err : "Nothing found"); }
+    if (more > 0.01f) {
+      const int tw = text_w(14, "Loading more\u2026"), bw = tw + 58, bx = W / 2 - bw / 2, by = H - BAR - 40;
+      GROUP(0, 24 * (1 - more), 1, 0, 0, more);
+      rrect_round(bx, by, bw, 32, 16, with_alpha(SURF2, 235));
+      spinner(bx + 20, by + 16, 8);
+      text(bx + 38, by + 21, DIM, 14, "Loading more\u2026");
+    }
+  }
+  if (max_scroll > 0) { // (how far down the page: brighter while it moves)
+    const float bh = fmaxf(30, view_h * view_h / (max_scroll + view_h)), by = TOP + (view_h - bh) * cv_01(mg.scroll / max_scroll);
+    const float mv = follow(key_of(52, 3, 5), fabsf(v) > 0.5f || (in.touching && in.moved));
+    SOFT(1);
+    rrect_round(W - 6, by, 4, bh, 2, with_alpha(TEXT, (int)(50 + 100 * mv)));
+  }
 
-  // the top: back, the source (its tab of the sites window), the search, the order
+  // the top: the source (its tab of the sites window), the search, the order
   vita2d_draw_rectangle(0, 0, W, TOP, with_alpha(BG, 250));
   // (no back button: this is the Browser while a comics source is chosen; the source chip switches)
   int sw = source_chip(16, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, 230, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
@@ -1294,8 +1402,11 @@ static void draw_manga(void) {
     if (hb || (in.pressed & SCE_CTRL_TRIANGLE)) { sfx(SFX_TOGGLE); head_pop("sort"); mg.order = (mg.order + 1) % 3; mg_search(); }
   } else { // (the filter: English only, a glass button lit when on)
     const char *fl = mg_english ? "English" : "All languages";
-    int fw = text_w(14, fl) + 46, fx = rx - fw;
-    if (mg_english) { rrect(fx, 12, fw, 40, 20, with_alpha(ACC, 150)); sheen(fx, 12, fw, 40, 20, 1, 0.6f, 44); } else glass(fx, 12, fw, 40, 0);
+    const float lit = on_off(key_of(52, 4, 5), mg_english);
+    const int full = text_w(14, fl) + 46, fw = (int)roundf(follow_from(key_of(52, 5, 5), full, full, 0.3f)), fx = rx - fw;
+    GROUP(0, 0, sink(key_of(1, 5, 7), touch_on(fx, 8, fw, 48)), fx + fw / 2.0f, 32, 1);
+    glass(fx, 12, fw, 40, 0);
+    if (lit > 0) { rrect(fx, 12, fw, 40, 20, with_alpha(ACC, (int)(150 * lit))); sheen(fx, 12, fw, 40, 20, 1, 0.6f, (int)(44 * lit)); }
     icon("sliders", fx + 20, 32, TEXT);
     text(fx + 34, 37, TEXT, 14, fl);
     if (hit(fx, 8, fw, 48) || (in.pressed & SCE_CTRL_TRIANGLE)) { mg_english = !mg_english; sfx_toggle(mg_english); mg_search(); }
@@ -1304,14 +1415,20 @@ static void draw_manga(void) {
   { // the search, in the same row: the room between
     int qx = 16 + sw + 10 + kbw + 10, qw = rx - qx;
     if (qw > 60) {
+      GROUP(0, 0, sink(key_of(1, 6, 7), touch_on(qx, 8, qw, 48)), qx + qw / 2.0f, 32, 1);
       rrect(qx, 12, qw, 40, 20, SURF2);
       icon("search", qx + 20, 32, mg.query[0] ? TEXT : FAINT);
       text_fit(qx + 38, 38, mg.query[0] ? TEXT : FAINT, 15, mg.query[0] ? mg.query : "Search titles", qw - 48);
       if (hit(qx, 8, qw, 48) && !ime_open) ime_start(15, "Search", mg.query, 0);
     }
   }
-  if ((in.pressed & SCE_CTRL_CROSS) && mg.sel < 0) { prog_open(-1 - mg.sel); return; }
-  if ((in.pressed & SCE_CTRL_CROSS) && mg.nbooks) { sfx(SFX_SELECT); mg_open_book(mg.sel); return; }
+  book_fly_draw(); // (a cover on its way home from its book's page)
+  // (one opened: its cover goes along, from its card to its place on the book's page)
+  if (cont >= 0 && cont < ncont) { const Rect r = on_screen(x0 + cont * (PC_W + 14), TOP + 34 - mg.scroll, PC_W, PC_H); prog_open(cont); if (screen == S_BOOK) book_fly(r, 1); return; }
+  if (open_ >= 0 && open_ < mg.nbooks) {
+    const Rect r = on_screen(x0 + (open_ % cols) * (MG_CW + gap), TOP + 10 + cont_h + (open_ / cols) * rowh - mg.scroll, MG_CW, MG_CH);
+    mg.sel = open_; sfx(SFX_SELECT); mg_open_book(open_); book_fly(r, 0); return;
+  }
   if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); screen = S_LIBRARY; return; } // (nothing behind it: the Library)
   draw_bar();
 }
@@ -1322,27 +1439,40 @@ static void draw_book(void) {
   // (the background: the frame is cleared to it already)
   if (mg.book < 0 || mg.book >= mg.nbooks) { screen = S_MANGA; return; }
   LvBook *b = &mg.books[mg.book];
-  // (behind it all: its cover, the whole screen, dim, a wash of its colours)
-  if (mg.big_cover) { draw_cover(mg.big_cover, 0, 0, W, H, RGBA(255, 255, 255, 60)); vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, 170)); grad(0, 0, W, 120, with_alpha(BG, 255), 200, 0, 0); }
-  // the cover on the left: rounded, lifted on a shadow, a glass rim
-  const float cvx = 34, cvy = 64, cvw = MG_BIG_W, cvh = MG_BIG_H;
-  rrect(cvx - 3, cvy + 5, cvw + 6, cvh + 4, 16, RGBA(0, 0, 0, 120));
-  rrect(cvx - 3, cvy - 3, cvw + 6, cvh + 6, 16, with_alpha(TEXT, 40));
-  if (mg.big_cover) draw_cover_round(mg.big_cover, cvx, cvy, cvw, cvh, 13, RGBA(255, 255, 255, 255));
-  else { rrect(cvx, cvy, cvw, cvh, 13, SURF); spinner(cvx + cvw / 2, cvy + cvh / 2, 16); }
-  { // the source and its kind, as a small glass pill, over the title
-    char sk[80]; snprintf(sk, sizeof sk, "%s \u00b7 %s", LV_MSRC[mg.src].name, LV_MK_NAME[LV_MSRC[mg.src].kind]);
-    int pw = text_w(12, sk) + 22;
-    glass(276, 62, pw, 24, 0);
-    text(287, 79, DIM, 12, sk);
+  #define BK_IN(d) cv_out3(run(mg_book_at + (d), 20)) // (what's on the page comes in a piece after another as it's opened; the way back from the reader it's all there)
+  // (behind it all: its cover, the whole screen, dim, a wash of its colours; it comes up as the big cover does)
+  const float wash = mg.big_cover ? cv_soft(run(mg_big_at, 30)) : 0;
+  if (mg.big_cover) {
+    draw_cover(mg.big_cover, 0, 0, W, H, RGBA(255, 255, 255, (int)(60 * wash)));
+    vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(170 * wash)));
+    grad(0, 0, W, 120, with_alpha(BG, 255), (int)(200 * wash), 0, 0);
   }
-  text_fit(277, 112, TEXT, 24, b->title, W - 300);
-  text_fit(276, 112, TEXT, 24, b->title, W - 300);
-  char tags[400];
-  snprintf(tags, sizeof tags, "%.390s", b->tags);
-  for (char *p = tags; *p; p++) if (*p == '|') *p = ',';
-  text_fit(276, 134, FAINT, 13, tags, W - 300);
+  // the cover on the left: rounded, lifted on a shadow, a glass rim (on its way from its card: over everything, below)
+  Place cp = {BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 0, 1};
+  if (bfly.phase == FLY_OUT) bfly.seen = drawn_no;
+  const int flying = bfly.phase == FLY_OUT;
+  fly_place(&bfly, &cp);
+  if (!flying) book_cover(grp);
+  {
+    GROUP((1 - BK_IN(2)) * 30, 0, 1, 0, 0, BK_IN(2));
+    { // the source and its kind, as a small glass pill, over the title
+      char sk[80]; snprintf(sk, sizeof sk, "%s \u00b7 %s", LV_MSRC[mg.src].name, LV_MK_NAME[LV_MSRC[mg.src].kind]);
+      int pw = text_w(12, sk) + 22;
+      glass(276, 62, pw, 24, 0);
+      text(287, 79, DIM, 12, sk);
+    }
+    text_fit(277, 112, TEXT, 24, b->title, W - 300);
+    text_fit(276, 112, TEXT, 24, b->title, W - 300);
+  }
+  {
+    GROUP((1 - BK_IN(5)) * 30, 0, 1, 0, 0, BK_IN(5));
+    char tags[400];
+    snprintf(tags, sizeof tags, "%.390s", b->tags);
+    for (char *p = tags; *p; p++) if (*p == '|') *p = ',';
+    text_fit(276, 134, FAINT, 13, tags, W - 300);
+  }
   int listy = 152;
+  GROUP_AS(below, grp_with((1 - BK_IN(8)) * 30, 0, 1, 0, 0, BK_IN(8)));
   // (left part way: picked up again)
   int pk = prog_find(LV_MSRC[mg.src].name, b->id);
   if (pk >= 0 && (prog[pk].page > 0 || prog[pk].chid[0]) && !mg.ch_loading) {
@@ -1351,6 +1481,7 @@ static void draw_book(void) {
     else snprintf(cl, sizeof cl, "\u25b6  Continue from page %d", prog[pk].page + 1);
     int cw = text_w(16, cl) + 40;
     if (cw > W - 306) cw = W - 306;
+    GROUP(0, 0, sink(key_of(52, 6, 5), touch_on(276, listy - 4, cw, 42)), 276 + cw / 2.0f, listy + 17, 1);
     glass(276, listy - 4, cw, 42, 0);
     text_fit(296, listy + 22, TEXT, 16, cl, cw - 30);
     if (hit(276, listy - 4, cw, 42) && prog_continue(pk)) { sfx(SFX_SELECT); return; }
@@ -1362,11 +1493,19 @@ static void draw_book(void) {
     char m[64];
     if (b->pages) snprintf(m, sizeof m, "%d pages", b->pages); else snprintf(m, sizeof m, "%s", LV_MK_NAME[LV_MSRC[mg.src].kind]);
     text(276, listy + 20, DIM, 16, m);
-    rrect(276, listy + 40, 180, 46, 23, ACC);
-    text_center(366, listy + 70, RGBA(20, 12, 16, 255), 18, "▶  Read");
+    {
+      GROUP(0, 0, sink(key_of(52, 7, 5), touch_on(276, listy + 40, 180, 46)), 366, listy + 63, 1);
+      const float glow_ = 0.5f + 0.5f * wave(0.06f, 0);
+      glow_box(276, listy + 40, 180, 46, 23, 14, with_alpha(ACC, (int)(40 + 50 * glow_)));
+      rrect(276, listy + 40, 180, 46, 23, ACC);
+      sheen(276, listy + 40, 180, 46, 23, 1, 0.6f, 48);
+      text_center(366, listy + 70, RGBA(20, 12, 16, 255), 18, "▶  Read");
+    }
     if (hit(276, listy + 40, 180, 46) || (in.pressed & SCE_CTRL_CROSS)) { sfx(SFX_SELECT); mg_read(0); return; }
-  } else if (mg.ch_loading) spinner(560, 260, 20);
-  else if (!mg.nch && mg.err[0]) text(276, listy + 30, ACC2, 16, mg.err);
+  } else if (mg.ch_loading) {
+    for (int k = 0; k < 7 && listy + k * 48 < H - 40; k++) { GROUP(0, 0, 1, 0, 0, 1 - k * 0.13f); skeleton(276, listy + k * 48, W - 306, 42, 12); }
+    spinner(560, 260, 20);
+  } else if (!mg.nch && mg.err[0]) text(276, listy + 30, ACC2, 16, mg.err);
   else if (!mg.nch) {
     // (nothing with its pages here, in any language: said, with the way on)
     rrect(276, listy + 6, W - 306, 170, 18, SURF);
@@ -1377,6 +1516,7 @@ static void draw_book(void) {
     int bx = 300, by = listy + 106;
     if (next >= 0) {
       int bw = text_w(17, "Next title") + 64;
+      GROUP(0, 0, sink(key_of(52, 8, 5), touch_on(bx, by, bw, 48)), bx + bw / 2.0f, by + 24, 1);
       rrect(bx, by, bw, 48, 24, ACC);
       text(bx + 22, by + 31, RGBA(20, 12, 16, 255), 17, "Next title");
       icon("chev_r", bx + bw - 24, by + 24, RGBA(20, 12, 16, 255));
@@ -1384,67 +1524,87 @@ static void draw_book(void) {
       bx += bw + 12;
     }
     int lw = text_w(17, "Latest uploads") + 44;
+    GROUP(0, 0, sink(key_of(52, 9, 5), touch_on(bx, by, lw, 48)), bx + lw / 2.0f, by + 24, 1);
     rrect(bx, by, lw, 48, 24, SURF2);
     text(bx + 22, by + 31, TEXT, 17, "Latest uploads");
     if (hit(bx, by, lw, 48) || (in.pressed & SCE_CTRL_TRIANGLE)) { sfx(SFX_TAB); mg.order = 1; mg_search(); screen = S_MANGA; return; }
     text(300, by + 76, FAINT, 13, next >= 0 ? "\u2715 next title   \u25b3 the latest uploads (scanlations, readable)   \u25cb back" : "\u25b3 the latest uploads (scanlations, readable)   \u25cb back");
-  }
-  else {
-    const int rh = 48;
-    float view = H - listy - 20;
-    float want = mg.ch_sel * rh;
-    if (want - mg.ch_scroll > view - rh) mg.ch_scroll = want - view + rh;
-    if (want < mg.ch_scroll) mg.ch_scroll = want;
-    if (in.touching && in.down_x > 260) mg.ch_scroll -= in.drag_dy;
-    if (mg.ch_scroll < 0) mg.ch_scroll = 0;
-    for (int k = 0; k < mg.nch; k++) {
-      float y = listy + k * rh - mg.ch_scroll;
-      if (y < listy - rh || y > H) continue;
-      rrect(276, y, W - 306, rh - 6, 12, k == mg.ch_sel ? SURF2 : SURF);
-      if (k == mg.ch_sel) rrect(276, y, 5, rh - 6, 3, ACC);
-      text_fit(296, y + 28, TEXT, 16, mg.ch[k].label, W - 420);
-      if (mg.ch[k].pages > 0) { // (the webtoon sites don't say: nothing shown, rather than "0 pages")
-        char p[16];
-        snprintf(p, sizeof p, "%d pages", mg.ch[k].pages);
-        text(W - 46 - text_w(13, p), y + 28, FAINT, 13, p);
-      }
-      if (hit(276, (int)y, W - 306, rh - 6) && in.tap_y > listy) { mg.ch_sel = k; sfx(SFX_SELECT); mg_read(k); return; }
-    }
+  } else {
+    // the chapters: a finger scrolls them and flicks them, ↑↓ go through them, the chosen one brought into sight
+    enum { RH = 48 };
+    static float v; static Glide glide; static unsigned of; static int sel_was;
+    const float view = H - listy, hi = fmaxf(0, mg.nch * RH + 14 - view);
+    if (of != mg_book_at) { of = mg_book_at; v = 0; glide.on = 0; sel_was = 0; }
+    if (in.touching && in.down_x > 260 && in.down_y > listy) { scroll_drag(&mg.ch_scroll, -in.drag_dy, hi); v = 0; glide.on = 0; }
+    if (in.flicked && in.down_x > 260 && in.down_y > listy) v = -in.fvy * 1.6f;
     if (in.pressed & SCE_CTRL_DOWN) { if (mg.ch_sel + 1 < mg.nch) { mg.ch_sel++; sfx(SFX_TICK); } else sfx_bump(); }
     if (in.pressed & SCE_CTRL_UP) { if (mg.ch_sel > 0) { mg.ch_sel--; sfx(SFX_TICK); } else sfx_bump(); }
-    if (in.pressed & SCE_CTRL_CROSS) { sfx(SFX_SELECT); mg_read(mg.ch_sel); return; }
+    if (mg.ch_sel != sel_was) { sel_was = mg.ch_sel; glide_see(&glide, mg.ch_scroll, v, mg.ch_sel * RH, (mg.ch_sel + 1) * RH + 14, view, hi); } // (or the one read last, back from the reader)
+    if (!glide_run(&glide, &mg.ch_scroll, &v, hi) && !in.touching) scroll_run(&mg.ch_scroll, &v, hi);
+    const float at = floorf(mg.ch_scroll + 0.5f);
+    int read = -1;
+    {
+      CLIP(270, listy - 4, W, H);
+      SCROLLED(0, at - mg.ch_scroll);
+      const int first = at > 0 ? (int)(at / RH) : 0;
+      for (int k = first; k < mg.nch; k++) {
+        const float y = listy + k * RH - at, e = cv_out3(run(mg_ch_at + (unsigned)(k - first < 9 ? k - first : 9) * 2, 18)); // (come: one after another)
+        if (y > H) break;
+        const float lit = on_off(key_of(52, k & 4095, 6), k == mg.ch_sel);
+        GROUP((1 - e) * 24, 0, sink(key_of(52, k & 4095, 7), touch_on(276, y, W - 306, RH - 6) && in.down_y > listy), 276 + (W - 306) / 2, y + RH / 2 - 3, e);
+        rrect(276, y, W - 306, RH - 6, 12, mix_col(SURF, SURF2, lit));
+        if (lit > 0) rrect(276, y + (RH - 6) / 2 * (1 - lit), 5, (RH - 6) * lit, 3, ACC);
+        text_fit(296, y + 28, TEXT, 16, mg.ch[k].label, W - 420);
+        if (mg.ch[k].pages > 0) { // (the webtoon sites don't say: nothing shown, rather than "0 pages")
+          char p[16];
+          snprintf(p, sizeof p, "%d pages", mg.ch[k].pages);
+          text(W - 46 - text_w(13, p), y + 28, FAINT, 13, p);
+        }
+        if (hit(276, (int)y, W - 306, RH - 6) && in.tap_y > listy) read = k;
+      }
+      if (hi > 0) { const float bh = fmaxf(30, view * view / (hi + view)); SOFT(1); rrect_round(W - 14, listy + (view - bh - 8) * cv_01(mg.ch_scroll / hi), 4, bh, 2, with_alpha(TEXT, 60)); }
+    }
+    if (in.pressed & SCE_CTRL_CROSS) read = mg.ch_sel;
+    if (read >= 0) { mg.ch_sel = read; sfx(SFX_SELECT); mg_read(read); return; }
   }
+  grp_back_to(&below);
   // ♥ Favorite (its link kept) and ↓ Offline (its pages into the vault), at the top right
   {
     int fav = fav_find(1, b->id) >= 0;
     char sl[48];
     if (msave_on && msave_series_n) snprintf(sl, sizeof sl, "Chapter %d/%d\u2026", msave_series_at ? msave_series_at : 1, msave_series_n);
-    const char *fl = fav ? "\u2665 Favorite" : "\u2661 Favorite", *ol = msave_on ? (msave_series_n ? sl : "Saving\u2026") : "\u2193 Offline";
+    const char *ol = msave_on ? (msave_series_n ? sl : "Saving\u2026") : "\u2193 Offline";
     // (a book with chapters: all of them, one after another)
     const char *al = "\u2193 All";
     int series = mg_chapters(mg.src) && mg.nch > 1 && !mg.ch_loading && !msave_on;
-    int aw = series ? text_w(16, al) + 36 : 0;
-    int fw = text_w(16, fl) + 36, ow = text_w(16, ol) + 36, x3 = W - 16 - aw, x2 = (series ? x3 - 10 : W - 16) - ow, x1 = x2 - 10 - fw;
     if (series) {
+      const int aw = text_w(16, al) + 36, x3 = W - 16 - aw;
+      GROUP(0, 0, sink(key_of(52, 10, 5), touch_on(x3, 8, aw, 48)), x3 + aw / 2.0f, 32, BK_IN(8));
       rrect(x3, 12, aw, 40, 20, SURF2);
       text(x3 + 18, 38, TEXT, 16, al);
       if (hit(x3, 8, aw, 48) || (in.pressed & SCE_CTRL_START)) { msave_series_start(); return; }
     }
-    (void)fw; (void)ow; (void)x1; (void)x2;
     // Favourite and Offline: two big round glossy buttons under the cover, their words beneath
-    const float by = cvy + cvh + 46, r = 30;
-    float fx = cvx + cvw / 2 - 48, ox = cvx + cvw / 2 + 48;
+    static unsigned pop_at_[2]; static int lit_was[2], lit_of = -1;
+    const float by = BK_Y + MG_BIG_H + 46, r = 30, fx = BK_X + MG_BIG_W / 2 - 48, ox = BK_X + MG_BIG_W / 2 + 48;
+    if (lit_of != mg.book || !mg_book_at) { lit_of = mg.book; lit_was[0] = fav; lit_was[1] = msave_on; pop_at_[0] = pop_at_[1] = 0; }
     for (int k2 = 0; k2 < 2; k2++) {
-      float cx = k2 ? ox : fx;
-      int lit = k2 ? msave_on : fav, pressed = (in.touching && hypotf(in.tx - cx, in.ty - by) < r + 6) || (in.now & (k2 ? SCE_CTRL_TRIANGLE : SCE_CTRL_SQUARE)); // (its button held: squeezed too)
-      float rr = r * (pressed ? 0.92f : 1);
-      circle(cx, by + 3, rr + 1, RGBA(0, 0, 0, 110));
-      circle(cx, by, rr, lit ? ACC : mix_col(SURF2, ACC, 0.18f));
-      gloss(cx, by, rr, RGBA(255, 255, 255, lit ? 120 : 60));
-      unsigned ink = lit ? RGBA(20, 12, 16, 255) : TEXT;
-      if (k2 == 0) heart(cx, by + 2, 10, ink);
-      else if (msave_on) spinner((int)cx, (int)by, 11); else icon("save", cx, by, ink);
-      text_center((int)cx, (int)(by + r + 20), DIM, 13, k2 ? ol : (fav ? "Favourite" : "Favourite"));
+      const float cx = k2 ? ox : fx, e = BK_IN(6 + k2 * 3);
+      const int lit = k2 ? msave_on != 0 : fav, held = touch_on(cx - r, by - 34, 2 * r, 70) || (in.now & (k2 ? SCE_CTRL_TRIANGLE : SCE_CTRL_SQUARE)); // (its button held: squeezed too)
+      if (lit != lit_was[k2]) { lit_was[k2] = lit; if (lit) pop_at_[k2] = now_at(); }
+      const float on = on_off(key_of(52, k2, 8), lit);
+      pop_ring_at(pop_at_[k2], cx, by, r, ACC);
+      GROUP(0, 20 * (1 - e), 1, 0, 0, e);
+      {
+        GROUP(0, 0, sink(key_of(52, k2, 9), held != 0) * pop_sc_at(pop_at_[k2]), cx, by, 1);
+        circle(cx, by + 3, r + 1, RGBA(0, 0, 0, 110));
+        circle(cx, by, r, mix_col(mix_col(SURF2, ACC, 0.18f), ACC, on));
+        gloss(cx, by, r, RGBA(255, 255, 255, (int)(60 + 60 * on)));
+        const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), on);
+        if (k2 == 0) heart(cx, by + 2, 10, ink);
+        else if (msave_on) spinner((int)cx, (int)by, 11); else icon("save", cx, by, ink);
+      }
+      roll_text(key_of(52, k2, 10), cx, by + r + 20, DIM, 13, k2 ? ol : "Favourite", 0.5f);
     }
     int x1h = (int)(fx - r), x2h = (int)(ox - r);
     if (hit(x1h, (int)(by - 34), 64, 70) || (in.pressed & SCE_CTRL_SQUARE)) fav_toggle_comic(b, mg.src);
@@ -1456,11 +1616,21 @@ static void draw_book(void) {
     if (mg_offline_pending && screen == S_BOOK && (!mg_chapters(mg.src) || (mg.nch && !mg.ch_loading))) { mg_read(!mg_chapters(mg.src) ? 0 : mg.ch_sel); return; }
     if (mg_offline_pending && mg_chapters(mg.src) && !mg.ch_loading && !mg.nch) mg_offline_pending = 0;
   }
-  rrect(16, 12, 44, 36, 18, SURF2);
-  icon("back", 38, 30, TEXT);
-  if (hit(16, 12, 44, 36) || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); screen = mg_book_back; mg_book_back = S_MANGA; mg_offline_pending = 0; }
+  { GROUP(0, 0, sink(key_of(1, 16, 7), touch_on(16, 12, 44, 36)), 38, 30, 1); rrect(16, 12, 44, 36, 18, SURF2); icon("back", 38, 30, TEXT); }
+  const int back = hit(16, 12, 44, 36) || (in.pressed & SCE_CTRL_CIRCLE);
+  if (flying) { // (over the page it came from, as that goes)
+    turn_old();
+    SOFT(1);
+    book_cover(book_at(&cp, 1));
+  }
+  if (back) {
+    sfx(SFX_BACK);
+    const int to = mg_book_back;
+    if (to == S_MANGA || to == S_FAVS) { fly_home(&bfly, addr_key(b->id), NULL, NULL); bfly.dim = 0; } // (its cover goes back to its card)
+    screen = to; mg_book_back = S_MANGA; mg_offline_pending = 0;
+  }
+  #undef BK_IN
 }
-
 // ---------- the reader ----------
 static void mg_turn(int d) {
   int np = mg.page + d;
@@ -1494,7 +1664,7 @@ static void mg_rd_finer(int k, int w, int h) {
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
 static int mg_rd_part(void) { return mg.chapter; }
-static void mg_rd_close(void) { mg_free_pages(); screen = S_BOOK; }
+static void mg_rd_close(void) { if (mg.chapter < mg.nch) mg.ch_sel = mg.chapter; mg_free_pages(); screen = S_BOOK; }
 static void draw_reader(void) {
   mg_take();
   // (picked up where it was left: its page, once the pages are in)
@@ -1544,28 +1714,37 @@ static void draw_reader(void) {
   // (made available offline from the book: its own screen over the reader while it saves, a bar and a
   //  ring and the page it's on; done, back to the book by itself)
   if (msave_from_book) {
-    if (!msave_on && frame_no > 2) { static unsigned done_at; if (!done_at) done_at = frame_no; if (frame_no - done_at > 40) { done_at = 0; msave_from_book = 0; mg_rd_close(); return; } }
-    vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 200));
-    const int ww = 460, wh = 250, wx = (W - ww) / 2, wy = (H - wh) / 2;
+    static unsigned seen, done_at, pic_at; static const vita2d_texture *pic_was;
+    if (fresh(&seen)) { done_at = 0; pic_was = NULL; }
+    if (msave_on) done_at = 0; else if (!done_at) done_at = now_at();
+    if (done_at && frame_no - done_at > 50) { done_at = 0; msave_from_book = 0; mg_rd_close(); return; }
+    enum { ww = 460, wh = 250, wx = (W - ww) / 2, wy = (H - wh) / 2 };
+    WINDOW(124, GO_BACK, wx, wy, ww, wh);
+    popup_backdrop(150, win_up);
     rrect(wx, wy + 4, ww, wh, 24, RGBA(0, 0, 0, 110));
     rrect(wx, wy, ww, wh, 24, SURF);
     sheen(wx, wy, ww, wh, 24, 1, 70.0f / wh, 16);
     float f = msave_total > 0 ? fminf(1, msave_done / (float)msave_total) : 0;
     // the page just come, small, at the left
     vita2d_texture *pt = mg.ptex_page[0] >= 0 ? mg.ptex[0] : NULL;
-    if (pt) draw_cover_round(pt, wx + 24, wy + 66, 110, 156, 10, RGBA(255, 255, 255, 255)); else skeleton(wx + 24, wy + 66, 110, 156, 10);
+    if (pt != pic_was) { pic_was = pt; pic_at = now_at(); }
+    const float in_ = pt ? cv_soft(run(pic_at, 14)) : 0;
+    if (in_ < 1) skeleton(wx + 24, wy + 66, 110, 156, 10);
+    if (pt) draw_cover_round(pt, wx + 24, wy + 66, 110, 156, 10, RGBA(255, 255, 255, (int)(255 * in_)));
     text(wx + 24, wy + 36, TEXT, 18, msave_on ? "Saving for offline" : "Saved for offline");
     // the ring, and the count in it
     float rcx = wx + 210, rcy = wy + 128, rr = 40;
     ring(rcx, rcy, rr, 3, with_alpha(TEXT, 30));
-    arc(rcx, rcy, rr, 3, 0, f, ACC);
-    char c[32]; snprintf(c, sizeof c, "%d%%", (int)(f * 100));
-    text_center((int)rcx, (int)rcy + 7, TEXT, 18, c);
+    arc(rcx, rcy, rr, 3, 0, follow_from(key_of(52, 1, 11), 0, f, 0.15f), ACC);
+    const float done_ = done_at ? run(done_at, 20) : 0; // (all of it: the count gives way to a check)
+    if (done_ < 1) { char c[32]; snprintf(c, sizeof c, "%d%%", (int)(f * 100)); GROUP(0, 0, 1 - 0.4f * done_, rcx, rcy, 1 - done_); roll_text(key_of(52, 2, 11), rcx, rcy + 7, TEXT, 18, c, 0.5f); }
+    if (done_at) { pop_ring_at(done_at, rcx, rcy, rr, ACC); SOFT(done_ < 1); circle(rcx, rcy, (rr - 8) * cv_back(done_), ACC); icon_pop("check", rcx, rcy, 1.3f * cv_back(cv_part(done_, 0.2f, 1)), RGBA(20, 12, 16, 255)); }
     char pg[48]; snprintf(pg, sizeof pg, "%d of %d pages", msave_done, msave_total);
-    text(wx + 272, wy + 120, DIM, 15, pg);
-    if (msave_series_n) { char sc[48]; snprintf(sc, sizeof sc, "Chapter %d of %d", msave_series_at ? msave_series_at : 1, msave_series_n); text(wx + 272, wy + 144, FAINT, 13, sc); }
+    roll_text(key_of(52, 3, 11), wx + 272, wy + 120, DIM, 15, pg, 0);
+    if (msave_series_n) { char sc[48]; snprintf(sc, sizeof sc, "Chapter %d of %d", msave_series_at ? msave_series_at : 1, msave_series_n); roll_text(key_of(52, 4, 11), wx + 272, wy + 144, FAINT, 13, sc, 0); }
     // the bar under it all
     pill_progress(wx + 24, wy + wh - 26, ww - 48, 12, msave_total > 0 ? f : -1, 255);
+    win_done(24);
     if (in.pressed & SCE_CTRL_CIRCLE) { msave_from_book = 0; mg_rd_close(); } // (○: back; it carries on saving)
     in.pressed = 0; in.tap = 0;
     return;

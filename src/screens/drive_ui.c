@@ -120,9 +120,16 @@ static int drive_button(int x, int y, int w, const char *label, int on, int prim
 
 static void draw_drive(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards, 3D buttons)
-  float tsec = frame_no * 0.016f;
-  pk_stripes(tsec, 255);
+  pk_stripes(pk_t(), 255);
   page_title(30, 66, "Google Drive", 9, 0, 255);
+  // (what the page is about goes over into what comes next: the key, the code, a sync)
+  static unsigned seen, came; static int part_was; static vita2d_texture *was;
+  const int part = !drive_has_key() ? 0 : drive.state == DRV_CODE ? 1 : drive.state == DRV_SYNCING ? 2 : !drive_signed_in() ? 3 : 4;
+  if (fresh(&seen)) { came = now_at(); part_was = part; was = NULL; }
+  else if (part != part_was) { was = grab_rows(96, H - 76); part_was = part; came = now_at(); }
+  old_part(&was, run(came, 20), -50, 0, 96, W, H - 172);
+  #define DR_IN(d) cv_out3(run(came + (d), 18))
+  #define DR_PART(d) GROUP((1 - DR_IN(d)) * 36, 0, 1, 0, 0, DR_IN(d))
   drv_nb = 0; drv_cross = (in.pressed & SCE_CTRL_CROSS) && !ime_open; in.pressed &= ~SCE_CTRL_CROSS;
   int busy = drive.state == DRV_SYNCING || drive.state == DRV_CODE;
   // a sync that just ended: the vault is read again (or, fetched from the picker, opened)
@@ -151,6 +158,7 @@ static void draw_drive(void) {
       "2. Type its Client ID and Client secret here (or put them, one a line, in",
       "   ux0:data/LWDV00001/google.txt). It only ever reaches the files Lewd Vault made.",
     };
+    DR_PART(0);
     ob_glass(20, y - 26, W - 40, 6 * 28 + 20, 20, 255);
     for (int k = 0; k < 6; k++) text(36, y + k * 28, k < 2 ? TEXT : DIM, 16, lines[k]);
     y += 6 * 28 + 24;
@@ -159,24 +167,26 @@ static void draw_drive(void) {
     // ---- signing in: the QR code and the code ----
     char url[160];
     snprintf(url, sizeof url, "%s", drive.url[0] ? drive.url : "https://www.google.com/device");
-    ob_glass(20, 100, 320, 320, 24, 255);
-    draw_qr(url, 30, 110, 300);
+    { GROUP(0, 0, 0.86f + 0.14f * cv_back(run(came, 24)), 180, 260, DR_IN(0)); ob_glass(20, 100, 320, 320, 24, 255); draw_qr(url, 30, 110, 300); }
     int x = 370;
+    DR_PART(4);
     ob_glass(x - 16, 100, W - x - 4, 320, 24, 255);
     text(x, 132, DIM, 17, "On your phone, scan the code (or open");
     text(x, 158, ACC, 18, url);
     text(x, 188, DIM, 17, "then type this code and allow Lewd Vault:");
-    text(x, 252, TEXT, 54, drive.user_code);
+    code_text(came + 12, x, 252, TEXT, 54, drive.user_code);
     int64_t left = (int64_t)(drive.code_until - sceKernelGetProcessTimeWide()) / 1000000;
     if (left < 0) left = 0;
     char b[80];
-    snprintf(b, sizeof b, "Waiting for the phone…  the code lasts %lld:%02lld more", (long long)(left / 60), (long long)(left % 60));
-    text(x, 292, FAINT, 15, b);
+    snprintf(b, sizeof b, "%lld:%02lld", (long long)(left / 60), (long long)(left % 60));
+    text(x, 292, FAINT, 15, "Waiting for the phone…  the code lasts");
+    roll_text(key_of(50, 1, 1), x + text_w(15, "Waiting for the phone…  the code lasts "), 292, left < 60 ? ACC2 : FAINT, 15, b, 0);
     text(x, 314, FAINT, 15, "It only reaches the files Lewd Vault made in your Drive.");
     if (drive_button(x, 346, 200, "Stop", 0, 0, "stopc") || (in.pressed & SCE_CTRL_CIRCLE)) { drive_cancel(); in.pressed &= ~SCE_CTRL_CIRCLE; }
     in.pressed &= ~SCE_CTRL_CIRCLE;
   } else if (drive.state == DRV_SYNCING) {
     // ---- busy: asking for a code, or a sync ----
+    DR_PART(0);
     ob_glass(20, y - 22, W - 40, drive.signing ? 60 : 220, 20, 255);
     spinner(44, y + 4, 12);
     text(66, y + 10, TEXT, 20, drive.message);
@@ -186,8 +196,8 @@ static void draw_drive(void) {
       char b[200];
       snprintf(b, sizeof b, "%d of %d  ·  %d up  ·  %d down%s", drive.done, drive.total, drive.up, drive.down,
                drive.failed ? "  ·  some failed" : "");
-      text(30, y + 80, DIM, 16, b);
-      if (drive.bytes_left > 0) { snprintf(b, sizeof b, "%lld MB still to come", (long long)(drive.bytes_left >> 20)); text(30, y + 104, FAINT, 15, b); }
+      roll_text(key_of(50, 2, 1), 30, y + 80, DIM, 16, b, 0);
+      if (drive.bytes_left > 0) { snprintf(b, sizeof b, "%lld MB still to come", (long long)(drive.bytes_left >> 20)); roll_text(key_of(50, 3, 1), 30, y + 104, FAINT, 15, b, 0); }
       text_fit(30, y + 128, FAINT, 14, drive.file, W - 60);
       text(30, y + 170, FAINT, 15, "Keep the Vita awake and on Wi-Fi. ○ stops (what's done stays done).");
     }
@@ -195,6 +205,7 @@ static void draw_drive(void) {
     in.pressed &= ~SCE_CTRL_CIRCLE;
   } else if (!drive_signed_in()) {
     // ---- signed out ----
+    DR_PART(0);
     ob_glass(20, y - 26, W - 40, 68, 20, 255);
     text(36, y, TEXT, 17, "Sign in once: the Vita shows a QR code and a short code for your phone.");
     if (drive.message[0]) text_fit(36, y + 28, drive.state == DRV_FAILED ? ACC2 : FAINT, 15, drive.message, W - 72);
@@ -207,6 +218,7 @@ static void draw_drive(void) {
   } else {
     // ---- signed in ----
     char b[300];
+    DR_PART(0);
     if (drive_last_sync()[0]) snprintf(b, sizeof b, "Signed in  ·  last sync %s", drive_last_sync()); else snprintf(b, sizeof b, "Signed in");
     ob_glass(20, y - 26, W - 40, 66, 20, 255);
     text(36, y, TEXT, 17, b);
@@ -231,6 +243,7 @@ static void draw_drive(void) {
     for (int k = 0; k < n; k++) if (drive_button(30, y + k * 62, 440, opts[k], drive_sel == k, k == 0, ics[k])) { go = k; drive_sel = k; }
     if (in.pressed & SCE_CTRL_DOWN) drive_sel = (drive_sel + 1) % n;
     if (in.pressed & SCE_CTRL_UP) drive_sel = (drive_sel + n - 1) % n;
+    DR_PART(6);
     ob_glass(490, y - 6, W - 510, 112, 20, 255);
     text(506, y + 20, DIM, 14, "Both ways, as on the PC: what changed on one side goes to");
     text(506, y + 40, DIM, 14, "the other. When both changed a file, the Vita's copy wins");
@@ -262,4 +275,6 @@ static void draw_drive(void) {
   }
   if (!busy && (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); screen = drive_return; if (screen == S_PICK) find_vaults(); }
   if (loaded_vault && drive_return != S_PICK) draw_bar();
+  #undef DR_IN
+  #undef DR_PART
 }

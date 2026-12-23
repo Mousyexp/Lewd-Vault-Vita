@@ -21,6 +21,12 @@ static Flight lfly, wfly; // (the Library's, the Browser's)
 static int page_behind;   // (a page is being drawn under a full view: it answers nothing, and starts nothing)
 static void video_close_later(LvVideo *v); // (viewer.c)
 
+// (something's own key, by its address: a favourite's, a book's; never 0)
+static uintptr_t addr_key(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+  return h | 1;
+}
 static void fly_end(Flight *f) {
   if (f->vid) video_close_later(f->vid);
   if (f->tex) release_tex(f->tex);

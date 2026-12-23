@@ -400,17 +400,16 @@ static void draw_library(void) {
     locate_item = -1;
   }
   // (the chosen card brought into sight by gliding the page there, not a jump)
-  static float glide_to = -1; static Spring glide_sp;
+  static Glide glide;
   if (sel == before && nshown && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP))) sfx_bump(); // (already at the end that way)
   if (sel != before && sel >= 0 && sel < lgrid.n) {
     if (before >= 0) sfx(SFX_TICK);
     Rect r = lgrid.r[sel];
-    const float from = glide_to >= 0 ? glide_to : scroll, to = r.y < from ? r.y : r.y + r.h > from + view_h ? r.y + r.h - view_h + 10 : -1;
-    if (to >= 0) { if (glide_to < 0) glide_sp.v = scroll_v; glide_to = floorf(fminf(to, max_scroll)); }
+    glide_see(&glide, scroll, scroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
   }
-  if (in.touching || frow_on || lhero_on || glide_to > max_scroll) glide_to = -1;
+  if (in.touching || frow_on || lhero_on) glide.on = 0;
   // (by a spring: held down, the D-pad moves the page on without a stop at every row)
-  if (glide_to >= 0) { glide_sp.x = scroll; scroll = spring(&glide_sp, glide_to, 0.24f, 1, 0.12f); scroll_v = 0; if (scroll == glide_to) glide_to = -1; }
+  if (glide_run(&glide, &scroll, &scroll_v, max_scroll)) {}
   else if (!in.touching && !in.bdy) scroll_run(&scroll, &scroll_v, max_scroll);
   // (the full picture of the card rested on, or touched, decoded ahead: opening it is then at once)
   {
@@ -664,7 +663,7 @@ static void draw_library(void) {
     }
     // (all of them there and nothing moving: one whose thumbnail is smaller than its card, as those saved
     //  on the Vita by earlier versions are, made again from the picture itself, crisper; then the next)
-    if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && glide_to < 0 && !eco_on && !lib_preview_on() && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
+    if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !eco_on && !lib_preview_on() && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
   }
   // (flung: where it'll stop is known from the start, the slowing being the same each frame: scroll +
   //  speed / (1 - 0.94). The cards there are asked for now, so they're ready as it lands, and none of

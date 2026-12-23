@@ -52,6 +52,8 @@ static unsigned now_at(void) { return frame_no ? frame_no : 1; } // (when someth
 static float wave(float by, float from) { float_no = drawn_no; return sinf(fmodf(frame_no * by, 6.2831853f) + from); }
 // Up and back down for `n` frames, then still until `each` frames have gone by since it began: a heart that beats now and then
 static float beat(float each, float n) { float_no = drawn_no; return cv_bump(fmodf((float)frame_no, each) / n); }
+// On and on for ever, `by` each frame, from 0 again at `round`: stripes sliding, hearts rising
+static float drift(double by, double round) { float_no = drawn_no; return (float)fmod(frame_no * by, round); }
 // Round and round, 0 to 1, once every n frames: a wait, a shine passing
 static float turning(float n) { live(); return fmodf((float)frame_no, n) / n; }
 
@@ -101,6 +103,24 @@ static void scroll_run(float *pos, float *v, float hi) {
 // What's drawn in such a list lies on whole pixels, at `at`; this group moves it all by the rest
 #define SCROLLED(dx, dy) GROUP(dx, dy, 1, 0, 0, 1)
 
+// A list brought to where something in it is in sight, by a spring: held down, the D-pad moves it on without a stop at every row
+typedef struct { int on; float to; Spring s; } Glide;
+// (y0 to y1 of the list to be seen, in a view so high; v: how fast it's going; hi: its last place)
+static void glide_see(Glide *g, float pos, float v, float y0, float y1, float view, float hi) {
+  const float from = g->on ? g->to : pos, to = y0 < from ? y0 : y1 > from + view ? y1 - view : -1;
+  if (to < 0) return;
+  if (!g->on) g->s.v = v;
+  g->on = 1; g->to = floorf(fminf(to, hi));
+}
+// (a frame of it: 0 when there's nothing of the kind going on)
+static int glide_run(Glide *g, float *pos, float *v, float hi) {
+  if (g->to > hi) g->on = 0; // (the list's shorter now)
+  if (!g->on) return 0;
+  g->s.x = *pos; *pos = spring(&g->s, g->to, 0.24f, 1, 0.12f); *v = 0;
+  if (*pos == g->to) g->on = 0;
+  return 1;
+}
+
 // ---------- numbers on their way ----------
 // How far a bar has come, a count: shown on its way to where it is now. Kept by a key of its own for as long as
 // it's drawn; one not drawn the frame before begins at `from`.
@@ -121,6 +141,17 @@ static float follow_from(unsigned key, float from, float to, float w) {
 }
 static float follow(unsigned key, float to) { return follow_from(key, to, to, 0.15f); }
 static float on_off(unsigned key, int on) { return follow_from(key, on, on, 0.3f); } // (a light, 0 to 1, as something's chosen or let go of)
+
+// ---------- the light behind the chosen one of a few, side by side ----------
+// On its way to another its front edge goes first, so it stretches, and it draws together again as it gets there.
+typedef struct { Spring l, r; unsigned seen; } Slide; // (its two sides)
+static int slide_to(Slide *s, float x, float w) { // (1 while it's on its way)
+  const int here = s->seen && drawn_no - s->seen <= 2, right = x + w > s->r.x;
+  s->seen = drawn_no;
+  if (!here) { s->l = (Spring){x, 0}; s->r = (Spring){x + w, 0}; return 0; }
+  spring(&s->l, x, right ? 0.26f : 0.42f, 1, 0.2f); spring(&s->r, x + w, right ? 0.42f : 0.26f, 1, 0.2f);
+  return s->l.x != x || s->r.x != x + w;
+}
 
 // ---------- pressed ----------
 // How much something under the finger has sunk: 1 at rest, less while it's held, a little past its own size and

@@ -385,23 +385,39 @@ static void draw_show_plan(void) {
   if (plan_sel >= nf) plan_sel = nf - 1;
   if (plan_sel < 0) plan_sel = 0;
 
+  // (the tiles come up one after another as the page is opened, and as its kind has other ones)
+  static unsigned page_seen, tiles_at; static int tiles_of = -1; static vita2d_texture *tiles_was;
+  if (fresh(&page_seen)) { tiles_at = now_at(); tiles_was = NULL; }
+  else if (tiles_of != levels) { tiles_was = grab_rows(18, H - BAR); tiles_at = now_at(); }
+  tiles_of = levels;
+
   // --- the left card ---
   const int cx = 24, cy = 18, cw = 400, ch = H - BAR - 30;
   rrect(cx, cy, cw, ch, 22, SURF);
-  // a mosaic of what's in it: the first pictures shown (their thumbnails, when made)
+  // a mosaic of what's in it: a few of the pictures shown (their thumbnails, when made). Every few seconds one of
+  // the three goes over into the next one along
   {
-    const int mh = 138;
-    for (int k = 0; k < 3; k++) {
-      float x = cx + 12 + k * ((cw - 24 - 16) / 3.0f + 8), w = (cw - 24 - 16) / 3.0f;
-      int item = k < nshown ? shown[(k * 7) % (nshown ? nshown : 1)] : -1;
-      vita2d_texture *th = item >= 0 ? thumb_of(item) : NULL;
-      if (th) draw_cover(th, x, cy + 12, w, mh, RGBA(255, 255, 255, 255));
-      else rrect(x, cy + 12, w, mh, 12, with_alpha(k & 1 ? ACC2 : ACC, 50));
+    enum { MH = 138, EACH = 200 };
+    static int step[3] = {0, 1, 2}, from[3] = {-1, -1, -1}, next = 3; static unsigned at[3];
+    #define SHOW_ITEM(s) (nshown > 0 ? shown[(int)((long long)(s) * 7 % nshown)] : -1)
+    if (nshown > 3 && !eco_on) {
+      const int coming = SHOW_ITEM(next), k = next % 3;
+      if (!thumb_of(coming)) { int one[1] = {coming}; if (every(20)) ask_thumbs(one, 1); }
+      else if (every(EACH)) { from[k] = step[k]; step[k] = next++; at[k] = now_at(); }
     }
-    grad(cx + 12, cy + 12 + mh - 60, cw - 24, 60, SURF, 0, 255, 0);
+    for (int k = 0; k < 3; k++) {
+      const float w = (cw - 24 - 16) / 3.0f, x = cx + 12 + k * (w + 8), u = cv_soft(run(at[k], 50));
+      vita2d_texture *th = k < nshown ? thumb_of(SHOW_ITEM(step[k])) : NULL, *was = u < 1 && from[k] >= 0 && nshown > 3 ? thumb_of(SHOW_ITEM(from[k])) : NULL;
+      if (was && th) draw_cover(was, x, cy + 12, w, MH, RGBA(255, 255, 255, 255));
+      if (th) draw_cover(th, x, cy + 12, w, MH, RGBA(255, 255, 255, was ? (int)(255 * u) : 255));
+      else rrect(x, cy + 12, w, MH, 12, with_alpha(k & 1 ? ACC2 : ACC, 50));
+    }
+    #undef SHOW_ITEM
+    grad(cx + 12, cy + 12 + MH - 60, cw - 24, 60, SURF, 0, 255, 0);
     // the play mark over it
-    circle(cx + cw / 2, cy + 12 + mh / 2, 30, RGBA(0, 0, 0, 140));
-    vc_tri(cx + cw / 2 - 2, cy + 12 + mh / 2, 15, TEXT); // (its triangle centred in the disc)
+    SOFT(1);
+    circle(cx + cw / 2, cy + 12 + MH / 2, 30 + (eco_on ? 0 : wave(0.05f, 0)), RGBA(0, 0, 0, 140));
+    vc_tri(cx + cw / 2 - 2, cy + 12 + MH / 2, 15, TEXT); // (its triangle centred in the disc)
   }
   // the kinds, as a segmented control
   // (half as tall again as it was, each kind with its icon over its name; the glass slides to the one
@@ -409,16 +425,14 @@ static void draw_show_plan(void) {
   static const char *const PRESET_IC[4] = {"photos", "hourglass", "sliders", "flame"};
   const int SEG_H = 54;
   int ky = cy + 162, segw = cw - 24, sw4 = segw / 4;
-  static float seg_x = -1; static unsigned seg_at; static int seg_was = -1;
-  if (seg_x < 0) seg_x = so.preset;
-  if (seg_was != so.preset) { if (seg_was >= 0) seg_at = frame_no ? frame_no : 1; seg_was = so.preset; }
-  seg_x += (so.preset - seg_x) * ease(0.25f);
+  static Slide seg; static unsigned seg_at; static int seg_was = -1;
+  if (seg_was != so.preset) { if (seg_was >= 0) seg_at = now_at(); seg_was = so.preset; }
   rrect(cx + 12, ky, segw, SEG_H, 20, SURF2);
-  glass(cx + 12 + 3 + seg_x * sw4, ky + 3, sw4 - 6, SEG_H - 6, 0);
+  { SOFT(slide_to(&seg, cx + 12 + 3 + so.preset * sw4, sw4 - 6)); glass(seg.l.x, ky + 3, seg.r.x - seg.l.x, SEG_H - 6, 0); }
   for (int k = 0; k < 4; k++) {
-    float icx = cx + 12 + k * sw4 + sw4 / 2.0f, sc = k == so.preset ? 1.15f * (2 - pop_sc_at(seg_at)) : 1.0f;
-    icon_sc(PRESET_IC[k], icx, ky + 20, sc, k == so.preset ? ACC : DIM);
-    text_center((int)icx, ky + 45, k == so.preset ? TEXT : DIM, 14, PRESETS[k]);
+    const float icx = cx + 12 + k * sw4 + sw4 / 2.0f, lit = on_off(key_of(53, k, 1), k == so.preset);
+    icon_pop(PRESET_IC[k], icx, ky + 20, (1 + 0.15f * lit) * (k == so.preset ? 2 - pop_sc_at(seg_at) : 1), mix_col(DIM, ACC, lit));
+    text_center((int)icx, ky + 45, mix_col(DIM, TEXT, lit), 14, PRESETS[k]);
     if (hit(cx + 12 + k * sw4, ky, sw4, SEG_H) && k != so.preset) {
       if (ss.on) say("End the session to change its kind");
       else { sfx(SFX_TOGGLE); preset(k); show_save(); }
@@ -448,12 +462,13 @@ static void draw_show_plan(void) {
       int in_plan = 0;
       for (int s2 = 0; s2 < ss.nst; s2++) if (l >= ss.st_lo[s2] && l <= ss.st_hi[s2]) in_plan = 1;
       int passed = ss.on && l < ss.st_lo[k], now = ss.on && l >= ss.st_lo[k] && l <= ss.st_hi[k];
-      rrect(x, ly, lw, 22, 6, in_plan ? SURF2 : with_alpha(SURF2, 80));
+      const float lit = follow_from(key_of(53, l, 2), 0, in_plan, 0.14f + 0.02f * (10 - l)); // (they light up from the left as the plan has them)
+      rrect(x, ly, lw, 22, 6, with_alpha(SURF2, (int)(80 + 175 * lit)));
       if (passed) rrect(x, ly, lw, 22, 6, with_alpha(ACC, 160));
-      if (now) rrect(x, ly, lw * (p < 0.3f ? 0.3f : p), 22, 6, ACC);
+      if (now) { SOFT(1); rrect(x, ly, lw * follow(key_of(53, l, 3), p < 0.3f ? 0.3f : p), 22, 6, ACC); }
       char b[4];
       snprintf(b, sizeof b, "%d", l);
-      text_center((int)(x + lw / 2), (int)ly + 16, in_plan ? TEXT : FAINT, 12, b);
+      text_center((int)(x + lw / 2), (int)ly + 16, mix_col(FAINT, TEXT, lit), 12, b);
     }
   }
   // what the kind is, in a few words, and how much there is
@@ -497,30 +512,30 @@ static void draw_show_plan(void) {
   }
   { // (the start button: a glowing pill that breathes, a shine running across it now and then, pressed in
     //  under a finger)
-    int bx = cx + 12, pressed = in.touching && in.tx >= bx && in.tx < bx + bw && in.ty >= by && in.ty < by + SB_H;
-    float pulse = 0.5f + 0.5f * sinf(frame_no * 0.07f), sq = pressed ? 3 : 0;
-    rrect(bx - 5 - pulse * 3, by - 5 - pulse * 3, bw + 10 + pulse * 6, SB_H + 10 + pulse * 6, (SB_H + 10) / 2, with_alpha(ACC, (int)(40 + 40 * pulse)));
-    rrect(bx + sq, by + 3 + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2, RGBA(0, 0, 0, 70));
-    rrect(bx + sq, by + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2, pressed ? mix_col(ACC, RGBA(0, 0, 0, 255), 0.15f) : ACC);
-    sheen(bx + sq, by + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2.0f, 1, 0.6f, pressed ? 24 : 48); // (a glassy top)
+    const int bx = cx + 12, pressed = in.touching && in.tx >= bx && in.tx < bx + bw && in.ty >= by && in.ty < by + SB_H;
+    const float pulse = 0.5f + 0.5f * wave(0.07f, 0), dn = on_off(key_of(53, 1, 4), pressed);
+    { SOFT(1); rrect(bx - 5 - pulse * 3, by - 5 - pulse * 3, bw + 10 + pulse * 6, SB_H + 10 + pulse * 6, (SB_H + 10) / 2, with_alpha(ACC, (int)(40 + 40 * pulse))); }
+    GROUP(0, 0, sink(key_of(53, 2, 4), pressed), bx + bw / 2, by + SB_H / 2, 1);
+    rrect(bx, by + 3, bw, SB_H, SB_H / 2, RGBA(0, 0, 0, 70));
+    rrect(bx, by, bw, SB_H, SB_H / 2, mix_col(ACC, RGBA(0, 0, 0, 255), 0.15f * dn));
+    sheen(bx, by, bw, SB_H, SB_H / 2.0f, 1, 0.6f, 48 - (int)(24 * dn)); // (a glassy top)
     // (the shine: a slanted band sweeping the whole button quickly, every two seconds or so)
-    float sh = fmodf(frame_no * 9.0f, bw + 900) - 60;
-    if (sh > -40 && sh < bw + 20) {
-      clip_to(bx + 10, by, bx + bw - 10, by + SB_H);
-      for (int r = 0; r < SB_H; r++) {
-        float off = (SB_H - r) * 0.6f; // (leaning right)
-        vita2d_draw_rectangle(bx + sh + off, by + r, 26, 1, RGBA(255, 255, 255, 70));
-        vita2d_draw_rectangle(bx + sh + off + 32, by + r, 8, 1, RGBA(255, 255, 255, 45));
-      }
-      clip_off();
+    const float sh = drift(9, bw + 900) - 60;
+    if (sh > -60 && sh < bw + 20) {
+      CLIP(bx + 10, by, bx + bw - 10, by + SB_H);
+      const float lean_ = SB_H * 0.6f;
+      ribbon((Rib[2]){{bx + sh + 13 + lean_, by, 1, 0, 13}, {bx + sh + 13, by + SB_H, 1, 0, 13}}, 2, RGBA(255, 255, 255, 70));
+      ribbon((Rib[2]){{bx + sh + 36 + lean_, by, 1, 0, 4}, {bx + sh + 36, by + SB_H, 1, 0, 4}}, 2, RGBA(255, 255, 255, 45));
     }
-    text_center(bx + bw / 2, by + 32 + (int)(sq / 2), RGBA(20, 12, 16, 255), 21, go);
+    text_center(bx + bw / 2, by + 32, RGBA(20, 12, 16, 255), 21, go);
   }
   if (plan_sel == nf - 1) focus_ring(cx + 12, by, bw, SB_H);
   int start = hit(cx + 12, by, bw, SB_H);
   if (ss.on) {
     { // (pink liquid glass: rose under, a sheen on its top half, a soft rim)
-      int ex = cx + 22 + bw, pressed = in.touching && in.tx >= ex && in.tx < ex + bw && in.ty >= by && in.ty < by + SB_H, pd = pressed ? 2 : 0;
+      enum { pd = 0 };
+      const int ex = cx + 22 + bw, pressed = in.touching && in.tx >= ex && in.tx < ex + bw && in.ty >= by && in.ty < by + SB_H;
+      GROUP(0, 0, sink(key_of(53, 3, 4), pressed), ex + bw / 2, by + SB_H / 2, 1);
       rrect(ex, by + 3, bw, SB_H, SB_H / 2, RGBA(0, 0, 0, 80));
       rrect(ex, by + pd, bw, SB_H, SB_H / 2, RGBA(214, 96, 136, 225));
       sheen(ex, by + pd, bw, SB_H, SB_H / 2, 1, 0.6f, pressed ? 60 : 110);
@@ -546,29 +561,31 @@ static void draw_show_plan(void) {
   int d = (in.pressed & SCE_CTRL_RIGHT) ? 1 : (in.pressed & SCE_CTRL_LEFT) ? -1 : 0;
   int tapped = -1, tap_d = 0;
   static unsigned pop_at[16][2]; // (a − or + just used, by a tap or ←→: its ring and bounce)
+  old_part(&tiles_was, run(tiles_at, 16), 0, gx, cy, gw, ch);
   for (int k = 0; k < n; k++) {
     int x = gx + (k % 2) * (tw + 12), y = cy + (k / 2) * (th + 12);
     int on = plan_sel == k + 1;
-    rrect(x, y, tw, th, 18, on ? SURF2 : SURF);
-    circle(x + 30, y + 30, 16, with_alpha(ACC, on ? 255 : 60));
-    icon(t[k].icon, x + 30, y + 30, on ? RGBA(20, 12, 16, 255) : ACC);
+    const float e = cv_out3(run(tiles_at + (unsigned)(k * 2), 18)), lit = on_off(key_of(53, k, 5), on);
+    GROUP(0, 16 * (1 - e), 1, 0, 0, e);
+    rrect(x, y, tw, th, 18, mix_col(SURF, SURF2, lit));
+    circle(x + 30, y + 30, 16, with_alpha(ACC, (int)(60 + 195 * lit)));
+    icon(t[k].icon, x + 30, y + 30, mix_col(ACC, RGBA(20, 12, 16, 255), lit));
     text(x + 56, y + 37, TEXT, 17, t[k].name); // (its name: big enough to read at a glance)
     { int vs = th > 90 ? 24 : 20; while (vs > 14 && text_w(vs, t[k].value) > tw - 112) vs -= 2; // (a long value made smaller to fit whole, not cut)
-      text_fit(x + 18, y + th - 20, TEXT, vs, t[k].value, tw - 112); }
+      if (text_w(vs, t[k].value) <= tw - 112) roll_text(key_of(53, t[k].id, 6), x + 18, y + th - 20, TEXT, vs, t[k].value, 0); // (changed, it rolls on)
+      else text_fit(x + 18, y + th - 20, TEXT, vs, t[k].value, tw - 112); }
     // two round glass buttons to change it, big enough for a thumb: − and + (‹ › for a choice)
     int numeric = t[k].id == R_FROM || t[k].id == R_FIRST || t[k].id == R_MIN || t[k].id == R_PACE || t[k].id == R_INTERVAL || t[k].id == R_SLEEP;
     for (int b = 0; b < 2; b++) {
-      float bcx = x + tw - 74 + b * 46, bcy = y + th - 28, r = 19;
-      int pressed = in.touching && hypotf(in.tx - bcx, in.ty - bcy) < r + 8;
-      float pu = pop_at[k & 15][b] ? (frame_no - pop_at[k & 15][b]) / 20.0f : 1;
-      if (pu >= 1) pop_at[k & 15][b] = 0;
-      else { circle(bcx, bcy, r + 4 + pu * 16, with_alpha(ACC, (int)(120 * (1 - pu)))); circle(bcx, bcy, r + 3 + pu * 14, with_alpha(SURF, (int)(255 * (1 - pu)))); } // (a ring spreading out)
-      r *= pressed ? 0.86f : pu < 1 ? 1 + 0.18f * sinf(pu * 3.14159f) * (1 - pu) : 1; // (squeezed, then a bounce)
-      if (in.tap && hypotf(in.tap_x - bcx, in.tap_y - bcy) < 19 + 10) pop_at[k & 15][b] = frame_no ? frame_no : 1;
+      const float bcx = x + tw - 74 + b * 46, bcy = y + th - 28, r = 19;
+      const int pressed = in.touching && hypotf(in.tx - bcx, in.ty - bcy) < r + 8;
+      if (in.tap && hypotf(in.tap_x - bcx, in.tap_y - bcy) < 19 + 10) pop_at[k & 15][b] = now_at();
+      pop_ring_at(pop_at[k & 15][b], bcx, bcy, r, ACC); // (a ring spreading out; squeezed, then a bounce)
+      GROUP(0, 0, sink(key_of(53, 20 + k * 2 + b, 5), pressed) * pop_sc_at(pop_at[k & 15][b]), bcx, bcy, 1);
       circle(bcx, bcy + 1.5f, r, RGBA(0, 0, 0, 70));
-      circle(bcx, bcy, r, pressed ? with_alpha(ACC, 200) : mix_col(SURF2, ACC, on ? 0.30f : 0.10f));
+      circle(bcx, bcy, r, pressed ? with_alpha(ACC, 200) : mix_col(SURF2, ACC, 0.10f + 0.20f * lit));
       gloss(bcx, bcy, r, with_alpha(TEXT, pressed ? 70 : 36)); // (light from above)
-      unsigned gc = pressed ? RGBA(20, 12, 16, 255) : (on ? TEXT : DIM);
+      unsigned gc = pressed ? RGBA(20, 12, 16, 255) : mix_col(DIM, TEXT, lit);
       if (numeric) text_center((int)bcx, (int)bcy + 8, gc, 22, b ? "+" : "−");
       else icon(b ? "chev_r" : "chev_l", bcx, bcy, gc);
       if (in.tap && hypotf(in.tap_x - bcx, in.tap_y - bcy) < r + 10) { tapped = k; tap_d = b ? 1 : -1; in.tap = 0; }
@@ -577,7 +594,7 @@ static void draw_show_plan(void) {
     if (hit(x, y, tw, th)) { tapped = k; tap_d = in.tap_x < x + tw / 2 ? -1 : 1; } // (the rest of the tile, as before)
   }
   if (tapped >= 0) { plan_sel = tapped + 1; d = tap_d; }
-  if (d && plan_sel >= 1 && plan_sel <= n) pop_at[(plan_sel - 1) & 15][d > 0] = frame_no ? frame_no : 1; // (←→ too, not only a tap)
+  if (d && plan_sel >= 1 && plan_sel <= n) pop_at[(plan_sel - 1) & 15][d > 0] = now_at(); // (←→ too, not only a tap)
 
   // --- the buttons ---
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
