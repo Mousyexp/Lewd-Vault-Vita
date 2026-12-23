@@ -32,14 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # (the picture decoder's test needs the same image libraries the Vita build links; the video player's
-      # and the downloads', FFmpeg, libvpx and libcurl)
+      # and the downloads', FFmpeg and libcurl)
       - name: Libraries for the tests
         timeout-minutes: 10
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
             libpng-dev libturbojpeg0-dev libjpeg-turbo8-dev libwebp-dev ffmpeg libavformat-dev libavcodec-dev \
-            libswresample-dev libswscale-dev libavutil-dev libvpx-dev libcurl4-openssl-dev libssl-dev
+            libswresample-dev libswscale-dev libavutil-dev libcurl4-openssl-dev libssl-dev
       # the vault core on the runner's own compiler first: the format must match the PC byte for byte
       - name: Vault core, player and download tests
         timeout-minutes: 10

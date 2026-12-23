@@ -347,6 +347,13 @@ in Settings › Video conversion, or paste them on the Wi-Fi transfer page (they
 in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's address. With no key,
 such a video stays a favourite.
 
+**Even motion** (Settings, Playback; on). The screen shows 59.94 pictures a second, so a film's 24 stay
+two screens, then three, then two: a judder in everything that moves. On the screens where one picture
+gives way to the next the two are drawn mixed, by how much of that screen is each one's, so all are seen
+equally long; 25 and 50 a second too. At 30 and 60 nothing is mixed; there, as with every whole rate, the
+video is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60
+one was left out every 17 seconds). Paused, a picture is itself, sharp.
+
 **Videos play as they download.** The file goes straight to the card (`src/media/stream.c`,
 `lv_http_stream_file` in `src/core/net.c`) and its player reads it as it grows (`lv_video_open_growing`
 in `src/media/video.c`): it starts once there's enough to go on with, about a second of it when it
@@ -438,9 +445,10 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 - Videos: **MP4/M4V/MOV, MKV and AVI with H.264** are read by FFmpeg and decoded by the Vita's hardware
   (sceAvcdec, as the open-source Vita players do it); an MP4 that can't be played so, or a build without
   the app's own FFmpeg, uses the system player (sceAvPlayer). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
-  AVIs, old 3GPs) play in software, with Opus/Vorbis/AAC/MP3 sound: up to about 480p smoothly;
-  bigger VP9 is more than one Cortex-A9 core can decode in time. GIFs and videos the Vita can't play
-  show their preview clip (`_app/clips`).
+  AVIs, old 3GPs) play in software, three pictures at a time on all three cores, with Opus/Vorbis/AAC/MP3
+  sound: smoothly up to about 480p; a VP9 of 720p is about as much as they can do (by its instructions
+  counted on a PC, not timed on a Vita), so in busy parts its pictures get rougher, then fewer. GIFs and
+  videos the Vita can't play show their preview clip (`_app/clips`).
 - An Untraceable vault's files, videos included, are decrypted as they're read and never written
   out plain. Copies saved for offline go into it encrypted; a Browser video that plays while it
   downloads has to be a plain file on the card, so with an Untraceable vault open it's deleted as
@@ -450,8 +458,8 @@ Not on the Vita: adding your own files, Reddit/Bing, Chat.
 
 ## Building it
 
-With VitaSDK (`$VITASDK` set) and its packages (vita2d, libwebp, libjpeg-turbo, libpng, FFmpeg,
-libvpx; the `vitasdk/vitasdk` Docker image has them all):
+With VitaSDK (`$VITASDK` set) and its packages (vita2d, libwebp, libjpeg-turbo, libpng, FFmpeg; the
+`vitasdk/vitasdk` Docker image has them all; for smooth video, FFmpeg as the app wants it: below):
 
 ```bash
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
@@ -525,7 +533,7 @@ coming back is instant; but they mustn't add up to too little room for what come
 memory gets short (checked six times a second), every part not on screen gives its memory back at
 once (`janitor` and `release_hidden` in `src/app/memory.c`), the Library's own thumbnails too: off screen for
 three frames or more, the GPU is done with their textures, so they're freed there and then. Before
-something big is made (a video's player, a picture at twice the screen) the room is made first
+something big is made (a picture at twice the screen, the system's video player) the room is made first
 (`make_room`), and a texture that finds no room gets the others let go and is tried once more. If
 memory is still short with every other part let go, the part on screen drops what it keeps just in
 case (the full view's neighbours, the Browser's picture fetched ahead and the one behind, the spare
@@ -536,6 +544,16 @@ worker closes its connection after 20 s with nothing to do (`wait_work`), Google
 and the Wi-Fi server stops with its page. Icons and other small textures live in main memory, in 4 KiB
 pages, not a 256 KiB granule of video memory each (fifty icons and forty site tiles were ~22 MB of
 it). Debug builds log what's held at every change of screen (`res` lines in the log).
+
+**Videos have memory of their own** (`src/media/vmem.c`): the 26 MB of main memory the Vita keeps in one
+piece, which nothing else in the app uses. The H.264 hardware's block and the frames live there, as
+brightness and half-size colour (NV12, a third of RGBA; the GPU works the colours out), and stay from one
+video to the next. So a video opens however full the video memory is, and leaves it to the pictures. The
+hardware is asked once a run, with two tiny pictures, whether it can write there and in that form
+(`avc_check` in `src/media/video.c`); if not, frames are RGBA in video memory, as before. A player whose
+thread doesn't stop in time (a memory card that hangs) gives the hardware and this memory back at once, the
+rest when it does (`lv_video_reap`): it used to keep them for good, and every video after it stuttered in
+the system's own player until the app was started again.
 
 **Smooth, frame after frame.** Motion goes by the clock, not by frames: each frame knows how long the
 last one took (`ft`), and the eases, the flings' slowing and the scrolls use it (`ease`, `decay`), so a
@@ -617,9 +635,14 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
 - **Threads waiting for each other:** the app has its own condition variables (`core/cond.c`). VitaSDK's
   lose a wake-up now and then (a save hung until something else woke its thread), and wake every
   waiting thread 2,000 times a second, about ten of them all the while a video plays.
-- **The video player:** the sound is the clock. Pictures are decoded ahead on a thread of their own
-  and each is shown on the screen its time falls on (`media/pace.h`). Behind, pictures nothing else
-  needs aren't decoded at all; after a seek, sound and picture start together.
+- **Threads, and which goes first:** every thread is made through `core/threads.c`, the libraries' own
+  too. The app's jobs run on the second and third cores, after everything else; FFmpeg's decoders on all
+  three, after the drawing; a video's sound first of all, then its pictures. VitaSDK's pthreads start each
+  one ahead of the drawing, on any core.
+- **The video player:** the sound is the clock. Pictures are decoded ahead on threads of their own
+  and each is shown on the screen its time falls on (`media/pace.h`). Before it falls behind, VP8 and VP9
+  are decoded without smoothing the blocks' edges; behind, pictures nothing else needs aren't decoded at
+  all; after a seek, sound and picture start together.
 - **Network:** the Net module, `sceNetInit` (its 2 MB buffer static), then `sceNetCtlInit`, quickly
   and only when something needs it. libcurl and OpenSSL (seconds on a cold start) start on the first
   worker thread that fetches, never on the drawing thread. No SceSsl/SceHttp module is loaded. Each request first
@@ -713,11 +736,12 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/net.c` | libcurl over the Vita's network |
-| `core/cond.c` | Condition variables, in place of the pthread library's |
+| `core/cond.c`, `core/threads.c` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first |
 | `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c` | WebP/JPEG/PNG to pixels at the size they're shown |
-| `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or libvpx, else sceAvPlayer; when each picture is shown; the H.264 header reader |
+| `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
+| `media/vmem.c`, `media/avc_four.h` | The memory videos play in; the two pictures the H.264 hardware is tried with |
 | `media/stream.c` | The Browser's videos as they download: the four files kept |
 | `media/sfx.c` | The sound engine and its packs |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
@@ -770,6 +794,6 @@ The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't cha
 ## Building FFmpeg
 
 `sh tools/build-ffmpeg.sh` (with `VITASDK` set) builds VitaSDK's FFmpeg 9.0.2, with the same options
-and the MP4/MOV reader added, into `deps/ffmpeg` (not in the repository). CMake uses it when it's
-there (MP4s then play through FFmpeg and the H.264 hardware), else VitaSDK's own (MP4s through the
-system player). The CI workflow builds it once and keeps it.
+and the MP4/MOV reader and the VP8 and VP9 decoders added, into `deps/ffmpeg` (not in the repository).
+CMake uses it when it's there (MP4s then play through FFmpeg and the H.264 hardware), else VitaSDK's own
+(MP4s through the system player, no WebMs). The CI workflow builds it once and keeps it.

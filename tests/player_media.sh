@@ -35,4 +35,7 @@ f -f lavfi -i "$(pic 30 12)" -f lavfi -i "color=s=338x60:r=30:d=12,noise=alls=70
 beep() { echo "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.1)':s=$1:d=20"; } # (a beep every second)
 f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 44100)" $x264 -g 60 -c:a aac -b:a 128k -movflags +faststart "$d/beeps.mp4" &
 f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 48000)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 60 -c:a libopus -b:a 96k "$d/beeps.webm" &
+f -f lavfi -i "$(pic 60 50 52:16)" -f lavfi -i "$(snd 50)" $x264 -g 120 $pcm "$d/long60.mov" &
+f -f lavfi -i "$(pic 30 6)" -f lavfi -i "$(snd 6)" $x264 -refs 9 -g 60 $pcm "$d/refs9.mov" & # (looks back at up to nine pictures)
+f -f lavfi -i "$(pic 30 2)" -f lavfi -i "$(snd 2)" $x264 -pix_fmt yuv420p10le -g 60 $pcm "$d/ten.mov" & # (ten bits a colour)
 wait

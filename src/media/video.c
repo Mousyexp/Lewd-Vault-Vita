@@ -1,17 +1,17 @@
-#include <psp2/kernel/cpu.h>
-#include <psp2/kernel/threadmgr.h>
 // Videos on the Vita, behind one small API (video.h), two ways:
 //
 //  * our own player, for everything it can: FFmpeg reads the file (MP4, MKV, WebM, AVI) and decodes
-//    the sound (AAC, Opus, Vorbis...); the pictures are decoded ahead of the screen, up to five of
-//    them, on a thread of their own:
-//      - H.264 by the Vita's hardware (sceAvcdec, as Moonlight's Vita port uses it), straight into
-//        textures: the container's length-prefixed packets are turned into start codes here, the
-//        stream's SPS and PPS put in front of each key frame. Up to 1280 x 720, either way round.
-//      - VP8 and VP9 by libvpx (one thread: its multi-threaded mode hung under test), MPEG-4 Part 2
-//        and H.263 (XviD, DivX, old AVIs and 3GPs) by FFmpeg: in software, swscale turning each into
-//        RGBA straight in a texture. Up to about 480p plays smoothly; bigger VP9 is more than one
-//        Cortex-A9 core decodes in time, so pictures are skipped (the sound keeps going).
+//    the sound (AAC, Opus, Vorbis...); the pictures are decoded ahead of the screen, on threads of
+//    their own, into frames the GPU draws from as they are:
+//      - H.264 by the Vita's hardware (sceAvcdec, as Moonlight's Vita port uses it): the container's
+//        length-prefixed packets are turned into start codes here, the stream's SPS and PPS put in
+//        front of each key frame. Up to 1280 x 720, either way round.
+//      - VP8, VP9, MPEG-4 Part 2 and H.263 (XviD, DivX, old AVIs and 3GPs) by FFmpeg, three pictures
+//        at a time, on all three cores. Before it falls behind the blocks' edges are left unsmoothed
+//        (soft_rough), and pictures nothing else needs undecoded; the sound keeps going.
+//    Their colours stay as decoded (brightness, and colour at half the size: NV12), a third of the
+//    memory of RGBA; the GPU works them out as it draws. All of it lives in memory of its own (vmem.h),
+//    which no other part of the app can use up.
 //    The sound is the clock: each picture is shown on the screen its time falls on (pace.h).
 //
 //  * sceAvPlayer, the system's own player, for an MP4 / M4V / MOV ours can't open (or all of them:
@@ -23,20 +23,24 @@
 // Either way the file is read through our own reader (lvcrypt.h), so an Untraceable vault's videos
 // are decrypted as they play and never written out plain.
 #include "video.h"
+#include "avc_four.h"
+#include "h264_sps.h"
 #include "pace.h"
-vita2d_texture *tex_new(unsigned w, unsigned h); // (app/base.c: video memory, else main memory. The drawing thread's only)
+#include "vmem.h"
 #include "../core/lvcrypt.h"
+#include "../core/threads.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <malloc.h>
+#include <math.h>
 #include <psp2/audioout.h>
 #include <psp2/avplayer.h>
 #include <psp2/gxm.h>
-#include <psp2/kernel/processmgr.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/cpu.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/sysmodule.h>
@@ -45,8 +49,12 @@ vita2d_texture *tex_new(unsigned w, unsigned h); // (app/base.c: video memory, e
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <vpx/vp8dx.h>
-#include <vpx/vpx_decoder.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
+volatile int64_t lv_video_vsync_us;
+int lv_video_even = 1; // (Settings › Even motion)
 
 // (in the stub library, not in the SDK's header)
 int sceAvPlayerStreamCount(SceAvPlayerHandle h);
@@ -64,13 +72,16 @@ void lv_log_line(const char *b, int n);
 #endif
 
 #define GRAIN 1024 // samples per sound block (21 ms at 48 kHz)
-#define PIC_N 8    // (frames for our own player's pictures: the three last shown, which the GPU may still be drawing, and those ahead)
+#define SHOWN 3    // (frames kept for the pictures last shown, which the GPU may still be drawing; the rest of them are for those ahead)
+#define DECODERS 3 // (pictures decoded at a time in software, each on a thread of its own)
 #define VQ_N 600   // (the pictures' packets read ahead of the decoder, at most: twenty seconds at 30 a second)
 #define VQ_BYTES (6u << 20) // (...and this much of them)
 #define SEEK_UNSEEN_US 500000 // (a seek's pictures before the place asked for are shown once it has taken this long)
 
 // the clock held still (hold)
 enum { HOLD_NONE, HOLD_START, HOLD_NET, HOLD_SCRUB };
+
+typedef struct { SceAvcdecCtrl ctl; int lib, dec; } Avc; // (the H.264 hardware: its library started, its decoder made)
 
 struct LvVideo {
   unsigned id;
@@ -119,6 +130,7 @@ struct LvVideo {
   AVCodecContext *actx;
   SwrContext *swr;
   int actx_rate, actx_fmt, actx_ch; // (what its sound comes as: swr's side of it)
+  int per_s;     // (samples of it a second of the video takes: 48000, or a few more (lv_pace_samples))
   int16_t *ring; // stereo, 48 kHz
   int ring_cap, ring_r, ring_n;
   int64_t ring_end;     // (the time the next sound put there is for, in samples: sound is placed by its own time, sw_sound)
@@ -132,6 +144,8 @@ struct LvVideo {
   int64_t wall_start;             // (no sound, or played fast: the wall clock, in microseconds)
   volatile unsigned clock_gen;    // (the clock started again (a seek, a new speed): a block of sound from before isn't counted)
   LvPace pace;                    // (the screen's: the drawing thread's own)
+  vita2d_texture *mix;            // (the picture mixed into the one shown on this screen (lv_pace_mix), and how much of it)
+  double mix_much;
   // a seek
   volatile int64_t seek_to;       // -1: none asked
   volatile int seek_fast;         // (it's a scrub's: the pictures on the way to it are shown)
@@ -151,21 +165,20 @@ struct LvVideo {
   int vq_r, vq_n;
   size_t vq_bytes;
   int vbusy;                      // (the decoder has a packet in hand)
-  vita2d_texture *pic_tex[PIC_N];
-  vita2d_texture pic_view[PIC_N]; // (each frame's view at its picture's own size, not its padding)
-  int pic_w[PIC_N], pic_h[PIC_N];
-  int64_t pic_ms[PIC_N];          // (each picture's time)
-  int npic, pooled;               // (frames there are; they're pic_pool's)
-  int pic_fail;                   // (screens gone by without memory for one)
-  size_t pic_cap;                 // (bytes in each)
-  int pic_q[PIC_N], pic_qn;       // (decoded, waiting for their time, in the order shown)
+  int mem;                        // (the videos' memory (vmem.h) is this player's, and the H.264 hardware)
+  uint8_t *pic[LV_PICS];          // (the frames)
+  vita2d_texture pic_view[LV_PICS]; // (each as the GPU draws it)
+  int pic_w[LV_PICS], pic_h[LV_PICS]; // (its picture's own size: the frame goes on past it, up to sixteens)
+  int64_t pic_ms[LV_PICS];        // (its time)
+  int npic;                       // (frames there are...
+  uint32_t pic_cap;               //  ...and the bytes in each)
+  int pic_q[LV_PICS], pic_qn;     // (decoded, waiting for their time, in the order shown)
   volatile int pic_front, pic_prev, pic_prev2; // (shown now and the two before: the GPU may still be drawing them, vita2d keeping two frames in flight)
   int pix_w, pix_h;               // (the size of the one shown)
+  volatile int hd, full;          // (its colours: BT.709's, as HD has them, not BT.601's; from 0 to 255, not 16 to 235)
   // ---- H.264 in hardware (sceAvcdec) ----
-  int avc;                   // (the pictures are decoded by the Vita's H.264 hardware)
-  SceAvcdecCtrl avc_ctl;
-  SceUID avc_mem;
-  int avc_lib, avc_dec;      // (the library started; the decoder made)
+  int hw;                    // (the pictures are decoded by the Vita's H.264 hardware)
+  Avc avc;
   int avc_w16, avc_h16;
   uint8_t *avc_hdr; int avc_hdr_n, avc_nal; // (SPS and PPS with start codes; the packets' length size: 0 start codes already)
   uint8_t *avc_buf; size_t avc_cap;
@@ -175,11 +188,10 @@ struct LvVideo {
   //  sent for those gave the new place's pictures wrong times, a jumpy start after every seek)
   int64_t avc_stale[32]; int avc_nstale; // (times sent before a seek: a picture carrying one is dropped)
   int avc_pts_trust;                     // (pictures whose own time matched: 8 and it's used; -1 never)
-  // ---- in software ----
-  vpx_codec_ctx_t vpx;
-  int vpx_ok, vp9, vp9_nolf; // (VP8 or VP9; VP9; its loop filter off while it's behind)
-  AVCodecContext *vctx;      // (MPEG-4 Part 2, H.263)
+  // ---- in software: VP9, VP8, MPEG-4 Part 2, H.263 ----
+  AVCodecContext *vctx;
   AVFrame *vframe;
+  int nolf;                  // (the smoothing of its blocks' edges left out while it's behind)
   struct SwsContext *sws;
   int sws_w, sws_h, sws_ow, sws_oh, sws_fmt;
   // ---- a file still being downloaded (lv_video_open_growing): reads wait for its bytes ----
@@ -205,9 +217,8 @@ struct LvVideo {
   unsigned st_nonref, st_stale, st_late, st_under, st_jump; int64_t st_at; // (counts for the log, every 10 s)
 };
 
-static void release_now(vita2d_texture *t) { vita2d_wait_rendering_done(); vita2d_free_texture(t); }
-void (*lv_video_release_texture)(vita2d_texture *t) = release_now;
-
+static int64_t now_us(void) { return (int64_t)sceKernelGetProcessTimeWide(); }
+static void yuv_as(int hd, int full);
 static int ext(const char *p, const char *e) {
   const char *d = strrchr(p, '.');
   return d && !strcasecmp(d + 1, e);
@@ -310,7 +321,6 @@ static void gain_into(int16_t *dst, const int16_t *src, int n, int vol) {
 //  played whole, once; nothing output between frames (silence padded in there made gaps the player's
 //  clock didn't know about: the sound drifted, stuttered and sounded doubled))
 static int av_sound_main(SceSize args, void *argp) {
-  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 2); // (off the drawing thread's core)
   LvVideo *v = *(LvVideo **)argp;
   int rate = 48000, ch = 2, grain = GRAIN;
   int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, grain, rate, SCE_AUDIO_OUT_MODE_STEREO);
@@ -347,6 +357,7 @@ static int av_sound_main(SceSize args, void *argp) {
 static int av_open(LvVideo *v) {
   static int loaded;
   if (!loaded) { sceSysmoduleLoadModule(SCE_SYSMODULE_AVPLAYER); loaded = 1; }
+  if (!v->mem) v->mem = lv_vmem_take(3000); // (it decodes with the same hardware as our own: that's closed first)
   SceAvPlayerInitData init;
   memset(&init, 0, sizeof init);
   init.memoryReplacement.objectPointer = v;
@@ -372,12 +383,25 @@ static int av_open(LvVideo *v) {
   //  one of Sony's codes, 0x80xxxxxx, or none at all)
   if (v->h_av == 0 || ((unsigned)v->h_av >> 24) == 0x80) { LOG("av: init failed %08x\n", (unsigned)v->h_av); v->h_av = 0; return -1; }
   sceAvPlayerSetLooping(v->h_av, v->loop ? SCE_TRUE : SCE_FALSE);
-  v->add_thread = sceKernelCreateThread("lv_av_add", av_add_main, 0x10000100, 0x10000, 0, 0, NULL); // (64 KB: the system player reads the file's header on it)
+  v->add_thread = sceKernelCreateThread("lv_av_add", av_add_main, LV_PRIO, 0x10000, 0, 0, NULL); // (64 KB: the system player reads the file's header on it)
   if (v->add_thread >= 0) sceKernelStartThread(v->add_thread, sizeof v, &v);
   else if (sceAvPlayerAddSource(v->h_av, v->path) < 0) return -1;
-  v->audio_thread = sceKernelCreateThread("lv_av_sound", av_sound_main, 0x10000100, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+  v->audio_thread = sceKernelCreateThread("lv_av_sound", av_sound_main, LV_PRIO - 24, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2, NULL); // (first of all, and off the drawing thread's core)
   if (v->audio_thread >= 0) sceKernelStartThread(v->audio_thread, sizeof v, &v);
   return 0;
+}
+
+// (as sw_close: 0, one of its threads hasn't stopped yet)
+static int av_close(LvVideo *v, int ms) {
+  int64_t by = now_us() + ms * 1000LL;
+  while ((v->audio_thread >= 0 && !v->snd_done) || (v->add_thread >= 0 && !v->dec_done)) {
+    if (now_us() >= by) { LOG("video: the system player isn't closed yet\n"); return 0; }
+    sceKernelDelayThread(3000);
+  }
+  if (v->h_av != 0) { sceAvPlayerStop(v->h_av); sceAvPlayerClose(v->h_av); v->h_av = 0; } // (an address: negative as an int)
+  lv_close(&v->lf);
+  if (v->mem) { v->mem = 0; lv_vmem_give(); }
+  return 1;
 }
 
 static vita2d_texture *av_frame(LvVideo *v) {
@@ -397,13 +421,13 @@ static vita2d_texture *av_frame(LvVideo *v) {
     sceGxmTextureSetMagFilter(&v->tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
     v->has_frame = 1;
   }
+  if (v->has_frame) yuv_as(1, 0);
   return v->has_frame ? &v->tex : NULL;
 }
 
 // ======================= our own player =======================
 
 static const AVRational MS = {1, 1000};
-static int64_t now_us(void) { return (int64_t)sceKernelGetProcessTimeWide(); }
 // The bytes at `pos` of a file still being downloaded, up to n: waited for until there are some (all:
 // until all n are there, as the system player wants them). 0: past its end; -1: the wait given up
 // (closing, or a seek asked for meanwhile, which is done first).
@@ -472,20 +496,20 @@ static int64_t sw_clock_us(const LvVideo *v, int64_t t) {
   if (by_sound(v)) {
     // (between blocks of sound it moves on too, up to one block (and the screen it's asked for, which is
     //  the next): smooth, not in 21 ms steps)
-    int64_t c = v->clock_base_ms * 1000 + (int64_t)(v->played * 125 / 6), pa = v->played_at;
-    if (!v->paused && !v->hold && pa && v->played) { int64_t d = t - pa, most = v->dry ? 21333 : 38000; c += d < 0 ? 0 : d > most ? most : d; }
+    int64_t c = v->clock_base_ms * 1000 + (int64_t)(v->played * 1000000 / (uint64_t)v->per_s), pa = v->played_at;
+    if (!v->paused && !v->hold && pa && v->played) { int64_t d = t - pa, most = v->dry ? 21333 : 38000; c += (d < 0 ? 0 : d > most ? most : d) * 48000 / v->per_s; }
     return c;
   }
   // (the wall clock: stopped where it was while paused or held (lv_video_pause, sw_hold_*), and on from
   //  there after. Before, it ran on through a pause and was only set back once the reader noticed, up
   //  to 40 ms later: frames skipped ahead, then the picture stood still)
   if (v->paused || v->hold) return v->clock_base_ms * 1000;
-  return v->clock_base_ms * 1000 + (t - v->wall_start) * v->speed / 100;
+  return v->clock_base_ms * 1000 + (t - v->wall_start) * v->speed * 480 / v->per_s;
 }
 static int64_t sw_clock(const LvVideo *v) { return sw_clock_us(v, now_us()) / 1000; }
-// (how late a picture for `ms` is; 0 while the clock stands still)
+// (how late a picture for `ms` is, below 0 early; a second early while the clock stands still)
 static int64_t sw_late(const LvVideo *v, int64_t ms) {
-  return v->paused || v->hold || v->seek_to >= 0 ? 0 : sw_clock(v) - ms;
+  return v->paused || v->hold || v->seek_to >= 0 ? -1000 : sw_clock(v) - ms;
 }
 
 // ---- the pictures' packets, waiting for the decoder (all under v->mx) ----
@@ -511,8 +535,11 @@ static int vq_jump(LvVideo *v) {
   v->st_jump += key > 0;
   return key > 0;
 }
-// (a frame no one's using: not waiting to be shown, not shown, not one of the two shown before)
+// (a frame no one's using: not waiting to be shown, not shown, not one of the two shown before. At 4x
+//  few are kept ready: pictures are left out there, and back at the usual speed those holes would be
+//  what's shown for the next two seconds)
 static int pic_free(const LvVideo *v) {
+  if (v->speed >= 400 && v->pic_qn >= 6) return -1;
   for (int s = 0; s < v->npic; s++) {
     if (s == v->pic_front || s == v->pic_prev || s == v->pic_prev2) continue;
     int used = 0;
@@ -544,7 +571,7 @@ static AVPacket *vq_next(LvVideo *v, int seen, int *slot, int *cut, int64_t *lat
 // (a picture decoded into frame s, for `ms`: into the queue, unless a seek came meanwhile)
 static void pic_put(LvVideo *v, int seen, int s, int64_t ms, int landed) {
   pthread_mutex_lock(&v->mx);
-  if (v->vflush == seen && v->pic_qn < PIC_N) { v->pic_ms[s] = ms; v->pic_q[v->pic_qn++] = s; if (landed) v->landed++; }
+  if (v->vflush == seen && v->pic_qn < LV_PICS) { v->pic_ms[s] = ms; v->pic_q[v->pic_qn++] = s; if (landed) v->landed++; }
   pthread_mutex_unlock(&v->mx);
 }
 
@@ -576,7 +603,7 @@ static void ring_put(LvVideo *v, const int16_t *s, int frames) {
 }
 static int snd_setup(LvVideo *v, const AVChannelLayout *in, int fmt, int rate) {
   AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-  return swr_alloc_set_opts2(&v->swr, &stereo, AV_SAMPLE_FMT_S16, 48000, in, fmt, rate, 0, NULL) < 0 || swr_init(v->swr) < 0 ? -1 : 0;
+  return swr_alloc_set_opts2(&v->swr, &stereo, AV_SAMPLE_FMT_S16, v->per_s, in, fmt, rate, 0, NULL) < 0 || swr_init(v->swr) < 0 ? -1 : 0;
 }
 // A packet of sound, decoded and put where its own time says. After a seek (and at the start: *tight)
 // exactly there: it lands on the pictures' key frame, up to seconds before the place asked for, and the
@@ -587,7 +614,7 @@ static void sw_sound(LvVideo *v, const AVPacket *pkt, AVFrame *af, int16_t *pcm,
   while (avcodec_receive_frame(v->actx, af) == 0) {
     // (its rate or channels not what the file said: HE-AAC only shows its own in its first frame. Taken
     //  at the file's word it played at half the speed)
-    static const AVRational S48 = {1, 48000};
+    const AVRational sample = {1, v->per_s};
     if (af->sample_rate != v->actx_rate || af->format != v->actx_fmt || af->ch_layout.nb_channels != v->actx_ch) {
       if (snd_setup(v, &af->ch_layout, af->format, af->sample_rate) != 0) continue;
       v->actx_rate = af->sample_rate; v->actx_fmt = af->format; v->actx_ch = af->ch_layout.nb_channels;
@@ -597,7 +624,7 @@ static void sw_sound(LvVideo *v, const AVPacket *pkt, AVFrame *af, int16_t *pcm,
     const int16_t *s = pcm;
     int64_t bt = af->best_effort_timestamp != AV_NOPTS_VALUE ? af->best_effort_timestamp : af->pts;
     if (bt != AV_NOPTS_VALUE) {
-      int64_t at = av_rescale_q(bt, v->fmt->streams[v->as]->time_base, S48) + (v->loop_at - v->t0) * 48;
+      int64_t at = av_rescale_q(bt, v->fmt->streams[v->as]->time_base, sample) + (v->loop_at - v->t0) * v->per_s / 1000;
       pthread_mutex_lock(&v->mx);
       int64_t gap = at - v->ring_end;
       pthread_mutex_unlock(&v->mx);
@@ -706,10 +733,10 @@ static void sw_hold_check(LvVideo *v) {
     v->hold_moved = t; v->hold_ring = v->ring_n; v->hold_vq = v->vq_n; v->hold_qn = v->pic_qn; v->hold_have = coming ? g->have : 0;
   }
   // (as much as there's room for, or all there is. The first picture, on the screen: a video opened in
-  //  the background began with its sound, before anyone saw it; in software three are ready, as the
+  //  the background began with its sound, before anyone saw it; in software a few are ready, as the
   //  first, a key frame, takes as long as several. And some sound, unless there's none for a good while)
   int full = v->eof || vq_full(v) || (audio && v->ring_n >= v->ring_cap - GRAIN), idle = full && !v->vq_n && !v->vbusy;
-  int picture = (v->landed >= (v->avc || v->npic < 5 ? 1 : 3) && v->pic_front >= 0 && !v->pos_stale) || idle, pics = v->vq_n + v->pic_qn, enough = full || !audio || v->ring_n >= 200 * 48;
+  int picture = (v->landed >= (v->hw || v->npic < SHOWN + 3 ? 1 : v->npic < SHOWN + 6 ? 3 : 5) && v->pic_front >= 0 && !v->pos_stale) || idle, pics = v->vq_n + v->pic_qn, enough = full || !audio || v->ring_n >= 200 * 48;
   if (v->hold == HOLD_NET && coming) {
     int need = lv_wait_need_ms(v->hold_again, v->spd_per100, v->duration ? (int64_t)v->duration - sw_clock(v) : 0);
     enough = grow_ahead(v, audio) >= need && (full || (audio ? v->ring_n >= (need < 3000 ? need : 3000) * 48 || pics >= 200 : pics >= 30));
@@ -724,9 +751,13 @@ static void sw_hold_check(LvVideo *v) {
 
 static void *sw_sound_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 2); // (off the drawing thread's core)
-  sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0x10000100 - 24); // (the sound first of all: it's the clock; a late block is a stutter)
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 24); // (the sound first of all: it's the clock; a late block is a stutter)
   LvVideo *v = arg;
+  // (there's one port of this kind: the player before may still be letting go of it. Not to be had, the
+  //  music's: before, the video played without sound)
   int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+  for (int t = 0; port < 0 && t < 50 && v->run; t++) { sceKernelDelayThread(10000); port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO); }
+  if (port < 0 && v->run) { LOG("video: no sound port (%x)\n", port); port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO); }
   // (three blocks taken in turn: the port is still playing the block before while the next is handed
   //  over (sceAudioOutOutput returns once it's queued), and the one block written again at once, as
   //  before, could be heard half rewritten: crackle and stutter in the sound)
@@ -814,7 +845,7 @@ static int sw_seek_now(LvVideo *v) {
   if (ok) {
     v->ring_n = 0;
     v->ring_r = 0;
-    v->ring_end = to * 48;
+    v->ring_end = to * v->per_s / 1000;
     v->mute = 0;
     v->played = 0;
     v->clock_base_ms = to;
@@ -843,68 +874,34 @@ static int sw_seek_now(LvVideo *v) {
 }
 
 // ---------- the frames ----------
-// (the H.264 hardware's are kept from one video to the next: ~30 MB that, once the app had been
-//  used a while, was no longer free in one piece when a video opened (pictures, covers and pages in
-//  it), so the hardware decoder couldn't start and the video stuttered in the slower player that
-//  same video had played smoothly in at first. Each frame fits any picture up to 1280 x 736 either
-//  way round; one player has them at a time, another makes its own as before)
-#define PIC_POOL_BYTES (1280u * 736u * 4u)
-#define PIC_SOFT_BYTES (864u * 480u * 4u) // (one for pictures decoded in software: any 480p one, either way round)
-static vita2d_texture *pic_pool[PIC_N];
-static volatile int pic_pool_busy;
-// (make: made now if they aren't there)
-static int pic_pool_take(LvVideo *v, int make) {
-  if (__sync_lock_test_and_set(&pic_pool_busy, 1)) return 0;
-  for (int k = 0; k < PIC_N; k++)
-    if (!pic_pool[k] && !(make && (pic_pool[k] = vita2d_create_empty_texture(1280, 736)))) {
-      for (int j = 0; j < k; j++) { lv_video_release_texture(pic_pool[j]); pic_pool[j] = NULL; }
-      __sync_lock_release(&pic_pool_busy);
-      return 0;
-    }
-  for (int k = 0; k < PIC_N; k++) v->pic_tex[k] = pic_pool[k];
-  v->npic = PIC_N;
-  v->pic_cap = PIC_POOL_BYTES;
-  v->pooled = 1;
-  return 1;
-}
-// (memory short and no player using them: the kept frames let go; the next video makes them again)
-int lv_video_pool_trim(void) {
-  if (__sync_lock_test_and_set(&pic_pool_busy, 1)) return 0;
-  int n = 0;
-  for (int k = 0; k < PIC_N; k++) if (pic_pool[k]) { lv_video_release_texture(pic_pool[k]); pic_pool[k] = NULL; n++; }
-  __sync_lock_release(&pic_pool_busy);
-  return n > 0;
-}
-static void pics_free(LvVideo *v) {
-  if (v->pooled) __sync_lock_release(&pic_pool_busy);
-  else for (int k = 0; k < v->npic; k++) lv_video_release_texture(v->pic_tex[k]);
-  v->npic = v->pooled = 0;
-}
-static void pic_view_set(LvVideo *v, int s, int w, int h, int stride) {
-  vita2d_texture *view = &v->pic_view[s];
-  memset(view, 0, sizeof *view);
-  sceGxmTextureInitLinearStrided(&view->gxm_tex, vita2d_texture_get_datap(v->pic_tex[s]), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, stride);
-  sceGxmTextureSetMinFilter(&view->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetMagFilter(&view->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+// A frame as the GPU draws it: brightness and colour apart, as videos keep them (NV12), the GPU turning
+// them into RGB as it draws; or RGBA. `pitch` and `rows` are the frame's, of which the picture is the
+// top left w x h.
+static void pic_view_set(LvVideo *v, int s, int nv12, int w, int h, int pitch, int rows) {
+  SceGxmTexture *t = &v->pic_view[s].gxm_tex;
+  memset(&v->pic_view[s], 0, sizeof v->pic_view[s]);
+  if (nv12) sceGxmTextureInitLinear(t, v->pic[s], v->hd ? SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1 : SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC0, (unsigned)pitch, (unsigned)rows, 0);
+  else sceGxmTextureInitLinear(t, v->pic[s], SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, (unsigned)pitch, (unsigned)rows, 0);
+  sceGxmTextureSetMinFilter(t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetMagFilter(t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetUAddrMode(t, SCE_GXM_TEXTURE_ADDR_CLAMP); // (its left edge isn't mixed with what's past its right one)
+  sceGxmTextureSetVAddrMode(t, SCE_GXM_TEXTURE_ADDR_CLAMP);
   v->pic_w[s] = w; v->pic_h[s] = h;
 }
-static size_t cdram_left(void) {
-  SceKernelFreeMemorySizeInfo i;
-  memset(&i, 0, sizeof i);
-  i.size = sizeof i;
-  return sceKernelGetFreeMemorySize(&i) < 0 ? 0 : (size_t)i.size_cdram;
+// (which colours its numbers stand for: as it says ("matrix_coefficients": 1 is BT.709, 2 nothing said),
+//  else HD's from 1280 or 576 lines up, as other players take it)
+static int is_hd(int matrix, int w, int h) {
+  int across = w > h ? w : h, down = w > h ? h : w;
+  if (matrix >= 4 && matrix <= 6) return 0; // (BT.601, by its several names)
+  if (matrix == 1 || matrix == 7 || matrix == 9 || matrix == 10) return 1; // (and those nearest to BT.709)
+  return across >= 1280 || down > 576;
 }
-// (for pictures decoded in software: the kept frames when they're there already, or when the picture
-//  is too big for its own; else eight smaller ones, fewer when video memory is short)
-static void pics_soft(LvVideo *v) {
-  size_t need = (size_t)((v->w + 15) & ~15) * (size_t)v->h * 4;
-  if (need <= PIC_POOL_BYTES && pic_pool_take(v, need > PIC_SOFT_BYTES)) return;
-  v->pic_cap = PIC_SOFT_BYTES;
-  while (v->npic < PIC_N && cdram_left() > PIC_SOFT_BYTES + ((v->npic < 4 ? 9u : 24u) << 20)) {
-    if (!(v->pic_tex[v->npic] = vita2d_create_empty_texture(864, 480))) break;
-    v->npic++;
-  }
+// (the GPU turns them into RGB by one of two sets of its own, 0 for BT.601 and 1 for BT.709: told which
+//  way it goes for the picture about to be drawn. The drawing thread's)
+static void yuv_as(int hd, int full) {
+  sceGxmSetYuvProfile(vita2d_get_context(), (unsigned)hd, hd ? (full ? SCE_GXM_YUV_PROFILE_BT709_FULL_RANGE : SCE_GXM_YUV_PROFILE_BT709_STANDARD) : (full ? SCE_GXM_YUV_PROFILE_BT601_FULL_RANGE : SCE_GXM_YUV_PROFILE_BT601_STANDARD));
 }
+int lv_video_pool_trim(void) { return lv_vmem_trim(); }
 
 // ---------- H.264 in hardware ----------
 // (the stream's SPS and PPS from the container's avcC box, as start-code NAL units)
@@ -947,51 +944,137 @@ static size_t avc_annexb(LvVideo *v, const AVPacket *pkt) {
   }
   return o;
 }
-static int avc_open(LvVideo *v, AVCodecParameters *cp) {
-  // (720p at most: 1280 x 720 either way round. Bigger ones aren't offered by the Browser any more; a
-  //  Library file that big goes to the system player)
-  if (cp->width <= 0 || cp->height <= 0 || (long)cp->width * cp->height > 1280L * 736 || (cp->width > 1280 && cp->height > 1280)) return -1;
-  if (avc_parse_extra(v, cp->extradata, cp->extradata_size) != 0) return -1;
+static void avc_stop(Avc *a) {
+  if (a->dec) sceAvcdecDeleteDecoder(&a->ctl);
+  if (a->lib) sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
+  memset(a, 0, sizeof *a);
+}
+// (the hardware started for pictures of w x h, each decoded from up to `refs` before it: 0 it is)
+static int avc_start(Avc *a, int w, int h, int refs, int places) {
+  memset(a, 0, sizeof *a);
   sceSysmoduleLoadModule(SCE_SYSMODULE_AVCDEC);
-  v->avc_w16 = (cp->width + 15) & ~15;
-  v->avc_h16 = (cp->height + 15) & ~15;
   // (the decode mode wiliwili's Vita decoder (in VitaMediaDeck's FFmpeg) sets before it starts)
   sceAvcdecSetDecodeMode(SCE_VIDEODEC_TYPE_HW_AVCDEC, 0x80);
-  SceVideodecQueryInitInfoHwAvcdec init = {sizeof init, (uint32_t)v->avc_w16, (uint32_t)v->avc_h16, 5, 1};
+  SceVideodecQueryInitInfoHwAvcdec init = {sizeof init, (uint32_t)w, (uint32_t)h, (uint32_t)refs, 1};
   if (sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC, &init) < 0) {
-    // (still started by a player that wasn't closed cleanly: ended, and started again once)
+    // (still started by something that wasn't closed cleanly: ended, and started again once)
     sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
     if (sceVideodecInitLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC, &init) < 0) { LOG("avc: init failed\n"); return -1; }
   }
-  v->avc_lib = 1;
-  SceAvcdecQueryDecoderInfo q = {(uint32_t)v->avc_w16, (uint32_t)v->avc_h16, 5};
+  a->lib = 1;
+  SceAvcdecQueryDecoderInfo q = {(uint32_t)w, (uint32_t)h, (uint32_t)refs};
   SceAvcdecDecoderInfo di;
   memset(&di, 0, sizeof di);
   if (sceAvcdecQueryDecoderMemSize(SCE_VIDEODEC_TYPE_HW_AVCDEC, &q, &di) < 0) return -1;
-  uint32_t sz = (di.frameMemSize + 0x3FFFF) & ~0x3FFFFu;
-  v->avc_mem = sceKernelAllocMemBlock("lv_avcdec", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, sz, NULL);
-  if (v->avc_mem < 0) { LOG("avc: no memory for the decoder (%u)\n", (unsigned)sz); return -1; }
-  memset(&v->avc_ctl, 0, sizeof v->avc_ctl);
-  sceKernelGetMemBlockBase(v->avc_mem, &v->avc_ctl.frameBuf.pBuf);
-  v->avc_ctl.frameBuf.size = sz;
-  if (sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC, &v->avc_ctl, &q) < 0) { LOG("avc: decoder not made\n"); return -1; }
-  v->avc_dec = 1;
-  // (the frames: the hardware writes into video memory the GPU then draws)
-  if ((size_t)v->avc_w16 * v->avc_h16 * 4 > PIC_POOL_BYTES || !pic_pool_take(v, 1))
-    for (; v->npic < PIC_N; v->npic++)
-      if (!(v->pic_tex[v->npic] = vita2d_create_empty_texture(v->avc_w16, v->avc_h16))) { LOG("avc: no video memory for frame %d\n", v->npic); return -1; }
-  for (int k = 0; k < PIC_N; k++) pic_view_set(v, k, cp->width, cp->height, v->avc_w16 * 4);
-  v->avc = 1;
-  LOG("avc: %dx%d in hardware, nal %d, header %d bytes\n", cp->width, cp->height, v->avc_nal, v->avc_hdr_n);
+  uint32_t need = (di.frameMemSize + 0x3FFFF) & ~0x3FFFFu, got;
+  if (!(a->ctl.frameBuf.pBuf = lv_vmem_decoder(need, places, &got))) return -1;
+  a->ctl.frameBuf.size = need;
+  int r = sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC, &a->ctl, &q);
+  if (r < 0) { LOG("avc: decoder not made (%x)\n", r); return -1; }
+  a->dec = 1;
   return 0;
 }
-static void avc_close(LvVideo *v) {
-  if (v->avc_dec) sceAvcdecDeleteDecoder(&v->avc_ctl);
-  if (v->avc_mem > 0) sceKernelFreeMemBlock(v->avc_mem);
-  if (v->avc_lib) sceVideodecTermLibrary(SCE_VIDEODEC_TYPE_HW_AVCDEC);
-  free(v->avc_hdr); free(v->avc_buf);
-  v->avc_hdr = v->avc_buf = NULL;
-  v->avc_dec = v->avc_lib = 0; v->avc_mem = 0;
+// (a packet to the hardware, and the picture that comes out of it, if one does: 1, 0 none, below 0 an
+//  error. *pts: the packet's time in, the picture's own out, 0xFFFFFFFF where the hardware doesn't say)
+static int avc_decode(Avc *a, const uint8_t *d, size_t n, uint32_t *pts, uint8_t *to, int nv12, int w16, int h16) {
+  SceAvcdecAu au;
+  memset(&au, 0, sizeof au);
+  au.pts.upper = 0; au.pts.lower = *pts;
+  au.dts.upper = au.dts.lower = 0xFFFFFFFF;
+  au.es.pBuf = (void *)(uintptr_t)d; au.es.size = (uint32_t)n;
+  SceAvcdecPicture pic;
+  memset(&pic, 0, sizeof pic);
+  pic.size = sizeof pic;
+  pic.info.pts.upper = pic.info.pts.lower = 0xFFFFFFFF; // (none: left so if the hardware doesn't say)
+  pic.frame.pixelType = nv12 ? SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER : SCE_AVCDEC_PIXELFORMAT_RGBA8888;
+  pic.frame.framePitch = (uint32_t)w16;
+  pic.frame.frameWidth = (uint32_t)w16;
+  pic.frame.frameHeight = (uint32_t)h16;
+  pic.frame.pPicture[0] = to;
+  if (nv12) pic.frame.pPicture[1] = to + (size_t)w16 * (size_t)h16;
+  SceAvcdecPicture *pp = &pic;
+  SceAvcdecArrayPicture arr = {0, 1, &pp};
+  int r = sceAvcdecDecode(&a->ctl, &au, &arr);
+  *pts = pic.info.pts.upper == 0 ? pic.info.pts.lower : 0xFFFFFFFF;
+  return r < 0 ? r : arr.numOfOutput > 0;
+}
+// How the hardware hands its pictures over. As NV12 a picture takes 1.5 bytes a pixel, as RGBA 4: that
+// much less for the hardware to write and for the GPU to read 60 times a second, and room for twice as
+// many decoded ahead. This app always had RGBA, in video memory. So that nothing rests on every Vita
+// doing the other as well, the first H.264 video of a run finds out: a tiny picture of four colours
+// (avc_four.h) is decoded, and looked at. In main memory in one piece, else in video memory; and where
+// neither comes out right, RGBA as before.
+static struct { int known, nv12, places; } avc_as;
+static int avc_check_in(int place) {
+  enum { W = AVC_FOUR_W, H = AVC_FOUR_H, ROOM = W * H * 3 / 2 };
+  uint8_t *to;
+  Avc a = {0};
+  int ok = 0;
+  if (lv_vmem_frames(&to, 1, 1, ROOM, place) == 1 && avc_start(&a, W, H, 5, place) == 0) {
+    memset(to, 0, ROOM);
+    // (the first out at once, or, at the latest, once the next key frame has gone in)
+    for (int k = 0, r = 0; k < 6 && !ok && r == 0; k++) {
+      uint32_t pts = (uint32_t)k * 33;
+      r = avc_decode(&a, avc_four + (k & 1 ? AVC_FOUR_1 : 0), k & 1 ? sizeof avc_four - AVC_FOUR_1 : AVC_FOUR_1, &pts, to, 1, W, H);
+      if (r < 0) LOG("avc: NV12 (memory %d): error %x\n", place, r);
+      if (r <= 0) continue;
+      ok = 1;
+      for (int q = 0; q < 4 * 9; q++) { // (nine places in each quarter: near its corners, its sides, its middle)
+        int x = (q / 4 % 3) * 150 + 8 + (q & 1) * (W / 2), y = (q / 12) * 80 + 8 + (q >> 1 & 1) * (H / 2);
+        const uint8_t *is = avc_four_is[q & 3], *c = to + W * H + y / 2 * W + (x & ~1);
+        int off = abs(to[y * W + x] - is[0]), b = abs(c[0] - is[1]), d = abs(c[1] - is[2]);
+        if (off > 12 || b > 12 || d > 12) { LOG("avc: NV12 (memory %d) at %d, %d: %d %d %d, not %d %d %d\n", place, x, y, to[y * W + x], c[0], c[1], is[0], is[1], is[2]); ok = 0; break; }
+      }
+      break;
+    }
+  }
+  avc_stop(&a);
+  return ok;
+}
+static void avc_check(void) {
+  if (avc_as.known) return;
+  avc_as.nv12 = 1;
+  if (avc_check_in(LV_VM_PIECE)) avc_as.places = LV_VM_PIECE | LV_VM_VIDEO;
+  else if (avc_check_in(LV_VM_VIDEO)) avc_as.places = LV_VM_VIDEO;
+  else { avc_as.nv12 = 0; avc_as.places = LV_VM_VIDEO; }
+  avc_as.known = 1;
+  LOG("avc: pictures as %s, in %s\n", avc_as.nv12 ? "NV12" : "RGBA", avc_as.places & LV_VM_PIECE ? "main memory in one piece" : "video memory");
+}
+#define AVC_MOST (1280 * 736) // (720p at most, either way round. Bigger ones aren't offered by the Browser; a Library file that big goes to the system player)
+// What a video may need of video memory: nothing, mostly
+uint32_t lv_video_room(int sys) {
+  if (sys) return 32u << 20; // (the system player's frames and decoder: always there)
+  return lv_vmem_lacks(avc_as.known && !avc_as.nv12 ? 42u << 20 : 26u << 20);
+}
+static int avc_open(LvVideo *v, const AVCodecParameters *cp) {
+  LvH264Sps sps;
+  int w = cp->width, h = cp->height, refs = 5, said = lv_h264_parse_extradata(cp->extradata, (size_t)cp->extradata_size, &sps) == 0;
+  if (w <= 0 || h <= 0) return -1;
+  v->avc_w16 = (w + 15) & ~15;
+  v->avc_h16 = (h + 15) & ~15;
+  if (said) {
+    // (ten bits a colour, or colour at more than half the size: no Vita's hardware takes either)
+    if (sps.bit_depth_luma != 8 || sps.bit_depth_chroma != 8 || sps.chroma_format_idc > 1) { LOG("avc: %d bits, colour %d\n", sps.bit_depth_luma, sps.chroma_format_idc); return -1; }
+    if (sps.max_num_ref_frames > refs) refs = sps.max_num_ref_frames < 16 ? sps.max_num_ref_frames : 16;
+    v->avc_w16 = sps.coded_w; v->avc_h16 = sps.coded_h; // (as it's coded, whatever the file says of its size)
+    if (w > sps.coded_w || h > sps.coded_h) { w = sps.width; h = sps.height; }
+  }
+  if ((long)v->avc_w16 * v->avc_h16 > AVC_MOST || (v->avc_w16 > 1280 && v->avc_h16 > 1280)) return -1;
+  if (avc_parse_extra(v, cp->extradata, cp->extradata_size) != 0) return -1;
+  if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("avc: the video before still has the hardware\n"); return -1; }
+  avc_check();
+  if (avc_start(&v->avc, v->avc_w16, v->avc_h16, refs, avc_as.places) != 0) return -1;
+  v->hd = is_hd(said && sps.matrix != 2 ? sps.matrix : (int)cp->color_space, w, h);
+  v->full = (said && sps.full_range) || cp->color_range == AVCOL_RANGE_JPEG;
+  // (RGBA: every frame as big as the biggest, so they fit the next video too)
+  v->pic_cap = avc_as.nv12 ? (uint32_t)v->avc_w16 * (uint32_t)v->avc_h16 * 3 / 2 : AVC_MOST * 4u;
+  v->npic = lv_vmem_frames(v->pic, avc_as.nv12 ? 10 : 8, 6, v->pic_cap, avc_as.places); // (the hardware's time is much the same for each picture: a few ahead are enough)
+  if (v->npic < SHOWN + 2) { LOG("avc: room for only %d frames\n", v->npic); return -1; }
+  for (int k = 0; k < v->npic; k++) pic_view_set(v, k, avc_as.nv12, w, h, v->avc_w16, v->avc_h16);
+  v->hw = 1;
+  v->w = w; v->h = h;
+  LOG("avc: %dx%d in hardware, %d refs, %d frames, nal %d, header %d bytes\n", w, h, refs, v->npic, v->avc_nal, v->avc_hdr_n);
+  return 0;
 }
 // (a packet whose pictures no other picture is decoded from (each slice's nal_ref_idc 0: most B-frames):
 //  one that can be left out with nothing else spoiled. nal: the length size, 0 start codes)
@@ -1030,8 +1113,8 @@ static void avc_moved(LvVideo *v) {
 }
 // The H.264 hardware's thread: the next packet into a free frame, as long as there is one
 static void *avc_decode_main(void *arg) {
-  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 1); // (off the drawing thread's core, and the sound's)
-  sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0x10000100 - 12); // (ahead of the drawing: frames ready before they're due)
+  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2); // (off the drawing thread's core)
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 12); // (ahead of the drawing: frames ready before they're due)
   LvVideo *v = arg;
   int seen = v->vflush, errors = 0;
   int64_t skip_until = -1, show_at = 0, last_in = 0, stale_until = 0;
@@ -1060,33 +1143,18 @@ static void *avc_decode_main(void *arg) {
     size_t n = avc_annexb(v, pkt);
     av_packet_free(&pkt);
     if (!n) continue;
-    SceAvcdecAu au;
-    memset(&au, 0, sizeof au);
-    au.pts.upper = 0; au.pts.lower = (uint32_t)(pts < 0 ? 0 : pts);
-    au.dts.upper = au.dts.lower = 0xFFFFFFFF;
-    au.es.pBuf = v->avc_buf; au.es.size = (uint32_t)n;
-    SceAvcdecPicture pic;
-    memset(&pic, 0, sizeof pic);
-    pic.size = sizeof pic;
-    pic.info.pts.upper = pic.info.pts.lower = 0xFFFFFFFF; // (none: left so if the hardware doesn't say)
-    pic.frame.pixelType = SCE_AVCDEC_PIXELFORMAT_RGBA8888;
-    pic.frame.framePitch = (uint32_t)v->avc_w16;
-    pic.frame.frameWidth = (uint32_t)v->avc_w16;
-    pic.frame.frameHeight = (uint32_t)v->avc_h16;
-    pic.frame.pPicture[0] = vita2d_texture_get_datap(v->pic_tex[slot]);
-    SceAvcdecPicture *pp = &pic;
-    SceAvcdecArrayPicture arr = {0, 1, &pp};
     if (v->avc_npts < 32) v->avc_pts[v->avc_npts++] = pts;
-    int r = sceAvcdecDecode(&v->avc_ctl, &au, &arr);
+    uint32_t got = (uint32_t)(pts < 0 ? 0 : pts);
+    int r = avc_decode(&v->avc, v->avc_buf, n, &got, v->pic[slot], avc_as.nv12, v->avc_w16, v->avc_h16);
     // (sixty pictures sent, two seconds or so, and not one back: given up on; the screen reopens it in
     //  the system player: lv_video_failed)
-    if (r >= 0 && arr.numOfOutput == 0 && v->pic_front < 0) {
+    if (r == 0 && v->pic_front < 0) {
       pthread_mutex_lock(&v->mx);
       if (!v->pic_qn && ++errors >= 60) v->failed = 1;
       pthread_mutex_unlock(&v->mx);
     }
     if (r < 0) { LOG("avc: decode error %x at %lld\n", r, (long long)pts); if ((errors += 10) >= 60 && v->pic_front < 0) v->failed = 1; continue; }
-    if (arr.numOfOutput <= 0) continue;
+    if (r == 0) continue;
     // (its time: the earliest of those sent and not yet out, as frames come out in the order they're shown;
     //  or, once the hardware's own time on its pictures has matched that 8 times, its own: then a picture
     //  from before a seek is known by its time and dropped, and the new place's pictures keep theirs)
@@ -1095,8 +1163,7 @@ static void *avc_decode_main(void *arg) {
       int m = 0;
       for (int q = 1; q < v->avc_npts; q++) if (v->avc_pts[q] < v->avc_pts[m]) m = q;
       int dq = -1, st = -1;
-      if (pic.info.pts.upper == 0) {
-        uint32_t got = pic.info.pts.lower;
+      if (got != 0xFFFFFFFF) {
         if ((uint32_t)(v->avc_pts[m] < 0 ? 0 : v->avc_pts[m]) == got) dq = m;
         for (int q = 0; q < v->avc_npts && dq < 0; q++) if ((uint32_t)(v->avc_pts[q] < 0 ? 0 : v->avc_pts[q]) == got) dq = q;
         for (int q = 0; q < v->avc_nstale && dq < 0 && st < 0; q++) if ((uint32_t)(v->avc_stale[q] < 0 ? 0 : v->avc_stale[q]) == got) st = q;
@@ -1127,119 +1194,188 @@ static void *avc_decode_main(void *arg) {
 }
 
 // ---------- in software ----------
-// A picture turned into RGBA straight in frame s (video memory, which the GPU draws it from). As it is
-// when the frame holds it, the GPU scaling it to the screen for nothing; else scaled down here to fit
-// 854 x 480.
-static int soft_draw(LvVideo *v, int s, int iw, int ih, int f, const uint8_t *const planes[3], const int strides[3]) {
-  if (iw < 2 || ih < 2) return -1;
-  // (its width rounded up to sixteens and its height down to twos: FFmpeg's quick conversion (NEON)
-  //  takes only those, and 854, the usual 480p, went through the plain one, several times slower. The
-  //  decoders' lines go on that far; what's past the picture isn't shown)
-  int w = iw, ow = (iw + 15) & ~15, oh = ih & ~1;
-  if ((size_t)ow * (size_t)oh * 4 <= v->pic_cap) {
-    ih = oh;
-    if (strides[0] >= ow && strides[1] >= ow / 2) iw = ow; else ow = iw;
-  } else {
-    double k = iw * 480.0 > ih * 854.0 ? 854.0 / iw : 480.0 / ih;
-    ow = w = (int)(iw * k) & ~1; oh = (int)(ih * k) & ~1;
+// VP9, VP8, MPEG-4 Part 2 and H.263, by FFmpeg: DECODERS pictures at a time, each on a thread of its own
+// (threads.c), as one core of the Vita's isn't enough for most of them: a VP9 picture of 480p takes one
+// about 35 ms, one of 720p 75, and 30 a second leave 33.
+
+static inline void row_copy(uint8_t *d, const uint8_t *s, int n) {
+#ifdef __ARM_NEON
+  for (; n >= 64; n -= 64, d += 64, s += 64) {
+    __builtin_prefetch(s + 256);
+    uint8x16_t a = vld1q_u8(s), b = vld1q_u8(s + 16), c = vld1q_u8(s + 32), e = vld1q_u8(s + 48);
+    vst1q_u8(d, a); vst1q_u8(d + 16, b); vst1q_u8(d + 32, c); vst1q_u8(d + 48, e);
+  }
+#endif
+  memcpy(d, s, (size_t)n);
+}
+// (two rows of colour, blue's and red's, woven into one)
+static inline void row_weave(uint8_t *d, const uint8_t *b, const uint8_t *r, int n) {
+#ifdef __ARM_NEON
+  for (; n >= 16; n -= 16, d += 32, b += 16, r += 16) {
+    __builtin_prefetch(b + 128); __builtin_prefetch(r + 128);
+    uint8x16x2_t x = {{vld1q_u8(b), vld1q_u8(r)}};
+    vst2q_u8(d, x);
+  }
+#endif
+  for (; n > 0; n--) { *d++ = *b++; *d++ = *r++; }
+}
+// (a picture whose three planes these are, into a frame. Its last column and row once more, where the
+//  frame goes on past them: the GPU mixes those in at its edges)
+static void nv12_from(uint8_t *y, uint8_t *c, int pitch, int rows, const AVFrame *f) {
+  int w = f->width, h = f->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
+  for (int k = 0; k < h + (rows > h); k++) {
+    const uint8_t *s = f->data[0] + (k < h ? k : h - 1) * f->linesize[0];
+    row_copy(y + k * pitch, s, w);
+    if (pitch > w) memset(y + k * pitch + w, s[w - 1], (size_t)(pitch - w));
+  }
+  for (int k = 0; k < ch + (rows / 2 > ch); k++) {
+    const uint8_t *b = f->data[1] + (k < ch ? k : ch - 1) * f->linesize[1], *r = f->data[2] + (k < ch ? k : ch - 1) * f->linesize[2];
+    uint8_t *d = c + k * pitch;
+    row_weave(d, b, r, cw);
+    for (int x = cw * 2; x < pitch; x += 2) { d[x] = b[cw - 1]; d[x + 1] = r[cw - 1]; }
+  }
+}
+// A decoded picture into frame s, as the GPU draws it (NV12). As it is where the frame holds it, the GPU
+// scaling it to the screen for nothing; else scaled down here to fit (nothing the Browser offers is).
+static int soft_draw(LvVideo *v, int s, const AVFrame *f) {
+  int w = f->width, h = f->height;
+  if (w < 2 || h < 2) return -1;
+  int ow = w, oh = h;
+#define FRAME(w_, h_) ((size_t)(((w_) + 15) & ~15) * (size_t)(((h_) + 15) & ~15) * 3 / 2)
+  if (FRAME(ow, oh) > v->pic_cap) {
+    double k = sqrt((double)v->pic_cap / (double)FRAME(ow, oh));
+    do { ow = (int)(w * k) & ~1; oh = (int)(h * k) & ~1; k *= 0.98; } while (ow >= 2 && oh >= 2 && FRAME(ow, oh) > v->pic_cap);
     if (ow < 2 || oh < 2) return -1;
   }
-  if (!v->sws || v->sws_w != iw || v->sws_h != ih || v->sws_fmt != f || v->sws_ow != ow || v->sws_oh != oh) {
-    if (v->sws) sws_freeContext(v->sws);
-    v->sws = sws_getContext(iw, ih, f, ow, oh, AV_PIX_FMT_RGBA, SWS_FAST_BILINEAR, NULL, NULL, NULL);
-    v->sws_w = iw; v->sws_h = ih; v->sws_fmt = f; v->sws_ow = ow; v->sws_oh = oh;
+  int pitch = (ow + 15) & ~15, rows = (oh + 15) & ~15; // (as the H.264 hardware's are)
+  uint8_t *y = v->pic[s], *c = y + (size_t)pitch * (size_t)rows;
+  if (ow == w && oh == h && (f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P)) nv12_from(y, c, pitch, rows, f);
+  else { // (ten bits, colour at full size, or too big)
+    if (!v->sws || v->sws_w != w || v->sws_h != h || v->sws_fmt != f->format || v->sws_ow != ow || v->sws_oh != oh) {
+      if (v->sws) sws_freeContext(v->sws);
+      v->sws = sws_getContext(w, h, f->format, ow, oh, AV_PIX_FMT_NV12, SWS_FAST_BILINEAR, NULL, NULL, NULL);
+      v->sws_w = w; v->sws_h = h; v->sws_fmt = f->format; v->sws_ow = ow; v->sws_oh = oh;
+    }
+    if (!v->sws) return -1;
+    uint8_t *dst[2] = {y, c};
+    int dst_stride[2] = {pitch, pitch};
+    sws_scale(v->sws, (const uint8_t *const *)f->data, f->linesize, 0, h, dst, dst_stride);
+    if (rows > oh) { memcpy(y + oh * pitch, y + (oh - 1) * pitch, (size_t)pitch); if (rows / 2 > (oh + 1) / 2) memcpy(c + (oh + 1) / 2 * pitch, c + ((oh + 1) / 2 - 1) * pitch, (size_t)pitch); }
   }
-  if (!v->sws) return -1;
-  int stride = ((ow + 15) & ~15) * 4;
-  uint8_t *dst[1] = {vita2d_texture_get_datap(v->pic_tex[s])};
-  int dst_stride[1] = {stride};
-  sws_scale(v->sws, planes, strides, 0, ih, dst, dst_stride);
-  pic_view_set(v, s, w, oh, stride);
+  v->hd = is_hd((int)f->colorspace, w, h);
+  v->full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+  pic_view_set(v, s, 1, ow, oh, pitch, rows);
   return 0;
 }
-// A picture out of the software decoder: into a free frame, waited for, and the queue. While it's a
-// little behind most aren't converted, the time going to catching up (still one every 120 ms); when it
-// has fallen further back that wasn't enough, the decoding itself being too slow: one every 50 ms then,
-// as leaving out more only made a slow picture slower.
-typedef struct { int seen; int64_t until, show_at, put_at; } SoftAt; // (the flush it's from; after a seek: where it went, and from when the pictures on the way are shown)
-static void soft_picture(LvVideo *v, SoftAt *at, int64_t ms, int w, int h, int f, const uint8_t *const planes[3], const int strides[3]) {
-  int64_t t = now_us();
+typedef struct {
+  int seen;               // (the flush it's from)
+  int64_t until, show_at; // (after a seek: where it went, and from when the pictures on the way are shown)
+  int64_t out;            // (the last picture out of the decoder, -1 none since; ms)
+  int step;               // (from one picture to the next, ms)
+  int64_t waited;         // (for a free frame, this time round; us)
+} SoftAt;
+// A picture out of the decoder: into a free frame, waited for, and the queue
+static void soft_picture(LvVideo *v, SoftAt *at, int64_t ms) {
+  if (at->out >= 0 && ms > at->out && ms < at->out + 250) at->step = (at->step * 3 + (int)(ms - at->out) + 2) / 4;
+  at->out = ms;
   if (at->until >= 0 && ms >= at->until - 40) at->until = -1;
-  if (at->until >= 0 && t < at->show_at) return;
+  if (at->until >= 0 && now_us() < at->show_at) return;
   int s = -1;
+  int64_t t = now_us();
   pthread_mutex_lock(&v->mx);
-  int64_t late = at->until >= 0 ? 41 : sw_late(v, ms);
-  int skip = at->put_at && late > 40 && t - at->put_at < (late > 200 ? 50000 : 120000);
-  v->st_late += (unsigned)skip;
-  while (!skip && v->run && v->vflush == at->seen && (s = pic_free(v)) < 0) pthread_cond_wait(&v->vcv, &v->mx);
+  while (v->run && v->vflush == at->seen && (s = pic_free(v)) < 0) pthread_cond_wait(&v->vcv, &v->mx);
   pthread_mutex_unlock(&v->mx);
+  at->waited += now_us() - t;
   if (s < 0 || !v->run || v->vflush != at->seen) return;
-  if (soft_draw(v, s, w, h, f, planes, strides) != 0) return;
-  pic_put(v, at->seen, s, ms, at->until < 0);
-  at->put_at = now_us();
+  if (soft_draw(v, s, v->vframe) == 0) pic_put(v, at->seen, s, ms, at->until < 0);
 }
-// VP8, VP9, MPEG-4 and H.263: decoded ahead of the screen as the hardware's are, on a thread of their
-// own. (On the reader's, one picture at a time and each waited out until its moment, the sound behind it
-// in the file wasn't read meanwhile, and stuttered in any video whose sound lies close to its pictures.)
+// Whether the smoothing of the blocks' edges is left out: only when the decoding is too slow for the
+// video, and then before a picture comes late, until there's a lead
+// again. (An eighth of a VP9's, a third of a VP8's.) A little blockier meanwhile, against a picture that
+// stutters.
+//   lead: how long until the next picture out of the decoder is due, ms; cost: what one takes, us
+static int soft_rough(const LvVideo *v, int64_t lead, int step, int64_t cost) {
+  int most = (v->npic - SHOWN) * step, low = most / 4 < 100 ? most / 4 : 100, high = most * 2 / 3 < 300 ? most * 2 / 3 : 300;
+  return v->nolf ? lead < high : lead < low && cost * v->speed > step * 80000;
+}
+// Its thread: packets to the decoders, ahead of the screen as the hardware's are, and their pictures
+// into frames
 static void *soft_decode_main(void *arg) {
-  // (either of the workers' cores, whichever is free, ahead of the app's other work there)
+  // (either of the two other cores, ahead of the decoders it feeds)
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
-  sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0x10000100 - 4);
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 4);
   LvVideo *v = arg;
-  SoftAt at = {v->vflush, -1, 0, 0};
-  int64_t last = 0;
+  SoftAt at = {v->vflush, -1, 0, -1, 33, 0};
+  int64_t last = 0, cost = 0;
   while (v->run) {
     int cut;
     int64_t late;
     AVPacket *pkt = vq_next(v, at.seen, NULL, &cut, &late);
     if (!pkt || cut) {
-      if (v->vctx) avcodec_flush_buffers(v->vctx);
+      avcodec_flush_buffers(v->vctx);
       if (!pkt) {
         pthread_mutex_lock(&v->mx);
-        if (v->vflush != at.seen) at = (SoftAt){v->vflush, v->seek_target, now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US), 0};
+        if (v->vflush != at.seen) at = (SoftAt){v->vflush, v->seek_target, now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US), -1, at.step, 0};
         pthread_mutex_unlock(&v->mx);
         continue;
       }
+      at.out = -1;
     }
-    int64_t t = pkt_time(pkt, last + 33);
+    int64_t t = pkt_time(pkt, last + at.step), began = now_us();
     last = t;
-    if (v->vctx) {
-      // (pictures nothing else is decoded from (B-frames) left undecoded while it's behind, or before
-      //  where a seek went, or at 4x; all decoded again once it has caught up)
-      if (at.until >= 0 ? t < at.until - 40 : late > 80 || v->speed >= 400) v->vctx->skip_frame = AVDISCARD_NONREF;
-      else if (late <= 0) v->vctx->skip_frame = AVDISCARD_DEFAULT;
-      // (the end's own packet (sw_read_main): the decoder's last pictures come out)
-      int end = pkt->stream_index < 0;
-      if ((end || pkt->size) && avcodec_send_packet(v->vctx, end ? NULL : pkt) == 0)
-        while (v->run && v->vflush == at.seen && avcodec_receive_frame(v->vctx, v->vframe) == 0) {
-          AVFrame *f = v->vframe;
-          const uint8_t *const planes[3] = {f->data[0], f->data[1], f->data[2]};
-          const int strides[3] = {f->linesize[0], f->linesize[1], f->linesize[2]};
-          soft_picture(v, &at, f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : t, f->width, f->height, f->format, planes, strides);
-        }
-    } else if (pkt->size) {
-      // (VP9 more than 80 ms behind: its loop filter (a fifth or more of the decoding) left out until it has
-      //  caught up. Slightly blockier meanwhile, against a picture that stutters)
-      int lf = v->vp9_nolf ? late > 0 : late > 80;
-      if (v->vp9 && lf != v->vp9_nolf && vpx_codec_control(&v->vpx, VP9_SET_SKIP_LOOP_FILTER, lf) == VPX_CODEC_OK) {
-        v->vp9_nolf = lf;
-        LOG("sw: vp9 loop filter %s at %lld\n", lf ? "off" : "on", (long long)t);
-      }
-      vpx_codec_err_t de = vpx_codec_decode(&v->vpx, pkt->data, (unsigned)pkt->size, NULL, 0);
-      if (de != VPX_CODEC_OK) LOG("sw: vpx error %d at %lld\n", (int)de, (long long)t);
-      vpx_codec_iter_t it = NULL;
-      vpx_image_t *img;
-      while (de == VPX_CODEC_OK && (img = vpx_codec_get_frame(&v->vpx, &it))) {
-        int f = img->fmt == VPX_IMG_FMT_I444 ? AV_PIX_FMT_YUV444P : img->fmt == VPX_IMG_FMT_I422 ? AV_PIX_FMT_YUV422P : AV_PIX_FMT_YUV420P;
-        const uint8_t *const planes[3] = {img->planes[0], img->planes[1], img->planes[2]};
-        const int strides[3] = {img->stride[0], img->stride[1], img->stride[2]};
-        soft_picture(v, &at, t, (int)img->d_w, (int)img->d_h, f, planes, strides);
-      }
+    // (as several are decoded at a time, the picture that comes out next is one sent a few before this)
+    if (at.out >= 0) {
+      pthread_mutex_lock(&v->mx);
+      late = sw_late(v, at.out + at.step);
+      pthread_mutex_unlock(&v->mx);
     }
+    at.waited = 0;
+    // (pictures nothing else is decoded from (B-frames) left undecoded while it's behind, or before
+    //  where a seek went, or at 4x; all decoded again once it has caught up)
+    if (at.until >= 0 ? t < at.until - 40 : late > 80 || v->speed >= 400) v->vctx->skip_frame = AVDISCARD_NONREF;
+    else if (late <= 0) v->vctx->skip_frame = AVDISCARD_DEFAULT;
+    int nolf = at.until < 0 && soft_rough(v, -late, at.step, cost);
+    if (nolf != v->nolf) {
+      v->nolf = nolf;
+      v->vctx->skip_loop_filter = nolf ? AVDISCARD_ALL : AVDISCARD_DEFAULT;
+      LOG("sw: the edges' smoothing %s at %lld (%d us a picture, %d ms of a lead)\n", nolf ? "off" : "on", (long long)t, (int)cost, (int)-late);
+    }
+    // (the end's own packet (sw_read_main): the decoder's last pictures come out)
+    int end = pkt->stream_index < 0;
+    if ((end || pkt->size) && avcodec_send_packet(v->vctx, end ? NULL : pkt) == 0)
+      while (v->run && v->vflush == at.seen && avcodec_receive_frame(v->vctx, v->vframe) == 0) {
+        soft_picture(v, &at, v->vframe->best_effort_timestamp != AV_NOPTS_VALUE ? v->vframe->best_effort_timestamp : t);
+        av_frame_unref(v->vframe);
+      }
     av_packet_free(&pkt);
+    int64_t took = now_us() - began - at.waited;
+    cost += (took - cost) / 8;
   }
   v->vdec_done = 1;
   return NULL;
+}
+static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
+  const AVCodec *c = avcodec_find_decoder(cp->codec_id);
+  if (!c || cp->width < 0 || cp->height < 0) return -1;
+  if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("sw: the video before still has its memory\n"); return -1; }
+  // (its size as the file says it, 480p at least and 1080p at most: what turns out bigger is scaled down)
+  size_t need = FRAME(cp->width, cp->height);
+  if (need < 864 * 480 * 3 / 2) need = 864 * 480 * 3 / 2;
+  if (need > 1920 * 1088 * 3 / 2) need = 1920 * 1088 * 3 / 2;
+  v->pic_cap = (uint32_t)need;
+  v->npic = lv_vmem_frames(v->pic, LV_PICS, SHOWN + 3, v->pic_cap, LV_VM_PIECE | LV_VM_VIDEO | LV_VM_MAIN);
+  if (v->npic < SHOWN + 1) { LOG("sw: room for only %d frames\n", v->npic); return -1; }
+  if (!(v->vframe = av_frame_alloc()) || !(v->vctx = avcodec_alloc_context3(c)) || avcodec_parameters_to_context(v->vctx, cp) < 0) return -1;
+  v->vctx->thread_count = DECODERS;
+  v->vctx->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+  v->vctx->pkt_timebase = MS;
+  lv_threads_decode(1);
+  int r = avcodec_open2(v->vctx, c, NULL);
+  lv_threads_decode(0);
+  if (r < 0) return -1;
+  v->w = cp->width; v->h = cp->height;
+  LOG("sw: %s %dx%d, %d at a time, %d frames\n", c->name, v->w, v->h, v->vctx->active_thread_type ? v->vctx->thread_count : 1, v->npic);
+  return 0;
 }
 
 // ---------- the reader ----------
@@ -1249,7 +1385,7 @@ static void *sw_read_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 1); // (off the drawing thread's core)
   // (it only reads and decodes the sound: ahead of the app's other workers, and of the pictures decoded
   //  in software, so a busy moment elsewhere doesn't run the sound and the pictures dry)
-  sceKernelChangeThreadPriority(sceKernelGetThreadId(), 0x10000100 - 8);
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 8);
   LvVideo *v = arg;
   AVPacket *pkt = av_packet_alloc();
   AVFrame *af = av_frame_alloc();
@@ -1272,7 +1408,8 @@ static void *sw_read_main(void *arg) {
       if (r != AVERROR_EOF && !v->io->eof_reached && ++bad < 20) continue; // (a damaged part: there may be more after it)
       bad = 0;
       pthread_mutex_lock(&v->mx);
-      if (v->as >= 0 && v->speed == 100 && !v->mute && end && v->ring_end / 48 - v->loop_at > end) end = v->ring_end / 48 - v->loop_at; // (its sound's longer)
+      int64_t snd = v->ring_end * 1000 / v->per_s - v->loop_at;
+      if (v->as >= 0 && v->speed == 100 && !v->mute && end && snd > end) end = snd; // (its sound's longer)
       pthread_mutex_unlock(&v->mx);
       if (end && !v->duration) v->duration = (uint64_t)end;
       if (v->loop && end > 200) {
@@ -1332,6 +1469,18 @@ static void *sw_read_main(void *arg) {
   return NULL;
 }
 
+// (the pictures' side let go of: the decoder, and the memory, both of which the next video needs)
+static void pics_close(LvVideo *v) {
+  avc_stop(&v->avc);
+  free(v->avc_hdr); free(v->avc_buf);
+  v->avc_hdr = v->avc_buf = NULL;
+  v->avc_hdr_n = 0; v->avc_cap = 0; v->hw = 0;
+  if (v->vctx) avcodec_free_context(&v->vctx);
+  if (v->vframe) av_frame_free(&v->vframe);
+  if (v->sws) { sws_freeContext(v->sws); v->sws = NULL; }
+  v->npic = 0;
+  if (v->mem) { v->mem = 0; lv_vmem_give(); }
+}
 static int sw_open(LvVideo *v) {
   if (v->grow) { v->gfd = sceIoOpen(v->path, SCE_O_RDONLY, 0); if (v->gfd < 0) return -1; } // (still downloading: read as it comes)
   else if (lv_open_direct(&v->lf, v->path, v->has_key ? v->key : NULL) != 0) return -1; // (FFmpeg reads 32-64 KB at a time, buffered itself)
@@ -1354,28 +1503,17 @@ static int sw_open(LvVideo *v) {
   // probing would decode frames with decoders this FFmpeg doesn't have)
   LOG("sw: %u streams\n", v->fmt->nb_streams);
   if (v->fmt->duration > 0) v->duration = (uint64_t)(v->fmt->duration / 1000);
+  for (unsigned k = v->fmt->nb_streams; k-- > 0 && lv_video_even;) {
+    const AVStream *st = v->fmt->streams[k];
+    if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) v->per_s = lv_pace_samples(st->avg_frame_rate.num, st->avg_frame_rate.den);
+  }
   for (unsigned k = 0; k < v->fmt->nb_streams; k++) {
     AVCodecParameters *cp = v->fmt->streams[k]->codecpar;
-    if (cp->codec_type == AVMEDIA_TYPE_VIDEO && v->vs < 0 && (cp->codec_id == AV_CODEC_ID_VP9 || cp->codec_id == AV_CODEC_ID_VP8)) {
-      vpx_codec_dec_cfg_t cfg = {.threads = 1, .w = (unsigned)cp->width, .h = (unsigned)cp->height};
-      vpx_codec_iface_t *ifc = cp->codec_id == AV_CODEC_ID_VP9 ? vpx_codec_vp9_dx() : vpx_codec_vp8_dx();
-      if (vpx_codec_dec_init(&v->vpx, ifc, &cfg, 0) == VPX_CODEC_OK) {
-        v->vpx_ok = 1;
-        v->vp9 = cp->codec_id == AV_CODEC_ID_VP9;
-        v->vs = (int)k;
-        v->w = cp->width;
-        v->h = cp->height;
-      }
-    } else if (cp->codec_type == AVMEDIA_TYPE_VIDEO && v->vs < 0 && cp->codec_id == AV_CODEC_ID_H264) {
-      // (H.264: the Vita's own hardware)
-      if (avc_open(v, cp) == 0) { v->vs = (int)k; v->w = cp->width; v->h = cp->height; }
-      else LOG("sw: H.264 %dx%d: not in hardware\n", cp->width, cp->height);
-    } else if (cp->codec_type == AVMEDIA_TYPE_VIDEO && v->vs < 0 && avcodec_find_decoder(cp->codec_id)) {
-      // (MPEG-4 Part 2, H.263 and the like: FFmpeg's own decoder)
-      const AVCodec *c = avcodec_find_decoder(cp->codec_id);
-      v->vctx = avcodec_alloc_context3(c);
-      if (v->vctx && avcodec_parameters_to_context(v->vctx, cp) >= 0 && avcodec_open2(v->vctx, c, NULL) >= 0 && (v->vframe = av_frame_alloc())) { v->vs = (int)k; v->w = cp->width; v->h = cp->height; }
-      else if (v->vctx) avcodec_free_context(&v->vctx);
+    if (cp->codec_type == AVMEDIA_TYPE_VIDEO && v->vs < 0) {
+      // (H.264 by the Vita's own hardware, the others by FFmpeg: a cover picture among them isn't the video)
+      if (v->fmt->streams[k]->disposition & AV_DISPOSITION_ATTACHED_PIC) continue;
+      if ((cp->codec_id == AV_CODEC_ID_H264 ? avc_open(v, cp) : soft_open(v, cp)) != 0) { LOG("sw: stream %u, codec %d, %dx%d: not here\n", k, (int)cp->codec_id, cp->width, cp->height); pics_close(v); continue; }
+      v->vs = (int)k;
     } else if (cp->codec_type == AVMEDIA_TYPE_AUDIO && v->as < 0) {
       const AVCodec *c = avcodec_find_decoder(cp->codec_id);
       if (!c) continue;
@@ -1395,10 +1533,9 @@ static int sw_open(LvVideo *v) {
     AVStream *st = v->fmt->streams[v->vs];
     if (st->duration > 0 && st->time_base.den) v->duration = (uint64_t)(st->duration * 1000 * st->time_base.num / st->time_base.den);
   }
-  LOG("sw: video %d audio %d %dx%d\n", v->vs, v->as, v->w, v->h);
+  LOG("sw: video %d audio %d %dx%d%s\n", v->vs, v->as, v->w, v->h, v->per_s != 48000 ? ", on the screen's beat" : "");
   if (v->vs < 0) return -1; // (no picture we can decode: H.264 the hardware turned down, AV1, ...)
   if (v->grow) grow_places(v);
-  if (!v->avc) pics_soft(v);
   // (four seconds of sound ahead: an MP4 keeps its sound and picture in chunks of a second or so, and
   //  with one second the reading stopped on a full sound buffer while the pictures after it waited.
   //  A whole number of sound blocks, 188 (4.01 s), so a block is mostly one piece of the ring: one copy)
@@ -1417,46 +1554,40 @@ static int sw_open(LvVideo *v) {
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024);
-  v->vdec_started = pthread_create(&v->vdec_thread, &at, v->avc ? avc_decode_main : soft_decode_main, v) == 0;
+  v->vdec_started = pthread_create(&v->vdec_thread, &at, v->hw ? avc_decode_main : soft_decode_main, v) == 0;
   v->dec_started = v->vdec_started && pthread_create(&v->dec_thread, &at, sw_read_main, v) == 0;
   v->snd_started = v->dec_started && pthread_create(&v->snd_thread, &at, sw_sound_main, v) == 0;
   pthread_attr_destroy(&at);
   return v->snd_started ? 0 : -1; // (all three, or none of it works: the sound's is the clock, and ends the hold)
 }
 
-// Waits up to `ms` for a thread to say it's done.
-static int wait_flag(volatile int *flag, int ms) {
-  for (int t = 0; t < ms && !*flag; t += 5) sceKernelDelayThread(5000);
-  return *flag;
+// (a thread's end waited for, until `by`: 1 it's over, and gone)
+static int ended_by(volatile int *done, int *started, pthread_t t, int64_t by) {
+  if (!*started) return 1;
+  while (!*done) { if (now_us() >= by) return 0; sceKernelDelayThread(3000); }
+  pthread_join(t, NULL);
+  *started = 0;
+  return 1;
 }
-
-// 1 when everything was let go; 0 when a thread didn't stop in time (the sound output can block):
-// then nothing it might still touch is freed, and the caller keeps the rest too.
-static int sw_close(LvVideo *v) {
+// What a player holds, let go as its threads end, each part once nothing uses it any more; those still
+// at it waited for up to `ms`. 1 all of it is; 0 a thread hasn't stopped yet: called again later
+// (lv_video_reap). The pictures' side first and by itself: a reader waiting on the memory card or the
+// network used to keep the decoder and 40 MB of frames with it, for good.
+static int sw_close(LvVideo *v, int ms) {
+  int64_t by = now_us() + ms * 1000LL;
   v->run = 0;
   if (v->sync_ok) { pthread_mutex_lock(&v->mx); pthread_cond_broadcast(&v->cv); pthread_cond_broadcast(&v->vcv); pthread_mutex_unlock(&v->mx); }
-  int vdec_ok = !v->vdec_started || wait_flag(&v->vdec_done, 1500);
-  int dec_ok = !v->dec_started || wait_flag(&v->dec_done, 1500);
-  int snd_ok = !v->snd_started || wait_flag(&v->snd_done, 500);
-  if (v->vdec_started) { if (vdec_ok) pthread_join(v->vdec_thread, NULL); else pthread_detach(v->vdec_thread); }
-  if (v->dec_started) { if (dec_ok) pthread_join(v->dec_thread, NULL); else pthread_detach(v->dec_thread); }
-  if (v->snd_started) { if (snd_ok) pthread_join(v->snd_thread, NULL); else pthread_detach(v->snd_thread); }
-  LOG("sw_close pictures %d reader %d sound %d\n", vdec_ok, dec_ok, snd_ok);
-  if (!dec_ok || !snd_ok || !vdec_ok) return 0;
+  if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by)) pics_close(v);
+  int snd = ended_by(&v->snd_done, &v->snd_started, v->snd_thread, by), dec = ended_by(&v->dec_done, &v->dec_started, v->dec_thread, by);
+  if (!snd || !dec || v->vdec_started) { LOG("video: closed but for its%s%s%s\n", v->vdec_started ? " pictures" : "", snd ? "" : " sound", dec ? "" : " reader"); return 0; }
   vq_drop(v, v->vq_n);
-  if (v->vpx_ok) vpx_codec_destroy(&v->vpx);
-  avc_close(v);
-  if (v->vctx) avcodec_free_context(&v->vctx);
-  if (v->vframe) av_frame_free(&v->vframe);
   if (v->actx) avcodec_free_context(&v->actx);
   if (v->swr) swr_free(&v->swr);
-  if (v->sws) sws_freeContext(v->sws);
   if (v->fmt) avformat_close_input(&v->fmt);
   if (v->io) { av_freep(&v->io->buffer); avio_context_free(&v->io); }
   lv_close(&v->lf);
   if (v->grow && v->gfd >= 0) { sceIoClose(v->gfd); v->gfd = -1; }
   free(v->ring);
-  pics_free(v);
   // (kept, one lock and two conditions stayed behind with every video played: the system has only so many)
   if (v->sync_ok) { pthread_cond_destroy(&v->vcv); pthread_cond_destroy(&v->cv); pthread_mutex_destroy(&v->mx); v->sync_ok = 0; }
   return 1;
@@ -1466,12 +1597,6 @@ static int sw_close(LvVideo *v) {
 // was decoded, in its frame: nothing copied, and no wait for the GPU, which may still be drawing the
 // two before (they're left alone until it's done).
 static vita2d_texture *sw_frame(LvVideo *v) {
-  if (v->npic < 4 && v->pic_fail < 120) {
-    // (video memory was short when it opened: the few it needs made here, in main memory if need be)
-    vita2d_texture *t = tex_new(864, 480);
-    if (t) { pthread_mutex_lock(&v->mx); v->pic_tex[v->npic++] = t; pthread_cond_broadcast(&v->vcv); pthread_mutex_unlock(&v->mx); }
-    else if (++v->pic_fail == 120 && !v->npic) v->failed = 1;
-  }
   pthread_mutex_lock(&v->mx);
   // (the time: the screen's own beat, the last blank plus one screen (when this one shows), so the clock
   //  moves on by exactly a screen each time; when drawing got here varied by milliseconds.
@@ -1479,11 +1604,13 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   //  waited on a download, as before: it reads ahead, so it waits there most of the time with seconds
   //  still to play, and every video playing as it downloaded juddered)
   int64_t t = now_us(), vs = lv_video_vsync_us, on = vs && t - vs < 40000 ? vs + 16683 : t;
-  lv_pace_clock(&v->pace, (double)sw_clock_us(v, on) / 1000.0, on, v->speed, v->paused || v->hold || v->seek_to >= 0 || v->dry);
+  int still = v->paused || v->hold || v->seek_to >= 0 || v->dry;
+  double speed = v->speed * 48000.0 / v->per_s;
+  lv_pace_clock(&v->pace, (double)sw_clock_us(v, on) / 1000.0, on, speed, still);
   // (paused too: its clock stands, so only what a seek or a slow decoder still owes comes up)
-  int64_t ms[PIC_N];
+  int64_t ms[LV_PICS];
   for (int k = 0; k < v->pic_qn; k++) ms[k] = v->pic_ms[v->pic_q[k]];
-  int pick = lv_pace_pick(&v->pace, ms, v->pic_qn, v->speed);
+  int pick = lv_pace_pick(&v->pace, ms, v->pic_qn, speed);
   if (pick < 0 && v->pic_qn && (v->pic_front < 0 || v->pos_stale == 2)) { pick = 0; v->pace.waiting = 0; } // (the first picture, and the first from a seek: at once)
   if (pick >= 0) {
     int s = v->pic_q[pick];
@@ -1498,13 +1625,26 @@ static vita2d_texture *sw_frame(LvVideo *v) {
     v->has_frame = 1;
     pthread_cond_broadcast(&v->vcv); // (a frame free again: the decoder goes on)
   }
+  // (even motion: the picture before or after it, mixed in on a screen it has a part of. Not in a
+  //  picture standing still: that's sharp)
+  v->mix = NULL;
+  if (lv_video_even && !still && v->pic_front >= 0) {
+    int a = v->pic_prev, b = v->pic_qn ? v->pic_q[0] : -1, f = v->pic_front;
+    int w = lv_pace_mix(&v->pace, a >= 0 ? v->pic_ms[a] : -1, v->pic_ms[f], b >= 0 ? v->pic_ms[b] : -1, speed, &v->mix_much), s = w < 0 ? a : b;
+    if (w && v->pic_w[s] == v->pic_w[f] && v->pic_h[s] == v->pic_h[f]) v->mix = &v->pic_view[s];
+  }
   if (v->eof && !v->loop && v->seek_to < 0 && !v->vq_n && !v->pic_qn && !v->vbusy && !(v->ring_n && by_sound(v))) v->ended = 1;
   pthread_mutex_unlock(&v->mx);
+  if (v->has_frame) yuv_as(v->hd, v->full);
   return v->has_frame ? v->rgb : NULL;
 }
 
 // ======================= the API =======================
-volatile int64_t lv_video_vsync_us;
+vita2d_texture *lv_video_mix(const LvVideo *v, double *much) {
+  if (!v || !v->sw || !v->mix) return NULL;
+  *much = v->mix_much;
+  return v->mix;
+}
 int lv_video_buffering(const LvVideo *v) { return v && v->sw && v->buffering; }
 int lv_video_buffers_itself(const LvVideo *v) { return v && v->sw; }
 int lv_video_seeking(const LvVideo *v) { return v && v->sw && (v->seek_to >= 0 || v->pos_stale); }
@@ -1512,6 +1652,7 @@ int lv_video_seeking(const LvVideo *v) { return v && v->sw && (v->seek_to >= 0 |
 int lv_video_sys_only; // (Settings › Video player: the system player for MP4s)
 static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow *g, int sw) {
   static unsigned ids;
+  lv_video_reap();
   LvVideo *v = calloc(1, sizeof *v);
   if (!v) return NULL;
   v->id = __sync_add_and_fetch(&ids, 1);
@@ -1523,6 +1664,7 @@ static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow
   v->gfd = -1;
   v->volume = SCE_AUDIO_VOLUME_0DB;
   v->speed = 100;
+  v->per_s = 48000;
   v->add_thread = v->audio_thread = -1;
   v->run = 1;
   v->seek_to = -1;
@@ -1566,7 +1708,7 @@ int lv_video_failed(const LvVideo *v) {
   //  shown that hasn't moved yet is a slow start, not a failure: handing it to the system player
   //  then lost a video that was about to play)
   if (v->grow && !v->grow->done) return 0; // (still downloading: waiting on it isn't failing)
-  return v->sw && v->avc && !v->paused && !v->moved && !v->has_frame && v->opened_us && now_us() - v->opened_us > 10000000;
+  return v->sw && v->hw && !v->paused && !v->moved && !v->has_frame && v->opened_us && now_us() - v->opened_us > 10000000;
 }
 uint64_t lv_video_pos(const LvVideo *v) {
   if (!v) return 0;
@@ -1694,23 +1836,37 @@ void lv_video_set_speed(LvVideo *v, int pct) {
   pthread_mutex_unlock(&v->mx);
 }
 
-void lv_video_close(LvVideo *v) {
-  if (!v) return;
+// Players closed with a thread still at work (waiting on the memory card, or the network), let go of as
+// soon as it's done. (They used to be left as they were for good, a leak each time: 40 MB of video
+// memory and the only H.264 decoder there is. After one of those, every video opened in the system's own
+// player, stuttering, until the app was started again.)
+static LvVideo *late[16];
+static int nlate;
+static pthread_mutex_t late_mx = PTHREAD_MUTEX_INITIALIZER;
+static int let_go(LvVideo *v, int ms) {
   LvGrow *g = v->grow;
-  v->run = 0;
-  if (g) { __sync_synchronize(); g->hurry = 1; }
-  if (v->sw) {
-    if (!sw_close(v)) return; // (a thread still has it: kept, a small leak rather than a crash)
-  } else {
-    int ok = 1;
-    if (v->audio_thread >= 0) ok &= wait_flag(&v->snd_done, 500);
-    if (v->add_thread >= 0) ok &= wait_flag(&v->dec_done, 2000);
-    if (v->h_av != 0) { sceAvPlayerStop(v->h_av); sceAvPlayerClose(v->h_av); } // (an address: negative as an int)
-    if (!ok) return;
-    lv_close(&v->lf);
-  }
+  if (!(v->sw ? sw_close(v, ms) : av_close(v, ms))) return 0;
   free(v);
   if (g) __sync_sub_and_fetch(&g->held, 1);
+  return 1;
+}
+int lv_video_reap(void) {
+  pthread_mutex_lock(&late_mx);
+  int n = 0;
+  for (int k = 0; k < nlate; k++) if (!let_go(late[k], 0)) late[n++] = late[k];
+  nlate = n;
+  pthread_mutex_unlock(&late_mx);
+  return n;
+}
+void lv_video_close(LvVideo *v) {
+  if (!v) return;
+  v->run = 0;
+  if (v->grow) { __sync_synchronize(); v->grow->hurry = 1; }
+  if (!let_go(v, 400)) {
+    pthread_mutex_lock(&late_mx);
+    if (nlate < (int)(sizeof late / sizeof *late)) late[nlate++] = v;
+    pthread_mutex_unlock(&late_mx);
+  }
 }
 // (the system player hands back a frame that's reused as soon as the next is taken: the GPU done first.
 //  Our own keeps the three last shown until it is (sw_frame). No wait, which held every frame of the

@@ -16,8 +16,8 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <vpx/vp8dx.h>
-#include <vpx/vpx_decoder.h>
+#include <libavcodec/avcodec.h>
+#include <libswscale/swscale.h>
 
 // ======================= time and threads =======================
 static pthread_mutex_t G = PTHREAD_MUTEX_INITIALIZER;
@@ -103,8 +103,10 @@ static int sim_cond_destroy(pthread_cond_t *c) { nconds--; return pthread_cond_d
 // ======================= the machine =======================
 static int64_t card_us = 700, card_rate = 9;   // (the memory card: what a read costs, and its MB/s)
 static int64_t dec_us = 7000, dec_key_us = 15000, soft_us = 9000; // (a picture decoded: by the hardware, a key one, in software)
-static int cdram = 60 << 20;                   // (video memory left)
+static double nolf_as = 1;                     // (how much of that it takes with its edges not smoothed)
+static int room[4] = {0, 60 << 20, 26 << 20, 40 << 20}; // (memory left: of video, of main memory in one piece, of main memory)
 static int hw_times = 1;                       // (the hardware gives its pictures their times back)
+static int hw_nv12 = 3;                        // (it does NV12: 1 in video memory, 2 in main memory in one piece; 0 it says so, -1 it doesn't, and puts it elsewhere)
 static int64_t card_stops;                     // (it stops for this long, once, at its next read)
 static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
   size_t got = lv_read_at(lf, off, buf, n);
@@ -114,19 +116,23 @@ static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
   sleep_us(card_us + (int64_t)got / card_rate);
   return got;
 }
-static vpx_codec_err_t sim_vpx_decode(vpx_codec_ctx_t *c, const uint8_t *d, unsigned n, void *p, long dl) { sleep_us(soft_us); return vpx_codec_decode(c, d, n, p, dl); }
+static int sim_send_packet(AVCodecContext *c, const AVPacket *p) {
+  if (c->codec_type == AVMEDIA_TYPE_VIDEO && p) sleep_us(c->skip_loop_filter >= AVDISCARD_ALL ? (int64_t)((double)soft_us * nolf_as) : soft_us);
+  return avcodec_send_packet(c, p);
+}
 #define pthread_cond_wait sim_cond_wait
 #define pthread_cond_broadcast sim_cond_broadcast
 #define pthread_cond_init sim_cond_init
 #define pthread_cond_destroy sim_cond_destroy
 #define pthread_create sim_create
 #define lv_read_at sim_read_at
-#define vpx_codec_decode sim_vpx_decode
+#define avcodec_send_packet sim_send_packet
+void lv_threads_decode(int on) {}
 #ifdef LV_DEBUG
 void lv_log_line(const char *b, int n) { fprintf(stderr, "[%8.3f] %.*s", vtime / 1e6, n, b); }
 #endif
 #include "../src/media/video.c"
-#undef vpx_codec_decode
+#undef avcodec_send_packet
 #undef lv_read_at
 
 uint64_t sceKernelGetProcessTimeWide(void) { return (uint64_t)vtime; }
@@ -137,53 +143,46 @@ int sceKernelChangeThreadPriority(SceUID t, int prio) { return 0; }
 SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt) { return -1; }
 int sceKernelStartThread(SceUID t, SceSize n, void *arg) { return -1; }
 int sceKernelExitDeleteThread(int r) { return r; }
-static void *blocks[8];
-SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) { for (int k = 1; k < 8; k++) if (!blocks[k]) { blocks[k] = malloc(size); return k; } return -1; }
-int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m]; return 0; }
-int sceKernelFreeMemBlock(SceUID m) { free(blocks[m]); blocks[m] = NULL; return 0; }
+static struct { uint8_t *p; int size, type, mapped; } blocks[24];
+static int nblocks;
+SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) {
+  CHECK(size % (type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW ? 1u << 20 : type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 1u << 18 : 4096u) == 0, "a block of %u bytes", size);
+  if (room[type] < (int)size) return -1;
+  for (int k = 1; k < 24; k++) if (!blocks[k].p) { room[type] -= (int)size; blocks[k].p = malloc(size); blocks[k].size = (int)size; blocks[k].type = type; nblocks++; return k; }
+  return -1;
+}
+int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m].p; return 0; }
+int sceKernelFreeMemBlock(SceUID m) { CHECK(!blocks[m].mapped, "memory freed that the GPU still has"); room[blocks[m].type] += blocks[m].size; free(blocks[m].p); blocks[m].p = NULL; nblocks--; return 0; }
 SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { return -1; }
-int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = cdram; return 0; }
+static int block_of(const void *p) { for (int k = 1; k < 24; k++) if (blocks[k].p && (const uint8_t *)p >= blocks[k].p && (const uint8_t *)p < blocks[k].p + blocks[k].size) return k; return 0; }
+int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = room[1]; i->size_phycont = room[2]; i->size_user = room[3]; return 0; }
 SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, O_RDONLY); }
 int sceIoClose(SceUID f) { return close(f); }
 int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at) { int r = (int)pread(f, buf, n, at); sleep_us(card_us + r / card_rate); return r; }
 int sceSysmoduleLoadModule(int m) { return 0; }
 
-static int ntex;
-vita2d_texture *vita2d_create_empty_texture(unsigned w, unsigned h) {
-  size_t n = (size_t)((w + 7) & ~7u) * h * 4;
-  if ((size_t)cdram < n) return NULL;
-  cdram -= (int)n;
-  vita2d_texture *t = calloc(1, sizeof *t);
-  t->gxm_tex = (SceGxmTexture){malloc(n), 0, (int)w, (int)h, (int)((w + 7) & ~7u) * 4};
-  ntex++;
-  return t;
-}
-void vita2d_free_texture(vita2d_texture *t) { cdram += t->gxm_tex.stride * t->gxm_tex.h; free(t->gxm_tex.data); free(t); ntex--; }
-void *vita2d_texture_get_datap(const vita2d_texture *t) { return t->gxm_tex.data; }
 void vita2d_wait_rendering_done(void) {}
-static int main_mem; // (textures tex_new may make in main memory)
-vita2d_texture *tex_new(unsigned w, unsigned h) {
-  if (main_mem <= 0) return NULL;
-  main_mem--;
-  int was = cdram;
-  cdram = 1 << 30;
-  vita2d_texture *t = vita2d_create_empty_texture(w, h);
-  cdram = was;
-  return t;
-}
-int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips) { return 0; }
-int sceGxmTextureInitLinearStrided(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned stride) {
-  CHECK(stride % 4 == 0 && stride >= w * 4 && w && h && w <= 4096 && h <= 4096, "a texture of %u x %u, %u bytes a line", w, h, stride);
-  *t = (SceGxmTexture){(uint8_t *)(uintptr_t)p, fmt, (int)w, (int)h, (int)stride};
+SceGxmContext *vita2d_get_context(void) { return NULL; }
+int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips) {
+  int nv12 = fmt != SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, b = block_of(p);
+  CHECK(w % (nv12 ? 16 : 8) == 0 && w && h && !(nv12 && h & 1) && w <= 4096 && h <= 4096, "a texture of %u x %u", w, h);
+  CHECK(b && blocks[b].mapped, "a texture the GPU can't read");
+  CHECK((const uint8_t *)p + (size_t)w * h * (nv12 ? 3 : 8) / 2 <= blocks[b].p + blocks[b].size, "a texture past its memory's end");
+  *t = (SceGxmTexture){(uint8_t *)(uintptr_t)p, fmt, (int)w, (int)h, (int)w * (nv12 ? 1 : 4)};
   return 0;
 }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, int f) { return 0; }
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, int f) { return 0; }
-int sceGxmMapMemory(void *p, SceSize n, int attr) { return 0; }
-int sceGxmUnmapMemory(void *p) { return 0; }
+int sceGxmTextureSetUAddrMode(SceGxmTexture *t, int m) { return 0; }
+int sceGxmTextureSetVAddrMode(SceGxmTexture *t, int m) { return 0; }
+static int yuv_is[2] = {-1, -1};
+int sceGxmSetYuvProfile(SceGxmContext *c, unsigned index, int profile) { yuv_is[index] = profile; return 0; }
+int sceGxmMapMemory(void *p, SceSize n, int attr) { int b = block_of(p); CHECK(b && !blocks[b].mapped, "mapped twice"); blocks[b].mapped = 1; return 0; }
+int sceGxmUnmapMemory(void *p) { int b = block_of(p); CHECK(b && blocks[b].mapped, "unmapped, and not mapped"); blocks[b].mapped = 0; return 0; }
 
-SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i) { return 0; }
-int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path) { return -1; }
+static int sys_takes; // (the system player opens what it's given)
+SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i) { return sys_takes; }
+int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path) { return sys_takes ? 0 : -1; }
 int sceAvPlayerSetLooping(SceAvPlayerHandle h, int on) { return 0; }
 int sceAvPlayerStreamCount(SceAvPlayerHandle h) { return 0; }
 int sceAvPlayerEnableStream(SceAvPlayerHandle h, uint32_t s) { return 0; }
@@ -201,12 +200,20 @@ int sceAvPlayerResume(SceAvPlayerHandle h) { return 0; }
 int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct) { return 0; }
 
 // ---- the H.264 hardware: libavcodec, a picture in, at most one out, as late as its B-frames need ----
-static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib; } hw;
+// (one decoder at a time, its memory in one piece: 5 pictures of 1280 x 720 looked back at take 10.5 MB)
+static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib, fmt, refs; } hw;
 int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib) return -1; hw.lib = 1; return 0; }
-int sceVideodecTermLibrary(int codec) { hw.lib = 0; return 0; }
+int sceVideodecTermLibrary(int codec) { if (hw.c) return -1; hw.lib = 0; return 0; }
 int sceAvcdecSetDecodeMode(int codec, int mode) { return 0; }
-int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { d->frameMemSize = 1 << 20; return 0; }
+int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { d->frameMemSize = q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1); return 0; }
+static int hw_most_refs = 16; // (more to look back at than its level allows: turned down)
 int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) {
+  int b = block_of(c->frameBuf.pBuf);
+  if (hw.c) return (int)0x80620008;
+  if ((int)q->numOfRefFrames > hw_most_refs) return (int)0x80620004;
+  if (!hw.lib || !b || blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW || (hw_nv12 == 1 && blocks[b].type != SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW)) return (int)0x80620007;
+  CHECK((uint8_t *)c->frameBuf.pBuf + c->frameBuf.size <= blocks[b].p + blocks[b].size && c->frameBuf.size >= q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1), "the decoder's memory too small");
+  hw.refs = (int)q->numOfRefFrames;
   const AVCodec *h = avcodec_find_decoder(AV_CODEC_ID_H264);
   hw.c = avcodec_alloc_context3(h);
   hw.c->thread_count = 1;
@@ -227,9 +234,16 @@ int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPictu
   if (r < 0) return -1;
   if (avcodec_receive_frame(hw.c, hw.f) < 0) return 0;
   SceAvcdecPicture *pic = out->pPicture[0];
-  hw.sws = sws_getCachedContext(hw.sws, hw.f->width, hw.f->height, hw.f->format, hw.f->width, hw.f->height, AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
-  uint8_t *d[1] = {pic->frame.pPicture[0]};
-  int st[1] = {(int)pic->frame.framePitch * 4};
+  CHECK(hw.c->refs <= hw.refs, "%d pictures to look back at, and memory for %d", hw.c->refs, hw.refs);
+  int nv12 = pic->frame.pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER, pitch = (int)pic->frame.framePitch, b = block_of(pic->frame.pPicture[0]);
+  if (!b || blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW) return (int)0x80620007;
+  if (nv12 && hw_nv12 >= 0 && !(hw_nv12 & (blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 1 : 2))) return (int)0x80620006;
+  hw.sws = sws_getCachedContext(hw.sws, hw.f->width, hw.f->height, hw.f->format, hw.f->width, hw.f->height, nv12 ? AV_PIX_FMT_NV12 : AV_PIX_FMT_RGBA, SWS_POINT, NULL, NULL, NULL);
+  uint8_t *d[2] = {pic->frame.pPicture[0], pic->frame.pPicture[1]};
+  if (hw_nv12 < 0) d[1] = d[0];
+  int st[2] = {nv12 ? pitch : pitch * 4, pitch};
+  CHECK((int)pic->frame.frameHeight >= hw.f->height && pitch >= hw.f->width, "a picture of %d x %d into a frame of %d x %d", hw.f->width, hw.f->height, pitch, (int)pic->frame.frameHeight);
+  CHECK(d[0] + (size_t)pitch * pic->frame.frameHeight * (nv12 ? 3 : 8) / 2 <= blocks[b].p + blocks[b].size, "a picture past its memory's end");
   sws_scale(hw.sws, (const uint8_t *const *)hw.f->data, hw.f->linesize, 0, hw.f->height, d, st);
   if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = (uint32_t)hw.f->pts; }
   out->numOfOutput = 1;
@@ -252,7 +266,13 @@ static int64_t media_of(const int16_t *b) {
   return -2;
 }
 static int loud_at(const int16_t *b) { for (int k = 0; k < GRAIN; k++) if (abs(b[k * 2]) > 3000) return k; return -1; }
-int sceAudioOutOpenPort(int type, int len, int freq, int mode) { CHECK(len == GRAIN && freq == 48000, "an odd sound port"); port_open++; port_free = 0; port_ptr[0] = port_ptr[1] = NULL; return 3; }
+static int64_t port_busy_until; static int port_kind; // (another player has the one there is of the first kind)
+int sceAudioOutOpenPort(int type, int len, int freq, int mode) {
+  CHECK(len == GRAIN && freq == 48000, "an odd sound port");
+  if (type == SCE_AUDIO_OUT_PORT_TYPE_MAIN && (vtime < port_busy_until || port_open)) return (int)0x80260005;
+  port_open++; port_free = 0; port_ptr[0] = port_ptr[1] = NULL; port_kind = type;
+  return 3;
+}
 int sceAudioOutSetVolume(int port, int ch, int *vol) { return 0; }
 int sceAudioOutSetConfig(int port, SceSize len, int freq, int mode) { return 0; }
 int sceAudioOutReleasePort(int port) { port_open--; return 0; }
@@ -277,22 +297,21 @@ static double heard_ms(int64_t t) {
 
 // ======================= the app: a picture asked for on every screen =======================
 #define SCREEN 16683.35
-typedef struct { int64_t at; int num; int64_t pos; int buf; } Shot; // (when it shows; the picture's number, -1 none; the position said then)
+typedef struct { int64_t at; int num; int64_t pos; int buf, mix; double much; } Shot; // (when it shows; the picture's number, -1 none; the position said then; the one mixed into it, -1 none, and how much of it)
 static Shot shot[60000]; static int nshot;
 static LvVideo *V;
 static double fps;
 static unsigned rnd = 1;
 static int rand_to(int n) { rnd = rnd * 1103515245u + 12345u; return (int)((rnd >> 8) % (unsigned)n); }
-static int num_of(const vita2d_texture *t) {
-  int n = 0;
-  const SceGxmTexture *g = &t->gxm_tex;
+static int num_of(const SceGxmTexture *g, int w, int h) { // (w x h: the picture's own size in it)
+  int n = 0, px = g->fmt == SCE_GXM_TEXTURE_FORMAT_A8B8G8R8 ? 4 : 1;
   for (int b = 0; b < 13; b++) {
-    const uint8_t *p = g->data + g->h / 2 * g->stride + (b * 2 + 1) * g->w / 26 * 4;
+    const uint8_t *p = g->data + h / 2 * g->stride + (b * 2 + 1) * w / 26 * px;
     if (p[0] > 128) n |= 1 << b;
   }
   return n;
 }
-static SceGxmTexture was[2]; static int wasn[2]; // (the two pictures shown before this one)
+static struct { SceGxmTexture t; int w, h, n; } was[4]; // (what was drawn on the two screens before this one, mixed in or not)
 static void screen_goes_by(void) {
   static int64_t k;
   k = k ? k + 1 : (int64_t)(vtime / SCREEN) + 1;
@@ -301,33 +320,46 @@ static void screen_goes_by(void) {
   lv_video_vsync_us = vtime;
   sleep_us(1000 + rand_to(8000));                            // (what's drawn before the video)
   vita2d_texture *t = lv_video_frame(V);
-  int n = t ? num_of(t) : -1;
-  // (the two shown before: still as they were, the GPU may be drawing them)
-  for (int q = 0; q < 2; q++) if (was[q].data) { vita2d_texture x = {was[q]}; int now = num_of(&x); CHECK(now == wasn[q], "picture %d written over by %d while it's shown", wasn[q], now); }
-  if (t) { was[1] = was[0]; wasn[1] = wasn[0]; was[0] = t->gxm_tex; wasn[0] = n; }
-  if (nshot < 60000) shot[nshot++] = (Shot){(int64_t)((double)(k + 1) * SCREEN), n, (int64_t)lv_video_pos(V), lv_video_buffering(V)};
+  int w = lv_video_width(V), h = lv_video_height(V), n = t ? num_of(&t->gxm_tex, w, h) : -1;
+  if (t) CHECK(w <= t->gxm_tex.w && h <= t->gxm_tex.h && w > t->gxm_tex.w - 16 && h > t->gxm_tex.h - 16, "a picture of %d x %d in a frame of %d x %d", w, h, t->gxm_tex.w, t->gxm_tex.h);
+  // (those of the two screens before: still as they were, the GPU may be drawing them)
+  for (int q = 0; q < 4; q++) if (was[q].t.data) { int now = num_of(&was[q].t, was[q].w, was[q].h); CHECK(now == was[q].n, "picture %d written over by %d while it's shown", was[q].n, now); }
+  double much = 0;
+  vita2d_texture *m = lv_video_mix(V, &much);
+  CHECK(!m || (t && m != t && much > 0.05 && much < 1), "mixed: %d%%, on %s", (int)(much * 100), t ? "it" : "nothing");
+  int mix = m ? num_of(&m->gxm_tex, w, h) : -1;
+  was[2] = was[0]; was[3] = was[1];
+  memset(was, 0, 2 * sizeof *was);
+  if (t) { was[0].t = t->gxm_tex; was[0].w = w; was[0].h = h; was[0].n = n; }
+  if (m) { was[1].t = m->gxm_tex; was[1].w = w; was[1].h = h; was[1].n = mix; }
+  if (nshot < 60000) shot[nshot++] = (Shot){(int64_t)((double)(k + 1) * SCREEN), n, (int64_t)lv_video_pos(V), lv_video_buffering(V), mix, much};
 }
 static void play(double secs) { for (int k = (int)(secs * 59.94 + 0.5); k > 0; k--) screen_goes_by(); }
 static double pic_ms(int num) { return num * 1000.0 / fps; }
 static char dir[512], file[600];
 static struct { char from[600], to[600]; double rate, stop_at, stop_for, fail_at, brings; LvGrow g; uint8_t *all; volatile int quit, over; } dl; // (a download, grow_it)
 static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
+static int room_was; // (video memory there was before it)
+static double step;  // (of the file's sound, how many samples a block of it is: fewer where it's played on the screen's beat)
 static int open_it(const char *name, double f, int loop) {
   fps = f;
   nshot = nheard = 0;
+  room_was = room[1];
   V = lv_video_open(media(name), NULL, loop);
   CHECK(V != NULL, "%s didn't open", name);
+  step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
   return V != NULL;
 }
 static void close_it(void) {
   lv_video_close(V);
   V = NULL;
   memset(was, 0, sizeof was);
+  sleep_us(150000);
   lv_video_pool_trim();
   int mine = dl.all && !dl.over; // (the download's)
   CHECK(nthreads == mine, "%d threads left", nthreads - mine);
   CHECK(nconds == 0, "%d conditions left", nconds);
-  CHECK(ntex == 0, "%d frames left", ntex);
+  CHECK(room[1] == room_was, "%d KB of video memory not given back", (room_was - room[1]) / 1024);
   CHECK(port_open == 0, "the sound port left open");
   CHECK(!hw.lib, "the H.264 hardware left on");
 }
@@ -359,7 +391,7 @@ static void in_sync(int a, int b, const char *what) {
   Look l = look(a, b);
   l.lo += late_by; l.hi += late_by; l.mean += late_by;
   CHECK(l.n > 0, "%s: no picture with sound to compare", what);
-  CHECK(l.mean > 7 && l.mean < 36 && l.lo > 1 && l.hi < 44, "%s: pictures %.1f ms ahead of the sound (%.1f to %.1f)", what, l.mean, l.lo, l.hi);
+  CHECK(l.mean > 7 && l.mean < 36 && l.lo > -2 && l.hi < 44, "%s: pictures %.1f ms ahead of the sound (%.1f to %.1f)", what, l.mean, l.lo, l.hi);
 }
 static void smooth(int a, int b, int uneven, const char *what) {
   Look l = look(a, b);
@@ -372,7 +404,7 @@ static void sound_whole(int a, const char *what) {
   while (b > a && heard[b - 1].media == -1) b--; // (up to its end)
   for (int k = a + 1; k < b; k++) {
     if (heard[k].media == -2) odd++;
-    if (heard[k].media >= 0 && heard[k - 1].media >= 0 && heard[k].media != heard[k - 1].media + GRAIN) jumps++;
+    if (heard[k].media >= 0 && heard[k - 1].media >= 0 && fabs((double)(heard[k].media - heard[k - 1].media) - step) > (step == GRAIN ? 0 : 3)) jumps++;
     if (heard[k].media < 0 && heard[k - 1].media >= 0) gaps++;
   }
   CHECK(!gaps && !jumps && !odd, "%s: the sound has %d holes, %d jumps, %d blocks unlike the file's", what, gaps, jumps, odd);
@@ -427,7 +459,9 @@ static int grow_it(const char *name, double f, double secs, double speed, int64_
   do sleep_us(20000); while (dl.g.have < head && !dl.g.done && !dl.g.failed);
   fps = f;
   nshot = nheard = 0;
+  room_was = room[1];
   V = lv_video_open_growing(dl.to, &dl.g, loop, 0);
+  step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
   CHECK(V != NULL || dl.fail_at > 0 || unwanted, "%s didn't open while it came", name);
   return V != NULL;
 }

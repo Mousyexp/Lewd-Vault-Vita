@@ -34,6 +34,10 @@ unsigned lv_video_id(const LvVideo *v);
 
 // The newest frame (call once a frame; the texture is the player's own buffer), or NULL so far.
 vita2d_texture *lv_video_frame(LvVideo *v);
+// Even motion: another picture to be drawn over it on this screen, exactly where it is, see-through: *much
+// of what's seen is that one's (0 to 1). Mostly NULL: only where the picture changes in the middle of it
+vita2d_texture *lv_video_mix(const LvVideo *v, double *much);
+extern int lv_video_even; // (1, as it starts: so, and a video of 24, 25, 30, 50 or 60 pictures a second played on the screen's own beat (pace.h))
 extern volatile int64_t lv_video_vsync_us; // (main(): when the last vertical blank was waited for; frames are timed by it, not by when drawing got to them)
 int lv_video_width(const LvVideo *v);
 int lv_video_height(const LvVideo *v);
@@ -64,7 +68,8 @@ int lv_video_speed(const LvVideo *v);
 // 1 when the player swaps frame buffers synchronously with the caller (sceAvPlayer), 0 for lockstep ring buffers.
 int lv_video_needs_gpu_sync(const LvVideo *v);
 void lv_video_close(LvVideo *v);
-int lv_video_pool_trim(void); // (the frames kept between videos let go, when none is playing: 1 if any were)
-// How the player lets go of its textures: the app sets this to free them after the frame that may
-// still draw them (by default: wait for the GPU, then free).
-extern void (*lv_video_release_texture)(vita2d_texture *t);
+// (closed ones whose threads hadn't stopped in time, let go of if they have by now: how many are left. Not
+//  the drawing thread's: it may take a few ms)
+int lv_video_reap(void);
+int lv_video_pool_trim(void); // (the video memory kept between videos let go, when none is playing: 1 if there was any)
+uint32_t lv_video_room(int sys); // (how much video memory should be free before one is opened; sys: in the system player)

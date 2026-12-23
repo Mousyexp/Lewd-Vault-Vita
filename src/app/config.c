@@ -33,6 +33,7 @@ static struct {
   int notags;  // a save doesn't ask for your own tags
   int datediv; // the Library's date labels (Newest/Oldest): off unless chosen
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
+  int uneven;  // films as they are: not evened out on the 60 Hz screen (lv_video_even)
   int rdim, rwarm; // the comic reader's dimming (0-6: tenths) and warmth (0-5: fifths)
   int cspread; // the comic reader, landscape: two pages side by side (0 off, 1 on, 2 on with the cover alone)
   int streak_day, streak_n, streak_best; // days the app was opened in a row (day number, count, longest)
@@ -98,6 +99,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "notags")) cfg.notags = atoi(eq) != 0;
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
     else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
+    else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) != 0;
     else if (!strcmp(line, "cspread")) { cfg.cspread = atoi(eq); if (cfg.cspread < 0 || cfg.cspread > 2) cfg.cspread = 0; }
     else if (!strcmp(line, "reader_light")) { sscanf(eq, "%d,%d", &cfg.rdim, &cfg.rwarm); if (cfg.rdim < 0 || cfg.rdim > 6) cfg.rdim = 0; if (cfg.rwarm < 0 || cfg.rwarm > 5) cfg.rwarm = 0; }
     else if (!strcmp(line, "streak")) sscanf(eq, "%d,%d,%d", &cfg.streak_day, &cfg.streak_n, &cfg.streak_best);
@@ -153,7 +155,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.autorot, cfg.nodecor, cfg.notags);
-  mf_printf(&f, "vplayer=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
+  mf_printf(&f, "vplayer=%d\nuneven=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.uneven, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\n", cfg.cspread);
   mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic);

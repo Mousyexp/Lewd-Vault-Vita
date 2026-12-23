@@ -11,6 +11,8 @@ typedef struct {
   int max_num_ref_frames;
   int width, height;
   int coded_w, coded_h;
+  int matrix;     // (which colours its numbers stand for, "matrix_coefficients": 1 BT.709, 5 and 6 BT.601; 2 not said)
+  int full_range; // (its black is 0 and its white 255, not 16 and 235)
 } LvH264Sps;
 
 typedef struct {
@@ -146,6 +148,19 @@ static inline int lv_h264_parse_sps(const uint8_t *nal, size_t len, LvH264Sps *o
   int ch = (int)(ct + cb) * uy;
   if (cw >= coded_w || ch >= coded_h) return -1;
 
+  // The colours, from the usage information after it (VUI) if there is any; cut short, they're not said
+  int matrix = 2, full_range = 0;
+  if (lv_sps_u(&bs, 1)) {                     // vui_parameters_present_flag
+    if (lv_sps_u(&bs, 1) && lv_sps_u(&bs, 8) == 255) (void)lv_sps_u(&bs, 32); // aspect_ratio_idc, its own ratio
+    if (lv_sps_u(&bs, 1)) (void)lv_sps_u(&bs, 1);                             // overscan
+    if (lv_sps_u(&bs, 1)) {                   // video_signal_type_present_flag
+      (void)lv_sps_u(&bs, 3);                 // video_format
+      full_range = (int)lv_sps_u(&bs, 1);
+      if (lv_sps_u(&bs, 1)) { (void)lv_sps_u(&bs, 16); matrix = (int)lv_sps_u(&bs, 8); } // colour_primaries and transfer_characteristics before it
+    }
+  }
+  if (bs.err) { matrix = 2; full_range = 0; }
+
   out->profile_idc = profile_idc;
   out->chroma_format_idc = chroma_format_idc;
   out->bit_depth_luma = bit_depth_luma;
@@ -155,6 +170,8 @@ static inline int lv_h264_parse_sps(const uint8_t *nal, size_t len, LvH264Sps *o
   out->coded_h = coded_h;
   out->width = coded_w - cw;
   out->height = coded_h - ch;
+  out->matrix = matrix;
+  out->full_range = full_range;
   return 0;
 }
 

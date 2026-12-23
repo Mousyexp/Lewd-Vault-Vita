@@ -98,6 +98,7 @@ static void cel_jingle(int fx) {
   sfx(SFX_DONE); // (the reward itself, then its tune over it)
   sfx_arp(J[fx].id, J[fx].base, J[fx].notes, J[fx].n, J[fx].gap, J[fx].soft, 220);
 }
+static LvVideo *wv_vid; // (web.c: the Browser's)
 static void cel_watch(void) {
   static int seen_n = -1; // (the vault's count as it was opened: what it already had isn't celebrated)
   static int c_n = -1, c_nv = -1, c_vg = -1, c_owl = -1; static unsigned c_at;
@@ -128,7 +129,7 @@ static void cel_watch(void) {
   // (a new one comes when the screen is free for it: not over the PIN, a video, a comic, the cover)
   if (!cfg.onboarded || undo.tr || batt_at || frame_no < 120) return;
   if (screen == S_COVER || screen == S_CALC || screen == S_PIN || screen == S_UNLOCKING || screen == S_LOCKED || screen == S_PICK ||
-      screen == S_VIEWER || screen == S_READER || screen == S_SHOW || screen == S_TEST) return;
+      screen == S_VIEWER || (screen == S_WEBVIEW && wv_vid) || screen == S_READER || screen == S_SHOW || screen == S_TEST) return;
   if (loaded_vault && (c_n != vault.n || c_nv != vault.nviews || c_vg != vgen || c_owl != cfg.owl) && frame_no - c_at > 90) {
     ach_compute(); c_n = vault.n; c_nv = vault.nviews; c_vg = vgen; c_owl = cfg.owl; c_at = frame_no;
   } else if (!loaded_vault) { ach_v[AST_STREAK] = cfg.streak_best; ach_v[AST_OWL] = cfg.owl; }

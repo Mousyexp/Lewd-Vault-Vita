@@ -165,10 +165,18 @@ static void wait_work(pthread_cond_t *cv, pthread_mutex_t *mx, LvHttp *h) {
   lv_http_drop(h);
   pthread_mutex_lock(mx);
 }
+// (what it has never grown into yet is enough nearly always, and known at once. Adding up what's free
+//  inside it (mallinfo) goes through every free piece, more of them the longer the app is used, with
+//  everyone else's malloc waiting: six times a second, on the drawing thread. Now only when it has to)
+static char *heap_start; // (where it began: main())
 static int heap_room(size_t need) {
-  struct mallinfo mi = mallinfo();
-  size_t heap = (size_t)_newlib_heap_size_user, used = (size_t)mi.uordblks;
-  return used + need <= heap / 100 * 95;
+  static volatile size_t used;
+  static volatile uint32_t used_at;
+  size_t most = (size_t)_newlib_heap_size_user / 100 * 95;
+  if (heap_start && (size_t)((char *)sbrk(0) - heap_start) + need <= most) return 1;
+  uint32_t ms = (uint32_t)(sceKernelGetProcessTimeWide() / 1000);
+  if (!used_at || ms - used_at > 500 || need > (24u << 20)) { used = (size_t)mallinfo().uordblks; used_at = ms ? ms : 1; }
+  return used + need <= most;
 }
 
 #define W 960

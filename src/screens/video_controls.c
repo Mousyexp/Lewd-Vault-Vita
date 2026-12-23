@@ -160,8 +160,9 @@ static void vc_meet(const LvVideo *v) { if (vc_of != lv_video_id(v)) { vc_of = l
 static vita2d_texture *vc_frame; static int vc_fw, vc_fh;
 // ----- the scrub strip: a row of small frames along the video, shown over the bar while it's dragged -----
 // Each slot is a seventh of the video; a frame shown while the video is in a slot's middle (playing,
-// or moved there by the drag) is copied, small, into it. Read from the frame on the CPU, a few
-// thousand pixels once a slot: the decoder's ABGR, or the system player's YVU 4:2:0.
+// or moved there by the drag) is copied, small, into it. Read from the frame on the CPU, a quarter of
+// it on each of four screens: the CPU is slow to read the GPU's memory, and all at once took long
+// enough to miss a screen, seven times a video.
 enum { VS_N = 7, VS_W = 112, VS_H = 64 };
 static vita2d_texture *vs_tex[VS_N];
 static unsigned char vs_have[VS_N];
@@ -189,33 +190,43 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   uint32_t *dst = vita2d_texture_get_datap(vs_tex[j]);
   unsigned dstr = vita2d_texture_get_stride(vs_tex[j]) / 4;
   if (!dst) return;
+  static int slot = -1, rows; static unsigned of; // (the one being made, and how much of it is)
+  if (slot != j || of != vs_of) { slot = j; of = vs_of; rows = 0; }
+  int from = rows, to = rows + VS_H / 4;
   // (the frame fitted into the slot, cut at the sides or the top and bottom, as a cover)
   float sc = fmaxf((float)VS_W / fw, (float)VS_H / fh), ox = (fw - VS_W / sc) / 2, oy = (fh - VS_H / sc) / 2;
   if (fmt == SCE_GXM_TEXTURE_FORMAT_A8B8G8R8) {
     unsigned stride = sceGxmTextureGetType(g) == SCE_GXM_TEXTURE_LINEAR_STRIDED ? sceGxmTextureGetStride(g) : ((tw + 7) & ~7u) * 4;
-    for (int y = 0; y < VS_H; y++) {
+    for (int y = from; y < to; y++) {
       unsigned sy = (unsigned)(oy + (y + 0.5f) / sc); if (sy >= (unsigned)fh) sy = fh - 1;
       const uint32_t *row = (const uint32_t *)(src + (size_t)sy * stride);
       for (int x = 0; x < VS_W; x++) { unsigned sx = (unsigned)(ox + (x + 0.5f) / sc); if (sx >= (unsigned)fw) sx = fw - 1; dst[y * dstr + x] = row[sx] | 0xFF000000u; }
     }
-  } else if (fmt == SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1) {
-    // (Y a byte a pixel, then V and U together at half the size each way; every read kept inside the
-    //  smallest the frame can be, whatever its rows' real length)
+  } else if (fmt == SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1 || fmt == SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC0) {
+    // (Y a byte a pixel, then blue's and red's together at half the size each way, blue's first: they
+    //  were taken the other way round, and the strip's people came out blue. The Y is read in place, a
+    //  colour for each two pixels across. Every read kept inside the smallest the frame can be,
+    //  whatever its rows' real length)
+    int hd = fmt == SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1; // (BT.709's colours, else BT.601's)
+    int rv = hd ? 459 : 409, gu = hd ? 55 : 100, gv = hd ? 136 : 208, bu = hd ? 541 : 516;
     size_t stride = (tw + 15) & ~15u, lim = (size_t)tw * th * 3 / 2;
-    for (int y = 0; y < VS_H; y++) {
+    for (int y = from; y < to; y++) {
       unsigned sy = (unsigned)(oy + (y + 0.5f) / sc); if (sy >= (unsigned)fh) sy = fh - 1;
+      int U = 0, V = 0;
       for (int x = 0; x < VS_W; x++) {
         unsigned sx = (unsigned)(ox + (x + 0.5f) / sc); if (sx >= (unsigned)fw) sx = fw - 1;
         size_t yi = (size_t)sy * stride + sx, ci = stride * th + (size_t)(sy / 2) * stride + (sx & ~1u);
         if (yi >= lim || ci + 1 >= lim) { dst[y * dstr + x] = 0xFF000000u; continue; }
-        int Y = src[yi] - 16, V = src[ci] - 128, U = src[ci + 1] - 128;
-        int r = (298 * Y + 409 * V + 128) >> 8, gg = (298 * Y - 100 * U - 208 * V + 128) >> 8, b = (298 * Y + 516 * U + 128) >> 8;
+        if (!(x & 1)) { unsigned c = *(const uint16_t *)(src + ci); U = (int)(c & 255) - 128; V = (int)(c >> 8) - 128; }
+        int Y = 298 * (src[yi] - 16) + 128;
+        int r = (Y + rv * V) >> 8, gg = (Y - gu * U - gv * V) >> 8, b = (Y + bu * U) >> 8;
         r = r < 0 ? 0 : r > 255 ? 255 : r; gg = gg < 0 ? 0 : gg > 255 ? 255 : gg; b = b < 0 ? 0 : b > 255 ? 255 : b;
         dst[y * dstr + x] = 0xFF000000u | (unsigned)b << 16 | (unsigned)gg << 8 | (unsigned)r;
       }
     }
   } else return; // (another kind of frame: its slot stays a blank)
-  vs_have[j] = 1;
+  rows = to;
+  if (rows >= VS_H) { rows = 0; vs_have[j] = 1; }
 }
 // The strip, centred over the bar at y; the slot under the drag lit
 static void vs_draw(const LvVideo *v, float y, float f, int a) {

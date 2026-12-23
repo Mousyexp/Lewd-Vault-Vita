@@ -236,6 +236,16 @@ static void apply_power(int eco) {
   scePowerSetGpuClockFrequency(eco ? 111 : 222);
   scePowerSetGpuXbarClockFrequency(eco ? 111 : 166);
 }
+// (once a second: set again if the system has put them back, as it can after a sleep or a look at the
+//  LiveArea. They were only set at the start: from then on everything ran at two thirds of the speed,
+//  and videos that had been smooth stuttered, until the app was started again)
+static void power_watch(void) {
+  if (frame_no % 60) return;
+  int cpu = eco_on ? 333 : 444, gpu = eco_on ? 111 : 222, xbar = eco_on ? 111 : 166;
+  if (scePowerGetArmClockFrequency() >= cpu - 5 && scePowerGetBusClockFrequency() >= 217 && scePowerGetGpuClockFrequency() >= gpu - 5 && scePowerGetGpuXbarClockFrequency() >= xbar - 5) return;
+  LOG("clocks: they were %d %d %d %d MHz, set again\n", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+  apply_power(eco_on);
+}
 // Whether a picture may be fetched ahead (one that may never be looked at): not while lean, and only
 // with room to spare in the heap and in video memory (where it's kept, up to twice the screen).
 static int ahead_ok(void) {

@@ -36,6 +36,51 @@ static void t_rates(void) {
   whole_film("r30000_1001.mov", 30000 / 1001.0, 8, 2);
   whole_film("r50.mov", 50, 8, 9);
 }
+// (even motion: at rates whose pictures don't last a whole number of screens, each is seen for equally
+//  long all the same, the two of a change mixed; the others aren't mixed, and never slip: fifty seconds
+//  of 60 a second on a screen of 59.94 left one out three times)
+static void t_even_motion(void) {
+  static const struct { const char *name; double fps; int mixes; } m[] = {{"r24000_1001.mov", 24000 / 1001.0, 1}, {"r24.mov", 24, 1}, {"r25.mov", 25, 1}, {"r50.mov", 50, 1}, {"a.mov", 30, 0}, {"long60.mov", 60, 0}, {"r30000_1001.mov", 30000 / 1001.0, 0}};
+  for (int k = 0; k < 7; k++) {
+    int whole = m[k].fps == (int)m[k].fps;
+    if (!open_it(m[k].name, m[k].fps, 0)) return;
+    CHECK(V->per_s == (whole ? 48048 : 48000), "%s: %d samples a second", m[k].name, V->per_s);
+    play(k == 5 ? 49 : 7);
+    static double on[4000];
+    memset(on, 0, sizeof on);
+    int a = first_shot(0) + 60, mixed = 0, last = 0;
+    for (int s = a; s < nshot; s++) {
+      if (shot[s].num < 0 || shot[s].num >= 3990) continue;
+      on[shot[s].num] += 1 - shot[s].much;
+      if (shot[s].mix < 0) continue;
+      CHECK(abs(shot[s].mix - shot[s].num) == 1, "%s: picture %d mixed with %d", m[k].name, shot[s].num, shot[s].mix);
+      on[shot[s].mix] += shot[s].much;
+      mixed++;
+    }
+    last = shot[nshot - 1].num;
+    double even = 59.94 / m[k].fps * (whole ? 1.001 : 1), lo = 1e9, hi = 0;
+    for (int n = shot[a].num + 2; n < last - 1; n++) { lo = fmin(lo, on[n]); hi = fmax(hi, on[n]); }
+    if (getenv("LV_SHOW")) printf("%s: a picture is seen for %.2f to %.2f screens (%.2f is even), %d of %d mixed\n", m[k].name, lo, hi, even, mixed, nshot - a);
+    CHECK((mixed > 0) == m[k].mixes, "%s: %d screens mixed", m[k].name, mixed);
+    CHECK(lo > even - (m[k].mixes ? 0.25 : 0.01) && hi < even + (m[k].mixes ? 0.25 : 0.01), "%s: a picture is seen for %.2f to %.2f screens, %.2f is even", m[k].name, lo, hi, even);
+    in_sync(a, nshot, m[k].name);
+    if (m[k].mixes) { // (standing still it's one picture, sharp)
+      lv_video_pause(V, 1);
+      play(0.1);
+      a = nshot;
+      play(0.5);
+      for (int s = a; s < nshot; s++) CHECK(shot[s].mix < 0, "%s: mixed while it's paused", m[k].name);
+    }
+    close_it();
+  }
+  lv_video_even = 0; // (switched off: as it is)
+  if (!open_it("r24.mov", 24, 0)) return;
+  CHECK(V->per_s == 48000, "slower with it off");
+  play(4);
+  for (int s = 0; s < nshot; s++) CHECK(shot[s].mix < 0, "mixed with it off");
+  close_it();
+  lv_video_even = 1;
+}
 static void t_rate60(void) { whole_film("r60000_1001.mov", 60000 / 1001.0, 8, 3); whole_film("r60.mov", 60, 8, 4); }
 static void t_vp9(void) { whole_film("vp9.mkv", 30, 12, 4); }
 static void t_mpeg4(void) { late_by = 33.3; whole_film("mp4v.avi", 30, 12, 4); late_by = 0; } // (an AVI's times are those of the decoding: a picture later with B-frames)
@@ -350,23 +395,142 @@ static void t_busy_decoder(void) { // (now and then a picture takes three times 
   smooth(a, nshot, 2, "a decoder busy now and then");
   close_it();
 }
-static void t_no_room(void) { // (video memory short: fewer frames, at worst in main memory; none at all: said so)
-  static const int left[] = {20 << 20, 13 << 20, 9 << 20};
-  for (int m = 0; m < 3; m++) {
-    cdram = left[m]; main_mem = 8;
+// ---- the memory it plays in ----
+static void t_no_room(void) { // (none of the main memory in one piece, and video memory short: fewer frames, at worst in main memory; none at all: it doesn't open)
+  static const int left[] = {60 << 20, 20 << 20, 13 << 20, 9 << 20};
+  for (int m = 0; m < 4; m++) {
+    room[1] = left[m]; room[2] = 0;
     if (!open_it("vp9.mkv", 30, 0)) return;
+    CHECK(V->npic >= 6 && room[1] >= (left[m] < 9 << 20 ? left[m] : 9 << 20), "%d frames, %d MB of video memory left of %d", V->npic, room[1] >> 20, left[m] >> 20);
     play(4);
     int s = first_shot(0);
     CHECK(s < 40, "started after %d screens", s);
     in_sync(s + 6, nshot, "little video memory"); smooth(s + 6, nshot, 4, "little video memory");
     seek_and_look(6000, 1.2, "little video memory");
     close_it();
-    CHECK(cdram >= left[m], "%d MB of video memory not given back", (left[m] - cdram) >> 20);
   }
-  cdram = 9 << 20; main_mem = 0;
-  if (!open_it("vp9.mkv", 30, 0)) return;
+  room[1] = 9 << 20; room[2] = room[3] = 0;
+  V = lv_video_open(media("vp9.mkv"), NULL, 0);
+  CHECK(!V, "opened without memory for a picture");
+  V = lv_video_open(media("a.mov"), NULL, 0);
+  CHECK(!V && !hw.lib && !hw.c, "opened without memory for the hardware");
+  sleep_us(150000);
+  lv_video_pool_trim();
+  CHECK(!nthreads && !nconds && !nblocks, "%d threads, %d conditions, %d blocks left of videos that didn't open", nthreads, nconds, nblocks);
+}
+static void t_own_memory(void) { // (video after video, all in the piece of main memory nothing else uses: no video memory taken, however little there is)
+  room[1] = 1 << 20;
+  static const char *const names[] = {"a.mov", "vp9.mkv", "clip.mov", "a.mov", "tall.mkv", "a.mov"};
+  for (int m = 0; m < 6; m++) {
+    if (!open_it(names[m], 30, 0)) return;
+    CHECK(room[1] == 1 << 20, "%s: %d KB of video memory taken", names[m], ((1 << 20) - room[1]) / 1024);
+    CHECK(V->npic >= 10, "%s: %d frames", names[m], V->npic);
+    CHECK(names[m][0] != 'a' || (V->hw && avc_as.nv12), "%s: not in hardware, or not as NV12", names[m]);
+    CHECK(nblocks <= 6, "%s: %d blocks, for the decoder and the pictures", names[m], nblocks);
+    play(1.5);
+    int s = first_shot(0);
+    CHECK(s < 25, "%s: started after %d screens", names[m], s);
+    in_sync(s + 2, nshot, names[m]); smooth(s + 6, nshot, 3, names[m]);
+    close_it();
+  }
+  CHECK(lv_video_room(0) == 0, "it says it needs %d MB of video memory", (int)(lv_video_room(0) >> 20));
+}
+static void t_nv12(void) { // (what the hardware can do with NV12, found out: in either memory, in one, in none, or saying so and not doing it)
+  static const struct { int does, nv12, places; } way[] = {{3, 1, LV_VM_PIECE | LV_VM_VIDEO}, {2, 1, LV_VM_PIECE | LV_VM_VIDEO}, {1, 1, LV_VM_VIDEO}, {0, 0, LV_VM_VIDEO}, {-1, 0, LV_VM_VIDEO}};
+  for (int m = 0; m < 5; m++) {
+    hw_nv12 = way[m].does;
+    avc_as.known = 0;
+    if (!open_it("a.mov", 30, 0)) return;
+    CHECK(avc_as.nv12 == way[m].nv12 && avc_as.places == way[m].places, "hardware %d: NV12 %d, memory %d", way[m].does, avc_as.nv12, avc_as.places);
+    CHECK(V->npic >= 8, "hardware %d: %d frames", way[m].does, V->npic);
+    play(3);
+    int s = first_shot(0);
+    in_sync(s + 2, nshot, "NV12 or not"); smooth(s + 6, nshot, 3, "NV12 or not");
+    if (way[m].nv12) CHECK(V->rgb->gxm_tex.fmt == SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC0 && yuv_is[0] == SCE_GXM_YUV_PROFILE_BT601_STANDARD, "a small picture's colours aren't BT.601's");
+    close_it();
+  }
+}
+static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
+  if (!open_it("refs9.mov", 30, 0)) return;
+  CHECK(hw.refs == 9, "the hardware was told %d", hw.refs);
   play(3);
-  CHECK(lv_video_failed(V), "no memory for a picture, and it isn't said");
+  int s = first_shot(0);
+  in_sync(s + 2, nshot, "nine to look back at"); smooth(s + 6, nshot, 3, "nine to look back at");
+  close_it();
+}
+// (the real one keeps five pictures of 1280 x 720 at most, by what others found. One that needs more is
+//  the system player's, at once and with nothing of ours left behind; and the next video's ours again)
+static void t_too_many_refs(void) {
+  hw_most_refs = 5; sys_takes = 1;
+  int64_t t = vtime;
+  room_was = room[1];
+  V = lv_video_open(media("refs9.mov"), NULL, 0);
+  CHECK(V && !V->sw && vtime - t < 300000, "nine to look back at, more than it keeps: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
+  CHECK(!hw.lib && !hw.c && room[1] == room_was, "the H.264 hardware, or its memory, kept from the system player");
+  if (V) close_it();
+  sys_takes = 0;
+  if (!open_it("a.mov", 30, 0)) return;
+  play(2);
+  CHECK(V->hw, "the next one isn't in the hardware");
+  in_sync(first_shot(0) + 2, nshot, "after one it turned down");
+  close_it();
+  hw_most_refs = 16;
+}
+static void t_not_for_the_hardware(void) { // (ten bits a colour: said at once, not found out after ten seconds of nothing)
+  int64_t t = vtime;
+  V = lv_video_open(media("ten.mov"), NULL, 0);
+  CHECK(!V && vtime - t < 500000, "ten bits a colour: opened, or turned down after %d ms", (int)((vtime - t) / 1000));
+}
+// (closed while its reader waits on the memory card for five seconds: the next one plays at once, in the
+//  hardware, and all of the first is let go of once the card answers. It kept the hardware and all its
+//  memory for good, and every video after it went to the system's player)
+static void t_stuck_reader(void) {
+  static const char *const next[] = {"a.mov", "vp9.mkv", "clip.mov"};
+  for (int m = 0; m < 3; m++) {
+    if (!open_it("a.mov", 30, 0)) return;
+    play(2);
+    card_stops = 5000000;
+    lv_video_seek(V, 9000);
+    sleep_us(100000);
+    int64_t t = vtime;
+    lv_video_close(V);
+    CHECK(vtime - t < 600000, "closing took %d ms", (int)((vtime - t) / 1000));
+    memset(was, 0, sizeof was);
+    if (!open_it(next[m], 30, 0)) return;
+    CHECK(vtime - t < 900000, "the next opened after %d ms", (int)((vtime - t) / 1000));
+    CHECK(m == 1 || V->hw, "%s isn't in the hardware", next[m]);
+    CHECK(nthreads == 4, "%d threads: the stuck one's gone, or more are", nthreads);
+    play(1.5);
+    int s = first_shot(0);
+    in_sync(s + 2, nshot, "after a stuck one"); smooth(s + 6, nshot, 3, "after a stuck one");
+    sound_whole(first_heard(0), "after a stuck one");
+    play(4);
+    CHECK(lv_video_reap() == 0, "the stuck one's still there");
+    close_it();
+  }
+}
+static void t_sound_port_busy(void) { // (the player before lets go of its sound a moment later: this one has sound all the same)
+  port_busy_until = vtime + 300000;
+  if (!open_it("a.mov", 30, 0)) return;
+  play(3);
+  CHECK(port_kind == SCE_AUDIO_OUT_PORT_TYPE_MAIN, "it plays through another port");
+  sound_whole(first_heard(0), "a port that was busy");
+  int s = first_shot(0);
+  in_sync(s + 30, nshot, "a port that was busy");
+  close_it();
+  port_busy_until = INT64_MAX; // (never free: through the music's)
+  if (!open_it("a.mov", 30, 0)) return;
+  play(3);
+  CHECK(port_kind == SCE_AUDIO_OUT_PORT_TYPE_BGM && first_heard(0) < nheard, "no sound");
+  close_it();
+}
+static void t_nearly_too_slow(void) { // (a picture takes 36 ms to decode, 26 with its edges not smoothed, and 33 are there for it: left unsmoothed now and then, none comes late)
+  soft_us = 36000; nolf_as = 0.72;
+  if (!open_it("vp9.mkv", 30, 0)) return;
+  play(12);
+  int s = first_shot(0);
+  smooth(s + 6, s + 660, 4, "nearly too slow");
+  in_sync(s + 2, s + 660, "nearly too slow");
   close_it();
 }
 
@@ -581,6 +745,8 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder},
+  {"even_motion", t_even_motion}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails},
   {"grow_seek", t_grow_seek}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
   {"grow_webm", t_grow_webm}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},

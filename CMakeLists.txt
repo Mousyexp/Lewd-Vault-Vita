@@ -32,7 +32,8 @@ set(CMAKE_C_STANDARD 11)
 #  happens to end just short of a 64 KiB line fails with "segment 1 overlaps")
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--defsym=__sce_headroom=0x2000")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O3 -mcpu=cortex-a9 -mtune=cortex-a9 -mfpu=neon -ffunction-sections -fdata-sections -Wall -Wno-unused-parameter -D_GNU_SOURCE")
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--allow-multiple-definition")
+# (every thread made goes through src/core/threads.c, the libraries' too: where it runs, and after whom)
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--allow-multiple-definition -Wl,--wrap=pthread_create")
 
 # The sources (README.md, "The code"): src/main.c is the app, one translation unit that #includes
 # src/app/*.c and src/screens/*.c in order; src/core (the vault, the network, the sites' readers: no
@@ -40,7 +41,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--al
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
   src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/drive.c src/core/mediainfo.c src/core/cond.c
-  src/media/image.c src/media/video.c src/media/stream.c src/media/sfx.c
+  src/core/threads.c src/media/image.c src/media/video.c src/media/vmem.c src/media/stream.c src/media/sfx.c
   src/third_party/qrcodegen.c)
 # Google Drive: a build can carry a "TVs and Limited Input devices" key of the PC's Google Cloud project
 # (CI secrets; never in the repository). Without one, it's typed in once on the Vita.
@@ -48,21 +49,21 @@ if(NOT "$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_ID}" STREQUAL "" AND NOT "$ENV{LEWD_VAU
   target_compile_definitions(${PROJECT_NAME} PRIVATE
     LV_GOOGLE_TV_ID="$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_ID}" LV_GOOGLE_TV_SECRET="$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET}")
 endif()
-# The app's own FFmpeg (tools/build-ffmpeg.sh: VitaSDK's, with the MP4 reader), when built:
-# MP4s then play through FFmpeg and the H.264 hardware instead of the system player
+# The app's own FFmpeg (tools/build-ffmpeg.sh: VitaSDK's, with the MP4 reader and VP8 and VP9), when
+# built: MP4s then play through FFmpeg and the H.264 hardware instead of the system player, and WebMs do
 set(LV_FF "${CMAKE_CURRENT_SOURCE_DIR}/deps/ffmpeg")
 if(EXISTS "${LV_FF}/lib/libavformat.a")
   target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${LV_FF}/include")
   target_compile_definitions(${PROJECT_NAME} PRIVATE LV_FF_MOV)
   set(LV_FFLIBS "${LV_FF}/lib/libavformat.a" "${LV_FF}/lib/libavcodec.a" "${LV_FF}/lib/libswresample.a" "${LV_FF}/lib/libswscale.a" "${LV_FF}/lib/libavutil.a")
-  message(STATUS "FFmpeg: the app's own, with the MP4 reader")
+  message(STATUS "FFmpeg: the app's own, with the MP4 reader, VP8 and VP9")
 else()
   set(LV_FFLIBS avformat avcodec swresample swscale avutil)
-  message(STATUS "FFmpeg: VitaSDK's (MP4s through the system player; run tools/build-ffmpeg.sh)")
+  message(STATUS "FFmpeg: VitaSDK's (MP4s through the system player, no WebMs; run tools/build-ffmpeg.sh)")
 endif()
 target_link_libraries(${PROJECT_NAME}
   vita2d freetype png turbojpeg webp sharpyuv
-  ${LV_FFLIBS} vpx mp3lame mpg123 opus vorbis ogg
+  ${LV_FFLIBS} mp3lame mpg123 opus vorbis ogg
   curl ssl crypto bz2 z zstd pthread m
   SceAvPlayer_stub SceVideodec_stub SceCodecEngine_stub SceAudio_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceCtrl_stub
   SceTouch_stub ScePower_stub SceAppUtil_stub SceCommonDialog_stub SceIme_stub ScePgf_stub

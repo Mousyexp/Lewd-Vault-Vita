@@ -902,6 +902,7 @@ static void *save_main(void *arg) {
 
 static void *sample_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO); // (it downloads the video being watched: not after the threads decoding it)
   LvHttp *h = lv_http_new();
   while (worker_run) {
     pthread_mutex_lock(&wmx);
@@ -4359,7 +4360,10 @@ static void draw_webview(void) {
     wpan_x = fminf(mx, fmaxf(-mx, wpan_x));
     wpan_y = fminf(my, fmaxf(-my, wpan_y));
     float x = (W - dw) / 2 + wpan_x + wswipe, y = (avail_h - dh) / 2 + wpan_y;
-    if (wv_por) view_draw(t, 1, tw, th, wpan_x + wswipe, wpan_y, sx, sy, avail_h, RGBA(255, 255, 255, 255));
+    if (wv_por) {
+      view_draw(t, 1, tw, th, wpan_x + wswipe, wpan_y, sx, sy, avail_h, RGBA(255, 255, 255, 255));
+      if (is_frame) view_mix(wv_vid, 1, tw, th, wpan_x + wswipe, wpan_y, sx, sy, avail_h);
+    }
     else if (whero.drag > 0 || whero.closing) {
       Rect card;
       int has = web_card_target(wv, &card, NULL);
@@ -4368,6 +4372,7 @@ static void draw_webview(void) {
     } else {
       hero_place(&whero, &x, &y, &dw, &dh, (Rect){0}, 0);
       vita2d_draw_texture_part_scale(t, x, y, 0, 0, tw, th, sx, sy);
+      if (is_frame) view_mix(wv_vid, 0, tw, th, x, y, sx, sy, avail_h);
     }
   }
   if (whero.closing || (!t && whero.drag > 0)) {

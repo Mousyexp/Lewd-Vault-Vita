@@ -56,8 +56,19 @@ static void *closer_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
   for (;;) {
+    int left = lv_video_reap(); // (closed before, with a thread still busy: looked at again until it's gone)
     pthread_mutex_lock(&cmx);
-    while (!nto_close && !vopen_want) pthread_cond_wait(&ccv, &cmx);
+    while (!nto_close && !vopen_want) {
+      if (!left) { pthread_cond_wait(&ccv, &cmx); continue; }
+      struct timespec until;
+      clock_gettime(CLOCK_REALTIME, &until);
+      until.tv_nsec += 200000000;
+      if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
+      pthread_cond_timedwait(&ccv, &cmx, &until);
+      pthread_mutex_unlock(&cmx);
+      left = lv_video_reap();
+      pthread_mutex_lock(&cmx);
+    }
     // Always drain closed players BEFORE opening a new one (SceVideodec and sceAvPlayer are single-instance).
     if (nto_close) {
       CloseItem c = to_close[--nto_close];
@@ -93,7 +104,7 @@ static void lib_preview_drop(void);
 static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
 static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys, LvGrow *grow) {
   if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
-  make_room(32u << 20); // (a player: its buffers and frames, ~25 MB)
+  { uint32_t need = lv_video_room(sys); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
   pthread_mutex_lock(&cmx);
@@ -218,7 +229,7 @@ static void closer_start(void) {
   pthread_t t;
   pthread_attr_t at;
   pthread_attr_init(&at);
-  pthread_attr_setstacksize(&at, 512 * 1024); // (it opens videos: FFmpeg and libvpx want room)
+  pthread_attr_setstacksize(&at, 512 * 1024); // (it opens videos: FFmpeg wants room)
   closer_on = pthread_create(&t, &at, closer_main, NULL) == 0 ? 1 : -1;
 }
 static void videos_close_now(void) {
@@ -285,6 +296,7 @@ static void show_item(int k) {
     int can = is_video(it) && it->path && (ext_is(it->path, "mp4", "m4v", "mov") || ext_is(it->path, "webm", "mkv", NULL));
     int has_clip = lv_clip_path(&vault, it, clip, sizeof clip);
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
+    else if (is_video(it)) vopen_fail_gen = vopen_gen; // (nothing here plays it)
   }
   ask_big(shown[vk]);
 }

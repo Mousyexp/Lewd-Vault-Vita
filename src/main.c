@@ -42,11 +42,13 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <vita2d.h>
 
 #include "media/image.h"
 #include "media/sfx.h"
 #include "core/lvcrypt.h"
+#include "core/threads.h"
 #include "core/vault.h"
 #include "media/video.h"
 #include "core/json.h"
@@ -123,6 +125,7 @@ static void janitor(void);
 static void warm_icons(void);
 static void accent_follow(void);
 int main(void) {
+  heap_start = sbrk(0);
   sceIoMkdir("ux0:data", 0777);
   sceIoMkdir(DATA, 0777);
 #ifndef LV_DEBUG
@@ -158,7 +161,6 @@ int main(void) {
   marks_make();
   splash_tex = vita2d_load_PNG_file("app0:splash.png");
   sfx_init(); // (no sounds read yet: the first one played reads the pack chosen, below)
-  lv_video_release_texture = free_later;
   vita2d_set_clear_color(BG);
   vita2d_set_vblank_wait(0); // (main's loop waits with sceDisplayWaitVblankStartCB)
   font_at(16); // (the font read in, and its commonest size made)
@@ -166,7 +168,7 @@ int main(void) {
   rnd_state ^= (unsigned)time(NULL);
   cfg_load();
   apply_power(cfg.eco); // (the clocks: the battery saver's, or the highest)
-  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; }
+  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; lv_video_even = !cfg.uneven; }
   { // the days opened in a row (a day by the Vita's own clock)
     struct tm l; lv_local_tm(time(NULL), &l);
     int today = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; // (a day's number: only "the same" and "the next" matter)
@@ -312,8 +314,10 @@ int main(void) {
       saver_flush();
       plain_wipe_ask(); plain_wipe_try();
     }
+    power_watch();
     if (woke) {
       woke = 0;
+      apply_power(eco_on);
       lv_net_reset();
       // (the vault's card looked at once: an SD2Vita can take a moment to come back after a sleep, or not
       //  come back; then it's said, before a change fails to be written unexplained)
@@ -660,7 +664,7 @@ int main(void) {
     // (idle: nothing pressed, touched or moving for two seconds (a fling's slow end long over), and nothing playing: a frame
     //  every other beat, half the drawing and half the power. The moment anything is touched or pressed it's every beat again)
     {
-      int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
+      int playing = vid || wv_vid || lp_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
                     || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
       idle_beat = !playing && still_frames > (eco_on ? 45u : 120u); // (the battery saver: idle after under a second)
       if (idle_beat) sceDisplayWaitVblankStartCB();

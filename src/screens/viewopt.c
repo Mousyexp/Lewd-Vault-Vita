@@ -51,6 +51,15 @@ static void view_draw(vita2d_texture *t, int por, float tw, float th, float ox, 
   // (rotated around the cropped (0..tw, 0..th) sub-rectangle's center)
   vita2d_draw_texture_part_tint_scale_rotate(t, W / 2.0f - oy, area_h / 2.0f + ox, 0, 0, tw, th, sx, sy, 1.5707963f, tint);
 }
+// (a video's picture has been drawn so, or at (x, y): the one mixed into it on this screen, over it)
+static void view_mix(LvVideo *v, int por, float tw, float th, float x, float y, float sx, float sy, float area_h) {
+  double much;
+  vita2d_texture *m = lv_video_mix(v, &much);
+  if (!m) return;
+  unsigned tint = RGBA(255, 255, 255, (int)(255 * much + 0.5));
+  if (por) view_draw(m, 1, tw, th, x, y, sx, sy, area_h, tint);
+  else vita2d_draw_texture_tint_part_scale(m, x, y, 0, 0, tw, th, sx, sy, tint);
+}
 // A drag, a stick or a tap turned into the view's space
 static float view_dx(int por, float dx, float dy) { return por ? dy : dx; }
 static float view_dy(int por, float dx, float dy) { return por ? -dx : dy; }

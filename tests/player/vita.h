@@ -12,7 +12,7 @@ typedef uintptr_t SceAvPlayerHandle; // (an address: wider here)
 
 // ---- threads, time, memory, files ----
 enum { SCE_KERNEL_CPU_MASK_USER_0 = 0x10000, SCE_KERNEL_CPU_MASK_USER_1 = 0x20000, SCE_KERNEL_CPU_MASK_USER_2 = 0x40000 };
-enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW = 1, SCE_O_RDONLY = 1 };
+enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW = 1, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW, SCE_O_RDONLY = 1 };
 typedef struct { unsigned size, attr, alignment; } SceKernelAllocMemBlockOpt;
 typedef struct { int size, size_user, size_cdram, size_phycont; } SceKernelFreeMemorySizeInfo;
 uint64_t sceKernelGetProcessTimeWide(void);
@@ -60,21 +60,23 @@ int sceAudioOutReleasePort(int port);
 
 // ---- the GPU ----
 typedef struct { uint8_t *data; int fmt, w, h, stride; } SceGxmTexture;
-enum { SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_MEMORY_ATTRIB_READ = 1, SCE_GXM_MEMORY_ATTRIB_WRITE = 2 };
+typedef struct SceGxmContext SceGxmContext;
+enum { SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC0, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_MEMORY_ATTRIB_READ = 1, SCE_GXM_MEMORY_ATTRIB_WRITE = 2 };
+enum { SCE_GXM_YUV_PROFILE_BT601_STANDARD, SCE_GXM_YUV_PROFILE_BT709_STANDARD, SCE_GXM_YUV_PROFILE_BT601_FULL_RANGE, SCE_GXM_YUV_PROFILE_BT709_FULL_RANGE };
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips);
-int sceGxmTextureInitLinearStrided(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned stride);
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, int f);
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, int f);
+int sceGxmTextureSetUAddrMode(SceGxmTexture *t, int m);
+int sceGxmTextureSetVAddrMode(SceGxmTexture *t, int m);
+int sceGxmSetYuvProfile(SceGxmContext *c, unsigned index, int profile);
 int sceGxmMapMemory(void *p, SceSize n, int attr);
 int sceGxmUnmapMemory(void *p);
 typedef struct { SceGxmTexture gxm_tex; } vita2d_texture;
-vita2d_texture *vita2d_create_empty_texture(unsigned w, unsigned h);
-void vita2d_free_texture(vita2d_texture *t);
-void *vita2d_texture_get_datap(const vita2d_texture *t);
 void vita2d_wait_rendering_done(void);
+SceGxmContext *vita2d_get_context(void);
 
 // ---- the H.264 hardware ----
-enum { SCE_VIDEODEC_TYPE_HW_AVCDEC = 0x1001, SCE_AVCDEC_PIXELFORMAT_RGBA8888 = 0 };
+enum { SCE_VIDEODEC_TYPE_HW_AVCDEC = 0x1001, SCE_AVCDEC_PIXELFORMAT_RGBA8888 = 0, SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER = 0x20 };
 typedef struct { uint32_t size, horizontal, vertical, numOfRefFrames, numOfStreams; } SceVideodecQueryInitInfoHwAvcdec;
 typedef struct { uint32_t horizontal, vertical, numOfRefFrames; } SceAvcdecQueryDecoderInfo;
 typedef struct { uint32_t frameMemSize; } SceAvcdecDecoderInfo;

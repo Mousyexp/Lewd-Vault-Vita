@@ -67,6 +67,7 @@ static void draw_viewer(void) {
   }
   if (vid) { t = lv_video_frame(vid); is_frame = t != NULL; }
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
+  int no_open = is_video(it) && !vid && !vopen_ready && vopen_fail_gen == vopen_gen; // (no player takes it: said, not a spinner for good)
   if (!t) t = big_item == shown[vk] ? big_tex : NULL;
   if (!t && xfade_wanted && big_tex && big_item >= 0 && !vid) t = big_tex;
   if (!t) t = th_now;
@@ -130,7 +131,10 @@ static void draw_viewer(void) {
       float sL = fminf(W / tw, avail_h / th), sP = fminf(avail_h / tw, W / th), sc = sL + (sP - sL) * por_anim;
       vita2d_draw_texture_part_tint_scale_rotate(t, W / 2.0f, avail_h / 2.0f, 0, 0, tw, th, sc, sc, por_anim * 1.5707963f, RGBA(255, 255, 255, 255));
     }
-    else if (por) view_draw(t, 1, tw, th, pan_x + swipe_x + mdx, pan_y + mdy, sx, sy, avail_h, RGBA(255, 255, 255, fade < 1 ? (int)(255 * fade) : 255));
+    else if (por) {
+      view_draw(t, 1, tw, th, pan_x + swipe_x + mdx, pan_y + mdy, sx, sy, avail_h, RGBA(255, 255, 255, fade < 1 ? (int)(255 * fade) : 255));
+      if (is_frame && fade >= 1) view_mix(vid, 1, tw, th, pan_x + swipe_x + mdx, pan_y + mdy, sx, sy, avail_h);
+    }
     else if (vopen_has && frame_no - vopen_at < 14 && !slideshow) {
       // (just opened from its card: it grows out of the card to its place, uncropping as it goes)
       float e = (frame_no - vopen_at) / 14.0f; e = 1 - (1 - e) * (1 - e) * (1 - e);
@@ -149,9 +153,10 @@ static void draw_viewer(void) {
       hero_place(&vhero, &x, &y, &dw, &dh, (Rect){0}, 0);
       (void)s;
       vita2d_draw_texture_tint_part_scale(t, x, y, 0, 0, tw, th, sx, sy, RGBA(255, 255, 255, fade < 1 ? (int)(255 * fade) : 255));
+      if (is_frame && fade >= 1) view_mix(vid, 0, tw, th, x, y, sx, sy, avail_h);
     }
   } else {
-    if (big_failed) text_center(W / 2, H / 2, DIM, 18, "This file can't be shown on the Vita");
+    if (big_failed || no_open) text_center(W / 2, H / 2, DIM, 18, "This file can't be shown on the Vita");
     else spinner(W / 2, H / 2, 24);
   }
   if (vid && !vid_clip && !is_frame) no_picture_note(vid);
@@ -162,6 +167,7 @@ static void draw_viewer(void) {
     return;
   }
   if (!it->path) text_center(W / 2, (int)avail_h - 30, ACC2, 16, "This file isn't on the memory card (only its thumbnail)");
+  else if (t && no_open) text_center(W / 2, (int)avail_h - 30, ACC2, 16, "The Vita can't play this video");
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   if (t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && vopen_fail_gen != vopen_gen))) spinner(W - 34, H - 34, 12);
   // (a video saved without its length (the site didn't say): written once the player knows it, so its
