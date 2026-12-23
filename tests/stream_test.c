@@ -140,7 +140,7 @@ static void s_stopped(void) { // (let go of part way: what came is kept, it isn'
   long before = sent(u);
   int64_t came = lv_stream_have(slot);
   CHECK(get(want("a", u)) == 200 && slot == was && slot_right(N) && there("a") == 2, "on from there: %lld, %s", (long long)lv_stream_have(slot), err);
-  CHECK(sent(u) - before <= N - came + 20000, "%ld bytes sent for the last %lld", sent(u) - before, (long long)(N - came)); // (a few of the first answer's may be counted late)
+  CHECK(sent(u) - before <= N - came + 65536 + 20000, "%ld bytes sent for the last %lld", sent(u) - before, (long long)(N - came)); // (the first answer's last piece, 64 KB, may be counted late; sent again, it'd be a megabyte more)
   CHECK(lv_stream_wipe() && !there("a"), "still there after a wipe");
 }
 static void s_address(void) { // (an address read from a page: used again, and read again when it has run out)
