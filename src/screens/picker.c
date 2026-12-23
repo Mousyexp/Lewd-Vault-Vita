@@ -341,7 +341,7 @@ static void draw_pick(void) {
   { const float e = PK_IN(6); GROUP((1 - e) * 20, 0, 1, 0, 0, e); text(40, 150, DIM, 18, "Choose a vault"); }
   // (with the look chooser open, the rows take nothing)
   int keep_tap = in.tap, keep_touch = in.touching;
-  if (look_open >= 0) { in.tap = 0; in.touching = 0; }
+  if (look_open >= 0) { in.tap = 0; in.touching = 0; ring_off = 1; }
   if (look_open < 0 && (in.pressed & SCE_CTRL_CROSS) && pick_sel < 32) ob_btn_kick(&b_rows[pick_sel]);
   for (int k = 0; k < nfound && k < 32; k++) {
     int y = 162 + k * 70;
@@ -368,6 +368,7 @@ static void draw_pick(void) {
   }
   if (look_open >= 0) { in.tap = keep_tap; in.touching = keep_touch; }
   if (look_open >= nfound) look_open = -1;
+  ring_off = 0;
   if (look_open >= 0) { draw_look(); return; }
   if (in.pressed & SCE_CTRL_TRIANGLE) look_show(pick_sel);
   { // (the hint for △, small, at the right of the heading)

@@ -136,16 +136,18 @@ static int touch_lock_filter(void) {
   } else tl_hold = 0;
   if (tl_on && tl_until && frame_no >= tl_until) { tl_on = 0; sfx(SFX_START); }
   if (!tl_on) return lr; // (L and R held together: neither goes anywhere meanwhile)
-  if (in.pressed || in.tap) tl_poked = frame_no;
+  if ((in.pressed || in.tap) && !lr) tl_poked = now_at();
   return 1;
 }
 static void draw_touch_lock(void) {
-  static Spring in_; static char b[48]; // (it comes down from the top, and goes back up)
-  const float u = spring(&in_, tl_on, 0.3f, 0.78f, 0.002f);
+  static Spring in_; static char b[48]; // (it comes down from the top as L and R are held, and goes back up)
+  const int holding = !tl_on && tl_hold && frame_no - tl_hold > 10;
+  const float u = spring(&in_, tl_on || holding, 0.3f, 0.78f, 0.002f);
   if (u <= 0.002f) return;
-  if (tl_on && tl_until) { unsigned s = (tl_until - frame_no) / 60 + 1; snprintf(b, sizeof b, "Locked  %u:%02u", s / 60, s % 60); }
+  if (tl_on && tl_until) { unsigned s = (tl_until - frame_no + 59) / 60; snprintf(b, sizeof b, "Locked  %u:%02u", s / 60, s % 60); }
   else if (tl_on) snprintf(b, sizeof b, "Locked");
-  const int w = text_w(15, b) + 52, x = W / 2 - w / 2;
+  else if (holding) snprintf(b, sizeof b, "Keep holding to lock");
+  const int w = (int)roundf(follow(key_of(43, 3, 1), text_w(15, b) + 52)), x = W / 2 - w / 2;
   const float since = tl_poked ? run(tl_poked, 26) : 1, poked = on_off(key_of(43, 1, 1), tl_on && tl_poked && frame_no - tl_poked < 60);
   GROUP(since < 1 ? sinf(since * 19) * 7 * (1 - since) : 0, (u - 1) * 52, 1, 0, 0, cv_01(u * 1.3f)); // (touched: it shakes its head)
   rrect(x, 8, w, 30, 15, RGBA(0, 0, 0, (int)(150 + 70 * poked)));

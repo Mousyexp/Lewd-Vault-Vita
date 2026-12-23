@@ -99,13 +99,16 @@ static void draw_clean(void) {
     // the card follows the finger; let go of it far enough, or flicked, and it's decided (the
     // distance is read before it springs back)
     int decided = -1;
+    static int held; // (decided by letting go, not by where the card is: one coming back after an undo starts out there)
+    const int let_go = held && !in.touching;
+    held = in.touching;
     if (in.touching) {
       cl_sx = (Spring){cl_sx.x + in.drag_dx, in.drag_dx / ft}; cl_sy = (Spring){cl_sy.x + in.drag_dy, in.drag_dy / ft};
     } else {
       float vx = in.flicked ? in.fvx : 0, vy = in.flicked ? in.fvy : 0;
-      if (cl_sx.x < -140 || vx < -14) decided = 1;
-      else if (cl_sx.x > 140 || vx > 14) decided = 0;
-      else if (cl_sy.x < -120 || vy < -14) decided = 2;
+      if (let_go && (cl_sx.x < -140 || vx < -14)) decided = 1;
+      else if (let_go && (cl_sx.x > 140 || vx > 14)) decided = 0;
+      else if (let_go && (cl_sy.x < -120 || vy < -14)) decided = 2;
       else { spring(&cl_sx, 0, 0.3f, 0.62f, 0.05f); spring(&cl_sy, 0, 0.3f, 0.62f, 0.05f); }
     }
     const float sx = cl_sx.x, sy = fminf(0, cl_sy.x), pulled = cv_01(hypotf(sx, sy) / 260);
@@ -290,7 +293,11 @@ static void draw_health(void) {
     }
     if (hit(30, y, W - 60, 64)) { hc_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
-  if (all_ok) { icon_sc("check", 42, H - BAR - 20, 1, RGBA(90, 220, 140, 255)); text(58, H - BAR - 14, RGBA(90, 220, 140, 255), 16, "Everything's in order."); }
+  if (all_ok) { // (once the last of them has its check)
+    const float e = cv_out3(run(hc_at + 34, 18));
+    GROUP(16 * (1 - e), 0, 1, 0, 0, e);
+    icon_pop("check", 42, H - BAR - 20, cv_back(run(hc_at + 34, 18)), RGBA(90, 220, 140, 255)); text(58, H - BAR - 14, RGBA(90, 220, 140, 255), 16, "Everything's in order.");
+  }
   if (in.pressed & SCE_CTRL_DOWN) hc_sel = (hc_sel + 1) % 5;
   if (in.pressed & SCE_CTRL_UP) hc_sel = (hc_sel + 4) % 5;
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);

@@ -1664,7 +1664,11 @@ static void mg_rd_finer(int k, int w, int h) {
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
 static int mg_rd_part(void) { return mg.chapter; }
-static void mg_rd_close(void) { if (mg.chapter < mg.nch) mg.ch_sel = mg.chapter; mg_free_pages(); screen = S_BOOK; }
+static void mg_rd_close(void) {
+  if (mg.chapter < mg.nch) mg.ch_sel = mg.chapter;
+  mg_offline_pending = msave_from_book = 0; // (its pages wouldn't come: ○ goes back to the book, not round to them again)
+  mg_free_pages(); screen = S_BOOK;
+}
 static void draw_reader(void) {
   mg_take();
   // (picked up where it was left: its page, once the pages are in)
@@ -1710,7 +1714,11 @@ static void draw_reader(void) {
   int sbw = text_w(15, sl) + 48;
   src.room = sbw + 12;
   if (!mg.npages && mg.err[0]) { text_center(W / 2, H / 2, ACC2, 16, mg.err); if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); mg_rd_close(); } return; }
+  src.busy = msave_from_book || mg_offline_pending; // (it's here to be saved, not read yet)
+  const Input all = in;
+  if (msave_from_book) in_none();
   if (comic_reader(&src)) return;
+  in = all;
   // (made available offline from the book: its own screen over the reader while it saves, a bar and a
   //  ring and the page it's on; done, back to the book by itself)
   if (msave_from_book) {

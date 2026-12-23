@@ -26,6 +26,7 @@ typedef struct {
   int strip;                       // (a webtoon's: read as a continuous strip, whatever the setting)
   int room;                        // (how wide its own button is, left of Options: the page's number goes beside it)
   int again;                       // (a page that can't be shown is tried again by itself)
+  int busy;                        // (a window of its owner's is over it, or about to be: no guide now)
   int (*part)(void);               // (which of its chapters it is: going past an end may go on to another; NULL: it's all one)
 } ComicSrc;
 
@@ -601,7 +602,7 @@ static int comic_reader(ComicSrc *s) {
     rd.open = 1; rd.chrome_until = frame_no + 180;
   }
   if (!bk_own) { bk.cmode = cfg.cmode; bk.cdir = cfg.cdir; bk.cspread = cfg.cspread; } // (no setup of its own: the settings', as they change)
-  if (!cfg.cintro) { comic_intro(); rd.chrome_until = frame_no + 180; return 0; }
+  if (!cfg.cintro && !s->busy) { comic_intro(); rd.chrome_until = frame_no + 180; return 0; }
   if (ro_open) { draw_reading_options(); return 0; }
   const int por = rd_portrait(), rtl = bk.cdir == 1, strip = bk.cmode == 1 || s->strip;
   const RdIn i = rd_input();

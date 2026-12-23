@@ -238,7 +238,7 @@ static void draw_splash(const char *line, int done) {
   } else heart(W / 2.0f, 200, 60, with_alpha(ACC, alpha));
   // a big striped pill under the heart, filling as the vault opens (it eases towards full while it
   //  works, and goes all the way once it's open), and the line under it, larger
-  int ta = (int)(alpha * fminf(1.0f, fmaxf(0.0f, (frame_no - 12) / 20.0f)));
+  const int ta = (int)(alpha * cv_01(((int)frame_no - 12) / 20.0f));
   { // the bar: a slim glass track, the fill running from the deep rose to the light pink, a bright
     //  head glowing at its end, a glint sweeping along it now and then
     float pw = 360, ph = 14, px = W / 2.0f - pw / 2, py = oy + FL_H + 26;
