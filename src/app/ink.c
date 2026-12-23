@@ -18,7 +18,6 @@ static int ink_n;
 typedef struct { short y, h, x; } InkShelf; // (a row of things about as tall as each other, filled up to x)
 static struct { vita2d_texture *t; uint8_t *px; unsigned stride; int foot, shelves; InkShelf shelf[128]; } ink_page[2];
 static int ink_now, ink_full;
-static unsigned frame_no;
 static uint32_t ink_key(int kind, int size, unsigned code) { return (uint32_t)kind << 28 | (uint32_t)(size & 255) << 20 | (code & 0xFFFFF); }
 static Ink *ink_find(uint32_t key) { // (where it is, or the free place it would have)
   unsigned k = key * 2654435769u >> 20;
@@ -161,11 +160,13 @@ static int ink_text_w(int f, int size, const char *s) {
   }
   return most;
 }
-static void ink_text(int f, int x, int y, unsigned col, int size, const char *s) {
-  int n = 0, pen = x;
+static void ink_text(int f, float x, float y, unsigned col, int size, const char *s) {
+  int n = 0;
+  float pen = x;
   for (const char *p = s; *p; p++) n += (*p & 0xC0) != 0x80;
   vita2d_texture_vertex *v = n ? vita2d_pool_memalign((unsigned)n * 6 * sizeof *v, 16) : NULL, *from = v;
   if (!v) return;
+  const float m = grp_soft(); // (between pixels: with the clear line round each letter, so its edges are smooth)
   vita2d_texture *t = NULL;
   while (*s && n--) {
     unsigned c = utf8_next(&s);
@@ -177,7 +178,7 @@ static void ink_text(int f, int x, int y, unsigned col, int size, const char *s)
         t = ink_page[i.page].t; from = v;
       }
       float x0 = pen + i.left, y0 = y - i.top;
-      v = ink_quad(v, x0, y0, x0 + i.w, y0 + i.h, i.x, i.y, i.x + i.w, i.y + i.h);
+      v = ink_quad(v, x0 - m, y0 - m, x0 + i.w + m, y0 + i.h + m, i.x - m, i.y - m, i.x + i.w + m, i.y + i.h + m);
     }
     pen += i.adv;
   }
@@ -257,7 +258,7 @@ static void circle(float cx, float cy, float r, unsigned c) {
   if (r <= 0) return;
   float x = cx - r, y = cy - r, w = r * 2, sc = 1, m = 0;
   int d = (int)(w + 0.5f);
-  if (d >= 1 && d <= INK_DISC_MAX && fabsf(w - d) < 0.1f && fabsf(x - roundf(x)) < 0.1f && fabsf(y - roundf(y)) < 0.1f) { x = roundf(x); y = roundf(y); w = d; }
+  if (d >= 1 && d <= INK_DISC_MAX && fabsf(w - d) < 0.1f && fabsf(x - roundf(x)) < 0.1f && fabsf(y - roundf(y)) < 0.1f) { x = roundf(x); y = roundf(y); w = d; m = grp_soft(); }
   else { // (between pixels, as it moves or grows: a bigger one brought to size, its soft edge a pixel wider than itself)
     d = w <= INK_DISC_MAX ? ((int)ceilf(w) + 1) & ~1 : 256;
     sc = d / w; m = sc > 1 ? 1 / sc : 1;
@@ -270,10 +271,12 @@ static void circle(float cx, float cy, float r, unsigned c) {
 // A box with round corners: a disc's quarters at its corners, r across, its middle in between, on whole
 // pixels: its sides are sharp wherever it is. One draw, where it was three rectangles and four pictures:
 // each card, chip, bar and button is one or more of these, a hundred and more on a busy screen.
+// (as it moves or grows by fractions of a pixel, its sides are softened over a pixel instead)
 static void ink_box(int kind, float x, float y, float w, float h, float r, unsigned c) {
-  float x1 = roundf(x + w), y1 = roundf(y + h);
+  float x1 = x + w, y1 = y + h, m = 0;
   if (w <= 0.25f || h <= 0.25f) return;
-  x = roundf(x); y = roundf(y);
+  if (grp_soft()) m = 1;
+  else { x1 = roundf(x1); y1 = roundf(y1); x = roundf(x); y = roundf(y); }
   if (x1 < x + 1) x1 = x + 1; // (a thin line, always there)
   if (y1 < y + 1) y1 = y + 1;
   w = x1 - x; h = y1 - y;
@@ -284,7 +287,8 @@ static void ink_box(int kind, float x, float y, float w, float h, float r, unsig
   const int made = d <= INK_DISC_MAX ? d : 256;
   const Ink i = ink_corner(kind, made, 0);
   if (!i.w) { vita2d_draw_rectangle(x, y, w, h, c); return; }
-  const float q = d / 2.0f, xs[4] = {x, x + q, x1 - q, x1}, ys[4] = {y, y + q, y1 - q, y1}, at[4] = {0, made / 2.0f, made / 2.0f, 0};
+  if (m > 0 && made > d) m = (float)d / made;
+  const float q = d / 2.0f, e = -m * made / d, xs[4] = {x - m, x + q, x1 - q, x1 + m}, ys[4] = {y - m, y + q, y1 - q, y1 + m}, at[4] = {e, made / 2.0f, made / 2.0f, e};
   ink_grid(&i, xs, at, 4, ys, at, 4, c);
 }
 // A rounded rectangle, its corners squircles. A pill (a chip, a button rounded right round) is made a
@@ -303,13 +307,14 @@ static void rrect_round(float x, float y, float w, float h, float r, unsigned c)
 // The outline of a rounded box, 3 px thick, its corners 16 across: the focus ring
 static void ring9(float x, float y, float w, float h, unsigned c) {
   DRAW_GUARD(x, y, w, h);
-  float x1 = roundf(x + w), y1 = roundf(y + h);
-  x = roundf(x); y = roundf(y);
+  float x1 = x + w, y1 = y + h;
+  const float e = grp_soft(); // (its edges softened as it moves)
+  if (!e) { x1 = roundf(x1); y1 = roundf(y1); x = roundf(x); y = roundf(y); }
   const Ink i = x1 - x >= 34 && y1 - y >= 34 ? ink_corner(INK_RING, 32, 3) : (Ink){0};
   if (!i.w) { rrect(x, y, x1 - x, 3, 1, c); rrect(x, y1 - 3, x1 - x, 3, 1, c); return; }
   vita2d_texture_vertex *m = vita2d_pool_memalign(8 * 6 * sizeof *m, 16), *v = m;
   if (!m) return;
-  const float q = 16, xs[4] = {x, x + q, x1 - q, x1}, ys[4] = {y, y + q, y1 - q, y1}, us[4] = {i.x, i.x + q, i.x + q, i.x}, vs[4] = {i.y, i.y + q, i.y + q, i.y};
+  const float q = 16, xs[4] = {x - e, x + q, x1 - q, x1 + e}, ys[4] = {y - e, y + q, y1 - q, y1 + e}, us[4] = {i.x - e, i.x + q, i.x + q, i.x - e}, vs[4] = {i.y - e, i.y + q, i.y + q, i.y - e};
   for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) if (j != 1 || k != 1) v = ink_quad(v, xs[k], ys[j], xs[k + 1], ys[j + 1], us[k], vs[j], us[k + 1], vs[j + 1]); // (all but its middle)
   vita2d_draw_array_textured(ink_page[i.page].t, SCE_GXM_PRIMITIVE_TRIANGLES, m, v - m, c);
 }
@@ -414,12 +419,19 @@ static void icon_at(int k, int filled, float cx, float cy, float want, unsigned 
   if (!still) {
     uint32_t key = ink_key(filled ? INK_FILLED : INK_ICON, px, (unsigned)k);
     int at = (int)(key * 2654435769u >> 24);
-    still = last[at].key == key && last[at].want == want && frame_no - last[at].at <= 1;
-    last[at].key = key; last[at].want = want; last[at].at = frame_no;
+    still = last[at].key == key && last[at].want == want && drawn_no - last[at].at <= 1;
+    last[at].key = key; last[at].want = want; last[at].at = drawn_no;
   }
-  if (!still || want > ICON_CELL + 0.5f) { icon_moving(k, filled, cx, cy, want, want, c); return; }
+  if (!still || soft_on || want > ICON_CELL + 0.5f) { icon_moving(k, filled, cx, cy, want, want, c); return; }
   const Ink i = ink_icon(k, px, filled);
   if (i.w) vita2d_draw_texture_tint_part(ink_page[i.page].t, floorf(cx - px / 2.0f + 0.5f), floorf(cy - px / 2.0f + 0.5f), i.x, i.y, i.w, i.h, c);
+}
+// Icon k at its own size, turned about its middle (an arrow that points elsewhere once its list is open)
+static void icon_turned(int k, float cx, float cy, float turn, unsigned c) {
+  if (k < 0) return;
+  if (fabsf(turn) < 0.002f) { icon_at(k, 0, cx, cy, ICONS[k].px, c); return; }
+  const Ink i = ink_icon(k, ICONS[k].px, 0);
+  if (i.w) vita2d_draw_texture_part_tint_scale_rotate(ink_page[i.page].t, cx, cy, i.x, i.y, i.w, i.h, 1, 1, turn, c);
 }
 static void ink_start(void) {
   if (!ink_make_page(0)) LOG("no memory for the letters\n");

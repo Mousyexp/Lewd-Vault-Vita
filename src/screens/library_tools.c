@@ -56,7 +56,7 @@ static void dur_fill_tick(void) {
     dur_state = 0; dur_n = 0;
     return;
   }
-  if (frame_no % 30) return; // (looked for twice a second)
+  if (!every(30)) return; // (looked for twice a second)
   if (dur_vgen != (int)vgen) { dur_vgen = (int)vgen; dur_from = 0; }
   if (dur_from >= vault.n) return;
   dur_n = 0;
@@ -375,15 +375,20 @@ static int draw_modes(int x, int y) {
   rrect(x, y, tot + 8, 46, 23, SURF2);
   x += 4;
   { // (the glass under the chosen mode slides over to a new one)
-    static float gx = -1;
-    float tx = x + mode_pos(cfg.lmode) * MODE_SEG;
-    if (gx < 0) gx = tx;
-    gx += (tx - gx) * ease(0.25f);
-    glass(gx, y + 4, MODE_SEG, 38, 0);
+    // (on two springs, the edge in front quicker: it stretches on the way, and draws itself in again)
+    static Spring edge[2]; static int was = -1;
+    const float tx = x + mode_pos(cfg.lmode) * MODE_SEG;
+    if (was < 0) { edge[0].x = tx; edge[1].x = tx + MODE_SEG; }
+    was = cfg.lmode;
+    const int right = tx + MODE_SEG > edge[1].x;
+    const float l = spring(&edge[0], tx, right ? 0.26f : 0.44f, 0.9f, 0.1f), r = spring(&edge[1], tx + MODE_SEG, right ? 0.44f : 0.26f, 0.9f, 0.1f);
+    SOFT(l != tx || r != tx + MODE_SEG);
+    glass(l, y + 4, fmaxf(20, r - l), 38, 0);
   }
   for (int p = 0; p < LMODE_N; p++) {
     int k = MODE_ORDER[p], on = k == cfg.lmode;
-    icon_sc(LMODE_ICONS[k], x + p * MODE_SEG + MODE_SEG / 2, y + 23, 1.2f, on ? TEXT : DIM);
+    const float lit = follow(key_of(14, p, y), on), cx = x + p * MODE_SEG + MODE_SEG / 2;
+    icon_sc(LMODE_ICONS[k], cx, y + 23, 1.2f * (1 + 0.16f * cv_bump(lit)) * sink(key_of(15, p, y), in.touching && !in.moved && in.down_y >= y && in.down_y < y + 46 && fabsf(in.down_x - cx) < MODE_SEG / 2), mix_col(DIM, TEXT, lit));
     if (hit(x + p * MODE_SEG, y, MODE_SEG, 46)) set_mode(k);
   }
   return x + tot + 4 - x0;
@@ -521,14 +526,17 @@ static void draw_cats_sheet(void) {
   }
   int ph = y + 56;
   if (ph > H - y0 - 20) ph = H - y0 - 20;
-  popup_backdrop(90, 1);
+  WINDOW(100 + LS_CATS, GO_UP, x0, y0, pw, ph);
+  popup_backdrop(90, win_up);
   rrect(x0, y0, pw, ph, 22, SURF);
   if (lsheet_sel >= n) lsheet_sel = n - 1;
   for (int k = 0; k < n && k < 65; k++) {
     if (ys[k] + 48 > ph) break;
     const char *nm = k < NSMART ? SMART[k] : k == NSMART ? "All categories" : vault.cats[k - 1 - NSMART];
     int on = k < NSMART ? smart == k + 1 : !smart && k == cat + 1 + NSMART, cur = k == lsheet_sel;
-    int cx = x0 + xs[k], cy = y0 + ys[k];
+    const int cx = x0 + xs[k], cy = y0 + ys[k];
+    const float e = win_item(k / 2);
+    GROUP(0, (1 - e) * -14, 1, 0, 0, e); // (coming down one after another)
     if (cur) rrect(cx - 3, cy - 3, ws[k] + 6, 50, 25, with_alpha(TEXT, 60));
     if (on) glass(cx, cy, ws[k], 44, 0); else rrect(cx, cy, ws[k], 44, 22, k < NSMART ? mix_col(with_alpha(SURF2, 255), ACC, 0.12f) : SURF2);
     if (k == NSMART) { // (All categories: the accent's outline, its icon, the words in the middle)
@@ -541,6 +549,7 @@ static void draw_cats_sheet(void) {
     }
     if (hit(cx, cy, ws[k], 44)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
+  win_done(22);
   if (in.pressed & SCE_CTRL_RIGHT) { lsheet_sel = (lsheet_sel + 1) % n; sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_LEFT) { lsheet_sel = (lsheet_sel + n - 1) % n; sfx(SFX_TICK); }
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) {
@@ -567,32 +576,20 @@ static void draw_cats_sheet(void) {
 
 static void lib_after_change(void) { refilter(); if (sel >= nshown) sel = nshown ? nshown - 1 : 0; }
 
-// A sheet's backdrop and body. Opening (not drawn the frame before): the dim comes in, and an
-// outline springs out from it and settles, a little past and back, as it lands.
-static unsigned sheet_clip_at; // (a sheet opening: what's drawn after it is cut at the edge it has reached)
-static void sheet_cover_draw(void) { if (sheet_clip_at == frame_no) vita2d_disable_clipping(); } // (main loop, after the screen)
-// (a sheet at the screen's side opening: how far off to the right it still is, sliding in, easing)
-static int sheet_off(void) {
-  static unsigned last, opened;
-  if (frame_no - last > 2) opened = frame_no;
-  last = frame_no;
-  float u = fminf(1, (frame_no - opened) / 13.0f), e = (1 - u) * (1 - u) * (1 - u);
-  return (int)(e * 420);
-}
+// A sheet's backdrop and body (inside its WINDOW)
 static void sheet_frame(int x, int y, int w, int h) {
-  static unsigned last, opened;
-  if (frame_no - last > 2) opened = frame_no;
-  last = frame_no;
-  unsigned age = frame_no - opened;
-  float p = fminf(1, age / 14.0f);
-  popup_backdrop(110, fminf(1, age / 6.0f));
-  // (opening: it unrolls from its left edge; what is past the edge reached is not drawn yet)
-  float e = 1 - (1 - p) * (1 - p) * (1 - p);
-  (void)e; // (it slides in from the side now: sheet_off)
+  popup_backdrop(110, win_up);
   rrect(x, y, w, h, 16, SURF);
 }
+// The chosen row's light, going from one row to the next (key: whose)
+// (y: where in its list the row lies; by: how far the list is moved)
+static void row_light(int key, float x, float y, float by, float w, float h, float r, unsigned c) {
+  const float at = follow_from(key_of(key, x, w), y, y, 0.42f);
+  SOFT(at != y);
+  rrect(x, at + by, w, h, r, c);
+}
 static int sheet_row(int k, int x, int y, int w, int rh, const char *name, const char *value) {
-  if (k == lsheet_sel) rrect(x + 6, y, w - 12, rh - 4, 10, SURF2);
+  if (k == lsheet_sel) row_light(5, x + 6, y, 0, w - 12, rh - 4, 10, SURF2);
   text(x + 20, y + rh / 2 + 6, TEXT, 17, name);
   if (value && value[0]) text(x + w - 22 - text_w(16, value), y + rh / 2 + 6, ACC, 16, value);
   if (hit(x, y, w, rh)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; return 1; }
@@ -611,31 +608,31 @@ static void draw_sort_sheet(void) {
   static const unsigned SORT_COL[NSORTS] = {RGBA(240, 84, 84, 255), RGBA(150, 96, 240, 255), RGBA(80, 196, 110, 255), RGBA(244, 170, 60, 255), RGBA(240, 100, 170, 255),
                                             RGBA(70, 150, 232, 255), RGBA(60, 196, 196, 255), RGBA(150, 150, 160, 255), RGBA(206, 150, 96, 255), RGBA(120, 128, 240, 255), RGBA(232, 120, 90, 255)};
   const int cols = 2, cw = 116, ch = 82, pad = 12, rows = (NSORTS + cols - 1) / cols;
-  const int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12 + sheet_off(), y = (H - h) / 2;
-  static unsigned opened_at; static int was;
-  if (!was) opened_at = frame_no;
-  was = 1;
-  float op = fminf(1, (frame_no - opened_at) / 14.0f);
-  backdrop_light = 1; popup_backdrop(110, 1); // (light: the Library stays in sight behind it)
+  const int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12, y = (H - h) / 2;
+  WINDOW(100 + LS_SORT, GO_RIGHT, x, y, w, h);
+  backdrop_light = 1; popup_backdrop(110, win_up); // (light: the Library stays in sight behind it)
   strip_frame(x, y, w, h);
   if (lsheet_sel < 0 || lsheet_sel >= NSORTS) lsheet_sel = cfg.sort;
   for (int k = 0; k < NSORTS; k++) {
     float cx = x + pad + (k % cols) * cw, cy = y + pad + (k / cols) * ch;
-    // (they come in one after another as it opens)
-    float e = fminf(1, fmaxf(0, op * 1.6f - k * 0.05f)); e = 1 - (1 - e) * (1 - e);
-    cy += (1 - e) * 14;
-    int on = k == lsheet_sel, cur = k == cfg.sort;
-    float ix = cx + cw / 2, iy = cy + 31;
-    float r = (on ? 23 : 20) * (0.6f + 0.4f * e);
-    circle(ix, iy + 2, r, RGBA(0, 0, 0, (int)(70 * e)));
-    circle(ix, iy, r, with_alpha(SORT_COL[k], (int)(255 * e)));
-    gloss(ix, iy, r, RGBA(255, 255, 255, (int)(90 * e))); // (glass light on top)
-    icon_sc(SORT_ICONS[k], ix, iy, (on ? 1.35f : 1.2f) * (0.7f + 0.3f * e), RGBA(255, 255, 255, (int)(255 * e)));
+    const int on = k == lsheet_sel, cur = k == cfg.sort;
+    const float ix = cx + cw / 2, iy = cy + 31, e = win_item(k);
+    GROUP(0, (1 - e) * 22, 0.7f + 0.3f * e, ix, iy, e); // (they come in one after another as it opens)
+    { // (the D-pad's one grows, the one it left shrinks back)
+      const float big = follow(key_of(6, k, 0), on), r = 20 + 3 * big;
+      SOFT(big > 0 && big < 1);
+      circle(ix, iy + 2, r, RGBA(0, 0, 0, 70));
+      circle(ix, iy, r, SORT_COL[k]);
+      gloss(ix, iy, r, RGBA(255, 255, 255, 90)); // (glass light on top)
+      icon_sc(SORT_ICONS[k], ix, iy, 1.2f + 0.15f * big, RGBA(255, 255, 255, 255));
+    }
+    const float r = on ? 23 : 20;
     if (cur) { circle(ix + r * 0.74f, iy - r * 0.74f, 8, RGBA(90, 214, 120, 255)); icon("check", ix + r * 0.74f, iy - r * 0.74f, RGBA(20, 12, 16, 255)); }
     int nw = text_w(12, SORTS[k]); if (nw > cw - 4) nw = cw - 4;
     text_fit((int)(cx + (cw - nw) / 2), (int)(cy + 70), on ? TEXT : DIM, 12, SORTS[k], cw - 4);
     if (hit((int)cx, (int)cy, cw, ch)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
+  win_done(34);
   // (the D-pad: across the two columns, and between rows)
   int nsel = lsheet_sel;
   if (in.pressed & SCE_CTRL_RIGHT) nsel++;
@@ -649,8 +646,8 @@ static void draw_sort_sheet(void) {
     sfx(SFX_TOGGLE);
     cfg.sort = lsheet_sel; refilter(); cfg_save(); sel = 0; scroll = 0;
     say(SORTS[cfg.sort]);
-    lsheet = LS_NONE; was = 0;
-  } else if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) { sheet_close(); was = 0; }
+    lsheet = LS_NONE;
+  } else if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) sheet_close();
 }
 
 // Collections: every collection of the vault (books are in Comics) as a card, its cover (the item
@@ -659,7 +656,6 @@ static void draw_sort_sheet(void) {
 static struct { const char *name; int cover, n; } colls[NCOLL_MAX];
 static int ncolls, colls_sel, colls_n_at = -1;
 static float colls_scroll;
-static unsigned colls_opened;
 static void colls_list(void) {
   comics_scan();
   ncolls = 0;
@@ -676,7 +672,7 @@ static void colls_list(void) {
 }
 static void colls_open(void) {
   colls_list();
-  colls_sel = 0; colls_scroll = 0; colls_opened = frame_no;
+  colls_sel = 0; colls_scroll = 0;
   for (int k = 0; k < ncolls; k++) if (lf.coll[0] && !strcmp(colls[k].name, lf.coll)) colls_sel = k;
   lsheet = LS_COLLS;
   sfx(SFX_OPEN);
@@ -685,12 +681,12 @@ static void draw_colls_sheet(void) {
   if (colls_n_at != vault.n) colls_list();
   const int cols = 4, cw = 196, chh = 150, gap = 16, top = 86;
   const float x0 = (W - (cols * cw + (cols - 1) * gap)) / 2.0f;
-  float op = fminf(1, (frame_no - colls_opened) / 12.0f);
-  popup_backdrop((int)(120 * op), op);
-  vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(235 * op)));
-  text(x0, 52, with_alpha(TEXT, (int)(255 * op)), 26, "Collections");
+  WINDOW(100 + LS_COLLS, GO_BACK, 0, 0, W, H);
+  popup_backdrop(120, win_up);
+  { GROUP_NONE(); vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(235 * win_up))); }
+  text(x0, 52, TEXT, 26, "Collections");
   char sub[48]; snprintf(sub, sizeof sub, "%d", ncolls);
-  text(x0 + text_w(26, "Collections") + 12, 52, with_alpha(ACC, (int)(255 * op)), 18, sub);
+  text(x0 + text_w(26, "Collections") + 12, 52, ACC, 18, sub);
   text(W - x0 - text_w(13, "✕ open  ·  ○ close"), 50, FAINT, 13, "✕ open  ·  ○ close");
   if (!ncolls) { text_center(W / 2, H / 2, DIM, 18, "No collections yet: choose some items, then Collection"); }
   // (the chosen card kept in sight)
@@ -699,17 +695,17 @@ static void draw_colls_sheet(void) {
   int rows = (ncolls + cols - 1) / cols;
   float maxs = fmaxf(0, rows * (chh + 38 + gap) - gap - (H - top - 16));
   want = fminf(fmaxf(want, 0), maxs);
-  colls_scroll += (want - colls_scroll) * 0.25f;
+  glide(&colls_scroll, want, 0.25f, 0.4f);
   int wanted[24], nw = 0;
-  vita2d_set_clip_rectangle(0, top - 6, W, H);
-  vita2d_enable_clipping();
+  clip_to(0, top - 6, W, H);
   for (int k = 0; k < ncolls; k++) {
-    float cx = x0 + (k % cols) * (cw + gap), cy = top + (k / cols) * (chh + 38 + gap) - colls_scroll;
-    float e = fminf(1, fmaxf(0, op * 1.8f - (k % 12) * 0.06f)); e = 1 - (1 - e) * (1 - e);
-    cy += (1 - e) * 18;
+    float cx = x0 + (k % cols) * (cw + gap), cy = top + (k / cols) * (chh + 38 + gap) - floorf(colls_scroll + 0.5f);
     if (cy > H || cy + chh + 38 < top - 6) continue;
+    const float e0 = win_item(k % 12), e = 1;
+    GROUP(0, (1 - e0) * 26, 0.94f + 0.06f * e0, cx + cw / 2, cy + chh / 2, e0);
     int on = k == colls_sel, i = colls[k].cover;
-    float grow = on ? 4 : 0;
+    const float grow = 4 * follow(key_of(7, k, 0), on);
+    SOFT(grow > 0 && grow < 4);
     // (a stack: two cards behind the cover, for a collection)
     rrect_round(cx + 10, cy - 8, cw - 20, chh, 12, with_alpha(mix_col(SURF2, ACC, 0.18f), (int)(150 * e)));
     rrect_round(cx + 5, cy - 4, cw - 10, chh, 12, with_alpha(mix_col(SURF2, ACC, 0.30f), (int)(220 * e)));
@@ -726,7 +722,8 @@ static void draw_colls_sheet(void) {
     if (on) focus_ring((int)(cx - grow), (int)(cy - grow), (int)(cw + 2 * grow), (int)(chh + 2 * grow));
     if (hit((int)cx, (int)cy, cw, chh + 34)) { colls_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
-  vita2d_disable_clipping();
+  clip_off();
+  win_done(0);
   if (nw) ask_thumbs(wanted, nw);
   int ns = colls_sel;
   if (in.pressed & SCE_CTRL_RIGHT) ns++;
@@ -777,8 +774,9 @@ static void draw_filters_sheet(void) {
   static const char *const IC[F_N] = {"search", "flame", "star", "stack", "bookmark", "save", "eraser"};
   static const char *const NM[F_N] = {"Search", "NSFW level", "Stars", "Collection", "Saved filters", "Save filters", "Clear all"};
   const int cols = 2, cw = 116, ch = 102, pad = 12, rows = (F_N + cols - 1) / cols;
-  int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12 + sheet_off(), y = (H - h) / 2;
-  backdrop_light = 1; popup_backdrop(110, 1); // (light: the Library stays in sight behind it)
+  int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12, y = (H - h) / 2;
+  WINDOW(100 + LS_FILTERS, GO_RIGHT, x, y, w, h);
+  backdrop_light = 1; popup_backdrop(110, win_up); // (light: the Library stays in sight behind it)
   strip_frame(x, y, w, h);
   if (lsheet_sel < 0 || lsheet_sel >= F_N) lsheet_sel = 0;
   char v[160];
@@ -794,12 +792,15 @@ static void draw_filters_sheet(void) {
       default: break;
     }
     int lit = (k == F_NSFW && lf.nsfw_max) || (k == F_STARS && lf.stars_min) || (k == F_COLL && lf.coll[0]) || (k == F_SEARCH && query[0]);
-    icon_sc(IC[k], cx + cw / 2, cy + (val[0] ? 32 : 38), on ? 1.65f : 1.45f, lit || on ? ACC : TEXT); // (the D-pad's one: bigger)
+    const float e = win_item(k);
+    GROUP(0, (1 - e) * 22, 0.7f + 0.3f * e, cx + cw / 2, cy + 38, e); // (one after another, as it opens)
+    icon_sc(IC[k], cx + cw / 2, cy + (val[0] ? 32 : 38), 1.45f + 0.2f * follow(key_of(8, k, 0), on), lit || on ? ACC : TEXT); // (the D-pad's one: bigger)
     int nw = text_w(13, NM[k]); if (nw > cw - 12) nw = cw - 12;
     text_fit(cx + (cw - nw) / 2, cy + (val[0] ? 68 : 76), on ? TEXT : DIM, 13, NM[k], cw - 12);
     if (val[0]) { int vw = text_w(12, val); if (vw > cw - 14) vw = cw - 14; text_fit(cx + (cw - vw) / 2, cy + 87, lit ? ACC : FAINT, 12, val, cw - 14); }
     if (hit(cx, cy, cw, ch)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
+  win_done(34);
   // (moving: across the two columns, down and up the rows)
   { int s0 = lsheet_sel;
     if (in.pressed & SCE_CTRL_RIGHT) lsheet_sel = lsheet_sel + 1 < F_N ? lsheet_sel + 1 : lsheet_sel;
@@ -889,7 +890,7 @@ static void count_tags(void) {
 // on a row (or □) leaves it out; the search's words sit on top, a tap on one takes it away. A swipe
 // right on the panel, a tap beside it, ○ or the arrow close it. The tag pointers point into the
 // vault's strings: counted again whenever it opens or what's shown changes.
-static float side_t, side_scroll;
+static float side_t, side_scroll; static Spring side_sp;
 static int side_open, side_sel, side_counted_n = -1;
 static void side_set(int open) {
   if (open == side_open) return;
@@ -944,13 +945,13 @@ static void side_add(int k, int out) {
   side_changed();
 }
 static void draw_side(void) {
-  side_t += ((side_open ? 1.0f : 0.0f) - side_t) * ease(0.32f);
-  if (fabsf(side_t - side_open) < 0.01f) side_t = (float)side_open;
-  if (side_t <= 0) return;
+  side_t = spring(&side_sp, side_open, side_open ? 0.27f : 0.34f, 1, 0.002f);
+  if (side_t <= 0) { side_sp = (Spring){0}; side_t = 0; return; }
   if (side_open && side_counted_n != nshown) { count_tags(); side_counted_n = nshown; }
   const int pw = 340;
-  int x = W - (int)(pw * side_t);
-  vita2d_draw_rectangle(0, 0, x, H, RGBA(0, 0, 0, (int)(120 * side_t)));
+  const int x = W - pw;
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(120 * side_t)));
+  GROUP((1 - side_t) * pw, 0, 1, 0, 0, 1);
   vita2d_draw_rectangle(x, 0, pw, H, SURF);
   vita2d_draw_rectangle(x, 0, 2, H, with_alpha(TEXT, 20));
   icon("tag", x + 28, 30, ACC);
@@ -994,34 +995,38 @@ static void draw_side(void) {
     wx += cw + 8;
   }
   if (query[0]) y += 48;
-  else { text_fit(x + 20, y + 16, FAINT, 13, "Tap: search for it.  Swipe left: leave it out.", pw - 40); y += 30; }
+  else { text_fit(x + 20, y + 16, FAINT, 13, "Tap one to search for it", pw - 40); y += 30; }
   // the rows
-  int top = y, rh = 50, vis = (H - top - 10) / rh;
-  float max_s = fmaxf(0, ntcounts - vis);
-  static int row_down = -1, was_touch;
-  if (in.touching && in.down_x >= x && in.down_y >= top) {
-    if (!was_touch) row_down = (int)((in.down_y - top) / rh + side_scroll);
-    if (abs(in.ty - in.down_y) > abs(in.tx - in.down_x)) side_scroll -= in.drag_dy / (float)rh;
-  }
+  // (dragged and flicked, by fractions of a row; the chosen one kept in sight as the D-pad moves it)
+  const int top = y, rh = 50;
+  const float view = H - top - 10, max_s = fmaxf(0, ntcounts * rh - view);
+  static float side_v; static Spring side_go; static int was_touch, was_sel, side_pad;
+  float px = side_scroll * rh;
+  const int mine = in.down_x >= x && in.down_y >= top;
+  if (in.touching && mine) { if (abs(in.ty - in.down_y) > abs(in.tx - in.down_x)) scroll_drag(&px, -in.drag_dy, max_s); side_v = 0; side_pad = 0; }
+  else if (in.flicked && mine && abs(in.ty - in.down_y) > abs(in.tx - in.down_x)) side_v = -in.fvy * 1.6f;
   // (a finger let go: a swipe right on the panel closes it)
   if (!in.touching && was_touch) {
     int dx = in.tx - in.down_x, dy = in.ty - in.down_y;
     // (a swipe on a tag no longer leaves it out: the swipe that opens the pane set it off. □ still does)
     if (dx > 90 && abs(dx) > 2 * abs(dy) && in.down_x >= x) closing = 1;
-    row_down = -1;
   }
   was_touch = in.touching;
-  if (side_scroll < 0) side_scroll = 0;
-  if (side_scroll > max_s) side_scroll = max_s;
-  if (side_sel < side_scroll) side_scroll = side_sel;
-  if (side_sel >= side_scroll + vis) side_scroll = side_sel - vis + 1;
-  int first = (int)side_scroll;
-  for (int k = first; k < ntcounts && k < first + vis; k++) {
-    int ry = top + (k - first) * rh;
-    int dragging = in.touching && row_down == k && in.tx - in.down_x < -10 && abs(in.tx - in.down_x) > abs(in.ty - in.down_y);
-    int off = dragging ? in.tx - in.down_x : 0;
-    off = 0; dragging = 0; // (no leaving out: a row isn't swiped aside)
-    if (k == side_sel && !dragging) rrect(x + 10, ry + 3, pw - 20, rh - 6, 14, SURF2);
+  if (side_sel != was_sel) { was_sel = side_sel; side_pad = 1; side_v = 0; }
+  if (side_pad && !in.touching) {
+    const float at = side_sel * rh, to = floorf(fminf(fmaxf(0, at < px ? at : at + rh > px + view ? at + rh - view : px), max_s));
+    side_go.x = px; px = spring(&side_go, to, 0.3f, 1, 0.1f);
+    if (px == to) side_pad = 0;
+  } else if (!in.touching) { scroll_run(&px, &side_v, max_s); side_go.v = 0; }
+  side_scroll = px / rh;
+  // (the rows go by smoothly, cut off at the words above them)
+  const float at = floorf(px + 0.5f);
+  CLIP(x, top, W, H);
+  SCROLLED(0, at - px);
+  for (int k = at > 0 ? (int)at / rh : 0; k < ntcounts; k++) {
+    const int ry = top + k * rh - (int)at, off = 0;
+    if (ry > H) break;
+    if (k == side_sel) row_light(10, x + 10, top + k * rh + 3, -at, pw - 20, rh - 6, 14, SURF2);
     char t[100];
     snprintf(t, sizeof t, "%.*s", tcounts[k].len > 90 ? 90 : tcounts[k].len, tcounts[k].t);
     for (char *c = t; *c; c++) if (*c == '_') *c = ' ';
@@ -1029,7 +1034,7 @@ static void draw_side(void) {
     snprintf(cn, sizeof cn, "%d", tcounts[k].count);
     text_fit(x + 24 + off, ry + 32, TEXT, 17, t, pw - 100);
     text(x + pw - 24 - text_w(14, cn) + off, ry + 31, FAINT, 14, cn);
-    if (hit(x + 10, ry, pw - 20, rh)) { side_sel = k; side_add(k, 0); break; }
+    if (in.tap_y >= top && hit(x + 10, ry, pw - 20, rh)) { side_sel = k; side_add(k, 0); break; }
   }
   if (!ntcounts) text(x + 24, top + 30, DIM, 15, "No tags on what's shown");
   // buttons: ↑↓ choose, ✕ add, □ leave out, ○ (or the arrow, or a tap beside) close
@@ -1043,8 +1048,9 @@ static void draw_side(void) {
 
 static void draw_tags_sheet(void) {
   static unsigned counted_at;
-  if (counted_at + 1 < frame_no || !ntcounts) count_tags();
-  counted_at = frame_no;
+  if (counted_at + 1 < drawn_no || !ntcounts) count_tags();
+  counted_at = drawn_no;
+  WINDOW(100 + LS_TAGS, GO_BACK, 12, 12, W - 24, H - 24);
   sheet_frame(12, 12, W - 24, H - 24);
   text(32, 44, TEXT, 20, "Tags of what's shown");
   text(W - 32 - text_w(13, "✕ add   ○ back"), 44, FAINT, 13, "✕ add   ○ back");
@@ -1060,6 +1066,7 @@ static void draw_tags_sheet(void) {
     if (hit((int)x, (int)y, w, 28)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
     x += w + 6;
   }
+  win_done(16);
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) { sfx(SFX_TICK); lsheet_sel = (lsheet_sel + 1) % (ntcounts ? ntcounts : 1); }
   if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_UP)) { sfx(SFX_TICK); lsheet_sel = (lsheet_sel + (ntcounts ? ntcounts : 1) - 1) % (ntcounts ? ntcounts : 1); }
   if ((in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_SQUARE)) && lsheet_sel < ntcounts) {
@@ -1112,21 +1119,66 @@ static void delete_picked(void) {
   lsheet = LS_NONE;
   library_shrank();
 }
-// After items left the vault: everything that was by position starts again (the thumbnails reload).
+// Items left the vault, or came back into it: what's kept of each by its number goes with it to its new one, so
+// every picture there is stays (and nothing on the screen has to load again).
+// (where each of them is now, by its number before: -1 it's gone. NULL: the list isn't the same one, only shorter or longer)
+static int *lib_moves(void) {
+  const int n0 = tkeys, n1 = vault.n;
+  int *to = tkey ? malloc((n0 + 1) * sizeof *to) : NULL, i = 0, same = 0;
+  for (int j = 0; to && j < n0; j++) {
+    to[j] = -1;
+    if (!tkey[j]) continue;
+    if (n1 > n0) while (i < n1 && item_key(i) != tkey[j]) i++; // (the ones back lie in between)
+    if (i < n1 && item_key(i) == tkey[j]) { to[j] = i++; same++; }
+  }
+  if (to && same < (n0 < n1 ? n0 : n1)) { free(to); to = NULL; }
+  return to;
+}
 static void library_shrank(void) {
   pthread_mutex_lock(&mx);
   vgen++;
   nwant = 0;
   big_ask.item = -1;
-  for (int i = 0; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
-  tray_forget(&lib_tray);
   big_pref_item = -1; big_pref_bad = -1;
+  int *to = lib_moves();
+  const int n0 = tkeys, n1 = vault.n;
+  signed char *ts = calloc(n1 + 1, 1);
+  short *so = malloc((n1 + 1) * sizeof *so);
+  unsigned short *zh = calloc(n1 + 1, sizeof *zh);
+  unsigned char *fi = calloc(n1 + 1, 1);
+  if (to && ts && so && zh && fi) {
+    for (int i = 0; i <= n1; i++) so[i] = -1;
+    for (int j = 0; j < n0; j++) if (to[j] >= 0) {
+      const int i = to[j];
+      ts[i] = tstate[j] == 1 ? (slot_of[j] >= 0 ? 2 : 0) : tstate[j]; // (asked for, and that's dropped: asked again)
+      so[i] = slot_of[j]; zh[i] = tsize_h[j]; fi[i] = tfine[j];
+    }
+    free(tstate); free(slot_of); free(tsize_h); free(tfine);
+    tstate = ts; slot_of = so; tsize_h = zh; tfine = fi;
+#define MOVED(i) ((i) >= 0 && (i) < n0 ? to[i] : -1)
+    for (int k = 0; k < TRAY_PICS; k++) lib_tray.p[k].item = MOVED(lib_tray.p[k].item);
+    for (int c = 0; c < 2; c++) { bigc_item[c] = MOVED(bigc_item[c]); bigc_near[c] = -1; }
+    big_item = MOVED(big_item); lib_pop_item = MOVED(lib_pop_item);
+#undef MOVED
+  } else { // (not known, or no memory: all of it from the start)
+    free(ts); free(so); free(zh); free(fi);
+    for (int i = 0; i <= n1 && i <= n0; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
+    if (n1 > n0) { // (never yet: a delete taken back has the room it had)
+      ts = realloc(tstate, n1 + 1); if (ts) { tstate = ts; memset(ts, 0, n1 + 1); }
+      so = realloc(slot_of, (n1 + 1) * sizeof *so); if (so) { slot_of = so; for (int i = 0; i <= n1; i++) so[i] = -1; }
+      zh = realloc(tsize_h, (n1 + 1) * sizeof *zh); if (zh) { tsize_h = zh; memset(zh, 0, (n1 + 1) * sizeof *zh); }
+      fi = realloc(tfine, n1 + 1); if (fi) { tfine = fi; memset(fi, 0, n1 + 1); }
+    }
+    tray_forget(&lib_tray);
+    for (int c = 0; c < 2; c++) bigc_item[c] = -1;
+    big_item = -1; lib_pop_item = -1;
+  }
+  free(to);
+  item_keys(0);
   pthread_mutex_unlock(&mx);
-  // (the full view's pictures are kept by number, and the numbers after a deleted one moved down: a
-  //  kept one would show for the item that took its place)
-  for (int c = 0; c < 2; c++) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
+  for (int c = 0; c < 2; c++) if (bigc_item[c] < 0) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; }
   stage_drop(&big_in.s); fine_drop(&vfine);
-  release_tex(big_tex); big_tex = NULL; big_item = -1;
+  if (big_item < 0) { release_tex(big_tex); big_tex = NULL; }
   if (picked) memset(picked, 0, vault.n + 1);
   npicked = 0;
   lib_after_change();
@@ -1146,18 +1198,23 @@ static int delete_item(int i) {
 }
 
 // the level dial: a half circle; touch along it, or ←/→
+static int dial_held(float cx, float cy, float r) { return in.touching && hypotf(in.down_x - cx, in.down_y - cy) < r + 26 && in.down_y < cy + 10; } // (the finger that's down went down on it)
 static void level_dial(int i, float cx, float cy, float r, int focus) {
   int lv = vault.items[i].nsfw;
-  for (int k = 1; k <= 10; k++) {
-    float a = 3.14159f * (1 - (k - 1) / 9.0f);
-    float x = cx + cosf(a) * r, y = cy - sinf(a) * r;
-    circle(x, y, k == lv ? 9 : 6, k <= lv ? ACC : with_alpha(TEXT, 50));
+  const float at = follow_from(key_of(21, 1, i), lv, lv, 0.3f); // (its light runs along to a new level)
+  {
+    SOFT(at != lv);
+    for (int k = 1; k <= 10; k++) {
+      float a = 3.14159f * (1 - (k - 1) / 9.0f);
+      float x = cx + cosf(a) * r, y = cy - sinf(a) * r;
+      circle(x, y, 6 + 3 * fmaxf(0, 1 - fabsf(at - k)), mix_col4(with_alpha(TEXT, 50), ACC, cv_01(at - k + 1)));
+    }
   }
   char b[8];
   snprintf(b, sizeof b, "%d", lv);
-  text_center((int)cx, (int)cy + 2, focus ? ACC : TEXT, 26, b);
+  roll_text(key_of(21, 2, i), cx, cy + 2, focus ? ACC : TEXT, 26, b, 0.5f);
   text_center((int)cx, (int)cy + 20, FAINT, 12, "NSFW level");
-  if (in.touching && hypotf(in.tx - cx, in.ty - cy) < r + 26 && in.ty < cy + 10) {
+  if (dial_held(cx, cy, r) && hypotf(in.tx - cx, in.ty - cy) < r + 60 && in.ty < cy + 10) {
     float a = atan2f(cy - in.ty, in.tx - cx);
     int k = 1 + (int)lroundf((1 - a / 3.14159f) * 9);
     if (k < 1) k = 1;
@@ -1173,8 +1230,9 @@ static void stars(int i, float x, float y, int focus) {
   if (q != s_q) { s_q = q; s_at = frame_no ? frame_no : 1; }
   for (int k = 1; k <= 3; k++) {
     float wy = 0, wx = 0;
-    if (s_at) { float t = (frame_no - s_at - (k - 1) * 3) / 24.0f; if (t > 0 && t < 1) { wy = -sinf(t * 3.14159f) * 8 * (1 - t); wx = sinf(t * 18.8f) * 2.5f * (1 - t); } }
-    text((int)(x + (k - 1) * 30 + wx), (int)(y + wy), k <= q ? ACC : with_alpha(TEXT, focus ? 120 : 60), 26, "★");
+    if (s_at) { const float t = run(s_at + (k - 1) * 4, 34); wy = -cv_bump(cv_out2(t)) * 9 * (1 - t); wx = sinf(t * 18.8f) * 2.5f * (1 - t) * (t < 1); }
+    SOFT(wx != 0 || wy != 0);
+    text(x + (k - 1) * 30 + wx, y + wy, k <= q ? ACC : with_alpha(TEXT, focus ? 120 : 60), 26, "★");
     if (hit((int)x + (k - 1) * 30 - 4, (int)y - 26, 30, 34)) { sfx(SFX_TOGGLE); set_int(i, "quality", k); }
   }
 }
@@ -1185,6 +1243,7 @@ static void draw_quick_sheet(void) {
   if (i < 0 || i >= vault.n) { lsheet = LS_NONE; return; }
   enum { Q_STARS, Q_LEVEL, Q_CAT, Q_SELECT, Q_DELETE, Q_N };
   int w = 420, h = 300, x = W / 2 - w / 2, y = H / 2 - h / 2;
+  WINDOW(100 + LS_QUICK, GO_BACK, x, y, w, h);
   sheet_frame(x, y, w, h);
   text_fit(x + 20, y + 34, TEXT, 18, vault.items[i].name[0] ? vault.items[i].name : vault.items[i].file, w - 40);
   if (lsheet_sel == Q_STARS) rrect(x + 10, y + 46, 150, 40, 10, SURF2);
@@ -1203,6 +1262,7 @@ static void draw_quick_sheet(void) {
   rrect(x + w / 2 + 10, y + 206, w / 2 - 30, 40, 20, lsheet_sel == Q_DELETE ? RGBA(220, 70, 80, 255) : SURF2);
   text_center(x + w / 2 + 10 + (w / 2 - 30) / 2, y + 232, TEXT, 16, "Delete");
   text_center(W / 2, y + h - 18, FAINT, 12, "↑↓ choose  ←→ change  ○ done");
+  win_done(16);
   int act = 0;
   if (hit(x + 20, y + 206, w / 2 - 30, 40)) { lsheet_sel = Q_SELECT; act = 1; }
   if (hit(x + w / 2 + 10, y + 206, w / 2 - 30, 40)) { lsheet_sel = Q_DELETE; act = 1; }
@@ -1216,7 +1276,7 @@ static void draw_quick_sheet(void) {
   if ((in.pressed & SCE_CTRL_CROSS) || act) {
     if (lsheet_sel == Q_SELECT) {
       if (!picked) picked = calloc(vault.n + 64, 1);
-      if (picked) { selecting = 1; picked[i] = 1; npicked = 1; pick_anim(i); sfx(SFX_SELECT); }
+      if (picked) { selecting = 1; picked[i] = 1; npicked = 1; sfx(SFX_SELECT); }
       lsheet = LS_NONE;
       save_edits_now();
     } else if (lsheet_sel == Q_DELETE) {
@@ -1237,6 +1297,7 @@ static void draw_batch_sheet(void) {
   enum { B_STARS, B_LEVEL, B_CAT, B_TAG, B_HEART, B_COLL, B_SHOW, B_ALL, B_DELETE, B_N };
   static int stars_v = 2, level_v = 5, cat_v = 0;
   int w = 440, x = W / 2 - w / 2, y = 70, rh = 44;
+  WINDOW(100 + LS_BATCH, GO_BACK, x, y, w, B_N * rh + 60);
   sheet_frame(x, y, w, B_N * rh + 60);
   char t[80];
   snprintf(t, sizeof t, "%d chosen", npicked);
@@ -1256,6 +1317,7 @@ static void draw_batch_sheet(void) {
       case B_DELETE: sheet_row(k, x, ry, w, rh, "Delete them", ""); break;
     }
   }
+  win_done(16);
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
   if (in.pressed & SCE_CTRL_DOWN) lsheet_sel = (lsheet_sel + 1) % B_N;
   if (in.pressed & SCE_CTRL_UP) lsheet_sel = (lsheet_sel + B_N - 1) % B_N;
@@ -1358,7 +1420,7 @@ static unsigned cross_down_at;
 static int lib_cross(void) {
   if (in.pressed & SCE_CTRL_CROSS) { cross_down_at = frame_no; in.pressed &= ~SCE_CTRL_CROSS; }
   int down = (in.now & SCE_CTRL_CROSS) != 0;
-  if (cross_down_at && down && frame_no - cross_down_at == 6 && nshown && !selecting) charge_begin(0);
+  if (cross_down_at && down && just(cross_down_at, 6) && nshown && !selecting) charge_begin(0);
   if (cross_down_at && down && frame_no - cross_down_at >= 27 && nshown) {
     cross_down_at = 0; charge_end();
     if (!selecting) { sfx(SFX_OPEN); quick_item = shown[sel]; lsheet = LS_QUICK; lsheet_sel = 0; delete_armed = 0; }
@@ -1374,9 +1436,9 @@ static int lib_long_press_card(int k) {
   // (held: its actions straight away, Delete among them; the peek needed a drag down to reach them,
   //  which nobody found)
   if (!selecting) charge_at(k >= 0 && k < nshown);
-  if (in.touching && !in.moved && frame_no - in.down_frame == 24 && k >= 0 && k < nshown) {
+  if (in.touching && !in.moved && just(in.down_frame, 24) && k >= 0 && k < nshown) {
     charge_end();
-    if (selecting) { picked[shown[k]] ^= 1; npicked += picked[shown[k]] ? 1 : -1; pick_anim(shown[k]); sfx_toggle(picked[shown[k]]); return 1; }
+    if (selecting) { picked[shown[k]] ^= 1; npicked += picked[shown[k]] ? 1 : -1; sfx_toggle(picked[shown[k]]); return 1; }
     sfx(SFX_OPEN);
     quick_item = shown[k];
     lsheet = LS_QUICK;

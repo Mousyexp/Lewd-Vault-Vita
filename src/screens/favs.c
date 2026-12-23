@@ -64,8 +64,10 @@ static int fav_find(int kind, const char *page) {
   for (int k = 0; k < nfavs; k++) if (favs[k].kind == kind && !strcmp(favs[k].page, page)) return m_ans = k;
   return m_ans = -1;
 }
+static void fav_pics_shift(int at, int by); // (their pictures are kept by their places in the list)
 static void fav_remove(int k) {
   if (k < 0 || k >= nfavs) return;
+  fav_pics_shift(k, -1);
   memmove(&favs[k], &favs[k + 1], (nfavs - k - 1) * sizeof *favs);
   nfavs--; favs_ver++;
   favs_save();
@@ -74,6 +76,7 @@ static void fav_remove(int k) {
 static Fav *fav_add(void) {
   if (!favs_loaded) favs_load();
   if (!favs || nfavs >= FAV_MAX) { sfx_nope(); say("Three hundred favourites at most"); return NULL; }
+  fav_pics_shift(0, 1);
   memmove(&favs[1], &favs[0], nfavs * sizeof *favs);
   nfavs++; favs_ver++;
   memset(&favs[0], 0, sizeof *favs);
@@ -136,7 +139,7 @@ static int fav_toggle_comic(const LvBook *b, int src) {
 
 // ---------- the screen ----------
 static int fav_tab, fav_sel, fav_back = S_LIBRARY;
-static float fav_scroll;
+static float fav_scroll, fav_v; // (how far down; what's left of a flick)
 // previews: a small thread fetching each card's, decoded to the card's size
 #define FAV_CW 216
 #define FAV_CH 122
@@ -192,6 +195,22 @@ static void fav_drop_textures(void) {
   nfav_done = 0;
   pthread_mutex_unlock(&fvmx);
   for (int k = 0; k < FAV_MAX; k++) { tray_let(&fav_tray, fav_pic[k]); fav_pic[k] = (PicRef){0}; fav_ts[k] = 0; }
+}
+// (one taken out of the list at `at`, by -1, or put in there, 1: those after it go along, and what was asked for by
+//  its place is asked for again)
+static void fav_pics_shift(int at, int by) {
+  pthread_mutex_lock(&fvmx);
+  fav_gen++;
+  nfav_jobs = 0;
+  for (int k = 0; k < nfav_done; k++) free(fav_done[k].px.rgba);
+  nfav_done = 0;
+  pthread_mutex_unlock(&fvmx);
+  if (by < 0) tray_let(&fav_tray, fav_pic[at]);
+  const int from = by < 0 ? at + 1 : at, n = FAV_MAX - 1 - at;
+  memmove(&fav_pic[from + by], &fav_pic[from], n * sizeof *fav_pic); memmove(&fav_ts[from + by], &fav_ts[from], n * sizeof *fav_ts);
+  const int empty = by < 0 ? FAV_MAX - 1 : at;
+  fav_pic[empty] = (PicRef){0}; fav_ts[empty] = 0;
+  for (int k = 0; k < FAV_MAX; k++) if (fav_ts[k] == 1) fav_ts[k] = 0;
 }
 // One's picture for a card of w x h, or NULL; asked for when it isn't here, or was made for a card of
 // another size (Favourites, the video browser's row and the Library's each have their own)
@@ -275,12 +294,30 @@ static vita2d_texture *upnext_tex(int j, int w, int h) {
 static int upnext_state(int j) { int k = upnext_at(j); return k < 0 ? 3 : fav_ts[k]; }
 static const char *upnext_title(int j) { int k = upnext_at(j); return k < 0 ? "" : favs[k].title; }
 static int upnext_len(int j) { int k = upnext_at(j); return k < 0 ? 0 : favs[k].length; }
-static void upnext_play(int j) { int k = upnext_at(j); if (k < 0) return; fav_play(k, 0); if (screen == S_WEBVIEW) wv_back = S_VIDEOS; }
+static void upnext_play(int j) { int k = upnext_at(j); if (k < 0) return; fav_play(k, 0); }
 static void upnext_take(void) { fav_take(); }
+// ---- their cards, on whichever page: whose is whose, and whose picture is the one in the full view ----
+static uintptr_t fav_key(int k) { // (its own, wherever it is in the list)
+  unsigned h = 2166136261u;
+  for (const char *c = favs[k].page; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+  return h | 1;
+}
+static Pic *fav_card_pic(int k) { return tray_find(&fav_tray, fav_pic[k]); }
+static uintptr_t upnext_key(int j) { const int k = upnext_at(j); return k < 0 ? 0 : fav_key(k); }
+static Pic *upnext_pic(int j) { const int k = upnext_at(j); return k < 0 ? NULL : fav_card_pic(k); }
+static int upnext_is(int j, const char *page) { const int k = upnext_at(j); return k >= 0 && page && !strcmp(favs[k].page, page); }
+// (the favourite that a post of the full view's list is, or -1)
+static int fav_of_post(int k) {
+  if (k < 0 || k >= nposts || !posts[k].page || !favs) return -1;
+  const long long at = posts[k].id - 1000000; // (as fav_play gave it)
+  return at >= 0 && at < nfavs && !strcmp(favs[at].page, posts[k].page) ? (int)at : fav_find(FAV_VIDEO, posts[k].page);
+}
+static vita2d_texture *fav_pic_of(int k) { const int f = fav_of_post(k); return f < 0 ? NULL : tray_tex(&fav_tray, fav_pic[f]); }
+static int fav_flies(int f) { return wfly.phase && wv_back == screen && fav_of_post(wv) == f; } // (asked by the page being drawn)
 static void favs_open(int tab) {
   if (!favs_loaded) favs_load();
   fav_drop_textures();
-  fav_tab = tab; fav_sel = 0; fav_scroll = 0;
+  fav_tab = tab; fav_sel = 0; fav_scroll = fav_v = 0;
   fav_back = screen == S_FAVS ? fav_back : screen;
   if (!fav_thread_on) {
     lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
@@ -346,10 +383,7 @@ static void fav_play(int at, int offline) {
   web_clear_textures();
   if (!nposts) return;
   wsel = open_at;
-  wdetails = 0; wdetails_y = 0; wchrome_until = frame_no + 180;
-  wv_back = S_FAVS;
-  screen = S_WEBVIEW;
-  wv_show(open_at);
+  web_view(open_at, screen == S_LIBRARY || screen == S_VIDEOS ? screen : S_FAVS);
   if (offline) wv_offline();
 }
 // A comic favourite: its book opens (the list holds it alone), as from the Comics tab.
@@ -397,56 +431,86 @@ static void favs_drive_take(void) {
   }
   favs_sync_loud = 0;
 }
+// (its grid: the videos' cards, or the comics')
+#define FAV_TOP 64
+#define FAV_GAP 12
+#define FAV_W(tab) ((tab) ? FAV_BW : FAV_CW)
+#define FAV_H(tab) ((tab) ? FAV_BH : FAV_CH)
+#define FAV_ROW(tab) (FAV_H(tab) + 54)
+#define FAV_COLS(tab) ((W - 24 + FAV_GAP) / (FAV_W(tab) + FAV_GAP))
 static void draw_favs(void) {
   fav_take();
   if (!favs_loaded) favs_load();
-  { static unsigned last_in; if (frame_no - last_in > 2) { if (drive_signed_in() && lv_net_online() && saver_idle()) drive_favs_sync(); } last_in = frame_no; } // (opened: Drive's asked)
+  if (!page_behind) { static unsigned last_in; if (fresh(&last_in) && drive_signed_in() && lv_net_online() && saver_idle()) drive_favs_sync(); } // (opened: Drive's asked)
   // (the background: the frame is cleared to it already)
   // (the tab's list: made again only when the favourites or the tab change)
   static int list[FAV_MAX], m, l_tab = -1;
-  static unsigned l_ver = ~0u;
-  if (l_ver != favs_ver || l_tab != fav_tab) { m = fav_list(fav_tab, list); l_ver = favs_ver; l_tab = fav_tab; }
-  int comic = fav_tab == 1;
-  int cw = comic ? FAV_BW : FAV_CW, ch = comic ? FAV_BH : FAV_CH, gap = 12;
-  int cols = (W - 24 + gap) / (cw + gap), x0 = (W - (cols * cw + (cols - 1) * gap)) / 2;
-  int rowh = ch + 54, top = 64;
-  int rows = (m + cols - 1) / cols;
-  float maxs = fmaxf(0, rows * rowh + 20 - (H - top - BAR));
+  static unsigned l_ver = ~0u, built;
+  static Cards cards; static int cards_tab = -1;
+  if (l_ver != favs_ver || l_tab != fav_tab) { m = fav_list(fav_tab, list); l_ver = favs_ver; l_tab = fav_tab; built++; }
+  const int comic = fav_tab == 1, cw = FAV_W(comic), ch = FAV_H(comic), cols = FAV_COLS(comic), x0 = (W - (cols * cw + (cols - 1) * FAV_GAP)) / 2, rowh = FAV_ROW(comic), top = FAV_TOP;
+  const int rows = (m + cols - 1) / cols, view = H - top - BAR;
+  const float maxs = fmaxf(0, rows * rowh + 70 - view); // (its last row clear of the buttons at the foot)
   if (fav_sel >= m) fav_sel = m ? m - 1 : 0;
-  // moving
-  if (in.touching && in.ty > top) fav_scroll -= in.drag_dy;
-  int r = fav_sel / cols;
-  if (in.pressed & SCE_CTRL_RIGHT) { if (fav_sel + 1 < m) { fav_sel++; sfx(SFX_TICK); } else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_LEFT) { if (fav_sel > 0) { fav_sel--; sfx(SFX_TICK); } else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_DOWN) { if (fav_sel + cols < m) { fav_sel += cols; sfx(SFX_TICK); } else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_UP) { if (fav_sel - cols >= 0) { fav_sel -= cols; sfx(SFX_TICK); } else sfx_bump(); }
-  if (r != fav_sel / cols) {
-    float y = (fav_sel / cols) * rowh;
-    if (y < fav_scroll) fav_scroll = y;
-    if (y + rowh > fav_scroll + H - top - BAR) fav_scroll = y + rowh - (H - top - BAR);
+  // moving: a finger, a flick after it, the D-pad (the chosen card's row glides into sight)
+  static float glide_to = -1; static Spring glide_sp;
+  if (in.touching && in.down_y > top && in.down_y < H - BAR) { scroll_drag(&fav_scroll, -in.drag_dy, maxs); fav_v = 0; }
+  if (in.flicked && in.down_y > top) fav_v = -in.fvy * 1.6f;
+  if (!page_behind) in.pressed |= stick_dirs(); // (the left stick as the D-pad)
+  const int was = fav_sel;
+  if (in.pressed & SCE_CTRL_RIGHT) { if (fav_sel + 1 < m) fav_sel++; else sfx_bump(); }
+  if (in.pressed & SCE_CTRL_LEFT) { if (fav_sel > 0) fav_sel--; else sfx_bump(); }
+  if (in.pressed & SCE_CTRL_DOWN) { if (fav_sel + cols < m) fav_sel += cols; else if (m && fav_sel / cols < rows - 1) fav_sel = m - 1; else sfx_bump(); }
+  if (in.pressed & SCE_CTRL_UP) { if (fav_sel - cols >= 0) fav_sel -= cols; else sfx_bump(); }
+  if (was != fav_sel) {
+    sfx(SFX_TICK);
+    const float y = fav_sel / cols * rowh, from = glide_to >= 0 ? glide_to : fav_scroll, to = y < from ? y : y + rowh > from + view - 60 ? y + rowh - view + 60 : -1;
+    if (to >= 0) { if (glide_to < 0) glide_sp.v = fav_v; glide_to = floorf(fminf(to, maxs)); }
   }
-  if (fav_scroll < 0) fav_scroll = 0;
-  if (fav_scroll > maxs) fav_scroll = maxs;
+  if (in.touching || glide_to > maxs) glide_to = -1;
+  if (glide_to >= 0) { glide_sp.x = fav_scroll; fav_scroll = spring(&glide_sp, glide_to, 0.24f, 1, 0.12f); fav_v = 0; if (fav_scroll == glide_to) glide_to = -1; }
+  else if (!in.touching) scroll_run(&fav_scroll, &fav_v, maxs);
   // the cards
-  for (int i = 0; i < m; i++) {
-    int k = list[i];
-    const Fav *v = &favs[k];
-    float x = x0 + (i % cols) * (cw + gap), y = top + 8 + (i / cols) * rowh - floorf(fav_scroll + 0.5f);
-    if (y > H || y + rowh < top) continue;
-    int on = i == fav_sel && !in.touching;
-    vita2d_texture *t = fav_tex(k, cw, ch);
-    if (t) draw_cover(t, x, y, cw, ch, RGBA(255, 255, 255, 255));
-    else if (fav_ts[k] == 3 || !v->preview[0]) { rrect(x, y, cw, ch, 10, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 13, "No preview"); }
-    else { skeleton(x, y, cw, ch, 10); spinner(x + cw / 2, y + ch / 2, 8); }
-    if (on) focus_ring(x, y, cw, ch);
-    char len[24] = "";
-    if (!comic && v->length > 0) snprintf(len, sizeof len, v->length >= 3600 ? "%d:%02d:%02d" : "%d:%02d", v->length >= 3600 ? v->length / 3600 : v->length / 60, v->length >= 3600 ? v->length / 60 % 60 : v->length % 60, v->length % 60);
-    if (comic && v->length > 0) snprintf(len, sizeof len, "%d p", v->length);
-    if (len[0]) { int tw = text_w(12, len); rrect(x + cw - tw - 16, y + ch - 24, tw + 12, 18, 9, RGBA(0, 0, 0, 170)); text(x + cw - tw - 10, y + ch - 10, TEXT, 12, len); }
-    heart(x + 16, y + 16, 6, ACC);
-    text_fit((int)x, (int)y + ch + 20, TEXT, 14, v->title[0] ? v->title : v->page, cw);
-    text_fit((int)x, (int)y + ch + 38, FAINT, 12, v->site, cw);
-    if (hit((int)x, (int)y, cw, ch + 40) && in.tap_y > top && in.tap_y < H - BAR) { fav_sel = i; in.pressed |= SCE_CTRL_CROSS; }
+  int act = -1;
+  {
+    const float at = floorf(fav_scroll + 0.5f);
+    float fr_x = 0, fr_y = 0; int ring = 0;
+    SCROLLED(0, at - fav_scroll);
+    cards_begin(&cards, built, cards_tab != fav_tab);
+    cards_tab = fav_tab;
+    for (int i = at > 0 ? (int)(at / rowh) * cols : 0; i < m; i++) {
+      const int k = list[i];
+      const Fav *v = &favs[k];
+      const float x = x0 + (i % cols) * (cw + FAV_GAP), y = top + 8 + (i / cols) * rowh - at;
+      if (y > H) break;
+      if (y + rowh < top) continue;
+      vita2d_texture *t = fav_tex(k, cw + 2 * CARD_GROW, ch + 2 * CARD_GROW); // (with what more of it shows while it's lifted)
+      CardAt go;
+      Card *card = card_here(&cards, fav_key(k), x, y, cw, ch, fav_card_pic(k), 0, &go);
+      if (fav_flies(k) && fly_card(&wfly, wfly.id, x + go.dx, y + go.dy, cw, ch)) { card->lift = (Spring){0, 0}; continue; }
+      const int on = i == fav_sel && !in.touching;
+      const float lu = spring(&card->lift, on, 0.42f, 0.78f, 0.004f), g = roundf(3 * cv_01(lu));
+      GROUP(go.dx, go.dy, go.sc * sink(key_of(11, k, 6), touch_on(x, y, cw, ch + 40) && in.down_y > top && in.down_y < H - BAR), x + cw / 2.0f, y + ch / 2.0f, go.a);
+      {
+        SCROLLED(0, -3 * lu); // (the chosen one lifts a little, a soft shadow under it)
+        if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, cw + 2 * g - 6, ch + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
+        const float in_ = t ? pic_in(fav_card_pic(k)) : 0;
+        if (in_ < 1 && (fav_ts[k] == 3 || !v->preview[0])) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 10, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 13, "No preview"); }
+        else if (in_ < 1) { skeleton(x - g, y - g, cw + 2 * g, ch + 2 * g, 10); if (!t) spinner(x + cw / 2, y + ch / 2, 8); }
+        if (t) draw_cover(t, x - g, y - g, cw + 2 * g, ch + 2 * g, RGBA(255, 255, 255, (int)(255 * in_)));
+        char len[24] = "";
+        if (!comic && v->length > 0) snprintf(len, sizeof len, v->length >= 3600 ? "%d:%02d:%02d" : "%d:%02d", v->length >= 3600 ? v->length / 3600 : v->length / 60, v->length >= 3600 ? v->length / 60 % 60 : v->length % 60, v->length % 60);
+        if (comic && v->length > 0) snprintf(len, sizeof len, "%d p", v->length);
+        if (len[0]) { int tw = text_w(12, len); rrect(x + cw - tw - 16, y + ch - 24, tw + 12, 18, 9, RGBA(0, 0, 0, 170)); text(x + cw - tw - 10, y + ch - 10, TEXT, 12, len); }
+        heart(x + 16, y + 16, 6, ACC);
+      }
+      text_fit(x, y + ch + 20, TEXT, 14, v->title[0] ? v->title : v->page, cw);
+      text_fit(x, y + ch + 38, FAINT, 12, v->site, cw);
+      if (on) { ring = 1; fr_x = x - 3; fr_y = y - 6; }
+      if (hit((int)x, (int)y, cw, ch + 40) && in.tap_y > top && in.tap_y < H - BAR) { fav_sel = i; act = 0; }
+    }
+    cards_end(&cards);
+    if (ring) focus_ring(fr_x, fr_y, cw + 6, ch + 6);
   }
   if (!m) {
     decor_draw(comic ? DEC_SUIT : DEC_BIKINI, W - 120, H - BAR + 6, 280, 255);
@@ -454,60 +518,77 @@ static void draw_favs(void) {
     text_center(W / 2, H / 2 - 20, DIM, 20, comic ? "No favourite comics yet" : "No favourite videos yet");
     text_center(W / 2, H / 2 + 12, FAINT, 15, comic ? "♥ Favorite on a comic keeps its link here, without downloading it" : "♥ Favorite on a long video keeps its link here, without downloading it");
   }
+  web_fly_draw(); // (a picture on its way home from the full view: over the cards, under the bars)
+  const float hu = wfly.phase == FLY_HOME ? cv_out2(run(wfly.at, 16)) : 1; // (back from the full view: the bars come in again)
   // the top: back, the title, the tabs
-  vita2d_draw_rectangle(0, 0, W, top, with_alpha(BG, 250));
-  rrect(10, 10, 48, 40, 20, SURF2);
-  icon("back", 34, 30, TEXT);
-  heart(84, 30, 9, ACC);
-  text(100, 38, TEXT, 22, "Favourites");
-  static const char *tabs[2] = {"Videos", "Comics"};
-  static const char *ticons[2] = {"film", "book"};
-  int segw = 300, tw2 = segw / 2, segx = W - segw - 14;
-  rrect(segx, 10, segw, 40, 20, SURF2);
-  glass(segx + 3 + fav_tab * tw2, 13, tw2 - 6, 34, 0);
-  for (int t = 0; t < 2; t++) {
-    unsigned c = t == fav_tab ? TEXT : DIM;
-    int lw = text_w(16, tabs[t]) + 28, lx = segx + t * tw2 + (tw2 - lw) / 2;
-    icon(ticons[t], lx + 10, 30, c);
-    text(lx + 26, 36, c, 16, tabs[t]);
-    if (hit(segx + t * tw2, 6, tw2, 48) && fav_tab != t) { fav_tab = t; fav_sel = 0; fav_scroll = 0; sfx(SFX_TAB); }
-  }
-  if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) { fav_tab ^= 1; fav_sel = 0; fav_scroll = 0; sfx(SFX_TAB); }
-  // with Drive (signed in): the button left of the tabs, or SELECT
-  if (drive_signed_in()) {
-    int sx = segx - 54, busy = drive_favs_state == 1;
-    rrect(sx, 10, 44, 40, 20, SURF2);
-    if (busy) spinner(sx + 22, 30, 9);
-    else icon("refresh", sx + 22, 30, TEXT);
-    text(sx - 8 - text_w(12, "SELECT"), 34, FAINT, 12, "SELECT");
-    if ((hit(sx, 6, 44, 48) || (in.pressed & SCE_CTRL_SELECT)) && !busy) {
-      saver_flush(); // (the list on the card first: that's the one sent)
-      if (drive_favs_sync() == 0) { favs_sync_loud = 1; sfx(SFX_OPEN); say("Favourites: in step with Drive…"); }
-      else { sfx_nope(); say("Drive is busy: in a moment"); }
+  int leave = 0, to_tab = fav_tab, sync = 0;
+  {
+    GROUP(0, -30 * (1 - hu), 1, 0, 0, hu);
+    vita2d_draw_rectangle(0, 0, W, top, with_alpha(BG, 250));
+    { GROUP(0, 0, sink(key_of(1, 10, 6), touch_on(10, 6, 48, 48)), 34, 30, 1); rrect(10, 10, 48, 40, 20, SURF2); icon("back", 34, 30, TEXT); }
+    leave = hit(10, 6, 48, 48);
+    heart(84, 30, 9, ACC);
+    text(100, 38, TEXT, 22, "Favourites");
+    static const char *tabs[2] = {"Videos", "Comics"};
+    static const char *ticons[2] = {"film", "book"};
+    const int segw = 300, tw2 = segw / 2, segx = W - segw - 14;
+    rrect(segx, 10, segw, 40, 20, SURF2);
+    static Slide lens;
+    { SOFT(slide_to(&lens, segx + 3 + fav_tab * tw2, tw2 - 6)); glass(lens.l.x, 13, lens.r.x - lens.l.x, 34, 0); }
+    for (int t = 0; t < 2; t++) {
+      const unsigned c = mix_col(DIM, TEXT, on_off(key_of(29, t, 1), t == fav_tab));
+      const int lw = text_w(16, tabs[t]) + 28, lx = segx + t * tw2 + (tw2 - lw) / 2;
+      icon(ticons[t], lx + 10, 30, c);
+      text(lx + 26, 36, c, 16, tabs[t]);
+      if (hit(segx + t * tw2, 6, tw2, 48)) to_tab = t;
+    }
+    // with Drive (signed in): the button left of the tabs, or SELECT
+    if (drive_signed_in()) {
+      const int sx = segx - 54, busy = drive_favs_state == 1;
+      GROUP(0, 0, sink(key_of(1, sx, 6), touch_on(sx, 6, 44, 48)), sx + 22, 30, 1);
+      rrect(sx, 10, 44, 40, 20, SURF2);
+      if (busy) spinner(sx + 22, 30, 9);
+      else icon("refresh", sx + 22, 30, TEXT);
+      text(sx - 8 - text_w(12, "SELECT"), 34, FAINT, 12, "SELECT");
+      sync = hit(sx, 6, 44, 48) && !busy;
+      if ((in.pressed & SCE_CTRL_SELECT) && !busy) sync = 1;
     }
   }
   // the chosen one's actions, along the foot, each with its button: open, available offline, remove
-  if (m && fav_sel < m) {
-    int k = list[fav_sel];
-    int by = H - BAR - 56;
-    const char *b1 = comic ? "✕  Read" : "✕  Play", *b2 = "△  Make available offline", *b3 = "□  Remove";
-    int w1 = text_w(16, b1) + 48, w2 = text_w(16, b2) + 48, w3 = text_w(16, b3) + 48;
-    int bx = (W - (w1 + w2 + w3 + 24)) / 2;
-    rrect(bx - 8, by - 6, w1 + w2 + w3 + 40, 52, 26, with_alpha(SURF, 235));
-    rrect(bx, by, w1, 40, 20, ACC); text(bx + 24, by + 26, RGBA(20, 12, 16, 255), 16, b1);
-    int a1 = hit(bx, by - 4, w1, 48);
-    rrect(bx + w1 + 12, by, w2, 40, 20, SURF2); text(bx + w1 + 36, by + 26, TEXT, 16, b2);
-    int a2 = hit(bx + w1 + 12, by - 4, w2, 48);
-    rrect(bx + w1 + w2 + 24, by, w3, 40, 20, SURF2); text(bx + w1 + w2 + 48, by + 26, ACC2, 16, b3);
-    int a3 = hit(bx + w1 + w2 + 24, by - 4, w3, 48);
-    if (a2 || (in.pressed & SCE_CTRL_TRIANGLE)) { sfx(SFX_OPEN); if (comic) fav_read(k, 1); else fav_play(k, 1); return; }
-    if (a3 || (in.pressed & SCE_CTRL_SQUARE)) { fav_remove(k); fav_drop_textures(); sfx(SFX_DELETE); say("Taken out of Favourites"); return; }
-    if (a1 || (in.pressed & SCE_CTRL_CROSS)) { sfx(SFX_SELECT); if (comic) fav_read(k, 0); else fav_play(k, 0); return; }
+  const float fu = follow_from(key_of(29, 3, 1), 0, m > 0, 0.22f) * hu;
+  if (fu > 0.01f) {
+    foot_is(58);
+    const char *lab[3] = {comic ? "✕  Read" : "✕  Play", "△  Make available offline", "□  Remove"};
+    int w[3], all = 24;
+    for (int b = 0; b < 3; b++) all += w[b] = text_w(16, lab[b]) + 48;
+    const int by = H - BAR - 56;
+    int bx = (W - all) / 2;
+    GROUP(0, 70 * (1 - fu), 1, 0, 0, fu);
+    rrect(bx - 8, by - 6, all + 16, 52, 26, with_alpha(SURF, 235));
+    for (int b = 0; b < 3; b++) {
+      GROUP(0, 0, sink(key_of(29, 10 + b, 1), touch_on(bx, by - 4, w[b], 48)), bx + w[b] / 2.0f, by + 20, 1);
+      rrect(bx, by, w[b], 40, 20, b ? SURF2 : ACC);
+      text(bx + 24, by + 26, b == 0 ? RGBA(20, 12, 16, 255) : b == 1 ? TEXT : ACC2, 16, lab[b]);
+      if (m && hit(bx, by - 4, w[b], 48)) act = b;
+      bx += w[b] + 12;
+    }
   }
-  if (hit(10, 6, 48, 48) || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); fav_drop_textures(); screen = fav_back; return; }
   draw_bar();
+  if (page_behind) return;
+  if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) to_tab = !fav_tab;
+  if (to_tab != fav_tab) { fav_tab = to_tab; fav_sel = 0; fav_scroll = fav_v = 0; glide_to = -1; sfx(SFX_TAB); return; }
+  if (sync) {
+    saver_flush(); // (the list on the card first: that's the one sent)
+    if (drive_favs_sync() == 0) { favs_sync_loud = 1; sfx(SFX_OPEN); say("Favourites: in step with Drive…"); }
+    else { sfx_nope(); say("Drive is busy: in a moment"); }
+  }
+  if (leave || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); fav_drop_textures(); screen = fav_back; return; }
+  if (!m) return;
+  if (in.pressed & SCE_CTRL_CROSS) act = 0; else if (in.pressed & SCE_CTRL_TRIANGLE) act = 1; else if (in.pressed & SCE_CTRL_SQUARE) act = 2;
+  const int k = list[fav_sel];
+  if (act == 2) { fav_remove(k); sfx(SFX_DELETE); say("Taken out of Favourites"); }
+  else if (act >= 0) { sfx(act ? SFX_OPEN : SFX_SELECT); if (comic) fav_read(k, act); else fav_play(k, act); }
 }
-
 // ---- the Library's "Favorited" row (screens/library.c) ----
 static unsigned frow_ver(void) { if (!favs_loaded) favs_load(); return favs_ver; }
 // (mode: the Library's, 0 everything (videos, then comics), 2 clips, 4 episodes (a video by its
@@ -538,7 +619,30 @@ static int frow_len(int k) { return k >= 0 && k < nfavs ? favs[k].length : 0; }
 static void frow_take(void) { fav_take(); }
 static void frow_open(int k) {
   if (k < 0 || k >= nfavs) return;
-  if (favs[k].kind == FAV_VIDEO) { fav_play(k, 0); if (screen == S_WEBVIEW) wv_back = S_LIBRARY; }
+  if (favs[k].kind == FAV_VIDEO) fav_play(k, 0);
   else { fav_read(k, 0); mg_book_back = S_LIBRARY; }
+}
+// The card of the one shown in the full view, in sight: here or in the Library's row, whichever page is up behind it
+static void fav_bring(int k) {
+  const int f = fav_of_post(k);
+  if (f < 0) return;
+  if (wv_back == S_FAVS) {
+    int list[FAV_MAX];
+    const int m = fav_list(fav_tab, list);
+    for (int j = 0; j < m; j++) if (list[j] == f) fav_sel = j;
+    const float y = fav_sel / FAV_COLS(fav_tab) * FAV_ROW(fav_tab);
+    if (y < fav_scroll || y + FAV_ROW(fav_tab) > fav_scroll + H - FAV_TOP - BAR) fav_scroll = fmaxf(0, floorf(y - 40));
+    fav_v = 0;
+  } else if (wv_back == S_LIBRARY) {
+    float x = 0, all = -12;
+    for (int j = 0; j < nfrow; j++) all += frow_cw(frow[j]) + 12;
+    for (int j = 0; j < nfrow; j++) {
+      const float cw = frow_cw(frow[j]);
+      if (frow[j] == f && (x < frow_x || x + cw > frow_x + LIB_AW)) frow_x = floorf(fmaxf(0, fminf(x - (LIB_AW - cw) / 2, all - LIB_AW)));
+      x += cw + 12;
+    }
+    frow_v = 0;
+    if (scroll > FROW_CH / 2) scroll = 0;
+  }
 }
 static void frow_manage(int k) { favs_open(k >= 0 && k < nfavs && favs[k].kind == FAV_COMIC); fav_back = S_LIBRARY; }

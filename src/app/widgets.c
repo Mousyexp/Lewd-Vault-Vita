@@ -40,25 +40,30 @@ static void grad(float x, float y, float w, float h, unsigned col, int a0, int a
 // Eight dots round a ring, the lit one going round: it's the biggest and the brightest, those behind it
 // smaller and paler, fading out (the video's loading screen; nothing else with it)
 static void dot_ring(float cx, float cy, float R, float dr) {
-  float ph = frame_no * 0.16f; // (once round in 50 frames, under a second)
+  const float ph = turning(50) * 8; // (once round in 50 frames, under a second)
+  SOFT(1);
   for (int i = 0; i < 8; i++) {
-    float d = fmodf(ph - i + 64, 8); // (how far behind the lit one: 0 is it)
-    float t = d / 8, a = 1 - t * 0.92f, sz = dr * (1 - t * 0.38f);
+    const float d = fmodf(ph - i + 8, 8); // (how far behind the lit one: 0 is it)
+    const float t = d < 7 ? d / 7 : 8 - d, a = 1 - t * 0.92f, sz = dr * (1 - t * 0.38f); // (each lights up over a moment as its turn comes, and fades over the rest)
     float ang = i * 0.785398f - 1.5708f;
     unsigned c = mix_col(ACC, RGBA(255, 228, 236, 255), t * 0.7f);
     circle(cx + cosf(ang) * R, cy + sinf(ang) * R, sz, with_alpha(c, (int)(255 * a)));
   }
 }
-static void spinner(float cx, float cy, float r) {
-  DRAW_GUARD(cx, cy, r);
+// (f of it there: its dots come one after another)
+static void spinner_part(float cx, float cy, float r, float f) {
+  DRAW_GUARD(cx, cy, r, f);
+  const float at = turning(52) * 6.2831853f;
+  SOFT(1);
   for (int k = 0; k < 8; k++) {
-    float a = frame_no * 0.12f + k * 0.785f;
-    circle(cx + cosf(a) * r, cy + sinf(a) * r, r * 0.13f + k * r * 0.022f, with_alpha(ACC, 70 + k * 22));
+    const float e = f >= 1 ? 1 : cv_back(cv_01(f * 8 - k)), a = at + k * 0.7853982f;
+    if (e > 0) circle(cx + cosf(a) * r, cy + sinf(a) * r, (r * 0.13f + k * r * 0.022f) * e, with_alpha(ACC, 70 + k * 22));
   }
 }
+static void spinner(float cx, float cy, float r) { spinner_part(cx, cy, r, 1); }
 // A header button: a capsule 36 high with an icon (or none) and a label; its width. x is its right edge.
 static const char *hpop_ic; static unsigned hpop_at; // (a header button just pressed: it pops, its name rolls in)
-static void head_pop(const char *ic) { hpop_ic = ic; hpop_at = frame_no ? frame_no : 1; }
+static void head_pop(const char *ic) { hpop_ic = ic; hpop_at = now_at(); }
 // fixed_w: the width it always has (0: as wide as its label), a label too long for it cut short with
 // an ellipsis, so a long name never moves the buttons beside it
 static int head_button_w(int right, const char *ic, const char *label, unsigned bg, int fixed_w, int *hit_out) {
@@ -68,28 +73,30 @@ static int head_button_w(int right, const char *ic, const char *label, unsigned 
   int w = fixed_w > 0 ? fixed_w : text_w(ts, label) + pad;
   int x = right - w, y = HDR_Y + (TOP_FULL - bh) / 2 - 8;
   int pressed = in.touching && !in.moved && in.down_x >= x && in.down_x < x + w && in.down_y >= y + 4 && in.down_y < y + bh + 12;
-  int popping = ic && hpop_ic && !strcmp(ic, hpop_ic) && frame_no - hpop_at < 30;
-  float sq = pressed ? 0.96f : popping ? pop_sc_at(hpop_at) : 1; // (pressed: squeezed a little; just pressed: it springs back)
+  int popping = ic && hpop_ic && !strcmp(ic, hpop_ic) && frame_no - hpop_at < 40;
   if (popping) { // (a glow of the accent spreading from its edge)
-    float p = (frame_no - hpop_at) / 30.0f, g = 14 * (1 - (1 - p) * (1 - p));
-    rrect_round(x - g, y + 8 - g, w + 2 * g, bh + 2 * g, bh / 2.0f + g, with_alpha(ACC, (int)(110 * (1 - p))));
+    const float p = run(hpop_at, 34), g = 16 * cv_out3(p);
+    SOFT(1);
+    rrect_round(x - g, y + 8 - g, w + 2 * g, bh + 2 * g, bh / 2.0f + g, with_alpha(ACC, (int)(110 * (1 - p) * (1 - p))));
   }
-  float bx = x + w * (1 - sq) / 2, bw = w * sq, by = y + 8 + bh * (1 - sq) / 2, bhh = bh * sq;
+  // (under the finger it sinks, let go it springs back, all of it as one)
+  GROUP(0, 0, sink(key_of(1, right, w), pressed) * (popping ? pop_sc_at(hpop_at) : 1), x + w / 2.0f, y + 8 + bh / 2.0f, 1);
   if (bg == SURF2) {
     // (a plain one: glass; pressed: sunk a little, darker)
-    if (pressed) rrect_round(bx + 1, by + 1, bw - 2, bhh - 2, (bhh - 2) / 2, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.25f));
-    else glass(bx, by, bw, bhh, 1);
+    if (pressed) rrect_round(x + 1, y + 9, w - 2, bh - 2, (bh - 2) / 2.0f, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.25f));
+    else glass(x, y + 8, w, bh, 1);
   } else {
-    rrect(bx, by, bw, bhh, bhh / 2, pressed ? mix_col(bg, RGBA(0, 0, 0, 255), 0.25f) : bg);
-    sheen(bx, by, bw, bhh, bhh / 2, 1, 0.55f, 24); // (light on a tinted one)
+    rrect(x, y + 8, w, bh, bh / 2.0f, pressed ? mix_col(bg, RGBA(0, 0, 0, 255), 0.25f) : bg);
+    sheen(x, y + 8, w, bh, bh / 2.0f, 1, 0.55f, 24); // (light on a tinted one)
   }
   int cy = y + 8 + bh / 2;
   float roll = 0; int la = 255; // (its name rolling up into place, the icon giving a turn)
-  if (popping) { float p = fminf(1, (frame_no - hpop_at) / 14.0f); roll = 10 * (1 - p) * (1 - p); la = (int)(255 * p); }
-  float isc = popping ? 1 + 0.25f * sinf(fminf(1, (frame_no - hpop_at) / 20.0f) * 3.14159f) : 1;
+  if (popping) { const float p = run(hpop_at, 22); roll = 12 * (1 - cv_out3(p)); la = (int)(255 * cv_out2(p)); }
+  float isc = popping ? 1 + 0.25f * cv_bump(cv_out2(run(hpop_at, 26))) : 1;
+  SOFT(popping);
   if (ic) { if (big || popping) icon_sc(ic, x + (big ? 25 : 22), cy, (big ? 1.25f : 1) * isc, TEXT); else icon(ic, x + 22, cy, TEXT); }
   int lx = x + (ic ? (big ? 44 : 38) : 16);
-  if (fixed_w > 0) text_fit(lx, (int)(cy + 6 + roll), with_alpha(TEXT, la), ts, label, w - (lx - x) - 14);
+  if (fixed_w > 0) text_fit(lx, cy + 6 + roll, with_alpha(TEXT, la), ts, label, w - (lx - x) - 14);
   else text(lx, cy + 6 + roll, with_alpha(TEXT, la), ts, label);
   *hit_out = hit(x, y + 4, w, bh + 8);
   if (*hit_out && ic) head_pop(ic); // (a tap; a button that does the same pops it too, where it's handled)
@@ -150,12 +157,13 @@ static void speed_poll(void) { // (each frame: the answer, once)
 // (its own screen, an address to open from a phone or a PC) and the speed test. It takes the input
 // before the screen under it does (wm_input, each frame before the screens draw) and is drawn over
 // everything (wm_draw, after them).
-static unsigned wm_at, wm_close_at;
+static unsigned wm_at;
+static Spring wm_sp; // (how far open it is, 0 to 1)
 static int wm_open_, wm_sel, wm_online;
 static float wm_x, wm_y; // (the button's foot, its middle)
 static void wm_open(float cx, float foot, int on) {
-  if (wm_open_) { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); return; }
-  wm_open_ = 1; wm_at = frame_no ? frame_no : 1; wm_close_at = 0; wm_sel = 0; wm_online = on; wm_x = cx; wm_y = foot;
+  if (wm_open_) { wm_open_ = 0; sfx(SFX_CLOSE); return; }
+  wm_open_ = 1; wm_at = now_at(); wm_sel = 0; wm_online = on; wm_x = cx; wm_y = foot;
   net_state_cached = -1;
   sfx(SFX_OPEN);
 }
@@ -165,7 +173,7 @@ static void wm_box(float *x, float *y) {
   *y = wm_y + 10;
 }
 static void wm_do(int k) {
-  wm_open_ = 0; wm_close_at = frame_no;
+  wm_open_ = 0;
   if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; screen = S_WIFI; }
   else speed_tap(wm_online);
 }
@@ -175,12 +183,12 @@ static void wm_input(void) {
   float x, y; wm_box(&x, &y);
   if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (k == wm_sel) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
   if (in.pressed & SCE_CTRL_CROSS) wm_do(wm_sel);
-  else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); }
+  else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) { wm_open_ = 0; sfx(SFX_CLOSE); }
   else if (in.tap) {
     int k = -1;
     for (int j = 0; j < 2; j++) if (hit((int)x + 8, (int)(y + 8 + j * WM_RH), WM_W - 16, WM_RH)) k = j;
     if (k >= 0) { wm_sel = k; wm_do(k); }
-    else { wm_open_ = 0; wm_close_at = frame_no; sfx(SFX_CLOSE); }
+    else { wm_open_ = 0; sfx(SFX_CLOSE); }
   }
   // (nothing else taken while it's up: the screen under it sees no input this frame)
   in.pressed = 0; in.tap = 0; in.touching = 0; in.moved = 0; in.flicked = 0; in.drag_dx = in.drag_dy = 0;
@@ -198,17 +206,14 @@ static void glass_orb(float cx, float cy, float r, unsigned col, const char *ic,
   icon_sc(ic, cx, cy, isc, RGBA(255, 255, 255, a));
 }
 static void wm_draw(void) {
-  float u;
-  if (wm_open_) u = fminf(1, (frame_no - wm_at) / 12.0f);
-  else if (wm_close_at && frame_no - wm_close_at < 8) u = 1 - (frame_no - wm_close_at) / 8.0f;
-  else return;
-  // (no overshoot, and everything in it moved with the box as one: nothing wobbles as it opens)
-  float e = ob_out(u);
-  int a = (int)(255 * fminf(1, u * 1.5f));
+  if (screen != S_LIBRARY && screen != S_WEB) { wm_open_ = 0; wm_sp = (Spring){0}; return; }
+  const float u = spring(&wm_sp, wm_open_, wm_open_ ? 0.27f : 0.36f, wm_open_ ? 0.76f : 1, 0.004f);
+  if (u <= 0.004f) return;
+  const int a = 255;
   float x, y; wm_box(&x, &y);
-  float h = 16 + 2 * WM_RH, sc = 0.92f + 0.08f * e, w = WM_W * sc, hh = h * sc;
-  float bx = wm_x + (x - wm_x) * sc, by = y - (1 - e) * 8; // (growing out of the button)
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 90 * a / 255));
+  const float sc = 1, w = WM_W, hh = 16 + 2 * WM_RH, bx = x, by = y;
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(90 * cv_01(u))));
+  GROUP(0, 0, 0.8f + 0.2f * u, wm_x, y - 9, u * 1.6f); // (growing out of the button, everything in it with it)
   rrect_round(bx, by + 6, w, hh, 20, RGBA(0, 0, 0, 80 * a / 255));
   rrect_round(bx - 1, by - 1, w + 2, hh + 2, 21, with_alpha(mix_col(SURF2, TEXT, 0.12f), a));
   rrect_round(bx, by, w, hh, 20, with_alpha(SURF, a));
@@ -218,16 +223,17 @@ static void wm_draw(void) {
   static const char *const T1[2] = {"Transfer over Wi-Fi", "Speed test"};
   const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "How fast this Wi-Fi is" : "Offline: turn Wi-Fi on first"};
   unsigned cols[2] = {RGBA(80, 160, 255, 255), RGBA(70, 200, 110, 255)};
-  static float sy_; if (u < 0.2f) sy_ = wm_sel;
-  sy_ += (wm_sel - sy_) * ease(0.3f);
-  rrect_round(bx + 8, by + 8 + sy_ * WM_RH * sc, w - 16, WM_RH * sc - 4, 16, with_alpha(mix_col(SURF2, ACC, 0.25f), (int)(a * e)));
+  const float sy_ = follow(key_of(2, 0, 0), wm_sel); // (the chosen one's place, going from one to the other)
+  SOFT(sy_ != wm_sel);
+  rrect_round(bx + 8, by + 8 + sy_ * WM_RH, w - 16, WM_RH - 4, 16, mix_col(SURF2, ACC, 0.25f));
   for (int j = 0; j < 2; j++) {
-    float e2 = wm_open_ ? ob_out((frame_no - wm_at - 3 - j * 3) / 10.0f) : 1, ry = by + (8 + j * WM_RH) * sc, ra = a * e2;
+    const float e2 = cv_out3(run(wm_at + 2 + j * 4, 18)), ry = by + 8 + j * WM_RH, ra = a;
+    GROUP(0, (1 - e2) * -10, 1, 0, 0, e2); // (one after the other)
     float mid = ry + (WM_RH / 2.0f - 2) * sc;
     glass_orb(bx + 36 * sc, mid, 19 * sc, cols[j], IC[j], 0.85f * sc, (int)ra);
     float tx = bx + 64 * sc;
-    text((int)(tx + 0.5f), (int)(ry + 24 * sc + 0.5f), with_alpha(TEXT, (int)ra), 17, T1[j]);
-    text_fit((int)(tx + 0.5f), (int)(ry + 44 * sc + 0.5f), with_alpha(DIM, (int)ra), 13, t2[j], (int)(w - 80));
+    text(tx, ry + 24, TEXT, 17, T1[j]);
+    text_fit(tx, ry + 44, DIM, 13, t2[j], (int)(w - 80));
   }
 }
 static int online_button(int right) {
@@ -263,24 +269,83 @@ static int sel_in_view(const void *grid, int sel, float scroll, float view_h) {
   for (int k = grid_first(g, scroll); k < g->n; k++) if (g->r[k].y >= scroll - 2) return k;
   return grid_first(g, scroll);
 }
+// A line with a number in it: when it changes, only the part of it that did rolls over to the new one, up for more
+// and down for less. Kept by a key of its own; x is where it begins (align 0), its middle (0.5) or its end (1).
+static void roll_text(unsigned key, float x, float y, unsigned col, int size, const char *s, float align) {
+  typedef struct { unsigned key, seen, at; int up; char now[40], was[40]; } Roll;
+  static Roll r[16];
+  int at = -1, old = 0;
+  for (int k = 0; k < 16; k++) { if (r[k].seen && r[k].key == key) at = k; if (r[k].seen < r[old].seen) old = k; }
+  if (at < 0 || drawn_no - r[at].seen > 2) { if (at < 0) at = old; memset(&r[at], 0, sizeof r[at]); r[at].key = key; snprintf(r[at].now, sizeof r[at].now, "%s", s); }
+  Roll *o = &r[at];
+  o->seen = drawn_no;
+  if (strncmp(o->now, s, sizeof o->now - 1)) { memcpy(o->was, o->now, sizeof o->was); snprintf(o->now, sizeof o->now, "%s", s); o->up = atoi(o->now) >= atoi(o->was) ? 1 : -1; o->at = now_at(); }
+  const float u = run(o->at, 15);
+  if (u >= 1) { o->at = 0; text((int)x - (int)(text_w(size, s) * align), y, col, size, s); return; }
+  const char *n = o->now, *w = o->was;
+  size_t nn = strlen(n), nw = strlen(w), p = 0, q = 0; // (p: as many the same from its start; q: from its end; whole letters)
+  while (p < nn && p < nw && n[p] == w[p]) p++;
+  while (p && ((unsigned char)n[p] & 0xC0) == 0x80) p--;
+  while (q < nn - p && q < nw - p && n[nn - 1 - q] == w[nw - 1 - q]) q++;
+  while (q && ((unsigned char)n[nn - q] & 0xC0) == 0x80) q--;
+  char a[40], b[40], c[40];
+  snprintf(a, sizeof a, "%.*s", (int)p, n); snprintf(b, sizeof b, "%.*s", (int)(nn - p - q), n + p); snprintf(c, sizeof c, "%.*s", (int)(nw - p - q), w + p);
+  const float e = cv_out3(u), wa = text_w(size, a), wm = cv_mix(text_w(size, c), text_w(size, b), e), lift = size * 0.75f * o->up;
+  SOFT(1);
+  x -= (wa + wm + text_w(size, n + nn - q)) * align;
+  text(x, y, col, size, a);
+  { GROUP(0, -lift * e, 1, 0, 0, 1 - e); text(x + wa, y, col, size, c); }
+  { GROUP(0, lift * (1 - e), 1, 0, 0, e); text(x + wa, y, col, size, b); }
+  text(x + wa + wm, y, col, size, n + nn - q);
+}
 // (a small button pressed: it squeezes in, springs back a little past its size and settles, and a ring
 //  of its colour spreads out from it and fades)
 static unsigned pop_at[8];
-static void pop_hit(int id) { pop_at[id] = frame_no ? frame_no : 1; }
+static void pop_hit(int id) { pop_at[id] = now_at(); }
 static float pop_sc_at(unsigned at) {
-  unsigned a = frame_no - at;
-  if (!at || a > 30) return 1;
-  float p = a / 30.0f;
-  if (p < 0.15f) return 1 - 0.2f * p / 0.15f;
+  const float p = run(at, 38);
+  if (p >= 1) return 1;
+  if (p < 0.15f) return 1 - 0.2f * cv_out2(p / 0.15f);
   float q = p - 0.15f;
   return 1 - 0.2f * expf(-q * 7) * cosf(q * 16);
 }
+// ---------- the light behind the chosen one of a few, side by side ----------
+// On its way to another its front edge goes first, so it stretches, and it draws together again as it gets there.
+typedef struct { Spring l, r; unsigned seen; } Slide; // (its two sides)
+static int slide_to(Slide *s, float x, float w) { // (1 while it's on its way)
+  const int here = s->seen && drawn_no - s->seen <= 2, right = x + w > s->r.x;
+  s->seen = drawn_no;
+  if (!here) { s->l = (Spring){x, 0}; s->r = (Spring){x + w, 0}; return 0; }
+  spring(&s->l, x, right ? 0.26f : 0.42f, 1, 0.2f); spring(&s->r, x + w, right ? 0.42f : 0.26f, 1, 0.2f);
+  return s->l.x != x || s->r.x != x + w;
+}
+// ---------- a page pulled down past its top ----------
+// The loading ring's dots come one by one as it's pulled; far enough, it pops, and let go then, the page is asked for
+// again: the ring goes on round, on its way to where it says the page is loading.
+#define PULL_FAR 46 // (a finger's 100 pixels: past the top the page follows it less than half as far)
+static struct { int armed; unsigned at, let_at; float y; } pull;
+static void pop_ring_at(unsigned at, float cx, float cy, float r, unsigned c);
+// (pos: the page's scroll; top: where it begins; may: it can be asked for. 1: let go far enough)
+static int pull_down(float pos, float top, int may) {
+  if (in.touching && may && pos < -1) {
+    const float f = cv_01(-pos / PULL_FAR);
+    if (f >= 1 && !pull.armed) { pull.armed = 1; pull.at = now_at(); sfx(SFX_TICK); }
+    else if (f < 0.85f) pull.armed = 0;
+    pull.y = top + 4 - pos / 2;
+    if (pull.armed) pop_ring_at(pull.at, W / 2, pull.y, 14, ACC);
+    GROUP(0, 0, (0.6f + 0.4f * f) * (pull.armed ? pop_sc_at(pull.at) : 1), W / 2, pull.y, 1);
+    spinner_part(W / 2, pull.y, 14, f);
+  } else if (!in.touching && pull.armed) { pull.armed = 0; pull.let_at = now_at(); return 1; }
+  return 0;
+}
+// (where the page's loading ring is now, on its way to `to`)
+static float pull_ring_y(float to) { return follow_from(key_of(24, 1, 1), pull.let_at && frame_no - pull.let_at < 8 ? pull.y : to, to, 0.17f); }
 static float pop_sc(int id) { return pop_sc_at(pop_at[id]); }
 static void pop_ring_at(unsigned at, float cx, float cy, float r, unsigned c) {
-  unsigned a = frame_no - at;
-  if (!at || a > 22) return;
-  float p = a / 22.0f, e = 1 - (1 - p) * (1 - p);
-  ring(cx, cy, r + 14 * e, 1.6f * (1 - p) + 0.4f, with_alpha(c, (int)(200 * (1 - p))));
+  const float p = run(at, 30), e = cv_out3(p);
+  if (p >= 1) return;
+  SOFT(1);
+  ring(cx, cy, r + 16 * e, 1.6f * (1 - p) + 0.4f, with_alpha(c, (int)(200 * (1 - p))));
   circle(cx, cy, r * (0.6f + 0.4f * e), with_alpha(c, (int)(50 * (1 - p))));
 }
 static void pop_ring(int id, float cx, float cy, float r, unsigned c) { pop_ring_at(pop_at[id], cx, cy, r, c); }
@@ -300,12 +365,11 @@ static int online_inset(int right) {
   inset_well(cx, cy, d * sc, c);
   { static int mark = -2; if (mark == -2) mark = icon_find("sec_wifi"); icon_at(mark, 0, cx, cy - 1, 30 * sc, c); }
   if (hit(x - 4, y - 6, d + 8, d + 12)) { in.tap = 0; pop_hit(0); wm_open(cx, y + d + 4, on); }
-  if (speed_state == 1) { float an = frame_no * 0.15f; circle(cx + cosf(an) * 18, cy + sinf(an) * 18, 2.2f, c); } // (measuring: a dot going round)
+  if (speed_state == 1) { SOFT(1); const float an = turning(42) * 6.2831853f; circle(cx + cosf(an) * 18, cy + sinf(an) * 18, 2.2f, c); } // (measuring: a dot going round)
   return d;
 }
 // The Library's corner: a quarter circle in the screen's top right, Your stats behind it (its bars),
 // and the connection's light on it, green or red, so the corner does both in the room of one button
-static unsigned stats_open_at; // (Your stats opened from the corner: when, for its opening)
 static int stats_corner(void) {
   const float R = 64; // (the taller row: the corner grows with it)
   int y0 = HDR_Y - 2; // (the header's top: tucked away with it)
@@ -329,7 +393,7 @@ static int stats_corner(void) {
   }
   // (its own touch: the corner, a little more than drawn)
   if (in.tap && in.tap_x >= W - R - 4 && in.tap_y < y0 + R + 4 && hypotf(W - in.tap_x, in.tap_y - y0) < R + 8) {
-    sfx(SFX_OPEN); stats_back = S_LIBRARY; screen = S_STATS; in.tap = 0; stats_open_at = frame_no ? frame_no : 1;
+    sfx(SFX_OPEN); stats_back = S_LIBRARY; screen = S_STATS; in.tap = 0;
   }
   return (int)R + 2;
 }

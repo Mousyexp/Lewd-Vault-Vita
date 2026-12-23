@@ -144,8 +144,7 @@ static void draw_browser_setup(void) {
     if (n && pys[sel] - want > ph_area - ph) want = pys[sel] - (ph_area - ph);
     if (n && pys[sel] < want) want = pys[sel];
     bs_scroll += (want - bs_scroll) * ease(0.35f); }
-  vita2d_set_clip_rectangle(wx + 4, py0 - 4, wx + ww - 4, py0 + ph_area + 4);
-  vita2d_enable_clipping();
+  clip_to(wx + 4, py0 - 4, wx + ww - 4, py0 + ph_area + 4);
   for (int i = 0; i < n; i++) {
     float x = pxs[i] + slide, y = py0 + pys[i] - bs_scroll;
     if (y + ph < py0 - 4 || y > py0 + ph_area + 4) continue;
@@ -167,7 +166,7 @@ static void draw_browser_setup(void) {
       in.tap = 0;
     }
   }
-  vita2d_disable_clipping();
+  clip_off();
   if (!n) text(px0, py0 + 26, DIM, 15, "No source of this kind is reachable now.");
   if (rows * (ph + pgap) - pgap > ph_area) { // (more below or above: a faint fade at that edge)
     if (bs_scroll > 2) grad(wx + 4, py0 - 4, ww - 8, 18, SURF, 200, 0, 0);

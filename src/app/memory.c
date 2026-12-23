@@ -4,7 +4,7 @@
 // (which of the screen's buffers are in use: see screen_tex)
 static int scr_shown(const vita2d_texture *v) {
   for (int k = 0; k < LC_KEPT; k++) if (lc_cache[k].t == v) return 1; // (a comic's pages: all four wanted, none taken for another)
-  return v == big_tex || v == fade_tex || v == wv_tex || v == vfine.t || v == wfine.t;
+  return v == big_tex || v == fade_tex || v == wv_tex || v == waside.t || v == lfly.tex || v == wfly.tex || v == vfine.t || v == wfine.t;
 }
 static int scr_cached(const vita2d_texture *v) { return bigc_tex[0] == v || bigc_tex[1] == v; }
 static void scr_uncache(const vita2d_texture *v) { for (int c = 0; c < 2; c++) if (bigc_tex[c] == v) { bigc_tex[c] = NULL; bigc_item[c] = -1; } }
@@ -50,7 +50,8 @@ static void area_release(int a) {
       scr_set_free(0);
       break;
     case A_WEBVIEW: // (the Browser's full view: its picture went when it closed; the screen buffers)
-      if (!wv_tex && !wv_in.t) scr_set_free(1);
+      waside_drop();
+      if (!wv_tex && !wv_in.t && !wfly.tex) scr_set_free(1);
       break;
     case A_WEB: // (the previews: whose they were is forgotten, so what's on screen is asked for again)
       tray_release(&web_tray);
@@ -77,7 +78,7 @@ static void area_release(int a) {
     case A_SETTINGS: if (wheel_tex) { free_later(wheel_tex); wheel_tex = NULL; } break;
   }
 }
-static unsigned area_frame[A_N]; // (the frame each part was last on screen)
+static unsigned area_frame[A_N]; // (the frame each part was last drawn in)
 #ifdef LV_TESTKIT
 static int test_lowmem;      // (the test kit's memory test: memory said to be short everywhere)
 static unsigned tk_released; // (parts that gave their memory back, counted for its report)
@@ -90,7 +91,7 @@ static int release_hidden(const char *why, int at_once) {
   int linked = a == A_WEBVIEW ? (wv_back == S_VIDEOS ? A_VIDEOS : A_WEB) : (a == A_VIEWER || a == A_SETTINGS) ? A_LIB : screen == S_CLEAN ? A_VIEWER : -1; // (the clean-up shows the full view's picture)
   for (int k = A_LIB; k < A_N; k++) {
     if (k == a || k == linked || !area_held[k]) continue;
-    free_backdate = at_once && frame_no - area_frame[k] >= 3 ? 3 : 0;
+    free_backdate = at_once && drawn_no - area_frame[k] >= 3 ? 3 : 0;
     area_release(k);
     free_backdate = 0;
     area_held[k] = 0;
@@ -130,6 +131,7 @@ static void make_room(size_t need) { if (mem_short(need)) release_hidden("making
 static void shed_here(void) {
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
   web_shed();
+  turns_free();
   lv_video_pool_trim();
   free_due();
   LOG("lean: the screen shown let go of what it kept ahead\n");
@@ -139,8 +141,8 @@ static void shed_here(void) {
 }
 static void janitor(void) {
   int a = area_of(screen);
-  area_held[a] = 1; area_frame[a] = frame_no;
-  if (frame_no % 10) return; // (six times a second)
+  area_held[a] = 1; area_frame[a] = drawn_no;
+  if (!every(10)) return; // (six times a second)
   drive_reap();
   if (!mem_short(24u << 20)) return;
   release_hidden("memory short", 1);

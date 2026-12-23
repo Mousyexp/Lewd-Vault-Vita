@@ -23,96 +23,6 @@ static vita2d_texture *pic_copy(vita2d_texture *c, int maxs) {
   return t;
 }
 
-// A window's backdrop: what was on screen, blurred, then dimmed. The frame on the display when the
-// window opened is read once (a few ms), shrunk eight times by averaging, blurred once more there,
-// and drawn stretched back with smooth filtering: a soft frosted copy behind it.
-#define BLUR_W 240
-#define BLUR_H 136
-static vita2d_texture *blur_tex;
-static unsigned blur_last;
-static void blur_snap(void) {
-  // (the frame the display was given last: a whole one, and nothing's drawn into it before this one is
-  //  handed over. Not the last one drawn (vita2d_get_current_fb): the GPU may still be at it, the copy came
-  //  out in bands, and it can't be waited for here, in the middle of a frame's drawing: sceGxmFinish isn't
-  //  for there, and Vita3K then lost what the frame had drawn so far, and could crash)
-  SceDisplayFrameBuf on;
-  memset(&on, 0, sizeof on);
-  on.size = sizeof on;
-  if (sceDisplayGetFrameBuf(&on, SCE_DISPLAY_SETBUF_NEXTFRAME) < 0 || !on.base || on.width < W || on.height < H) return;
-  const uint32_t *fb = on.base;
-  const size_t stride = on.pitch; // (vita2d's: 960)
-  // (the same screen as the last blur, as when a menu is opened again or Filter follows Sort: that
-  //  blur, as it is; 256 pixels looked at to know)
-  static uint32_t blur_fp;
-  uint32_t fp = 2166136261u;
-  for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) { fp ^= fb[(size_t)(y * 34 + 17) * stride + x * 60 + 30]; fp *= 16777619u; }
-  if (blur_tex && fp == blur_fp) return;
-  blur_fp = fp;
-  if (!blur_tex) {
-    blur_tex = tex_new(BLUR_W, BLUR_H);
-    if (!blur_tex) return;
-    vita2d_texture_set_filters(blur_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  }
-  // (a quarter each way, four pixels of each 4x4 block averaged (the display's memory isn't cached:
-  //  reading all sixteen was most of the time this took); three box passes across and three down come
-  //  out as a smooth Gaussian, no blocks or streaks when stretched back)
-  static uint16_t ch[3][BLUR_W * BLUR_H], tmp[BLUR_W * BLUR_H];
-  for (int by = 0; by < BLUR_H; by++) {
-    const uint32_t *r1 = fb + (size_t)(by * 4 + 1) * stride, *r3 = r1 + 2 * stride;
-    for (int bx = 0; bx < BLUR_W; bx++) {
-      uint32_t c0 = r1[bx * 4], c1 = r1[bx * 4 + 2], c2 = r3[bx * 4 + 1], c3 = r3[bx * 4 + 3];
-      unsigned r = (c0 & 255) + (c1 & 255) + (c2 & 255) + (c3 & 255);
-      unsigned g = ((c0 >> 8) & 255) + ((c1 >> 8) & 255) + ((c2 >> 8) & 255) + ((c3 >> 8) & 255);
-      unsigned b = ((c0 >> 16) & 255) + ((c1 >> 16) & 255) + ((c2 >> 16) & 255) + ((c3 >> 16) & 255);
-      int i = by * BLUR_W + bx;
-      ch[0][i] = (uint16_t)(r * 64); ch[1][i] = (uint16_t)(g * 64); ch[2][i] = (uint16_t)(b * 64); // (x256 fixed point)
-    }
-  }
-  const int R = 3; // (each pass: 7 wide; the /7 below is a multiply)
-  for (int c = 0; c < 3; c++) {
-    uint16_t *a = ch[c];
-    for (int it = 0; it < 3; it++) {
-      for (int y = 0; y < BLUR_H; y++) { // across: a running sum
-        const uint16_t *row = a + y * BLUR_W;
-        unsigned sum = 0;
-        for (int d = -R; d <= R; d++) sum += row[d < 0 ? 0 : d];
-        for (int x = 0; x < BLUR_W; x++) {
-          tmp[y * BLUR_W + x] = (uint16_t)(((uint64_t)sum * 9363) >> 16); // (/7: the Cortex-A9 has no divide instruction)
-          int out = x - R < 0 ? 0 : x - R, in = x + R + 1 >= BLUR_W ? BLUR_W - 1 : x + R + 1;
-          sum += row[in] - row[out];
-        }
-      }
-      for (int x = 0; x < BLUR_W; x++) { // down
-        unsigned sum = 0;
-        for (int d = -R; d <= R; d++) sum += tmp[(d < 0 ? 0 : d) * BLUR_W + x];
-        for (int y = 0; y < BLUR_H; y++) {
-          a[y * BLUR_W + x] = (uint16_t)(((uint64_t)sum * 9363) >> 16);
-          int out = y - R < 0 ? 0 : y - R, in = y + R + 1 >= BLUR_H ? BLUR_H - 1 : y + R + 1;
-          sum += tmp[in * BLUR_W + x] - tmp[out * BLUR_W + x];
-        }
-      }
-    }
-  }
-  uint8_t *d = vita2d_texture_get_datap(blur_tex);
-  unsigned ds = vita2d_texture_get_stride(blur_tex);
-  for (int y = 0; y < BLUR_H; y++) {
-    uint32_t *o = (uint32_t *)(d + (size_t)y * ds);
-    for (int x = 0; x < BLUR_W; x++) { int i = y * BLUR_W + x; o[x] = RGBA(ch[0][i] >> 8, ch[1][i] >> 8, ch[2][i] >> 8, 255); }
-  }
-}
-// (call first thing when drawing a window, each frame it's up; a: how dark over the blur, 0-255;
-//  fade: 0-1 as it comes in)
-static int backdrop_light; // (set by a window for one call: half the blur, a third of the dim; the filter and sort menus)
-static void popup_backdrop(int a, float fade) {
-  if (frame_no - blur_last > 3) blur_snap(); // (just opened: what's behind it now. The display can be three frames behind: a window closed since then could still be on it)
-  blur_last = frame_no;
-  if (fade > 1) fade = 1;
-  float bl = 1;
-  if (backdrop_light) { bl = 0.45f; a /= 3; backdrop_light = 0; }
-  if (blur_tex) vita2d_draw_texture_tint_scale(blur_tex, 0, 0, (float)W / BLUR_W, (float)H / BLUR_H, RGBA(255, 255, 255, (int)(255 * fade * bl)));
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(a * fade)));
-}
-
 static vita2d_texture *big_tex;
 static vita2d_texture *upload(const LvPixels *px);
 static void free_later(vita2d_texture *t);
@@ -124,7 +34,7 @@ static vita2d_texture *scr_buf[6];
 static vita2d_texture scr_view[6];
 static int scr_next[2];
 static unsigned scr_used[6]; // (the frame each was last drawn in)
-static void scr_stamp(const vita2d_texture *t) { if (t >= scr_view && t < scr_view + 6) scr_used[t - scr_view] = frame_no; }
+static void scr_stamp(const vita2d_texture *t) { if (t >= scr_view && t < scr_view + 6) scr_used[t - scr_view] = drawn_no; }
 static int scr_shown(const vita2d_texture *v);  // (the one shown, fading, or the Browser's)
 static int scr_cached(const vita2d_texture *v); // (kept for later: the viewer's either side, the reader's pages)
 static void scr_uncache(const vita2d_texture *v);
@@ -141,7 +51,7 @@ static vita2d_texture *screen_tex(int set, int w, int h) {
   for (int j = 0; j < 3; j++) {
     int c = set * 3 + (scr_next[set] + j) % 3;
     vita2d_texture *v = &scr_view[c];
-    if (scr_buf[c] && (frame_no - scr_used[c] < 2 || scr_shown(v))) continue;
+    if (scr_buf[c] && (drawn_no - scr_used[c] < 2 || scr_shown(v))) continue;
     if (!scr_buf[c] || !scr_cached(v)) { k = c; break; }
     if (kc < 0) kc = c;
   }
@@ -156,7 +66,7 @@ static vita2d_texture *screen_tex(int set, int w, int h) {
   vita2d_texture *v = &scr_view[k];
   *v = *scr_buf[k];
   sceGxmTextureInitLinearStrided(&v->gxm_tex, vita2d_texture_get_datap(scr_buf[k]), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, stride);
-  scr_used[k] = frame_no; // (spoken for while it's being filled)
+  scr_used[k] = drawn_no; // (spoken for while it's being filled)
   return v;
 }
 // A picture on its way into its texture, some rows a frame: a comic's page as wide as the screen is 5 MB,
@@ -257,11 +167,20 @@ static Tray lib_tray = {.gone = lib_gone};
 static vita2d_texture *thumb_of(int i) {
   Pic *p = tray_pic(&lib_tray, slot_of, i);
   if (!p) return NULL;
-  p->used = frame_no;
+  p->used = drawn_no;
   return &p->tex;
 }
 // (how far it has come up from its loading card: 0 just come, 1 a moment later)
-static float thumb_in(int i) { const Pic *p = tray_pic(&lib_tray, slot_of, i); return p && frame_no - p->at < 12 ? (frame_no - p->at) / 12.0f : 1; }
+static float pic_in(const Pic *p) { return p ? cv_soft(run(p->at, 16)) : 1; }
+static float thumb_in(int i) { return pic_in(tray_pic(&lib_tray, slot_of, i)); }
+// (each item's key: the list of its cells, that goes with it wherever it's moved in the vault's list)
+static uintptr_t item_key(int i) { return (uintptr_t)vault.items[i].cells; }
+static void item_keys(int from) {
+  uintptr_t *k = realloc(tkey, (vault.n + 1) * sizeof *k);
+  if (!k) { tkeys = 0; return; }
+  tkey = k; tkeys = vault.n;
+  for (int i = from; i < vault.n; i++) tkey[i] = item_key(i);
+}
 // The full view's picture: on its way into its texture, and there (t NULL: it couldn't be read)
 static struct { Stage s; int item, gen, vgen; } big_in;
 static Fine *big_fine; static int big_fine_w, big_fine_h; // (whose finer copy ask_big was asked for last, and how big)

@@ -37,7 +37,7 @@ static void accent_follow(void) {
   int item = -1;
   if (screen == S_VIEWER && vk >= 0 && vk < nshown) item = shown[vk];
   else if (screen == S_LIBRARY && sel >= 0 && sel < nshown) item = shown[sel];
-  if (item != last_item && frame_no % 4 == 0) {
+  if (item != last_item && drawn_no % 4 == 0) {
     float h, sat;
     vita2d_texture *t = item >= 0 ? thumb_of(item) : NULL;
     if (item < 0) { has = 0; last_item = item; }

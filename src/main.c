@@ -73,6 +73,7 @@
 // their own (CMakeLists.txt).
 #include "app/base.c"
 #include "app/theme.c"
+#include "app/motion.c"
 #include "app/ink.c"
 #include "app/light.c"
 #include "app/text.c"
@@ -84,6 +85,9 @@
 #include "app/pools.c"
 #include "app/input.c"
 #include "app/screens.c"
+#include "app/turns.c"
+#include "app/cards.c"
+#include "app/flight.c"
 #include "app/writer.c"
 #include "app/undo.c"
 #include "app/achievements.c"
@@ -130,6 +134,42 @@
 #include "app/testkit.c"
 #endif
 
+// What's said (say()), a glass pill over the tab bar: it springs up and opens to its words' width, goes over to
+// another message without closing, and sinks back when it has been read
+static void message_draw(void) {
+  static Spring up_sp; static unsigned was_at;
+  const int on = frame_no + 8 < message_until && screen != S_COVER && screen != S_CALC;
+  if (screen == S_COVER || screen == S_CALC || undo_t > 0.01f) up_sp = (Spring){0}; // (a delete's pill, in the same place: only that)
+  const float up = undo_t > 0.01f ? 0 : spring(&up_sp, on, on ? 0.27f : 0.3f, on ? 0.7f : 1, 0.004f);
+  if (up <= 0.004f) { was_at = 0; return; }
+  // (an icon at its front, from what it says: done, a problem, something going, a heart, the battery saver)
+  const char *mi = NULL;
+  int errk = err_at && (int)(err_at - message_at) >= -1 && (int)(err_at - message_at) <= 1 ? err_kind : 0; // (2 went wrong, 1 not allowed)
+  if (errk == 2) mi = "alert";
+  else if (errk == 1) mi = "info";
+  else if (strstr(message, "Unlocked") || strstr(message, "lock off")) mi = "unlock";
+  else if (strstr(message, "lock") && !strstr(message, "unlock to")) mi = "lock";
+  else if (strstr(message, "Battery saver")) mi = "eco";
+  else if (strstr(message, "Deleting") || strstr(message, "Moving")) mi = "hourglass";
+  else if (strstr(message, "can't") || strstr(message, "couldn't") || strstr(message, "isn't") || strstr(message, "ailed") || strstr(message, "Still no") || strstr(message, "No ") == message || strstr(message, "rror")) mi = "info";
+  else if (strstr(message, "Favourites") && !strstr(message, "out of")) mi = "heart_fill";
+  else if (strstr(message, "Saved") || strstr(message, "Deleted") || strstr(message, "Moved") || strstr(message, "ready") || strstr(message, "Unlocked") || strstr(message, "Done") || strstr(message, "done")) mi = "check";
+  const float want = text_w(16, message) + 44 + (mi ? 28 : 0);
+  // (from two thirds of its width as it comes up; from the last one's, when that's still there)
+  const float w = roundf(follow_from(key_of(16, 1, 1), want * 0.66f, want, 0.36f)), x = floorf(W / 2 - w / 2), y = H - BAR - 58 - roundf(follow(key_of(16, 2, 1), foot_no == drawn_no ? foot_h : 0));
+  const unsigned said = was_at && was_at != message_at ? message_at : 0; // (another one, while this one's up: its words come in alone)
+  if (!was_at) was_at = message_at;
+  const float words = said ? cv_out2(run(said, 14)) : 1, sa = errk == 2 ? run(message_at, 26) : 1; // (went wrong: a little shake, as a no)
+  GROUP((sa < 1 ? sinf(sa * 38) * 6 * (1 - sa) : 0), (1 - up) * 30, 0.88f + 0.12f * up, W / 2, y + 20, up * 1.3f);
+  rrect_round(x, y + 3, w, 40, 20, RGBA(0, 0, 0, 80));
+  rrect_round(x, y, w, 40, 20, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), 221));
+  rrect_round(x + 1, y, w - 2, 40, 20, with_alpha(TEXT, 26));
+  rrect_round(x + 2, y + 1, w - 4, 38, 19, with_alpha(mix_col(SURF2, ACC, 0.2f), 221));
+  rrect_round(x + 8, y + 2, w - 16, 15, 7.5f, with_alpha(TEXT, 15));
+  CLIP(x + 6, y - 10, x + w - 6, y + 50);
+  if (mi) icon_pop(mi, x + 26, y + 20, cv_back(run(message_at, 20)), with_alpha(errk == 2 ? RGBA(255, 110, 110, 255) : mi[0] == 'i' ? ACC2 : ACC, 240));
+  { GROUP(0, (1 - words) * 12, 1, 0, 0, words); text_center(W / 2 + (mi ? 14 : 0), y + 26, with_alpha(TEXT, 240), 16, message); }
+}
 static void janitor(void);
 static void warm_icons(void);
 static void accent_follow(void);
@@ -231,17 +271,7 @@ int main(void) {
 
   unsigned idle_save = 0;
   for (;;) {
-    frame_no++;
-    {
-      static uint64_t last;
-      uint64_t t = sceKernelGetProcessTimeWide();
-      float f = last ? (t - last) / 16666.7f : 1;
-      ft = f < 0.75f ? 1 : f > 4 ? 4 : f; // (a long pause, a suspend: as one slow frame, not a jump)
-      frame_len_ms = last ? (t - last) / 1000.0f - (idle_beat ? 16.667f : 0) : 16.667f; // (as it was: the test kit's measures)
-      if (ft < 1.15f) ft = 1; // (60 fps, give or take: exactly the same as before)
-      last = t;
-      frame_t0 = t;
-    }
+    clock_on(sceKernelGetProcessTimeWide());
 #ifdef LV_DEBUG
     uint64_t perf_t0 = sceKernelGetProcessTimeWide();
 #endif
@@ -250,7 +280,7 @@ int main(void) {
     // (frames with nothing pressed, touched or still moving: the card writes wait for these, so the
     //  text of a big index is never built while a finger or a scroll is moving)
     static unsigned still_frames;
-    if (in.now || in.touching || fabsf(scroll_v) > 0.5f || fabsf(wscroll_v) > 0.5f) still_frames = 0; else still_frames++;
+    if (in.now || in.touching || fabsf(scroll_v) > 0.5f || fabsf(wscroll_v) > 0.5f) still_frames = 0; else still_frames += beats;
     int still = still_frames > 20 && !fade_tex; // (nor while a slideshow fades)
     rear_apply(); // (the rear touchpad: what each half does)
     PT("read_input");
@@ -298,7 +328,7 @@ int main(void) {
     //  looked at twice a second, not every frame)
     // (and only when the app itself didn't run meanwhile: a frame that hung for seconds (the memory card
     //  busy, a slow page) isn't a sleep; it put the PIN pad up in the middle of things)
-    if (frame_no % 30 == 0) {
+    if (every(30)) {
       static time_t last_wall;
       static uint64_t last_run;
       time_t now_wall = time(NULL);
@@ -376,7 +406,7 @@ int main(void) {
     msave_take();
     conv_take();
     favs_drive_take();
-    if (frame_no % 30 == 0 && screen != S_WEBVIEW) plain_wipe_try();
+    if (every(30) && screen != S_WEBVIEW) plain_wipe_try();
     // (filtered and sorted again: at once where the Library shows; elsewhere, a chapter or a Wi-Fi batch
     //  coming in, at most every 3/4 s: a big vault's sort isn't done frame after frame)
     static unsigned refilter_last;
@@ -393,10 +423,9 @@ int main(void) {
     if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;
     { static int was_store; if (store_state == 2 && was_store != 2 && cfg.sort == 10) refilter(); was_store = store_state; }
     // (the header and the tab bar: tucked only while the Library or the Browser scrolls down)
-    if (screen != S_LIBRARY && screen != S_WEB && screen != S_SETTINGS) chrome_target = 0;
-    chrome_hide += (chrome_target - chrome_hide) * ease(0.42f); // (snappy)
-    if (fabsf(chrome_target - chrome_hide) < 0.01f) chrome_hide = chrome_target;
-    if (frame_no % 30 == 0) la_poll_events();
+    if (screen != S_LIBRARY && screen != S_WEB && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
+    { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
+    if (every(30)) la_poll_events();
     if (wf_run && screen != S_WIFI && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
 
     // the keyboard's answer
@@ -492,17 +521,22 @@ int main(void) {
     // (sceAvPlayer swaps internal frame pointers on acquisition: sync GPU before acquiring its next frame.
     //  FFmpeg/SceVideodec uses lockstep retiring ring slots and needs no per-frame GPU pipeline stall.)
     if (lv_video_needs_gpu_sync(vid) || lv_video_needs_gpu_sync(wv_vid)) vita2d_wait_rendering_done();
+    static int page_was = -1; // (the page this frame was to draw, as of the end of the last one)
+    if (page_was >= 0 && screen != page_was) turn_start(page_was, screen); // (changed between the two)
+    blur_take();
     vc_frame = NULL; // (each frame, set again by the screen that plays a video: never a closed one's)
     vita2d_start_drawing();
     // (vita2d starts every frame's vertices at the beginning of one pool, while the GPU may still be
     //  drawing the frame before from it (up to two frames are queued): its shapes came out garbled.
     //  So each frame starts in its own third of the pool, in turn: a third isn't written again until
     //  the frame drawn from it is done. A frame uses ~100 KB of the ~1.3 MB a third has.)
-    if (frame_no % 3) vita2d_pool_malloc((frame_no % 3) * (POOL_SIZE / 3));
+    if (drawn_no % 3) vita2d_pool_malloc((drawn_no % 3) * (POOL_SIZE / 3));
+    grp_reset(); clip_reset();
     vita2d_clear_screen();
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
-    int drawing = screen; // (the screen this frame draws: a new one fades in, below)
+    const int drawing = screen; // (the screen this frame draws)
     if (screen != S_LIBRARY && (lp_vid || lp_old || lp_gen >= 0)) lib_preview_drop(); // (the Library's preview: only while it's there)
+    { GROUP_TO(turn_page()); // (a new page, on its way to its place: turns.c)
     switch (screen) {
       case S_PICK: if (!cfg.onboarded) draw_onboarding(); else draw_pick(); break;
       case S_LOCKED: draw_locked(); break;
@@ -533,20 +567,12 @@ int main(void) {
       case S_WEBVIEW: draw_webview(); break;
       case S_COVER: draw_cover_screen(); if (in.tap) { screen = cover_return; } break;
     }
-    { // (a screen come to: it fades up out of the background, quickly. Not between the bar's tabs (they
-      //  slide), nor to or from the cover, the calculator, the PIN, the full view or the reader (their own, or instant))
-      static int last = -1; static unsigned at;
-      if (drawing != last) {
-        int keep = screen, ta, tb;
-        screen = last; ta = tab_of_screen(); screen = drawing; tb = tab_of_screen(); screen = keep;
-        static const int OWN[] = {S_COVER, S_CALC, S_PIN, S_VIEWER, S_READER, S_UNLOCKING, S_LOCKED};
-        int skip = last < 0 || (ta >= 0 && tb >= 0 && ta != tb);
-        for (unsigned k = 0; k < sizeof OWN / sizeof *OWN; k++) skip |= drawing == OWN[k] || last == OWN[k];
-        if (!skip) at = frame_no ? frame_no : 1;
-        last = drawing;
-      }
-      if (at && frame_no - at < 12 && screen == drawing) { float u = (frame_no - at) / 12.0f; vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(230 * (1 - u) * (1 - u)))); }
-    }
+    } // (its group's)
+    clip_reset();
+    if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }
+    else turn_old();
+    win_end(screen != drawing || page_was != drawing);
+    page_was = screen;
     wm_draw(); // (the Wi-Fi button's bubble, over everything)
     ob_confetti_draw(); // (the welcome page's hearts, flying on as it gives way)
     fav_pop_draw(); // (a favourite just added: its hearts)
@@ -565,51 +591,19 @@ int main(void) {
       int left = lv_trash_left;
       if (left > 20 && (trash_shown || frame_no >= message_until)) {
         snprintf(message, sizeof message, lv_trash_good ? "Deleting the files \u00b7 %d left" : "Moving the files to the trash \u00b7 %d left", left);
-        if (!trash_shown) { trash_shown = 1; message_until = frame_no + 150; }
+        if (!trash_shown) { trash_shown = 1; message_until = frame_no + 150; message_at = now_at(); }
         else if (message_until < frame_no + 120) message_until = frame_no + 120;
       } else if (trash_shown && left <= 20) {
         trash_shown = 0;
         snprintf(message, sizeof message, "%s", lv_trash_good ? "Deleted" : "Moved to the trash");
-        message_until = frame_no + 60;
+        message_until = frame_no + 60; message_at = now_at();
       }
     }
     undo_draw();
     batt_draw();
     cel_draw();
-    if (frame_no < message_until && screen != S_COVER && screen != S_CALC && undo_t <= 0.01f) {
-      // (an icon at its front, from what it says: done, a problem, something going, a heart, the battery saver)
-      const char *mi = NULL;
-      int errk = err_at && (int)(err_at - message_at) >= -1 && (int)(err_at - message_at) <= 1 ? err_kind : 0; // (2 went wrong, 1 not allowed)
-      if (errk == 2) mi = "alert";
-      else if (errk == 1) mi = "info";
-      else if (strstr(message, "Unlocked") || strstr(message, "lock off")) mi = "unlock";
-      else if (strstr(message, "lock") && !strstr(message, "unlock to")) mi = "lock";
-      else if (strstr(message, "Battery saver")) mi = "eco";
-      else if (strstr(message, "Deleting") || strstr(message, "Moving")) mi = "hourglass";
-      else if (strstr(message, "can't") || strstr(message, "couldn't") || strstr(message, "isn't") || strstr(message, "ailed") || strstr(message, "Still no") || strstr(message, "No ") == message || strstr(message, "rror")) mi = "info";
-      else if (strstr(message, "Favourites") && !strstr(message, "out of")) mi = "heart_fill";
-      else if (strstr(message, "Saved") || strstr(message, "Deleted") || strstr(message, "Moved") || strstr(message, "ready") || strstr(message, "Unlocked") || strstr(message, "Done") || strstr(message, "done")) mi = "check";
-      int w = text_w(16, message) + 44 + (mi ? 28 : 0);
-      int a = message_until - frame_no < 20 ? (message_until - frame_no) * 12 : 240;
-      // (it rises in over a few frames, a glass pill, and fades as it goes)
-      float in_t = fminf(1, (frame_no - (message_until - 150)) / 12.0f);
-      in_t = 1 - (1 - in_t) * (1 - in_t);
-      int ty = H - BAR - 58 + (int)((1 - in_t) * 18);
-      a = (int)(a * in_t);
-      // (as it lands it squashes a little, wide and flat, then stretches back: soft, like a drop)
-      float st = fminf(1, (frame_no - (message_until - 150)) / 22.0f), wob = sinf(st * 3.14159f * 2) * (1 - st);
-      float pw = w * (1 + 0.08f * wob), ph = 40 * (1 - 0.12f * wob), px = W / 2 - pw / 2, py = ty + (40 - ph);
-      { float sa = frame_no - message_at; if (errk == 2 && sa < 20) px += sinf(sa * 1.9f) * 5 * (1 - sa / 20); } // (went wrong: a little shake, as a no)
-      rrect_round(px, py + 3, pw, ph, ph / 2, RGBA(0, 0, 0, a / 3));
-      rrect_round(px, py, pw, ph, ph / 2, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 235 / 255));
-      rrect_round(px + 1, py, pw - 2, ph, ph / 2, with_alpha(TEXT, a / 9));
-      rrect_round(px + 2, py + 1, pw - 4, ph - 2, ph / 2 - 1, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 235 / 255));
-      rrect_round(px + 8, py + 2, pw - 16, ph * 0.37f, ph * 0.19f, with_alpha(TEXT, a / 16));
-      if (mi) { float ie = ob_back(fminf(1, (frame_no - (message_until - 150)) / 14.0f)); icon_pop(mi, px + 26, py + ph / 2, ie, with_alpha(errk == 2 ? RGBA(255, 110, 110, 255) : mi[0] == 'i' ? ACC2 : ACC, a)); }
-      text_center((int)(px + pw / 2) + (mi ? 14 : 0), (int)(py + ph / 2 + 6), with_alpha(TEXT, a), 16, message);
-    }
+    message_draw();
     ev_watch();
-    sheet_cover_draw();
     if (beat_at && frame_no - beat_at < 64) { // (a heart given: the screen beats pink twice, lub-dub)
       float u = (frame_no - beat_at) / 64.0f, b = 0;
       float p1 = u / 0.18f, p2 = (u - 0.28f) / 0.18f;
@@ -619,14 +613,6 @@ int main(void) {
       vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(95 * b)));
       heart(W / 2, H / 2, 40 + 30 * b, RGBA(255, 120, 170, (int)(170 * b)));
     } else beat_at = 0;
-    // (Your stats opened from the Library's corner: the corner's circle grows over the screen, then
-    //  thins away to show the page)
-    if (screen == S_STATS && stats_open_at && frame_no - stats_open_at < 26) {
-      float u = (frame_no - stats_open_at) / 26.0f, e = 1 - (1 - u) * (1 - u) * (1 - u);
-      float rr = 58 + e * 1150;
-      int a = (int)(255 * (1 - u) * (1 - u));
-      circle(W, HDR_Y - 2, rr, with_alpha(mix_col(with_alpha(SURF2, 255), ACC, 0.18f), a));
-    } else if (screen != S_STATS) stats_open_at = 0;
     speed_poll();
     rear_sign_draw();
     ev_sign_draw();
@@ -669,12 +655,14 @@ int main(void) {
     scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); scr_stamp(vfine.t); scr_stamp(wfine.t); // (drawn, or may have been: not written over for two frames)
     vita2d_end_drawing();
     vita2d_common_dialog_update();
-    // (idle: nothing pressed, touched or moving for two seconds (a fling's slow end long over), and nothing playing: a frame
-    //  every other beat, half the drawing and half the power. The moment anything is touched or pressed it's every beat again)
+    // (idle: nothing pressed or touched for two seconds, nothing playing, and nothing in the picture moving: the
+    //  same one is drawn every other beat, half the work and half the power. The moment anything moves it's every
+    //  beat again, so no motion is ever shown at half its frames; only in the battery saver do the things that
+    //  float or breathe for ever make do with that)
     {
       int playing = vid || wv_vid || lp_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
                     || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
-      idle_beat = !playing && still_frames > (eco_on ? 45u : 120u); // (the battery saver: idle after under a second)
+      idle_beat = !playing && still_frames > (eco_on ? 45u : 120u) && live_no != drawn_no && (eco_on || float_no != drawn_no);
       if (idle_beat) sceDisplayWaitVblankStartCB();
     }
     sceDisplayWaitVblankStartCB(); // (the frame's wait, letting callbacks run: vita2d's own is off)

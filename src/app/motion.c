@@ -1,0 +1,255 @@
+// Motion: the clock everything moves by, and whole parts of a screen moved, grown or faded as one.
+// (part of main.c's one translation unit: #included there, in order; see main.c)
+#include "curves.h"
+#include <psp2/gxm.h>
+// ---------- the clock ----------
+// Everything goes by the screen's own frames, 60 a second (59.94), whether the app drew one for each of them or
+// not: a frame that took two moves things twice as far, and nothing is ever slowed down or cut short by it.
+#define BEAT_US 16683.35
+static unsigned frame_no;  // the screen's frames gone by: the time, for all that moves and for every timer
+static unsigned drawn_no;  // the frames drawn: for what's about the drawing itself (what the GPU may still read)
+static unsigned beats = 1; // how many of the screen's the last one drawn took: 1 at full speed, never more than 4
+static float ft = 1;       // (the same, to reckon with)
+static float frame_len_ms = 16.667f; // (the last frame's length, uncapped)
+static int idle_beat;      // (the last frame waited a beat more on purpose: idle; not a slow frame)
+static uint64_t frame_t0;  // (when this frame's work began)
+static void clock_on(uint64_t now) {
+  static uint64_t last;
+  static double over; // (what the whole frames counted so far fell short by, or went past: made up for by the next ones)
+  const double gone = last && now > last ? (double)(now - last) : BEAT_US; // (a clock set back: as one frame)
+  double n = fmin(4, gone / BEAT_US + over); // (a long wait, a sleep: as one slow frame, not a jump)
+  const int k = n < 1 ? 1 : (int)(n + 0.5);
+  over = fmin(0.5, fmax(-0.5, n - k));
+  frame_len_ms = gone / 1000.0 - (idle_beat ? 16.667 : 0); // (as it was: the test kit's measures)
+  last = frame_t0 = now;
+  beats = (unsigned)k; ft = (float)k;
+  frame_no += beats; drawn_no++;
+}
+// Whether this frame has done enough: pictures that came in wait for the next one, so a batch of
+// them never makes one frame late (the first each frame always goes in: they keep coming)
+static int frame_busy(void) { return sceKernelGetProcessTimeWide() - frame_t0 > 5000; }
+// Once every n of the screen's frames (never skipped over by a frame that took two)
+static int every(unsigned n) { return frame_no / n != (frame_no - beats) / n; }
+// n of the screen's frames gone by since `at`, as of this very frame: a finger held that long, once
+static int just(unsigned at, unsigned n) { unsigned a = frame_no - at; return a >= n && a < n + beats; }
+// Whether something drawn only now and then wasn't drawn in the frame before: it has just come up
+static int fresh(unsigned *seen) { int f = !*seen || drawn_no - *seen > 2; *seen = drawn_no; return f; }
+
+// (whether anything moved in the frame drawn: as long as something does, every one of the screen's frames is
+//  drawn. What only breathes or floats, for ever, is kept apart: the battery saver doesn't draw more for it)
+static unsigned live_no, float_no;
+static void live(void) { live_no = drawn_no; }
+// How far something begun at `at` (0: never) and n frames long has come, 0 to 1. One that's to begin later: 0.
+static float run(unsigned at, float n) {
+  if (!at) return 1;
+  int a = (int)(frame_no - at);
+  if (a >= n) return 1;
+  live();
+  return a <= 0 ? 0 : a / n;
+}
+static unsigned now_at(void) { return frame_no ? frame_no : 1; } // (when something begins: never 0, which is "not at all")
+// Up and down for ever, -1 to 1: a breath, something floating. `by`: how much of a turn (6.28) each frame
+static float wave(float by, float from) { float_no = drawn_no; return sinf(fmodf(frame_no * by, 6.2831853f) + from); }
+// Round and round, 0 to 1, once every n frames: a wait, a shine passing
+static float turning(float n) { live(); return fmodf((float)frame_no, n) / n; }
+
+static float ease(float k) { return ft == 1 ? k : 1 - powf(1 - k, ft); }  // (x += (target - x) * ease(k))
+static float decay(float d) { return ft == 1 ? d : powf(d, ft); }         // (v *= decay(d))
+// *x on toward `to`, k of what's left each frame; there once it's as near as `near`
+static float glide(float *x, float to, float k, float near) {
+  if (*x == to) return to;
+  *x += (to - *x) * ease(k);
+  if (!(fabsf(to - *x) >= near)) *x = to;
+  live();
+  return *x;
+}
+// The same by a spring (curves.h): it sets off softly, and keeps its speed when it's sent elsewhere on the way
+static float spring(Spring *s, float to, float w, float z, float near) {
+  if (s->x == to && s->v == 0) return to;
+  spring_step(s, to, w, z, ft);
+  if (!(fabsf(to - s->x) >= near || fabsf(s->v) >= near)) *s = (Spring){to, 0};
+  live();
+  return s->x;
+}
+
+// ---------- lists that scroll ----------
+// Dragged past an end, a list follows the finger less than half as far; flicked past it, it's soon stopped; let go,
+// it comes back. It moves by fractions of a pixel, and comes to rest on a whole one, where everything's sharp.
+static void scroll_drag(float *pos, float by, float hi) {
+  if ((*pos < 0 && by < 0) || (*pos > fmaxf(0, hi) && by > 0)) by *= 0.45f;
+  *pos += by;
+}
+static void scroll_rest(float *pos, float hi) {
+  if (hi < 0) hi = 0;
+  const float to = *pos < 0 ? 0 : *pos > hi ? floorf(hi) : floorf(*pos + 0.5f);
+  if (*pos != to) glide(pos, to, *pos < 0 || *pos > hi ? 0.2f : 0.3f, 0.05f);
+}
+// (a frame of one not held: *v what's left of a flick, in pixels a frame; hi: its last place)
+static void scroll_run(float *pos, float *v, float hi) {
+  if (!isfinite(*v)) *v = 0;
+  if (*v != 0) {
+    const float k = *pos < 0 || *pos > fmaxf(0, hi) ? 0.7f : 0.94f, left = decay(k);
+    *pos += *v * (1 - left) / (1 - k); // (each of the screen's frames as if it had been drawn)
+    *v *= left;
+    if (fabsf(*v) < 0.25f) *v = 0;
+    live();
+  }
+  if (*v == 0 || *pos < 0 || *pos > fmaxf(0, hi)) scroll_rest(pos, hi);
+}
+// What's drawn in such a list lies on whole pixels, at `at`; this group moves it all by the rest
+#define SCROLLED(dx, dy) GROUP(dx, dy, 1, 0, 0, 1)
+
+// ---------- numbers on their way ----------
+// How far a bar has come, a count: shown on its way to where it is now. Kept by a key of its own for as long as
+// it's drawn; one not drawn the frame before begins at `from`.
+typedef struct { unsigned key, seen; Spring s; } Follow;
+static float follow_from(unsigned key, float from, float to, float w) {
+  static Follow f[128]; // (looked for in eight places from where its key says: a window of forty lights has room, and is quick)
+  const unsigned h = (key * 2654435761u) >> 25;
+  int at = -1, old = (int)h;
+  for (unsigned k = 0; k < 8; k++) {
+    const int i = (int)((h + k) & 127);
+    if (f[i].seen && f[i].key == key) { at = i; break; }
+    if (f[i].seen < f[old].seen) old = i;
+  }
+  if (at < 0) { at = old; f[at].seen = 0; }
+  if (!f[at].seen || drawn_no - f[at].seen > 2) f[at] = (Follow){key, 0, {from, 0}};
+  f[at].seen = drawn_no;
+  return spring(&f[at].s, to, w, 1, fmaxf(0.0005f, fabsf(to) * 0.0005f));
+}
+static float follow(unsigned key, float to) { return follow_from(key, to, to, 0.15f); }
+static float on_off(unsigned key, int on) { return follow_from(key, on, on, 0.3f); } // (a light, 0 to 1, as something's chosen or let go of)
+
+// ---------- pressed ----------
+// How much something under the finger has sunk: 1 at rest, less while it's held, a little past its own size and
+// back as it's let go. By a key of its own; at rest it costs a look through the few that aren't.
+static float sink(unsigned key, int down) {
+  static struct { unsigned key, seen; Spring s; } on[12];
+  int at = -1, room = 0;
+  for (int k = 0; k < 12; k++) {
+    if (on[k].key && drawn_no - on[k].seen > 3) on[k].key = 0;
+    if (on[k].key == key) at = k;
+    if (!on[k].key) room = k;
+  }
+  if (!key) return 1;
+  if (at < 0) {
+    if (!down) return 1;
+    at = room; on[at].key = key; on[at].s = (Spring){1, 0};
+  }
+  on[at].seen = drawn_no;
+  const float x = spring(&on[at].s, down ? 0.94f : 1, down ? 0.55f : 0.42f, down ? 1 : 0.42f, 0.0015f);
+  if (!down && x == 1 && on[at].s.v == 0) on[at].key = 0;
+  return x;
+}
+// (a key from where something is, and what kind of thing)
+static unsigned key_of(int kind, float x, float y) { return 0x80000000u | (unsigned)(kind & 127) << 24 | ((unsigned)(int)x & 4095) << 12 | ((unsigned)(int)y & 4095); }
+
+// ---------- groups ----------
+// What's drawn inside a group is moved, grown and faded as one thing, by fractions of a pixel. It costs
+// nothing to draw: vita2d gives every shape one matrix from its own places to the screen's, and it's that
+// matrix that changes. At rest nothing is changed at all, and everything lies on whole pixels.
+extern float _vita2d_ortho_matrix[16]; // (vita2d's, copied by it into each draw)
+typedef struct { float sc, x, y, a; } Group; // (sc times its size, then x, y along; a: how much of it shows)
+#define GROUPS 16
+static Group grp = {1, 0, 0, 1}, grp_in[GROUPS];
+static int grp_n;
+static void grp_use(void) {
+  static float sx, sy, x0, y0;
+  float *m = _vita2d_ortho_matrix;
+  if (sx == 0) { sx = m[0]; sy = m[5]; x0 = m[12]; y0 = m[13]; }
+  m[0] = sx * grp.sc; m[5] = sy * grp.sc; m[12] = x0 + sx * grp.x; m[13] = y0 + sy * grp.y;
+}
+static void grp_push(Group g) { if (grp_n < GROUPS) grp_in[grp_n] = grp; grp_n++; grp = g; grp_use(); }
+static void grp_pop(void) {
+  if (grp_n <= 0) return;
+  if (--grp_n < GROUPS) { grp = grp_in[grp_n]; grp_use(); }
+}
+static void grp_back_to(int *n) { while (grp_n > *n) grp_pop(); }
+// (the group now, moved by dx, dy, grown sc times about cx, cy, and faded to a)
+static Group grp_with(float dx, float dy, float sc, float cx, float cy, float a) {
+  if (!isfinite(dx + dy + sc + cx + cy + a)) return grp;
+  return (Group){grp.sc * sc, grp.x + grp.sc * (dx + cx * (1 - sc)), grp.y + grp.sc * (dy + cy * (1 - sc)), grp.a * cv_01(a)};
+}
+// From here to the end of the block it's in, however that's left: all of it moved by dx, dy, grown sc times
+// about cx, cy, faded to a. (GROUP_AS: one with a name, to be ended sooner: grp_back_to(&name))
+#define NAMED_(a, b) a##b
+#define NAMED(a, b) NAMED_(a, b)
+#define GROUP_AS(name, g) int name __attribute__((cleanup(grp_back_to))) = grp_n; grp_push(g)
+#define GROUP_TO(g) GROUP_AS(NAMED(grp_was_, __COUNTER__), g)
+#define GROUP(dx, dy, sc, cx, cy, a) GROUP_TO(grp_with(dx, dy, sc, cx, cy, a))
+#define GROUP_NONE() GROUP_TO(((Group){1, 0, 0, 1})) // (out of every group: what stays where it is while its page moves)
+// Whether what's drawn now lies between pixels: its edges are softened then, or they'd be seen to step from one
+// pixel to the next as it goes. Something whose own place moves by fractions, in no group, says so: SOFT(it moves)
+static int soft_on;
+static int grp_soft(void) { return soft_on || grp.sc != 1 || grp.x != floorf(grp.x) || grp.y != floorf(grp.y); }
+static void soft_back_to(int *was) { soft_on = *was; }
+#define SOFT(yes) int NAMED(soft_was_, __COUNTER__) __attribute__((cleanup(soft_back_to))) = soft_on; if (yes) soft_on = 1
+// (a frame begins: none left over)
+static void grp_reset(void) { if (grp_n || grp.sc != 1 || grp.x != 0 || grp.y != 0 || grp.a != 1) { grp_n = 0; grp = (Group){1, 0, 0, 1}; grp_use(); } }
+// A colour as the group shows it
+static inline unsigned grp_col(unsigned c) { return grp.a >= 1 ? c : (c & 0x00FFFFFFu) | (unsigned)((c >> 24) * grp.a + 0.5f) << 24; }
+
+// Every draw of the app goes through these: in its group's colours, and nothing at all when it wouldn't be seen
+#define GRP_DRAW(call, col) do { const unsigned c_ = grp_col(col); if (c_ >> 24) call; } while (0)
+static inline void grp_rect(float x, float y, float w, float h, unsigned col) {
+  col = grp_col(col);
+  if (!(col >> 24)) return;
+  if (grp.sc < 1) { // (a line a pixel wide stays one as its page is made smaller, or it would come and go)
+    const float least = 1 / grp.sc;
+    if (w > 0 && w < least) w = least;
+    if (h > 0 && h < least) h = least;
+  }
+  (vita2d_draw_rectangle)(x, y, w, h, col);
+}
+#define vita2d_draw_rectangle(x, y, w, h, col) grp_rect(x, y, w, h, col)
+#define vita2d_draw_texture_tint(t, x, y, col) GRP_DRAW((vita2d_draw_texture_tint)(t, x, y, c_), col)
+#define vita2d_draw_texture_tint_scale(t, x, y, sx, sy, col) GRP_DRAW((vita2d_draw_texture_tint_scale)(t, x, y, sx, sy, c_), col)
+#define vita2d_draw_texture_tint_part(t, x, y, tx, ty, tw, th, col) GRP_DRAW((vita2d_draw_texture_tint_part)(t, x, y, tx, ty, tw, th, c_), col)
+#define vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, col) GRP_DRAW((vita2d_draw_texture_tint_part_scale)(t, x, y, tx, ty, tw, th, sx, sy, c_), col)
+#define vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, col) GRP_DRAW((vita2d_draw_texture_tint_scale_rotate)(t, x, y, sx, sy, r, c_), col)
+#define vita2d_draw_texture_part_tint_scale_rotate(t, x, y, tx, ty, tw, th, sx, sy, r, col) GRP_DRAW((vita2d_draw_texture_part_tint_scale_rotate)(t, x, y, tx, ty, tw, th, sx, sy, r, c_), col)
+#define GRP_PLAIN(plain, tinted) do { if (grp.a >= 1) plain; else tinted; } while (0) // (no colour of its own: only faded with its group)
+#define vita2d_draw_texture(t, x, y) GRP_PLAIN((vita2d_draw_texture)(t, x, y), vita2d_draw_texture_tint(t, x, y, 0xFFFFFFFFu))
+#define vita2d_draw_texture_scale(t, x, y, sx, sy) GRP_PLAIN((vita2d_draw_texture_scale)(t, x, y, sx, sy), vita2d_draw_texture_tint_scale(t, x, y, sx, sy, 0xFFFFFFFFu))
+#define vita2d_draw_texture_part_scale(t, x, y, tx, ty, tw, th, sx, sy) GRP_PLAIN((vita2d_draw_texture_part_scale)(t, x, y, tx, ty, tw, th, sx, sy), vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, 0xFFFFFFFFu))
+#define vita2d_draw_texture_scale_rotate(t, x, y, sx, sy, r) GRP_PLAIN((vita2d_draw_texture_scale_rotate)(t, x, y, sx, sy, r), vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, 0xFFFFFFFFu))
+#define vita2d_draw_array_textured(t, mode, v, n, col) GRP_DRAW((vita2d_draw_array_textured)(t, mode, v, n, c_), col)
+#define vita2d_pgf_draw_text(f, x, y, col, size, s) GRP_DRAW((void)(vita2d_pgf_draw_text)(f, x, y, c_, size, s), col)
+// (vita2d_draw_array has its colours in its points: light.c, the only one to use it, asks grp_col for them)
+
+// ---------- a part of the screen drawn in alone ----------
+// (vita2d's own way clears a mark over the whole screen first, twice each time: here each part has a mark of
+//  its own, and only the part itself is gone over)
+typedef struct { float x0, y0, x1, y1; } Cut; // (as it lies on the screen, its group's move and size in it)
+#define CUTS 8
+static Cut cut_in[CUTS];
+static int cut_n, cut_mark;
+static void clip_mark(void) {
+  SceGxmContext *g = vita2d_get_context();
+  const Cut *c = &cut_in[cut_n - 1];
+  GROUP_NONE();
+  if (++cut_mark > 250) { // (all used, as no frame does: every one wiped)
+    sceGxmSetFrontStencilFunc(g, SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_ZERO, SCE_GXM_STENCIL_OP_ZERO, SCE_GXM_STENCIL_OP_ZERO, 0xFF, 0xFF);
+    (vita2d_draw_rectangle)(0, 0, 960, 544, 0);
+    cut_mark = 1;
+  }
+  sceGxmSetFrontStencilRef(g, (unsigned)cut_mark);
+  sceGxmSetFrontStencilFunc(g, SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_OP_REPLACE, SCE_GXM_STENCIL_OP_REPLACE, SCE_GXM_STENCIL_OP_REPLACE, 0xFF, 0xFF);
+  if (c->x1 > c->x0 && c->y1 > c->y0) (vita2d_draw_rectangle)(c->x0, c->y0, c->x1 - c->x0, c->y1 - c->y0, 0);
+  sceGxmSetFrontStencilFunc(g, SCE_GXM_STENCIL_FUNC_EQUAL, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF);
+}
+static void clip_none(void) { sceGxmSetFrontStencilFunc(vita2d_get_context(), SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_KEEP, 0xFF, 0xFF); }
+// (what's drawn from here on shows only between x0, y0 and x1, y1, and inside the part already on, if there is one)
+static void clip_to(float x0, float y0, float x1, float y1) {
+  if (cut_n >= CUTS) return;
+  Cut c = {x0 * grp.sc + grp.x, y0 * grp.sc + grp.y, x1 * grp.sc + grp.x, y1 * grp.sc + grp.y};
+  if (cut_n) { const Cut *o = &cut_in[cut_n - 1]; c = (Cut){fmaxf(c.x0, o->x0), fmaxf(c.y0, o->y0), fminf(c.x1, o->x1), fminf(c.y1, o->y1)}; }
+  cut_in[cut_n++] = c;
+  clip_mark();
+}
+static void clip_off(void) { if (cut_n > 0 && --cut_n) clip_mark(); else clip_none(); }
+static void clip_back_to(int *n) { while (cut_n > *n) clip_off(); }
+// From here to the end of the block it's in
+#define CLIP(x0, y0, x1, y1) int cut_was_ __attribute__((cleanup(clip_back_to))) = cut_n; clip_to(x0, y0, x1, y1)
+// (a frame begins: its marks all clear, as every scene starts)
+static void clip_reset(void) { if (cut_n) { cut_n = 0; clip_none(); } cut_mark = 0; }

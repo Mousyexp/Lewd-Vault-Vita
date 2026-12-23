@@ -31,14 +31,16 @@ static int text_w(int size, const char *s) {
   memcpy(tw_cache[at].s, s, n + 1);
   return w;
 }
-static void text(int x, int y, unsigned col, int size, const char *s) {
-  if (x < -4000 || x > 4000 || y < -4000 || y > 4000 || !s) return; // (off anywhere sensible: a bad number)
+// (on whole pixels; between them only as it moves, SOFT)
+static void text(float x, float y, unsigned col, int size, const char *s) {
+  if (!(x > -4000 && x < 4000 && y > -4000 && y < 4000) || !s) return; // (off anywhere sensible: a bad number)
+  if (!soft_on) { x = (int)x; y = (int)y; }
   if (y < -100 || y > H + 100 || x > W + 4 || !*s) return; // (off the screen: its glyphs not walked, as long lists scroll)
   size = TS(size);
   if (pgf && has_wide(s)) vita2d_pgf_draw_text(pgf, x, y, col, size / 17.0f, s);
   else ink_text(0, x, y, col, size, s);
 }
-static void textf(int x, int y, unsigned col, int size, const char *fmt, ...) {
+static void textf(float x, float y, unsigned col, int size, const char *fmt, ...) {
   char b[512];
   va_list a;
   va_start(a, fmt);
@@ -49,20 +51,19 @@ static void textf(int x, int y, unsigned col, int size, const char *fmt, ...) {
 static void grad(float x, float y, float w, float h, unsigned c, int a0, int a1, int horiz);
 // one line cut at max_w, its end fading into the colour behind it (bg), no "…"; passes: drawn that
 // many times a pixel apart (1 plain, 3 the bold look of the big titles)
-static void text(int x, int y, unsigned col, int size, const char *s);
 static int text_w(int size, const char *s);
-static void text_fade(int x, int y, unsigned col, int size, const char *s, int max_w, unsigned bg, int passes) {
+static void text_fade(float x, float y, unsigned col, int size, const char *s, int max_w, unsigned bg, int passes) {
   int fits = text_w(size, s) <= max_w;
-  if (!fits) { vita2d_set_clip_rectangle(x, y - size - 6, x + max_w, y + size / 2 + 6); vita2d_enable_clipping(); }
+  if (!fits) clip_to(x, y - size - 6, x + max_w, y + size / 2 + 6);
   for (int o = 0; o < passes; o++) text(x + (o == 1), y + (o == 2), col, size, s);
   if (!fits) {
-    vita2d_disable_clipping();
+    clip_off();
     int fw = size * 2 + 10;
     grad(x + max_w - fw, y - size - 4, fw, size + size / 2 + 8, bg, 0, 255, 1);
   }
 }
 // cut to fit max_w, with an ellipsis
-static void text_fit(int x, int y, unsigned col, int size, const char *s, int max_w) {
+static void text_fit(float x, float y, unsigned col, int size, const char *s, int max_w) {
   if (text_w(size, s) <= max_w) { text(x, y, col, size, s); return; }
   char b[512];
   size_t n = strlen(s);
@@ -96,7 +97,10 @@ static void text_fit(int x, int y, unsigned col, int size, const char *s, int ma
   memcpy(b + lo, "…", 4);
   text(x, y, col, size, b);
 }
-static void text_center(int cx, int y, unsigned col, int size, const char *s) { text(cx - text_w(size, s) / 2, y, col, size, s); }
+static void text_center(float cx, float y, unsigned col, int size, const char *s) {
+  if (!soft_on) cx = (int)cx;
+  text(cx - text_w(size, s) / 2, y, col, size, s);
+}
 
 // Lean: for ~10 s after memory was still short with every part off screen already let go (janitor,
 // below), nothing is fetched ahead and the screen shown keeps only what it draws.
@@ -116,7 +120,7 @@ static void apply_power(int eco) {
 //  LiveArea. They were only set at the start: from then on everything ran at two thirds of the speed,
 //  and videos that had been smooth stuttered, until the app was started again)
 static void power_watch(void) {
-  if (frame_no % 60) return;
+  if (!every(60)) return;
   int cpu = eco_on ? 333 : 444, gpu = eco_on ? 111 : 222, xbar = eco_on ? 111 : 166;
   if (scePowerGetArmClockFrequency() >= cpu - 5 && scePowerGetBusClockFrequency() >= 217 && scePowerGetGpuClockFrequency() >= gpu - 5 && scePowerGetGpuXbarClockFrequency() >= xbar - 5) return;
   LOG("clocks: they were %d %d %d %d MHz, set again\n", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
@@ -129,21 +133,11 @@ static int ahead_ok(void) {
   int fu = 0, fc = 0;
   return mem_free(&fu, &fc) != 0 || (size_t)fc >= RESERVE_CDRAM + (16u << 20) || (size_t)fu >= RESERVE_USER + (24u << 20);
 }
-// How long the last frame took, in 60ths of a second (1 at 60 fps; 2 for a frame that took two): the
-// motion goes by the clock, not by frames, so a slow frame moves things as far as two quick ones
-// would, never a stutter backwards or a slowed animation.
-static float ft = 1;
-static float frame_len_ms = 16.667f; // (the last frame's length, uncapped)
-static int idle_beat; // (the last frame waited a beat more on purpose: idle; not a slow frame)
-static uint64_t frame_t0; // (when this frame's work began)
-// Whether this frame has done enough: pictures that came in wait for the next one, so a batch of
-// them never makes one frame late (the first each frame always goes in: they keep coming)
-static int frame_busy(void) { return sceKernelGetProcessTimeWide() - frame_t0 > 5000; }
-static float ease(float k) { return ft == 1 ? k : 1 - powf(1 - k, ft); }  // (x += (target - x) * ease(k))
-static float decay(float d) { return ft == 1 ? d : powf(d, ft); }         // (v *= decay(d))
-// The focus: one ring, the same on every screen, gliding to whatever is chosen (with the D-pad) and
-// breathing a little. Called after drawing, with the chosen thing's rectangle.
-static struct { float x, y, w, h; int scr; unsigned at; } fring = {0, 0, 0, 0, -1, 0};
+// The focus: one ring, the same on every screen, going to whatever is chosen (with the D-pad) and breathing a
+// little. Its edges are each on a spring of their own, the one in front stronger: it stretches on its way and
+// closes round the next one. Come up, it lands from a little further out. Called after drawing, with the chosen
+// thing's rectangle.
+static struct { Spring e[4]; int scr; unsigned at, born; } fring = {.scr = -1};
 static int screen_now(void);
 // (the screen touched: the ring hides until a button or the stick is used again, as the PS Vita's
 //  own menus do: it's for finding your place with the buttons, not in the way of a finger)
@@ -152,20 +146,31 @@ static int ring_off; // (a page drawn under an open window: the ring is the wind
 static void focus_ring(float x, float y, float w, float h) {
   if (touch_mode || ring_off) return;
   DRAW_GUARD(x, y, w, h);
-  int scr = screen_now();
-  if (fring.scr != scr || frame_no - fring.at > 3) { fring.x = x; fring.y = y; fring.w = w; fring.h = h; fring.scr = scr; }
-  else if (fabsf(x - fring.x) + fabsf(y - fring.y) + fabsf(w - fring.w) + fabsf(h - fring.h) < 1) { fring.x = x; fring.y = y; fring.w = w; fring.h = h; } // (there)
-  else { fring.x += (x - fring.x) * ease(0.35f); fring.y += (y - fring.y) * ease(0.35f); fring.w += (w - fring.w) * ease(0.35f); fring.h += (h - fring.h) * ease(0.35f); }
-  fring.at = frame_no;
-  float br = 0.5f + 0.5f * sinf(frame_no * 0.1f);
-  ring9(fring.x - 6, fring.y - 6, fring.w + 12, fring.h + 12, with_alpha(ACC, (int)(60 + 50 * br)));
-  ring9(fring.x - 3, fring.y - 3, fring.w + 6, fring.h + 6, ACC);
+  const float to[4] = {x, y, x + w, y + h};
+  const int scr = screen_now();
+  if (fring.scr != scr || drawn_no - fring.at > 3) {
+    for (int k = 0; k < 4; k++) fring.e[k] = (Spring){to[k], 0};
+    fring.scr = scr; fring.born = now_at();
+  }
+  int moving = 0;
+  for (int k = 0; k < 4; k++) {
+    const int front = (to[k] > fring.e[k].x) == (k >= 2);
+    spring(&fring.e[k], to[k], front ? 0.5f : 0.33f, 1, 0.2f);
+    moving |= fring.e[k].x != to[k];
+  }
+  fring.at = drawn_no;
+  const float u = run(fring.born, 16), out = (1 - cv_out3(u)) * 12, a = cv_out2(u), br = 0.5f + 0.5f * wave(0.1f, 0);
+  SOFT(moving || u < 1);
+  x = fring.e[0].x - out; y = fring.e[1].x - out; w = fring.e[2].x + out - x; h = fring.e[3].x + out - y;
+  ring9(x - 6, y - 6, w + 12, h + 12, with_alpha(ACC, (int)((60 + 50 * br) * a)));
+  ring9(x - 3, y - 3, w + 6, h + 6, with_alpha(ACC, (int)(255 * a)));
 }
 // A card still loading: its shape, with a light passing over it (and its ring, small, in the middle)
 static void grad(float x, float y, float w, float h, unsigned col, int a0, int a1, int across);
 static unsigned mix_col(unsigned a, unsigned b, float t);
 static void skeleton_c(float x, float y, float w, float h, float r, unsigned base) {
   DRAW_GUARD(x, y, w, h);
+  live();
   rrect(x, y, w, h, r, mix_col(base, TEXT, 0.035f * (1 + sinf(frame_no * 0.07f + x * 0.01f + y * 0.013f)))); // (breathing softly)
   float band = fmaxf(40, w * 0.4f), span = w + band;
   float p = fmodf(frame_no * 6.0f + x * 0.7f + y * 0.3f, span * 1.6f) - band;

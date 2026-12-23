@@ -211,11 +211,11 @@ static void draw_health(void) {
   text(30, 44, TEXT, 26, "Health check");
   if (!hc.done) {
     // (one frame of the spinner first: the look round can take a moment on a big vault)
-    static unsigned shown_at;
-    if (!shown_at || frame_no - shown_at > 2) shown_at = frame_no;
+    static unsigned seen;
+    const int first = fresh(&seen);
     spinner(W / 2, H / 2, 22);
     text_center(W / 2, H / 2 + 50, DIM, 16, "Looking through the vault\u2026");
-    if (frame_no - shown_at >= 1) { health_scan(); shown_at = 0; }
+    if (!first) { health_scan(); seen = 0; }
     return;
   }
   struct { const char *ic, *what; int n; const char *fix; } rows[] = {
@@ -243,7 +243,7 @@ static void draw_health(void) {
     if (rows[k].n) text(W - 60 - text_w(22, b), y + 40, ACC2, 22, b);
     else { // (nothing wrong: a check that pops in, a row after the one above)
       float u = fminf(1, fmaxf(0, (frame_no - hc_at - k * 4) / 14.0f));
-      icon_pop("check", W - 72, y + 32, ob_back(u), good);
+      icon_pop("check", W - 72, y + 32, cv_back(u), good);
     }
     if (hit(30, y, W - 60, 64)) { hc_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }

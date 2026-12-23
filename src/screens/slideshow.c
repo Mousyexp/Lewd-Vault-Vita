@@ -485,7 +485,7 @@ static void draw_show_plan(void) {
       if (px + pw > cx + cw - 70) break;
       if (k == mypre_at) glass(px, py + 2, pw, 30, 0); else rrect(px, py + 2, pw, 30, 10, SURF2);
       text_fit(px + 13, py + 22, k == mypre_at ? TEXT : DIM, 14, mypre[k].name, pw - 20);
-      if (in.touching && !in.moved && frame_no - in.down_frame == 40 && in.down_x >= px && in.down_x < px + pw && in.down_y >= py && in.down_y < py + 32) { mypre_delete(k); in.moved = 1; break; }
+      if (in.touching && !in.moved && just(in.down_frame, 40) && in.down_x >= px && in.down_x < px + pw && in.down_y >= py && in.down_y < py + 32) { mypre_delete(k); in.moved = 1; break; }
       if (hit(px, py + 2, pw, 30)) mypre_use(k);
       px += pw + 6;
     }
@@ -506,14 +506,13 @@ static void draw_show_plan(void) {
     // (the shine: a slanted band sweeping the whole button quickly, every two seconds or so)
     float sh = fmodf(frame_no * 9.0f, bw + 900) - 60;
     if (sh > -40 && sh < bw + 20) {
-      vita2d_set_clip_rectangle(bx + 10, by, bx + bw - 10, by + SB_H);
-      vita2d_enable_clipping();
+      clip_to(bx + 10, by, bx + bw - 10, by + SB_H);
       for (int r = 0; r < SB_H; r++) {
         float off = (SB_H - r) * 0.6f; // (leaning right)
         vita2d_draw_rectangle(bx + sh + off, by + r, 26, 1, RGBA(255, 255, 255, 70));
         vita2d_draw_rectangle(bx + sh + off + 32, by + r, 8, 1, RGBA(255, 255, 255, 45));
       }
-      vita2d_disable_clipping();
+      clip_off();
     }
     text_center(bx + bw / 2, by + 32 + (int)(sq / 2), RGBA(20, 12, 16, 255), 21, go);
   }

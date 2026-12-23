@@ -7,10 +7,11 @@
 static int ROW_H = 168; // (the card size in Filters changes it)
 #define JMARGIN 8
 typedef struct { float x, y, w, h; } Rect;
-typedef struct { Rect *r; short *row; int n, cap; float height; } Grid;
+typedef struct { Rect *r; short *row; int n, cap; float height; unsigned built; } Grid; // (built: one more each time it's laid out)
 static float clamp_aspect(float a) { return !(a > 0) ? 0.75f : a < 0.5f ? 0.5f : a > 2.0f ? 2.0f : a; }
 static float grid_lpad; // (room kept at the left: the Library's scroll bar)
 static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
+  g->built++;
   if (n + 1 > g->cap) {
     int cap = n + 64;
     Rect *r = realloc(g->r, cap * sizeof *r);

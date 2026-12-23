@@ -23,14 +23,15 @@ static void icon_filled(const char *name, float cx, float cy, unsigned fill, uns
   icon_at(k, 1, cx, cy, ICONS[k].px, fill);
   icon_at(k, 0, cx, cy, ICONS[k].px, line);
 }
-// An empty screen's mark: its big icon (56 px) in a soft glass circle, popping in, then floating
+// An empty screen's mark: its icon, 56 px, in a soft glass circle, popping in, then floating
 static void empty_mark(const char *big, float cx, float cy, unsigned col) {
   static unsigned seen, born;
-  if (frame_no - seen > 2) born = frame_no;
-  seen = frame_no;
-  float u = fminf(1, (frame_no - born) / 18.0f), e = ob_back(u), bob = eco_on ? 0 : roundf(sinf(frame_no * 0.04f) * 3);
+  if (fresh(&seen)) born = frame_no;
+  const float e = cv_back(run(born, 26)), bob = eco_on ? 0 : wave(0.04f, 0) * 3; // (floating by fractions of a pixel: whole ones showed as steps)
+  SOFT(bob != 0 || e != 1);
   circle(cx, cy + bob + 4, 46 * e, RGBA(0, 0, 0, 40));
   circle(cx, cy + bob, 46 * e, with_alpha(mix_col(SURF2, col, 0.18f), 210));
   gloss(cx, cy + bob, 46 * e, with_alpha(TEXT, 30));
-  icon_pop(big, cx, cy + bob, e, col);
+  const int k = icon_find(big);
+  if (k >= 0) icon_at(k, 0, cx, cy + bob, (fabsf(e - 1) < 0.015f ? 1 : e) * fmaxf(52, ICONS[k].px), col);
 }

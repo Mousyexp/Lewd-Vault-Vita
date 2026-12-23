@@ -126,7 +126,7 @@ static int touch_lock_filter(void) {
   int lr = (in.now & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) == (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER);
   if (lr) {
     if (!tl_hold) tl_hold = frame_no;
-    else if (frame_no - tl_hold == 60) {
+    else if (just(tl_hold, 60)) {
       tl_on = !tl_on;
       if (tl_on) { int s = TL_SECS[cfg.tlock < 0 || cfg.tlock > 3 ? 0 : cfg.tlock]; tl_until = s ? frame_no + s * 60 : 0; sfx_toggle(1); say("Touch lock: hold L and R to unlock"); }
       else { sfx(SFX_START); say("Unlocked"); }

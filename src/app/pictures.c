@@ -5,10 +5,9 @@
 // the ones about to scroll in) and hands back pixels; this thread turns them into textures.
 // Thumbnails are cached small as JPEGs in ux0:data/LWDV00001/cards (encrypted for an Untraceable
 // vault, with its key), so a card costs a few milliseconds after the first time.
-static unsigned lib_fill_at, lib_sel_at, lib_pop_at, pick_anim_at; static int lib_pop_item = -1, pick_anim_item = -1; // (pick_anim: the card just chosen or let go, its squeeze and its check popping)
-static void pick_anim(int i) { pick_anim_item = i; pick_anim_at = frame_no; }
-// (the grid's animations: filling, the chosen one, one just saved)
+static unsigned lib_sel_at, lib_pop_at; static int lib_pop_item = -1; // (when the chosen card was last another; one just saved: its bounce)
 static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in the tray (slot_of, pools.c), 3 failed
+static uintptr_t *tkey; static int tkeys; // per item: a key of its own that stays its own when others go or come back (library_shrank), and how many
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // The vault and the thumbnail thread: the thread holds vmx while it reads an item; whatever changes
 // the loaded vault (opening, closing, a save from the Browser) holds it too. vgen counts the vaults
@@ -345,7 +344,7 @@ static void free_later(vita2d_texture *t) {
     if (!p || !pa) { pthread_mutex_unlock(&fmx); return; } // (a leak, not a crash)
     cappending = cap;
   }
-  pending_at[npending] = frame_no - free_backdate;
+  pending_at[npending] = drawn_no - free_backdate;
   pending_free[npending++] = t;
   pthread_mutex_unlock(&fmx);
 }
@@ -355,7 +354,7 @@ static void free_due(void) {
   pthread_mutex_lock(&fmx);
   int kept = 0;
   for (int k = 0; k < npending; k++) {
-    if (frame_no - pending_at[k] >= 3) vita2d_free_texture(pending_free[k]);
+    if (drawn_no - pending_at[k] >= 3) vita2d_free_texture(pending_free[k]);
     else { pending_free[kept] = pending_free[k]; pending_at[kept++] = pending_at[k]; }
   }
   npending = kept;

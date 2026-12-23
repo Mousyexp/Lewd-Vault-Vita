@@ -39,6 +39,7 @@ static void library_grew(int before) {
   if (fi) tfine = fi;
   if (t && so) for (int i = before; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; }
   if (zh && fi) for (int i = before; i <= vault.n; i++) tsize_h[i] = tfine[i] = 0;
+  item_keys(before);
   pthread_mutex_unlock(&mx);
   if (picked) { unsigned char *pk = realloc(picked, vault.n + 64); if (pk) { picked = pk; memset(picked + before, 0, vault.n + 64 - before); } }
   // (filtered and sorted again once at the next frame, not for each item: a chapter or a Wi-Fi

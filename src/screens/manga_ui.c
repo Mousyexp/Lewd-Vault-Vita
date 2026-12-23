@@ -1285,7 +1285,7 @@ static void draw_manga(void) {
   vita2d_draw_rectangle(0, 0, W, TOP, with_alpha(BG, 250));
   // (no back button: this is the Browser while a comics source is chosen; the source chip switches)
   int sw = source_chip(16, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, 230, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
-  if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sfx(SFX_OPEN); screen = S_WEB; sheet = SH_SITES; sites_return = S_MANGA; sites_tab = 2; sheet_sel = mg.src; sites_scroll = 0; return; }
+  if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, mg.src, S_MANGA); return; }
   int kbw = kind_buttons(16 + sw + 10, 10, 3);
   if (screen != S_MANGA) return;
   int rx = W - 16, hb;
@@ -1483,7 +1483,7 @@ static int mg_rd_own(int k) { return k >= 0 && k < mg.npages ? mg.pinfo[k].w : 0
 static const char *mg_rd_why(int k) { int b = mg_bad_of(k); return b >= 0 ? mg_bad[b].err : NULL; }
 static void mg_rd_finer(int k, int w, int h) {
   static int asks;
-  if (k != mg.page || k >= mg.npages || !mg_rd_tex(k)) { vfine.w = 0; return; } // (itself first)
+  if (k < mg.page || k > mg.page + 1 || k >= mg.npages || !mg_rd_tex(k)) { vfine.w = 0; return; } // (itself first)
   make_room((size_t)w * h * 4);
   pthread_mutex_lock(&mgmx);
   MJob *j = mg_put(MJ_PAGE, k, rd_how(0), mg.pages[k]);
@@ -1493,6 +1493,7 @@ static void mg_rd_finer(int k, int w, int h) {
 }
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
+static int mg_rd_part(void) { return mg.chapter; }
 static void mg_rd_close(void) { mg_free_pages(); screen = S_BOOK; }
 static void draw_reader(void) {
   mg_take();
@@ -1520,7 +1521,7 @@ static void draw_reader(void) {
     static int last_page = -1, last_how;
     int strip = LV_MSRC[mg.src].kind == MK_HWEBTOON, how = rd_how(strip), moved = mg.page != last_page || mg_look == 2;
     if (mg_two != rd_two(strip)) { mg_two = !mg_two; mg_replace(); mg_look = 1; }
-    if (mg.npages && (moved || mg_look || how != last_how || frame_no % 30 == 0)) {
+    if (mg.npages && (moved || mg_look || how != last_how || every(30))) {
       last_page = mg.page; last_how = how; mg_look = 0;
       if (moved) strip_prefetch(mg.page);
       mg_ask_pages(how);
@@ -1530,7 +1531,7 @@ static void draw_reader(void) {
   static ComicSrc src;
   src.n = mg.pages_total > mg.npages ? mg.pages_total : mg.npages;
   if (src.n < 1) src.n = 1;
-  src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.again = 1;
+  src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.part = mg_rd_part; src.again = 1;
   src.title = mg.book >= 0 && mg.book < mg.nbooks ? mg.books[mg.book].title : "";
   src.strip = LV_MSRC[mg.src].kind == MK_HWEBTOON; // (webtoons: one long strip, as they're made)
   char sl[64]; // (the save button's words)
@@ -1570,11 +1571,13 @@ static void draw_reader(void) {
     return;
   }
   // the save button, with the controls (or □)
-  if (!ro_open && (frame_no < rd.chrome_until || msave_on)) {
-    int bx = W - 124 - sbw;
+  const float su = ro_open || !cfg.cintro ? 0 : follow_from(key_of(36, 0, 0), 0, msave_on || frame_no < rd.chrome_until, 0.3f);
+  if (su > 0) {
+    const int bx = W - 124 - sbw;
+    GROUP(0, -40 * (1 - su), sink(key_of(36, 1, 0), in.touching && in.tx >= bx && in.tx < bx + sbw && in.ty < 54), bx + sbw / 2.0f, 30, su);
     rrect(bx, 10, sbw, 40, 20, RGBA(0, 0, 0, 170));
     if (msave_on) spinner(bx + 22, 30, 8); else icon("plus", bx + 22, 30, TEXT);
-    text(bx + 38, 36, TEXT, 15, sl);
+    roll_text(key_of(36, 2, 0), bx + 38, 36, TEXT, 15, sl, 0);
     if (hit(bx, 6, sbw, 48)) { in.tap = 0; if (!msave_on) msave_start(); }
   }
   if ((in.pressed & SCE_CTRL_SQUARE) && !msave_on && !ro_open) msave_start();

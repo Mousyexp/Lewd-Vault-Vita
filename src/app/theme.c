@@ -21,7 +21,7 @@ static unsigned hsv(float h, float s, float v) {
   else if (h < 240) { r = 0; g = x; b = c; } else if (h < 300) { r = x; g = 0; b = c; } else { r = c; g = 0; b = x; }
   return RGBA((int)((r + m) * 255 + .5f), (int)((g + m) * 255 + .5f), (int)((b + m) * 255 + .5f), 255);
 }
-static unsigned with_alpha(unsigned c, int a) { return (c & 0x00FFFFFF) | (unsigned)a << 24; }
+static unsigned with_alpha(unsigned c, int a) { return (c & 0x00FFFFFF) | (unsigned)(a < 0 ? 0 : a > 255 ? 255 : a) << 24; }
 // The backgrounds: the page, its cards, their raised parts, and the text's three greys
 static const struct { const char *name; unsigned bg, surf, surf2, text, dim, faint; } BGS[] = {
   {"Dark", RGBA(18, 14, 17, 255), RGBA(34, 27, 32, 255), RGBA(48, 39, 45, 255), RGBA(247, 232, 236, 255), RGBA(190, 170, 180, 255), RGBA(120, 105, 114, 255)},

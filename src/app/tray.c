@@ -60,7 +60,7 @@ static int tray_ahead(const Tray *t, int n) {
   return s >= TRAY_SHEETS(t) ? n : s == 2 ? n / 3 : 0;
 }
 // (drawn in one of the last frames: the GPU may be reading it still)
-#define PIC_BUSY(p) (frame_no - (p)->used < 4)
+#define PIC_BUSY(p) (drawn_no - (p)->used < 4)
 // An item's picture put in the tray, its last one's place let go: the entry it's in, or -1 (no room).
 // (the drawing thread's alone)
 static int tray_put(Tray *t, int item, const LvPixels *px, int ah, int coarse) {
@@ -110,7 +110,7 @@ static int tray_put(Tray *t, int item, const LvPixels *px, int ah, int coarse) {
   sceGxmTextureInitLinear(&p->tex.gxm_tex, d, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, px->w, px->h, 0);
   sceGxmTextureSetMinFilter(&p->tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
   sceGxmTextureSetMagFilter(&p->tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  p->item = item; p->used = frame_no; p->at = came; p->off = o; p->len = len; p->sheet = (short)s; p->ah = (short)ah; p->coarse = coarse != 0;
+  p->item = item; p->used = drawn_no; p->at = came; p->off = o; p->len = len; p->sheet = (short)s; p->ah = (short)ah; p->coarse = coarse != 0;
   return at;
 }
 
@@ -128,7 +128,7 @@ static Pic *tray_find(Tray *t, PicRef r) { return r.id && t->p[r.at].len && t->p
 static vita2d_texture *tray_tex(Tray *t, PicRef r) {
   Pic *p = tray_find(t, r);
   if (!p) return NULL;
-  p->used = frame_no;
+  p->used = drawn_no;
   return &p->tex;
 }
 static void tray_let(Tray *t, PicRef r) { Pic *p = tray_find(t, r); if (p) p->item = -1; }

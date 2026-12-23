@@ -18,6 +18,7 @@ typedef struct {
   int panic; // (three fingers tapped together: the calculator, at once)
 } Input;
 static Input in;
+static void in_none(void) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.tcount = 0; in.dbl = 0; in.drag_dx = in.drag_dy = 0; in.bdx = in.bdy = 0; } // (something else has the input this frame)
 static unsigned prev_buttons;
 static int prev_touch, prev_tx, prev_ty;
 
@@ -26,13 +27,12 @@ static void read_input(void) {
   sceCtrlPeekBufferPositive(0, &c, 1);
   in.now = c.buttons;
   in.pressed = c.buttons & ~prev_buttons;
-  // held buttons repeat (D-pad through the grid)
+  // (the D-pad and L / R, held, press again, twelve times a second, however long the frames are. The others don't:
+  //  a ○ held a moment too long went back twice)
   for (int b = 0; b < 32; b++) {
-    unsigned m = 1u << b;
-    if (c.buttons & m) {
-      in.held_ms[b] += 16;
-      if (in.held_ms[b] > 380 && (in.held_ms[b] - 380) % 80 < 16) in.pressed |= m;
-    } else in.held_ms[b] = 0;
+    const unsigned m = 1u << b, was = in.held_ms[b];
+    in.held_ms[b] = c.buttons & m ? was + beats * 17 : 0;
+    if ((m & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && in.held_ms[b] > 380 && (was <= 380 || (in.held_ms[b] - 380) / 80 != (was - 380) / 80)) in.pressed |= m;
   }
   prev_buttons = c.buttons;
   in.lx = (c.lx - 128) / 128.0f;
@@ -110,8 +110,9 @@ static void read_input(void) {
     else if (prev_touch) {
       in.drag_dx = x - prev_tx;
       in.drag_dy = y - prev_ty;
-      in.fvx = in.fvx * 0.5f + in.drag_dx * 0.5f;
-      in.fvy = in.fvy * 0.5f + in.drag_dy * 0.5f;
+      const float keep = decay(0.5f); // (its speed, in pixels a frame of the screen's, whatever this one took)
+      in.fvx = in.fvx * keep + in.drag_dx / ft * (1 - keep);
+      in.fvy = in.fvy * keep + in.drag_dy / ft * (1 - keep);
     }
     if (abs(x - in.down_x) > 12 || abs(y - in.down_y) > 12) in.moved = 1;
     in.touching = 1;

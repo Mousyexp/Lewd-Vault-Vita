@@ -24,8 +24,10 @@ static vita2d_texture *frow_tex(int k, int w, int h);
 static int frow_state(int k), frow_is_video(int k), frow_len(int k);
 static void frow_open(int k), frow_manage(int k), frow_take(void);
 static unsigned frow_ver(void);
+static int fav_flies(int f); // (whether its picture is the one in the full view, or on its way there or back)
 static int frow[64], nfrow;
-static float frow_x;
+static float frow_x, frow_v; // (where the row is along, and what's left of a flick)
+static int sheet_over; // (a sheet's up over the Library: nothing under it is pressed)
 static int frow_on, frow_sel; // (the row chosen with the buttons: ↑ from the row under it)
 static unsigned frow_seen_ver = ~0u;
 static float frow_cw(int k) { return frow_is_video(k) ? 176 : FROW_BIG ? 107 : 70; }
@@ -33,9 +35,10 @@ static float frow_cw(int k) { return frow_is_video(k) ? 176 : FROW_BIG ? 107 : 7
 #define LHERO_CW (book_shelf ? 107 : 176)
 #define LHERO_CH (book_shelf ? 151 : 99)
 #define LHERO_H (LHERO_CH + 51)
+static uintptr_t row_key; // (viewer_nav.c: a card of this row opened)
 static int lhero[16], lhero_kind[16], nlhero, lhero_on, lhero_sel;
 static float lhero_done[16]; // (how far each was watched: found when the row's made, not each frame)
-static float lhero_x;
+static float lhero_x, lhero_v;
 static void lhero_build(void) {
   int had = nlhero, had_f = nfrow;
   nlhero = 0;
@@ -78,19 +81,24 @@ static int frow_draw(float y) {
   float total = 0;
   for (int k = 0; k < nfrow; k++) total += frow_cw(frow[k]) + 12;
   float maxx = fmaxf(0, total - 12 - (LIB_AW));
-  if (in.touching && in.down_y > y + 24 && in.down_y < y + 24 + FROW_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y)) frow_x -= in.drag_dx;
-  if (!in.touching) { if (frow_x < 0) frow_x *= decay(0.7f); if (frow_x > maxx) frow_x = maxx + (frow_x - maxx) * 0.7f; }
+  const int held = in.touching && in.down_y > y + 24 && in.down_y < y + 24 + FROW_CH;
+  if (held && abs(in.tx - in.down_x) > abs(in.ty - in.down_y)) { scroll_drag(&frow_x, -in.drag_dx, maxx); frow_v = 0; }
+  if (in.flicked && in.down_y > y + 24 && in.down_y < y + 24 + FROW_CH && fabsf(in.fvx) > fabsf(in.fvy)) frow_v = -in.fvx * 1.4f;
+  if (!held && !frow_on) scroll_run(&frow_x, &frow_v, maxx);
   if (y + FROW_H + FROW_SAVED < TOP - 4) return 0;
   // the heading: a heart, "Favorited", how many
   heart(LIB_LX + 7, y + 11, 5, ACC);
   text(LIB_LX + 18, y + 17, TEXT, 16, "Favorited");
   char nb[16]; snprintf(nb, sizeof nb, "%d", nfrow);
   text(LIB_LX + 26 + text_w(16, "Favorited"), y + 17, FAINT, 13, nb);
-  float x = LIB_LX - frow_x, cy = y + 26, ring_x = -1, ring_w = 0;
+  const float along = floorf(frow_x + 0.5f);
+  SCROLLED(along - frow_x, 0);
+  float x = LIB_LX - along, cy = y + 26, ring_x = -1, ring_w = 0;
   for (int j = 0; j < nfrow; j++) {
     int k = frow[j];
     float cw = frow_cw(k);
-    if (x < W && x + cw > 0) {
+    if (x < W && x + cw > 0 && !(fav_flies(k) && fly_card(&wfly, wfly.id, x, cy, cw, FROW_CH))) {
+      GROUP(0, 0, sink(key_of(11, j, 1), in.touching && !in.moved && !sheet_over && in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH), x + cw / 2, cy + FROW_CH / 2.0f, 1);
       vita2d_texture *t = frow_tex(k, (int)cw, FROW_CH);
       rrect_round(x + 2, cy + 4, cw, FROW_CH, 9, RGBA(0, 0, 0, 90));
       if (t) draw_cover_round(t, x, cy, cw, FROW_CH, 9, RGBA(255, 255, 255, 255));
@@ -109,7 +117,7 @@ static int frow_draw(float y) {
       if (lsheet == LS_NONE && in.tap_y > TOP && in.tap_y < H - BAR && hit((int)x, (int)cy, (int)cw, FROW_CH)) { sfx(SFX_OPEN); in.tap = 0; frow_open(k); return -1; }
       // (held: the Favourites page, where it's made available offline or taken off)
       if (lsheet == LS_NONE) charge_at(in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH);
-      if (lsheet == LS_NONE && in.touching && !in.moved && frame_no - in.down_frame == 30 && in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH) { charge_end(); sfx(SFX_OPEN); frow_manage(k); return -1; }
+      if (lsheet == LS_NONE && in.touching && !in.moved && just(in.down_frame, 30) && in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH) { charge_end(); sfx(SFX_OPEN); frow_manage(k); return -1; }
     }
     x += cw + 12;
   }
@@ -138,7 +146,7 @@ static int frow_input(void) {
   if (in.pressed & SCE_CTRL_CIRCLE) { frow_on = 0; sfx(SFX_BACK); }
   int open = (in.pressed & SCE_CTRL_CROSS) != 0, manage = (in.pressed & SCE_CTRL_TRIANGLE) != 0;
   in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP | SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_TRIANGLE);
-  scroll += (0 - scroll) * ease(0.3f); // (in sight)
+  glide(&scroll, 0, 0.3f, 0.3f); // (in sight)
   // (the chosen one in sight along the row)
   float at = 0;
   for (int j = 0; j < frow_sel; j++) at += frow_cw(frow[j]) + 12;
@@ -147,7 +155,7 @@ static int frow_input(void) {
   float want_x = at - (LIB_AW - frow_cw(frow[frow_sel])) / 2, maxx = fmaxf(0, total - 12 - (LIB_AW));
   if (want_x > maxx) want_x = maxx;
   if (want_x < 0) want_x = 0;
-  frow_x += (want_x - frow_x) * ease(0.25f);
+  glide(&frow_x, floorf(want_x), 0.25f, 0.3f); frow_v = 0;
   if (open) { sfx(SFX_OPEN); frow_on = 0; frow_open(frow[frow_sel]); return 2; }
   if (manage) { sfx(SFX_OPEN); frow_on = 0; frow_manage(frow[frow_sel]); return 2; }
   return 1;
@@ -175,9 +183,9 @@ static int lhero_input(void) {
   if (in.pressed & SCE_CTRL_CIRCLE) { lhero_on = 0; sfx(SFX_BACK); }
   int open = (in.pressed & SCE_CTRL_CROSS) != 0;
   in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP | SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_TRIANGLE);
-  scroll += (0 - scroll) * ease(0.3f); // (in sight)
+  glide(&scroll, 0, 0.3f, 0.3f); // (in sight)
   if (open) {
-    for (int k = 0; k < nshown; k++) if (shown[k] == lhero[lhero_sel]) { lhero_on = 0; lib_open(k); return 2; }
+    for (int k = 0; k < nshown; k++) if (shown[k] == lhero[lhero_sel]) { lhero_on = 0; row_key = item_key(shown[k]); lib_open(k); return 2; }
   }
   return 1;
 }
@@ -191,25 +199,29 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     float maxx = nlhero * (LHERO_CW + 12) - 12 - (LIB_AW);
     if (want_x > maxx) want_x = maxx;
     if (want_x < 0) want_x = 0;
-    lhero_x += (want_x - lhero_x) * ease(0.25f);
-  }
-  if (in.touching && in.down_y > y + 20 && in.down_y < y + 20 + LHERO_CH && abs(in.tx - in.down_x) > abs(in.ty - in.down_y)) {
-    lhero_x -= in.drag_dx;
+    glide(&lhero_x, floorf(want_x), 0.25f, 0.3f); lhero_v = 0;
   }
   float maxx = fmaxf(0, nlhero * (LHERO_CW + 12) - 12 - (LIB_AW));
-  if (!in.touching) { if (lhero_x < 0) lhero_x *= decay(0.7f); if (lhero_x > maxx) lhero_x = maxx + (lhero_x - maxx) * 0.7f; }
+  const int held = in.touching && in.down_y > y + 20 && in.down_y < y + 20 + LHERO_CH;
+  if (held && abs(in.tx - in.down_x) > abs(in.ty - in.down_y)) { scroll_drag(&lhero_x, -in.drag_dx, maxx); lhero_v = 0; }
+  if (in.flicked && in.down_y > y + 20 && in.down_y < y + 20 + LHERO_CH && fabsf(in.fvx) > fabsf(in.fvy)) lhero_v = -in.fvx * 1.4f;
+  if (!held && !lhero_on) scroll_run(&lhero_x, &lhero_v, maxx);
+  const float along = floorf(lhero_x + 0.5f);
+  SCROLLED(along - lhero_x, 0);
   // the titles: above the first of each kind
   float ring_x = -1, ring_y = 0;
   for (int k = 0; k < nlhero; k++) {
-    float x = LIB_LX + k * (LHERO_CW + 12) - lhero_x, cy = y + 24;
+    float x = LIB_LX + k * (LHERO_CW + 12) - along, cy = y + 24;
     if (k == 0 || lhero_kind[k] != lhero_kind[k - 1]) {
       const char *ttl = lhero_kind[k] == 0 ? "Continue watching" : "Continue reading";
       float tx = fmaxf(LIB_LX, x);
       if (tx < W) text(tx, y + 16, DIM, 15, ttl);
     }
     if (x > W || x + LHERO_CW < 0) continue;
+    GROUP(0, 0, sink(key_of(11, k, 2), in.touching && !in.moved && !sheet_over && in.down_x >= x && in.down_x < x + LHERO_CW && in.down_y >= cy && in.down_y < cy + LHERO_CH), x + LHERO_CW / 2.0f, cy + LHERO_CH / 2.0f, 1);
     int i = lhero[k];
     vita2d_texture *t = thumb_of(i);
+    if (fly_card(&lfly, item_key(i) + 1, x, cy, LHERO_CW, LHERO_CH)) { thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max); continue; } // (its picture's in the full view)
     if (lhero_kind[k] == 2) { // (a book: its cover, rounded, with a shadow and its spine)
       rrect_round(x + 2, cy + 4, LHERO_CW, LHERO_CH, 9, RGBA(0, 0, 0, 90));
       if (t) draw_cover_round(t, x, cy, LHERO_CW, LHERO_CH, 9, RGBA(255, 255, 255, 255));
@@ -235,7 +247,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     } else heart(x + 16, cy + LHERO_CH - 16, 6, ACC);
     if (lhero_on && k == lhero_sel) { ring_x = x; ring_y = cy; }
     if (hit((int)x, (int)cy, LHERO_CW, LHERO_CH) && in.tap_y > TOP && in.tap_y < H - BAR) {
-      for (int j = 0; j < nshown; j++) if (shown[j] == i) { lhero_on = 0; lib_open(j); return -1; }
+      for (int j = 0; j < nshown; j++) if (shown[j] == i) { lhero_on = 0; row_key = item_key(i); lib_open(j); return -1; }
     }
   }
   if (ring_x > -1 && lsheet == LS_NONE) focus_ring(ring_x, ring_y, LHERO_CW, LHERO_CH);
@@ -281,6 +293,8 @@ static void tube_bar(float x, float bt, float bh2, float f, int drag, const char
   }
 }
 
+static void lib_fly_draw(void); // (viewer_nav.c)
+static void web_fly_draw(void); // (web.c: a favourite's, from its row)
 static int last_top_row = -1;
 // the card under a point on the screen, or -1
 static int lib_card_at(int px, int py) {
@@ -355,20 +369,17 @@ static void draw_library(void) {
     if (!in.touching) painting = 0;
     else if (selecting && picked && !painting && in.moved && fabsf((float)(in.tx - in.down_x)) > 14 && fabsf((float)(in.tx - in.down_x)) > 1.5f * fabsf((float)(in.ty - in.down_y))) {
       int k0 = lib_card_at(in.down_x, in.down_y);
-      if (k0 >= 0) { painting = 1; paint_val = !picked[shown[k0]]; picked[shown[k0]] = paint_val; npicked += paint_val ? 1 : -1; pick_anim(shown[k0]); sfx_toggle(paint_val); }
+      if (k0 >= 0) { painting = 1; paint_val = !picked[shown[k0]]; picked[shown[k0]] = paint_val; npicked += paint_val ? 1 : -1; sfx_toggle(paint_val); }
     }
     if (painting) {
       int k = lib_card_at(in.tx, in.ty);
-      if (k >= 0 && picked[shown[k]] != paint_val) { picked[shown[k]] = paint_val; npicked += paint_val ? 1 : -1; pick_anim(shown[k]); sfx(SFX_TICK); }
+      if (k >= 0 && picked[shown[k]] != paint_val) { picked[shown[k]] = paint_val; npicked += paint_val ? 1 : -1; sfx(SFX_TICK); }
       in.drag_dy = 0; in.flicked = 0; in.tap = 0;
     }
   }
-  if (in.touching && in.ty > TOP && in.ty < H - BAR && !hero_drag) { scroll -= in.drag_dy; scroll_v = 0; }
-  if (in.flicked && in.down_y > TOP) scroll_v = -in.fvy * 1.6f;
-  scroll += scroll_v * ft;
-  scroll_v *= decay(0.94f);
-  if (fabsf(scroll_v) < 0.2f) scroll_v = 0;
-  scroll -= in.bdy * 1.5f;
+  if (in.touching && in.ty > TOP && in.ty < H - BAR && !hero_drag) { scroll_drag(&scroll, -in.drag_dy, max_scroll); scroll_v = 0; }
+  if (in.flicked && in.down_y > TOP && !(nlhero + nfrow && fabsf(in.fvx) > fabsf(in.fvy))) scroll_v = -in.fvy * 1.6f;
+  if (in.bdy) scroll_drag(&scroll, -in.bdy * 1.5f, max_scroll);
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP)) {
     int v = sel_in_view(&lgrid, sel, scroll, view_h);
     if (v >= 0 && v != sel) { sel = v; in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP); sfx(SFX_TICK); }
@@ -385,28 +396,28 @@ static void draw_library(void) {
     locate_item = -1;
   }
   // (the chosen card brought into sight by gliding the page there, not a jump)
-  static float glide_to = -1;
+  static float glide_to = -1; static Spring glide_sp;
   if (sel == before && nshown && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP))) sfx_bump(); // (already at the end that way)
   if (sel != before && sel >= 0 && sel < lgrid.n) {
     if (before >= 0) sfx(SFX_TICK);
     Rect r = lgrid.r[sel];
-    if (r.y < scroll) glide_to = r.y;
-    else if (r.y + r.h > scroll + view_h) glide_to = r.y + r.h - view_h + 10;
+    const float from = glide_to >= 0 ? glide_to : scroll, to = r.y < from ? r.y : r.y + r.h > from + view_h ? r.y + r.h - view_h + 10 : -1;
+    if (to >= 0) { if (glide_to < 0) glide_sp.v = scroll_v; glide_to = floorf(fminf(to, max_scroll)); }
   }
-  if (in.touching || frow_on || lhero_on) glide_to = -1;
-  if (glide_to >= 0) { scroll += (glide_to - scroll) * ease(0.28f); scroll_v = 0; if (fabsf(glide_to - scroll) < 0.5f) { scroll = glide_to; glide_to = -1; } }
+  if (in.touching || frow_on || lhero_on || glide_to > max_scroll) glide_to = -1;
+  // (by a spring: held down, the D-pad moves the page on without a stop at every row)
+  if (glide_to >= 0) { glide_sp.x = scroll; scroll = spring(&glide_sp, glide_to, 0.24f, 1, 0.12f); scroll_v = 0; if (scroll == glide_to) glide_to = -1; }
+  else if (!in.touching && !in.bdy) scroll_run(&scroll, &scroll_v, max_scroll);
   // (the full picture of the card rested on, or touched, decoded ahead: opening it is then at once)
   {
     int want = -1;
     if (in.touching && !in.moved && frame_no - in.down_frame >= 2) { int k = lib_card_at(in.down_x, in.down_y); if (k >= 0 && k < nshown) want = shown[k]; }
-    else if (!in.touching && sel >= 0 && sel < nshown && frame_no - lib_sel_at > 10 && fabsf(scroll_v) < 1) want = shown[sel];
+    else if (!in.touching && sel >= 0 && sel < nshown && frame_no - lib_sel_at > 10 && fabsf(scroll_v) < 1 && !page_behind) want = shown[sel];
     if (want >= 0 && want != big_item && want != big_pref_bad && bigc_item[0] != want && bigc_item[1] != want && big_pref_item < 0 && !selecting) {
       const LvItem *wi = &vault.items[want];
       if (!is_video(wi) && !is_gif(wi) && !is_tall(wi) && wi->path && !is_locked(want) && ahead_ok()) { big_pref_item = want; big_prefetching = 1; ask_big(want); big_prefetching = 0; }
     }
   }
-  if (scroll < 0) { scroll = in.touching ? scroll : scroll * 0.7f; if (!in.touching) scroll_v = 0; }
-  if (scroll > max_scroll) { scroll = in.touching ? scroll : max_scroll + (scroll - max_scroll) * 0.7f; if (!in.touching) scroll_v = 0; }
   {
     static float last;
     if (!sheet_up) chrome_follow(scroll - last, scroll);
@@ -429,18 +440,22 @@ static void draw_library(void) {
   // (flung fast: the cards in passing aren't decoded for nothing, they show their loading rings; the
   //  ones where it'll stop are asked for instead, below)
   int flinging = fabsf(scroll_v) > 30;
-  float fr_x = -1, fr_y = 0, fr_w = 0, fr_h = 0;
-  { // (the grid filled anew: another mode, order, category or search, or another vault: its cards rise in in turn)
-    static int s_mode = -9, s_sort = -9, s_cat = -9, s_smart = -9, s_vgen = -9, s_book = -9; static char s_q[64];
-    if (s_mode != cfg.lmode || s_sort != cfg.sort || s_cat != cat || s_smart != smart || s_vgen != (int)vgen || s_book != book_inside || strncmp(s_q, query, sizeof s_q - 1)) {
-      s_mode = cfg.lmode; s_sort = cfg.sort; s_cat = cat; s_smart = smart; s_vgen = (int)vgen; s_book = book_inside; snprintf(s_q, sizeof s_q, "%s", query);
-      lib_fill_at = frame_no;
+  float fr_x = -9, fr_y = 0, fr_w = 0, fr_h = 0;
+  static Cards cards;
+  int anew = 0;
+  { // (the grid filled anew: another mode, order, category or search, or another vault: its cards come in in turn)
+    static int s_mode = -9, s_sort = -9, s_cat = -9, s_smart = -9, s_vault = -9, s_book = -9; static char s_q[64];
+    if (s_mode != cfg.lmode || s_sort != cfg.sort || s_cat != cat || s_smart != smart || s_vault != (int)vault_no || s_book != book_inside || strncmp(s_q, query, sizeof s_q - 1)) {
+      s_mode = cfg.lmode; s_sort = cfg.sort; s_cat = cat; s_smart = smart; s_vault = (int)vault_no; s_book = book_inside; snprintf(s_q, sizeof s_q, "%s", query);
+      anew = 1;
     }
     static int s_sel = -1;
     if (sel != s_sel) { s_sel = sel; lib_sel_at = frame_no; }
   }
   if (frow_seen_ver != frow_ver()) refilter_wanted = 1; // (a favourite added or taken off: the row again)
-  const float at = floorf(scroll + 0.5f); // (whole pixels: the pictures stay sharp while it moves)
+  const float at = floorf(scroll + 0.5f); // (everything on whole pixels, sharp at rest, and moved by the fraction left while it scrolls)
+  sheet_over = sheet_up;
+  GROUP_AS(scrolled, grp_with(0, at - scroll, 1, 0, 0, 1));
   {
     float y0 = TOP + LIB_PAD - at;
     if (frow_draw(y0) < 0) { in = saved_in; return; }
@@ -461,13 +476,16 @@ static void draw_library(void) {
   }
   { // (the video under the cursor, rested on: its preview plays on the card; viewer.c)
     int pv = -1;
-    if (sel >= 0 && sel < nshown && !in.touching && !lhero_on && !frow_on && !sheet_up && !selecting && !flinging && screen == S_LIBRARY) {
+    if (sel >= 0 && sel < nshown && !in.touching && !lhero_on && !frow_on && !sheet_up && !selecting && !flinging && screen == S_LIBRARY && !page_behind && lfly.phase == FLY_NONE) {
       int i = shown[sel];
       if (is_video(&vault.items[i]) && !is_locked(i)) pv = i;
     }
     lib_preview_tick(pv);
   }
   int better[64], nb = 0, finer = -1; // (cards whose picture isn't their size, after those with none; one to be made finer when all's still)
+  static Spring choosing; // (0 to 1: many are being chosen, each with its circle)
+  const float ch_t = spring(&choosing, selecting, 0.3f, 1, 0.004f);
+  cards_begin(&cards, lgrid.built, anew);
   for (int k = first; k < nshown && k < lgrid.n; k++) {
     int i = shown[k];
     Rect rc = lgrid.r[k];
@@ -484,34 +502,28 @@ static void draw_library(void) {
       else if (w8 == 3 && finer < 0) finer = i;
     }
     int on = k == sel && !in.touching && !lhero_on && !frow_on && !sheet_up; // (a sheet open: the ring is the sheet's)
-    float grow = on ? 3 : 0;
-    // (rising in, in turn, when the grid fills)
-    float ap = fminf(1, fmaxf(0, ((int)(frame_no - lib_fill_at) - (k - first) * 2) / 14.0f));
-    ap = 1 - (1 - ap) * (1 - ap) * (1 - ap);
-    y += (1 - ap) * 18;
-    // (the chosen one lifts a little, a soft shadow under it)
-    if (on) { float lu = fminf(1, (frame_no - lib_sel_at) / 6.0f); lu = 1 - (1 - lu) * (1 - lu); y -= 3 * lu; rrect_round(x - grow + 3, y - grow + 9, cw + 2 * grow - 6, ch + 2 * grow, 10, RGBA(0, 0, 0, (int)(110 * lu))); }
-    // (just saved: it pops in with a bounce)
-    if (i == lib_pop_item && !lib_pop_at) lib_pop_at = frame_no ? frame_no : 1; // (its bounce when it's first seen)
-    int popping = i == lib_pop_item && frame_no - lib_pop_at < 40;
-    if (popping) { float pp = (frame_no - lib_pop_at) / 40.0f, pop = sinf(pp * 3.14159f * 2.5f) * (1 - pp) * 0.12f, gx = cw * pop / 2, gy = ch * pop / 2; x -= gx; y -= gy; cw += 2 * gx; ch += 2 * gy; }
-    // (chosen while choosing: a little smaller, an accent glow breathing around it; just tapped: a
-    //  squeeze and a spring back)
-    int chosen = selecting && picked && picked[i];
-    if (selecting) {
-      float pa = i == pick_anim_item ? fminf(1, (frame_no - pick_anim_at) / 8.0f) : 1; // (quick)
-      float target = chosen ? 0.06f : 0, from = chosen ? 0 : 0.06f;
-      float ease = 1 - (1 - pa) * (1 - pa) * (1 - pa);
-      float shrink = from + (target - from) * ease + (pa < 1 ? sinf(pa * 3.14159f) * 0.05f : 0); // (the squeeze, then the spring)
-      float gx = cw * shrink / 2, gy = ch * shrink / 2;
-      x += gx; y += gy; cw -= 2 * gx; ch -= 2 * gy;
-      if (chosen) {
-        float br = 0.75f + 0.25f * sinf(frame_no * 0.09f + k * 0.7f), ga = ease * br;
-        glow_box(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 10, 16, with_alpha(ACC, (int)(ga * 130)));
-        if (i == pick_anim_item && pa < 1) { float rp = pa, rr = 4 + rp * 14; rrect_round(x - grow - rr, y - grow - rr, cw + 2 * grow + 2 * rr, ch + 2 * grow + 2 * rr, 10 + rr, with_alpha(ACC, (int)(90 * (1 - rp)))); } // (a ring going out)
-      }
+    const int chosen = selecting && picked && picked[i];
+    CardAt go;
+    Card *card = card_here(&cards, item_key(i), x, y, cw, ch, t ? tray_pic(&lib_tray, slot_of, i) : NULL, chosen, &go);
+    // (its picture's in the full view, or on its way there or back: its place is empty)
+    if (fly_card(&lfly, item_key(i), x + go.dx, y + go.dy, cw, ch)) { card->lift = (Spring){0, 0}; if (!t && !flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; } continue; }
+    // (the chosen one lifts a little, a soft shadow under it, and the one it was before settles back)
+    const float lu = spring(&card->lift, on, 0.42f, 0.78f, 0.004f), grow = roundf(3 * cv_01(lu));
+    // (under a finger, or ✕ held on it: pressed in; picked, with others: a little smaller, with a squeeze and a
+    //  spring back; just saved: it pops in with a bounce)
+    const float pk = spring(&card->pick, chosen, 0.4f, 0.42f, 0.004f);
+    float sc = sink(key_of(11, i & 4095, 0), !sheet_up && ((in.touching && !in.moved && in.down_y > TOP && in.down_y < H - BAR && in.down_x >= x && in.down_x < x + cw && in.down_y >= y && in.down_y < y + ch) || (on && cross_down_at && (in.now & SCE_CTRL_CROSS)))) * (1 - 0.06f * pk);
+    if (i == lib_pop_item && !lib_pop_at) lib_pop_at = now_at(); // (its bounce when it's first seen)
+    const float pop = i == lib_pop_item ? run(lib_pop_at, 44) : 1;
+    if (pop < 1) sc *= 1 + sinf(pop * 3.14159f * 2.5f) * (1 - pop) * (1 - pop) * 0.16f;
+    GROUP(go.dx, go.dy - 3 * lu, go.sc * sc, x + cw / 2, y + ch / 2, go.a);
+    if (lu > 0.01f) rrect_round(x - grow + 3, y - grow + 9, cw + 2 * grow - 6, ch + 2 * grow, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
+    if (pk > 0.01f) { // (an accent glow breathing around it; and just picked, a ring going out)
+      const float br = 0.75f + 0.25f * wave(0.09f, k * 0.7f), rp = card->was_pick ? run(card->pick_at, 20) : 1, rr = 4 + cv_out2(rp) * 16;
+      glow_box(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 10, 16, with_alpha(ACC, (int)(cv_01(pk) * br * 130)));
+      if (rp < 1) rrect_round(x - grow - rr, y - grow - rr, cw + 2 * grow + 2 * rr, ch + 2 * grow + 2 * rr, 10 + rr, with_alpha(ACC, (int)(90 * (1 - rp))));
     }
-    if (on) { fr_x = x - grow; fr_y = y - grow; fr_w = cw + 2 * grow; fr_h = ch + 2 * grow; }
+    if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; fr_h = ch + 6; }
     // (in All a comic is a plain card like the rest: the book's look is the Comics shelf's)
     if (book_shelf) { // (the pages' edges behind it, a book's thickness)
       int bp = book_shelf ? book_count[i] : cover_pages ? cover_pages[i] : 1;
@@ -519,7 +531,7 @@ static void draw_library(void) {
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
     // (the chosen one: its corners rounded to the outline's, so nothing of it shows outside the ring)
-    if (t) { if (on) { round_exp = 2; draw_cover_round(t, x - grow - 1, y - grow - 1, cw + 2 * grow + 2, ch + 2 * grow + 2, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (a circle's corners, round the same middle as the ring's, its edge under the ring)
+    if (t) { if (grow > 0) { const float o = on ? 1 : 0; round_exp = 2; draw_cover_round(t, x - grow - o, y - grow - o, cw + 2 * grow + 2 * o, ch + 2 * grow + 2 * o, 11.2f * grow / 3, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (a circle's corners, round the same middle as the ring's, its edge under the ring)
       else draw_cover(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, RGBA(255, 255, 255, 255)); }
     else {
       if (tstate[i] == 3) { rrect(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No picture"); }
@@ -600,17 +612,19 @@ static void draw_library(void) {
       textf(x + cw / 2 - text_w(13, "Level 10") / 2, y + ch / 2 + 18, DIM, 13, "Level %d", it->nsfw);
     }
     if (!it->path) { rrect(x + 6, y + 6, 20, 20, 10, RGBA(0, 0, 0, 160)); text_center(x + 16, y + 21, ACC2, 14, "!"); }
-    if (chosen) {
-      // (an accent wash and a rim on it, the check popping in with an overshoot)
-      float pa = i == pick_anim_item ? fminf(1, (frame_no - pick_anim_at) / 8.0f) : 1;
-      float sc = pa < 1 ? (pa < 0.6f ? pa / 0.6f * 1.25f : 1.25f - (pa - 0.6f) / 0.4f * 0.25f) : 1;
-      rrect_round(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 9, with_alpha(ACC, 40));
-      ring9(x - grow - 2, y - grow - 2, cw + 2 * grow + 4, ch + 2 * grow + 4, with_alpha(ACC, 230));
-      circle(x + cw - 16, y + 16, 13 * sc, RGBA(255, 255, 255, 230));
-      circle(x + cw - 16, y + 16, 11 * sc, ACC);
-      if (sc > 0.6f) text_center((int)(x + cw - 16), (int)y + 22, RGBA(20, 12, 16, 255), (int)(14 * fminf(sc, 1.1f)), "\u2713");
+    if (ch_t > 0.01f && pk < 0.95f) { // (its empty circle, growing in as choosing begins)
+      GROUP(0, 0, cv_back(ch_t), x + cw - 16, y + 16, ch_t);
+      circle(x + cw - 16, y + 16, 11, with_alpha(RGBA(255, 255, 255, 255), 150)); circle(x + cw - 16, y + 16, 9, RGBA(0, 0, 0, 110));
     }
-    else if (selecting) { circle(x + cw - 16, y + 16, 11, with_alpha(RGBA(255, 255, 255, 255), 150)); circle(x + cw - 16, y + 16, 9, RGBA(0, 0, 0, 110)); }
+    if (pk > 0.01f) { // (an accent wash and a rim on it, the check popping in with an overshoot)
+      const float pa = cv_01(pk);
+      rrect_round(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 9, with_alpha(ACC, (int)(40 * pa)));
+      ring9(x - grow - 2, y - grow - 2, cw + 2 * grow + 4, ch + 2 * grow + 4, with_alpha(ACC, (int)(230 * pa)));
+      GROUP(0, 0, pk, x + cw - 16, y + 16, pa);
+      circle(x + cw - 16, y + 16, 13, RGBA(255, 255, 255, 230));
+      circle(x + cw - 16, y + 16, 11, ACC);
+      text_center(x + cw - 16, y + 22, RGBA(20, 12, 16, 255), 14, "\u2713");
+    }
     if (cfg.datediv && (cfg.sort == 0 || cfg.sort == 1) && !book_shelf) { // (where a day, week or month begins: a small label on its first card)
       char g1[32], g0[32] = "";
       date_group(it->added, g1, sizeof g1);
@@ -623,18 +637,17 @@ static void draw_library(void) {
         text(x + 16, y + ch - 15 - 22, TEXT, 13, g1);
       }
     }
-    if (popping) { int pa = (int)(200 * (1 - (frame_no - lib_pop_at) / 40.0f)); ring9(x - 3, y - 3, cw + 6, ch + 6, with_alpha(ACC, pa)); } // (and a pink ring)
+    if (pop < 1) ring9(x - 3, y - 3, cw + 6, ch + 6, with_alpha(ACC, (int)(200 * (1 - pop)))); // (and a pink ring)
     if (t && thumb_in(i) < 1) { unsigned tc, ph = tint_get(it->id, &tc) ? mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f) : SURF; vita2d_draw_rectangle(x, y, cw, ch, with_alpha(ph, (int)(255 * (1 - thumb_in(i))))); } // (its picture just come: fading up from the loading card)
-    if (ap < 1) vita2d_draw_rectangle(x - 4, y - 4, cw + 8, ch + 8, with_alpha(BG, (int)(255 * (1 - ap))));
     if (in.touching && in.tx >= x && in.tx < x + cw && in.ty >= y && in.ty < y + ch && lib_long_press_card(k)) { sel = k; }
     if (hit((int)x, (int)y, (int)cw, (int)ch) && in.tap_y > TOP && in.tap_y < (selecting ? H - BAR - 58 : H - BAR)) { // (choosing: not under its bar)
       sel = k;
-      if (selecting) { picked[i] ^= 1; npicked += picked[i] ? 1 : -1; pick_anim(i); sfx_toggle(picked[i]); }
+      if (selecting) { picked[i] ^= 1; npicked += picked[i] ? 1 : -1; sfx_toggle(picked[i]); }
       else { lib_open(k); in = saved_in; return; }
     }
   }
-  if (fr_x >= 0) focus_ring(fr_x, fr_y, fr_w, fr_h);
-  (void)view_h;
+  cards_end(&cards);
+  if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)
   if (!flinging) {
@@ -688,7 +701,11 @@ static void draw_library(void) {
     }
   }
   PT("lib: empty+bar");
+  if (wfly.phase == FLY_HOME) web_fly_draw();
+  lib_fly_draw(); // (a picture on its way home from the full view: over the cards, under the header and the bar, which come in as it goes)
   // --- the top: one row of large buttons (tucked away while scrolling down) ---
+  grp_back_to(&scrolled);
+  { const float hu = lfly.phase == FLY_HOME ? cv_out2(run(lfly.at, 16)) : wfly.phase == FLY_HOME ? cv_out2(run(wfly.at, 16)) : 1; grp_push(grp_with(0, -30 * (1 - hu), 1, 0, 0, hu)); }
   int hy = HDR_Y;
   vita2d_draw_rectangle(0, hy, W, TOP_FULL, with_alpha(BG, 250));
   int sx = W - 12;
@@ -718,7 +735,7 @@ static void draw_library(void) {
     // (△: choosing starts, with the one the cursor is on picked)
     else if (!selecting && (in.pressed & SCE_CTRL_TRIANGLE) && nshown && sel >= 0 && sel < nshown) {
       if (!picked) picked = calloc(vault.n + 64, 1);
-      if (picked) { selecting = 1; picked[shown[sel]] = 1; npicked = 1; pick_anim(shown[sel]); sfx(SFX_SELECT); }
+      if (picked) { selecting = 1; picked[shown[sel]] = 1; npicked = 1; sfx(SFX_SELECT); }
       in.pressed &= ~SCE_CTRL_TRIANGLE;
     }
   }
@@ -726,6 +743,9 @@ static void draw_library(void) {
   if (nf) { // (how many are on: a small badge on its icon, not in its name, so it stays the same width)
     char nb[8]; snprintf(nb, sizeof nb, "%d", nf);
     float bx = sx + 8 + 36, by = HDR_Y + 17;
+    static int was; static unsigned was_at; // (another one on, or off: it pops)
+    if (nf != was) { was = nf; was_at = now_at(); }
+    GROUP(0, 0, pop_sc_at(was_at), bx, by, 1);
     circle(bx, by + 1, 10, RGBA(0, 0, 0, 90));
     circle(bx, by, 10, ACC);
     text_center((int)bx, (int)by + 5, RGBA(20, 12, 16, 255), 12, nb);
@@ -735,9 +755,14 @@ static void draw_library(void) {
     char cl[80];
     snprintf(cl, sizeof cl, "%s", smart ? SMART[smart - 1] : cat < 0 ? "All categories" : vault.cats[cat]);
     int cw = CAT_W;
+    GROUP(0, 0, sink(key_of(1, cat_at, cw), in.touching && !in.moved && in.down_y < hy + 60 && in.down_x >= cat_at && in.down_x < cat_at + cw), cat_at + cw / 2.0f, hy + 32, 1);
     rrect(cat_at, hy + 9, cw, 46, 23, cat < 0 && !smart ? SURF2 : with_alpha(ACC, 110));
     text_fit(cat_at + 16, hy + 38, TEXT, 17, cl, cw - 40);
-    icon("chev_r", cat_at + cw - 18, hy + 32, DIM);
+    { // (its arrow turns down while the list is open)
+      const float open = follow_from(key_of(13, 1, 1), 0, lsheet == LS_CATS, 0.35f);
+      static int mark = -2; if (mark == -2) mark = icon_find("chev_r");
+      icon_turned(mark, cat_at + cw - 18, hy + 32, open * 1.5708f, DIM);
+    }
     if (hit(cat_at, hy + 4, cw, 56)) { sfx(SFX_OPEN); lsheet = LS_CATS; lsheet_sel = cat + 1; cats_x = cat_at; }
     title_end = cat_at + cw + 10;
   }
@@ -746,6 +771,7 @@ static void draw_library(void) {
   if (book_inside) snprintf(info, sizeof info, "%s · %d pages", lf.coll, nshown);
   else snprintf(info, sizeof info, "%d", nshown);
   int info_w = book_inside ? 0 : text_w(14, info);
+  if (!book_inside) snprintf(info, sizeof info, "%d", (int)roundf(follow(key_of(12, 1, 1), nshown))); // (it counts up or down to it)
   // (between the two sides: a search, the bin, the card size, the connection, and the clear-filters ✕,
   //  spread evenly over the gap, the same room between each and at both ends; in a book, kept to the
   //  right, the book's name using what's left)
@@ -806,21 +832,28 @@ static void draw_library(void) {
     set_mode(mode_step((in.pressed & SCE_CTRL_RTRIGGER) ? 1 : -1));
   }
 
-  if (selecting) {
+  { // (the bar for the chosen ones: up from the tab bar as choosing begins, and back when it's done)
+    const float up = ch_t;
+    static int said;
+    if (selecting) said = npicked;
+    if (up > 0.004f) {
     // choosing many: ✕ (or a tap) picks, △ what to do with them, ○ done
     // (a bar of its own: how many, and buttons a finger can reach: Delete, Actions, Done)
     char t[80];
-    snprintf(t, sizeof t, "%d chosen", npicked);
+    foot_is(46);
+    snprintf(t, sizeof t, "%d chosen", said);
+    GROUP(0, (1 - up) * 46, 0.94f + 0.06f * up, W / 2, H - BAR - 30, up);
     int bw = 96, bh = 34, gap = 8, tw = text_w(15, t) + 24, w = tw + 3 * (bw + gap) + 8, bx = W / 2 - w / 2, by = H - BAR - 50;
     rrect(bx, by - 4, w, bh + 8, 21, with_alpha(SURF2, 245));
     text(bx + 14, by + 23, TEXT, 15, t);
     const char *lab[3] = {"Delete", "Actions", "Done"};
     for (int b = 0; b < 3; b++) {
       int x = bx + tw + b * (bw + gap);
-      int on = b == 0 ? npicked > 0 : b == 1 ? npicked > 0 : 1;
+      int on = b == 0 ? said > 0 : b == 1 ? said > 0 : 1;
+      GROUP(0, 0, sink(key_of(1, x, by), selecting && in.touching && !in.moved && in.down_x >= x && in.down_x < x + bw && in.down_y >= by - 4 && in.down_y < by + bh + 4), x + bw / 2.0f, by + bh / 2.0f, 1);
       rrect(x, by, bw, bh, 17, b == 0 ? with_alpha(RGBA(220, 70, 80, 255), on ? 255 : 90) : b == 1 ? with_alpha(ACC, on ? 255 : 90) : SURF);
       text_center(x + bw / 2, by + 23, b == 2 ? TEXT : RGBA(20, 12, 16, 255), 15, lab[b]);
-      if (on && hit(x, by, bw, bh)) {
+      if (selecting && on && hit(x, by, bw, bh)) {
         if (b == 0) { delete_picked(); return; } // (deleted at once, for good)
         else if (b == 1) { sfx(SFX_OPEN); lsheet = LS_BATCH; lsheet_sel = 0; delete_armed = 0; }
         else in.pressed |= SCE_CTRL_CIRCLE;
@@ -828,7 +861,10 @@ static void draw_library(void) {
       }
     }
     text_center(W / 2, by - 12, FAINT, 12, "\u2715 or tap: pick  \u00b7  \u25b3 actions  \u00b7  \u25cb done");
-    if (open_now && nshown) { int i = shown[sel]; picked[i] ^= 1; npicked += picked[i] ? 1 : -1; pick_anim(i); sfx_toggle(picked[i]); }
+    }
+  }
+  if (selecting) {
+    if (open_now && nshown) { int i = shown[sel]; picked[i] ^= 1; npicked += picked[i] ? 1 : -1; sfx_toggle(picked[i]); }
     if ((in.pressed & SCE_CTRL_TRIANGLE) && npicked) { sfx(SFX_OPEN); lsheet = LS_BATCH; lsheet_sel = 0; delete_armed = 0; }
     if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); selecting = 0; if (picked) memset(picked, 0, vault.n + 1); npicked = 0; in.pressed &= ~SCE_CTRL_CIRCLE; }
   } else {

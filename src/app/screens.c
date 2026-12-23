@@ -9,7 +9,9 @@ static int nfound, pick_sel;
 static char message[256];
 static unsigned message_until;
 static unsigned message_at, err_at; static int err_kind; // (when it was said; the last error or refusal heard, and which)
-static void say(const char *m) { snprintf(message, sizeof message, "%s", m); message_until = frame_no + 150; message_at = frame_no; }
+static float foot_h; static unsigned foot_no; // (a page with something of its own over the tab bar, this frame: what's said goes above it)
+static void foot_is(float h) { foot_h = h; foot_no = drawn_no; }
+static void say(const char *m) { snprintf(message, sizeof message, "%s", m); message_until = frame_no + 150; message_at = now_at(); }
 // (an error or a refusal heard: the message said with it, in the same frame or the next, gets its mark)
 static void err_watch(void) {
   static unsigned e0, n0;
@@ -23,7 +25,7 @@ static void charge_begin(int touch) { if (!charge_h) { charge_h = sfx_charge(); 
 static void charge_end(void) { if (charge_h) { sfx_stop(charge_h); charge_h = 0; } }
 // (each frame: started over a card from 6 frames held; let go or moved: stopped)
 static void charge_at(int over) {
-  if (over && in.touching && !in.moved && !in.multi && frame_no - in.down_frame == 6) charge_begin(1);
+  if (over && in.touching && !in.moved && !in.multi && just(in.down_frame, 6)) charge_begin(1);
 }
 static void charge_watch(void) { if (charge_h && charge_touch && (!in.touching || in.moved || in.multi)) charge_end(); }
 
@@ -33,10 +35,10 @@ static void charge_watch(void) { if (charge_h && charge_touch && (!in.touching |
 static unsigned mix_col(unsigned a, unsigned b, float t);
 static unsigned batt_at; // (the frame the card came; 0: not up)
 static int batt_done;    // (it has been shown: never again this run)
-static float batt_t;     // (0..1: how far in it is, eased)
+static Spring batt_sp; static float batt_t; // (0..1: how far in it is, on a spring)
 static int batt_pc;
 static void batt_watch(void) {
-  if (!batt_done && frame_no % 600 == 300) {
+  if (!batt_done && every(600)) {
     int pc = scePowerGetBatteryLifePercent();
     if (pc >= 0 && pc <= 15 && !scePowerIsBatteryCharging() && screen != S_COVER && screen != S_CALC) {
       batt_done = 1; batt_at = frame_no; batt_pc = pc; sfx(SFX_TICK);
@@ -48,16 +50,16 @@ static void batt_watch(void) {
   if (up && frame_no - batt_at > 12 && (in.tap || (in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)))) up = 0;
   if (up) { in.pressed &= ~(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE); in.tap = 0; } // (the tap that puts it away does nothing under it)
   else if (frame_no - batt_at < 420 && (in.tap || in.pressed)) { in.tap = 0; in.pressed = 0; }
-  batt_t += ((up ? 1.0f : 0.0f) - batt_t) * fminf(1, 0.18f * ft);
-  if (!up && batt_t < 0.01f) { batt_at = 0; batt_t = 0; }
+  batt_t = spring(&batt_sp, up ? 1 : 0, up ? 0.22f : 0.28f, up ? 0.78f : 1, 0.004f);
+  if (!up && batt_t < 0.01f) { batt_at = 0; batt_t = 0; batt_sp = (Spring){0}; }
   else if (!up && frame_no - batt_at < 420) batt_at = frame_no - 420; // (going: the timer done, so it isn't held)
 }
 static void batt_draw(void) {
   if (!batt_at || batt_t <= 0.01f) return;
-  float e = 1 - (1 - batt_t) * (1 - batt_t);
-  int a = (int)(255 * e);
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, a / 3)); // (the screen behind dimmed a little)
-  float bw = 470, bh = 168, bx = W / 2 - bw / 2, by = H / 2 - bh / 2 + (1 - e) * 26;
+  const int a = 255;
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(85 * cv_01(batt_t)))); // (the screen behind dimmed a little)
+  float bw = 470, bh = 168, bx = W / 2 - bw / 2, by = H / 2 - bh / 2;
+  GROUP(0, (1 - batt_t) * 44, 0.88f + 0.12f * batt_t, W / 2, H / 2, batt_t * 1.4f);
   unsigned warm = RGBA(0xff, 0x8a, 0x5c, 255);
   rrect_round(bx, by + 5, bw, bh, 26, RGBA(0, 0, 0, a / 3));
   rrect_round(bx, by, bw, bh, 26, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 240 / 255));
@@ -69,14 +71,15 @@ static void batt_draw(void) {
   rrect_round(ix, iy, 44, 22, 6, with_alpha(TEXT, a * 200 / 255));
   rrect_round(ix + 2, iy + 2, 40, 18, 5, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a));
   rrect_round(ix + 45, iy + 7, 4, 8, 2, with_alpha(TEXT, a * 200 / 255));
-  float br = 0.6f + 0.4f * sinf(frame_no * 0.09f);
+  float br = 0.6f + 0.4f * wave(0.09f, 0);
   rrect_round(ix + 5, iy + 5, 9, 12, 3, with_alpha(warm, (int)(a * br)));
   char t[48];
   snprintf(t, sizeof t, "Battery low \u00b7 %d%%", batt_pc);
-  text_center(W / 2, (int)(by + 84), with_alpha(TEXT, a), 22, t);
-  text_center(W / 2, (int)(by + 114), with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, eco_on ? "Plug the Vita in soon to keep going." : "Plug it in soon, or turn on Battery saver in Settings.");
+  text_center(W / 2, by + 84, with_alpha(TEXT, a), 22, t);
+  text_center(W / 2, by + 114, with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, eco_on ? "Plug the Vita in soon to keep going." : "Plug it in soon, or turn on Battery saver in Settings.");
   // (the time it stays, a thin accent line running down)
-  float left = 1 - fminf(1, (frame_no - batt_at) / 420.0f);
+  float left = 1 - run(batt_at, 420);
+  SOFT(1);
   if (left > 0) rrect_round(bx + 40, by + bh - 22, (bw - 80) * left, 4, 2, with_alpha(ACC, a * 200 / 255));
 }
 // (the small buttons' pop: further down, with the icons they're used on)

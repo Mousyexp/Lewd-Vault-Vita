@@ -3,8 +3,6 @@
 // ----- the picker: which vault, or how to put one on the Vita -----
 static void open_drive(int from); // (drive_ui.c)
 static void icon(const char *name, float cx, float cy, unsigned col);
-static float ob_out(float u);
-static float ob_back(float u);
 static void ob_glass(float x, float y, float w, float h, float r, int a);
 static void ob_bubble(const char *ic, float cx, float cy, float e, int k, int a);
 static void ob_backdrop(float par, int A);
@@ -90,7 +88,7 @@ static unsigned look_born;
 static void look_close(void) { look_open = -1; looks_save(); sfx(SFX_CLOSE); }
 static void draw_look(void) {
   int k = look_of(found[look_open], 1), untr = lv_is_untraceable(found[look_open]);
-  float u = fminf(1, (frame_no - look_born) / 14.0f), e = ob_back(u);
+  float u = fminf(1, (frame_no - look_born) / 14.0f), e = cv_back(u);
   int a = (int)(255 * fminf(1, u * 1.6f));
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 150 * a / 255));
   const int pw = 600, ph = 370, px = (W - pw) / 2;
@@ -240,14 +238,13 @@ static float pk_script(float x, float y, int size, const char *s, int a) {
 static void draw_pick(void) {
   // (the same liquid look as the first start, so one flows into the other; each piece comes in after the last)
   static unsigned born, last_seen;
-  if (!born || frame_no - last_seen > 2) born = frame_no;
-  last_seen = frame_no;
+  if (fresh(&last_seen) || !born) born = frame_no;
   float age = frame_no - born, t = frame_no * 0.016f;
-  #define PK_IN(d) ob_out((age - (d)) / 16.0f)
+  #define PK_IN(d) cv_out3((age - (d)) / 16.0f)
   pk_stripes(t, 255);
   { // the title: the heart beating beside the name, in a script
     float e = PK_IN(0), beat = powf(fmaxf(0, sinf(t * 2.4f)), 6);
-    heart(62, 76 + (1 - e) * 10, 16 * (1 + 0.12f * beat) * (0.4f + 0.6f * ob_back(e)), with_alpha(ACC, (int)(255 * e)));
+    heart(62, 76 + (1 - e) * 10, 16 * (1 + 0.12f * beat) * (0.4f + 0.6f * cv_back(e)), with_alpha(ACC, (int)(255 * e)));
     pk_script(92 - (1 - e) * 20, 97, 62, "Lewd Vault", (int)(255 * e));
   }
   unsigned ink = RGBA(20, 12, 16, 255);
@@ -265,7 +262,7 @@ static void draw_pick(void) {
     if (in.pressed & SCE_CTRL_TRIANGLE) ob_btn_kick(&b_pc);
     if (in.pressed & SCE_CTRL_SQUARE) ob_btn_kick(&b_drive);
     { // the main button: the accent, raised, a glint now and then
-      float e = PK_IN(10), y = by + (1 - ob_back(e)) * 30, fy;
+      float e = PK_IN(10), y = by + (1 - cv_back(e)) * 30, fy;
       int a = (int)(255 * fminf(1, e * 1.4f));
       float glow = 0.5f + 0.5f * sinf(t * 3.2f), h = 74;
       rrect_round(bx - 6, y - 6, bw + 12, h + 18, 24, with_alpha(ACC, (int)((14 + 22 * glow) * a / 255)));
@@ -280,7 +277,7 @@ static void draw_pick(void) {
     }
     int y2 = by + 96;
     { // the PC's vault: a raised grey card, its lines each with an icon
-      float e = PK_IN(16), x = bx + (1 - ob_back(e)) * 40, fy;
+      float e = PK_IN(16), x = bx + (1 - cv_back(e)) * 40, fy;
       int a = (int)(255 * fminf(1, e * 1.4f));
       go_pc = ob_press3d(&b_pc, x, y2, bw, 120, 0, a, 0, &fy);
       ob_bubble("refresh", x + 36, fy + 38, e, 0, a);
@@ -321,13 +318,13 @@ static void draw_pick(void) {
   for (int k = 0; k < nfound && k < 32; k++) {
     int y = 162 + k * 70;
     int on = k == pick_sel;
-    float e = PK_IN(10 + k * 4), x = 40 + (1 - ob_back(e)) * 50, fy;
+    float e = PK_IN(10 + k * 4), x = 40 + (1 - cv_back(e)) * 50, fy;
     int a = (int)(255 * fminf(1, e * 1.4f));
     // (its folder: tapped, the look chooser; before the row's own press takes the tap)
     if (look_open < 0 && hit(40, y, 60, 56)) { pick_sel = k; look_open = k; look_row = 0; look_born = frame_no; sfx(SFX_OPEN); in.tap = 0; }
     int go = ob_press3d(&b_rows[k], x, y, W - 80, 56, on ? 2 : 0, a, on && age > 16, &fy);
     int untr = lv_is_untraceable(found[k]);
-    vault_folder(found[k], x + 34, fy + 28, ob_back(e), 0, untr, a);
+    vault_folder(found[k], x + 34, fy + 28, cv_back(e), 0, untr, a);
     const char *nm = strrchr(found[k], '/');
     text_fit(x + 66, fy + 25, with_alpha(TEXT, a), 20, nm ? nm + 1 : found[k], W - 280);
     text_fit(x + 66, fy + 46, with_alpha(FAINT, a), 15, found[k], W - 280);

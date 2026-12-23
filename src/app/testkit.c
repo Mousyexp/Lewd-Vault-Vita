@@ -1016,7 +1016,7 @@ static void tk_frame_input(void) {
 }
 // (at the frame's end: measured, the screen noted, the numbers drawn on top)
 static void tk_frame_end(float work_ms, float len_ms) {
-  if (frame_no % 60 == 0) tk_drive_pump();
+  if (every(60)) tk_drive_pump();
   if (tk_away && len_ms > 1000) { tk_away = 0; tk_mark("%s", tk_before_away); LOG("tk: woken after %.1f s\n", len_ms / 1000); } // (back from the LiveArea)
   else if (len_ms > 1000) len_ms = 1000; // (a sleep: one long frame, not a measure)
   meas_frame(work_ms, len_ms);
@@ -1032,7 +1032,7 @@ static void tk_frame_end(float work_ms, float len_ms) {
     avg_work += (work_ms - avg_work) * 0.05f;
     int fu = 0, fc = 0;
     static int hfu, hfc;
-    if (frame_no % 30 == 0 && mem_free(&fu, &fc) == 0) { hfu = fu; hfc = fc; }
+    if (every(30) && mem_free(&fu, &fc) == 0) { hfu = fu; hfc = fc; }
     char b[200];
     snprintf(b, sizeof b, "%.0f fps  ·  work %.1f ms  ·  heap %.1f MB  ·  RAM %d MB  ·  VRAM %d MB%s%s", 1000.0f / (avg_len > 1 ? avg_len : 1), avg_work,
              heap_used() / 1048576.0, hfu >> 20, hfc >> 20, T.active ? "  ·  " : "", T.active ? TK_NAME[T.test] : "");

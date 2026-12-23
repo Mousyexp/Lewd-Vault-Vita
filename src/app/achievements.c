@@ -71,7 +71,7 @@ static void ach_compute(void) {
 static double ach_have(int k) { return ach_v[ACH[k].stat]; }
 static double ach_goal(int k) { return ACH[k].stat == AST_SEEN ? ach_seen_goal : ACH[k].goal; }
 static int ach_done(int k) { return ach_have(k) >= ach_goal(k); }
-static int cel_k = -1; static unsigned cel_at; static float cel_t;
+static int cel_k = -1; static unsigned cel_at; static Spring cel_sp; static float cel_t;
 // Each unlock's own little tune, to go with its animation: the sound, where it starts (semitones), its
 // notes, how far apart (ms) and how soft
 static void cel_jingle(int fx) {
@@ -108,7 +108,7 @@ static void cel_watch(void) {
     cfg.cel |= CEL_SEEDED; cfg_save();
   }
   // (opened in the small hours: a night owl)
-  if (!cfg.owl && loaded_vault && frame_no % 600 == 1) { struct tm l; lv_local_tm(time(NULL), &l); if (l.tm_hour < 5) { cfg.owl = 1; cfg_save(); } }
+  if (!cfg.owl && loaded_vault && every(600)) { struct tm l; lv_local_tm(time(NULL), &l); if (l.tm_hour < 5) { cfg.owl = 1; cfg_save(); } }
   if (!loaded_vault) seen_n = -1;
   else if (seen_n < 0) {
     seen_n = vault.n;
@@ -122,8 +122,8 @@ static void cel_watch(void) {
     if (up && frame_no - cel_at > 14 && (in.tap || (in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)))) { up = 0; sfx(SFX_CLOSE); }
     if (up || cel_t > 0.05f) { in.tap = 0; in.pressed &= ~(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE); }
     if (!up && frame_no - cel_at < 300) cel_at = frame_no - 300;
-    cel_t += ((up ? 1.0f : 0.0f) - cel_t) * fminf(1, 0.18f * ft);
-    if (!up && cel_t < 0.01f) { cel_k = -1; cel_t = 0; }
+    cel_t = spring(&cel_sp, up ? 1 : 0, up ? 0.2f : 0.28f, up ? 0.76f : 1, 0.004f);
+    if (!up && cel_t < 0.01f) { cel_k = -1; cel_t = 0; cel_sp = (Spring){0}; }
     return;
   }
   // (a new one comes when the screen is free for it: not over the PIN, a video, a comic, the cover)
@@ -138,7 +138,7 @@ static void cel_watch(void) {
     if (ACH[k].stat != AST_STREAK && ACH[k].stat != AST_OWL && !loaded_vault) continue;
     if (!ach_done(k)) continue;
     cfg.cel |= 1 << k; cfg_save();
-    cel_k = k; cel_at = frame_no; cel_t = 0;
+    cel_k = k; cel_at = frame_no; cel_t = 0; cel_sp = (Spring){0};
     cel_jingle(ACH[k].fx);
     break;
   }
@@ -184,9 +184,8 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
       if (!back) break;
       for (int k = 0; k < 4; k++) {
         float t = age - 22 - k * 9; if (t < 0 || t > 60) continue;
-        float u = t / 60, r = 40 + u * 150;
-        for (int w = 0; w < 2; w++) { float rr = r + w * 1.5f;
-          for (int s = 0; s < 48; s++) { float an = s * 6.2832f / 48; circle(cx + cosf(an) * rr, cy + sinf(an) * rr * 0.55f, 1.6f, with_alpha(ACC, (int)(a * (1 - u) * 0.7f))); } }
+        float u = t / 60, r = 40 + cv_out2(u) * 150;
+        oval(cx, cy, r, r * 0.55f, 2.4f * (1 - u) + 0.6f, with_alpha(ACC, (int)(a * (1 - u) * 0.8f)));
       }
       break;
     case FX_FAN: // (cards fanning out behind it like a hand of them, then folding away)
@@ -241,7 +240,7 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
       { float o = fminf(1, age / 30.0f) * (age > 180 ? 1 - (age - 180) / 40.0f : 1);
         for (int k = 0; k < 12; k++) {
           float an = k * 6.2832f / 12 + age * 0.012f;
-          for (int s = 0; s < 9; s++) { float r = 46 + s * 11; circle(cx + cosf(an) * r, cy + sinf(an) * r, 4 - s * 0.35f, with_alpha(ACC, (int)(a * o * 0.35f * (1 - s / 9.0f)))); }
+          ray(cx, cy, an, 46, 145, 4, 1.4f, with_alpha(ACC, (int)(a * o * 0.4f)));
         } }
       break;
     case FX_HEARTS: // (a burst of hearts out to every side, falling)
@@ -275,8 +274,8 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
       break;
     case FX_SWEEP: // (a band of light sweeping over the card, sparkles left twinkling)
       if (back) break;
-      { float t = age - 16; if (t > 0 && t < 40) { float x = bx - 80 + (bw + 160) * t / 40;
-          for (int s = 0; s < 10; s++) vita2d_draw_rectangle(x + s * 4 - s * 0.0f, by + 2, 4, bh - 4, with_alpha(TEXT, (int)(a * 0.09f * (1 - fabsf(s - 4.5f) / 5)))); }
+      { float t = age - 16; if (t > 0 && t < 40) { float x = bx - 40 + (bw + 40) * t / 40; CLIP(bx + 1, by, bx + bw - 1, by + bh);
+          grad(x, by + 2, 20, bh - 4, TEXT, 0, (int)(a * 0.09f), 1); grad(x + 20, by + 2, 20, bh - 4, TEXT, (int)(a * 0.09f), 0, 1); }
         for (int k = 0; k < 14; k++) {
           float t2 = age - 20 - k * 4; if (t2 < 0 || t2 > 60) continue;
           float s = sinf(t2 / 60 * 3.14159f), x = bx + 20 + cel_rnd(k, 14) * (bw - 40), y = by + 10 + cel_rnd(k, 15) * (bh - 20);
@@ -302,7 +301,7 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
         float fade = age > 200 ? fmaxf(0, 1 - (age - 200) / 40.0f) : 1;
         for (int k = 0; k < 8; k++) {
           float t = age - k * 7; if (t < 0) continue;
-          if (k) { float p = fminf(1, t / 10); int n = (int)(14 * p); for (int s = 0; s <= n; s++) { float u = s / 14.0f; circle(px[k - 1] + (px[k] - px[k - 1]) * u, py[k - 1] + (py[k] - py[k - 1]) * u, 1, with_alpha(ACC, (int)(a * 0.6f * fade))); } }
+          if (k) { float p = cv_soft(t / 14); line(px[k - 1], py[k - 1], px[k - 1] + (px[k] - px[k - 1]) * p, py[k - 1] + (py[k] - py[k - 1]) * p, 0.8f, with_alpha(ACC, (int)(a * 0.6f * fade))); }
           float pop = back_out(fminf(1, t / 12));
           circle(px[k], py[k], 3.5f * pop, with_alpha(TEXT, (int)(a * fade)));
           circle(px[k], py[k], 7 * pop, with_alpha(ACC, (int)(a * 0.3f * fade)));
@@ -340,10 +339,10 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
 }
 static void cel_draw(void) {
   if (cel_k < 0 || cel_t <= 0.01f) return;
-  float u = cel_t, e = 1 - (1 - u) * (1 - u);
-  int a = (int)(255 * e), fx = ACH[cel_k].fx;
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, a * 2 / 5));
-  float bw = 430, bh = 236, bx = W / 2 - bw / 2, by = H / 2 - bh / 2 + 10 + (1 - e) * 30;
+  const int a = 255, fx = ACH[cel_k].fx;
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(102 * cv_01(cel_t))));
+  float bw = 430, bh = 236, bx = W / 2 - bw / 2, by = H / 2 - bh / 2 + 10;
+  GROUP(0, (1 - cel_t) * 50, 0.86f + 0.14f * cel_t, W / 2, H / 2, cel_t * 1.4f);
   // (the glass card)
   rrect_round(bx, by + 6, bw, bh, 28, RGBA(0, 0, 0, a / 3));
   rrect_round(bx, by, bw, bh, 28, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 240 / 255));
@@ -351,6 +350,8 @@ static void cel_draw(void) {
   rrect_round(bx + 2, by + 1, bw - 4, bh - 2, 27, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 240 / 255));
   sheen(bx + 2, by + 1, bw - 4, bh - 2, 27, 0, 0.35f, a / 9);
   // (its badge comes in its own way: each achievement moves differently)
+  live();
+  SOFT(1); // (all of it moves, by fractions of a pixel)
   float age = (float)(frame_no - cel_at), cx = W / 2, cy = by + 2;
   float p = fminf(1, age / 18.0f), sx = 1, sy = 1, dx = 0, dy = 0, rot_glow = 0;
   switch (fx) {
@@ -384,15 +385,17 @@ static void cel_draw(void) {
   }
   icon_xy(ACH[cel_k].ic, bcx, bcy, sx, sy, RGBA(20, 12, 16, a));
   cel_fx(fx, 0, cx, cy, age, a, bx, by, bw, bh);
+  soft_on = 0; // (its words still)
   int ka = a;
   int kw = text_w(13, ACH[cel_k].kick) + 30;
   rrect_round(cx - kw / 2, by + 52, kw, 26, 13, with_alpha(mix_col(SURF2, ACC, 0.3f), ka * 220 / 255));
-  text_center((int)cx, (int)(by + 70), with_alpha(ACC, ka), 13, ACH[cel_k].kick);
-  text_center((int)cx, (int)(by + 116), with_alpha(TEXT, a), 26, ACH[cel_k].name);
-  text_center((int)cx, (int)(by + 148), with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, ACH[cel_k].sub);
-  text_center((int)cx, (int)(by + 200), with_alpha(FAINT, a), 13, ACH[cel_k].page ? "In Your stats  \xc2\xb7  tap to carry on" : "Tap to carry on");
+  text_center(cx, by + 70, with_alpha(ACC, ka), 13, ACH[cel_k].kick);
+  text_center(cx, by + 116, with_alpha(TEXT, a), 26, ACH[cel_k].name);
+  text_center(cx, by + 148, with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, ACH[cel_k].sub);
+  text_center(cx, by + 200, with_alpha(FAINT, a), 13, ACH[cel_k].page ? "In Your stats  \xc2\xb7  tap to carry on" : "Tap to carry on");
   // (the time it stays: a thin accent line running down)
   float left = 1 - fminf(1, age / 300.0f);
+  soft_on = 1;
   rrect_round(bx + 40, by + bh - 16, (bw - 80) * left, 3, 1.5f, with_alpha(ACC, a * 3 / 4));
 }
 

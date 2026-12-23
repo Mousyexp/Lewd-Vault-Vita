@@ -52,6 +52,7 @@ static void finish_open(void) {
     return;
   }
   for (int i = 0; i <= vault.n; i++) slot_of[i] = -1;
+  item_keys(0);
   loaded_vault = 1;
   pthread_mutex_unlock(&mx);
   tray_forget(&lib_tray);

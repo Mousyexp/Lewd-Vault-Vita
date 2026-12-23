@@ -21,9 +21,6 @@ static int text_wrap(int x, int y, unsigned c, int size, const char *s, int w, i
   if (n) { line[n] = 0; text(x, y, c, size, line); y += lh; }
   return y;
 }
-// (the first start's animation curves: u 0..1 eased out, and eased out a little past and back)
-static float ob_out(float u) { u = fminf(1, fmaxf(0, u)); return 1 - (1 - u) * (1 - u) * (1 - u); }
-static float ob_back(float u) { u = fminf(1, fmaxf(0, u)); float v = u - 1; return 1 + 2.7f * v * v * v + 1.7f * v * v; }
 // (liquid glass: see-through, the colours behind showing, a bright rim and light from above)
 static void ob_glass(float x, float y, float w, float h, float r, int a) {
   glow_box(x, y + 6, w, h, r, 12, RGBA(0, 0, 0, 56 * a / 255));
@@ -34,7 +31,7 @@ static void ob_glass(float x, float y, float w, float h, float r, int a) {
 }
 // (an icon in a small glass bubble, bobbing gently; e: how far in it is)
 static void ob_bubble(const char *ic, float cx, float cy, float e, int k, int a) {
-  float bob = sinf(frame_no * 0.05f + k * 1.3f) * 2.0f, s = 0.6f + 0.4f * ob_back(e);
+  float bob = sinf(frame_no * 0.05f + k * 1.3f) * 2.0f, s = 0.6f + 0.4f * cv_back(e);
   float r = 19 * s;
   circle(cx, cy + bob + 3, r, RGBA(0, 0, 0, 40 * a / 255));
   circle(cx, cy + bob, r, with_alpha(mix_col(SURF2, ACC, 0.35f), 235 * a / 255));
@@ -52,7 +49,7 @@ static void ob_switch(float x, float y, int on, float *kp, float *kv, int a) {
   float kx = x + sh / 2 + kpos * (sw - sh), sq = 1 + 0.25f * fabsf(*kv) * 4; // (stretched as it moves: liquid)
   rrect_round(kx - (sh / 2 - 3) * sq, y + 4.5f, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(0, 0, 0, 70 * a / 255));
   rrect_round(kx - (sh / 2 - 3) * sq, y + 3, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(250, 246, 248, a));
-  float ck = ob_back(fminf(1, fmaxf(0, (*kp - 0.55f) / 0.45f))); // (on: a check mark pops into the knob)
+  float ck = cv_back(fminf(1, fmaxf(0, (*kp - 0.55f) / 0.45f))); // (on: a check mark pops into the knob)
   if (ck > 0.02f) icon_sc("check", kx, y + sh / 2, 0.62f * ck, with_alpha(ACC, (int)(a * fminf(1, ck))));
 }
 static void ob_backdrop(float par, int A) { // (the background, slow liquid blobs of the accent's two colours drifting, small lights rising)
@@ -143,7 +140,7 @@ static int ob_press3d(ObBtn *b, float x, float y, float w, float h, int style, i
   float fy = y + b->d; // (the face's top: pushed down while pressed)
   unsigned lit = style == 0 ? TEXT : ACC;
   if (u < 1) { // (released: a halo and a ring of light going out from it, fading)
-    float e = ob_out(u), g = 3 + 18 * e;
+    float e = cv_out3(u), g = 3 + 18 * e;
     glow_box(x, fy, w, h + D, R, g + 4, with_alpha(lit, (int)(110 * (1 - u) * a / 255)));
     ring9(x - g, fy - g, w + 2 * g, h + 2 * g, with_alpha(lit, (int)(170 * (1 - u) * (1 - u) * a / 255)));
   }
@@ -266,12 +263,12 @@ static void draw_onboarding(void) {
   const int *rows = cur == 1 ? ROWS1 : cur == NP - 1 ? ROWS3 : NULL;
   int nrows = cur == 1 ? 3 : cur == NP - 1 ? 4 : 0;
   if (osel > nrows) osel = nrows;
-  float life = ob_out((frame_no - born) / 30.0f);                  // (the whole screen fading in, once)
-  float go = leave_at ? ob_out((frame_no - leave_at) / 22.0f) : 0; // (and out, when started)
+  float life = cv_out3((frame_no - born) / 30.0f);                  // (the whole screen fading in, once)
+  float go = leave_at ? cv_out3((frame_no - leave_at) / 22.0f) : 0; // (and out, when started)
   life *= 1 - go;
   int A = (int)(255 * life);
   float age = frame_no - page_at;
-  #define OB_IN(d) ob_out((age - (d)) / 14.0f)
+  #define OB_IN(d) cv_out3((age - (d)) / 14.0f)
   float drift = (cur - slide) * 70; // (the words follow a finger a little as it swipes)
   // ---- behind: the background, and the card ----
   vita2d_draw_rectangle(0, 0, W, H, BG);
@@ -280,15 +277,14 @@ static void draw_onboarding(void) {
   // ---- its right, inside it: the accent, strongest at its edge, fading out before the words; the girl on it ----
   const float pw = 330, px = cx0 + cw - pw - 12;
   {
-    vita2d_set_clip_rectangle((int)cx0, (int)cy0, (int)(cx0 + cw), (int)(cy0 + ch));
-    vita2d_enable_clipping();
+    clip_to(cx0, cy0, cx0 + cw, cy0 + ch);
     grad(px - 90, cy0, 250, ch, ACC, 0, 50 * A / 255, 1);
     grad(px + 160, cy0, cx0 + cw - px - 160, ch, ACC, 50 * A / 255, 150 * A / 255, 1);
     // (which girl: the step's; on a step with choices, the one for the row the cursor is on)
     int want = cur == 1 ? GIRLS1[osel] : cur == NP - 1 ? GIRLS3[osel] : CARDS[cur].girl;
     static int g_cur = -1, g_prev = -1; static unsigned g_at;
     if (want != g_cur) { g_prev = g_cur; g_cur = want; g_at = frame_no; }
-    float t = ob_out((frame_no - g_at) / 12.0f); // (a crossfade: the new one in as the last goes; neither moves)
+    float t = cv_out3((frame_no - g_at) / 12.0f); // (a crossfade: the new one in as the last goes; neither moves)
     dec_always = 1; // (not decorations here: with those off too)
     dec_get(DEC_WINK); dec_get(DEC_GYM); dec_get(DEC_DEVIL); dec_get(DEC_SHORTS); // (made ahead: no wait when one's chosen)
     int decor_on = 1;
@@ -296,7 +292,7 @@ static void draw_onboarding(void) {
     if (decor_on && g_prev >= 0 && t < 1 && dec_get(g_prev) && A * (1 - t) >= 1) decor_draw(g_prev, gx, gb, gh, -(int)(A * (1 - t)));
     if (decor_on && dec_get(g_cur) && A * t >= 1) decor_draw(g_cur, gx, gb, gh, -(int)(A * t)); // (a negative alpha: still)
     dec_always = 0;
-    vita2d_disable_clipping();
+    clip_off();
     ob_corner_mask(cx0 + cw, cy0, cy0 + ch, 28, BG);
   }
   // ---- its left: the words ----
@@ -317,7 +313,7 @@ static void draw_onboarding(void) {
     for (int m = 0; m < 5 && LINES[cur][m].icon; m++) {
       float e = OB_IN(8 + m * 4), ry = list_y + m * 47;
       int la = (int)(A * e);
-      float pop = 0.6f + 0.4f * ob_back(e); // (each icon pops in as its line comes)
+      float pop = 0.6f + 0.4f * cv_back(e); // (each icon pops in as its line comes)
       rrect_round(tx - 6, ry - 2, tw + 6, 40, 12, with_alpha(SURF2, la));
       circle(tx + 17, ry + 19, 16 * pop, RGBA(0, 0, 0, 50 * la / 255));
       circle(tx + 17, ry + 18, 16 * pop, with_alpha(ACC, la));
@@ -332,7 +328,7 @@ static void draw_onboarding(void) {
       rrect_round(tx - 10 - pulse * 2, ry - 4 - pulse * 2, tw + 14 + pulse * 4, bh + 8 + pulse * 4, 18, with_alpha(ACC, (int)(la * (0.18f + 0.22f * pulse))));
       rrect_round(tx - 6, ry, tw + 6, bh, 15, with_alpha(mix_col(SURF2, ACC, 0.28f), la));
       // the key: SELECT, as on the Vita
-      float kw = 74, kh = 30, kx = tx + 4, ky = ry + (bh - kh) / 2 + (1 - ob_back(e)) * 6;
+      float kw = 74, kh = 30, kx = tx + 4, ky = ry + (bh - kh) / 2 + (1 - cv_back(e)) * 6;
       rrect_round(kx, ky + 3, kw, kh, kh / 2, RGBA(0, 0, 0, 90 * la / 255));
       rrect_round(kx, ky, kw, kh, kh / 2, with_alpha(RGBA(34, 26, 32, 255), la));
       sheen(kx, ky, kw, kh, kh / 2, 0, 0.6f, 46 * la / 255);
@@ -372,10 +368,10 @@ static void draw_onboarding(void) {
       unsigned col = onm ? ONC[m] : DIM;
       rrect_round(rx + sq, ry + sq * 0.5f, rw - 2 * sq, RH - sq, RH / 2 - sq * 0.5f, with_alpha(held ? mix_col(SURF2, ACC, 0.2f) : SURF2, la));
       // (stage 2: a sweep of its colour across the row, from the icon, fading)
-      if (cu < 1) rrect_round(rx + sq, ry + sq * 0.5f, fmaxf(RH, (rw - 2 * sq) * ob_out(cu * 1.4f)), RH - sq, RH / 2, with_alpha(onm ? col : ACC, (int)(70 * (1 - cu) * la / 255)));
+      if (cu < 1) rrect_round(rx + sq, ry + sq * 0.5f, fmaxf(RH, (rw - 2 * sq) * cv_out3(cu * 1.4f)), RH - sq, RH / 2, with_alpha(onm ? col : ACC, (int)(70 * (1 - cu) * la / 255)));
       float icx = rx + 22, icy = ry + RH / 2;
       if (cu < 1) { // (stage 3: a ring and a burst of sparks out from the icon, in its new colour)
-        float e2 = ob_out(cu);
+        float e2 = cv_out3(cu);
         circle(icx, icy, 12 + 20 * e2, with_alpha(col, (int)(70 * (1 - cu) * la / 255)));
         circle(icx, icy, 10 + 18 * e2, with_alpha(SURF2, (int)(255 * (1 - cu) * la / 255)));
         for (int q = 0; q < 8; q++) {

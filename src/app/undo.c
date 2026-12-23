@@ -8,7 +8,7 @@
 //  If the app stops in between nothing was deleted: the safe way round)
 #define UNDO_FR 300
 static struct { LvItem *it; LvHot *hot; int *at; int n, after; char *tr; unsigned at0; } undo;
-static float undo_t; // (the pill: 0 away, 1 up)
+static Spring undo_sp; static float undo_t; // (the pill: 0 away, 1 up; on a spring)
 static char undo_msg[64];
 static void icon(const char *name, float cx, float cy, unsigned col);
 static void library_shrank(void);
@@ -88,15 +88,14 @@ static void undo_watch(void) {
       say(n == 1 ? "It's back" : "They're back");
     }
   }
-  undo_t += ((undo.tr ? 1.0f : 0.0f) - undo_t) * fminf(1, 0.2f * ft);
-  if (!undo.tr && undo_t < 0.01f) undo_t = 0;
+  undo_t = spring(&undo_sp, undo.tr ? 1 : 0, 0.26f, undo.tr ? 0.74f : 1, 0.004f);
 }
 static void undo_draw(void) {
   if (undo_t <= 0.01f || screen == S_COVER || screen == S_CALC) return;
-  float e = 1 - (1 - undo_t) * (1 - undo_t), x, y, w, h;
+  float x, y, w, h;
   undo_rect(&x, &y, &w, &h);
-  int a = (int)(240 * e);
-  y += (1 - e) * 20;
+  const int a = 240;
+  GROUP(0, (1 - undo_t) * 34, 0.9f + 0.1f * undo_t, x + w / 2, y + h / 2, undo_t * 1.4f); // (up from the bar, a little past its place and back)
   // (a glass pill, as the messages are; its right end a brighter glass button with the Undo)
   rrect_round(x, y + 4, w, h, h / 2, RGBA(0, 0, 0, a / 3));
   rrect_round(x, y, w, h, h / 2, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 235 / 255));
@@ -104,13 +103,14 @@ static void undo_draw(void) {
   rrect_round(x + 2, y + 1, w - 4, h - 2, h / 2 - 1, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 235 / 255));
   sheen(x + 2, y + 1, w - 4, h - 2, h / 2 - 1, 0, 0.6f, a / 8);
   icon("trash", x + 28, y + h / 2, with_alpha(ACC, a));
-  text(x + 46, (int)(y + h / 2 + 6), with_alpha(TEXT, a), 16, undo_msg);
+  text(x + 46, y + h / 2 + 6, with_alpha(TEXT, a), 16, undo_msg);
   float bw = 98, bx = x + w - bw - 5, by = y + 5, bh = h - 10;
   rrect_round(bx, by, bw, bh, bh / 2, with_alpha(ACC, a * 70 / 255));
   sheen(bx, by, bw, bh, bh / 2, 0, 0.6f, a / 6);
   icon("undo", bx + 20, by + bh / 2, with_alpha(TEXT, a));
-  text(bx + 36, (int)(by + bh / 2 + 6), with_alpha(TEXT, a), 16, "Undo");
+  text(bx + 36, by + bh / 2 + 6, with_alpha(TEXT, a), 16, "Undo");
   // (the time it has left: a thin line under the button, running down)
-  float left = undo.tr ? 1 - (float)(frame_no - undo.at0) / UNDO_FR : 0;
+  float left = undo.tr ? 1 - run(undo.at0, UNDO_FR) : 0;
+  SOFT(1);
   if (left > 0) rrect_round(bx + 12, by + bh - 4, (bw - 24) * left, 2, 1, with_alpha(TEXT, a * 150 / 255));
 }

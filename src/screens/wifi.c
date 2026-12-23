@@ -730,9 +730,8 @@ static void draw_wifi(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
   float t = frame_no * 0.016f;
   static unsigned seen, born;
-  if (frame_no - seen > 2) born = frame_no;
-  seen = frame_no;
-  #define WF_IN(d) ob_out((frame_no - born - (d)) / 16.0f)
+  if (fresh(&seen)) born = frame_no;
+  #define WF_IN(d) cv_out3((frame_no - born - (d)) / 16.0f)
   pk_stripes(t, 255);
   { float e = WF_IN(0); int a = (int)(255 * e);
     page_title2(30 - (1 - e) * 20, 66, "Wi-Fi Transfer", 1, 4, 0, a); } // (a heart on each i)
@@ -769,16 +768,16 @@ static void draw_wifi(void) {
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
   if (qr) { // (the code on a glass card, coming up)
-    float e = WF_IN(4), dy = (1 - ob_back(e)) * 30;
+    float e = WF_IN(4), dy = (1 - cv_back(e)) * 30;
     ob_glass(20, 92 + dy, 316, 316, 24, (int)(255 * e));
     if (e > 0.5f) draw_qr(url, 28, 100 + (int)dy, 300);
   }
   int x = qr ? 356 : 20, cw = W - x - 20;
-  float e = WF_IN(8), cx = x + (1 - ob_back(e)) * 40;
+  float e = WF_IN(8), cx = x + (1 - cv_back(e)) * 40;
   int a = (int)(255 * e);
   ob_glass(cx, 92, cw, 316, 24, a);
   static int online = 1;
-  if (frame_no % 60 == 0) online = lv_net_online(); // (once a second, not every frame)
+  if (every(60)) online = lv_net_online(); // (once a second, not every frame)
   float lx = cx + 22;
   if (!online && !wf_ip[0]) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
   else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, wf_last[0] ? wf_last : wf_started ? "One moment\u2026" : "It couldn't start");

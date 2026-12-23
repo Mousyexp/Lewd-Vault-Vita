@@ -101,26 +101,35 @@ static float view_dy(int por, float dx, float dy) { return por ? -dx : dy; }
 static int vo_open, vo_sel;
 static void view_options_open(int video) { vo_open = 1; vo_sel = video ? VO_VFIT : VO_IFIT; sfx(SFX_OPEN); }
 static void draw_view_options(void) {
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 160));
   const int w = 560, rh = 60, x = (W - w) / 2, h = VO_N * rh + 70, y = (H - h) / 2;
+  WINDOW(90, GO_BACK, x, y, w, h);
+  popup_dim(160, win_up);
   rrect(x, y, w, h, 22, SURF);
   icon("image", x + 30, y + 30, ACC);
   text(x + 50, y + 37, TEXT, 20, "Viewing");
   text(x + w - 24 - text_w(13, "←→ change  ·  ○ done"), y + 36, FAINT, 13, "←→ change  ·  ○ done");
   int d = 0;
+  static unsigned set_at; static int set_k, set_d; // (a choice changed: its new name comes in from the side it was turned to)
+  { // (the chosen row's light, gliding from one to the other)
+    const float ly = y + 58 + follow_from(key_of(18, 1, 1), vo_sel, vo_sel, 0.42f) * rh;
+    SOFT(1);
+    rrect(x + 10, ly, w - 20, rh - 6, 14, SURF2);
+  }
   for (int k = 0; k < VO_N; k++) {
     int ry = y + 58 + k * rh, on = k == vo_sel;
-    if (on) rrect(x + 10, ry, w - 20, rh - 6, 14, SURF2);
     int cy = ry + (rh - 6) / 2;
-    rrect(x + 22, cy - 16, 32, 32, 10, with_alpha(ACC, on ? 255 : 45));
-    icon(vo_icon(k), x + 38, cy, on ? RGBA(20, 12, 16, 255) : ACC);
+    const float lit = follow_from(key_of(18, 2, k), 0, on, 0.3f), in_ = win_item(k), ch = k == set_k ? run(set_at, 16) : 1;
+    GROUP(0, 16 * (1 - in_), 1, 0, 0, in_);
+    rrect(x + 22, cy - 16, 32, 32, 10, mix_col4(with_alpha(ACC, 45), ACC, lit));
+    icon_pop(vo_icon(k), x + 38, cy, ch < 1 ? pop_sc_at(set_at) : 1, mix_col(ACC, RGBA(20, 12, 16, 255), lit));
     text(x + 68, cy + 6, TEXT, 17, VO_ROW[k]);
     const char *v = vo_text(k);
-    text(x + w - 54 - text_w(16, v), cy + 6, ACC, 16, v);
-    text(x + w - 40, cy + 7, on ? ACC : FAINT, 20, "›");
+    { GROUP(set_d * 22 * (1 - cv_out3(ch)), 0, 1, 0, 0, cv_out2(ch)); text(x + w - 54 - text_w(16, v), cy + 6, ACC, 16, v); }
+    { GROUP(set_d > 0 ? 5 * cv_bump(ch) : 0, 0, 1, 0, 0, 1); text(x + w - 40, cy + 7, on ? ACC : FAINT, 20, "›"); }
     if (on) focus_ring(x + 10, ry, w - 20, rh - 6);
     if (hit(x, ry, w, rh)) { vo_sel = k; d = in.tap_x < x + w / 2 ? -1 : 1; }
   }
+  win_done(22);
   if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) sfx(SFX_TICK);
   if (in.pressed & SCE_CTRL_DOWN) vo_sel = (vo_sel + 1) % VO_N;
   if (in.pressed & SCE_CTRL_UP) vo_sel = (vo_sel + VO_N - 1) % VO_N;
@@ -128,6 +137,7 @@ static void draw_view_options(void) {
   if (in.pressed & SCE_CTRL_LEFT) d = -1;
   if (d) {
     int *v = vo_val(vo_sel), n = vo_count(vo_sel); *v = (*v + d + n) % n; sfx(SFX_TOGGLE);
+    set_at = now_at(); set_k = vo_sel; set_d = d;
     // (the way round is one choice for both: set on the pictures' row, a video stayed as it was and it
     //  looked as if nothing happened)
     if (vo_sel == VO_IORIENT || vo_sel == VO_VORIENT) cfg.iorient = cfg.vorient = *v;
@@ -143,10 +153,10 @@ static void view_btn_draw(int video, int a, int rx) {
   int bx, bw;
   view_btn_rect(video, rx, &bx, &bw);
   int pressed = in.touching && !in.moved && in.down_y < 64 && in.down_x >= bx && in.down_x < bx + bw;
-  float sq = pressed ? 2 : 0;
-  rrect(bx + sq, 12 + sq, bw - 2 * sq, 38 - 2 * sq, 19 - sq, with_alpha(TEXT, a / 8));                                        // (its rim)
-  rrect(bx + 1 + sq, 13 + sq, bw - 2 - 2 * sq, 36 - 2 * sq, 18 - sq, with_alpha(mix_col(SURF2, ACC, 0.38f), a * 235 / 255)); // (the glass, the accent in it)
-  sheen(bx + 1 + sq, 13 + sq, bw - 2 - 2 * sq, 36 - 2 * sq, 18 - sq, 1, 0.6f, a / 7);                                        // (light along its top)
+  GROUP(0, 0, sink(key_of(19, 1, 1), pressed), bx + bw / 2.0f, 31, 1);
+  rrect(bx, 12, bw, 38, 19, with_alpha(TEXT, a / 8));                                        // (its rim)
+  rrect(bx + 1, 13, bw - 2, 36, 18, with_alpha(mix_col(SURF2, ACC, 0.38f), a * 235 / 255)); // (the glass, the accent in it)
+  sheen(bx + 1, 13, bw - 2, 36, 18, 1, 0.6f, a / 7);                                        // (light along its top)
   int vm = view_mode(video);
   icon_sc(view_portrait(video) ? "vo_port" : VF_ICON[vm >= 0 && vm < 5 ? vm : 0], bx + 21, 31, 1.1f, with_alpha(TEXT, a));
   text(bx + 38, 37, with_alpha(TEXT, a), 16, VF_SHORT[view_mode(video)]);
@@ -189,7 +199,9 @@ static void view_pinch(int por, float aw, float ah, float *zoom, float *pan_x, f
   float vx = por ? sy : sx, vy = por ? W - sx : sy; // (the midpoint in the view's space)
   float mx = vx - aw / 2, my = vy - ah / 2;
   if (*d0 <= 0 || d < 1) { *d0 = d > 1 ? d : 1; *z0 = *zoom; *pmx = mx; *pmy = my; return; }
-  float zold = *zoom, znew = fminf(6, fmaxf(1, *z0 * d / *d0));
+  float zold = *zoom, znew = *z0 * d / *d0;
+  if (znew < 1) znew = 1 - (1 - znew) * 0.55f; // (smaller than it fits: it gives a little, and springs back)
+  znew = fminf(6, fmaxf(0.55f, znew));
   // (what was under the fingers last frame: kept under them now, at the new size)
   float cx = (*pmx - *pan_x) / zold, cy = (*pmy - *pan_y) / zold;
   *pan_x = mx - cx * znew;
@@ -197,4 +209,85 @@ static void view_pinch(int por, float aw, float ah, float *zoom, float *pan_x, f
   *zoom = znew;
   *pmx = mx; *pmy = my;
   if (znew <= 1.001f) { *pan_x = 0; *pan_y = 0; }
+}
+
+// ----- the fingers on a full view (the Library's and the Browser's do the same) -----
+// Across: to the next one. Down: the picture comes along, and let go far enough, goes home to its card. Up: the
+// details. Two: zoom. Zoomed in, or bigger than the screen: it's moved about, and flung.
+typedef struct {
+  FullMove *m; Flight *f;
+  float *zoom, *pan_x, *pan_y, *tall_v; // (tall_v: a tall page flung; NULL: there are none)
+  int *details; Spring *det;            // (its details: whether they're to be up, and how far they are)
+  int paging;                           // (the finger that's down goes from one to the next)
+  float pull0;                          // (it pulls the details, up or back down: how far up they'd be with it where it went down; below 0: it doesn't)
+  float d0, z0, pmx, pmy;               // (a pinch)
+  unsigned caught;                      // (which finger this is about)
+  unsigned spent;                       // (this one's done with: it was down as a button went on to the next)
+} Touches;
+static void touch_spent(Touches *t) { t->spent = in.touching ? in.down_frame : 0; t->paging = 0; t->pull0 = -1; t->d0 = 0; }
+typedef struct { int por, tall, many, flies, rises; float aw, ah, mx, my; } ViewNow; // (many: there are others beside it; flies: it can go home; rises: it has details)
+enum { T_NONE, T_NEXT, T_PREV, T_HOME };
+// (a frame of them; *vel: how fast it was going, let go, the way the pages lie)
+static int view_touch(Touches *t, const ViewNow *v, float *vel) {
+  FullMove *m = t->m;
+  *vel = 0;
+  if (in.touching && t->spent && in.down_frame == t->spent) return T_NONE;
+  if (in.touching) {
+    const float dx = in.tx - in.down_x, dy = in.ty - in.down_y, up = t->det->x;
+    if (in.down_frame != t->caught) { t->caught = in.down_frame; t->paging = fabsf(m->go.x) > 3; t->pull0 = -1; } // (put on it while it's going: held there)
+    if (t->pull0 < 0 && up > 0.5f) {
+      if (!(in.down_y > H - up * 300 && dy > 14)) return T_NONE;
+      t->pull0 = up + 14 / 300.0f;
+    }
+    if (t->pull0 >= 0) { const float to = t->pull0 - dy / 300; *t->det = (Spring){to > 1 ? 1 + (to - 1) * 0.15f : fmaxf(0, to), 0}; live(); return T_NONE; }
+    if (in.tcount >= 2) { t->paging = 0; view_pinch(v->por, v->aw, v->ah, t->zoom, t->pan_x, t->pan_y, &t->d0, &t->z0, &t->pmx, &t->pmy); return T_NONE; }
+    t->d0 = 0;
+    if (in.multi && *t->zoom <= 1.01f) return T_NONE; // (the pinch's last finger: nothing till it lifts)
+    const int across = fabsf(dx) > fabsf(dy);
+    float to = m->go.x;
+    if (*t->zoom > 1.01f && !t->paging) { *t->pan_x += view_dx(v->por, in.drag_dx, in.drag_dy); *t->pan_y += view_dy(v->por, in.drag_dx, in.drag_dy); }
+    else if (v->tall && !t->paging && !across) { *t->pan_y += in.drag_dy; *t->tall_v = 0; }
+    else if (!v->tall && !t->f->pulled && view_drag(v->por, *t->zoom, v->mx, v->my, t->pan_x, t->pan_y, &to)) {}
+    else if (fly_pull(t->f, v->flies && !t->paging && up < 0.05f && m->go.x == 0, t->f->id)) {}
+    else if (t->paging || across) to += view_dx(v->por, in.drag_dx, in.drag_dy);
+    else if (dy < -24 && v->rises) { t->pull0 = 0; in.down_y = in.ty; *t->details = 1; } // (up: the details come with it)
+    if (to != m->go.x) { m->go = (Spring){m->go.x + (to - m->go.x) * (v->many ? 1 : 0.35f), 0}; t->paging = 1; live(); }
+    return T_NONE;
+  }
+  t->d0 = 0;
+  *vel = view_dx(v->por, in.fvx, in.fvy);
+  if (t->pull0 >= 0) {
+    *t->details = t->det->x > 0.5f ? in.fvy < 5 : in.fvy < -5;
+    t->det->v = -in.fvy / 300;
+    t->pull0 = -1;
+    sfx(*t->details ? SFX_OPEN : SFX_CLOSE);
+  }
+  if (fly_let_go(t->f)) return T_HOME;
+  if (in.flicked && v->tall && *t->zoom < 1.01f && !t->paging && fabsf(in.fvy) > fabsf(in.fvx)) *t->tall_v = in.fvy * 1.4f;
+  else if (in.flicked && !t->paging && !in.multi && (*t->zoom > 1.01f || v->mx > 1 || v->my > 1)) { m->vx = *vel; m->vy = view_dy(v->por, in.fvx, in.fvy); } // (flung: it glides on a little)
+  if (t->paging) {
+    t->paging = 0;
+    const int dir = v->many ? page_let_go(m, *vel) : 0;
+    if (dir) return dir > 0 ? T_NEXT : T_PREV;
+    m->go.v = *vel;
+  }
+  if (*t->zoom < 0.74f && v->flies) return T_HOME; // (pinched right down: back to its card)
+  if (*t->zoom < 1 && !m->zooming) zoom_go(m, *t->zoom, *t->pan_x, *t->pan_y, 1, 0, 0);
+  else if (*t->zoom < 1.01f && !m->zooming) *t->zoom = 1;
+  return T_NONE;
+}
+// One beside the one shown (t; NULL: it's not here yet), its own pixels iw x ih (0: not known): as it'll lie once it's
+// here, `off` along from there. tall: a tall page of it is the screen's width, from its top
+static void view_aside(vita2d_texture *t, int video, int iw, int ih, int tall, float off, int por) {
+  if (fabsf(off) >= (por ? H : W)) return;
+  GROUP(por ? 0 : off, por ? off : 0, 1, 0, 0, 1);
+  if (!t || vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1) { spinner(W / 2, H / 2, 20); return; }
+  scr_stamp(t);
+  const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  const int turned = view_turned(video, iw > 0 && ih > 0 ? ih > iw * 1.15f : th > tw * 1.15f);
+  float sx, sy, oy = 0;
+  view_fit(view_mode(video), tw, th, iw, ih, turned ? H : W, turned ? W : H, &sx, &sy);
+  if (tall && !turned && view_mode(video) == VF_FIT && th > tw * 2.2f) { sx = sy = W / tw; oy = (th * sy - H) / 2; }
+  if (own_size(tw, th, tw * sx, th * sy)) sx = sy = 1;
+  view_draw(t, turned, tw, th, 0, oy, sx, sy, H, 0xFFFFFFFFu);
 }

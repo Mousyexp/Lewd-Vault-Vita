@@ -15,6 +15,7 @@ static void shade_box(float x, float y, float w, float h, float r, int squircle,
   if (depth > h) depth = h;
   if (r > h / 2) r = h / 2;
   if (r > w / 2) r = w / 2;
+  c0 = grp_col(c0); c1 = grp_col(c1);
   if (w <= 0 || depth <= 0 || !((c0 | c1) >> 24)) return;
   enum { K = 9 }; // (rows down a corner, closer together where it curves most)
   float at[K * 2 + 2][2]; // (each row: how far down, how far in from the sides)
@@ -52,7 +53,7 @@ static void sheen(float x, float y, float w, float h, float r, int squircle, flo
 static void shade_rows(float x, float w, const float *ys, const unsigned *cs, int n) {
   vita2d_color_vertex *m = vita2d_pool_memalign((unsigned)n * 2 * sizeof *m, 16);
   if (!m) return;
-  for (int k = 0; k < n; k++) for (int s = 0; s < 2; s++) m[k * 2 + s] = (vita2d_color_vertex){x + w * s, ys[k], 0.5f, cs[k]};
+  for (int k = 0; k < n; k++) for (int s = 0; s < 2; s++) m[k * 2 + s] = (vita2d_color_vertex){x + w * s, ys[k], 0.5f, grp_col(cs[k])};
   vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)n * 2);
 }
 
@@ -157,6 +158,8 @@ static void stripes(float x, float y, float w, float h, float on, unsigned c) {
 // A band along a path, its edges and ends softened over a pixel. They were rows of 30 to 60 dots, a draw each.
 typedef struct { float x, y, nx, ny, half; } Rib; // (a place on it, the way across it, half its width there)
 static void ribbon(const Rib *p, int n, unsigned c) {
+  c = grp_col(c);
+  if (!(c >> 24)) return;
   vita2d_color_vertex *m = vita2d_pool_memalign((unsigned)(n * 6 + 4) * sizeof *m, 16), *v = m;
   if (!m || n < 2) return;
   for (int band = 0; band < 3; band++) { // (its soft edge on one side, its body, the soft edge on the other)
@@ -203,6 +206,34 @@ static void arc(float cx, float cy, float r, float th, float f0, float f1, unsig
   ribbon(p, k, c);
 }
 static void ring(float cx, float cy, float r, float th, unsigned c) { arc(cx, cy, r, th, 0, 1, c); }
+// (a ring seen from the side, rx across and ry up and down)
+static void oval(float cx, float cy, float rx, float ry, float th, unsigned c) {
+  DRAW_GUARD(cx, cy, rx, ry, th);
+  if (rx < 0.5f || ry < 0.5f || th <= 0 || !(c >> 24)) return;
+  int n = (int)ceilf(10 * sqrtf(fmaxf(rx, ry)) + 4) + 1;
+  if (n > RIB_MOST) n = RIB_MOST;
+  static Rib p[RIB_MOST];
+  for (int j = 0; j < n; j++) {
+    const float an = 6.2831853f * j / (n - 1), s = sinf(an), co = cosf(an);
+    float nx = s * ry, ny = -co * rx, l = sqrtf(nx * nx + ny * ny); // (straight out from the curve there)
+    p[j] = (Rib){cx + s * rx, cy - co * ry, nx / l, ny / l, th};
+  }
+  ribbon(p, n, c);
+}
+// A ray of light: out from cx, cy at the angle an, from r0 to r1, th thick at its start and th1 at its end, gone there
+static void ray(float cx, float cy, float an, float r0, float r1, float th, float th1, unsigned c) {
+  DRAW_GUARD(cx, cy, an, r0, r1, th);
+  c = grp_col(c);
+  if (!(c >> 24)) return;
+  vita2d_color_vertex *m = vita2d_pool_memalign(6 * sizeof *m, 16);
+  if (!m) return;
+  const float co = cosf(an), s = sinf(an);
+  for (int k = 0; k < 6; k++) { // (across it: one edge, its middle, the other; each from its start to its end)
+    const float r = k & 1 ? r1 : r0, t = (k & 1 ? th1 : th) * (k / 2 - 1);
+    m[k] = (vita2d_color_vertex){cx + co * r - s * t, cy + s * r + co * t, 0.5f, with_alpha(c, k == 2 ? (int)(c >> 24) : 0)};
+  }
+  vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, 6);
+}
 // A straight line with round ends, th to each side of it
 static void line(float x0, float y0, float x1, float y1, float th, unsigned c) {
   DRAW_GUARD(x0, y0, x1, y1, th);

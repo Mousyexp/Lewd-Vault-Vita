@@ -363,7 +363,7 @@ static void draw_settings(void) {
     text_fit(px + 72, py + 54, DIM, 13, l2, (int)tw0);
     if (cfg.streak_n >= 2) icon("flame", px + 72 + fminf(text_w(13, l2), tw0) + 12, py + 50, ACC);
     text(px + 72, py + 76, FAINT, 11, "Tap for your stats and achievements \u203a");
-    if (hit((int)px, (int)py, (int)pw, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) { sfx(SFX_OPEN); stats_back = S_SETTINGS; stats_open_at = frame_no ? frame_no : 1; screen = S_STATS; return; }
+    if (hit((int)px, (int)py, (int)pw, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) { sfx(SFX_OPEN); stats_back = S_SETTINGS; screen = S_STATS; return; }
     // the ring: pictures, videos, comics, the app's own data
     if (store_state == 0) store_measure();
     float rcx = px + 72 + tw0 + 58, rcy = py + ph / 2, ro = 38, ri = 25;
@@ -411,7 +411,7 @@ static void draw_settings(void) {
     }
     int r = ORDER[k];
     // (opening Settings: the rows slide in from the right, one after another)
-    { static unsigned seen_at, opened; if (frame_no - seen_at > 2) opened = frame_no; seen_at = frame_no;
+    { static unsigned seen_at, opened; if (fresh(&seen_at)) opened = frame_no;
       float u = fminf(1, fmaxf(0, (frame_no - opened - k * 1.2f) / 14.0f)); u = 1 - (1 - u) * (1 - u) * (1 - u);
       (void)u; set_slide = 0; } // (no slide on opening: they start where they belong)
     if (r == set_sel) { // (newly chosen: the glass swells out from the row's middle into place)
@@ -517,10 +517,9 @@ static void draw_settings(void) {
     textf(31, ty + 36, FAINT, 14, "%d items%s", vault.n, vault.untraceable ? "  ·  Untraceable" : "");
   }
   // (the girl with the peace sign, all of her in the title row at the right, her animation playing)
-  vita2d_set_clip_rectangle(0, 0, W, top - 4);
-  vita2d_enable_clipping();
+  clip_to(0, 0, W, top - 4);
   decor_draw(DEC_PEACE, W - 104, top - 4, 106, 235);
-  vita2d_disable_clipping();
+  clip_off();
   // (a scroll bar beside the rows, the sections' starts marked on it. A finger on it drags it, a light
   //  pull onto each section's mark as it passes, the section's name in a bubble beside it; let go, it
   //  settles on the nearest section)
@@ -603,7 +602,7 @@ static void draw_settings(void) {
           else say("Put a second vault on the card for the decoy to open");
         }
         break;
-      case ST_STATS: if (cross) { sfx(SFX_OPEN); stats_back = S_SETTINGS; stats_open_at = frame_no ? frame_no : 1; screen = S_STATS; return; } break;
+      case ST_STATS: if (cross) { sfx(SFX_OPEN); stats_back = S_SETTINGS; screen = S_STATS; return; } break;
       case ST_WIFI: if (cross) { sfx(SFX_OPEN); wf_return = S_SETTINGS; wf_last[0] = 0; screen = S_WIFI; return; } break;
       case ST_VAULT: if (cross) { views_save_async(); resume_save(); find_vaults(); screen = S_PICK; return; } break;
       case ST_THEME:

@@ -368,10 +368,9 @@ static void draw_stats(void) {
   static double secs;
   static int kinds[3], never, top[5], months[12], month_lbl[12], s_n = -1, s_nviews = -1, s_vgen = -1;
   static unsigned s_frame, opened_at;
-  int fresh = frame_no - s_frame > 2 || s_n != vault.n || s_nviews != vault.nviews || s_vgen != vgen;
-  if (frame_no - s_frame > 2) opened_at = frame_no;
-  s_frame = frame_no;
-  if (fresh) {
+  int came = fresh(&s_frame), anew = came || s_n != vault.n || s_nviews != vault.nviews || s_vgen != vgen;
+  if (came) opened_at = frame_no;
+  if (anew) {
     s_n = vault.n; s_nviews = vault.nviews; s_vgen = vgen;
     views = hearts = 0; secs = 0; never = 0; kinds[0] = kinds[1] = kinds[2] = 0;
     for (int i = 0; i < vault.n; i++) {
@@ -422,7 +421,7 @@ static void draw_stats(void) {
   }
   if (ach_page) {
     // the achievements (app/achievements.c's list: those it shows here), a badge each, lit once reached, else a bar to it
-    if (fresh || frame_no - opened_at < 2) ach_compute();
+    if (anew || frame_no == opened_at) ach_compute();
     int idx[32], NA = 0;
     for (int k = 0; k < NACH && NA < 32; k++) if (ACH[k].page) idx[NA++] = k;
     const int cols = 5, cw = 172, chh = 122, gx = 30, gy = 70;

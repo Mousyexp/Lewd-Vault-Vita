@@ -13,9 +13,10 @@ static int slide_next_k(void) {
   return (vk + 1) % nshown;
 }
 static unsigned slide_at;
-static float zoom = 1, pan_x, pan_y, swipe_x;
+static float zoom = 1, pan_x, pan_y;
 static int details;      // the details sheet, pulled up like the phone's
 static float details_y;  // 0 hidden .. 1 up
+static Spring details_sp, view_chrome; // (the controls: how much they're there)
 static unsigned chrome_until;
 static LvVideo *vid;
 static int vid_item = -1, vid_clip;
@@ -24,7 +25,6 @@ static int64_t resume_to = -1;       // Continue watching: where to go once the 
 static float mo_x, mo_y;             // the slide's motion: which way it drifts (-1..1)
 static unsigned heart_at;            // (a double tap's heart, shown big for a moment)
 static unsigned view_started;
-static float pinch_d0, zoom0;
 static int tall_top;   // (a tall page just shown: it starts at its top)
 static float tall_v;   // (and a flick keeps it moving)
 
@@ -104,6 +104,7 @@ static void lib_preview_drop(void);
 static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
 static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys, LvGrow *grow) {
   if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
+  flights_let_go();                    // (and one still on its way home with its picture)
   { uint32_t need = lv_video_room(sys); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
@@ -247,15 +248,17 @@ static void videos_close_now(void) {
   pthread_mutex_unlock(&cmx);
 }
 static void video_open_cancel(void);
+// Continue watching: a real video left part-way (as the PC: after 20 s; forgotten near the end)
+static void resume_note(void) {
+  if (!vid || vid_clip || vid_item < 0 || vid_item >= vault.n || resume_to >= 0) return;
+  uint64_t pos = lv_video_pos(vid), dur = lv_video_duration(vid);
+  if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
+  else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
+}
 static void stop_video(void) {
   video_open_cancel();
   if (vid) {
-    // Continue watching: a real video left part-way (as the PC: after 20 s; forgotten near the end)
-    if (!vid_clip && vid_item >= 0 && vid_item < vault.n && resume_to < 0) {
-      uint64_t pos = lv_video_pos(vid), dur = lv_video_duration(vid);
-      if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
-      else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
-    }
+    resume_note();
     video_close_later(vid);
     vid = NULL;
   }
@@ -270,10 +273,8 @@ static void account_time(void) {
   }
   view_started = 0;
 }
-static void vhero_reset(void);
 static int lib_reading_comic(void), lc_coming(int item); // (reader.c)
 static void show_item(int k) {
-  vhero_reset(); // (a new one: not mid-swipe)
   account_time();
   stop_video();
   if (nshown == 0) return;
@@ -337,7 +338,7 @@ static unsigned res_info_at, res_drawn_at; // (the ranks box: open since; the ba
 static int res_info_tap(void) {
   if (!in.tap) return 0;
   if (res_info_at) { res_info_at = 0; sfx(SFX_CLOSE); return 1; }
-  if (in.tap_x >= 70 && in.tap_x < 216 && in.tap_y < 58) { res_info_at = frame_no ? frame_no : 1; sfx(SFX_OPEN); return 1; }
+  if (in.tap_x >= 70 && in.tap_x < 216 && in.tap_y < 58) { res_info_at = now_at(); sfx(SFX_OPEN); return 1; }
   return 0;
 }
 static int res_rel; // (the Library's badge: ranked against the vault's biggest picture, not the usual sizes)
@@ -356,8 +357,9 @@ static void res_badge(int w, int h, int a) {
   rrect(x - 1, y + 2, bw + 2, bh, 12, with_alpha(RGBA(0, 0, 0, 255), a * 80 / 255));
   rrect(x, y, bw, bh, 12, with_alpha(c, a));
   sheen(x, y, bw, bh, 12, 1, 0.6f, a * 100 / 255);
-  if (r[0] == 'S' && r[1] == '+') { // (a shine sweeping across)
-    float sx = fmodf(frame_no * 1.6f, bw + 60) - 30;
+  const float sx = (frame_no % 260) * 1.6f - 30;
+  if (r[0] == 'S' && r[1] == '+' && sx < bw + 30) { // (a shine sweeping across, now and then)
+    live();
     const float from = fmaxf(3, sx), mid = fminf(bw - 3, fmaxf(3, sx + 8)), to = fminf(bw - 3, sx + 16);
     const unsigned white = RGBA(255, 255, 255, 255);
     if (mid > from) grad(x + from, y + 3, mid - from, bh - 6, white, (int)(a * 110 * (from - sx) / 8 / 255), (int)(a * 110 * (mid - sx) / 8 / 255), 1);
@@ -371,18 +373,19 @@ static void res_badge(int w, int h, int a) {
     rrect(x + bw + 3, y, lw + 12, bh, 9, with_alpha(RGBA(0, 0, 0, 255), a * 70 / 255)); } // (a dim plate: readable on a bright picture)
   text((int)(x + bw + 8), (int)y + 14, with_alpha(TEXT, a), 12, "Quality");
   text((int)(x + bw + 8), (int)y + 29, with_alpha(TEXT, a * 170 / 255), 11, sz);
-  if (res_info_at && res_drawn_at + 1 < frame_no) res_info_at = 0; // (the controls were hidden: closed with them)
-  res_drawn_at = frame_no;
-  unsigned info_at = res_info_at;
-  if (!info_at) return;
+  static Spring box; // (the ranks: how far they've come down)
+  if (res_drawn_at + 1 < drawn_no) { res_info_at = 0; box = (Spring){0, 0}; } // (the controls were hidden: closed with them)
+  res_drawn_at = drawn_no;
+  const float down = spring(&box, res_info_at != 0, res_info_at ? 0.32f : 0.4f, res_info_at ? 0.78f : 1, 0.004f);
+  if (down <= 0.01f) return;
   static const struct { const char *r, *what; } RKREL[8] = {
     {"S+", "your biggest"}, {"S", "near your biggest"}, {"A+", "over half of it"}, {"A", "about half"},
     {"B+", "about a third"}, {"B", "about a fifth"}, {"C+", "a tenth or so"}, {"C", "smaller still"}};
   static const struct { const char *r, *what; } RK[8] = {
     {"S+", "4K and up"}, {"S", "1440p and up"}, {"A+", "about 1080p"}, {"A", "a little under 1080p"},
     {"B+", "about 720p"}, {"B", "under 720p"}, {"C+", "small"}, {"C", "very small"}};
-  float u = fminf(1, (frame_no - info_at) / 10.0f), e = 1 - (1 - u) * (1 - u);
-  int ba = (int)(a * e), bx = (int)x, by = (int)(y + bh + 8 - (1 - e) * 10), bw2 = 236, bh2 = 40 + 8 * 20;
+  const int ba = a, bx = (int)x, by = (int)(y + bh + 8), bw2 = 236, bh2 = 40 + 8 * 20;
+  GROUP(0, 0, 0.72f + 0.28f * down, x + 24, by - 6, down);
   rrect(bx, by, bw2, bh2, 10, RGBA(0, 0, 0, ba * 150 / 255));
   rrect(bx + 1, by + 1, bw2 - 2, 26, 9, with_alpha(TEXT, ba / 16));
   text(bx + 12, by + 22, with_alpha(TEXT, ba), 13, res_rel ? "Quality: against your biggest" : "Quality: by its resolution");
@@ -391,6 +394,8 @@ static void res_badge(int w, int h, int a) {
     static const int px[8] = {3840 * 2160, 2560 * 1440, 1920 * 1080, 1280 * 1024, 1280 * 720, 800 * 600, 640 * 400, 1};
     res_rank(px[k], 1, &kc);
     int ry = by + 34 + k * 20, on = !strcmp(RK[k].r, r);
+    const float in_ = res_info_at ? cv_out3(run(res_info_at + 2 + k * 2, 16)) : 1;
+    GROUP(-14 * (1 - in_), 0, 1, 0, 0, in_);
     if (on) rrect(bx + 6, ry, bw2 - 12, 19, 6, with_alpha(TEXT, ba / 8));
     rrect(bx + 12, ry + 2, 30, 15, 5, with_alpha(kc, ba));
     text_center(bx + 27, ry + 14, with_alpha(RGBA(24, 16, 20, 255), ba), 11, RK[k].r);

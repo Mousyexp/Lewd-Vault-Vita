@@ -25,8 +25,7 @@ static void cov_wallpaper(void) {
 }
 static void draw_cover_screen(void) {
   static unsigned seen, open_at;
-  if (frame_no - seen > 2) open_at = frame_no;
-  seen = frame_no;
+  if (fresh(&seen)) open_at = frame_no;
   float u = fminf(1, (frame_no - open_at) / 20.0f), e = 1 - (1 - u) * (1 - u) * (1 - u);
   int A = (int)(255 * e);
   cov_wallpaper();
