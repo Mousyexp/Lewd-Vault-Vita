@@ -75,17 +75,14 @@ static void fz_start(void) { }
 // (debug builds, at each change of screen: what each part still holds, to find what a screen leaves behind)
 static const char *res_extra(void) {
   static char out[256];
-  int at = 0, sb = 0, ui = 0, st = 0, mt = 0, vt = 0, ft = 0;
-  for (int k = 0; k < ATLASES; k++) at += atlas[k] != NULL;
+  int sb = 0, ui = 0, st = 0, mt = 0, bg = 0;
   for (int k = 0; k < 6; k++) sb += scr_buf[k] != NULL;
   for (int k = 0; k < UI_ICONS; k++) ui += ui_icons[k].t != NULL;
   for (int k = 0; k < 96 + LV_MAX_SITES; k++) st += site_tex[k] != NULL;
-  for (int k = 0; k < MG_TEX; k++) mt += mg.tex[k] != NULL;
-  for (int k = 0; k < 3; k++) mt += mg.ptex[k] != NULL;
-  for (int r = 0; r < VB_ROWS; r++) for (int k = 0; k < VB_PER; k++) vt += vrows[r].tex[k] != NULL;
-  for (int k = 0; k < FAV_MAX; k++) ft += fav_tex[k] != NULL;
-  snprintf(out, sizeof out, "atlas=%d scrbuf=%d big=%d fade=%d wv=%d icons=%d sites=%d manga=%d vb=%d+%d favs=%d wheel=%d posts=%d books=%d",
-           at, sb, big_tex != NULL, fade_tex != NULL, wv_tex != NULL, ui, st, mt, vt, vb_hero != NULL, ft, wheel_tex != NULL, nposts, mg.nbooks);
+  for (int k = 0; k < 3; k++) { mt += mg.ptex[k] != NULL; bg += vb_big[k].t != NULL; }
+  snprintf(out, sizeof out, "sheets=%d+%d+%d+%d+%d scrbuf=%d big=%d fade=%d wv=%d icons=%d sites=%d pages=%d banner=%d wheel=%d posts=%d books=%d",
+           tray_sheets(&lib_tray), tray_sheets(&web_tray), tray_sheets(&vb_tray), tray_sheets(&mg_tray), tray_sheets(&fav_tray),
+           sb, big_tex != NULL, fade_tex != NULL, wv_tex != NULL, ui, st, mt, bg, wheel_tex != NULL, nposts, mg.nbooks);
   return out;
 }
 #endif

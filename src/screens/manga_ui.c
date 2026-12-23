@@ -7,8 +7,12 @@
 
 #define MG_CW 148
 #define MG_CH 210
+#define MG_BIG_W 196 // (a book's own page: its cover there)
+#define MG_BIG_H 278
 #define MG_MAX 900  // (books in a list)
-#define MG_TEX 48   // (covers kept as textures: those on screen and about to be)
+static Tray mg_tray = {.fewer = 1};
+static PicRef mg_cov[MG_MAX + 1]; // (each book's cover, there)
+static int mg_moved;              // (how many books were put in at the front of the list since it began)
 
 static const char *MD_ORDER[3] = {"Popular", "Latest", "New"};
 
@@ -20,11 +24,7 @@ static struct {
   char err[120];
   int sel;
   float scroll;
-  // covers
-  vita2d_texture *tex[MG_TEX];
-  int tex_book[MG_TEX];
-  unsigned tex_used[MG_TEX];
-  signed char *cstate; // per book: 0, 1 asked, 2 here, 3 failed
+  signed char *cstate; // per book, its cover: 0, 1 asked, 2 here, 3 failed
   // the book open
   int book;
   LvChapter *ch;
@@ -56,14 +56,14 @@ static int mg_src_now(void) { return mg.src; }
 enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_PAGE, MJ_PCOVER };
 #define PC_W 100 // (the Continue row's covers)
 #define PC_H 142
-typedef struct { int kind, a, b, gen, src; char url[600]; } MJob;
+typedef struct { int kind, a, b, gen, src, moved; char url[600]; } MJob; // (moved: mg_moved when a, the book, was right)
 static MJob mjobs[32];
 static int nmjobs;
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
 static int mg_thread_on;
-typedef struct { int kind, a, b, gen; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
+typedef struct { int kind, a, b, gen, moved; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
 static MDone mdone[16];
 static int nmdone;
 
@@ -73,7 +73,7 @@ static void mg_push(int kind, int a, int b, const char *url) {
   if (nmjobs == 32) { for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind == MJ_COVER) { memmove(&mjobs[k], &mjobs[k + 1], (--nmjobs - k) * sizeof *mjobs); break; } }
   if (nmjobs < 32) {
     MJob *j = &mjobs[nmjobs++];
-    j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src;
+    j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved;
     snprintf(j->url, sizeof j->url, "%s", url ? url : "");
   }
   pthread_cond_signal(&mgcv);
@@ -112,7 +112,7 @@ static void mg_drop_covers(void) {
   pthread_mutex_lock(&mgmx);
   int kept = 0;
   for (int k = 0; k < nmjobs; k++) {
-    if (mjobs[k].kind == MJ_COVER) { if (mg.cstate && mjobs[k].gen == mg_gen && mjobs[k].a >= 0 && mjobs[k].a < mg.nbooks) mg.cstate[mjobs[k].a] = 0; }
+    if (mjobs[k].kind == MJ_COVER) { int a = mjobs[k].a + mg_moved - mjobs[k].moved; if (mg.cstate && mjobs[k].gen == mg_gen && a >= 0 && a < mg.nbooks) mg.cstate[a] = 0; }
     else mjobs[kept++] = mjobs[k];
   }
   nmjobs = kept;
@@ -266,7 +266,7 @@ static void *mg_main(void *arg) {
     if (j.gen != mg_gen) continue;
     MDone d;
     memset(&d, 0, sizeof d);
-    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen;
+    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen; d.moved = j.moved;
     uint8_t *b = NULL;
     size_t n = 0;
     const char *err = NULL;
@@ -312,8 +312,11 @@ static void *mg_main(void *arg) {
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The site's answer couldn't be read");
         break;
       case MJ_COVER: case MJ_BIGCOVER: case MJ_PCOVER:
-        if (mg_get(h, j.url, &b, &n, 4u << 20, &err) == 200)
-          decode_exact(b, n, j.kind == MJ_COVER ? MG_CW : j.kind == MJ_PCOVER ? PC_W : 220, j.kind == MJ_COVER ? MG_CH : j.kind == MJ_PCOVER ? PC_H : 312, &d.px);
+        { // (seen before: from the card)
+          int kept = pv_cache_get(j.url, &b, &n);
+          if ((kept || mg_get(h, j.url, &b, &n, 4u << 20, &err) == 200) &&
+              decode_exact(b, n, j.kind == MJ_COVER ? MG_CW : j.kind == MJ_PCOVER ? PC_W : MG_BIG_W, j.kind == MJ_COVER ? MG_CH : j.kind == MJ_PCOVER ? PC_H : MG_BIG_H, &d.px) == 0 && !kept) pv_cache_put(j.url, b, n);
+        }
         break;
       case MJ_CHAPTERS:
         if (j.src == MS_MANGADEX) {
@@ -477,14 +480,10 @@ static void *msave_main(void *arg) {
     if (!ext || !lv_image_size(b, n, &w, &hh)) { free(b); msave_failed++; msave_done++; continue; }
     // the thumbnail: the page decoded straight to card size
     uint8_t *th = NULL; size_t tn = 0; int tw = 0, tht = 0;
-    {
+    if (hh > w * 1.6f) { // (a tall page, a webtoon's: its top, in a page's shape, not a sliver of the whole strip)
       LvPixels px;
-      int cw, ch;
-      cover_size(b, n, &cw, &ch);
-      // (a tall page, a webtoon's: its top, in a page's shape, not a sliver of the whole strip)
-      int ok = hh > w * 1.6f ? decode_exact(b, n, (int)(ch * 0.7f), ch, &px) : lv_decode(b, n, cw, ch, &px);
-      if (ok == 0) { th = lv_encode_jpeg(&px, 85, &tn); tw = px.w; tht = px.h; free(px.rgba); }
-    }
+      if (decode_exact(b, n, (int)(SAVED_TH_H * 0.7f), SAVED_TH_H, &px) == 0) { th = lv_encode_jpeg(&px, 85, &tn); tw = px.w; tht = px.h; free(px.rgba); }
+    } else th = saved_thumb(b, n, &tn, &tw, &tht);
     MSaved d;
     memset(&d, 0, sizeof d);
     snprintf(d.name, sizeof d.name, "%.200s %03d.%s", j->coll, k + 1, ext);
@@ -656,7 +655,8 @@ static void mg_start_thread(void) {
 
 // ---------- the lists ----------
 static void mg_drop_textures(void) {
-  for (int k = 0; k < MG_TEX; k++) { release_tex(mg.tex[k]); mg.tex[k] = NULL; mg.tex_book[k] = -1; }
+  tray_forget(&mg_tray);
+  memset(mg_cov, 0, sizeof mg_cov);
   for (int k = 0; k < 3; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
   release_tex(mg.big_cover);
   mg.big_cover = NULL;
@@ -888,7 +888,7 @@ static void mg_take(void) {
               int dup = 0; // (already in the list: a site that hands its last page out again past the end)
               for (int j = mg.nbooks - 1; j >= 0 && j >= mg.nbooks - 400 && !dup; j--) dup = !strcmp(mg.books[j].id, d->books[i].id);
               if (dup) continue;
-              mg.books[mg.nbooks] = d->books[i]; mg.cstate[mg.nbooks++] = 0; fresh++;
+              mg.books[mg.nbooks] = d->books[i]; mg_cov[mg.nbooks] = (PicRef){0}; mg.cstate[mg.nbooks++] = 0; fresh++;
             }
             if (!fresh) d->n = 0; // (nothing new: treated as the end below)
             if (mg.src == MS_MANGADEX) mg.more = d->n > 0 && mg.nbooks < d->total && mg.nbooks < MG_MAX;
@@ -910,16 +910,11 @@ static void mg_take(void) {
         free(d->books);
         break;
       case MJ_COVER: {
-        if (!mg.cstate || d->a >= mg.nbooks) { free(d->px.rgba); break; }
+        d->a += mg_moved - d->moved;
+        if (!mg.cstate || d->a < 0 || d->a >= mg.nbooks) { free(d->px.rgba); break; }
         if (!d->px.rgba) { mg.cstate[d->a] = 3; break; }
-        int best = 0;
-        for (int s = 1; s < MG_TEX; s++) if (mg.tex_used[s] < mg.tex_used[best]) best = s;
-        if (mg.tex[best] && mg.tex_book[best] >= 0 && mg.tex_book[best] < mg.nbooks) mg.cstate[mg.tex_book[best]] = 0;
-        release_tex(mg.tex[best]);
-        mg.tex[best] = pool_put(&pool_covers, &d->px);
-        mg.tex_book[best] = d->a;
-        mg.tex_used[best] = frame_no;
-        mg.cstate[d->a] = mg.tex[best] ? 2 : 3;
+        mg_cov[d->a] = tray_keep(&mg_tray, &d->px, MG_CH);
+        mg.cstate[d->a] = mg_cov[d->a].id ? 2 : 0; // (no room just now: asked for again)
         free(d->px.rgba);
         break;
       }
@@ -974,8 +969,9 @@ static void mg_take(void) {
 
 // ---------- the covers ----------
 static vita2d_texture *mg_cover(int i) {
-  for (int s = 0; s < MG_TEX; s++) if (mg.tex[s] && mg.tex_book[s] == i) { mg.tex_used[s] = frame_no; return mg.tex[s]; }
-  return NULL;
+  vita2d_texture *t = tray_tex(&mg_tray, mg_cov[i]);
+  if (!t && mg.cstate && mg.cstate[i] == 2) mg.cstate[i] = 0; // (it's made room for others)
+  return t;
 }
 // ---------- where each book was left: picked up again (ux0:data/LWDV00001/comic_progress.tsv) ----------
 // A line each, the most recent first: the source, the book (its address, title, cover), the chapter
@@ -1054,12 +1050,13 @@ static void prog_open(int k) {
   if (!mg.books || !mg.cstate || mg.nbooks >= MG_MAX) return;
   memmove(mg.books + 1, mg.books, mg.nbooks * sizeof *mg.books);
   memmove(mg.cstate + 1, mg.cstate, mg.nbooks);
+  memmove(mg_cov + 1, mg_cov, mg.nbooks * sizeof *mg_cov);
   memset(&mg.books[0], 0, sizeof mg.books[0]);
   snprintf(mg.books[0].id, sizeof mg.books[0].id, "%s", g.id);
   snprintf(mg.books[0].title, sizeof mg.books[0].title, "%s", g.title);
   snprintf(mg.books[0].cover, sizeof mg.books[0].cover, "%s", g.cover);
-  mg.cstate[0] = 0; mg.nbooks++;
-  for (int t = 0; t < MG_TEX; t++) if (mg.tex[t] && mg.tex_book[t] >= 0) mg.tex_book[t]++; // (the covers follow their books)
+  mg.cstate[0] = 0; mg_cov[0] = (PicRef){0}; mg.nbooks++;
+  pthread_mutex_lock(&mgmx); mg_moved++; pthread_mutex_unlock(&mgmx); // (covers on their way: each to its own book still)
   mg.sel = 0;
   sfx(SFX_SELECT);
   mg_book_back = S_MANGA;
@@ -1135,7 +1132,7 @@ static void draw_manga(void) {
   int last = 0;
   if (ncont) {
     // the books left part way: their covers, a ring in the corner for how far, the chapter or page under
-    float cy = TOP + 8 - mg.scroll;
+    float cy = TOP + 8 - floorf(mg.scroll + 0.5f);
     if (cy + cont_h > TOP) {
       icon_sc("book", x0 + 12, cy + 9, 0.8f, FAINT);
       text(x0 + 26, cy + 14, FAINT, 13, "Continue reading");
@@ -1175,20 +1172,20 @@ static void draw_manga(void) {
     }
   }
   for (int i = 0; i < mg.nbooks; i++) {
-    float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + 10 + cont_h + (i / cols) * (MG_CH + 52) - mg.scroll;
+    float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + 10 + cont_h + (i / cols) * (MG_CH + 52) - floorf(mg.scroll + 0.5f);
     if (y > H) break;
     if (y + MG_CH + 52 < TOP) continue;
     last = i;
     int on = i == mg.sel && !in.touching;
     vita2d_texture *t = mg_cover(i);
-    if (t) vita2d_draw_texture_scale(t, x, y, MG_CW / (float)vita2d_texture_get_width(t), MG_CH / (float)vita2d_texture_get_height(t));
+    if (t) draw_cover(t, x, y, MG_CW, MG_CH, RGBA(255, 255, 255, 255));
     else {
       if (mg.cstate && mg.cstate[i] == 3) { rrect(x, y, MG_CW, MG_CH, 10, SURF); text_center(x + MG_CW / 2, y + MG_CH / 2, FAINT, 13, "No cover"); }
       else {
         skeleton(x, y, MG_CW, MG_CH, 10);
         spinner(x + MG_CW / 2, y + MG_CH / 2, 10);
         // (asked for once the list isn't moving fast: covers flown past aren't fetched for nothing)
-        if (mg.cstate && mg.cstate[i] == 0 && mg.books[i].cover[0] && !(in.touching && abs(in.drag_dy) > 25)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, mg.books[i].cover); }
+        if (mg.cstate && mg.cstate[i] == 0 && mg.books[i].cover[0] && !(in.touching && abs(in.drag_dy) > 25) && !(mg_tray.full_at && frame_no - mg_tray.full_at < 30)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, mg.books[i].cover); }
       }
     }
     { // (started reading: a ribbon of the accent at its top left, where it was left at its foot)
@@ -1271,7 +1268,7 @@ static void draw_book(void) {
   // (behind it all: its cover, the whole screen, dim, a wash of its colours)
   if (mg.big_cover) { draw_cover(mg.big_cover, 0, 0, W, H, RGBA(255, 255, 255, 60)); vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, 170)); grad(0, 0, W, 120, with_alpha(BG, 255), 200, 0, 0); }
   // the cover on the left: rounded, lifted on a shadow, a glass rim
-  const float cvx = 34, cvy = 64, cvw = 196, cvh = 278;
+  const float cvx = 34, cvy = 64, cvw = MG_BIG_W, cvh = MG_BIG_H;
   rrect(cvx - 3, cvy + 5, cvw + 6, cvh + 4, 16, RGBA(0, 0, 0, 120));
   rrect(cvx - 3, cvy - 3, cvw + 6, cvh + 6, 16, with_alpha(TEXT, 40));
   if (mg.big_cover) draw_cover_round(mg.big_cover, cvx, cvy, cvw, cvh, 13, RGBA(255, 255, 255, 255));

@@ -15,7 +15,6 @@
 #include <psp2/io/devctl.h>
 #include "../core/net.h"
 
-#define WSLOTS 72 // (atlas cells 72-143, the Browser's four atlases: app/pools.c. It was 120, past the end of them)
 #define MAX_POSTS 2000
 #define BOX_LONG 1920
 #define BOX_SHORT 1088
@@ -25,10 +24,16 @@ static const char *RATING_NAMES[4] = {"General", "Sensitive", "Questionable", "E
 
 static LvPost *posts;
 static int nposts;
-static signed char *wstate; // per post: 0 nothing, 1 asked, 2 in a slot, 3 failed
-static short *wslot_of;
-typedef struct { int post; vita2d_texture *tex; unsigned used, at; } WSlot; // (at: when its picture came, for its fade-in)
-static WSlot wslots[WSLOTS];
+static signed char *wstate; // per post: 0 nothing, 1 asked, 2 in the tray, 3 failed
+static short *wslot_of;     // per post: its picture in the tray (app/tray.c), or -1
+static void web_gone(int p) {
+  if (p >= nposts || !wstate || !wslot_of) return;
+  if (wstate[p] >= 2) wstate[p] = 0;
+  wslot_of[p] = -1;
+}
+static Tray web_tray = {.gone = web_gone};
+static float post_aspect(int k) { return posts[k].width > 0 && posts[k].height > 0 ? (float)posts[k].width / posts[k].height : 0.75f; }
+static float post_shape(int k) { return clamp_aspect(post_aspect(k)); } // (as its card shows it)
 static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
 static volatile int wgen = 1;
@@ -41,6 +46,7 @@ static volatile int pf_cancel; // (each preview thread's: a new search drops the
 static int wpage, wend, wloading, list_want;
 static char werr[160];
 static int wwant[48], nwwant;
+static short wwant_h[48]; // (the height its card wants each at: card_pic_h)
 // a page of results from the list thread, waiting to be added to the grid
 static struct { int ready, page, count; LvPost *posts; char err[160]; } page_ready;
 
@@ -58,6 +64,7 @@ typedef struct {
   char err[96];
   int cut; // (a video that broke off for good, most of it there)
   int seq; // (which save: WSave's)
+  int ah;  // (a preview: the height it was asked for at)
 } WDone;
 static WDone wdone[24];
 static int nwdone;
@@ -577,8 +584,10 @@ static void *preview_main(void *arg) {
     // (asleep with nothing wanted, or while 20 finished ones wait to be taken: woken when they are)
     while (worker_run && (nwwant == 0 || nwdone >= 20)) wait_work(&wcv, &wmx, h);
     if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
-    int p = wwant[0], gen = wgen;
+    int p = wwant[0], ah = wwant_h[0], gen = wgen;
     memmove(wwant, wwant + 1, --nwwant * sizeof *wwant);
+    memmove(wwant_h, wwant_h + 1, nwwant * sizeof *wwant_h);
+    int aw = p < nposts ? card_pic_w(ah, post_shape(p)) : ah;
     // (the address copied whole: signed CDN links run past a fixed buffer, and cut short never loaded)
     char *url = strdup(p < nposts && posts[p].preview ? posts[p].preview : "");
     int full = nwdone >= 20;
@@ -599,16 +608,14 @@ static void *preview_main(void *arg) {
     int fetched = 0;
     if (st != 200) { st = lv_http_get(h, url, &b, &n, 4 * 1024 * 1024, &prev_cancel[me], NULL, NULL); fetched = 1; }
     LvPixels px = {0};
-    int cw = CARD_W, ch = CARD_H * 2;
-    if (st == 200) cover_size(b, n, &cw, &ch);
-    int ok = st == 200 && lv_decode(b, n, cw, ch, &px) == 0;
+    int ok = st == 200 && decode_exact(b, n, aw, ah, &px) == 0;
     if (ok && fetched) pv_cache_put(url, b, n); // (only a picture that reads: an error page kept would never load again)
     else if (!ok && !fetched) { char cp[200]; pv_path(url, cp, sizeof cp); sceIoRemove(cp); } // (a kept one that no longer reads: gone)
     free(url);
     free(b);
     pthread_mutex_lock(&wmx);
     if (gen == wgen && p < nposts) {
-      if (ok && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = p; d.gen = gen; d.px = px; wdone[nwdone++] = d; px.rgba = NULL; }
+      if (ok && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = p; d.gen = gen; d.px = px; d.ah = ah; wdone[nwdone++] = d; px.rgba = NULL; }
       else wstate[p] = ok ? 0 : 3;
     }
     pthread_mutex_unlock(&wmx);
@@ -660,12 +667,7 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
     d->w = p->width; d->h = p->height;
     uint8_t *b = NULL;
     size_t n = 0;
-    if (p->preview && p->preview[0] && lv_http_get(h, p->preview, &b, &n, 4 * 1024 * 1024, NULL, NULL, NULL) == 200) {
-      LvPixels px;
-      int cw, ch;
-      cover_size(b, n, &cw, &ch);
-      if (lv_decode(b, n, cw, ch, &px) == 0) { d->b = lv_encode_jpeg(&px, 85, &d->bn); d->tw = px.w; d->th = px.h; free(px.rgba); }
-    }
+    if (p->preview && p->preview[0] && lv_http_get(h, p->preview, &b, &n, 4 * 1024 * 1024, NULL, NULL, NULL) == 200) d->b = saved_thumb(b, n, &d->bn, &d->tw, &d->th);
     free(b);
     return;
   }
@@ -689,14 +691,7 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
     if (!d->a) { snprintf(d->err, sizeof d->err, "This picture couldn't be made into a JPEG"); free(raw); return; }
   }
   // the thumbnail: the picture again, decoded straight to card size
-  const uint8_t *src = d->a;
-  size_t srcn = d->an;
-  if (src && srcn) {
-    LvPixels tp;
-    int cw, ch;
-    cover_size(src, srcn, &cw, &ch);
-    if (lv_decode(src, srcn, cw, ch, &tp) == 0) { d->b = lv_encode_jpeg(&tp, 85, &d->bn); d->tw = tp.w; d->th = tp.h; free(tp.rgba); }
-  }
+  if (d->a && d->an) d->b = saved_thumb(d->a, d->an, &d->bn, &d->tw, &d->th);
   free(raw);
 }
 
@@ -1048,22 +1043,17 @@ static void web_start(void) {
 static Grid wgrid;
 // (the Browser's cards: three sizes as the Library's, pinched bigger or smaller)
 static const int WSIZE_H[] = {120, 168, 220};
-static float post_aspect(int k);
 static void web_regrid(void) {
   int keep = ROW_H, sz = cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1;
   ROW_H = WSIZE_H[sz];
   grid_build(&wgrid, nposts, post_aspect);
   ROW_H = keep;
 }
-static float post_aspect(int k) { return posts[k].width > 0 && posts[k].height > 0 ? (float)posts[k].width / posts[k].height : 0.75f; }
 static float wscroll, wscroll_v;
 // picking up where the Browser was: the pages to load again and the post to go back to (-1: none)
 static int resume_pages, resume_sel = -1, resume_checked;
 static int wsel;
-static void web_clear_textures(void) {
-  // (the cells stay: only who they belong to is forgotten)
-  for (int k = 0; k < WSLOTS; k++) { wslots[k].tex = NULL; wslots[k].post = -1; wslots[k].used = 0; }
-}
+static void web_clear_textures(void) { tray_forget(&web_tray); } // (its sheets stay: only whose the pictures are is forgotten)
 static int wq_hidden; // (the search the video browser put there for a row: not shown, gone when the source changes)
 // (memory short: the picture fetched ahead and the one kept behind let go; app/memory.c's shed_here)
 static void web_shed(void) {
@@ -1516,7 +1506,7 @@ static int draw_dlp(void) {
     rrect(x + 12, y, pw - 24, rh - 8, 16, SURF2);
     // its preview (while the search it came from is still the one shown), else an icon
     vita2d_texture *pv = d->gen == wgen && d->post >= 0 && d->post < nposts ? preview_of(d->post) : NULL;
-    if (!d->thumb && pv) d->thumb = cell_copy(pv, 96);
+    if (!d->thumb && pv) d->thumb = pic_copy(pv, 96);
     if (d->thumb) pv = d->thumb;
     if (pv) draw_cover_round(pv, x + 22, y + 10, 68, 68, 12, RGBA(255, 255, 255, 255));
     else { rrect(x + 22, y + 10, 68, 68, 12, with_alpha(ACC, 40)); icon("image", x + 56, y + 44, ACC); }
@@ -1603,7 +1593,7 @@ static int save_ask(int k, uint8_t *raw, size_t rawn) {
   j.nsfw = sw_nsfw; j.stars = sw_stars; j.notags = sw_notags;
   snprintf(j.own, sizeof j.own, "%s", sw_own);
   sw_nsfw = 5; sw_stars = 1; sw_own[0] = 0; // (the next save starts from the defaults again: level 5, one star)
-  j.thumb = cell_copy(preview_of(k), 96);
+  j.thumb = pic_copy(preview_of(k), 96);
   if (wait) { saveq[nsaveq++] = j; sfx(SFX_TICK); say("Queued: it saves after the one going"); return 0; }
   j.raw = raw; j.rawn = rawn;
   save_start(&j);
@@ -1787,14 +1777,11 @@ static void web_take_results(void) {
       }
     }
     if (d->kind == WD_PREVIEW) {
-      int best = 0;
-      for (int s = 1; s < WSLOTS; s++) if (wslots[s].used < wslots[best].used) best = s;
-      if (wslots[best].tex && wslots[best].post >= 0 && wslots[best].post < nposts) { wstate[wslots[best].post] = 0; wslot_of[wslots[best].post] = -1; }
-      wslots[best].tex = put_cell(SLOTS + best, &d->px);
-      wslots[best].post = d->post;
-      wslots[best].used = frame_no;
-      wslots[best].at = frame_no;
-      if (d->post < nposts) { wstate[d->post] = wslots[best].tex ? 2 : 3; wslot_of[d->post] = (short)best; }
+      if (d->post < nposts) {
+        int s = tray_put(&web_tray, d->post, &d->px, d->ah, 0);
+        if (s >= 0) wslot_of[d->post] = (short)s;
+        wstate[d->post] = s >= 0 || tray_pic(&web_tray, wslot_of, d->post) ? 2 : web_tray.sheet[0] ? 0 : 3; // (no room this moment: asked for again)
+      }
     } else if (d->kind == WD_SAMPLE) {
       if (d->post == wv) {
         wv_loading = 0;
@@ -1865,15 +1852,29 @@ static void web_take_results(void) {
 }
 
 static vita2d_texture *preview_of(int p) {
-  int k = p < nposts ? wslot_of[p] : -1;
-  if (p < nposts && wstate[p] == 2 && k >= 0 && wslots[k].post == p && wslots[k].tex) { wslots[k].used = frame_no; return wslots[k].tex; }
-  return NULL;
+  Pic *q = p >= 0 && p < nposts ? tray_pic(&web_tray, wslot_of, p) : NULL;
+  if (!q) return NULL;
+  q->used = frame_no;
+  return &q->tex;
+}
+// (the height a post's card wants its picture at)
+static int post_pic_h(int p) {
+  if (p >= wgrid.n) return THUMB_H;
+  int h = card_pic_h(wgrid.r[p].w, wgrid.r[p].h, post_shape(p));
+  return h > 640 ? 640 : h;
+}
+// (whether one's to be asked for: it has none, or one made for another size of card)
+static int preview_due(int p) {
+  if (p < 0 || p >= nposts || wstate[p] == 1 || wstate[p] == 3) return 0;
+  const Pic *q = tray_pic(&web_tray, wslot_of, p);
+  return !q || !pic_fits(q, post_pic_h(p));
 }
 static void ask_previews(const int *list, int n) {
+  if (web_tray.full_at && frame_no - web_tray.full_at < 30) n = 0; // (no room for more a moment ago)
   static int last[48], nlast = -1, last_gen = -1;
   if (n == nlast && last_gen == wgen && !memcmp(list, last, n * sizeof *list)) { // (as last frame)
     int unasked = 0;
-    for (int k = 0; k < n && !unasked; k++) unasked = list[k] < nposts && wstate[list[k]] == 0;
+    for (int k = 0; k < n && !unasked; k++) unasked = preview_due(list[k]);
     if (!unasked) return;
   }
   nlast = n < 48 ? n : 48; last_gen = wgen;
@@ -1889,10 +1890,10 @@ static void ask_previews(const int *list, int n) {
   }
   list = ord; n = m;
   pthread_mutex_lock(&wmx);
-  for (int k = 0; k < nwwant; k++) if (wwant[k] < nposts && wstate[wwant[k]] == 1) wstate[wwant[k]] = 0;
+  for (int k = 0; k < nwwant; k++) if (wwant[k] < nposts && wstate[wwant[k]] == 1) wstate[wwant[k]] = wslot_of[wwant[k]] >= 0 ? 2 : 0;
   nwwant = 0;
   for (int k = 0; k < n && nwwant < 48; k++)
-    if (list[k] < nposts && wstate[list[k]] == 0) { wstate[list[k]] = 1; wwant[nwwant++] = list[k]; }
+    if (preview_due(list[k])) { wstate[list[k]] = 1; wwant_h[nwwant] = (short)post_pic_h(list[k]); wwant[nwwant++] = list[k]; }
   if (nwwant) pthread_cond_broadcast(&wcv);
   pthread_mutex_unlock(&wmx);
 }
@@ -3378,9 +3379,11 @@ static void draw_web(void) {
   if (strip_tap) in.tap = 0;
   int flinging = fabsf(wscroll_v) > 30; // (flung fast: no previews asked for in passing; rings shown)
   float fr_x = -1, fr_y = 0, fr_w = 0, fr_h = 0;
+  int better[48], nb = 0; // (those whose picture was made for another size of card, after those with none)
+  const float at = floorf(wscroll + 0.5f); // (whole pixels: the pictures stay sharp while it moves)
   for (int k = first; k < nposts && k < wgrid.n; k++) {
     Rect rc = wgrid.r[k];
-    float x = rc.x, y = TOP + 6 + rc.y - wscroll, cw = rc.w, ch = rc.h;
+    float x = rc.x, y = TOP + 6 + rc.y - at, cw = rc.w, ch = rc.h;
     if (y > H) break;
     last = k + 1;
     if (y + ch < TOP - 4) continue;
@@ -3390,10 +3393,11 @@ static void draw_web(void) {
     float g = on ? 3 : 0;
     if (on) { fr_x = x - g; fr_y = y - g; fr_w = cw + 2 * g; fr_h = ch + 2 * g; }
     if (t) {
-      if (on) { round_exp = 2; draw_cover_round(t, x - g, y - g, cw + 2 * g, ch + 2 * g, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (inside the ring's rounded corners)
+      if (on) { round_exp = 2; draw_cover_round(t, x - g - 1, y - g - 1, cw + 2 * g + 2, ch + 2 * g + 2, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (its edge under the ring)
       else draw_cover(t, x - g, y - g, cw + 2 * g, ch + 2 * g, RGBA(255, 255, 255, 255));
-      int sl = wslot_of ? wslot_of[k] : -1; // (its picture just come: fading up from the loading card)
-      if (sl >= 0 && sl < WSLOTS && frame_no - wslots[sl].at < 12) vita2d_draw_rectangle(x - g, y - g, cw + 2 * g, ch + 2 * g, with_alpha(SURF, (int)(255 * (1 - (frame_no - wslots[sl].at) / 12.0f))));
+      unsigned came = web_tray.p[wslot_of[k]].at; // (its picture just come: fading up from the loading card)
+      if (frame_no - came < 12) vita2d_draw_rectangle(x - g, y - g, cw + 2 * g, ch + 2 * g, with_alpha(SURF, (int)(255 * (1 - (frame_no - came) / 12.0f))));
+      if (!flinging && nb < 48 && preview_due(k)) better[nb++] = k;
     } else {
       if (wstate[k] == 3) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No preview"); }
       else {
@@ -3468,11 +3472,12 @@ static void draw_web(void) {
   }
   // (the next screenful the way it's going)
   if (!flinging) {
-    int up = wscroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2);
-    for (int j = 0; j < 18 && nw < 48; j++) {
+    for (int j = 0; j < nb && nw < 48; j++) wanted[nw++] = better[j];
+    int up = wscroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2), ahead = tray_ahead(&web_tray, 18);
+    for (int j = 0; j < ahead && nw < 48; j++) {
       int k = up ? first - 1 - j : last + j;
       if (k < 0 || k >= nposts) break;
-      if (!preview_of(k) && wstate[k] != 3) wanted[nw++] = k;
+      if (wstate[k] == 1 || preview_due(k)) wanted[nw++] = k;
     }
   }
   ask_previews(wanted, nw);
@@ -3989,12 +3994,7 @@ static void *conv_main(void *arg) {
   uint8_t *thumb = NULL, *pb = NULL;
   size_t tn = 0, pn = 0;
   int tw = 0, th = 0;
-  if (st == 200 && d && lv_http_get(d, j->preview, &pb, &pn, 4u << 20, NULL, NULL, NULL) == 200) {
-    LvPixels px;
-    int cw, ch;
-    cover_size(pb, pn, &cw, &ch);
-    if (lv_decode(pb, pn, cw, ch, &px) == 0) { thumb = lv_encode_jpeg(&px, 85, &tn); tw = px.w; th = px.h; free(px.rgba); }
-  }
+  if (st == 200 && d && lv_http_get(d, j->preview, &pb, &pn, 4u << 20, NULL, NULL, NULL) == 200) thumb = saved_thumb(pb, pn, &tn, &tw, &th);
   free(pb);
   lv_http_free(d);
   if (st != 200) { conv_say(err && err[0] ? err : "The 480p copy didn't download"); free(thumb); free(j); conv_on = 0; return NULL; }

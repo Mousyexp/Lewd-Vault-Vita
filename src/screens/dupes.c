@@ -133,7 +133,8 @@ static void draw_dupes(void) {
         float x = 30 + k * (cw + 12), y = 104;
         vita2d_texture *t = thumb_of(i);
         if (t) draw_cover(t, x, y, cw, chh, RGBA(255, 255, 255, 255));
-        else { skeleton(x, y, cw, chh, 12); if (nw < 8) want[nw++] = i; }
+        else skeleton(x, y, cw, chh, 12);
+        thumb_ask(i, cw, chh, want, &nw, 8);
         if (k == 0) { glass(x + 8, y + 8, text_w(13, "Kept") + 42, 26, 0); icon_sc("check", x + 24, y + 21, 0.7f, ACC); text(x + 37, y + 26, TEXT, 13, "Kept"); }
         else { rrect(x + 8, y + 8, text_w(13, "To the trash") + 42, 26, 9, RGBA(0, 0, 0, 170)); icon_sc("trash", x + 24, y + 21, 0.7f, ACC2); text(x + 37, y + 26, ACC2, 13, "To the trash"); }
         char d[64];

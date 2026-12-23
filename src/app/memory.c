@@ -14,7 +14,7 @@ static void scr_uncache(const vita2d_texture *v) {
 }
 
 // ---------- each part of the app gives its memory back once it's been left ----------
-// The parts each hold textures while they're used (the Browser's previews, 16 MB of atlases; the
+// The parts each hold textures while they're used (the Browser's previews, up to 12 MB of sheets; the
 // video browser's cards; the comics' covers and pages; Favourites' covers; the full views' screen
 // buffers; Settings' colour wheel). Moving within a part keeps them; a part not seen for a minute,
 // or sooner when memory runs short, lets them go (its lists stay: what's on screen is asked for
@@ -42,17 +42,9 @@ static void scr_set_free(int set) {
 }
 static void area_release(int a) {
   switch (a) {
-    case A_LIB: { // (only when memory is short: the Library's thumbnails, made again as it's scrolled)
-      pthread_mutex_lock(&mx);
-      for (int k = 0; k < SLOTS; k++) {
-        int i = slots[k].item;
-        if (i >= 0 && i < vault.n && tstate && tstate[i] == 2) { tstate[i] = 0; slot_of[i] = -1; }
-        slots[k].tex = NULL; slots[k].item = -1; slots[k].used = 0;
-      }
-      pthread_mutex_unlock(&mx);
-      for (int k = 0; k < SLOTS / CELLS_PER_ATLAS; k++) if (atlas[k]) { free_later(atlas[k]); atlas[k] = NULL; }
+    case A_LIB: // (only when memory is short: the Library's thumbnails, made again as it's scrolled)
+      tray_release(&lib_tray);
       break;
-    }
     case A_VIEWER: // (the Library's full view: the last picture, the one before it, a comic's pages, the screen buffers)
       release_tex(big_tex); big_tex = NULL; big_item = -1; big_hi_item = -1;
       release_tex(fade_tex); fade_tex = NULL;
@@ -62,40 +54,19 @@ static void area_release(int a) {
     case A_WEBVIEW: // (the Browser's full view: its picture went when it closed; the screen buffers)
       if (!wv_tex) scr_set_free(1);
       break;
-    case A_WEB: {
-      // (the previews' four atlases: who had a cell is forgotten, so what's on screen is asked again)
-      pthread_mutex_lock(&wmx);
-      for (int k = 0; k < WSLOTS; k++) {
-        int p = wslots[k].post;
-        if (p >= 0 && p < nposts && wstate && wstate[p] == 2) { wstate[p] = 0; wslot_of[p] = -1; }
-      }
-      web_clear_textures();
-      pthread_mutex_unlock(&wmx);
-      for (int k = SLOTS / CELLS_PER_ATLAS; k < ATLASES; k++) if (atlas[k]) { free_later(atlas[k]); atlas[k] = NULL; }
+    case A_WEB: // (the previews: whose they were is forgotten, so what's on screen is asked for again)
+      tray_release(&web_tray);
       break;
-    }
     case A_VIDEOS:
       pthread_mutex_lock(&vbmx);
-      for (int r = 0; r < VB_ROWS; r++)
-        for (int k = 0; k < VB_PER; k++) {
-          if (vrows[r].tex[k]) { release_tex(vrows[r].tex[k]); vrows[r].tex[k] = NULL; }
-          if (vrows[r].ts[k] == 2) vrows[r].ts[k] = 0;
-        }
+      vb_big_drop();
       pthread_mutex_unlock(&vbmx);
-      if (vb_hero) { release_tex(vb_hero); vb_hero = NULL; vb_hero_state = 0; }
-      vb_kept_drop(); // (the last source's, kept: its cells are going with the atlases)
-      pool_release(&pool_cards);
-
+      vb_kept_drop(); // (the last source's lists)
+      tray_release(&vb_tray);
       break;
     case A_COMICS:
-      for (int k = 0; k < MG_TEX; k++) {
-        if (!mg.tex[k]) continue;
-        int b = mg.tex_book[k];
-        if (mg.cstate && b >= 0 && b < mg.nbooks && mg.cstate[b] == 2) mg.cstate[b] = 0;
-        release_tex(mg.tex[k]); mg.tex[k] = NULL; mg.tex_book[k] = -1;
-      }
+      tray_release(&mg_tray);
       for (int k = 0; k < 3; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
-      pool_release(&pool_covers);
       // (the strips' bands: a few MB of the heap; not while one's being cut: never a wait for it here)
       if (pthread_mutex_trylock(&strip_cut_mx) == 0) {
         pthread_mutex_lock(&strip_mx);
@@ -104,7 +75,7 @@ static void area_release(int a) {
         pthread_mutex_unlock(&strip_cut_mx);
       }
       break;
-    case A_FAVS: fav_drop_textures(); pool_release(&pool_favs); break;
+    case A_FAVS: fav_drop_textures(); tray_release(&fav_tray); break;
     case A_SETTINGS: if (wheel_tex) { free_later(wheel_tex); wheel_tex = NULL; } break;
   }
 }

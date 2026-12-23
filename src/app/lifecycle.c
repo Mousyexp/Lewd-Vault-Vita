@@ -31,13 +31,14 @@ static void library_grew(int before) {
   pthread_mutex_lock(&mx);
   signed char *t = realloc(tstate, vault.n + 1);
   short *so = realloc(slot_of, (vault.n + 1) * sizeof *so);
-  unsigned short *zw = realloc(tsize_w, (vault.n + 1) * sizeof *zw), *zh = zw ? realloc(tsize_h, (vault.n + 1) * sizeof *zh) : NULL;
+  unsigned short *zh = realloc(tsize_h, (vault.n + 1) * sizeof *zh);
+  unsigned char *fi = realloc(tfine, vault.n + 1);
   if (t) tstate = t;
   if (so) slot_of = so;
-  if (zw) tsize_w = zw;
   if (zh) tsize_h = zh;
+  if (fi) tfine = fi;
   if (t && so) for (int i = before; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; }
-  if (zw && zh) for (int i = before; i <= vault.n; i++) tsize_w[i] = tsize_h[i] = 0;
+  if (zh && fi) for (int i = before; i <= vault.n; i++) tsize_h[i] = tfine[i] = 0;
   pthread_mutex_unlock(&mx);
   if (picked) { unsigned char *pk = realloc(picked, vault.n + 64); if (pk) { picked = pk; memset(picked + before, 0, vault.n + 64 - before); } }
   // (filtered and sorted again once at the next frame, not for each item: a chapter or a Wi-Fi

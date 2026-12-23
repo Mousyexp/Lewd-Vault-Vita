@@ -153,6 +153,15 @@ static int vsource_site(int k) {
 #define VB_CW 236
 #define VB_CH 133 // (bigger cards: fewer at a time, easier to see)
 #define HERO_H 270
+// A card's picture: as big as the card gets when it's the chosen one. At rest the card shows all of it
+// but ten pixels at each side, so growing uncovers those: it's drawn pixel for pixel either way.
+#define VB_PW 256
+#define VB_PH 144
+static Tray vb_tray;
+// The banner's and the overview's: a card's looked at for a moment, made from the same file. Till it's
+// here the card's own stands in, stretched, showing the same part.
+#define VB_BW 608
+#define VB_BH 342
 // A row: its title, the order asked for and, for a genre, the words searched for with the source's
 typedef struct { const char *title; int sort, span; const char *tag; } VRowDef;
 static const VRowDef VROWS_ORDERS[] = {
@@ -193,7 +202,7 @@ typedef struct {
   LvPost *p;
   int n, state; // 0 to ask, 1 asked, 2 here, 3 failed
   char err[96];
-  vita2d_texture *tex[VB_PER];
+  PicRef pic[VB_PER];     // (per card: its picture, in vb_tray)
   signed char ts[VB_PER]; // per card: 0 nothing, 1 asked, 2 here, 3 failed
   int dup; // (the same videos as a row above: a source that orders them all alike; not shown)
   LvPost *ex; int nex;    // (an episode site: the other episodes of a show whose first is a card)
@@ -206,8 +215,14 @@ typedef struct {
 
 #define VB_SHOW 14 // (cards in a row; the next place is its All tile: the whole of it in the Browser)
 static VRow vrows[VB_ROWS];
-static vita2d_texture *vb_hero;
-static int vb_hero_state;
+// (a card's picture, to draw; one that's made room for others is asked for again)
+static vita2d_texture *vb_tex(VRow *w, int k) {
+  if (k < 0 || k >= VB_PER) return NULL;
+  vita2d_texture *t = tray_tex(&vb_tray, w->pic[k]);
+  if (!t && w->ts[k] == 2) w->ts[k] = 0;
+  return t;
+}
+static struct { int r, k, rg, state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
 static int vb_row, vb_col[VB_ROWS + 1];
 static float vb_y, vb_x[VB_ROWS + 1]; // (the view: how far down; each row: how far along; [VB_ROWS]: Up next)
 // (where each source was left: its row and each row's card, put back when it's opened again)
@@ -220,7 +235,7 @@ static pthread_cond_t vbcv = PTHREAD_COND_INITIALIZER;
 static volatile int vb_gen;
 static int vb_thread_on;
 // (the thread's work and results)
-typedef struct { int row, card, gen, rg; LvPixels px; } VbDone; // card -1: the banner
+typedef struct { int row, card, gen, rg, big; LvPixels px; } VbDone; // (big: the banner's, not the card's)
 static VbDone vb_done[16];
 static int nvb_done;
 static struct { int row, card; } vb_want[24];
@@ -271,7 +286,7 @@ static void *vb_main(void *arg) {
   LvHttp *h2 = lv_http_new(); // (a second connection: episode pages checked two at a time)
   while (worker_run) {
     pthread_mutex_lock(&vbmx);
-    int job = -1, card = -2, gen = vb_gen, src = vb_src;
+    int job = -1, card = -2, big = 0, gen = vb_gen, src = vb_src;
     while (worker_run) {
       gen = vb_gen;
       src = vb_src;
@@ -280,7 +295,8 @@ static void *vb_main(void *arg) {
       // each list is a page check per episode)
       job = -1;
       if (!helper && src >= 0 && vrows[0].state == 0 && !vb_list.ready) { job = 0; vrows[0].state = 1; break; }
-      if (vb_hero_state == 1) { vb_hero_state = 4; card = -1; job = 0; break; }
+      for (int b = 0; b < 3 && !big; b++) if (vb_big[b].state == 1) { vb_big[b].state = 4; big = 1; job = vb_big[b].r; card = vb_big[b].k; }
+      if (big) break;
       if (nvb_want) { job = vb_want[nvb_want - 1].row; card = vb_want[nvb_want - 1].card; nvb_want--; break; }
       // (the other rows' lists only while the video browser is on screen: not fetched and checked
       //  in the background while something else is looked at, or a video from it streams)
@@ -297,7 +313,7 @@ static void *vb_main(void *arg) {
     }
     // the post's address, copied while held
     char url[1024] = "";
-    if (card >= -1 && job >= 0 && vrows[job].p && (card < 0 ? 0 : card) < vrows[job].n) snprintf(url, sizeof url, "%s", vrows[job].p[card < 0 ? 0 : card].preview);
+    if (card >= 0 && job >= 0 && vrows[job].p && card < vrows[job].n) snprintf(url, sizeof url, "%s", vrows[job].p[card].preview);
     int site = src >= 0 ? vsource_site(src) : -1;
     char key[200] = "", tags[200] = "";
     if (site >= 0) { snprintf(key, sizeof key, "%s", wkeys[site]); vrow_tags(src, job >= 0 ? job : 0, tags, sizeof tags); }
@@ -361,27 +377,29 @@ static void *vb_main(void *arg) {
     }
     if (!url[0]) { // (no picture to fetch: said so, not a loading card for ever)
       pthread_mutex_lock(&vbmx);
-      if (gen == vb_gen && card >= 0 && card < VB_PER && job >= 0 && job < VB_ROWS && vrows[job].rg == rgen) vrows[job].ts[card] = 3;
+      if (gen == vb_gen && !big && card >= 0 && card < VB_PER && job >= 0 && job < VB_ROWS && vrows[job].rg == rgen) vrows[job].ts[card] = 3;
+      if (big) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == job && vb_big[b].k == card) vb_big[b].state = 3;
       pthread_mutex_unlock(&vbmx);
       continue;
     }
     // a card's preview (or the banner's), at exactly its size
     uint8_t *b = NULL;
     size_t n = 0;
-    VbDone d = {job, card, gen, rgen, {0}};
+    VbDone d = {job, card, gen, rgen, big, {0}};
     int fetched = 0, st = pv_cache_get(url, &b, &n) ? 200 : -1; // (seen before: from the card)
     if (st != 200) { st = lv_http_get(h, url, &b, &n, 4u << 20, NULL, NULL, NULL); fetched = 1; }
     if (st == 200) {
-      if (decode_exact(b, n, card < 0 ? W : VB_CW, card < 0 ? HERO_H : VB_CH, &d.px) != 0) d.px.rgba = NULL;
+      if (decode_exact(b, n, big ? VB_BW : VB_PW, big ? VB_BH : VB_PH, &d.px) != 0) d.px.rgba = NULL;
       else if (fetched) pv_cache_put(url, b, n);
     }
     free(b);
     pthread_mutex_lock(&vbmx);
-    if (nvb_done < 16 && gen == vb_gen && (card < 0 || vrows[job].rg == rgen)) vb_done[nvb_done++] = d;
+    if (nvb_done < 16 && gen == vb_gen && vrows[job].rg == rgen) vb_done[nvb_done++] = d;
     else {
       free(d.px.rgba);
+      if (big) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == job && vb_big[b].k == card) vb_big[b].state = 0;
       // (no room to hand it over: asked again later, not left loading for ever)
-      if (gen == vb_gen && card >= 0 && card < VB_PER && job >= 0 && job < VB_ROWS && vrows[job].rg == rgen && vrows[job].ts[card] == 1) vrows[job].ts[card] = 0;
+      if (gen == vb_gen && !big && card < VB_PER && vrows[job].rg == rgen && vrows[job].ts[card] == 1) vrows[job].ts[card] = 0;
     }
     pthread_mutex_unlock(&vbmx);
   }
@@ -390,34 +408,31 @@ static void *vb_main(void *arg) {
   return NULL;
 }
 // ---- the last source's rows, kept: back to it, it's all there at once ----
-// (while there's memory to spare: its lists and pictures as they were; another source opened after,
-//  or memory needed, and they're let go)
-static struct { int src; VRow rows[VB_ROWS]; vita2d_texture *hero; } vb_kept = {-1};
+// (its lists as they were, and its pictures while the other source's haven't needed their room; another
+//  source opened after, or memory short, and they're let go)
+static struct { int src; VRow rows[VB_ROWS]; } vb_kept = {-1};
 static void vb_kept_drop(void) {
   if (vb_kept.src < 0) return;
   for (int r = 0; r < VB_ROWS; r++) {
     VRow *w = &vb_kept.rows[r];
-    for (int k = 0; k < VB_PER; k++) if (w->tex[k]) release_tex(w->tex[k]);
+    for (int k = 0; k < VB_PER; k++) tray_let(&vb_tray, w->pic[k]);
     lv_posts_free(w->p, w->n); lv_posts_free(w->ex, w->nex);
   }
-  if (vb_kept.hero) release_tex(vb_kept.hero);
-  memset(vb_kept.rows, 0, sizeof vb_kept.rows); vb_kept.hero = NULL; vb_kept.src = -1;
+  memset(vb_kept.rows, 0, sizeof vb_kept.rows); vb_kept.src = -1;
 }
-static int vb_room_to_keep(void) {
-  int u = 0, c = 0;
-  return mem_free(&u, &c) == 0 && c > (40 << 20) && u > (48 << 20);
+// (the banner's pictures let go: other rows, or memory needed)
+static void vb_big_drop(void) {
+  for (int b = 0; b < 3; b++) { release_tex(vb_big[b].t); memset(&vb_big[b], 0, sizeof vb_big[b]); }
 }
 static void vb_clear(void) {
   for (int r = 0; r < VB_ROWS; r++) {
-    for (int k = 0; k < VB_PER; k++) { if (vrows[r].tex[k]) release_tex(vrows[r].tex[k]); vrows[r].tex[k] = NULL; vrows[r].ts[k] = 0; }
+    for (int k = 0; k < VB_PER; k++) { tray_let(&vb_tray, vrows[r].pic[k]); vrows[r].pic[k] = (PicRef){0}; vrows[r].ts[k] = 0; }
     lv_posts_free(vrows[r].p, vrows[r].n);
     lv_posts_free(vrows[r].ex, vrows[r].nex); vrows[r].ex = NULL; vrows[r].nex = 0;
     vrows[r].p = NULL; vrows[r].n = 0; vrows[r].state = 0; vrows[r].err[0] = 0;
     vb_col[r] = 0; vb_x[r] = 0;
   }
-  if (vb_hero) free_later(vb_hero);
-  vb_hero = NULL;
-  vb_hero_state = 0;
+  vb_big_drop();
   vb_row = 0;
   vb_y = 0;
 }
@@ -474,28 +489,24 @@ static void vb_open(int k) {
   nvb_want = 0;
   if (vb_list.ready) { lv_posts_free(vb_list.p, vb_list.n); vb_list.ready = 0; }
   if (vb_src >= 0 && vb_src < VSRC_MAX) { vb_mem[vb_src].set = 1; vb_mem[vb_src].row = vb_row; memcpy(vb_mem[vb_src].col, vb_col, sizeof vb_col); }
-  // (back to the source kept: its rows taken out; the one left kept in its place, memory allowing)
-  VRow back[VB_ROWS]; vita2d_texture *back_hero = NULL; int have_back = 0;
-  if (vb_kept.src == k && k != vb_src) { memcpy(back, vb_kept.rows, sizeof back); back_hero = vb_kept.hero; have_back = 1; memset(vb_kept.rows, 0, sizeof vb_kept.rows); vb_kept.hero = NULL; vb_kept.src = -1; }
+  // (back to the source kept: its rows taken out; the one left kept in its place)
+  static VRow back[VB_ROWS]; int have_back = 0;
+  if (vb_kept.src == k && k != vb_src) { memcpy(back, vb_kept.rows, sizeof back); have_back = 1; memset(vb_kept.rows, 0, sizeof vb_kept.rows); vb_kept.src = -1; }
   vb_kept_drop();
-  if (vb_src >= 0 && vb_src != k && vrows[0].n && vb_room_to_keep()) {
+  if (vb_src >= 0 && vb_src != k && vrows[0].n) {
     for (int r = 0; r < VB_ROWS; r++) {
       VRow *w = &vrows[r];
       if (w->state == 1) w->state = 0; // (a list or pictures on their way: asked for again when it's back)
       for (int c = 0; c < VB_PER; c++) if (w->ts[c] == 1) w->ts[c] = 0;
     }
-    memcpy(vb_kept.rows, vrows, sizeof vrows); vb_kept.hero = vb_hero; vb_kept.src = vb_src;
-    memset(vrows, 0, sizeof vrows); vb_hero = NULL;
+    memcpy(vb_kept.rows, vrows, sizeof vrows); vb_kept.src = vb_src;
+    memset(vrows, 0, sizeof vrows);
   }
   vb_clear();
   vb_src = k;
   vrows_for(k);
   vb_cur = k;
-  if (have_back) {
-    memcpy(vrows, back, sizeof vrows); vb_hero = back_hero;
-    vb_hero_state = vb_hero ? 4 : vrows[0].n ? 1 : 0; // (4: here, nothing to fetch)
-  }
-
+  if (have_back) memcpy(vrows, back, sizeof vrows);
   if (k >= 0 && k < VSRC_MAX && vb_mem[k].set) { vb_row = vb_mem[k].row; memcpy(vb_col, vb_mem[k].col, sizeof vb_col); }
   pthread_cond_broadcast(&vbcv);
   pthread_mutex_unlock(&vbmx);
@@ -609,7 +620,6 @@ static void vb_take(void) {
       r->p = vb_list.p; r->n = vb_list.n; r->state = vb_list.p ? 2 : 3;
       if (r->p) { vb_dedupe(r); vb_group(r, 0); }
       snprintf(r->err, sizeof r->err, "%s", vb_list.err);
-      if (vb_list.row == 0 && r->n && !vb_hero_state) { vb_hero_state = 1; pthread_cond_broadcast(&vbcv); }
       vb_dup_check(vb_list.row);
       for (int q = vb_list.row + 1; q < VB_ROWS; q++) if (vrows[q].state == 2) vb_dup_check(q); // (those below, again)
     } else lv_posts_free(vb_list.p, vb_list.n);
@@ -625,12 +635,24 @@ static void vb_take(void) {
   pthread_mutex_unlock(&vbmx);
   for (int k = 0; k < n; k++) {
     VbDone *d = &got[k];
-    int mine = d->gen == vb_gen && (d->card < 0 || d->rg == vrows[d->row].rg); // (not for a card since hidden)
-    if (mine && d->px.rgba) {
-      vita2d_texture *t = d->card < 0 ? upload(&d->px) : pool_put(&pool_cards, &d->px); // (the cards in a pool; the banner its own)
-      if (d->card < 0) { if (vb_hero) release_tex(vb_hero); vb_hero = t; }
-      else if (d->card < VB_PER) { if (vrows[d->row].tex[d->card]) release_tex(vrows[d->row].tex[d->card]); vrows[d->row].tex[d->card] = t; vrows[d->row].ts[d->card] = t ? 2 : 3; vrows[d->row].at[d->card] = frame_no; }
-    } else if (mine && d->card >= 0 && d->card < VB_PER) vrows[d->row].ts[d->card] = 3;
+    VRow *w = &vrows[d->row];
+    int mine = d->gen == vb_gen && d->rg == w->rg; // (not for a card since hidden)
+    if (d->big) {
+      vita2d_texture *t = mine && d->px.rgba ? upload(&d->px) : NULL;
+      pthread_mutex_lock(&vbmx);
+      for (int b = 0; b < 3 && mine; b++) if (vb_big[b].state == 4 && vb_big[b].r == d->row && vb_big[b].k == d->card && vb_big[b].rg == d->rg) {
+        vb_big[b].t = t; vb_big[b].state = t ? 2 : 3; vb_big[b].at = frame_no;
+        t = NULL;
+        break;
+      }
+      pthread_mutex_unlock(&vbmx);
+      release_tex(t); // (nobody's any more)
+    } else if (mine && d->card < VB_PER) {
+      PicRef p = d->px.rgba ? tray_keep(&vb_tray, &d->px, VB_PH) : (PicRef){0};
+      tray_let(&vb_tray, w->pic[d->card]);
+      w->pic[d->card] = p; w->at[d->card] = frame_no;
+      w->ts[d->card] = p.id ? 2 : d->px.rgba ? 0 : 3; // (no room just now: asked for again)
+    }
     free(d->px.rgba);
   }
 }
@@ -695,7 +717,9 @@ static void vb_drop_wants(void) {
 // for one still waiting moves it to the end: each frame asks in order of need, least first, and the
 // one looked at comes first. Full: the least needed (the oldest) gives way.
 static void vb_ask(int r, int k) {
-  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n || k >= VB_PER || (vrows[r].ts[k] && vrows[r].ts[k] != 1)) return;
+  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n || k >= VB_PER) return;
+  if (vrows[r].ts[k] == 2 && !tray_find(&vb_tray, vrows[r].pic[k])) vrows[r].ts[k] = 0;
+  if (vrows[r].ts[k] > 1 || (vb_tray.full_at && frame_no - vb_tray.full_at < 30)) return;
   pthread_mutex_lock(&vbmx);
   if (vrows[r].ts[k] == 1) { // (waiting: to the end)
     for (int i = 0; i < nvb_want - 1; i++)
@@ -759,6 +783,46 @@ static void vb_plan(float hh) {
 }
 
 
+// The banner's picture of a row's card asked for: the one drawn longest ago makes room (one being made
+// is left alone)
+static void vb_big_ask(int r, int k) {
+  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
+  int to = -1;
+  for (int b = 0; b < 3; b++) {
+    if (vb_big[b].state && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg) return;
+    if (vb_big[b].state != 4 && (to < 0 || vb_big[b].used < vb_big[to].used)) to = b;
+  }
+  if (to < 0 || (vb_big[to].t && frame_no - vb_big[to].used < 2)) return;
+  pthread_mutex_lock(&vbmx);
+  release_tex(vb_big[to].t);
+  vb_big[to].t = NULL; vb_big[to].r = r; vb_big[to].k = k; vb_big[to].rg = vrows[r].rg; vb_big[to].used = frame_no; vb_big[to].state = 1;
+  pthread_cond_broadcast(&vbcv);
+  pthread_mutex_unlock(&vbmx);
+}
+// Drawn over a box, its own pixels one for one: a part of it, closer in by z (1 as it is) and moved across
+// by pan (-1 to 1 of what's spare), the banner's slow drift. Just come, it fades in over the card's own
+// picture, stretched to the same place. 0: neither's here.
+static int vb_big_draw(int r, int k, float x, float y, float w, float h, float a, float z, float pan) {
+  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return 0;
+  int b = 0;
+  while (b < 3 && !(vb_big[b].state == 2 && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg)) b++;
+  vita2d_texture *t[2] = {vb_tex(&vrows[r], k), b < 3 ? vb_big[b].t : NULL};
+  float in_ = b < 3 ? fminf(1, (frame_no - vb_big[b].at) / 14.0f) : 0;
+  if (b < 3) vb_big[b].used = frame_no;
+  if (!t[0]) in_ = 1;
+  if (BAD1(x) || BAD1(w) || BAD1(h)) return 1;
+  float x1 = floorf(x + w + 0.5f);
+  x = floorf(x + 0.5f); w = x1 - x;
+  for (int j = 0; j < 2 && x < W && w >= 1 && h >= 1; j++) {
+    if (!t[j] || (j == 0 && in_ >= 1 && t[1])) continue;
+    float tw = vita2d_texture_get_width(t[j]), th = vita2d_texture_get_height(t[j]);
+    float s = fmaxf(fmaxf(VB_BW / tw, VB_BH / th), fmaxf(w / tw, h / th)) * z, sx = (tw - w / s) / 2 * (1 + pan), sy = (th - h / s) * 0.3f;
+    if (s == 1) { sx = floorf(sx); sy = floorf(sy); }
+    vita2d_draw_texture_tint_part_scale(t[j], x, y, sx, sy, w / s, h / s, s, s, RGBA(255, 255, 255, (int)(255 * a * (j ? in_ : 1))));
+  }
+  return t[0] || t[1];
+}
+
 // (a video's name from its page's address: "/videos/some-title-1" as "Some title 1")
 static void vb_title_of(const LvPost *p, char *out, size_t cap) {
   const char *pg = p && p->page ? p->page : "";
@@ -794,7 +858,6 @@ static void vb_title_of(const LvPost *p, char *out, size_t cap) {
 }
 static int vb_all_row = -1; static float vb_all_scroll; static unsigned vb_all_at; // (All: the row's window, over the page)
 static int vb_lock; static int vb_free; static float vb_vy; static int vb_free_x[VB_ROWS + 1]; // (a row moved by touch: stays where it was left until the D-pad moves in it) // (a touch: locked to across or down; scrolled freely by it)
-static int vb_hero_k; static unsigned vb_hero_at; static float vb_hero_x; // (the carousel: which, since when, dragged)
 static void draw_vb_all(void);
 // ----- a video's overview, opened from its card: its picture, its name, its episodes (a show's, on an
 //       episode site), and Play, Favourite, Save (or an Offline copy for a long one) -----
@@ -850,14 +913,13 @@ static void vbd_act(int b) {
 static void draw_vb_detail(void) {
   if (!vbd_eps || vbd_n <= 0) { vbd_close(); vbd_play_at = 0; return; }
   if (vbd_play_at && frame_no - vbd_play_at >= PLAY_POP) { vbd_play_at = 0; vbd_act(0); return; }
-  VRow *row = &vrows[vbd_row];
   const LvPost *p = &vbd_eps[vbd_sel];
   float e = fminf(1, (frame_no - vbd_at) / 16.0f); e = 1 - (1 - e) * (1 - e) * (1 - e);
   vita2d_draw_rectangle(0, 0, W, H, RGBA(8, 6, 10, 255));
   // the picture: the card's, over the right of the page, fading into it
-  vita2d_texture *t = vbd_card < VB_PER ? row->tex[vbd_card] : NULL;
   const float px0 = W * 0.40f, ph = 300;
-  if (t) draw_cover(t, px0 + (1 - e) * 30, 0, W - px0, ph, RGBA(255, 255, 255, (int)(255 * e)));
+  vb_big_ask(vbd_row, vbd_card);
+  vb_big_draw(vbd_row, vbd_card, px0 + (1 - e) * 30, 0, W - px0, ph, e, 1, 0);
   grad(px0, 0, 240, ph, RGBA(8, 6, 10, 255), 255, 0, 1);
   grad(0, ph - 110, W, 110, RGBA(8, 6, 10, 255), 0, 255, 0);
   // back
@@ -961,22 +1023,6 @@ static int vb_row_head(int r, int ry, const char *ic, const char *title, int see
   icon_sc("chev_r", x + sw + 8, ry + 14, 0.6f, with_alpha(DIM, (int)(255 * e)));
   return hit(x - 10, ry, sw + 34, 30) && in.tap_y > 0;
 }
-// (the banner's picture for a row's card: the first row's first is the banner's own, bigger)
-static vita2d_texture *vb_bt(int r, int k) {
-  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return NULL;
-  if (r == 0 && k == 0 && vb_hero) return vb_hero;
-  return k < VB_PER ? vrows[r].tex[k] : NULL;
-}
-// draw_cover, closer in by z (1 as it is) and moved across by pan (-1 to 1 of what's spare): the
-// banner's slow drift while it's looked at
-static void draw_cover_kb(vita2d_texture *t, float x, float y, float w, float h, unsigned tint, float z, float pan) {
-  DRAW_GUARD(x, y, w, h);
-  float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-  float s = fmaxf(w / tw, h / th) * z;
-  float sw = w / s, sh = h / s;
-  float sx = (tw - sw) / 2 * (1 + pan), sy = (th - sh) * 0.3f;
-  vita2d_draw_texture_tint_part_scale(t, x, y, sx, sy, sw, sh, s, s, tint);
-}
 // ---- videos hidden from the catalogue (ux0:data/LWDV00001/vb_hidden.txt: a hash of each one's
 //      address a line, the newest last); never shown in its rows again ----
 #define VBH_MAX 512
@@ -1035,16 +1081,16 @@ static void vb_row_remove(int r, int k) {
   LvPost *q = &row->p[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags);
   memmove(row->p + k, row->p + k + 1, (row->n - k - 1) * sizeof *row->p);
   if (k < VB_PER) {
-    if (row->tex[k]) release_tex(row->tex[k]);
+    tray_let(&vb_tray, row->pic[k]);
     int m = VB_PER - k - 1;
-    memmove(row->tex + k, row->tex + k + 1, m * sizeof *row->tex); row->tex[VB_PER - 1] = NULL;
+    memmove(row->pic + k, row->pic + k + 1, m * sizeof *row->pic); row->pic[VB_PER - 1] = (PicRef){0};
     memmove(row->ts + k, row->ts + k + 1, m * sizeof *row->ts); row->ts[VB_PER - 1] = 0;
     memmove(row->epc + k, row->epc + k + 1, m * sizeof *row->epc); row->epc[VB_PER - 1] = 1;
     memmove(row->at + k, row->at + k + 1, m * sizeof *row->at);
   }
   row->n--;
   row->pv = 0;
-  if (r == 0 && k == 0) { if (vb_hero) release_tex(vb_hero); vb_hero = NULL; vb_hero_state = row->n ? 1 : 0; }
+  vb_big_drop();
 }
 static void vb_hide(int r, int k) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
@@ -1103,7 +1149,7 @@ static void draw_vb_quick(void) {
   float cx = px + pw / 2, cyy = py + ph / 2;
   float w2 = pw * sp, h2 = ph * sp;
   glass_ex(cx - w2 / 2, cyy - h2 / 2, w2, h2, 1, 22);
-  vita2d_texture *t = vbq_card < VB_PER ? row->tex[vbq_card] : NULL;
+  vita2d_texture *t = vb_tex(row, vbq_card);
   if (t) draw_cover_round(t, px + 16, py + 14, 120, 68, 10, RGBA(255, 255, 255, (int)(255 * vis)));
   else rrect(px + 16, py + 14, 120, 68, 10, SURF);
   char tt[160]; vb_title_of(p, tt, sizeof tt); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
@@ -1177,7 +1223,7 @@ static void draw_videos(void) {
   }
   // (the banner stays at the top: as the rows go up it shrinks to HERO_MIN, then they pass under it)
   const float HERO_MIN = 196;
-  float hh = HERO_H - fminf(fmaxf(vb_y, 0), HERO_H - HERO_MIN), shrink = HERO_H - hh;
+  float hh = HERO_H - floorf(fminf(fmaxf(vb_y, 0), HERO_H - HERO_MIN)), shrink = HERO_H - hh;
   float y0 = 0;
   // ---- the top: the chosen video, its picture over the right half (its own shape, not stretched),
   //      fading into the page at its left; its name big, its tags as glass chips, Play ----
@@ -1186,7 +1232,6 @@ static void draw_videos(void) {
   int hk = vb_row < VB_ROWS && vrows[vb_row].n ? vb_col[vb_row] : 0;
   if (hk >= hr->n) hk = hr->n ? hr->n - 1 : 0;
   int hrow = hr == r0 ? 0 : vb_row;
-  (void)vb_hero_k; (void)vb_hero_at; (void)vb_hero_x;
   // ---- the rows ----
   int ry = (int)(-vb_y) + HERO_H - 4; // (the rows scroll; the banner over them stays)
   for (int r = 0; r < VB_ROWS; r++) {
@@ -1231,24 +1276,23 @@ static void draw_videos(void) {
     for (int k = 0; k < row->n && k < VB_SHOW; k++) {
       float L = vb_lift[r][k], shift = PART * (lpre - (lsum - lpre - L));
       lpre += L;
-      float x0 = 30 + k * (VB_CW + 12) - vb_x[r], x = x0 + shift;
+      float x0 = 30 + k * (VB_CW + 12) - floorf(vb_x[r] + 0.5f), x = x0 + shift;
       if (x > W + 20 || x + VB_CW < -20) continue;
       int on = r == vb_row && k == vb_col[r] && !in.touching;
-      float cy0 = ry + 32, gx = 14 * L, gy = 8 * L;
-      float X = x - gx, Y = cy0 - gy - 2 * L, CW = VB_CW + 2 * gx, CH = VB_CH + 2 * gy, cy = Y;
+      float cy0 = ry + 32, gx = (VB_PW - VB_CW) / 2.0f * L, gy = (VB_PH - VB_CH) / 2.0f * L; // (up to its picture's own size)
+      float X = x - gx, Y = cy0 - gy - 2.5f * L, CW = VB_CW + 2 * gx, CH = VB_CH + 2 * gy, cy = Y;
       if (L > 0.01f) { // (its shadow: a soft one wide, a darker one close)
         rrect(X - 4 * L, Y + 10 * L, CW + 8 * L, CH, 16, RGBA(0, 0, 0, (int)(45 * L)));
         rrect(X + 2, Y + 6 * L, CW - 4, CH, 12, RGBA(0, 0, 0, (int)(90 * L)));
       }
-      vita2d_texture *t = k < VB_PER ? row->tex[k] : NULL;
+      vita2d_texture *t = vb_tex(row, k);
       if (t) {
         // (just come: it fades in over its placeholder, settling from a touch smaller)
         float fa = fminf(1, (frame_no - row->at[k]) / 14.0f); fa = 1 - (1 - fa) * (1 - fa);
         if (eco_on) fa = 1;
         if (fa < 1) skeleton(X, Y, CW, CH, 10);
         float pop = 0.95f + 0.05f * fa, dw = CW * pop, dh = CH * pop;
-        float sx = dw / (float)vita2d_texture_get_width(t), sy = dh / (float)vita2d_texture_get_height(t);
-        vita2d_draw_texture_tint_scale(t, X + (CW - dw) / 2, Y + (CH - dh) / 2, sx, sy, RGBA(255, 255, 255, (int)(255 * fa)));
+        draw_cover(t, X + (CW - dw) / 2, Y + (CH - dh) / 2, dw, dh, RGBA(255, 255, 255, (int)(255 * fa)));
       } else if (k < VB_PER && row->ts[k] == 1) { skeleton(X, Y, CW, CH, 10); spinner(X + CW / 2, Y + CH / 2, 10); }
       else rrect(X, Y, CW, CH, 10, SURF);
       if (on && L > 0.5f) focus_ring(X, Y, CW, CH);
@@ -1280,7 +1324,7 @@ static void draw_videos(void) {
     // the All tile at the end: the whole row as a grid in the Browser
     {
       int k = row->n < VB_SHOW ? row->n : VB_SHOW;
-      float x = 30 + k * (VB_CW + 12) - vb_x[r] + PART * lpre, cy = ry + 32;
+      float x = 30 + k * (VB_CW + 12) - floorf(vb_x[r] + 0.5f) + PART * lpre, cy = ry + 32;
 
       if (x < W && x + VB_CW > 0) {
         int on = r == vb_row && vb_col[r] == k && !in.touching;
@@ -1306,7 +1350,7 @@ static void draw_videos(void) {
       if (in.touching && vb_lock == 1 && in.down_y > ry && in.down_y < ry + VB_CH + 40) { vb_x[r] -= in.drag_dx; vb_row = r; if (in.moved) { int c = (int)((vb_x[r] + (W - 60 - VB_CW) / 2.0f) / (VB_CW + 12) + 0.5f); vb_col[r] = c < 0 ? 0 : c >= nup ? (nup ? nup - 1 : 0) : c; } }
       else if (r == vb_row) vb_x[r] += (want - vb_x[r]) * ease(0.25f);
       for (int k = 0; k < nup; k++) {
-        float x = 30 + k * (VB_CW + 12) - vb_x[r], cy = ry + 32;
+        float x = 30 + k * (VB_CW + 12) - floorf(vb_x[r] + 0.5f), cy = ry + 32;
         if (x > W || x + VB_CW < 0) continue;
         int on = r == vb_row && k == vb_col[r] && !in.touching;
         vita2d_texture *t = upnext_tex(k, VB_CW, VB_CH);
@@ -1325,8 +1369,7 @@ static void draw_videos(void) {
   }
   {
     vita2d_draw_rectangle(0, 0, W, hh, RGBA(8, 6, 10, 255)); // (the rows pass under it)
-    vita2d_texture *bt = vb_bt(hrow, hk);
-    const float px0 = W * 0.42f, pw = W - px0;
+    const float px0 = 403, pw = W - px0;
     // (another one chosen: its picture fades in over the last one, drifting in a little from the right;
     //  the last one stays under it, as it was, until it's covered)
     // (rested on one: it slowly comes closer and drifts across, as if filmed; not with Battery saver)
@@ -1335,10 +1378,9 @@ static void draw_videos(void) {
     float he = fminf(1, (frame_no - h_at) / 18.0f); he = 1 - (1 - he) * (1 - he);
     { float kb = eco_on ? 0 : fminf(1, fmaxf(0, (frame_no - h_at - 90) / 720.0f)); kb = kb * kb * (3 - 2 * kb);
       c_z = 1 + 0.08f * kb; c_pan = (hk & 1 ? 0.7f : -0.7f) * kb; }
-    vita2d_texture *ot = he < 1 ? vb_bt(o_row, o_k) : NULL;
-    if (ot && ot != bt) draw_cover_kb(ot, px0, y0, pw, hh, RGBA(255, 255, 255, 255), o_z, o_pan);
-    if (bt) draw_cover_kb(bt, px0 + (1 - he) * 24, y0, pw - (1 - he) * 24, hh, RGBA(255, 255, 255, (int)(255 * he)), c_z, c_pan);
-    else if (!ot) rrect(px0, y0, pw, hh, 0, RGBA(30, 20, 30, 255));
+    if (frame_no - h_at > 14) vb_big_ask(hrow, hk); // (rested on: made the banner's size)
+    int ot = he < 1 && vb_big_draw(o_row, o_k, px0, y0, pw, hh, 1, o_z, o_pan);
+    if (!vb_big_draw(hrow, hk, px0 + (1 - he) * 24, y0, pw - (1 - he) * 24, hh, he, c_z, c_pan) && !ot) rrect(px0, y0, pw, hh, 0, RGBA(30, 20, 30, 255));
     grad(px0, y0, 220, hh, RGBA(8, 6, 10, 255), 255, 0, 1);       // (its left edge fading into the page)
     grad(0, y0 + hh - 60, W, 60, RGBA(8, 6, 10, 255), 0, 255, 0); // (and its foot)
     if (hr->n) { // (no source name over it: the source button says it already)
@@ -1492,7 +1534,7 @@ static void draw_vb_all(void) {
     float x = wx + 20 + (k % cols) * (cw + gap), y = top + (k / cols) * (ch + gap) - vb_all_scroll;
     if (y > wy + wh || y + ch < top) continue;
     vb_ask(r, k);
-    vita2d_texture *t = row->tex[k];
+    vita2d_texture *t = vb_tex(row, k);
     if (t) draw_cover_round(t, x, y, cw, ch, 10, RGBA(255, 255, 255, 255));
     else skeleton(x, y, cw, ch, 10);
     char tt[120];

@@ -160,6 +160,7 @@ static void lib_preview_drop(void) {
   if (lp_old) { video_close_later(lp_old); lp_old = NULL; }
   lp_item = lp_old_item = -1;
 }
+static int lib_preview_on(void) { return lp_vid != NULL || lp_gen >= 0; }
 static void lib_preview_tick(int item) {
   if (cfg.eco || item >= vault.n) item = -1;
   if (item != lp_item) {

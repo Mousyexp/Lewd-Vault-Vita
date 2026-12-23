@@ -72,10 +72,10 @@ static void finish_open(void) {
   tstate = calloc(vault.n + 1, 1);
   free(slot_of);
   slot_of = malloc((vault.n + 1) * sizeof *slot_of);
-  free(tsize_w); free(tsize_h);
-  tsize_w = calloc(vault.n + 1, sizeof *tsize_w);
+  free(tsize_h); free(tfine);
   tsize_h = calloc(vault.n + 1, sizeof *tsize_h);
-  if (!tstate || !slot_of || !tsize_w || !tsize_h) {
+  tfine = calloc(vault.n + 1, 1);
+  if (!tstate || !slot_of || !tsize_h || !tfine) {
     pthread_mutex_unlock(&mx);
     say("Not enough memory for this vault");
     pthread_mutex_lock(&vmx);
@@ -87,7 +87,7 @@ static void finish_open(void) {
   for (int i = 0; i <= vault.n; i++) slot_of[i] = -1;
   loaded_vault = 1;
   pthread_mutex_unlock(&mx);
-  for (int k = 0; k < SLOTS; k++) slots[k].item = -1;
+  tray_forget(&lib_tray);
   snprintf(cache_dir, sizeof cache_dir, DATA "/cache/%08lx", fnv(vault.root));
   sceIoMkdir(DATA "/cache", 0777);
   sceIoMkdir(cache_dir, 0777);

@@ -1,10 +1,12 @@
-// The picture decoder (src/media/image.c) on this PC: saved JPEG (baseline and progressive), PNG and
+// The picture decoder (src/media/image.c) and the shrinking it ends in (src/media/resize.c) on this PC: saved JPEG (baseline and progressive), PNG and
 // WebP (lossy and lossless) come out the right size, the right way round and the right colours, at
 // their own size and fitted smaller; a tall strip read as rows and as bands; a JPEG made from pixels
-// reads back. Then broken copies of every file (cut short, bytes changed) through every reader: none
+// reads back. Shrunk, a plain colour stays that colour, a slope stays the slope and fine lines keep their
+// weight, wherever they fall. Then broken copies of every file (cut short, bytes changed) through every reader: none
 // may read or write out of bounds (run it under ASan). Needs libpng, libjpeg-turbo and libwebp.
-//   cc tests/image_test.c src/media/image.c -lpng -lturbojpeg -ljpeg -lwebp -o image_test && ./image_test tests/image
+//   cc tests/image_test.c src/media/image.c src/media/resize.c -lm -lpng -lturbojpeg -ljpeg -lwebp -o image_test && ./image_test tests/image
 #include "../src/media/image.h"
+#include "../src/media/resize.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,6 +70,76 @@ static void all_readers(const uint8_t *b, size_t n) {
   lv_jpeg_size(b, n, &w, &h);
 }
 
+// A w x h picture whose pixels f makes, shrunk to ow x oh, with room to spare round it that must stay as it was
+static uint8_t *shrunk(int w, int h, int ow, int oh, void (*f)(uint8_t *px, int x, int y, int w, int h)) {
+  size_t in = (size_t)w * 4 + 12, os = (size_t)ow * 4 + 16;
+  uint8_t *a = malloc(in * h), *o = malloc(os * (oh + 1)), *r = malloc((size_t)ow * oh * 4);
+  memset(o, 0xA5, os * (oh + 1));
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) f(a + y * in + (size_t)x * 4, x, y, w, h);
+  CHECK(lv_shrink(a, in, w, h, o, os, ow, oh) == 0, "%dx%d to %dx%d: not done", w, h, ow, oh);
+  int stray = 0;
+  for (int y = 0; y <= oh; y++) for (size_t k = y < oh ? (size_t)ow * 4 : 0; k < os; k++) stray += o[y * os + k] != 0xA5;
+  CHECK(!stray, "%dx%d to %dx%d: %d bytes written outside it", w, h, ow, oh, stray);
+  for (int y = 0; y < oh; y++) memcpy(r + (size_t)y * ow * 4, o + y * os, (size_t)ow * 4);
+  free(a); free(o);
+  return r;
+}
+static void px_plain(uint8_t *p, int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; p[0] = 201; p[1] = 7; p[2] = 118; p[3] = 255; }
+static void px_slope(uint8_t *p, int x, int y, int w, int h) { p[0] = (uint8_t)(x * 200 / (w - 1) + 20); p[1] = (uint8_t)(y * 200 / (h - 1) + 20); p[2] = 0; p[3] = 255; }
+static void px_noise(uint8_t *p, int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; unsigned v = rnd(); p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(64 + (v >> 16) % 128); p[3] = 255; }
+static void px_lines(uint8_t *p, int x, int y, int w, int h) { (void)y; (void)w; (void)h; p[0] = p[1] = p[2] = x % 20 == 7 ? 0 : 255; p[3] = 255; } // (a black line a pixel wide every twenty)
+static void shrinking(void) {
+  static const int S[][4] = {{160, 120, 160, 120}, {160, 120, 159, 119}, {1920, 40, 960, 20}, {300, 300, 168, 168}, {1000, 37, 333, 37}, {37, 1000, 37, 111}, {640, 360, 236, 133}, {5, 5, 1, 1}, {1, 9, 1, 2}, {2000, 3, 7, 3}};
+  for (unsigned k = 0; k < sizeof S / sizeof *S; k++) {
+    int w = S[k][0], h = S[k][1], ow = S[k][2], oh = S[k][3], off = 0;
+    uint8_t *o = shrunk(w, h, ow, oh, px_plain);
+    for (int i = 0; i < ow * oh; i++) off += o[i * 4] != 201 || o[i * 4 + 1] != 7 || o[i * 4 + 2] != 118 || o[i * 4 + 3] != 255;
+    CHECK(!off, "%dx%d to %dx%d: %d pixels of a plain colour aren't it", w, h, ow, oh, off);
+    free(o);
+    if (ow < 20 || oh < 20) continue;
+    o = shrunk(w, h, ow, oh, px_slope); // (not shifted: each new pixel is what the slope is at its middle)
+    int most = 0;
+    for (int y = 3; y < oh - 3; y++) for (int x = 3; x < ow - 3; x++) {
+      float sx = ((x + 0.5f) * w / ow - 0.5f) * 200 / (w - 1) + 19.5f, sy = ((y + 0.5f) * h / oh - 0.5f) * 200 / (h - 1) + 19.5f;
+      int dx = abs(o[(y * ow + x) * 4] - (int)(sx + 0.5f)), dy = abs(o[(y * ow + x) * 4 + 1] - (int)(sy + 0.5f));
+      if (dx > most) most = dx;
+      if (dy > most) most = dy;
+    }
+    CHECK(most <= 2, "%dx%d to %dx%d: a slope is off by %d", w, h, ow, oh, most);
+    free(o);
+  }
+  // (its own size: itself, to the last bit)
+  unsigned was = rs;
+  uint8_t *o = shrunk(61, 43, 61, 43, px_noise), px[4];
+  int off = 0;
+  rs = was;
+  for (int i = 0; i < 61 * 43; i++) { px_noise(px, 0, 0, 0, 0); off += memcmp(px, o + i * 4, 4) != 0; }
+  CHECK(!off, "at its own size, %d pixels changed", off);
+  free(o);
+  // (lines a pixel wide, at 0.85 of the size: each as dark as the next, wherever it falls between the new pixels)
+  o = shrunk(400, 30, 340, 26, px_lines);
+  float least = 1e9f, most = 0;
+  for (int l = 1; l < 19; l++) {
+    float ink = 0, at = (l * 20 + 7.5f) * 340 / 400;
+    for (int x = (int)at - 5; x <= (int)at + 5; x++) ink += 255 - o[(13 * 340 + x) * 4];
+    if (ink < least) least = ink;
+    if (ink > most) most = ink;
+  }
+  CHECK(most - least < 40 && least > 190 && most < 245, "lines weigh %.0f to %.0f of 217", (double)least, (double)most);
+  free(o);
+}
+// How far an encoded picture of thin red and blue lines is off, its colour kept whole (card) or at half the size
+static long line_colours(int card) {
+  LvPixels p = {.w = 64, .h = 64, .rgba = malloc(64 * 64 * 4)}, q = {0};
+  for (int k = 0; k < 64 * 64; k++) { int x = k % 64; uint8_t c[4] = {x % 4 < 2 ? 220 : 30, 40, x % 4 < 2 ? 30 : 220, 255}; memcpy(p.rgba + k * 4, c, 4); }
+  size_t n = 0;
+  uint8_t *j = card ? lv_encode_card(&p, &n) : lv_encode_jpeg(&p, 88, &n);
+  long off = -1;
+  if (j && lv_decode(j, n, 64, 64, &q) == 0 && q.w == 64 && q.h == 64) { off = 0; for (int k = 0; k < 64 * 64 * 4; k++) off += abs(p.rgba[k] - q.rgba[k]); off /= 64 * 64; }
+  free(j); free(q.rgba); free(p.rgba);
+  return off;
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "tests/image";
   int iters = argc > 2 ? atoi(argv[2]) : 600;
@@ -103,6 +175,9 @@ int main(int argc, char **argv) {
     free(p.rgba);
     free(b);
   }
+  shrinking();
+  { long card = line_colours(1), half = line_colours(0);
+    CHECK(card >= 0 && half > 0 && card * 5 < half, "thin coloured lines are off by %ld kept whole, %ld at half the size", card, half); }
   // the tall strip: rows 500 to 700 (greys 60 then 72), and bands of 300 rows
   const char *strips[] = {"strip.jpg", "strip.png"};
   for (int k = 0; k < 2; k++) {

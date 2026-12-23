@@ -25,7 +25,7 @@ build gif && "$out-gif" tests/gif
 # (the picture decoder needs libpng, libjpeg-turbo and libwebp's headers: skipped, and said, without them)
 if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
   # (the libraries' own complaints about the broken copies, thousands of lines, aren't shown)
-  build image src/media/image.c -lpng -lturbojpeg -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
+  build image src/media/image.c src/media/resize.c -lpng -lturbojpeg -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
 else
   echo "image: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi

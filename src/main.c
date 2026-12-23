@@ -46,6 +46,7 @@
 #include <vita2d.h>
 
 #include "media/image.h"
+#include "media/resize.h"
 #include "media/sfx.h"
 #include "core/lvcrypt.h"
 #include "core/threads.h"
@@ -72,6 +73,7 @@
 #include "app/config.c"
 #include "app/vault_state.c"
 #include "app/pictures.c"
+#include "app/tray.c"
 #include "app/pools.c"
 #include "app/input.c"
 #include "app/screens.c"
@@ -198,7 +200,6 @@ int main(void) {
   if (pthread_create(&th, &at, worker, NULL) != 0) LOG("the thumbnail thread didn't start\n");
   SceUID pt = sceKernelCreateThread("lv_power", power_main, 0x10000100, 0x10000, 0, 0, NULL);
   if (pt >= 0) sceKernelStartThread(pt, 0, NULL);
-  atlas_init();
   saver_start();
   closer_start();
   fz_start();
@@ -270,7 +271,7 @@ int main(void) {
     //  the first time a screen shows them)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
 #ifdef LV_TESTKIT
-    if (frame_no >= splash_until) tk_frame_input();
+    if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }
 #endif
     if (in.touching || in.tap) touch_mode = 1;
     else if (in.pressed || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f) touch_mode = 0;
@@ -390,7 +391,7 @@ int main(void) {
     chrome_hide += (chrome_target - chrome_hide) * ease(0.42f); // (snappy)
     if (fabsf(chrome_target - chrome_hide) < 0.01f) chrome_hide = chrome_target;
     if (frame_no % 30 == 0) la_poll_events();
-    if (wf_run && screen != S_WIFI && screen != S_COVER) wf_stop(); // (the server only while its screen is open)
+    if (wf_run && screen != S_WIFI && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
 
     // the keyboard's answer
     if (ime_open) {

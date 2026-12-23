@@ -146,11 +146,12 @@ typedef struct { char url[600]; int w, h, slot, gen; } FavJob;
 static FavJob fav_jobs[24];
 static int nfav_jobs, fav_thread_on;
 static volatile int fav_gen = 1;
-static struct { int slot, gen; LvPixels px; } fav_done[8];
+static struct { int slot, gen, h; LvPixels px; } fav_done[8];
 static int nfav_done;
 static pthread_mutex_t fvmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t fvcv = PTHREAD_COND_INITIALIZER;
-static vita2d_texture *fav_tex[FAV_MAX];
+static Tray fav_tray = {.fewer = 1};
+static PicRef fav_pic[FAV_MAX];     // (each one's picture, there)
 static signed char fav_ts[FAV_MAX]; // 0, 1 asked, 2 here, 3 failed
 static void *fav_main(void *arg) {
   (void)arg;
@@ -166,13 +167,18 @@ static void *fav_main(void *arg) {
     uint8_t *b = NULL;
     size_t n = 0;
     LvPixels px = {0};
-    if (h && lv_http_get(h, j.url, &b, &n, 4u << 20, NULL, NULL, NULL) == 200 && b) {
+    int kept = pv_cache_get(j.url, &b, &n); // (seen before: from the card)
+    if (kept || (h && lv_http_get(h, j.url, &b, &n, 4u << 20, NULL, NULL, NULL) == 200 && b)) {
       if (decode_exact(b, n, j.w, j.h, &px) != 0) px.rgba = NULL;
+      else if (!kept) pv_cache_put(j.url, b, n);
     }
     free(b);
     pthread_mutex_lock(&fvmx);
-    if (nfav_done < 8 && j.gen == fav_gen) { fav_done[nfav_done].slot = j.slot; fav_done[nfav_done].gen = j.gen; fav_done[nfav_done].px = px; nfav_done++; }
-    else free(px.rgba);
+    if (nfav_done < 8 && j.gen == fav_gen) { fav_done[nfav_done].slot = j.slot; fav_done[nfav_done].gen = j.gen; fav_done[nfav_done].h = j.h; fav_done[nfav_done].px = px; nfav_done++; }
+    else {
+      free(px.rgba);
+      if (j.gen == fav_gen && fav_ts[j.slot] == 1) fav_ts[j.slot] = 0; // (no room to hand it over: asked again later, not left loading for ever)
+    }
     pthread_mutex_unlock(&fvmx);
   }
   lv_http_free(h);
@@ -185,10 +191,15 @@ static void fav_drop_textures(void) {
   for (int k = 0; k < nfav_done; k++) free(fav_done[k].px.rgba);
   nfav_done = 0;
   pthread_mutex_unlock(&fvmx);
-  for (int k = 0; k < FAV_MAX; k++) { if (fav_tex[k]) release_tex(fav_tex[k]); fav_tex[k] = NULL; fav_ts[k] = 0; }
+  for (int k = 0; k < FAV_MAX; k++) { tray_let(&fav_tray, fav_pic[k]); fav_pic[k] = (PicRef){0}; fav_ts[k] = 0; }
 }
-static void fav_ask(int k, int w, int h) {
-  if (k < 0 || k >= nfavs || fav_ts[k] || !favs[k].preview[0]) return;
+// One's picture for a card of w x h, or NULL; asked for when it isn't here, or was made for a card of
+// another size (Favourites, the video browser's row and the Library's each have their own)
+static vita2d_texture *fav_tex(int k, int w, int h) {
+  if (k < 0 || k >= nfavs) return NULL;
+  vita2d_texture *t = tray_tex(&fav_tray, fav_pic[k]);
+  if (fav_ts[k] == 2 && (!t || !pic_fits(&fav_tray.p[fav_pic[k].at], h))) fav_ts[k] = 0;
+  if (fav_ts[k] || !favs[k].preview[0] || (fav_tray.full_at && frame_no - fav_tray.full_at < 30)) return t;
   pthread_mutex_lock(&fvmx);
   if (nfav_jobs < 24) {
     FavJob *j = &fav_jobs[nfav_jobs++];
@@ -198,6 +209,7 @@ static void fav_ask(int k, int w, int h) {
     pthread_cond_signal(&fvcv);
   }
   pthread_mutex_unlock(&fvmx);
+  return t;
 }
 // (Favourites and the video browser left: the previews waiting dropped)
 static void fav_drop_wants(void) {
@@ -217,8 +229,11 @@ static void fav_take(void) {
   pthread_mutex_unlock(&fvmx);
   for (int k = 0; k < n; k++) {
     int s = got[k].slot;
-    if (got[k].gen == fav_gen && s >= 0 && s < FAV_MAX && got[k].px.rgba) { if (fav_tex[s]) release_tex(fav_tex[s]); fav_tex[s] = pool_put(&pool_favs, &got[k].px); fav_ts[s] = fav_tex[s] ? 2 : 3; }
-    else if (got[k].gen == fav_gen && s >= 0 && s < FAV_MAX) fav_ts[s] = 3;
+    if (got[k].gen == fav_gen && s >= 0 && s < FAV_MAX) {
+      PicRef p = got[k].px.rgba ? tray_keep(&fav_tray, &got[k].px, got[k].h) : (PicRef){0};
+      if (p.id) { tray_let(&fav_tray, fav_pic[s]); fav_pic[s] = p; }
+      fav_ts[s] = p.id ? 2 : got[k].px.rgba ? 0 : 3;
+    }
     free(got[k].px.rgba);
   }
 }
@@ -255,8 +270,7 @@ static vita2d_texture *upnext_tex(int j, int w, int h) {
   int k = upnext_at(j);
   if (k < 0) return NULL;
   fav_thread_start();
-  if (!fav_tex[k]) fav_ask(k, w, h);
-  return fav_tex[k];
+  return fav_tex(k, w, h);
 }
 static int upnext_state(int j) { int k = upnext_at(j); return k < 0 ? 3 : fav_ts[k]; }
 static const char *upnext_title(int j) { int k = upnext_at(j); return k < 0 ? "" : favs[k].title; }
@@ -417,12 +431,13 @@ static void draw_favs(void) {
   for (int i = 0; i < m; i++) {
     int k = list[i];
     const Fav *v = &favs[k];
-    float x = x0 + (i % cols) * (cw + gap), y = top + 8 + (i / cols) * rowh - fav_scroll;
+    float x = x0 + (i % cols) * (cw + gap), y = top + 8 + (i / cols) * rowh - floorf(fav_scroll + 0.5f);
     if (y > H || y + rowh < top) continue;
     int on = i == fav_sel && !in.touching;
-    if (fav_tex[k]) draw_cover(fav_tex[k], x, y, cw, ch, RGBA(255, 255, 255, 255));
-    else if (fav_ts[k] == 3) { rrect(x, y, cw, ch, 10, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 13, "No preview"); }
-    else { skeleton(x, y, cw, ch, 10); spinner(x + cw / 2, y + ch / 2, 8); fav_ask(k, cw, ch); }
+    vita2d_texture *t = fav_tex(k, cw, ch);
+    if (t) draw_cover(t, x, y, cw, ch, RGBA(255, 255, 255, 255));
+    else if (fav_ts[k] == 3 || !v->preview[0]) { rrect(x, y, cw, ch, 10, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 13, "No preview"); }
+    else { skeleton(x, y, cw, ch, 10); spinner(x + cw / 2, y + ch / 2, 8); }
     if (on) focus_ring(x, y, cw, ch);
     char len[24] = "";
     if (!comic && v->length > 0) snprintf(len, sizeof len, v->length >= 3600 ? "%d:%02d:%02d" : "%d:%02d", v->length >= 3600 ? v->length / 3600 : v->length / 60, v->length >= 3600 ? v->length / 60 % 60 : v->length % 60, v->length % 60);
@@ -464,17 +479,18 @@ static void draw_favs(void) {
     rrect(sx, 10, 44, 40, 20, SURF2);
     if (busy) spinner(sx + 22, 30, 9);
     else icon("refresh", sx + 22, 30, TEXT);
+    text(sx - 8 - text_w(12, "SELECT"), 34, FAINT, 12, "SELECT");
     if ((hit(sx, 6, 44, 48) || (in.pressed & SCE_CTRL_SELECT)) && !busy) {
       saver_flush(); // (the list on the card first: that's the one sent)
       if (drive_favs_sync() == 0) { favs_sync_loud = 1; sfx(SFX_OPEN); say("Favourites: in step with Drive…"); }
       else { sfx_nope(); say("Drive is busy: in a moment"); }
     }
   }
-  // the chosen one's actions, along the foot: open, available offline, remove
+  // the chosen one's actions, along the foot, each with its button: open, available offline, remove
   if (m && fav_sel < m) {
     int k = list[fav_sel];
     int by = H - BAR - 56;
-    const char *b1 = comic ? "Read" : "Play", *b2 = "Make available offline", *b3 = "Remove";
+    const char *b1 = comic ? "✕  Read" : "✕  Play", *b2 = "△  Make available offline", *b3 = "□  Remove";
     int w1 = text_w(16, b1) + 48, w2 = text_w(16, b2) + 48, w3 = text_w(16, b3) + 48;
     int bx = (W - (w1 + w2 + w3 + 24)) / 2;
     rrect(bx - 8, by - 6, w1 + w2 + w3 + 40, 52, 26, with_alpha(SURF, 235));
@@ -484,7 +500,6 @@ static void draw_favs(void) {
     int a2 = hit(bx + w1 + 12, by - 4, w2, 48);
     rrect(bx + w1 + w2 + 24, by, w3, 40, 20, SURF2); text(bx + w1 + w2 + 48, by + 26, ACC2, 16, b3);
     int a3 = hit(bx + w1 + w2 + 24, by - 4, w3, 48);
-    text(16, H - BAR - 64, FAINT, 12, drive_signed_in() ? "✕ open  △ available offline  □ remove  SELECT sync with Drive  ○ back" : "✕ open  △ available offline  □ remove  ○ back");
     if (a2 || (in.pressed & SCE_CTRL_TRIANGLE)) { sfx(SFX_OPEN); if (comic) fav_read(k, 1); else fav_play(k, 1); return; }
     if (a3 || (in.pressed & SCE_CTRL_SQUARE)) { fav_remove(k); fav_drop_textures(); sfx(SFX_DELETE); say("Taken out of Favourites"); return; }
     if (a1 || (in.pressed & SCE_CTRL_CROSS)) { sfx(SFX_SELECT); if (comic) fav_read(k, 0); else fav_play(k, 0); return; }
@@ -515,8 +530,7 @@ static int frow_list(int mode, int *out, int max) {
 static vita2d_texture *frow_tex(int k, int w, int h) {
   if (k < 0 || k >= nfavs) return NULL;
   fav_thread_start();
-  if (!fav_tex[k]) fav_ask(k, w, h);
-  return fav_tex[k];
+  return fav_tex(k, w, h);
 }
 static int frow_state(int k) { return k >= 0 && k < nfavs ? fav_ts[k] : 3; }
 static int frow_is_video(int k) { return k >= 0 && k < nfavs && favs[k].kind == FAV_VIDEO; }

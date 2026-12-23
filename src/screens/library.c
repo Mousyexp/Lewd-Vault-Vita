@@ -3,6 +3,7 @@
 #define LIB_PAD 14
 static void lib_preview_tick(int item); // (viewer.c: the video under the cursor's preview)
 static void lib_preview_draw(int i, float x, float y, float w, float h, int round);
+static int lib_preview_on(void); // (one playing, or being opened)
 // The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 
@@ -216,8 +217,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
       if (t) grad(x, cy + 4, 12, LHERO_CH - 8, RGBA(0, 0, 0, 255), 130, 0, 1);
     } else if (t) draw_cover(t, x, cy, LHERO_CW, LHERO_CH, RGBA(255, 255, 255, 255));
     else skeleton(x, cy, LHERO_CW, LHERO_CH, 8);
-    // (its picture asked for at the grid's shape: a book's cover is the shelf's own thumbnail)
-    if (!t && nw < nwant_max && tstate[i] != 3) { if (lhero_kind[k] == 2) want_size(i, 108, 154); else want_size(i, LHERO_CW, LHERO_CH); want[nw++] = i; }
+    thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max);
     const LvItem *it = &vault.items[i];
     if (lhero_kind[k] == 2) { // (how far: a bar along its foot, the pages read)
       float f = lhero_done[k];
@@ -431,8 +431,9 @@ static void draw_library(void) {
     if (sel != s_sel) { s_sel = sel; lib_sel_at = frame_no; }
   }
   if (frow_seen_ver != frow_ver()) refilter_wanted = 1; // (a favourite added or taken off: the row again)
+  const float at = floorf(scroll + 0.5f); // (whole pixels: the pictures stay sharp while it moves)
   {
-    float y0 = TOP + LIB_PAD - scroll;
+    float y0 = TOP + LIB_PAD - at;
     if (frow_draw(y0) < 0) { in = saved_in; return; }
     float hy0 = y0 + (nfrow ? FROW_H : 0);
     int hn = lhero_draw(hy0, wanted, 16);
@@ -457,16 +458,22 @@ static void draw_library(void) {
     }
     lib_preview_tick(pv);
   }
+  int better[64], nb = 0, finer = -1; // (cards whose picture isn't their size, after those with none; one to be made finer when all's still)
   for (int k = first; k < nshown && k < lgrid.n; k++) {
     int i = shown[k];
     Rect rc = lgrid.r[k];
-    float x = rc.x, y = TOP + LIB_PAD + rc.y - scroll, cw = rc.w, ch = rc.h;
+    float x = rc.x, y = TOP + LIB_PAD + rc.y - at, cw = rc.w, ch = rc.h;
     if (book_shelf) { x += 7; y += 7; cw -= 14; ch -= 14; } // (the Comics shelf: room between the books)
     if (y > H) break;
     last = k + 1;
     if (y + ch < TOP - 4) continue;
     LvItem *it = &vault.items[i];
     vita2d_texture *t = thumb_of(i);
+    if (t && !flinging) { // (made for another size of card, or from a thumbnail smaller than this one)
+      int w8 = thumb_wants(i, cw, ch);
+      if (w8 == 2 && nb < 64) { want_size(i, cw, ch); better[nb++] = i; }
+      else if (w8 == 3 && finer < 0) finer = i;
+    }
     int on = k == sel && !in.touching && !lhero_on && !frow_on && !sheet_up; // (a sheet open: the ring is the sheet's)
     float grow = on ? 3 : 0;
     // (rising in, in turn, when the grid fills)
@@ -503,7 +510,7 @@ static void draw_library(void) {
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
     // (the chosen one: its corners rounded to the outline's, so nothing of it shows outside the ring)
-    if (t) { if (on) { round_exp = 2; draw_cover_round(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (a circle's corners, a little wider than the ring's inside: none of it past the ring)
+    if (t) { if (on) { round_exp = 2; draw_cover_round(t, x - grow - 1, y - grow - 1, cw + 2 * grow + 2, ch + 2 * grow + 2, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (a circle's corners, round the same middle as the ring's, its edge under the ring)
       else draw_cover(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, RGBA(255, 255, 255, 255)); }
     else {
       if (tstate[i] == 3) { rrect(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No picture"); }
@@ -607,7 +614,7 @@ static void draw_library(void) {
       }
     }
     if (popping) { int pa = (int)(200 * (1 - (frame_no - lib_pop_at) / 40.0f)); for (int g = 1; g <= 3; g++) ring9(x - g * 3, y - g * 3, cw + g * 6, ch + g * 6, with_alpha(ACC, pa / g)); } // (and a pink glow)
-    { int sl = slot_of ? slot_of[i] : -1; if (t && sl >= 0 && sl < SLOTS && frame_no - slots[sl].at < 12) { unsigned tc, ph = tint_get(it->id, &tc) ? mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f) : SURF; vita2d_draw_rectangle(x, y, cw, ch, with_alpha(ph, (int)(255 * (1 - (frame_no - slots[sl].at) / 12.0f)))); } } // (its picture just come: fading up from the loading card)
+    if (t && thumb_in(i) < 1) { unsigned tc, ph = tint_get(it->id, &tc) ? mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f) : SURF; vita2d_draw_rectangle(x, y, cw, ch, with_alpha(ph, (int)(255 * (1 - thumb_in(i))))); } // (its picture just come: fading up from the loading card)
     if (ap < 1) vita2d_draw_rectangle(x - 4, y - 4, cw + 8, ch + 8, with_alpha(BG, (int)(255 * (1 - ap))));
     if (in.touching && in.tx >= x && in.tx < x + cw && in.ty >= y && in.ty < y + ch && lib_long_press_card(k)) { sel = k; }
     if (hit((int)x, (int)y, (int)cw, (int)ch) && in.tap_y > TOP && in.tap_y < (selecting ? H - BAR - 58 : H - BAR)) { // (choosing: not under its bar)
@@ -621,12 +628,16 @@ static void draw_library(void) {
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)
   if (!flinging) {
-    int up = scroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2);
-    for (int j = 0; j < 18 && nw < 64; j++) {
+    for (int j = 0; j < nb && nw < 64; j++) wanted[nw++] = better[j];
+    int up = scroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2), ahead = tray_ahead(&lib_tray, 18);
+    for (int j = 0; j < ahead; j++) {
       int k = up ? first - 1 - j : last + j;
-      if (k < 0 || k >= nshown) break;
-      if (!thumb_of(shown[k]) && tstate[shown[k]] != 3) { if (k < lgrid.n) want_size(shown[k], lgrid.r[k].w, lgrid.r[k].h); wanted[nw++] = shown[k]; }
+      if (k < 0 || k >= nshown || k >= lgrid.n) break;
+      thumb_ask(shown[k], lgrid.r[k].w, lgrid.r[k].h, wanted, &nw, 64);
     }
+    // (all of them there and nothing moving: one whose thumbnail is smaller than its card, as those saved
+    //  on the Vita by earlier versions are, made again from the picture itself, crisper; then the next)
+    if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && glide_to < 0 && !eco_on && !lib_preview_on() && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
   }
   // (flung: where it'll stop is known from the start, the slowing being the same each frame: scroll +
   //  speed / (1 - 0.94). The cards there are asked for now, so they're ready as it lands, and none of
@@ -635,7 +646,7 @@ static void draw_library(void) {
     float land = fminf(fmaxf(scroll + scroll_v / 0.06f, 0), max_scroll);
     for (int k = grid_first(&lgrid, land - 8); k < nshown && k < lgrid.n && nw < 64; k++) {
       if (TOP + LIB_PAD + lgrid.r[k].y - land > H) break;
-      if (!thumb_of(shown[k]) && tstate[shown[k]] != 3) { want_size(shown[k], lgrid.r[k].w, lgrid.r[k].h); wanted[nw++] = shown[k]; }
+      thumb_ask(shown[k], lgrid.r[k].w, lgrid.r[k].h, wanted, &nw, 64);
     }
   }
   ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)

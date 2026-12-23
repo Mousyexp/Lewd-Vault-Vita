@@ -2,7 +2,8 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ---------- the grid: justified rows ----------
 // Each card keeps its picture's shape (a landscape one wide, a portrait one narrow), the cards of a
-// row share its height, and each row is stretched to the screen's width (as Photos lays them out).
+// row share its height, and each row is stretched to the screen's width (as Photos lays them out). All on
+// whole pixels, so their pictures and edges are sharp, and every gap is the same.
 static int ROW_H = 168; // (the card size in Filters changes it)
 #define JMARGIN 8
 typedef struct { float x, y, w, h; } Rect;
@@ -35,14 +36,14 @@ static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
     float h = (avail - (k - start - 1) * GAP) / sum;
     if (k >= n && h > ROW_H) h = ROW_H; // (the last row isn't stretched)
     if (h > ROW_H * 1.25f) h = ROW_H * 1.25f;
-    float x = JMARGIN + grid_lpad;
+    float x = JMARGIN + grid_lpad, hh = floorf(h + 0.5f);
     for (int j = start; j < k; j++) {
-      float w = clamp_aspect(aspect(j)) * h;
-      g->r[j] = (Rect){x, y, w, h};
+      float w = clamp_aspect(aspect(j)) * h, x0 = floorf(x + 0.5f), x1 = floorf(x + w + 0.5f);
+      g->r[j] = (Rect){x0, y, x1 - x0, hh};
       g->row[j] = (short)(row < 32767 ? row : 32767);
       x += w + GAP;
     }
-    y += h + GAP;
+    y += hh + GAP;
     row++;
   }
   g->height = y;

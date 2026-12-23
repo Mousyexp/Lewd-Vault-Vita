@@ -398,8 +398,10 @@ static void cel_draw(void) {
 }
 
 static unsigned char *picked; static int npicked, selecting; // (library_tools.c's: tentative definitions)
+static void wf_stop(void); // (screens/wifi.c)
 static void close_vault(void) {
   if (!loaded_vault) return;
+  wf_stop(); // (nothing still coming in over Wi-Fi)
   undo_commit(); // (a delete still held for its Undo: made now, before the vault's strings go)
   pthread_mutex_lock(&mx);
   vgen++; // (the thumbnail thread's work for this vault is dropped from now on)

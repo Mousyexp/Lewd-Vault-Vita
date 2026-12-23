@@ -22,6 +22,7 @@
 #define WF_TMP DATA "/incoming.part"
 static volatile int wf_run;
 static int wf_started;
+static volatile int wf_ended; // (its thread has nothing left to do: joining it waits for nothing)
 static pthread_t wf_thread;
 static char wf_ip[32];
 static volatile int wf_got, wf_failed, wf_busy;
@@ -327,10 +328,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
     uint8_t *b = lv_read_all(tmp, NULL, &n);
     if (b) {
       lv_image_size(b, n, &w, &h);
-      LvPixels px;
-      int cw, ch;
-      cover_size(b, n, &cw, &ch);
-      if (lv_decode(b, n, cw, ch, &px) == 0) { thumb = lv_encode_jpeg(&px, 85, &tn); tw = px.w; th = px.h; free(px.rgba); }
+      thumb = saved_thumb(b, n, &tn, &tw, &th);
       free(b);
     }
   }
@@ -586,7 +584,7 @@ static void *wf_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
   int s = socket(AF_INET, SOCK_STREAM, 0);
-  if (s < 0) { snprintf(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; return NULL; }
+  if (s < 0) { snprintf(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; wf_ended = 1; return NULL; }
   int one = 1;
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
   struct sockaddr_in a;
@@ -597,7 +595,7 @@ static void *wf_main(void *arg) {
   if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) {
     snprintf(wf_last, sizeof wf_last, "Port %d is taken", WF_PORT);
     close(s);
-    wf_run = 0;
+    wf_run = 0; wf_ended = 1;
     return NULL;
   }
   // (found by the desktop app: it asks the network "LVVITA?" on UDP 8081, the Vita answers with its port)
@@ -660,11 +658,13 @@ static void *wf_main(void *arg) {
     pthread_mutex_unlock(&wf_cmx);
     sceKernelDelayThread(20000);
   }
+  wf_ended = 1;
   return NULL;
 }
 
 static void wf_start(void) {
-  if (wf_run) return;
+  if (wf_run || (wf_started && !wf_ended)) return; // (left and opened again at once: when the last one's done, a moment)
+  if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
   lv_net_base(); // (the rest on the worker that fetches)
   SceNetCtlInfo info;
   memset(&info, 0, sizeof info);
@@ -677,21 +677,26 @@ static void wf_start(void) {
   snprintf(wf_code, sizeof wf_code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
   wf_bad = wf_paired_n = 0;
   wf_peer_at = 0;
-  wf_run = 1;
-  if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
+  wf_run = 1; wf_ended = 0;
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 64 * 1024); // (it only accepts: each connection has its own thread)
   wf_started = pthread_create(&wf_thread, &at, wf_main, NULL) == 0;
   if (!wf_started) wf_run = 0;
 }
-static void wf_stop(void) {
+// (leaving the page: it's told to stop, not waited for. It looks up three times a second, and sees what it
+//  was serving end, up to 3 s: the screen stood still for as long)
+static void wf_leave(void) {
   wf_run = 0;
   wf_code[0] = 0;
   // (a transfer stalled mid-file: its connection cut, so leaving doesn't wait out its 20 s)
   pthread_mutex_lock(&wf_cmx);
   for (int k = 0; k < WF_CONNS; k++) if (wf_client[k] >= 0) shutdown(wf_client[k], SHUT_RDWR);
   pthread_mutex_unlock(&wf_cmx);
+}
+// (and before a sleep's fresh start or another vault: ended for certain)
+static void wf_stop(void) {
+  if (wf_run) wf_leave();
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
 }
 // (on the drawing thread: what came in, into the loaded vault)
@@ -779,7 +784,7 @@ static void draw_wifi(void) {
   if (frame_no % 60 == 0) online = lv_net_online(); // (once a second, not every frame)
   float lx = cx + 22;
   if (!online && !wf_ip[0]) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
-  else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, wf_last[0] ? wf_last : "It couldn't start");
+  else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, wf_last[0] ? wf_last : wf_started ? "One moment\u2026" : "It couldn't start");
   else {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
     { // (the address: a pill of the accent, a light breathing round it)
@@ -823,6 +828,6 @@ static void draw_wifi(void) {
     pad_badge(W - 30 - bw - 18, 431, 11, PB_CIRCLE, a);
   }
   #undef WF_IN
-  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); wf_stop(); wf_last[0] = 0; screen = wf_return; }
+  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); wf_leave(); wf_last[0] = 0; screen = wf_return; }
   draw_bar();
 }

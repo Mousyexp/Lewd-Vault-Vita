@@ -3,14 +3,12 @@
 // ---------- pictures, decoded on a worker thread ----------
 // The worker takes what the screen wants most (the big picture first, then the cards in view, then
 // the ones about to scroll in) and hands back pixels; this thread turns them into textures.
-// Thumbnails are cached small as WebP in ux0:data/LWDV00001/cache (encrypted for an Untraceable
+// Thumbnails are cached small as JPEGs in ux0:data/LWDV00001/cache (encrypted for an Untraceable
 // vault, with its key), so a card costs a few milliseconds after the first time.
-typedef struct { int item; vita2d_texture *tex; unsigned used, at; } Slot; // (at: when its picture came, for its fade-in)
 static unsigned lib_fill_at, lib_sel_at, lib_pop_at, pick_anim_at; static int lib_pop_item = -1, pick_anim_item = -1; // (pick_anim: the card just chosen or let go, its squeeze and its check popping)
 static void pick_anim(int i) { pick_anim_item = i; pick_anim_at = frame_no; }
 // // (the grid's animations: filling, the chosen one, one just saved)
-static Slot slots[SLOTS];
-static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in a slot, 3 failed
+static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in the tray (slot_of, pools.c), 3 failed
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // The vault and the thumbnail thread: the thread holds vmx while it reads an item; whatever changes
 // the loaded vault (opening, closing, a save from the Browser) holds it too. vgen counts the vaults
@@ -20,8 +18,9 @@ static volatile int vgen = 1;
 
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static int want[64], nwant;
+static unsigned char want_fine[64]; // (from the picture itself: its own thumbnail is smaller than its card)
 static struct { int item, gen, max_w, max_h; } big_ask = {-1, 0, 0, 0};
-typedef struct { int item, big, gen, vgen; LvPixels px; } Done;
+typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; // (ah: the height it was asked for at; coarse: tray.c)
 static Done done[16];
 static int ndone;
 static volatile int worker_run = 1;
@@ -106,11 +105,20 @@ static void tint_save(const char *dir, int keyed) {
   file_save(p, &m);
 }
 
-// The size to decode a thumbnail at: whole, inside a cell (the grid keeps each picture's shape).
-static void cover_size(const uint8_t *b, size_t n, int *mw, int *mh) {
-  (void)b; (void)n;
-  *mw = CELL_W;
-  *mh = CELL_H;
+// The heights a card's picture is kept at in the cache: a little over each card size's tallest row, so
+// one copy does whichever row it lands in (what's shown is made from it, to the row's own height)
+static int kept_h(int h) { return h <= 166 ? 166 : h <= 224 ? 224 : h <= 290 ? 290 : 0; } // (bigger, a peek's: not kept)
+// The size of a save's own thumbnail (it goes in the vault): the largest cards', whole, any shape
+#define SAVED_TH_W 576
+#define SAVED_TH_H 288
+// A save's thumbnail made from its picture's file: a small JPEG (NULL when it can't be read)
+static uint8_t *saved_thumb(const uint8_t *b, size_t n, size_t *tn, int *tw, int *th) {
+  LvPixels px;
+  if (!b || lv_decode(b, n, SAVED_TH_W, SAVED_TH_H, &px) != 0) return NULL;
+  uint8_t *t = lv_encode_jpeg(&px, 85, tn);
+  *tw = px.w; *th = px.h;
+  free(px.rgba);
+  return t;
 }
 
 static int cache_broken, cache_proven; // (the encoder found wrong, or found right three times)
@@ -150,15 +158,21 @@ static int decode_exact(const uint8_t *b, size_t n, int w, int h, LvPixels *out)
   return 0;
 }
 
-// The size each item's card wants its thumbnail at (0: a cell's), set as the screen asks for it
-static unsigned short *tsize_w, *tsize_h;
+// The height each item's card wants its picture at (0: the usual), set as the screen asks for it
+static unsigned short *tsize_h;
+#define THUMB_H 216
+// (its shape: the picture's own, a very long one cut to the card's)
+static float pic_aspect(const LvItem *it) { return clamp_aspect(it->width > 0 && it->height > 0 ? (float)it->width / it->height : 0.75f); }
+static int card_pic_w(int h, float aspect); // (tray.c)
 // (what a picture's decoding needs, copied holding the vault, so the slow part, reading the card and
 //  decoding, runs without it: the drawing thread, which takes it to add a saved picture, never waits)
-typedef struct { char cp[800]; char *path; int moving, has_key; uint8_t key[32]; } ThumbSnap;
-static int thumb_snap(int i, ThumbSnap *t, int want_w, int want_h) { // (vmx held)
+typedef struct { char cp[800]; char *path; int w, h, kw, kh, moving, has_key; uint8_t key[32]; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept)
+static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   LvItem *it = &vault.items[i];
-  int cw = want_w > 0 ? want_w : CELL_W, ch = want_h > 0 ? want_h : CELL_H;
-  snprintf(t->cp, sizeof t->cp, "%s/%08lx%08lx-%dx%d.jpg", cache_dir, fnv(it->thumb), fnv(it->id), cw, ch);
+  float a = pic_aspect(it);
+  t->h = want_h > 0 ? want_h : THUMB_H; t->w = card_pic_w(t->h, a);
+  t->kh = kept_h(t->h); t->kw = card_pic_w(t->kh ? t->kh : t->h, a);
+  snprintf(t->cp, sizeof t->cp, "%s/%08lx%08lx-h%d.jpg", cache_dir, fnv(it->thumb), fnv(it->id), t->kh);
   t->moving = is_video(it) || is_gif(it);
   t->path = it->path ? strdup(it->path) : NULL;
   const uint8_t *k = lv_key(&vault);
@@ -166,46 +180,75 @@ static int thumb_snap(int i, ThumbSnap *t, int want_w, int want_h) { // (vmx hel
   if (k) memcpy(t->key, k, 32);
   return 0;
 }
-// (vmx not held; the thumbnail itself read taking it a moment)
-static int thumb_pixels(int i, int my_vgen, const ThumbSnap *t, LvPixels *px, int want_w, int want_h) {
+// Kept small for next time, once the copy is known to come back right: it is decoded again and
+// compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
+static void thumb_keep(const char *cp, const uint8_t *key, const LvPixels *px) {
+  if (cache_broken) return;
+  size_t en = 0;
+  uint8_t *enc = lv_encode_card(px, &en);
+  if (enc && cache_proven >= 3) lv_write_all(cp, key, enc, en); // (the encoder's been right: no decoding again to check)
+  else {
+    LvPixels back;
+    if (enc && lv_decode(enc, en, px->w, px->h, &back) == 0) {
+      int ok = back.w == px->w && back.h == px->h && pixels_close(px, &back);
+      free(back.rgba);
+      if (ok) { lv_write_all(cp, key, enc, en); cache_proven++; }
+      else cache_broken = 1;
+    }
+  }
+  free(enc);
+}
+// The picture itself for its card, when its thumbnail is smaller than the card (one saved on the Vita by
+// an earlier version: 168 rows, for cards up to 275): only what decodes in a moment
+static uint8_t *thumb_file(const ThumbSnap *t, size_t *n) {
+  if (!t->path || t->moving) return NULL;
+  SceIoStat st;
+  if (sceIoGetstat(t->path, &st) < 0 || st.st_size > (8 << 20) || !heap_room((size_t)st.st_size + (24u << 20))) return NULL;
+  uint8_t *b = lv_read_all(t->path, t->has_key ? t->key : NULL, n);
+  int w = 0, h = 0;
+  if (b && !lv_jpeg_size(b, *n, &w, &h) && (!lv_image_size(b, *n, &w, &h) || (long long)w * h > 2600000)) { free(b); b = NULL; } // (a JPEG is decoded small; the rest whole)
+  return b;
+}
+// (vmx not held; the thumbnail itself read taking it a moment. fine: from the picture itself; *coarse:
+//  made from a thumbnail too small for it, the picture itself would be crisper)
+static int thumb_pixels(int i, int my_vgen, const ThumbSnap *t, int fine, LvPixels *px, int *coarse) {
   const uint8_t *key = t->has_key ? t->key : NULL;
-  const char *cp = t->cp;
-  // (exactly the card's pixels: the card's size, the picture covering it and cropped; cached at it)
-  int cw = want_w > 0 ? want_w : CELL_W, ch = want_h > 0 ? want_h : CELL_H;
+  *coarse = 0;
   size_t n = 0;
-  uint8_t *b = lv_read_all(cp, key, &n);
+  uint8_t *b = t->kh ? lv_read_all(t->cp, key, &n) : NULL;
   if (b) {
-    int r = lv_decode(b, n, cw, ch, px);
+    int r = decode_exact(b, n, t->w, t->h, px);
     free(b);
     if (r == 0) return 0;
   }
-  b = NULL;
-  pthread_mutex_lock(&vmx);
-  if (my_vgen == vgen && loaded_vault && i < vault.n) b = lv_thumb_bytes(&vault, &vault.items[i], &n);
-  pthread_mutex_unlock(&vmx);
-  if (!b && t->path && !t->moving) b = lv_read_all(t->path, key, &n); // (no thumbnail: the picture itself)
+  b = fine ? thumb_file(t, &n) : NULL;
+  int own = b != NULL; // (from the picture itself)
+  if (!b) {
+    pthread_mutex_lock(&vmx);
+    if (my_vgen == vgen && loaded_vault && i < vault.n) b = lv_thumb_bytes(&vault, &vault.items[i], &n);
+    pthread_mutex_unlock(&vmx);
+    if (!b && !fine && t->path && !t->moving) { b = lv_read_all(t->path, key, &n); own = 1; } // (no thumbnail)
+  }
   if (!b) return -1;
-  int sw = 0, shh = 0, small = lv_image_size(b, n, &sw, &shh) && sw <= cw * 3 / 2 && shh <= ch * 3 / 2;
-  int r = decode_exact(b, n, cw, ch, px);
+  int sw = 0, sh = 0;
+  float covers = lv_image_size(b, n, &sw, &sh) ? fminf((float)sw / t->w, (float)sh / t->h) : 4; // (under 1: the card stretches it)
+  int r;
+  if (covers <= 1.5f && !own) { // (already card-sized, like the Browser's saves: nothing to gain from a copy)
+    r = decode_exact(b, n, t->w, t->h, px);
+    *coarse = covers < 0.95f && !fine && t->path && !t->moving;
+    free(b);
+    return r;
+  }
+  r = decode_exact(b, n, t->kw, t->kh ? t->kh : t->h, px);
   free(b);
   if (r != 0) return -1;
-  if (small) return 0; // (already card-sized, like the Browser's saves: nothing to gain from a copy)
-  // Kept small for next time, once the copy is known to come back right: it is decoded again and
-  // compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
-  if (!cache_broken) {
-    size_t en = 0;
-    uint8_t *enc = lv_encode_jpeg(px, 85, &en);
-    if (enc && cache_proven >= 3) lv_write_all(cp, key, enc, en); // (the encoder's been right: no decoding again to check)
-    else {
-      LvPixels back;
-      if (enc && lv_decode(enc, en, px->w, px->h, &back) == 0) {
-        int ok = back.w == px->w && back.h == px->h && pixels_close(px, &back);
-        free(back.rgba);
-        if (ok) { lv_write_all(cp, key, enc, en); cache_proven++; }
-        else cache_broken = 1;
-      }
-    }
-    free(enc);
+  if (t->kh) thumb_keep(t->cp, key, px);
+  // (kept a little bigger than it's wanted: now to its card's own size)
+  if (px->w > t->w && px->h > t->h) {
+    uint8_t *o = malloc((size_t)t->w * t->h * 4);
+    if (!o || lv_shrink(px->rgba, (size_t)px->w * 4, px->w, px->h, o, (size_t)t->w * 4, t->w, t->h) != 0) { free(o); return 0; }
+    free(px->rgba);
+    *px = (LvPixels){.rgba = o, .w = t->w, .h = t->h};
   }
   return 0;
 }
@@ -218,14 +261,15 @@ static void *worker(void *arg) {
     //  wakes it when it takes some, rather than it looking every few milliseconds)
     while (worker_run && big_ask.item < 0 && (nwant == 0 || ndone >= (int)(sizeof done / sizeof *done))) pthread_cond_wait(&cv, &mx);
     if (!worker_run) { pthread_mutex_unlock(&mx); break; }
-    int item = -1, big = 0, gen = 0, mw = 0, mh = 0;
+    int item = -1, big = 0, gen = 0, mw = 0, mh = 0, fine = 0, coarse = 0;
     if (big_ask.item >= 0) {
       item = big_ask.item; gen = big_ask.gen; mw = big_ask.max_w; mh = big_ask.max_h; big = 1;
       big_ask.item = -1;
     } else {
-      item = want[0];
+      item = want[0]; fine = want_fine[0];
       memmove(want, want + 1, --nwant * sizeof *want);
-      if (tsize_w && item >= 0 && item < vault.n) { mw = tsize_w[item]; mh = tsize_h[item]; }
+      memmove(want_fine, want_fine + 1, nwant);
+      if (tsize_h && item >= 0 && item < vault.n) mh = tsize_h[item];
     }
     int full = ndone >= (int)(sizeof done / sizeof *done);
     int my_vgen = vgen;
@@ -236,7 +280,7 @@ static void *worker(void *arg) {
     ThumbSnap ts;
     pthread_mutex_lock(&vmx);
     if (my_vgen != vgen || !loaded_vault || item < 0 || item >= vault.n) { pthread_mutex_unlock(&vmx); continue; } // (that vault is gone)
-    thumb_snap(item, &ts, mw, mh);
+    thumb_snap(item, &ts, big ? 0 : mh);
     pthread_mutex_unlock(&vmx);
     if (big) {
       // (a video's or a GIF's own file isn't a picture to decode: reading it whole, maybe hundreds of
@@ -253,15 +297,13 @@ static void *worker(void *arg) {
         if (b) { r = lv_decode(b, n, mw, mh, &px); free(b); }
       }
     } else {
-      r = thumb_pixels(item, my_vgen, &ts, &px, mw, mh);
+      r = thumb_pixels(item, my_vgen, &ts, fine, &px, &coarse);
     }
     free(ts.path);
     memset(ts.key, 0, sizeof ts.key);
     pthread_mutex_lock(&mx);
     if (my_vgen != vgen) { free(px.rgba); }
-    else if (r == 0) done[ndone++] = (Done){item, big, gen, my_vgen, px};
-    else if (!big) tstate[item] = 3;
-    else done[ndone++] = (Done){item, big, gen, my_vgen, {NULL, 0, 0}};
+    else done[ndone++] = (Done){item, big, gen, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, ts.h, coarse};
     pthread_mutex_unlock(&mx);
   }
   return NULL;
@@ -310,34 +352,4 @@ static vita2d_texture *upload(const LvPixels *px) {
   for (int y = 0; y < px->h; y++) memcpy(d + (size_t)y * stride, px->rgba + (size_t)y * px->w * 4, (size_t)px->w * 4);
   vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   return t;
-}
-
-// The cards' thumbnails live in a few big atlas textures, 30 card-sized cells each, made once: no
-// texture is made or freed while scrolling (the GPU's memory doesn't fragment over a long session).
-// Each cell is a texture of its own as far as drawing goes: a view onto its part of the atlas
-// (sceGxmTextureInitLinearStrided).
-#define ACOLS 3
-#define AROWS 6
-#define CELLS_PER_ATLAS (ACOLS * AROWS)
-#define ATLASES 8 // (cells 0-71 the Library's, 72-143 the Browser's: WSLOTS, web.c, is 72)
-static vita2d_texture *atlas[ATLASES];
-static vita2d_texture cells[ATLASES * CELLS_PER_ATLAS];
-// (each atlas made the first time a cell of it is used: the Browser's four, 16 MB of video memory,
-//  only once the Browser shows something)
-static void atlas_make(int a) {
-  if (a < 0 || a >= ATLASES || atlas[a]) return;
-  {
-    atlas[a] = tex_new(1024, 1024);
-    if (!atlas[a]) return;
-    uint8_t *d = vita2d_texture_get_datap(atlas[a]);
-    unsigned stride = vita2d_texture_get_stride(atlas[a]);
-    for (int k = 0; k < CELLS_PER_ATLAS; k++) {
-      int x = (k % ACOLS) * (CELL_W + 2), y = (k / ACOLS) * (CELL_H + 2);
-      vita2d_texture *c = &cells[a * CELLS_PER_ATLAS + k];
-      memset(c, 0, sizeof *c);
-      sceGxmTextureInitLinearStrided(&c->gxm_tex, d + (size_t)y * stride + (size_t)x * 4, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, CELL_W, CELL_H, stride);
-      sceGxmTextureSetMinFilter(&c->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-      sceGxmTextureSetMagFilter(&c->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-    }
-  }
 }

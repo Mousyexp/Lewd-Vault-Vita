@@ -191,13 +191,4 @@ static float chrome_hide, chrome_target;
 #define TOP ((int)(TOP_FULL * (1 - chrome_hide) + 0.5f)) // (where the content starts)
 #define HDR_Y (TOP - TOP_FULL)                            // (the header's own top: 0, or above the screen)
 #define BAR ((int)(80 - 36 * chrome_hide))                // (the tab bar's room)
-#define COLS 6
-#define CARD_W 148
-#define CARD_H 197
 #define GAP 8
-#define MARGIN ((W - COLS * CARD_W - (COLS - 1) * GAP) / 2)
-// (a thumbnail is kept whole, up to 336 x 168: a 2:1 landscape picture at a row's full height, or
-// a portrait one 168 tall)
-#define CELL_W 336
-#define CELL_H 168
-#define SLOTS 72 // (four atlases of 18 cells; the Browser has four more)

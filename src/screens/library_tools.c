@@ -716,7 +716,8 @@ static void draw_colls_sheet(void) {
     rrect_round(cx - grow + 2, cy - grow + 5, cw + 2 * grow, chh + 2 * grow, 12, RGBA(0, 0, 0, (int)(90 * e)));
     vita2d_texture *t = i >= 0 && i < vault.n ? thumb_of(i) : NULL;
     if (t) draw_cover_round(t, cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12, RGBA(255, 255, 255, (int)(255 * e)));
-    else { skeleton(cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12); if (i >= 0 && nw < 24 && tstate[i] != 3) { want_size(i, cw, chh); wanted[nw++] = i; } }
+    else skeleton(cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12);
+    thumb_ask(i, cw, chh, wanted, &nw, 24);
     char cnt[24]; snprintf(cnt, sizeof cnt, "%d", colls[k].n);
     int tw = text_w(13, cnt);
     rrect_round(cx + cw - tw - 22 + grow, cy + 8 - grow, tw + 16, 22, 11, RGBA(0, 0, 0, 170));
@@ -1117,8 +1118,8 @@ static void library_shrank(void) {
   vgen++;
   nwant = 0;
   big_ask.item = -1;
-  for (int i = 0; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; }
-  for (int k = 0; k < SLOTS; k++) { slots[k].tex = NULL; slots[k].item = -1; slots[k].used = 0; }
+  for (int i = 0; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
+  tray_forget(&lib_tray);
   big_pref_item = -1; big_pref_bad = -1;
   pthread_mutex_unlock(&mx);
   // (the full view's pictures are kept by number, and the numbers after a deleted one moved down: a
@@ -1396,9 +1397,11 @@ static int lib_peek(void) {
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(170 * e)));
   vita2d_texture *t = thumb_of(i);
   const LvItem *it = &vault.items[i];
-  float tw = t ? vita2d_texture_get_width(t) : 4, th = t ? vita2d_texture_get_height(t) : 3;
-  float sc = fminf(560 / tw, 330 / th) * (0.7f + 0.3f * e) * (1 + fminf(0, dy) / -900.0f);
-  float w = tw * sc, h = th * sc, x = W / 2 - w / 2, y = H / 2 - h / 2 - 30 + dy * 0.4f;
+  // (its picture asked for at this size, from the picture itself; the card's own, stretched, until it's there)
+  float asp = pic_aspect(it), bw = fminf(560, 330 * asp), bh = bw / asp;
+  { int one[1], n1 = 0; tfine[i] = 1; thumb_ask(i, bw, bh, one, &n1, 1); if (n1) ask_thumbs(one, 1); }
+  float sc = (0.7f + 0.3f * e) * (1 + fminf(0, dy) / -900.0f);
+  float w = bw * sc, h = bh * sc, x = W / 2 - w / 2, y = H / 2 - h / 2 - 30 + dy * 0.4f;
   rrect_round(x - 2, y + 8, w + 4, h + 4, 18, RGBA(0, 0, 0, (int)(120 * e)));
   if (t) draw_cover_round(t, x, y, w, h, 16, RGBA(255, 255, 255, (int)(255 * e))); else rrect_round(x, y, w, h, 16, SURF2);
   ring9(x - 2, y - 2, w + 4, h + 4, with_alpha(TEXT, (int)(80 * e)));

@@ -1,4 +1,5 @@
 #include "image.h"
+#include "resize.h"
 #include <png.h>
 #include <setjmp.h>
 #include <stdio.h>
@@ -19,55 +20,44 @@ static void fit(int w, int h, int max_w, int max_h, int *ow, int *oh) {
   if (*oh < 1) *oh = 1;
 }
 
-// Box-filtered shrink (for JPEG's last step and PNG): each output pixel averages its source area.
-static uint8_t *shrink(const uint8_t *restrict src, int w, int h, int ow, int oh) {
-  uint8_t *restrict out = malloc((size_t)ow * oh * 4);
-  if (!out) return NULL;
-  for (int y = 0; y < oh; y++) {
-    int y0 = (int)((long long)y * h / oh), y1 = (int)((long long)(y + 1) * h / oh);
-    if (y1 <= y0) y1 = y0 + 1;
-    for (int x = 0; x < ow; x++) {
-      int x0 = (int)((long long)x * w / ow), x1 = (int)((long long)(x + 1) * w / ow);
-      if (x1 <= x0) x1 = x0 + 1;
-      unsigned s[4] = {0}, n = 0;
-      // (a big shrink samples a 4 x 4 grid of its area: enough for a picture, and quick)
-      int sy = (y1 - y0 + 3) / 4, sx = (x1 - x0 + 3) / 4;
-      for (int yy = y0; yy < y1; yy += sy)
-        for (int xx = x0; xx < x1; xx += sx) {
-          const uint8_t *p = src + ((size_t)yy * w + xx) * 4;
-          s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3] += p[3]; n++;
-        }
-      uint8_t *o = out + ((size_t)y * ow + x) * 4;
-      o[0] = s[0] / n; o[1] = s[1] / n; o[2] = s[2] / n; o[3] = s[3] / n;
-    }
+// A decoded picture (w x h, freed or handed on) as the ow x oh one asked for: 0, or -1 with no memory for it
+static int sized(uint8_t *buf, int w, int h, int ow, int oh, LvPixels *out) {
+  if (w != ow || h != oh) {
+    uint8_t *o = malloc((size_t)ow * oh * 4);
+    int r = o ? lv_shrink(buf, (size_t)w * 4, w, h, o, (size_t)ow * 4, ow, oh) : -1;
+    free(buf);
+    if (r != 0) { free(o); return -1; }
+    buf = o;
   }
-  return out;
+  out->rgba = buf; out->w = ow; out->h = oh;
+  return 0;
 }
+// (a card's picture, not one to fill the screen: small enough to take a little longer over each pixel)
+static int is_card(int w, int h) { return (long long)w * h < 400 * 300; }
 
 static int webp(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   WebPDecoderConfig c;
   if (!WebPInitDecoderConfig(&c) || WebPGetFeatures(d, n, &c.input) != VP8_STATUS_OK) return -1;
-  int ow, oh;
-  fit(c.input.width, c.input.height, max_w, max_h, &ow, &oh);
-  if (ow != c.input.width || oh != c.input.height) {
-    c.options.use_scaling = 1;
-    c.options.scaled_width = ow;
-    c.options.scaled_height = oh;
-  }
+  int w = c.input.width, h = c.input.height, ow, oh;
+  fit(w, h, max_w, max_h, &ow, &oh);
   if (ow <= 0 || oh <= 0 || (long long)ow * oh > 24ll * 1000 * 1000) return -1; // (as for a JPEG: absurd sizes refused, not tried)
+  // (its own shrinking is a plain average: good enough far down, soft when it's only a little smaller, as a
+  //  comic's page is. So a card is asked for at twice its size and a page whole, and made the size here)
+  int gw = ow, gh = oh; // (what it's asked for)
+  if (is_card(ow, oh)) { gw = ow * 2; gh = oh * 2; }
+  if (gw >= w || gh >= h || w * 2 < ow * 3) { gw = w; gh = h; }
+  if (gw != w || gh != h) { c.options.use_scaling = 1; c.options.scaled_width = gw; c.options.scaled_height = gh; }
   // (a thumbnail doesn't need the finest filtering)
   if (ow * oh < 300 * 300) { c.options.bypass_filtering = 1; c.options.no_fancy_upsampling = 1; }
   c.output.colorspace = MODE_RGBA;
   c.output.is_external_memory = 1;
-  out->rgba = malloc((size_t)ow * oh * 4);
-  if (!out->rgba) return -1;
-  c.output.u.RGBA.rgba = out->rgba;
-  c.output.u.RGBA.stride = ow * 4;
-  c.output.u.RGBA.size = (size_t)ow * oh * 4;
-  if (WebPDecode(d, n, &c) != VP8_STATUS_OK) { free(out->rgba); out->rgba = NULL; return -1; }
-  out->w = ow;
-  out->h = oh;
-  return 0;
+  uint8_t *b = malloc((size_t)gw * gh * 4);
+  if (!b) return -1;
+  c.output.u.RGBA.rgba = b;
+  c.output.u.RGBA.stride = gw * 4;
+  c.output.u.RGBA.size = (size_t)gw * gh * 4;
+  if (WebPDecode(d, n, &c) != VP8_STATUS_OK) { free(b); return -1; }
+  return sized(b, gw, gh, ow, oh, out);
 }
 
 static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
@@ -77,13 +67,15 @@ static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out)
   if (tjDecompressHeader3(t, d, (unsigned long)n, &w, &h, &sub, &cs) != 0) { tjDestroy(t); return -1; }
   int ow, oh;
   fit(w, h, max_w, max_h, &ow, &oh);
-  // the decoder shrinks by 1/2, 1/4, 1/8 for free: the smallest one still at least the size wanted
-  int nf = 0;
-  tjscalingfactor *sf = tjGetScalingFactors(&nf);
+  // the decoder shrinks by 1/2, 1/4, 1/8 for free: the smallest one still at least the size wanted, half
+  // again as big for a small one (cheap, and the last step then makes it crisp). Not its 3/8, 5/8, 7/8...:
+  // slower than they look, and lettering comes out of them with rims
+  const int card = is_card(ow, oh);
   int dw = w, dh = h;
-  for (int k = 0; k < nf; k++) {
-    int sw = TJSCALED(w, sf[k]), sh = TJSCALED(h, sf[k]);
-    if (sw >= ow && sh >= oh && (long long)sw * sh < (long long)dw * dh) { dw = sw; dh = sh; }
+  for (int den = 2; den <= 8; den *= 2) {
+    int sw = (w + den - 1) / den, sh = (h + den - 1) / den;
+    if (card ? sw * 2 < ow * 3 || sh * 2 < oh * 3 : sw < ow || sh < oh) break;
+    dw = sw; dh = sh;
   }
   if ((long long)dw * dh > 24ll * 1000 * 1000) { tjDestroy(t); return -1; } // (absurd even at 1/8: refused, not tried)
   uint8_t *buf = malloc((size_t)dw * dh * 4);
@@ -91,21 +83,11 @@ static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out)
     free(buf); tjDestroy(t); return -1;
   }
   tjDestroy(t);
-  if (dw != ow || dh != oh) {
-    uint8_t *s = shrink(buf, dw, dh, ow, oh);
-    free(buf);
-    if (!s) return -1;
-    buf = s;
-  }
-  out->rgba = buf;
-  out->w = ow;
-  out->h = oh;
-  return 0;
+  return sized(buf, dw, dh, ow, oh, out);
 }
 
-// A big PNG made small (a preview, a thumbnail) a row at a time: never the whole picture in memory,
-// each small pixel the average of the big ones it covers. -2: not this way (interlaced, or no
-// shrinking needed): the whole-picture way below.
+// A big PNG made small (a preview, a thumbnail) a row at a time: never the whole picture in memory.
+// -2: not this way (interlaced, or no shrinking needed): the whole-picture way below.
 typedef struct { const uint8_t *d; size_t n, at; } PngMem;
 static void png_mem_read(png_structp p, png_bytep o, png_size_t len) {
   PngMem *m = png_get_io_ptr(p);
@@ -117,8 +99,8 @@ static int png_small(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels 
   png_infop info = p ? png_create_info_struct(p) : NULL;
   if (!info) { if (p) png_destroy_read_struct(&p, NULL, NULL); return -1; }
   uint8_t *volatile row = NULL, *volatile ob = NULL;
-  uint32_t *volatile acc = NULL;
-  if (setjmp(png_jmpbuf(p))) { free(row); free(acc); free(ob); png_destroy_read_struct(&p, &info, NULL); return -1; }
+  LvShrink *volatile sh = NULL;
+  if (setjmp(png_jmpbuf(p))) { free(row); lv_shrink_end(sh); free(ob); png_destroy_read_struct(&p, &info, NULL); return -1; }
   PngMem m = {d, n, 0};
   png_set_read_fn(p, &m, png_mem_read);
   png_read_info(p, info);
@@ -136,30 +118,13 @@ static int png_small(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels 
   png_read_update_info(p, info);
   if (png_get_rowbytes(p, info) != (png_size_t)w * 4) png_error(p, "layout");
   row = malloc((size_t)w * 4);
-  acc = calloc((size_t)ow * 4, sizeof *acc);
   ob = malloc((size_t)ow * oh * 4);
-  if (!row || !acc || !ob) png_error(p, "memory");
-  int oy = 0, rows_in = 0;
-  for (png_uint_32 sy = 0; sy < h; sy++) {
-    png_read_row(p, row, NULL);
-    int ty = (int)((uint64_t)sy * oh / h);
-    if (ty != oy) { // (an output row complete: its averages out)
-      for (int x = 0; x < ow * 4; x++) ob[(size_t)oy * ow * 4 + x] = (uint8_t)(acc[x] / (rows_in ? rows_in : 1));
-      memset(acc, 0, (size_t)ow * 4 * sizeof *acc); rows_in = 0; oy = ty;
-    }
-    for (int ox = 0; ox < ow; ox++) {
-      int sx0 = (int)((uint64_t)ox * w / ow), sx1 = (int)((uint64_t)(ox + 1) * w / ow);
-      if (sx1 <= sx0) sx1 = sx0 + 1;
-      uint32_t r = 0, g = 0, b = 0, a = 0;
-      for (int sx = sx0; sx < sx1; sx++) { const uint8_t *q = row + sx * 4; r += q[0]; g += q[1]; b += q[2]; a += q[3]; }
-      int c = sx1 - sx0;
-      acc[ox * 4] += r / c; acc[ox * 4 + 1] += g / c; acc[ox * 4 + 2] += b / c; acc[ox * 4 + 3] += a / c;
-    }
-    rows_in++;
-  }
-  for (int x = 0; x < ow * 4; x++) ob[(size_t)oy * ow * 4 + x] = (uint8_t)(acc[x] / (rows_in ? rows_in : 1));
+  sh = lv_shrink_new((int)w, (int)h, ow, oh, ob, (size_t)ow * 4);
+  if (!row || !ob || !sh) png_error(p, "memory");
+  for (png_uint_32 y = 0; y < h; y++) { png_read_row(p, row, NULL); lv_shrink_row(sh, row); }
   png_destroy_read_struct(&p, &info, NULL);
-  free(row); free(acc);
+  lv_shrink_end(sh);
+  free(row);
   out->rgba = ob; out->w = ow; out->h = oh;
   return 0;
 }
@@ -176,16 +141,7 @@ static int png(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) 
   if (!buf || !png_image_finish_read(&im, NULL, buf, 0, NULL)) { free(buf); png_image_free(&im); return -1; }
   int ow, oh;
   fit((int)im.width, (int)im.height, max_w, max_h, &ow, &oh);
-  if (ow != (int)im.width || oh != (int)im.height) {
-    uint8_t *s = shrink(buf, (int)im.width, (int)im.height, ow, oh);
-    free(buf);
-    if (!s) return -1;
-    buf = s;
-  }
-  out->rgba = buf;
-  out->w = ow;
-  out->h = oh;
-  return 0;
+  return sized(buf, (int)im.width, (int)im.height, ow, oh, out);
 }
 
 int lv_decode(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
@@ -196,12 +152,12 @@ int lv_decode(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   return -1;
 }
 
-uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) {
+static uint8_t *encode(const LvPixels *p, int quality, int colour, size_t *n) {
   tjhandle t = tjInitCompress();
   if (!t) return NULL;
   unsigned char *o = NULL;
   unsigned long len = 0;
-  int r = tjCompress2(t, p->rgba, p->w, p->w * 4, p->h, TJPF_RGBA, &o, &len, TJSAMP_420, quality, TJFLAG_FASTDCT);
+  int r = tjCompress2(t, p->rgba, p->w, p->w * 4, p->h, TJPF_RGBA, &o, &len, colour, quality, TJFLAG_FASTDCT);
   tjDestroy(t);
   if (r != 0 || !o) { if (o) tjFree(o); return NULL; }
   // (turbojpeg's own allocation: copied so the caller frees it with free())
@@ -211,6 +167,8 @@ uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) {
   *n = len;
   return b;
 }
+uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) { return encode(p, quality, TJSAMP_420, n); }
+uint8_t *lv_encode_card(const LvPixels *p, size_t *n) { return encode(p, 88, TJSAMP_444, n); }
 
 int lv_jpeg_size(const uint8_t *d, size_t n, int *w, int *h) {
   if (n < 3 || d[0] != 0xFF || d[1] != 0xD8) return 0;
@@ -362,16 +320,6 @@ void jpeg_open_backing_store(j_common_ptr cinfo, struct backing_store_struct *in
 size_t lv_jpeg_store_peak(void) { size_t p = cs_peak; cs_peak = 0; return p; }
 
 // ----- a band of rows: a slice of a webtoon's strip (700 x 22000 and more), never decoded whole -----
-static int band_shrink(uint8_t *buf, int dw, int dh, int ow, int oh, LvPixels *out) {
-  if (dw != ow || dh != oh) {
-    uint8_t *s = shrink(buf, dw, dh, ow, oh);
-    free(buf);
-    if (!s) return -1;
-    buf = s;
-  }
-  out->rgba = buf; out->w = ow; out->h = oh;
-  return 0;
-}
 struct jerr { struct jpeg_error_mgr m; jmp_buf jb; };
 static void jerr_exit(j_common_ptr c) { longjmp(((struct jerr *)c->err)->jb, 1); }
 static void jerr_quiet(j_common_ptr c) { (void)c; }
@@ -414,7 +362,7 @@ static int jpeg_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int 
   jpeg_destroy_decompress(&c);
   if (ow > dw) ow = dw;
   if (oh > dh) oh = dh;
-  return band_shrink(buf, dw, dh, ow, oh, out);
+  return sized(buf, dw, dh, ow, oh, out);
 }
 // (WebP: the decoder crops it)
 static int webp_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int max_h, LvPixels *out) {
@@ -472,7 +420,7 @@ static int png_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int m
   free(row);
   int ow, oh;
   fit(w, dh, max_w, max_h, &ow, &oh);
-  return band_shrink(buf, w, dh, ow, oh, out);
+  return sized(buf, w, dh, ow, oh, out);
 }
 int lv_decode_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int max_h, LvPixels *out) {
   memset(out, 0, sizeof *out);
@@ -505,7 +453,7 @@ static int png_bands(const uint8_t *d, size_t n, int w, int h, int band_h, int m
     LvPixels px;
     uint8_t *b = buf;
     buf = NULL;
-    if (band_shrink(b, w, dh, ow, oh, &px) != 0) break;
+    if (sized(b, w, dh, ow, oh, &px) != 0) break;
     done = k + 1;
     if (cb(ctx, k, &px)) break;
   }
@@ -583,7 +531,7 @@ int lv_decode_bands(const uint8_t *d, size_t n, int band_h, int max_w, int (*cb)
     LvPixels px;
     uint8_t *b = buf;
     buf = NULL;
-    if (band_shrink(b, dw, dh, ow, oh, &px) != 0) break;
+    if (sized(b, dw, dh, ow, oh, &px) != 0) break;
     done = k + 1;
     if (cb(ctx, k, &px)) break;
   }

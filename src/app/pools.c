@@ -1,126 +1,25 @@
-// Texture pools: covers and cards in shared atlases, the screen buffers.
+// The Library's pictures as they're asked for and come, the screen buffers, drawing a picture as a card.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// ---------- pools: covers and cards in shared atlases, not a texture each ----------
-// The comics' covers, the video browser's cards and Favourites' covers: each was a texture of its own,
-// made and freed as they scrolled (a 256 KiB granule of video memory each, and the memory manager
-// asked every time). A pool cuts 1024 x 1024 atlases into cells of one size; a picture goes into a free
-// cell (shrunk to fit, if it's bigger), and its "texture" is a view onto that cell. A cell let go is
-// used again only three frames on (the GPU may still be drawing the old picture).
-#define POOL_ATL 8
-#define MG_POOL_W 148 // (the comics' covers: MG_CW x MG_CH, manga_ui.c)
-#define MG_POOL_H 210
-#define VB_POOL_W 190 // (the video browser's cards: VB_CW x VB_CH, vbrowse.c)
-#define VB_POOL_H 107
-#define FAV_POOL_W 216 // (Favourites: a video's card or a comic's cover, whichever's bigger each way)
-#define FAV_POOL_H 210
-#define POOL_CELLS 256
-typedef struct {
-  int cw, ch, cols, per;                 // (a cell's size; cells across and in each atlas)
-  vita2d_texture *at[POOL_ATL];
-  vita2d_texture cell[POOL_CELLS];
-  unsigned char used[POOL_CELLS];
-  unsigned freed_at[POOL_CELLS];
-} Pool;
-static Pool pool_covers = {MG_POOL_W, MG_POOL_H}, pool_cards = {VB_POOL_W, VB_POOL_H}, pool_favs = {FAV_POOL_W, FAV_POOL_H};
-static int pool_owns(const Pool *p, const vita2d_texture *t) { return t >= p->cell && t < p->cell + POOL_CELLS; }
-static vita2d_texture *pool_put(Pool *p, const LvPixels *px) {
-  if (!px->rgba || px->w <= 0 || px->h <= 0) return NULL;
-  if (!p->per) { p->cols = 1024 / (p->cw + 2); p->per = p->cols * (1024 / (p->ch + 2)); }
-  int n = p->per * POOL_ATL < POOL_CELLS ? p->per * POOL_ATL : POOL_CELLS, k = -1;
-  for (int i = 0; i < n && k < 0; i++) if (!p->used[i] && frame_no - p->freed_at[i] >= 3) k = i;
-  if (k < 0) return upload(px); // (full: a texture of its own, as before)
-  int a = k / p->per, c = k % p->per;
-  if (!p->at[a] && !(p->at[a] = tex_new(1024, 1024))) return upload(px);
-  unsigned stride = vita2d_texture_get_stride(p->at[a]);
-  uint8_t *d = (uint8_t *)vita2d_texture_get_datap(p->at[a]) + (size_t)((c / p->cols) * (p->ch + 2)) * stride + (size_t)((c % p->cols) * (p->cw + 2)) * 4;
-  float s = fminf(1.0f, fminf((float)p->cw / px->w, (float)p->ch / px->h));
-  int w = (int)(px->w * s), h = (int)(px->h * s);
-  if (w < 1) w = 1;
-  if (h < 1) h = 1;
-  for (int y = 0; y < h; y++) {
-    int yy = s == 1.0f ? y : (int)((y + 0.5f) / s);
-    if (yy >= px->h) yy = px->h - 1;
-    const uint32_t *srow = (const uint32_t *)(px->rgba + (size_t)yy * px->w * 4);
-    uint32_t *drow = (uint32_t *)(d + (size_t)y * stride);
-    if (s == 1.0f) { memcpy(drow, srow, (size_t)w * 4); continue; }
-    for (int x = 0; x < w; x++) { int xx = (int)((x + 0.5f) / s); drow[x] = srow[xx < px->w ? xx : px->w - 1]; }
-  }
-  vita2d_texture *t = &p->cell[k];
-  memset(t, 0, sizeof *t);
-  sceGxmTextureInitLinearStrided(&t->gxm_tex, d, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, stride);
-  sceGxmTextureSetMinFilter(&t->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetMagFilter(&t->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  p->used[k] = 1;
-  return t;
-}
-static int pool_free(Pool *p, vita2d_texture *t) {
-  if (!pool_owns(p, t)) return 0;
-  int k = (int)(t - p->cell);
-  p->used[k] = 0; p->freed_at[k] = frame_no;
-  return 1;
-}
-static int pool_free_any(vita2d_texture *t) { return pool_free(&pool_covers, t) || pool_free(&pool_cards, t) || pool_free(&pool_favs, t); }
-// (a part let go: its pool's atlases too; its owner has forgotten its cells)
-static void pool_release(Pool *p) {
-  for (int a = 0; a < POOL_ATL; a++) if (p->at[a]) { free_later(p->at[a]); p->at[a] = NULL; }
-  memset(p->used, 0, sizeof p->used);
-}
-static void atlas_init(void) { atlas_make(0); } // (the first of the Library's at the start; the rest as needed)
-// A thumbnail into its cell, whole: it was decoded to fit CELL_W x CELL_H, so it's copied as it is
-// (scaled down only if it somehow isn't), and the cell's view takes its size.
-static vita2d_texture *put_cell(int cell, const LvPixels *px) {
-  if (cell < 0 || cell >= ATLASES * CELLS_PER_ATLAS) return NULL; // (never past the atlases: it used to be)
-  atlas_make(cell / CELLS_PER_ATLAS);
-  vita2d_texture *at = atlas[cell / CELLS_PER_ATLAS];
-  if (!at || !px->rgba || px->w <= 0 || px->h <= 0) return NULL;
-  int k = cell % CELLS_PER_ATLAS;
-  unsigned stride = vita2d_texture_get_stride(at);
-  uint8_t *d = (uint8_t *)vita2d_texture_get_datap(at) + (size_t)((k / ACOLS) * (CELL_H + 2)) * stride + (size_t)((k % ACOLS) * (CELL_W + 2)) * 4;
-  float s = fminf(1.0f, fminf((float)CELL_W / px->w, (float)CELL_H / px->h));
-  int w = (int)(px->w * s), h = (int)(px->h * s);
-  if (w < 1) w = 1;
-  if (h < 1) h = 1;
-  for (int y = 0; y < h; y++) {
-    int yy = s == 1.0f ? y : (int)((y + 0.5f) / s);
-    if (yy >= px->h) yy = px->h - 1;
-    const uint32_t *srow = (const uint32_t *)(px->rgba + (size_t)yy * px->w * 4);
-    uint32_t *drow = (uint32_t *)(d + (size_t)y * stride);
-    if (s == 1.0f) { for (int x = 0; x < w; x++) drow[x] = srow[x] | 0xFF000000u; continue; }
-    for (int x = 0; x < w; x++) {
-      int xx = (int)((x + 0.5f) / s);
-      drow[x] = srow[xx < px->w ? xx : px->w - 1] | 0xFF000000u;
-    }
-  }
-  vita2d_texture *c = &cells[cell];
-  sceGxmTextureInitLinearStrided(&c->gxm_tex, d, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, stride);
-  sceGxmTextureSetMinFilter(&c->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetMagFilter(&c->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  return c;
-}
-// (a cell's picture as a small texture of its own: kept when the cell goes to another, the
-//  downloads pane's thumbnails surviving a new search)
-static vita2d_texture *cell_copy(vita2d_texture *c, int maxs) {
-  if (!c || c < cells || c >= cells + ATLASES * CELLS_PER_ATLAS) return NULL;
-  int cell = (int)(c - cells);
-  vita2d_texture *at = atlas[cell / CELLS_PER_ATLAS];
-  if (!at) return NULL;
-  unsigned sstride = vita2d_texture_get_stride(at);
-  int w = (int)vita2d_texture_get_width(c), h = (int)vita2d_texture_get_height(c);
+// (a picture of a tray's as a small texture of its own, maxs at most each way: kept when its place goes
+//  to another, the downloads pane's thumbnails surviving a new search)
+static vita2d_texture *pic_copy(vita2d_texture *c, int maxs) {
+  int w = c ? (int)vita2d_texture_get_width(c) : 0, h = c ? (int)vita2d_texture_get_height(c) : 0;
   if (w <= 0 || h <= 0) return NULL;
   float s = fminf(1.0f, (float)maxs / (w > h ? w : h));
   int nw = (int)(w * s), nh = (int)(h * s);
   if (nw < 1) nw = 1;
   if (nh < 1) nh = 1;
   vita2d_texture *t = tex_new(nw, nh);
-  if (!t) return NULL;
+  LvShrink *sh = t ? lv_shrink_new(w, h, nw, nh, vita2d_texture_get_datap(t), vita2d_texture_get_stride(t)) : NULL;
+  uint8_t *row = sh ? malloc((size_t)w * 4) : NULL;
+  // (a row at a time out of video memory, which the processor reads slowly: each once)
   const uint8_t *src = vita2d_texture_get_datap(c);
-  uint8_t *dst = vita2d_texture_get_datap(t);
-  unsigned dstride = vita2d_texture_get_stride(t);
-  for (int y = 0; y < nh; y++) {
-    const uint32_t *sr = (const uint32_t *)(src + (size_t)(int)((y + 0.5f) / s < h ? (y + 0.5f) / s : h - 1) * sstride);
-    uint32_t *dr = (uint32_t *)(dst + (size_t)y * dstride);
-    for (int x = 0; x < nw; x++) { int xx = (int)((x + 0.5f) / s); dr[x] = sr[xx < w ? xx : w - 1]; }
-  }
+  unsigned stride = vita2d_texture_get_stride(c);
+  for (int y = 0; row && y < h; y++) { memcpy(row, src + (size_t)y * stride, (size_t)w * 4); lv_shrink_row(sh, row); }
+  lv_shrink_end(sh);
+  free(row);
+  if (t && !row) { vita2d_free_texture(t); return NULL; } // (never drawn yet: freed at once)
+  if (t) vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   return t;
 }
 
@@ -230,8 +129,7 @@ static int scr_shown(const vita2d_texture *v);  // (the one shown, fading, or th
 static int scr_cached(const vita2d_texture *v); // (kept for later: the viewer's either side, the reader's pages)
 static void scr_uncache(const vita2d_texture *v);
 static int is_view(const vita2d_texture *t) { return t >= scr_view && t < scr_view + 6; }
-static int pool_free_any(vita2d_texture *t);
-static void release_tex(vita2d_texture *t) { if (t && !is_view(t) && !pool_free_any(t)) free_later(t); }
+static void release_tex(vita2d_texture *t) { if (t && !is_view(t)) free_later(t); }
 // set: 0 the Library's full view, 1 the Browser's
 static vita2d_texture *screen_upload(int set, const LvPixels *px) {
   if (!px->rgba || px->w <= 0 || px->h <= 0) return NULL;
@@ -288,12 +186,21 @@ static vita2d_texture *fade_tex;
 static unsigned fade_at;
 static int xfade_wanted;
 
-static short *slot_of; // per item: its slot, or -1 (no search through the slots for every card)
-static vita2d_texture *thumb_of(int i) {
-  int k = slot_of[i];
-  if (tstate[i] == 2 && k >= 0 && slots[k].item == i && slots[k].tex) { slots[k].used = frame_no; return slots[k].tex; }
-  return NULL;
+static short *slot_of; // per item: its picture in the tray, or -1 (no search through them for every card)
+static void lib_gone(int i) {
+  if (i >= vault.n || !tstate || !slot_of) return;
+  if (tstate[i] == 2) tstate[i] = 0; // (1: asked for again already, a better one)
+  slot_of[i] = -1;
 }
+static Tray lib_tray = {.gone = lib_gone};
+static vita2d_texture *thumb_of(int i) {
+  Pic *p = tray_pic(&lib_tray, slot_of, i);
+  if (!p) return NULL;
+  p->used = frame_no;
+  return &p->tex;
+}
+// (how far it has come up from its loading card: 0 just come, 1 a moment later)
+static float thumb_in(int i) { const Pic *p = tray_pic(&lib_tray, slot_of, i); return p && frame_no - p->at < 12 ? (frame_no - p->at) / 12.0f : 1; }
 static void take_results(void) {
   if (!ndone) return; // (nothing decoded since: no lock taken)
   pthread_mutex_lock(&mx);
@@ -334,46 +241,73 @@ static void take_results(void) {
         big_failed = !big_tex;
       }
     } else {
-      // the slot used longest ago
-      int best = 0;
-      for (int s = 1; s < SLOTS; s++) if (slots[s].used < slots[best].used) best = s;
-      if (slots[best].tex && slots[best].item >= 0 && slots[best].item < vault.n) { tstate[slots[best].item] = 0; slot_of[slots[best].item] = -1; }
-      slots[best].tex = put_cell(best, &d->px);
-      if (slots[best].tex && d->item < vault.n) tint_learn(vault.items[d->item].id, &d->px);
-      slots[best].item = d->item;
-      slot_of[d->item] = (short)best;
-      slots[best].used = frame_no;
-      slots[best].at = frame_no;
-      tstate[d->item] = slots[best].tex ? 2 : 3;
+      Pic *had = tray_pic(&lib_tray, slot_of, d->item);
+      int k2 = d->px.rgba ? tray_put(&lib_tray, d->item, &d->px, d->ah, d->coarse) : -1;
+      if (k2 >= 0) {
+        if (!had) tint_learn(vault.items[d->item].id, &d->px);
+        slot_of[d->item] = (short)k2;
+        tstate[d->item] = 2;
+      } else if (had) { // (no better one to be had, or no room for it this moment: the one shown stays)
+        if (!d->px.rgba) { had->ah = (short)d->ah; had->coarse = 0; }
+        tstate[d->item] = 2;
+      } else tstate[d->item] = d->px.rgba && lib_tray.sheet[0] ? 0 : 3; // (no room: asked for again)
     }
     free(d->px.rgba);
   }
 }
+// The size a card is drawn at, for its picture (the picture's own shape, whatever the card's: it covers it)
+static void want_size(int item, float w, float h) {
+  if (!tsize_h || item < 0 || item >= vault.n || w < 1 || h < 1) return;
+  int ph = card_pic_h(w, h, pic_aspect(&vault.items[item]));
+  tsize_h[item] = (unsigned short)(ph > 640 ? 640 : ph);
+}
+static unsigned char *tfine; // per item: 1 when its next picture is to be made from the picture itself
+// Whether an item's picture is to be asked for: it has none, or (the one it has shown meanwhile) one made
+// for another size of card, or one from a thumbnail smaller than its card, when the picture itself is wanted
+static int thumb_due(int i) {
+  if (tstate[i] == 0) return 1;
+  const Pic *p = tstate[i] == 2 ? tray_pic(&lib_tray, slot_of, i) : NULL;
+  return p && ((tsize_h[i] && !pic_fits(p, tsize_h[i])) || (p->coarse && tfine[i]));
+}
+// What a card of w x h still wants of its picture: 0 nothing (or it's on its way, or there's none to be
+// had), 1 the picture, 2 one its own size (it has a smaller or a bigger one), 3 a finer one (from the
+// picture itself: its thumbnail is smaller than the card)
+static int thumb_wants(int i, float w, float h) {
+  if (tstate[i] == 1 || tstate[i] == 3) return 0;
+  const Pic *p = tray_pic(&lib_tray, slot_of, i);
+  if (!p) return 1;
+  int ph = card_pic_h(w, h, pic_aspect(&vault.items[i]));
+  return !pic_fits(p, ph > 640 ? 640 : ph) ? 2 : p->coarse ? 3 : 0;
+}
+// (a card's picture put on the list of what's asked for, when it wants one)
+static void thumb_ask(int i, float w, float h, int *list, int *n, int max) {
+  if (i < 0 || i >= vault.n || *n >= max || tstate[i] == 3) return;
+  const Pic *p = tray_pic(&lib_tray, slot_of, i);
+  int ph = card_pic_h(w, h, pic_aspect(&vault.items[i]));
+  if (p && pic_fits(p, ph > 640 ? 640 : ph)) return;
+  want_size(i, w, h);
+  list[(*n)++] = i;
+}
 // The cards the screen wants now; the ones asked for before and no longer wanted go back to "not
 // asked" (only those few are looked at, not every item, every frame).
-// The size a card is drawn at, for its thumbnail (at most a cell's; the same shape)
-static void want_size(int item, float w, float h) {
-  if (!tsize_w || item < 0 || item >= vault.n || w < 1 || h < 1) return;
-  float s = fminf(1, fminf(CELL_W / w, CELL_H / h));
-  tsize_w[item] = (unsigned short)(w * s + 0.5f);
-  tsize_h[item] = (unsigned short)(h * s + 0.5f);
-}
 static void ask_thumbs(const int *items, int n) {
   // (the same list as last frame, the usual case: nothing to do, no lock)
   static int last[64], nlast = -1;
+  if (n > 64) n = 64;
+  if (lib_tray.full_at && frame_no - lib_tray.full_at < 30) n = 0; // (no room for more a moment ago)
   if (n == nlast && !memcmp(items, last, n * sizeof *items)) {
     int unasked = 0; // (one let go meanwhile, its request dropped: asked again)
-    for (int k = 0; k < n && !unasked; k++) unasked = tstate[items[k]] == 0;
+    for (int k = 0; k < n && !unasked; k++) unasked = thumb_due(items[k]);
     if (!unasked) return;
   }
-  nlast = n < 64 ? n : 64;
+  nlast = n;
   memcpy(last, items, nlast * sizeof *items);
   pthread_mutex_lock(&mx);
-  for (int k = 0; k < nwant; k++) if (tstate[want[k]] == 1) tstate[want[k]] = 0;
+  for (int k = 0; k < nwant; k++) if (tstate[want[k]] == 1) tstate[want[k]] = slot_of[want[k]] >= 0 ? 2 : 0;
   nwant = 0;
   int fresh = 0;
-  for (int k = 0; k < n && nwant < 64; k++) {
-    if (tstate[items[k]] == 0) { tstate[items[k]] = 1; want[nwant++] = items[k]; fresh = 1; }
+  for (int k = 0; k < n; k++) {
+    if (thumb_due(items[k])) { tstate[items[k]] = 1; want_fine[nwant] = tfine[items[k]]; want[nwant++] = items[k]; fresh = 1; }
   }
   if (fresh) pthread_cond_signal(&cv); // (the worker woken only when there's something for it)
   pthread_mutex_unlock(&mx);
@@ -421,7 +355,7 @@ static void drop_textures(void) {
   vita2d_wait_rendering_done();
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
   big_pref_item = -1;
-  for (int k = 0; k < SLOTS; k++) { slots[k].tex = NULL; slots[k].item = -1; slots[k].used = 0; } // (the cells stay: the atlases are for good)
+  tray_forget(&lib_tray); // (its sheets stay)
   if (big_tex && !is_view(big_tex)) vita2d_free_texture(big_tex);
   big_tex = NULL;
   big_item = -1;
@@ -435,39 +369,97 @@ static void drop_textures(void) {
 
 // Draws a texture to cover a box (cropped to fill it, like object-fit: cover).
 static float cover_src_w, cover_src_h; // (set: the picture's own size in the texture, a video frame's in its wider buffer)
+// Where on the screen and from which part of the picture: the box on whole pixels, and a picture made for
+// it (tray.c: a few pixels bigger than its card) pixel for pixel, those few cut off, not squeezed in. (One
+// that's growing or shrinking goes over to that smoothly.)
+typedef struct { float x, y, w, h, sx, sy, s; } Cover; // (from (sx, sy) on, drawn s times its size)
+static Cover cover_fit(const vita2d_texture *t, float x, float y, float w, float h) {
+  float tw = cover_src_w > 0 ? cover_src_w : vita2d_texture_get_width(t), th = cover_src_h > 0 ? cover_src_h : vita2d_texture_get_height(t);
+  float x1 = floorf(x + w + 0.5f), y1 = floorf(y + h + 0.5f);
+  x = floorf(x + 0.5f); y = floorf(y + 0.5f);
+  w = fmaxf(1, x1 - x); h = fmaxf(1, y1 - y);
+  float s = fmaxf(w / tw, h / th);
+  if (!(cover_src_w > 0) && s > 0.7f && s < 1) s = s >= 0.88f ? 1 : 0.7f + (s - 0.7f) * (0.3f / 0.18f);
+  float ex = tw - w / s, ey = th - h / s, sx = ex / 2, sy = ey > 12 ? ey * 0.3f : ey / 2; // (faces tend to be near the top)
+  if (s == 1) { sx = floorf(sx); sy = floorf(sy); }
+  return (Cover){x, y, w, h, sx, sy, s};
+}
 static void draw_cover(vita2d_texture *t, float x, float y, float w, float h, unsigned tint) {
   DRAW_GUARD(x, y, w, h);
-  float tw = cover_src_w > 0 ? cover_src_w : vita2d_texture_get_width(t), th = cover_src_h > 0 ? cover_src_h : vita2d_texture_get_height(t);
-  float s = fmaxf(w / tw, h / th);
-  float sw = w / s, sh = h / s;
-  float sx = (tw - sw) / 2, sy = (th - sh) * 0.3f; // (faces tend to be near the top)
-  vita2d_draw_texture_tint_part_scale(t, x, y, sx, sy, sw, sh, s, s, tint);
+  Cover c = cover_fit(t, x, y, w, h);
+  vita2d_draw_texture_tint_part_scale(t, c.x, c.y, c.sx, c.sy, c.w / c.s, c.h / c.s, c.s, c.s, tint);
 }
 
-// draw_cover with rounded (squircle) corners: the picture drawn in strips, each row of the corners cut
-// in by the curve, so nothing behind it needs painting over (a picture over a picture)
+// The curve of a round corner, r whole pixels, cut into the pixels it covers: for each row from the top,
+// where the full ones begin, and the ones the curve only passes through, as runs of a quarter, a half and
+// three quarters. (Kept: the same few corners are drawn all the time.)
+#define CORNER_R 40
+typedef struct { signed char row, from, to; } CornerRun;
+typedef struct { int r; float e; unsigned char full[CORNER_R]; CornerRun run[3][CORNER_R * 2]; int n[3]; } Corner;
+static const Corner *corner_of(int r, float e) {
+  static Corner kept[12];
+  static int next;
+  if (r > CORNER_R) r = CORNER_R;
+  for (int k = 0; k < 12; k++) if (kept[k].r == r && kept[k].e == e) return &kept[k];
+  Corner *c = &kept[next];
+  next = (next + 1) % 12;
+  memset(c, 0, sizeof *c);
+  c->r = r; c->e = e;
+  float p[CORNER_R * 8]; // (how far along the curve's sum each eighth of a pixel is)
+  for (int k = 0; k < r * 8; k++) { float d = 1 - (k + 0.5f) / (r * 8); p[k] = e == 2 ? d * d : powf(d, e); }
+  for (int y = 0; y < r; y++) {
+    int last = -1;
+    c->full[y] = (unsigned char)r;
+    for (int x = 0; x < r; x++) {
+      int in = 0; // (of 64 points in the pixel, how many are inside the curve)
+      for (int k = 0; k < 64; k++) in += p[x * 8 + k % 8] + p[y * 8 + k / 8] <= 1;
+      if (in >= 56) { c->full[y] = (unsigned char)x; break; }
+      int lv = (in + 8) / 16 - 1; // (0 a quarter, 1 a half, 2 three quarters)
+      if (lv > 2) lv = 2;
+      if (lv >= 0 && last == lv) c->run[lv][c->n[lv] - 1].to = (signed char)(x + 1);
+      else if (lv >= 0 && c->n[lv] < CORNER_R * 2) c->run[lv][c->n[lv]++] = (CornerRun){(signed char)y, (signed char)x, (signed char)(x + 1)};
+      last = lv;
+    }
+  }
+  return c;
+}
+
+// draw_cover with rounded (squircle) corners, their edge smooth: the picture as one mesh, each row of the
+// corners cut in by the curve, then the pixels the curve passes through, part see-through. Nothing behind
+// it needs painting over (a picture over a picture).
 static float round_exp = 3.5f; // (the corners' curve: 3.5 a squircle; 2 a circle, as the focus ring's)
 static void draw_cover_round(vita2d_texture *t, float x, float y, float w, float h, float r, unsigned tint) {
   DRAW_GUARD(x, y, w, h);
-  x = floorf(x + 0.5f); y = floorf(y + 0.5f); w = floorf(w + 0.5f); h = floorf(h + 0.5f); // (whole pixels: no seams between the rows)
-  float tw = cover_src_w > 0 ? cover_src_w : vita2d_texture_get_width(t), th = cover_src_h > 0 ? cover_src_h : vita2d_texture_get_height(t);
-  float s = fmaxf(w / tw, h / th);
-  float sw = w / s, sh = h / s;
-  float sx = (tw - sw) / 2, sy = (th - sh) * 0.3f;
-  r *= 1.25f;
-  if (r > w / 2) r = w / 2;
-  if (r > h / 2) r = h / 2;
-  int rows = (int)ceilf(r);
-  for (int i = 0; i < rows; i++) {
-    float v = fmaxf(0, 1 - (i + 0.5f) / r); // (how far up the corner's curve this row is)
-    float in_ = r - r * powf(1 - powf(v, round_exp), 1 / round_exp);
-    float cw = w - in_ * 2;
-    if (cw <= 0) continue;
-    // (the row at the top, then its mirror at the bottom)
-    in_ = floorf(in_ + 0.5f); cw = w - in_ * 2;
-    vita2d_draw_texture_tint_part_scale(t, x + in_, y + i, sx + in_ / s, sy + i / s, cw / s, 1 / s, s, s, tint);
-    vita2d_draw_texture_tint_part_scale(t, x + in_, y + h - i - 1, sx + in_ / s, sy + (h - i - 1) / s, cw / s, 1 / s, s, s, tint);
+  Cover c = cover_fit(t, x, y, w, h);
+  r = floorf(fminf(r * 1.25f, fminf(c.w, c.h) / 2) + 0.01f);
+  if (r < 2) { draw_cover(t, x, y, w, h, tint); return; }
+  const Corner *q = corner_of((int)r, round_exp);
+  const float iu = 1.0f / vita2d_texture_get_width(t), iv = 1.0f / vita2d_texture_get_height(t), k = 1 / c.s;
+  #define CV_AT(px, py) (vita2d_texture_vertex){c.x + (px), c.y + (py), 0.5f, (c.sx + (px) * k) * iu, (c.sy + (py) * k) * iv}
+  vita2d_texture_vertex *m = vita2d_pool_memalign((unsigned)(q->r * 2 + 1) * 4 * sizeof *m, 16);
+  if (!m) return;
+  int n = 0;
+  for (int j = 0; j < q->r * 2 + 1; j++) { // (the rows down the top corners, the middle, those of the bottom ones; rows alike as one)
+    int up = j < q->r, mid = j == q->r;
+    float in_ = mid ? 0 : q->full[up ? j : q->r * 2 - j], y0 = up ? j : mid ? q->r : c.h - (q->r * 2 + 1 - j), y1 = mid ? c.h - q->r : y0 + 1;
+    if (y1 <= y0) continue;
+    if (n && m[n - 2].x == c.x + in_) { m[n - 2] = CV_AT(in_, y1); m[n - 1] = CV_AT(c.w - in_, y1); continue; }
+    m[n++] = CV_AT(in_, y0); m[n++] = CV_AT(c.w - in_, y0);
+    m[n++] = CV_AT(in_, y1); m[n++] = CV_AT(c.w - in_, y1);
   }
-  if (h - rows * 2 > 0)
-    vita2d_draw_texture_tint_part_scale(t, x, y + rows, sx, sy + rows / s, sw, (h - rows * 2) / s, s, s, tint);
+  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)n, tint);
+  for (int lv = 0; lv < 3; lv++) {
+    if (!q->n[lv]) continue;
+    vita2d_texture_vertex *p = vita2d_pool_memalign((unsigned)q->n[lv] * 24 * sizeof *p, 16);
+    if (!p) return;
+    int at = 0;
+    for (int j = 0; j < q->n[lv]; j++) for (int side = 0; side < 4; side++) {
+      const CornerRun *u = &q->run[lv][j];
+      float y0 = side & 2 ? c.h - 1 - u->row : u->row, x0 = side & 1 ? c.w - u->to : u->from, x1 = side & 1 ? c.w - u->from : u->to;
+      p[at] = CV_AT(x0, y0); p[at + 1] = p[at + 3] = CV_AT(x1, y0); p[at + 2] = p[at + 4] = CV_AT(x0, y0 + 1); p[at + 5] = CV_AT(x1, y0 + 1);
+      at += 6;
+    }
+    vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLES, p, (size_t)at, with_alpha(tint, (int)((tint >> 24) * (lv + 1) / 4)));
+  }
+  #undef CV_AT
 }
