@@ -1125,7 +1125,8 @@ static void library_shrank(void) {
   // (the full view's pictures are kept by number, and the numbers after a deleted one moved down: a
   //  kept one would show for the item that took its place)
   for (int c = 0; c < 2; c++) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
-  release_tex(big_tex); big_tex = NULL; big_item = -1; big_hi_item = -1;
+  stage_drop(&big_in.s); fine_drop(&vfine);
+  release_tex(big_tex); big_tex = NULL; big_item = -1;
   if (picked) memset(picked, 0, vault.n + 1);
   npicked = 0;
   lib_after_change();

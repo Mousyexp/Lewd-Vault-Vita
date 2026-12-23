@@ -36,11 +36,12 @@ static struct {
   char **pages;         // their addresses (E-Hentai: the picture pages', looked at as they're read)
   int npages, pages_total, pages_loading, gallery_p;
   int page;
-  vita2d_texture *ptex[3]; // the page shown, and the next two
-  int ptex_page[3];
-  float zoom, pan_x, pan_y, swipe;
-  int tall_top; // (a tall page just turned to: it starts at its top)
-} mg = {.book = -1, .page = 0, .zoom = 1, .tall_top = 1};
+#define MG_KEPT 4
+  vita2d_texture *ptex[MG_KEPT]; // the page shown, the next two, and the one before (a strip still shows its foot), or the next spread's: mg_place
+  int ptex_page[MG_KEPT], ptex_how[MG_KEPT]; // (whose, and made for which way of reading: rd_how)
+  struct { float tall; short w; short got; } *pinfo; // each page's height over its width, and its own width, once seen (0 till then); got: its file fetched ahead
+  float tall;           // (the last tall one's shape: a guess at those not seen yet)
+} mg = {.book = -1};
 static int manga_back = S_WEB;
 static int nmsources(void) { return MS_N; }
 static const char *msource_name(int k) { return k >= 0 && k < MS_N ? LV_MSRC[k].name : ""; }
@@ -56,26 +57,34 @@ static int mg_src_now(void) { return mg.src; }
 enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_PAGE, MJ_PCOVER };
 #define PC_W 100 // (the Continue row's covers)
 #define PC_H 142
-typedef struct { int kind, a, b, gen, src, moved; char url[600]; } MJob; // (moved: mg_moved when a, the book, was right)
+// (moved: mg_moved when a, the book, was right. A page's: a its number, b how it's read (rd_how), or PG_AHEAD,
+//  seq: which reading it's of; fine: vfine's ask, for it again made to fit w x h)
+typedef struct { int kind, a, b, gen, src, moved, seq, w, h, fine; char url[600]; } MJob;
+enum { PG_AHEAD = 4 }; // (its file only, kept in memory for when it's turned to)
 static MJob mjobs[32];
 static int nmjobs;
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
 static int mg_thread_on;
-typedef struct { int kind, a, b, gen, moved; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
+typedef struct { int kind, a, b, gen, moved, seq, fine; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
 static MDone mdone[16];
 static int nmdone;
+static int mg_on = -1, mg_on_b, mg_on_seq; // (the page being fetched now; under mgmx, as the two lists)
+static int mg_seq; // (a new one for each chapter opened: a page still on its way from the last isn't taken for this one's)
 
-static void mg_push(int kind, int a, int b, const char *url) {
-  pthread_mutex_lock(&mgmx);
+static MJob *mg_put(int kind, int a, int b, const char *url) { // (mgmx held; NULL: no room)
   // (the newest wish goes first; the oldest covers go if it's full)
   if (nmjobs == 32) { for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind == MJ_COVER) { memmove(&mjobs[k], &mjobs[k + 1], (--nmjobs - k) * sizeof *mjobs); break; } }
-  if (nmjobs < 32) {
-    MJob *j = &mjobs[nmjobs++];
-    j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved;
-    snprintf(j->url, sizeof j->url, "%s", url ? url : "");
-  }
+  if (nmjobs >= 32) return NULL;
+  MJob *j = &mjobs[nmjobs++];
+  j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved; j->seq = mg_seq; j->w = j->h = j->fine = 0;
+  snprintf(j->url, sizeof j->url, "%s", url ? url : "");
+  return j;
+}
+static void mg_push(int kind, int a, int b, const char *url) {
+  pthread_mutex_lock(&mgmx);
+  mg_put(kind, a, b, url);
   pthread_cond_signal(&mgcv);
   pthread_mutex_unlock(&mgmx);
 }
@@ -122,6 +131,7 @@ static void mg_done(MDone *d) {
   pthread_mutex_lock(&mgmx);
   while (nmdone == 16 && worker_run) pthread_cond_wait(&mgcv, &mgmx); // (woken when some are taken, not looking every 5 ms)
   mdone[nmdone++] = *d;
+  mg_on = -1;
   pthread_mutex_unlock(&mgmx);
 }
 static const char *const MG_UA[] = {"User-Agent: LewdVaultVita/1.0 (PS Vita)", NULL};
@@ -262,11 +272,12 @@ static void *mg_main(void *arg) {
     // newest first (the reader's page before the covers asked for earlier)
     MJob j = mjobs[--nmjobs];
     for (int k = nmjobs - 1; k >= 0; k--) if (mjobs[k].kind == MJ_PAGE && j.kind != MJ_PAGE) { MJob t = mjobs[k]; mjobs[k] = j; j = t; break; }
+    mg_on = j.kind == MJ_PAGE && !j.fine && j.gen == mg_gen ? j.a : -1; mg_on_b = j.b; mg_on_seq = j.seq;
     pthread_mutex_unlock(&mgmx);
     if (j.gen != mg_gen) continue;
     MDone d;
     memset(&d, 0, sizeof d);
-    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen; d.moved = j.moved;
+    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen; d.moved = j.moved; d.seq = j.seq; d.fine = j.fine;
     uint8_t *b = NULL;
     size_t n = 0;
     const char *err = NULL;
@@ -358,21 +369,31 @@ static void *mg_main(void *arg) {
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The pages couldn't be read");
         break;
       case MJ_PAGE: {
-        // (the last eight pages' files kept in memory: turning back, or forward again, needs no download)
+        // (the last eight pages' files kept in memory, 20 MB of them at most: turning back, or on to one fetched
+        //  ahead, needs no download. Memory short: none fetched ahead only to be thrown away)
         static struct { char url[300]; uint8_t *b; size_t n; } pc[8]; static int pc_next;
         int got_img = 0;
-        for (int c = 0; c < 8 && !got_img; c++) if (pc[c].b && !strncmp(pc[c].url, j.url, sizeof pc[c].url - 1)) { b = malloc(pc[c].n); if (b) { memcpy(b, pc[c].b, pc[c].n); n = pc[c].n; got_img = 1; } }
-        if (!got_img) {
+        for (int c = 0; c < 8 && !got_img; c++) if (pc[c].b && !strncmp(pc[c].url, j.url, sizeof pc[c].url - 1)) { if (j.b & PG_AHEAD) break; b = malloc(pc[c].n); if (b) { memcpy(b, pc[c].b, pc[c].n); n = pc[c].n; got_img = 1; } }
+        if (!got_img && (!(j.b & PG_AHEAD) || heap_room(32u << 20))) {
           got_img = mg_fetch_page(h, j.src, j.url, &mg_gen, j.gen, &b, &n, &err);
-          if (got_img && n < (3u << 20) && heap_room(n * 4)) { int c = pc_next; pc_next = (pc_next + 1) % 8; free(pc[c].b); pc[c].b = malloc(n); if (pc[c].b) { memcpy(pc[c].b, b, n); pc[c].n = n; snprintf(pc[c].url, sizeof pc[c].url, "%s", j.url); } }
+          if (got_img && n < (8u << 20) && heap_room(n + (24u << 20))) {
+            int c = pc_next; pc_next = (pc_next + 1) % 8;
+            free(pc[c].b); pc[c].b = NULL;
+            size_t all = n;
+            for (int i = 0; i < 8; i++) if (pc[i].b) all += pc[i].n;
+            for (int i = 1; i < 8 && all > (20u << 20); i++) { int o = (c + i) % 8; if (pc[o].b) { all -= pc[o].n; free(pc[o].b); pc[o].b = NULL; } } // (the oldest first)
+            pc[c].b = malloc(n);
+            if (pc[c].b) { memcpy(pc[c].b, b, n); pc[c].n = n; snprintf(pc[c].url, sizeof pc[c].url, "%s", j.url); }
+          }
         }
-        if (got_img) {
-          int hi = j.b; // (zoomed in: twice the screen)
-          int iw = 0, ih = 0;
-          // (a tall page, a webtoon's: the screen's width, as tall as a texture can be)
-          int tall = lv_image_size(b, n, &iw, &ih) && iw > 0 && ih > iw * 2.2f;
-          if ((tall || hi) && !heap_room((size_t)W * 4096 * 8)) { tall = 0; hi = 0; } // (keeping the heap under 95%)
-          if (lv_decode_lowmem(b, n, tall ? W : hi ? W * 2 : W, tall ? 4096 : hi ? H * 2 : H, &d.px) != 0) d.px.rgba = NULL; // (a big page: in bands)
+        if (got_img && !(j.b & PG_AHEAD)) {
+          // (as big as it's shown, however it's read: rd_box; or as big as asked for, zoomed in)
+          int iw = 0, ih = 0, bw = j.w, bh = j.h;
+          float tall = lv_image_size(b, n, &iw, &ih) && iw > 0 ? (float)ih / iw : 0;
+          d.total = iw;
+          if (!j.fine) rd_box(j.b, tall, &bw, &bh);
+          if (!heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (keeping the heap under 95%)
+          if (lv_decode_lowmem(b, n, bw, bh, &d.px) != 0) d.px.rgba = NULL; // (a big page: in bands)
         }
         if (!d.px.rgba) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "This page couldn't be loaded");
         break;
@@ -380,7 +401,10 @@ static void *mg_main(void *arg) {
     }
     free(b);
     if (j.gen == mg_gen) mg_done(&d);
-    else { free(d.px.rgba); free(d.books); free(d.ch); lv_strings_free(d.urls, d.n); }
+    else {
+      free(d.px.rgba); free(d.books); free(d.ch); lv_strings_free(d.urls, d.n);
+      pthread_mutex_lock(&mgmx); mg_on = -1; pthread_mutex_unlock(&mgmx);
+    }
   }
   lv_http_free(h);
   return NULL;
@@ -654,10 +678,15 @@ static void mg_start_thread(void) {
 }
 
 // ---------- the lists ----------
+static int mg_look = 1; // (the pages wanted looked over on the next frame; 2: a chapter just begun)
+static void mg_drop_pages(void) {
+  for (int k = 0; k < MG_KEPT; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  if (!mg_look) mg_look = 1;
+}
 static void mg_drop_textures(void) {
   tray_forget(&mg_tray);
   memset(mg_cov, 0, sizeof mg_cov);
-  for (int k = 0; k < 3; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  mg_drop_pages();
   release_tex(mg.big_cover);
   mg.big_cover = NULL;
 }
@@ -712,13 +741,25 @@ static void manga_open(int src) {
   manga_back = screen == S_MANGA ? manga_back : S_WEB;
   screen = S_MANGA;
 }
-static void mg_stage_drop(void);
+static struct { Stage s; int page, how, fine; } mg_in; // (a page on its way into its texture, a slice a frame)
+static struct { int page, tries; uint64_t at; char err[120]; } mg_bad[4]; // (the pages that couldn't be had: tried again later)
 static void mg_free_pages(void) {
-  mg_stage_drop();
+  pthread_mutex_lock(&mgmx);
+  mg_seq++;
+  int n = 0;
+  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_PAGE) mjobs[n++] = mjobs[k];
+  nmjobs = n;
+  pthread_mutex_unlock(&mgmx);
+  stage_drop(&mg_in.s);
+  fine_drop(&vfine);
   lv_strings_free(mg.pages, mg.npages);
   mg.pages = NULL;
+  free(mg.pinfo); mg.pinfo = NULL;
   mg.npages = 0;
-  for (int k = 0; k < 3; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  mg.tall = 0;
+  memset(mg_bad, 0, sizeof mg_bad);
+  mg_drop_pages();
+  mg_look = 2;
 }
 static void mg_open_book(int k) {
   mg.book = k;
@@ -741,8 +782,7 @@ static void mg_read(int chapter) {
   mg_free_pages();
   mg.chapter = chapter;
   mg.page = 0;
-  mg.zoom = 1; mg.pan_x = mg.pan_y = 0;
-  mg.tall_top = 1;
+  mg.err[0] = 0;
   mg.gallery_p = 0;
   mg.pages_loading = 1;
   char url[600];
@@ -758,7 +798,6 @@ static void mg_read(int chapter) {
   mg_push(MJ_PAGES, mg.book, chapter, url);
   screen = S_READER;
 }
-// the page wanted at slot k (0 shown, 1-2 next), asked for if it isn't here
 // The next strip, cut ahead: while the pages of this one are read, the next one (a few pages on) is
 // downloaded and cut on a thread of its own, so turning onto it doesn't wait seconds for the cut
 static char strip_pf_url[640];
@@ -801,62 +840,70 @@ static void strip_prefetch(int page) {
     return;
   }
 }
-// Pages on their way into their textures, a slice of rows a frame (about 2 ms of copying in all);
-// each goes into its slot (0 the page shown, 1-2 the next) once it's whole
-static struct { LvPixels px; vita2d_texture *t; int row, page, on; } mg_stage[3];
-static int mg_stage_add(LvPixels *px, int page) {
-  for (int k = 0; k < 3; k++) {
-    if (mg_stage[k].on) continue;
-    vita2d_texture *t = tex_new(px->w, px->h);
-    if (!t) return 0;
-    mg_stage[k].px = *px; mg_stage[k].t = t; mg_stage[k].row = 0; mg_stage[k].page = page; mg_stage[k].on = 1;
-    return 1;
+// Where a page is kept: 0 the one shown, 1-2 the next two, 3 the one before (two side by side: the third after); -1 nowhere.
+static int mg_two;
+static int mg_place(int page) { int d = page - mg.page; return d >= 0 && d <= 2 ? d : d == (mg_two ? 3 : -1) ? 3 : -1; }
+// (another page is shown: those kept each to its place from there, the others let go)
+static void mg_replace(void) {
+  vita2d_texture *t[MG_KEPT];
+  int page[MG_KEPT], how[MG_KEPT];
+  memcpy(t, mg.ptex, sizeof t); memcpy(page, mg.ptex_page, sizeof page); memcpy(how, mg.ptex_how, sizeof how);
+  for (int k = 0; k < MG_KEPT; k++) { mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  for (int j = 0; j < MG_KEPT; j++) {
+    int k = t[j] ? mg_place(page[j]) : -1;
+    if (k < 0) release_tex(t[j]);
+    else { mg.ptex[k] = t[j]; mg.ptex_page[k] = page[j]; mg.ptex_how[k] = how[j]; }
   }
+}
+static int mg_bad_of(int page) { for (int k = 0; k < 4; k++) if (mg_bad[k].tries && mg_bad[k].page == page) return k; return -1; }
+static void mg_failed(int page, const char *err) {
+  int k = mg_bad_of(page);
+  if (k < 0) { k = 0; for (int j = 1; j < 4; j++) if (mg_bad[j].at < mg_bad[k].at) k = j; mg_bad[k].page = page; mg_bad[k].tries = 0; }
+  mg_bad[k].tries++; mg_bad[k].at = sceKernelGetProcessTimeWide();
+  snprintf(mg_bad[k].err, sizeof mg_bad[k].err, "%s", err);
+}
+// (here, on its way, or it failed a moment ago: not asked for. mgmx held)
+static int mg_coming(int page, int b) {
+  int k = mg_place(page), bad = mg_bad_of(page), ahead = b == PG_AHEAD;
+  if (ahead ? mg.pinfo[page].got : k >= 0 && mg.ptex[k] && mg.ptex_page[k] == page && mg.ptex_how[k] == b) return 1;
+  if (bad >= 0 && sceKernelGetProcessTimeWide() - mg_bad[bad].at < 3000000ull << (mg_bad[bad].tries < 5 ? mg_bad[bad].tries - 1 : 4)) return 1; // (3 s, 6, 12, .. 48)
+  if (mg_in.s.t && !mg_in.fine && mg_in.page == page && (ahead || mg_in.how == b)) return 1;
+  if (mg_on == page && mg_on_seq == mg_seq && (ahead || mg_on_b == b)) return 1;
+  for (int j = 0; j < nmdone; j++) if (mdone[j].kind == MJ_PAGE && !mdone[j].fine && mdone[j].a == page && mdone[j].seq == mg_seq && (ahead || mdone[j].b == b)) return 1;
   return 0;
 }
-static void mg_stage_drop(void) {
-  for (int k = 0; k < 3; k++) if (mg_stage[k].on) { free(mg_stage[k].px.rgba); release_tex(mg_stage[k].t); mg_stage[k].on = 0; }
-}
-static void mg_stage_step(void) {
-  uint64_t t0 = sceKernelGetProcessTimeWide();
-  for (int k = 0; k < 3; k++) {
-    if (!mg_stage[k].on) continue;
-    LvPixels *px = &mg_stage[k].px;
-    uint8_t *d = vita2d_texture_get_datap(mg_stage[k].t);
-    unsigned stride = vita2d_texture_get_stride(mg_stage[k].t);
-    while (mg_stage[k].row < px->h) {
-      int end = mg_stage[k].row + 32 < px->h ? mg_stage[k].row + 32 : px->h;
-      for (int y = mg_stage[k].row; y < end; y++) memcpy(d + (size_t)y * stride, px->rgba + (size_t)y * px->w * 4, (size_t)px->w * 4);
-      mg_stage[k].row = end;
-      if (sceKernelGetProcessTimeWide() - t0 > 2000) break; // (this frame's share done)
-    }
-    if (mg_stage[k].row < px->h) return;
-    // (whole: into its slot, if it's still one of the three wanted)
-    vita2d_texture_set_filters(mg_stage[k].t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-    int page = mg_stage[k].page;
-    if (page >= mg.page && page <= mg.page + 2) {
-      int slot = page - mg.page;
-      release_tex(mg.ptex[slot]);
-      mg.ptex[slot] = mg_stage[k].t;
-      mg.ptex_page[slot] = page;
-    } else release_tex(mg_stage[k].t);
-    free(px->rgba);
-    mg_stage[k].on = 0;
-    if (sceKernelGetProcessTimeWide() - t0 > 2000) return;
+// The pages wanted asked for, those not here nor coming: the one shown first, the next two, the one before, then
+// the files of the three after those. Worked out afresh each time, so one turned past isn't fetched any more.
+static void mg_ask_pages(int how) {
+  const int AT[] = {0, 1, 2, mg_two ? 3 : -1, mg_two ? -1 : 3, 4, 5};
+  MJob fine = {0};
+  pthread_mutex_lock(&mgmx);
+  int n = 0;
+  for (int k = 0; k < nmjobs; k++) {
+    if (mjobs[k].kind != MJ_PAGE) mjobs[n++] = mjobs[k];
+    else if (mjobs[k].fine && mjobs[k].fine == vfine.ask) fine = mjobs[k];
   }
-}
-static void mg_want_page(int page, int hi) {
-  if (page < 0 || page >= mg.npages) return;
-  strip_prefetch(page);
-  for (int k = 0; k < 3; k++) if (mg_stage[k].on && mg_stage[k].page == page && !hi) return; // (on its way in)
-  for (int k = 0; k < 3; k++) if (mg.ptex_page[k] == page && !hi) return;
-  mg_push(MJ_PAGE, page, hi, mg.pages[page]);
+  nmjobs = n;
+  for (int j = 6; j >= 0; j--) { // (the last one in is the first one out)
+    int p = mg.page + AT[j], b = j > 3 ? PG_AHEAD : how;
+    if (p >= 0 && p < mg.npages && !mg_coming(p, b)) mg_put(MJ_PAGE, p, b, mg.pages[p]);
+  }
+  if (fine.fine && nmjobs < 32) mjobs[nmjobs++] = fine; // (its file's here already: before the pages to come)
+  pthread_cond_signal(&mgcv);
+  pthread_mutex_unlock(&mgmx);
 }
 static void mg_take(void) {
-  mg_stage_step(); // (pages on their way into their textures: this frame's slice)
+  if (mg_in.s.t) { // (the page shown gets more of the frame than one to come)
+    vita2d_texture *t = stage_step(&mg_in.s, sceKernelGetProcessTimeWide(), mg_in.page == mg.page && !mg_in.fine ? 4000 : 2000);
+    int k = mg_place(mg_in.page);
+    if (t && mg_in.fine && mg_in.fine == vfine.ask) fine_take(&vfine, t);
+    else if (t && (mg_in.fine || k < 0)) release_tex(t); // (turned past meanwhile)
+    else if (t) { release_tex(mg.ptex[k]); mg.ptex[k] = t; mg.ptex_page[k] = mg_in.page; mg.ptex_how[k] = mg_in.how; }
+  }
   if (!nmdone) return; // (nothing come: no lock)
   pthread_mutex_lock(&mgmx);
   int n = nmdone < 6 ? nmdone : 6;
+  for (int k = 0, page = mg_in.s.t != NULL; k < n; k++) if (mdone[k].kind == MJ_PAGE && mdone[k].px.rgba && page++) n = k; // (a page at a time)
   MDone got[16];
   memcpy(got, mdone, n * sizeof *got);
   memmove(mdone, mdone + n, (nmdone - n) * sizeof *mdone);
@@ -945,21 +992,36 @@ static void mg_take(void) {
         // (E-Hentai: a gallery page adds its share of the picture pages)
         {
           char **np = realloc(mg.pages, (mg.npages + d->n) * sizeof *np);
-          if (np) { mg.pages = np; memcpy(mg.pages + mg.npages, d->urls, d->n * sizeof *np); mg.npages += d->n; free(d->urls); }
-          else lv_strings_free(d->urls, d->n);
+          if (np) mg.pages = np;
+          void *ni = np ? realloc(mg.pinfo, (mg.npages + d->n) * sizeof *mg.pinfo) : NULL;
+          if (ni) {
+            mg.pinfo = ni; memset(mg.pinfo + mg.npages, 0, d->n * sizeof *mg.pinfo);
+            memcpy(mg.pages + mg.npages, d->urls, d->n * sizeof *np); mg.npages += d->n; free(d->urls);
+          } else lv_strings_free(d->urls, d->n);
+          if (!mg_look) mg_look = 1;
         }
         mg.gallery_p++;
         // (opened to be made available offline: saved now there's a list of pages)
         if (mg_offline_pending && mg.npages) { mg_offline_pending = 0; msave_from_book = 1; msave_start(); }
         break;
       case MJ_PAGE:
-        // (into its texture a slice a frame: a page is up to 15 MB, copied in one frame it was a stutter)
-        if (d->px.rgba && d->a >= mg.page && d->a <= mg.page + 2 && mg_stage_add(&d->px, d->a)) d->px.rgba = NULL;
-        else if (d->px.rgba && d->a >= mg.page && d->a <= mg.page + 2) {
-          int slot = d->a - mg.page;
-          release_tex(mg.ptex[slot]);
-          mg.ptex[slot] = upload(&d->px);
-          mg.ptex_page[slot] = d->a;
+        if (!mg_look) mg_look = 1;
+        if (d->seq != mg_seq || d->a >= mg.npages) {} // (another chapter's)
+        else if (d->fine ? d->fine != vfine.ask : d->b == PG_AHEAD) { if (!d->fine) mg.pinfo[d->a].got = 1; }
+        else {
+          if (!d->fine && d->px.rgba) {
+            float tall = mg.pinfo[d->a].tall = (float)d->px.h / d->px.w;
+            if (tall > 0.9f) mg.tall = tall;
+            mg.pinfo[d->a].w = d->total < 32767 ? d->total : 32767;
+          }
+          int bad = mg_bad_of(d->a), here = d->px.rgba != NULL;
+          if (!d->fine && here && bad >= 0) mg_bad[bad].tries = 0;
+          if (here && (d->fine || mg_place(d->a) >= 0)) {
+            here = stage_put(&mg_in.s, tex_new(d->px.w, d->px.h), &d->px);
+            mg_in.page = d->a; mg_in.how = d->b; mg_in.fine = d->fine;
+          }
+          if (!here && d->fine) fine_take(&vfine, NULL);
+          else if (!here) mg_failed(d->a, d->px.rgba ? "No memory for this page" : d->err);
         }
         free(d->px.rgba);
         break;
@@ -1416,28 +1478,25 @@ static void mg_turn(int d) {
   }
   if (np >= mg.npages) return; // (still coming)
   sfx(SFX_TICK);
-  // the slots slide along: what was next is now shown
-  if (d == 1) { release_tex(mg.ptex[0]); mg.ptex[0] = mg.ptex[1]; mg.ptex[1] = mg.ptex[2]; mg.ptex[2] = NULL; mg.ptex_page[0] = mg.ptex_page[1]; mg.ptex_page[1] = mg.ptex_page[2]; mg.ptex_page[2] = -1; }
-  else if (d == -1) { // (the one before: what was shown is now the next, nothing thrown away)
-    release_tex(mg.ptex[2]); mg.ptex[2] = mg.ptex[1]; mg.ptex[1] = mg.ptex[0]; mg.ptex[0] = NULL;
-    mg.ptex_page[2] = mg.ptex_page[1]; mg.ptex_page[1] = mg.ptex_page[0]; mg.ptex_page[0] = -1;
-  }
-  else if (d == 2) { // (two pages side by side: the third kept is now the first)
-    release_tex(mg.ptex[0]); release_tex(mg.ptex[1]); mg.ptex[0] = mg.ptex[2]; mg.ptex[1] = mg.ptex[2] = NULL;
-    mg.ptex_page[0] = mg.ptex_page[2]; mg.ptex_page[1] = mg.ptex_page[2] = -1;
-  }
-  else if (d == -2) { // (back a spread: what was shown is now the third)
-    release_tex(mg.ptex[1]); release_tex(mg.ptex[2]); mg.ptex[2] = mg.ptex[0]; mg.ptex[0] = mg.ptex[1] = NULL;
-    mg.ptex_page[2] = mg.ptex_page[0]; mg.ptex_page[0] = mg.ptex_page[1] = -1;
-  }
-  else { for (int k = 0; k < 3; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; } }
   mg.page = np;
-  mg.zoom = 1; mg.pan_x = mg.pan_y = 0;
-  mg.tall_top = 1;
+  mg_replace();
+  fine_drop(&vfine);
 }
-// The Comics tab's chapter, as the reader's pages: the page shown and the next two are kept (ptex)
-static vita2d_texture *mg_rd_tex(int k) { for (int i = 0; i < 3; i++) if (mg.ptex_page[i] == k && mg.ptex[i]) return mg.ptex[i]; return NULL; }
-static float mg_rd_aspect(int k) { (void)k; return 1.45f; }
+// The Comics tab's chapter, as the reader's pages: the page shown and those around it are kept (ptex)
+static vita2d_texture *mg_rd_tex(int k) { int p = mg_place(k); return p >= 0 && mg.ptex_page[p] == k ? mg.ptex[p] : NULL; }
+static float mg_rd_aspect(int k) { return k >= 0 && k < mg.npages && mg.pinfo[k].tall > 0 ? mg.pinfo[k].tall : mg.tall; }
+static int mg_rd_own(int k) { return k >= 0 && k < mg.npages ? mg.pinfo[k].w : 0; }
+static const char *mg_rd_why(int k) { int b = mg_bad_of(k); return b >= 0 ? mg_bad[b].err : NULL; }
+static void mg_rd_finer(int k, int w, int h) {
+  static int asks;
+  if (k != mg.page || k >= mg.npages || !mg_rd_tex(k)) { vfine.w = 0; return; } // (itself first)
+  make_room((size_t)w * h * 4);
+  pthread_mutex_lock(&mgmx);
+  MJob *j = mg_put(MJ_PAGE, k, rd_how(0), mg.pages[k]);
+  if (j) { j->w = w; j->h = h; j->fine = vfine.ask = --asks; } // (below 0: never one of ask_big's)
+  pthread_cond_signal(&mgcv);
+  pthread_mutex_unlock(&mgmx);
+}
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
 static void mg_rd_close(void) { mg_free_pages(); screen = S_BOOK; }
@@ -1462,41 +1521,31 @@ static void draw_reader(void) {
     mg.pages_loading = 1;
     mg_push(MJ_PAGES, mg.book, mg.chapter, url);
   }
-  // the page shown and the next two, asked for
-  // (looked at when the page moves, and twice a second: not the queue under its lock every frame)
-  static int last_page = -1;
-  if (mg.npages && (mg.page != last_page || frame_no % 30 == 0)) {
-    last_page = mg.page;
-    pthread_mutex_lock(&mgmx);
-    int queued = 0;
-    for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind == MJ_PAGE) queued++;
-    pthread_mutex_unlock(&mgmx);
-    for (int k = 2; k >= 0 && queued < 3; k--) {
-      int p = mg.page + k;
-      static int asked[3] = {-1, -1, -1};
-      if (p < mg.npages && mg.ptex_page[k] != p && asked[k] != p + mg.chapter * 100000) { asked[k] = p + mg.chapter * 100000; mg_want_page(p, 0); }
-    }
-    // (and the three after those, their files fetched into memory ahead of time)
-    static int warm_asked = -1;
-    if (queued < 2 && warm_asked != mg.page + mg.chapter * 100000) {
-      warm_asked = mg.page + mg.chapter * 100000;
-      for (int k = 3; k <= 5; k++) if (mg.page + k < mg.npages) mg_push(MJ_PAGE, mg.page + k, 0, mg.pages[mg.page + k]);
+  // the pages wanted, asked for (looked over when something's changed, and twice a second: not the queue under its lock every frame)
+  {
+    static int last_page = -1, last_how;
+    int strip = LV_MSRC[mg.src].kind == MK_HWEBTOON, how = rd_how(strip), moved = mg.page != last_page || mg_look == 2;
+    if (mg_two != rd_two(strip)) { mg_two = !mg_two; mg_replace(); mg_look = 1; }
+    if (mg.npages && (moved || mg_look || how != last_how || frame_no % 30 == 0)) {
+      last_page = mg.page; last_how = how; mg_look = 0;
+      if (moved) strip_prefetch(mg.page);
+      mg_ask_pages(how);
     }
   }
   // the pages, read as the reading options say (reader.c): this chapter's, as they come
   static ComicSrc src;
   src.n = mg.pages_total > mg.npages ? mg.pages_total : mg.npages;
   if (src.n < 1) src.n = 1;
-  src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close;
+  src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.again = 1;
   src.title = mg.book >= 0 && mg.book < mg.nbooks ? mg.books[mg.book].title : "";
   src.strip = LV_MSRC[mg.src].kind == MK_HWEBTOON; // (webtoons: one long strip, as they're made)
+  char sl[64]; // (the save button's words)
+  if (msave_on) snprintf(sl, sizeof sl, "Saving %d / %d", msave_done, msave_total);
+  else snprintf(sl, sizeof sl, "Save %s  □", mg_chapters(mg.src) ? "chapter" : "gallery");
+  int sbw = text_w(15, sl) + 48;
+  src.room = sbw + 12;
   if (!mg.npages && mg.err[0]) { text_center(W / 2, H / 2, ACC2, 16, mg.err); if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); mg_rd_close(); } return; }
   if (comic_reader(&src)) return;
-  // (zoomed in: the page again at twice the screen, once)
-  static int hi_page = -1;
-  vita2d_texture *t = mg.ptex_page[0] == mg.page ? mg.ptex[0] : NULL;
-  if (rd.zoom > 1.25f && hi_page != mg.page && t && vita2d_texture_get_width(t) <= W) { hi_page = mg.page; mg_want_page(mg.page, 1); }
-  if (rd.zoom < 1.01f) hi_page = -1;
   // (made available offline from the book: its own screen over the reader while it saves, a bar and a
   //  ring and the page it's on; done, back to the book by itself)
   if (msave_from_book) {
@@ -1528,14 +1577,11 @@ static void draw_reader(void) {
   }
   // the save button, with the controls (or □)
   if (!ro_open && (frame_no < rd.chrome_until || msave_on)) {
-    char sl[64];
-    if (msave_on) snprintf(sl, sizeof sl, "Saving %d / %d", msave_done, msave_total);
-    else snprintf(sl, sizeof sl, "Save %s  □", mg_chapters(mg.src) ? "chapter" : "gallery");
-    int bw = text_w(15, sl) + 48, bx = W - 124 - bw;
-    rrect(bx, 10, bw, 40, 20, RGBA(0, 0, 0, 170));
+    int bx = W - 124 - sbw;
+    rrect(bx, 10, sbw, 40, 20, RGBA(0, 0, 0, 170));
     if (msave_on) spinner(bx + 22, 30, 8); else icon("plus", bx + 22, 30, TEXT);
     text(bx + 38, 36, TEXT, 15, sl);
-    if (hit(bx, 6, bw, 48)) { in.tap = 0; if (!msave_on) msave_start(); }
+    if (hit(bx, 6, sbw, 48)) { in.tap = 0; if (!msave_on) msave_start(); }
   }
   if ((in.pressed & SCE_CTRL_SQUARE) && !msave_on && !ro_open) msave_start();
 }

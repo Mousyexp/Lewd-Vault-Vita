@@ -118,4 +118,4 @@ static void view_leave(void) {
 static void fmt_time(uint64_t ms, char *o, size_t n) { int s = (int)(ms / 1000); snprintf(o, n, "%d:%02d", s / 60, s % 60); }
 
 static int tall_fit; static float tall_my;
-static int lv_por; static float lv_mx, lv_my, lv_mag = 1, lv_aw = W, lv_ah = H; // (how the full view shows this one: viewopt.c)
+static int lv_por; static float lv_mx, lv_my, lv_aw = W, lv_ah = H; // (how the full view shows this one: viewopt.c)

@@ -65,6 +65,7 @@ typedef struct {
   int cut; // (a video that broke off for good, most of it there)
   int seq; // (which save: WSave's)
   int ah;  // (a preview: the height it was asked for at)
+  int fine; // (a sample: made again for wfine, its ask; 0: the one to show)
 } WDone;
 static WDone wdone[24];
 static int nwdone;
@@ -157,8 +158,8 @@ static int video_file_ok(const char *path, long long least, char *why, size_t ca
   return 1;
 }
 
-// the full view's job: a sample to fetch (hires: made again bigger, from the copy of its bytes in raw)
-static struct { int post, gen, hires, site; uint8_t *raw; size_t rawn; } big_job = {.post = -1, .site = -1};
+// the full view's job: a sample to fetch (or one made again at another size, from the copy of its bytes in raw)
+static struct { int post, gen, site, w, h, fine; uint8_t *raw; size_t rawn; } big_job = {.post = -1, .site = -1}; // (w x h: made to fit in it; fine: wfine's ask, from the bytes in raw)
 // the search a page is for, copied when asked (the settings may change while it loads)
 static struct { int site, ratings, sort, span; char q[128], key[200], hidden[512]; } job_q;
 static int saving;
@@ -921,10 +922,10 @@ static void *sample_main(void *arg) {
       free(b);
       continue;
     }
-    int p = big_job.post, gen = big_job.gen, hires = big_job.hires, site = big_job.site >= 0 && big_job.site < LV_NSITES ? big_job.site : job_q.site;
+    int p = big_job.post, gen = big_job.gen, bw = big_job.w, bh = big_job.h, fine = big_job.fine, site = big_job.site >= 0 && big_job.site < LV_NSITES ? big_job.site : job_q.site;
     uint8_t *raw = big_job.raw; size_t rawn = big_job.rawn;
     LvPost post;
-    big_job.post = -1; big_job.hires = 0; big_job.raw = NULL;
+    big_job.post = -1; big_job.fine = 0; big_job.raw = NULL;
     int have = p >= 0 && p < nposts;
     if (have) post_copy(&posts[p], &post);
     int site_kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1;
@@ -937,6 +938,7 @@ static void *sample_main(void *arg) {
     memset(&d, 0, sizeof d);
     d.post = p;
     d.gen = gen;
+    d.fine = fine;
     {
       d.kind = WD_SAMPLE;
       int video = lv_post_is_video(&post);
@@ -944,8 +946,8 @@ static void *sample_main(void *arg) {
       uint8_t *b = NULL;
       size_t n = 0;
       int st;
-      if (hires && raw) {
-        // zoomed in: the sample again, from the bytes already here, at up to 1920 px
+      if (fine) {
+        // the sample again at another size, from the bytes already here
         b = raw; raw = NULL; n = rawn;
         st = 200;
       } else if (video) {
@@ -987,8 +989,8 @@ static void *sample_main(void *arg) {
         snprintf(d.ext, sizeof d.ext, "%s", post.ext);
       } else {
         d.a = b; d.an = n;
-        if (hires && !heap_room(48u << 20)) hires = 0; // (memory short: the screen's size, not 1920)
-        if (lv_decode(b, n, hires ? 1920 : W, hires ? 1920 : H, &d.px) != 0) {
+        if (!heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (memory short: the screen's size at most)
+        if (lv_decode(b, n, bw, bh, &d.px) != 0) {
           // (a GIF, or something else the Vita can't decode: the preview stands in)
           snprintf(d.err, sizeof d.err, "%s", !strcmp(post.ext, "gif") ? "GIF: the preview is shown" : "This picture can't be shown");
         }
@@ -1183,6 +1185,7 @@ static void web_more(void) {
 static int wv_back = S_WEB;  // (where the full view goes back to: the grid, or the video browser)
 static int wv;               // the post shown
 static vita2d_texture *wv_tex;
+static Stage wv_in; static int wv_in_fine; // (it, or its copy at another size (wfine), on its way into its texture)
 static int wv_tex_post = -1, wv_loading, wv_failed;
 static char wv_err[96];
 static uint8_t *wv_raw;      // the sample's bytes (for a save)
@@ -1297,7 +1300,7 @@ static void wv_drop(void) {
   //  A save goes on: its cancel is its own)
   pthread_mutex_lock(&wmx);
   big_cancel = 1;
-  if (big_job.post >= 0) { big_job.post = -1; free(big_job.raw); big_job.raw = NULL; big_job.hires = 0; }
+  if (big_job.post >= 0) { big_job.post = -1; free(big_job.raw); big_job.raw = NULL; big_job.fine = 0; }
   pthread_mutex_unlock(&wmx);
   if (wv_vid && wv_vid_post >= 0 && wv_vid_post < nposts && wv_resume_to < 0)
     wres_note(wres_key(&posts[wv_vid_post]), lv_video_pos(wv_vid), lv_video_duration(wv_vid));
@@ -1309,6 +1312,8 @@ static void wv_drop(void) {
   plain_wipe_ask();
   wv_stream = NULL;
   wv_asked = 0;
+  stage_drop(&wv_in);
+  fine_drop(&wfine);
   release_tex(wv_tex);
   wv_tex = NULL;
   wv_tex_post = -1;
@@ -1323,6 +1328,28 @@ static void wv_drop(void) {
   wv_raw = NULL;
   wv_rawn = 0;
   wv_raw_post = -1;
+}
+// The one at hand (t), or a copy made at exactly the size it's about to be drawn at (dw x dh)
+static vita2d_texture *wv_exact(vita2d_texture *t, float dw, float dh) {
+  static int asks;
+  if (!t || t != wv_tex || wv_tex_post != wv) return t;
+  float tw = vita2d_texture_get_width(t);
+  int w, h;
+  if (!wv_in.t && wv_raw_post == wv && wv_raw && fine_due(&wfine, wv + 1, tw, dw, dh, posts[wv].width, &w, &h)) {
+    make_room((size_t)w * h * 4);
+    uint8_t *copy = malloc(wv_rawn);
+    if (copy) {
+      memcpy(copy, wv_raw, wv_rawn);
+      pthread_mutex_lock(&wmx);
+      free(big_job.raw);
+      big_job.post = wv; big_job.gen = wgen; big_job.w = w; big_job.h = h; big_job.raw = copy; big_job.rawn = wv_rawn;
+      big_job.fine = wfine.ask = ++asks;
+      pthread_cond_broadcast(&wcv);
+      pthread_mutex_unlock(&wmx);
+    }
+  }
+  vita2d_texture *f = fine_tex(&wfine, wv + 1, tw, dw);
+  return f ? f : t;
 }
 static void wv_show(int k) {
   if (!nposts) return;
@@ -1339,6 +1366,8 @@ static void wv_show(int k) {
   pf_want = -1;
   big_job.post = wv;
   big_job.gen = wgen;
+  free(big_job.raw); big_job.raw = NULL; big_job.fine = 0;
+  view_box(lv_post_is_video(&posts[wv]), posts[wv].width, posts[wv].height, &big_job.w, &big_job.h);
   // (its own site: a video site's post is its page, the MP4 read from it; left at 0, every video was
   //  taken for the first site's and its page downloaded as the video: "the site sent a page")
   big_job.site = posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : job_q.site;
@@ -1697,6 +1726,12 @@ static const char *save_category(void) {
 }
 
 static void web_take_results(void) {
+  // (the full view's picture: copied into its texture a slice a frame, then shown)
+  if (wv_in.t) {
+    vita2d_texture *t = stage_step(&wv_in, sceKernelGetProcessTimeWide(), wv_in_fine ? 2000 : 4000);
+    if (t && wv_in_fine) fine_take(&wfine, t);
+    else if (t) { release_tex(wv_tex); wv_tex = t; wv_tex_post = wv; }
+  }
   dl_tick();
   if (trail_frames) { trail_frames--; save_trail(0, "main: a frame on, screen %d, %d items", screen, vault.n); } // (after a save: the frames after it)
   if (!page_ready.ready && !nwdone) return; // (nothing come: no lock taken, a look at two numbers)
@@ -1782,6 +1817,10 @@ static void web_take_results(void) {
         if (s >= 0) wslot_of[d->post] = (short)s;
         wstate[d->post] = s >= 0 || tray_pic(&web_tray, wslot_of, d->post) ? 2 : web_tray.sheet[0] ? 0 : 3; // (no room this moment: asked for again)
       }
+    } else if (d->kind == WD_SAMPLE && d->fine) {
+      if (d->fine != wfine.ask) {} // (another picture's shown by now)
+      else if (d->px.rgba && !wv_in.t && stage_put(&wv_in, screen_tex(1, d->px.w, d->px.h), &d->px)) wv_in_fine = 1;
+      else fine_take(&wfine, NULL);
     } else if (d->kind == WD_SAMPLE) {
       if (d->post == wv) {
         wv_loading = 0;
@@ -1790,7 +1829,7 @@ static void web_take_results(void) {
           if (nx >= 0 && nx < nposts && ahead_ok() && !lv_post_is_video(&posts[nx]) && pf_post != nx && pf_busy != nx) { pthread_mutex_lock(&wmx); pf_want = nx; pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); } }
         if (d->cut) say("The download broke off: it plays as far as it came");
         if (d->err[0]) { snprintf(wv_err, sizeof wv_err, "%s", d->err); wv_failed = !(d->px.rgba); }
-        if (d->px.rgba) { release_tex(wv_tex); wv_tex = screen_upload(1, &d->px); wv_tex_post = d->post; }
+        if (d->px.rgba) { stage_drop(&wv_in); wv_in_fine = 0; stage_put(&wv_in, screen_tex(1, d->px.w, d->px.h), &d->px); }
         free(wv_raw);
         wv_raw = d->a; d->a = NULL;
         wv_rawn = d->an;
@@ -3732,8 +3771,11 @@ static void draw_save_wizard(void) {
   const int PW = 360;
   rrect(0, 0, PW, H, 0, RGBA(0, 0, 0, 255));
   if (t) {
-    float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t), sc = fminf((PW - 24) / tw, (H - 24) / th);
-    vita2d_draw_texture_scale(t, PW / 2 - tw * sc / 2, H / 2 - th * sc / 2, sc, sc);
+    float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t), sc = fminf((PW - 24) / tw, (H - 24) / th), dw = tw * sc, dh = th * sc;
+    t = wv_exact(t, dw, dh);
+    tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t);
+    if (own_size(tw, th, dw, dh)) { dw = tw; dh = th; }
+    vita2d_draw_texture_scale(t, roundf(PW / 2 - dw / 2), roundf(H / 2 - dh / 2), dw / tw, dh / th);
   } else spinner(PW / 2, H / 2, 20);
   // the step's place: four dots, and its name
   int x0 = PW + 36, xr = W - 30;
@@ -3934,7 +3976,7 @@ static void wv_labels(const char **l1, const char **l2) {
   *l1 = fav_find(0, p->page) >= 0 ? "\u2665 Favorite" : "\u2661 Favorite";
   *l2 = saved ? "\u2713 Offline" : is_saving(p) ? "Saving\u2026" : "\u2193 Offline";
 }
-static int wv_por; static float wv_mx, wv_my, wv_mag = 1, wv_aw = W, wv_ah = H; // (how the full view shows this one: viewopt.c)
+static int wv_por; static float wv_mx, wv_my, wv_aw = W, wv_ah = H; // (how the full view shows this one: viewopt.c)
 // (a button's key on the Vita: a small black disc with the green triangle, as on the pad; r its radius)
 static void tri_badge(float bx, float by, float r, int a) {
   circle(bx, by + 1.5f, r + 1, RGBA(0, 0, 0, a / 2));
@@ -4377,20 +4419,26 @@ static void draw_webview(void) {
   int isv = lv_post_is_video(p);
   view_tall = p->height > p->width * 1.15f;
   if (wv_vid && lv_video_width(wv_vid) > 0) view_tall = lv_video_height(wv_vid) > lv_video_width(wv_vid) * 1.15f; // (a video: its own frames' shape)
-  wv_por = view_portrait(isv); wv_mx = wv_my = 0; wv_mag = 1;
+  wv_por = view_portrait(isv); wv_mx = wv_my = 0;
   wv_aw = wv_por ? avail_h : W; wv_ah = wv_por ? W : avail_h;
   if (t) {
     float tw = is_frame ? lv_video_width(wv_vid) : vita2d_texture_get_width(t);
     float th = is_frame ? lv_video_height(wv_vid) : vita2d_texture_get_height(t);
     float sx, sy;
-    wv_mag = view_fit(view_mode(isv), tw, th, is_frame ? tw : p->width, is_frame ? th : p->height, wv_aw, wv_ah, &sx, &sy);
+    view_fit(view_mode(isv), tw, th, is_frame ? tw : p->width, is_frame ? th : p->height, wv_aw, wv_ah, &sx, &sy);
     sx *= wzoom; sy *= wzoom;
     float dw = tw * sx, dh = th * sy;
+    if (!is_frame && !whero.closing && whero.drag <= 0) {
+      t = wv_exact(t, dw, dh);
+      tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t); sx = dw / tw; sy = dh / th;
+    }
+    if (own_size(tw, th, dw, dh)) { sx = sy = 1; dw = tw; dh = th; } // (each of its pixels one of the screen's)
     float mx = fmaxf(0, (dw - wv_aw) / 2), my = fmaxf(0, (dh - wv_ah) / 2);
     wv_mx = mx; wv_my = my;
     wpan_x = fminf(mx, fmaxf(-mx, wpan_x));
     wpan_y = fminf(my, fmaxf(-my, wpan_y));
     float x = (W - dw) / 2 + wpan_x + wswipe, y = (avail_h - dh) / 2 + wpan_y;
+    if (sx == 1 && sy == 1) { x = roundf(x); y = roundf(y); }
     if (wv_por) {
       view_draw(t, 1, tw, th, wpan_x + wswipe, wpan_y, sx, sy, avail_h, RGBA(255, 255, 255, 255));
       if (is_frame) view_mix(wv_vid, 1, tw, th, wpan_x + wswipe, wpan_y, sx, sy, avail_h);
@@ -4437,22 +4485,6 @@ static void draw_webview(void) {
   }
   if (wv_err[0]) text_center(W / 2, (int)avail_h - 50, ACC2, 15, wv_err);
 
-  // (zoomed in past 1.25x: the sample decoded again at up to 1920 px, from the bytes already here)
-  static int wv_hi_post = -1;
-  if (wv_hi_post >= 0 && wv_hi_post != wv) wv_hi_post = -1;
-  if (wzoom * wv_mag > 1.25f && wv_hi_post != wv && wv_tex_post == wv && wv_raw_post == wv && wv_raw && !lv_post_is_video(p)) {
-    make_room(16u << 20); // (a sharper copy: room first)
-    uint8_t *copy = malloc(wv_rawn);
-    if (copy) {
-      memcpy(copy, wv_raw, wv_rawn);
-      pthread_mutex_lock(&wmx);
-      free(big_job.raw);
-      big_job.post = wv; big_job.gen = wgen; big_job.site = posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : job_q.site; big_job.hires = 1; big_job.raw = copy; big_job.rawn = wv_rawn;
-      pthread_cond_broadcast(&wcv);
-      pthread_mutex_unlock(&wmx);
-      wv_hi_post = wv;
-    }
-  }
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over it)
   // --- touch: swipe, pinch, drag when zoomed, tap for the controls ---
   static float pd0, z0;

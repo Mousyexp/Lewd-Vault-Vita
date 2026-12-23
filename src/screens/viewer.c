@@ -271,6 +271,7 @@ static void account_time(void) {
   view_started = 0;
 }
 static void vhero_reset(void);
+static int lib_reading_comic(void), lc_coming(int item); // (reader.c)
 static void show_item(int k) {
   vhero_reset(); // (a new one: not mid-swipe)
   account_time();
@@ -284,7 +285,7 @@ static void show_item(int k) {
   LvItem *it = &vault.items[shown[vk]];
   zoom = 1; pan_x = pan_y = 0;
   tall_top = 1; tall_v = 0;
-  big_hi_item = -1;
+  fine_drop(&vfine);
   mo_x = (rnd() % 2001) / 1000.0f - 1; mo_y = (rnd() % 2001) / 1000.0f - 1;
   char now[40];
   now_iso(now, sizeof now);
@@ -299,7 +300,7 @@ static void show_item(int k) {
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
     else if (is_video(it)) vopen_fail_gen = vopen_gen; // (nothing here plays it)
   }
-  ask_big(shown[vk]);
+  if (!lib_reading_comic() || !lc_coming(shown[vk])) ask_big(shown[vk]);
 }
 // The full views' back button (the Library's and the Browser's): a round glass button with the back
 // arrow, big enough for a thumb, the whole corner answering a tap

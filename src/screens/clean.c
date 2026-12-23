@@ -12,6 +12,8 @@ static int cl_confirm;
 static float cl_fly_x, cl_fly_y, cl_fly_t;
 static int cl_fly_item = -1;
 
+#define CL_PW (W - 160) // (the most room its picture has)
+#define CL_PH (H - 130)
 static float *cl_score;
 static int cmp_clean(const void *a, const void *b) {
   float x = cl_score[*(const int *)a], y = cl_score[*(const int *)b];
@@ -106,11 +108,12 @@ static void draw_clean(void) {
     float f = cl_swipe / 300.0f;
     if (t) {
       float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-      float s = fminf((W - 160) / tw, (H - 130) / th);
+      float s = fminf(CL_PW / tw, CL_PH / th), cx = W / 2 + cl_swipe, cy = H / 2 - 20 + fminf(0, cl_swipe_y) + fabsf(cl_swipe) * 0.1f;
       // (the one behind moves up into the gap as the last one flies off: from smaller and lower, to its place)
       float up = cl_fly_item >= 0 && cl_fly_t < 1 ? cl_fly_t : 1; up = 1 - (1 - up) * (1 - up);
+      if (up == 1 && fabsf(cl_swipe) < 0.5f && fabsf(cl_swipe_y) < 0.5f && own_size(tw, th, tw * s, th * s)) { s = 1; f = 0; cx = on_px(W / 2, tw); cy = on_px(H / 2 - 20, th); }
       s *= 0.86f + 0.14f * up;
-      vita2d_draw_texture_scale_rotate(t, W / 2 + cl_swipe, H / 2 - 20 + fminf(0, cl_swipe_y) + fabsf(cl_swipe) * 0.1f + (1 - up) * 24, s, s, f * 0.25f);
+      vita2d_draw_texture_scale_rotate(t, cx, cy + (1 - up) * 24, s, s, f * 0.25f);
     } else spinner(W / 2 + cl_swipe, H / 2, 22);
     if (cl_swipe < -20) { int a = (int)fminf(220, -cl_swipe * 1.4f); text_center(W / 2 - 300, H / 2, RGBA(240, 80, 90, a), 30, "LET GO"); }
     if (cl_swipe > 20) { int a = (int)fminf(220, cl_swipe * 1.4f); text_center(W / 2 + 300, H / 2, RGBA(90, 220, 140, a), 30, "KEEP"); }

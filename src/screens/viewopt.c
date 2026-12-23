@@ -28,20 +28,51 @@ static int view_mode(int video) { return video ? cfg.vfit : cfg.ifit; }
 static int view_tall; // (the picture shown is taller than wide: the full views set it before asking)
 // (Portrait: a tall picture or video turned a quarter so it runs along the screen's length and is
 //  shown bigger, the Vita held on its side; a wide one stays as it is, it already fills the screen)
-static int view_portrait(int video) { return view_tall && ((video ? cfg.vorient == 1 : cfg.iorient == 1) || cfg.autorot); }
+static int view_turned(int video, int tall) { return tall && ((video ? cfg.vorient == 1 : cfg.iorient == 1) || cfg.autorot); }
+static int view_portrait(int video) { return view_turned(video, view_tall); }
 
 // The scale for a texture tw x th whose own pixels are ow x oh (0: not known), into a space aw x ah
-// (the view's own: across and down as it's held). Returns how much bigger than "fit" that is.
-static float view_fit(int mode, float tw, float th, float ow, float oh, float aw, float ah, float *sx, float *sy) {
+// (the view's own: across and down as it's held).
+static void view_fit(int mode, float tw, float th, float ow, float oh, float aw, float ah, float *sx, float *sy) {
   float fit = fminf(aw / tw, ah / th), s = fit;
   switch (mode) {
     case VF_FILL: s = fmaxf(aw / tw, ah / th); break;
     case VF_ORIG: s = ow > 0 && oh > 0 ? ow / tw : fit; break; // (each of its own pixels a screen pixel)
     case VF_WIDTH: s = aw / tw; break;
-    case VF_STRETCH: *sx = aw / tw; *sy = ah / th; return fmaxf(*sx, *sy) / fit;
+    case VF_STRETCH: *sx = aw / tw; *sy = ah / th; return;
   }
   *sx = *sy = s;
-  return s / fit;
+}
+// The size a picture of iw x ih of its own pixels (0: not known) is made at: as big as it's shown, so each of
+// its pixels is one of the screen's. (It's never made bigger than it is.)
+static void view_box(int video, int iw, int ih, int *w, int *h) {
+  int por = view_turned(video, ih > iw * 1.15f), mode = view_mode(video);
+  float aw = por ? H : W, ah = por ? W : H;
+  *w = (int)aw; *h = (int)ah;
+  if (iw < 1 || ih < 1) return;
+  float s = mode == VF_WIDTH ? aw / iw : mode == VF_FILL ? fmaxf(aw / iw, ah / ih) : mode == VF_ORIG ? fminf(1, 1920.0f / (iw > ih ? iw : ih)) : 0;
+  if (s > 0) { *w = (int)fminf(4096, iw * s + 0.5f); *h = (int)fminf(4096, ih * s + 0.5f); }
+}
+// ... and a picture of the vault, on the screen it's for
+static void big_box(int item, int *w, int *h) {
+  *w = W; *h = H;
+  if (item < 0 || item >= vault.n) return;
+  const LvItem *it = &vault.items[item];
+  if (screen == S_CLEAN) { *w = CL_PW; *h = CL_PH; }
+  else if (!slideshow && is_comic(item)) rd_box(rd_how(0), it->width > 0 ? (float)it->height / it->width : 0, w, h);
+  else {
+    view_box(is_video(it), it->width, it->height, w, h);
+    if (is_tall(it) && cfg.ifit == VF_FIT && *w == W) *h = 4096; // (a tall page: the screen's width, scrolled down)
+  }
+}
+// The one at hand (t), or a copy made at exactly the size it's about to be drawn at (dw x dh)
+static vita2d_texture *big_exact(vita2d_texture *t, float dw, float dh) {
+  int k = shown[vk], w, h;
+  if (!t || t != big_tex || big_item != k) return t;
+  float tw = vita2d_texture_get_width(t);
+  if (big_pref_item < 0 && fine_due(&vfine, k + 1, tw, dw, dh, vault.items[k].width, &w, &h)) { make_room((size_t)w * h * 4); ask_fine(&vfine, k, w, h); }
+  vita2d_texture *f = fine_tex(&vfine, k + 1, tw, dw);
+  return f ? f : t;
 }
 // Draws t (tw x th of it shown: a video's frame can be a bigger texture) at its scale, its centre
 // moved by (ox, oy) in the view's space; in portrait the view's across is the screen's down (turned
@@ -49,7 +80,9 @@ static float view_fit(int mode, float tw, float th, float ow, float oh, float aw
 static void view_draw(vita2d_texture *t, int por, float tw, float th, float ox, float oy, float sx, float sy, float area_h, unsigned tint) {
   if (!por) { vita2d_draw_texture_tint_part_scale(t, (W - tw * sx) / 2 + ox, (area_h - th * sy) / 2 + oy, 0, 0, tw, th, sx, sy, tint); return; }
   // (rotated around the cropped (0..tw, 0..th) sub-rectangle's center)
-  vita2d_draw_texture_part_tint_scale_rotate(t, W / 2.0f - oy, area_h / 2.0f + ox, 0, 0, tw, th, sx, sy, 1.5707963f, tint);
+  float cx = W / 2.0f - oy, cy = area_h / 2.0f + ox;
+  if (sx == 1 && sy == 1) { cx = on_px(cx, th); cy = on_px(cy, tw); }
+  vita2d_draw_texture_part_tint_scale_rotate(t, cx, cy, 0, 0, tw, th, sx, sy, 1.5707963f, tint);
 }
 // (a video's picture has been drawn so, or at (x, y): the one mixed into it on this screen, over it)
 static void view_mix(LvVideo *v, int por, float tw, float th, float x, float y, float sx, float sy, float area_h) {

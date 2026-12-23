@@ -274,7 +274,9 @@ static void *worker(void *arg) {
     int full = ndone >= (int)(sizeof done / sizeof *done);
     int my_vgen = vgen;
     pthread_mutex_unlock(&mx);
-    if (full) { sceKernelDelayThread(4000); pthread_mutex_lock(&mx); if (!big && my_vgen == vgen && item < vault.n) tstate[item] = 0; pthread_mutex_unlock(&mx); continue; }
+    if (full) { sceKernelDelayThread(4000); pthread_mutex_lock(&mx); if (!big && my_vgen == vgen && item < vault.n) tstate[item] = 0;
+      if (big && big_ask.item < 0) { big_ask.item = item; big_ask.gen = gen; big_ask.max_w = mw; big_ask.max_h = mh; } // (nor is this one lost: a moment later)
+      pthread_mutex_unlock(&mx); continue; }
     LvPixels px = {0};
     int r = -1;
     ThumbSnap ts;

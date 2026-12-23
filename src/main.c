@@ -662,7 +662,7 @@ int main(void) {
 #ifdef LV_TESTKIT
     tk_frame_end((sceKernelGetProcessTimeWide() - frame_t0) / 1000.0f, frame_len_ms);
 #endif
-    scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); // (drawn, or may have been: not written over for two frames)
+    scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); scr_stamp(vfine.t); scr_stamp(wfine.t); // (drawn, or may have been: not written over for two frames)
     vita2d_end_drawing();
     vita2d_common_dialog_update();
     // (idle: nothing pressed, touched or moving for two seconds (a fling's slow end long over), and nothing playing: a frame

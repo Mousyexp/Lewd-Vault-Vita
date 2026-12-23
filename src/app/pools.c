@@ -118,8 +118,8 @@ static vita2d_texture *upload(const LvPixels *px);
 static void free_later(vita2d_texture *t);
 
 // Screen-size pictures (the full views'): copied into one of three buffers made once, a view of exactly
-// the picture's size onto it (no GPU memory made or freed per picture). Never one the GPU may still draw
-// or one still shown; larger ones (zoomed in), and any when all three are busy, get a texture of their own.
+// the picture's size onto it, wide or tall (no GPU memory made or freed per picture). Never one the GPU may
+// still draw or one still shown; larger ones, and any when all three are busy, get a texture of their own.
 static vita2d_texture *scr_buf[6];
 static vita2d_texture scr_view[6];
 static int scr_next[2];
@@ -131,9 +131,10 @@ static void scr_uncache(const vita2d_texture *v);
 static int is_view(const vita2d_texture *t) { return t >= scr_view && t < scr_view + 6; }
 static void release_tex(vita2d_texture *t) { if (t && !is_view(t)) free_later(t); }
 // set: 0 the Library's full view, 1 the Browser's
-static vita2d_texture *screen_upload(int set, const LvPixels *px) {
-  if (!px->rgba || px->w <= 0 || px->h <= 0) return NULL;
-  if (px->w > W || px->h > H) return upload(px);
+static vita2d_texture *screen_tex(int set, int w, int h) {
+  if (w <= 0 || h <= 0) return NULL;
+  unsigned stride = (((unsigned)w + 7) & ~7u) * 4;
+  if ((size_t)stride * h > (size_t)W * H * 4) return tex_new(w, h);
   // (a buffer drawn this frame or the last may still be read by the GPU, and one still shown or fading
   //  is never written; one only kept in a cache is taken back from it; none free: a texture of its own)
   int k = -1, kc = -1;
@@ -145,24 +146,84 @@ static vita2d_texture *screen_upload(int set, const LvPixels *px) {
     if (kc < 0) kc = c;
   }
   if (k < 0) k = kc;
-  if (k < 0) return upload(px);
+  if (k < 0) return tex_new(w, h);
   scr_next[set] = (k - set * 3 + 1) % 3;
   if (scr_buf[k]) scr_uncache(&scr_view[k]);
   if (!scr_buf[k]) {
     scr_buf[k] = tex_new(W, H);
-    if (!scr_buf[k]) return upload(px);
+    if (!scr_buf[k]) return tex_new(w, h);
   }
-  unsigned stride = vita2d_texture_get_stride(scr_buf[k]);
-  uint8_t *d = vita2d_texture_get_datap(scr_buf[k]);
-  for (int y = 0; y < px->h; y++) memcpy(d + (size_t)y * stride, px->rgba + (size_t)y * px->w * 4, (size_t)px->w * 4);
   vita2d_texture *v = &scr_view[k];
   *v = *scr_buf[k];
-  sceGxmTextureInitLinearStrided(&v->gxm_tex, d, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, px->w, px->h, stride);
-  sceGxmTextureSetMinFilter(&v->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetMagFilter(&v->gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureInitLinearStrided(&v->gxm_tex, vita2d_texture_get_datap(scr_buf[k]), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, stride);
+  scr_used[k] = frame_no; // (spoken for while it's being filled)
   return v;
 }
-static int big_item = -1, big_gen, big_failed;
+// A picture on its way into its texture, some rows a frame: a comic's page as wide as the screen is 5 MB,
+// and copied in one go it held a frame up.
+typedef struct { LvPixels px; vita2d_texture *t; int row; } Stage;
+// Into t; the pixels are its own from then on. 0: no texture to be had, and they're still the caller's.
+static int stage_put(Stage *s, vita2d_texture *t, LvPixels *px) {
+  if (!t) return 0;
+  *s = (Stage){*px, t, 0};
+  px->rgba = NULL;
+  return 1;
+}
+// More of it, until `us` have gone since t0: its texture once it's whole (the caller's then), NULL before.
+static vita2d_texture *stage_step(Stage *s, uint64_t t0, unsigned us) {
+  if (!s->t) return NULL;
+  const LvPixels *px = &s->px;
+  uint8_t *d = vita2d_texture_get_datap(s->t);
+  size_t stride = (((size_t)px->w + 7) & ~(size_t)7) * 4, row = (size_t)px->w * 4;
+  scr_stamp(s->t);
+  while (s->row < px->h) {
+    int end = s->row + 32 < px->h ? s->row + 32 : px->h;
+    for (int y = s->row; y < end; y++) memcpy(d + y * stride, px->rgba + y * row, row);
+    s->row = end;
+    if (end < px->h && sceKernelGetProcessTimeWide() - t0 > us) return NULL;
+  }
+  vita2d_texture *t = s->t;
+  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  free(s->px.rgba);
+  memset(s, 0, sizeof *s);
+  return t;
+}
+static void stage_drop(Stage *s) { if (s->t) { release_tex(s->t); free(s->px.rgba); memset(s, 0, sizeof *s); } }
+// The picture shown, made again at exactly the size it's drawn at: zoomed in, or small above its details.
+// Asked for once it has been that size a moment, and drawn while it is.
+typedef struct { vita2d_texture *t; int key, w, h, ask, still; unsigned at; float was, tw; } Fine; // (key: whose, from 1; w x h: the size asked for, at: when, ask: not here yet)
+static Fine vfine, wfine; // (the Library's full view's, and the comic reader's; the Browser's)
+static void fine_drop(Fine *f) { release_tex(f->t); memset(f, 0, sizeof *f); }
+static void fine_take(Fine *f, vita2d_texture *t) {
+  f->ask = 0;
+  if (t && fabsf(vita2d_texture_get_width(t) - f->tw) <= 1) release_tex(t); // (no bigger to be had: the one at hand does)
+  else if (t) { release_tex(f->t); f->t = t; }
+}
+static int fine_busy(const Fine *f) { return f->ask && frame_no - f->at < 600; }
+// 1: time to ask for one, w x h. For a picture drawn dw x dh from a texture tw wide, its own pixels ow across (0: not known).
+static int fine_due(Fine *f, int key, float tw, float dw, float dh, int ow, int *w, int *h) {
+  if (f->key != key) { fine_drop(f); f->key = key; }
+  f->still = fabsf(dw - f->was) < 0.3f ? f->still + 1 : 0;
+  f->was = dw;
+  if (f->still < 10 || fine_busy(f) || dw < 8 || dh < 8) return 0;
+  float s = fminf(1, fminf(2048 / dw, 2048 / dh)); // (no bigger than it is itself, nor than 16 MB)
+  if (ow > 0 && dw * s > ow) s = ow / dw;
+  *w = (int)(dw * s + 0.5f); *h = (int)(dh * s + 0.5f);
+  if (abs(*w - (int)tw) <= 1 || abs(*w - f->w) <= 1) return 0; // (the one at hand is that big, or it was asked for)
+  f->w = *w; f->h = *h; f->at = frame_no; f->tw = tw;
+  return 1;
+}
+// It, when it's nearer that size than the one at hand is; else NULL.
+static vita2d_texture *fine_tex(const Fine *f, int key, float tw, float dw) {
+  if (!f->t || f->key != key) return NULL;
+  float fw = vita2d_texture_get_width(f->t);
+  return fabsf(dw - fw) <= 1 || (dw > tw + 1 && fw > tw) ? f->t : NULL;
+}
+// Drawn as big as it is (a pixel more or less is only rounding), a picture goes on whole pixels: half of
+// one over, each of its pixels was mixed with the next, and all of it was soft.
+static int own_size(float tw, float th, float dw, float dh) { return fabsf(dw - tw) <= 1 && fabsf(dh - th) <= 1; }
+static float on_px(float c, float n) { return roundf(c - n / 2) + n / 2; } // (the middle of n of them, moved onto whole ones)
+static int big_item = -1, big_gen, big_failed, big_lost; // (lost: let go while another screen was up: asked for again once it's back)
 // (the full view's pictures kept either side of the one shown: the one just left, and the next one,
 //  decoded ahead; going to either is instant, nothing loaded again)
 static vita2d_texture *bigc_tex[2]; static int bigc_item[2] = {-1, -1}; static int big_pref_item = -1, big_prefetching;
@@ -201,13 +262,38 @@ static vita2d_texture *thumb_of(int i) {
 }
 // (how far it has come up from its loading card: 0 just come, 1 a moment later)
 static float thumb_in(int i) { const Pic *p = tray_pic(&lib_tray, slot_of, i); return p && frame_no - p->at < 12 ? (frame_no - p->at) / 12.0f : 1; }
+// The full view's picture: on its way into its texture, and there (t NULL: it couldn't be read)
+static struct { Stage s; int item, gen, vgen; } big_in;
+static Fine *big_fine; static int big_fine_w, big_fine_h; // (whose finer copy ask_big was asked for last, and how big)
+static void big_here(int item, int gen, vita2d_texture *t) {
+  if (big_fine && big_fine->ask == gen) fine_take(big_fine, t);
+  else if (item == big_pref_item && gen == big_pref_gen) { // (the next one, fetched ahead: kept, not shown)
+    big_pref_item = -1;
+    if (t) bigc_put(item, t); else big_pref_bad = item;
+  } else if (gen == big_gen) {
+    if (xfade_wanted && big_tex && big_item != item) { release_tex(fade_tex); fade_tex = big_tex; fade_at = frame_no; }
+    else if (big_tex && big_item >= 0 && big_item != item) bigc_put(big_item, big_tex); // (the one before: kept)
+    else release_tex(big_tex);
+    big_tex = t;
+    big_item = item;
+    LOG("big %d: tex=%p\n", item, (void *)big_tex);
+    big_failed = !big_tex;
+  } else release_tex(t); // (another's asked for since)
+}
 static void take_results(void) {
+  if (big_in.s.t) {
+    // (one waited for gets more of the frame than one fetched ahead)
+    vita2d_texture *t = stage_step(&big_in.s, sceKernelGetProcessTimeWide(), big_in.gen == big_gen && big_pref_item < 0 ? 4000 : 2000);
+    if (t && (big_in.vgen != vgen || big_in.item >= vault.n)) release_tex(t); // (that vault is gone)
+    else if (t) big_here(big_in.item, big_in.gen, t);
+  }
   if (!ndone) return; // (nothing decoded since: no lock taken)
   pthread_mutex_lock(&mx);
   // (at most six a frame, two while the grid is flung fast: the rest the next, so a flood of them
   //  never holds a frame up; and none more once this frame has spent 3 ms on them)
   int cap = fabsf(scroll_v) > 30 ? 2 : 6;
   int n = ndone < cap ? ndone : cap;
+  for (int k = 0, big = big_in.s.t != NULL; k < n; k++) if (done[k].big && big++) n = k; // (the full view's one at a time)
   Done got[16];
   memcpy(got, done, n * sizeof *got);
   memmove(done, done + n, (ndone - n) * sizeof *done);
@@ -228,18 +314,9 @@ static void take_results(void) {
     }
     if (d->vgen != vgen || d->item >= vault.n) { free(d->px.rgba); continue; }
     if (d->big) {
-      if (d->item == big_pref_item && d->gen == big_pref_gen) { // (the next one, fetched ahead: kept, not shown)
-        big_pref_item = -1;
-        if (d->px.rgba) bigc_put(d->item, screen_upload(0, &d->px)); else big_pref_bad = d->item;
-      } else if (d->gen == big_gen) {
-        if (xfade_wanted && big_tex && big_item != d->item) { release_tex(fade_tex); fade_tex = big_tex; fade_at = frame_no; }
-        else if (big_tex && big_item >= 0 && big_item != d->item) bigc_put(big_item, big_tex); // (the one before: kept)
-        else release_tex(big_tex);
-        big_tex = d->px.rgba ? screen_upload(0, &d->px) : NULL;
-        big_item = d->item;
-        LOG("big %d: %dx%d tex=%p\n", d->item, d->px.w, d->px.h, (void *)big_tex);
-        big_failed = !big_tex;
-      }
+      int wanted = d->gen == big_gen || (d->item == big_pref_item && d->gen == big_pref_gen) || (big_fine && big_fine->ask == d->gen);
+      if (wanted && !(d->px.rgba && stage_put(&big_in.s, screen_tex(0, d->px.w, d->px.h), &d->px))) big_here(d->item, d->gen, NULL);
+      big_in.item = d->item; big_in.gen = d->gen; big_in.vgen = d->vgen;
     } else {
       Pic *had = tray_pic(&lib_tray, slot_of, d->item);
       int k2 = d->px.rgba ? tray_put(&lib_tray, d->item, &d->px, d->ah, d->coarse) : -1;
@@ -312,21 +389,22 @@ static void ask_thumbs(const int *items, int n) {
   if (fresh) pthread_cond_signal(&cv); // (the worker woken only when there's something for it)
   pthread_mutex_unlock(&mx);
 }
-static int big_hi, big_hi_item = -1;
 // The slideshow's next slide, known ahead so its picture is decoded before it's due (slideshow.c's session
 // order; shuffle's random one picked now and kept; else the next)
 static int ss_pre_k = -1, ss_pre_for = -1;
 static int slide_next_k(void);
 static int is_tall(const LvItem *it) { return it->width > 0 && it->height > it->width * 2.2f && strcmp(it->kind, "video"); }
+static void big_box(int item, int *w, int *h); // (the size it's shown at: viewopt.c)
 static void ask_big(int item) {
+  big_lost = 0;
   // (the one being fetched ahead, wanted now: it's shown as it comes, not asked for again from the start)
-  if (!big_hi && !big_prefetching && item >= 0 && big_pref_item == item && big_pref_gen == big_gen) {
+  if (!big_fine_w && !big_prefetching && item >= 0 && big_pref_item == item && big_pref_gen == big_gen) {
     pthread_mutex_lock(&mx); big_pref_item = -1; pthread_mutex_unlock(&mx);
     big_failed = 0;
     return;
   }
   // (kept already: swapped in at once, the one shown kept in its place)
-  if (!big_hi && big_pref_item != item) for (int c = 0; c < 2; c++) if (bigc_item[c] == item && bigc_tex[c]) {
+  if (!big_fine_w && big_pref_item != item) for (int c = 0; c < 2; c++) if (bigc_item[c] == item && bigc_tex[c]) {
     vita2d_texture *t = bigc_tex[c]; bigc_tex[c] = NULL; bigc_item[c] = -1;
     if (xfade_wanted && big_tex && big_item != item) { release_tex(fade_tex); fade_tex = big_tex; fade_at = frame_no; } // (a fading slideshow: it fades out under the new one, as one decoded now does)
     else if (big_tex && big_item >= 0) bigc_put(big_item, big_tex); else release_tex(big_tex);
@@ -335,24 +413,23 @@ static void ask_big(int item) {
     return;
   }
   pthread_mutex_lock(&mx); // (the loader reads the ask under it: lost with the cache above, it raced)
-  if (!big_prefetching) big_pref_item = -1; // (asked for to be shown: not one fetched ahead)
+  if (!big_prefetching && !big_fine_w) big_pref_item = -1; // (asked for to be shown: not one fetched ahead)
   big_gen++;
   if (big_prefetching) big_pref_gen = big_gen;
   big_ask.item = item;
   big_ask.gen = big_gen;
-  big_ask.max_w = big_hi ? 1920 : W; // (the screen's pixels; twice that only once zoomed in)
-  big_ask.max_h = big_hi ? 1920 : H;
-  // (a tall page, a webtoon's strip: read at the screen's width, scrolling down, so it's decoded to
-  //  that width, as tall as a texture can be)
-  if (item >= 0 && item < vault.n && is_tall(&vault.items[item])) { big_ask.max_w = W; big_ask.max_h = 4096; }
+  if (big_fine_w) { big_fine->ask = big_gen; big_ask.max_w = big_fine_w; big_ask.max_h = big_fine_h; }
+  else big_box(item, &big_ask.max_w, &big_ask.max_h);
   // (the decode and its copy must leave the heap under 95%: else the screen's size, which always fits)
-  if ((size_t)big_ask.max_w * big_ask.max_h * 8 > 0 && !heap_room((size_t)big_ask.max_w * big_ask.max_h * 8)) { big_ask.max_w = W; big_ask.max_h = H; }
+  if (!heap_room((size_t)big_ask.max_w * big_ask.max_h * 8)) { big_ask.max_w = big_ask.max_w < W ? big_ask.max_w : W; big_ask.max_h = big_ask.max_h < H ? big_ask.max_h : H; }
   big_failed = 0;
   pthread_cond_signal(&cv);
   pthread_mutex_unlock(&mx);
 }
+static void ask_fine(Fine *f, int item, int w, int h) { big_fine = f; big_fine_w = w; big_fine_h = h; ask_big(item); big_fine_w = 0; }
 static void drop_textures(void) {
   vita2d_wait_rendering_done();
+  stage_drop(&big_in.s);
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
   big_pref_item = -1;
   tray_forget(&lib_tray); // (its sheets stay)

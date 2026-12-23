@@ -3,6 +3,8 @@
 static void draw_viewer(void) {
   if (nshown == 0) { screen = S_LIBRARY; return; }
   if (lib_reading_comic()) { draw_lib_comic(); return; } // (a comic's page: the comic reader)
+  lc_forget(); // (on to a picture from there: its pages let go)
+  if (big_lost) ask_big(shown[vk]);
   tall_fit = 0;
   LvItem *it = &vault.items[shown[vk]];
   // the player opened on the other thread, for this picture
@@ -90,8 +92,9 @@ static void draw_viewer(void) {
     else {
       fade = age / 36.0f;
       float fw = vita2d_texture_get_width(fade_tex), fh = vita2d_texture_get_height(fade_tex);
-      float fs = fminf(W / fw, avail_h / fh) * (so.motion == 1 ? 1.08f : 1);
-      vita2d_draw_texture_tint_scale(fade_tex, (W - fw * fs) / 2, (avail_h - fh * fs) / 2, fs, fs, RGBA(255, 255, 255, (int)(255 * (1 - fade))));
+      float fs = fminf(W / fw, avail_h / fh) * (so.motion == 1 ? 1.08f : 1), fx = (W - fw * fs) / 2, fy = (avail_h - fh * fs) / 2;
+      if (own_size(fw, fh, fw * fs, fh * fs)) { fs = 1; fx = roundf(fx); fy = roundf(fy); }
+      vita2d_draw_texture_tint_scale(fade_tex, fx, fy, fs, fs, RGBA(255, 255, 255, (int)(255 * (1 - fade))));
     }
   }
   if (t && is_frame && (lv_video_width(vid) < 1 || lv_video_height(vid) < 1)) t = th_now, is_frame = 0; // (no size yet)
@@ -101,7 +104,7 @@ static void draw_viewer(void) {
   if (vid && lv_video_width(vid) > 0) view_tall = lv_video_height(vid) > lv_video_width(vid) * 1.15f; // (a video: its own frames' shape)
   else if ((it->width < 1 || it->height < 1) && th_now) view_tall = vita2d_texture_get_height(th_now) > vita2d_texture_get_width(th_now) * 1.15f; // (size not known yet: its thumbnail's)
   int isv = is_video(it), por = view_portrait(isv);
-  lv_por = por; lv_mx = lv_my = 0; lv_mag = 1;
+  lv_por = por; lv_mx = lv_my = 0;
   lv_aw = por ? avail_h : W; lv_ah = por ? W : avail_h;
   if (t) {
     float tw = is_frame ? lv_video_width(vid) : vita2d_texture_get_width(t);
@@ -110,10 +113,14 @@ static void draw_viewer(void) {
     tall_fit = !por && view_mode(isv) == VF_FIT && !is_frame && t != th_now && th > tw * 2.2f;
     float sx, sy;
     if (tall_fit) sx = sy = W / tw;
-    else lv_mag = view_fit(view_mode(isv), tw, th, is_frame ? tw : it->width, is_frame ? th : it->height, lv_aw, lv_ah, &sx, &sy);
+    else view_fit(view_mode(isv), tw, th, is_frame ? tw : it->width, is_frame ? th : it->height, lv_aw, lv_ah, &sx, &sy);
     sx *= zoom * ms; sy *= zoom * ms;
-    float s = sx;
     float dw = tw * sx, dh = th * sy;
+    if (!is_frame && !slideshow && !tall_fit && !vhero.closing && vhero.drag <= 0) {
+      t = big_exact(t, dw, dh);
+      tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t); sx = dw / tw; sy = dh / th;
+    }
+    if (ms == 1 && own_size(tw, th, dw, dh)) { sx = sy = 1; dw = tw; dh = th; } // (each of its pixels one of the screen's)
     // keep a zoomed (or bigger than the screen) picture's edges on screen
     float mx = fmaxf(0, (dw - lv_aw) / 2), my = fmaxf(0, (dh - lv_ah) / 2);
     lv_mx = mx; lv_my = my;
@@ -122,6 +129,7 @@ static void draw_viewer(void) {
     pan_x = fminf(mx, fmaxf(-mx, pan_x));
     pan_y = fminf(my, fmaxf(-my, pan_y));
     float x = (W - dw) / 2 + pan_x + swipe_x + mdx, y = (avail_h - dh) / 2 + pan_y + mdy;
+    if (sx == 1 && sy == 1) { x = roundf(x); y = roundf(y); }
     // (the way round changed: it turns a quarter, smoothly, growing or shrinking to its new fit)
     static float por_anim; static int por_item = -1;
     if (por_item != shown[vk]) { por_item = shown[vk]; por_anim = por; }
@@ -151,7 +159,6 @@ static void draw_viewer(void) {
       draw_in_rect(t, tw, th, hx, hy, hw, hh, e, RGBA(255, 255, 255, 255));
     } else {
       hero_place(&vhero, &x, &y, &dw, &dh, (Rect){0}, 0);
-      (void)s;
       vita2d_draw_texture_tint_part_scale(t, x, y, 0, 0, tw, th, sx, sy, RGBA(255, 255, 255, fade < 1 ? (int)(255 * fade) : 255));
       if (is_frame && fade >= 1) view_mix(vid, 0, tw, th, x, y, sx, sy, avail_h);
     }
@@ -201,7 +208,6 @@ static void draw_viewer(void) {
   if (vid && !vid_clip && ab_a >= 0 && ab_b > ab_a && (int64_t)lv_video_pos(vid) >= ab_b) lv_video_seek(vid, ab_a);
   if (vid && vid_clip && is_video(it)) text_center(W / 2, 30, with_alpha(TEXT, 200), 15, "Preview clip: the Vita can't play this video's own file");
 
-  // (zoomed in past 1.25x: the picture again at up to 1920 px, once; back to the screen's size with the next)
   // (the one shown is here: the next picture decoded ahead, kept for when it's swiped to)
   // (and then the one before it: swiping back is at once too. The two kept are those either side; the
   //  way it was last swiped asked first. Looked at every other frame, not every tenth: the next one
@@ -218,7 +224,7 @@ static void draw_viewer(void) {
       }
     }
   }
-  if (big_item == shown[vk] && big_pref_item < 0 && !vid && zoom < 1.01f && !slideshow && (frame_no & 1) == 0) {
+  if (big_item == shown[vk] && big_pref_item < 0 && !fine_busy(&vfine) && !vid && zoom < 1.01f && !slideshow && (frame_no & 1) == 0) {
     static int last_vk = -1, back_dir;
     if (last_vk >= 0 && vk != last_vk) back_dir = vk < last_vk;
     last_vk = vk;
@@ -234,7 +240,6 @@ static void draw_viewer(void) {
       break;
     }
   }
-  if (zoom * lv_mag > 1.25f && big_item == shown[vk] && big_hi_item != shown[vk] && !vid) { make_room(16u << 20); big_hi = 1; big_hi_item = shown[vk]; ask_big(shown[vk]); big_hi = 0; }
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over the picture)
   // --- touch: swipe for the next one, pinch to zoom, drag when zoomed, tap for the controls ---
   // (a finger that went down on the video's bar or its volume: theirs alone, the picture stays put)
@@ -541,7 +546,7 @@ static void draw_viewer(void) {
     static int efocus;
     if (efocus == E_STARS) rrect(W - 400, top + 16, 110, 40, 10, SURF2);
     stars(ii, W - 390, top + 46, efocus == E_STARS);
-    if (efocus == E_LEVEL) rrect(W - 190, top + 14, 170, 92, 10, SURF2);
+    if (efocus == E_LEVEL) rrect(W - 190, top + 14, 170, 104, 10, SURF2);
     level_dial(ii, W - 105, top + 92, 62, efocus == E_LEVEL);
     char cl[96];
     snprintf(cl, sizeof cl, "\u2039 %s \u203a", it->category);
@@ -550,16 +555,17 @@ static void draw_viewer(void) {
     text(W - 388, top + 82, efocus == E_CAT ? RGBA(20, 12, 16, 255) : TEXT, 15, cl);
     if (hit(W - 400, (int)top + 62, cw2 / 2, 28)) { sfx(SFX_TOGGLE); set_category(ii, -1); }
     else if (hit(W - 400 + cw2 / 2, (int)top + 62, cw2 / 2, 28)) { sfx(SFX_TOGGLE); set_category(ii, 1); }
-    rrect(W - 400, top + 96, 100, 28, 14, efocus == E_TAGS ? ACC : SURF2);
-    text_center(W - 350, (int)top + 116, efocus == E_TAGS ? RGBA(20, 12, 16, 255) : TEXT, 14, "Edit tags");
-    rrect(W - 292, top + 96, 90, 28, 14, efocus == E_DELETE ? RGBA(220, 70, 80, 255) : SURF2);
-    text_center(W - 247, (int)top + 116, TEXT, 14, "Delete");
-    rrect(W - 194, top + 96, 104, 28, 14, efocus == E_SIMILAR ? ACC : SURF2);
-    text_center(W - 142, (int)top + 116, efocus == E_SIMILAR ? RGBA(20, 12, 16, 255) : TEXT, 14, "\u2248 Similar");
+    int by = (int)top + 128; // (these under the dial and its name)
+    rrect(W - 400, by, 100, 28, 14, efocus == E_TAGS ? ACC : SURF2);
+    text_center(W - 350, by + 20, efocus == E_TAGS ? RGBA(20, 12, 16, 255) : TEXT, 14, "Edit tags");
+    rrect(W - 292, by, 90, 28, 14, efocus == E_DELETE ? RGBA(220, 70, 80, 255) : SURF2);
+    text_center(W - 247, by + 20, TEXT, 14, "Delete");
+    rrect(W - 194, by, 104, 28, 14, efocus == E_SIMILAR ? ACC : SURF2);
+    text_center(W - 142, by + 20, efocus == E_SIMILAR ? RGBA(20, 12, 16, 255) : TEXT, 14, "\u2248 Similar");
     int act = 0;
-    if (hit(W - 194, (int)top + 96, 104, 28)) { efocus = E_SIMILAR; act = 1; }
-    if (hit(W - 400, (int)top + 96, 100, 28)) { efocus = E_TAGS; act = 1; }
-    if (hit(W - 292, (int)top + 96, 90, 28)) { efocus = E_DELETE; act = 1; }
+    if (hit(W - 194, by, 104, 28)) { efocus = E_SIMILAR; act = 1; }
+    if (hit(W - 400, by, 100, 28)) { efocus = E_TAGS; act = 1; }
+    if (hit(W - 292, by, 90, 28)) { efocus = E_DELETE; act = 1; }
     if (details) {
       if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
       if (in.pressed & SCE_CTRL_DOWN) efocus = (efocus + 1) % E_N;
@@ -605,7 +611,7 @@ static void draw_viewer(void) {
     }
     char line[256];
     snprintf(line, sizeof line, "%s  ·  %s%s", it->category, is_video(it) ? "Video" : is_gif(it) ? "GIF" : "Picture", it->nsfw ? "  ·  NSFW" : "");
-    text_fit(30, top + 78, DIM, 16, line, W - 60);
+    text_fit(30, top + 78, DIM, 16, line, W - 440);
     if (it->width) {
       if (is_video(it)) snprintf(line, sizeof line, "%d × %d  ·  %d:%02d", it->width, it->height, (int)it->duration / 60, (int)it->duration % 60);
       else snprintf(line, sizeof line, "%d × %d", it->width, it->height);
@@ -614,7 +620,7 @@ static void draw_viewer(void) {
     snprintf(line, sizeof line, "Seen %lld %s  ·  %lld %s  ·  added %.10s", lv_views_of(&vault, it), lv_views_of(&vault, it) == 1 ? "time" : "times",
              lv_likes_of(&vault, it), lv_likes_of(&vault, it) == 1 ? "heart" : "hearts", it->added);
     text(30, top + 130, FAINT, 15, line);
-    if (it->collection[0]) { snprintf(line, sizeof line, "In “%s”", it->collection); text_fit(30, top + 156, DIM, 15, line, W - 60); }
+    if (it->collection[0]) { snprintf(line, sizeof line, "In “%s”", it->collection); text_fit(30, top + 156, DIM, 15, line, W - 440); }
     // tags as chips
     float tx = 30, ty = top + 172;
     char tags[1024];

@@ -14,12 +14,17 @@
 typedef struct {
   int n, cur;                      // the pages, and the one shown
   vita2d_texture *(*tex)(int k);   // its picture, or NULL (not here yet)
-  float (*aspect)(int k);          // its height over its width, for one not here yet
+  float (*aspect)(int k);          // its height over its width, 0 not known
   void (*go)(int k);               // k becomes the page shown (its picture asked for)
   int (*now)(void);                // the page shown now (a source may not have moved: pages still coming)
   void (*close)(void);
+  void (*finer)(int k, int w, int h); // (page k again, w x h, into vfine: it's zoomed in)
+  int (*own)(int k);               // how wide its own picture is, 0 not known
+  const char *(*why)(int k);       // why it can't be shown, NULL: it's on its way
   const char *title;
   int strip;                       // (a webtoon's: read as a continuous strip, whatever the setting)
+  int room;                        // (how wide its own button is, left of Options: the page's number goes beside it)
+  int again;                       // (a page that can't be shown is tried again by itself)
 } ComicSrc;
 
 static const char *const RD_MODE[] = {"Pages", "Continuous strip"};
@@ -145,27 +150,55 @@ static struct {
 static int rd_portrait(void) { return cfg.corient == 1; }
 static float rd_rw(void) { return rd_portrait() ? H : W; } // (the reading space: across)
 static float rd_rh(void) { return rd_portrait() ? W : H; } // (and down)
+// The size a page is made at, so each of its pixels is one of the screen's: as wide as it's read in a strip,
+// or for a tall one (scrolled down); else whole on the screen. how: which way it's read (rd_how), so that one
+// made for another way is made again. aspect: its height over its width, 0 not known.
+static int rd_how(int strip) { return rd_portrait() | (strip || bk.cmode == 1) << 1; }
+static void rd_box(int how, float aspect, int *w, int *h) {
+  *w = how & 1 ? H : W; *h = how & 1 ? W : H;
+  if (how & 2 || aspect > 2.2f) *h = aspect > 0 ? (int)fminf(4096, *w * aspect + 1.5f) : 4096;
+}
 // a picture into a rectangle of the reading space, turned onto the screen
 static void rd_draw(vita2d_texture *t, float rx, float ry, float rw, float rh, int alpha) {
   if (!t || rw < 1 || rh < 1) return;
   float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
   if (tw < 1 || th < 1) return;
+  if (own_size(tw, th, rw, rh)) { rx = roundf(rx); ry = roundf(ry); rw = tw; rh = th; } // (each of its pixels one of the screen's)
   unsigned tint = RGBA(255, 255, 255, alpha);
   if (!rd_portrait()) { vita2d_draw_texture_tint_scale(t, rx, ry, rw / tw, rh / th, tint); return; }
   // (portrait: across the reading space is down the screen, down it is leftwards)
   float cx = W - (ry + rh / 2), cy = rx + rw / 2;
   vita2d_draw_texture_tint_scale_rotate(t, cx, cy, rw / tw, rh / th, 1.5707963f, tint);
 }
-// a page's height in the strip (its width the reading space's)
+// a page's height in the strip, in whole pixels: its texture's, made as wide as the strip (so one page meets
+// the next with no line between them); else worked out from its shape, not a stand-in's when it's known (a
+// thumbnail's is some pixels off: the pages under it jumped as it came)
 static float rd_len(ComicSrc *s, int k) {
   vita2d_texture *t = s->tex(k);
-  float a = t ? vita2d_texture_get_height(t) / fmaxf(1, vita2d_texture_get_width(t)) : s->aspect(k);
+  float a = s->aspect(k);
+  if (t) {
+    float tw = fmaxf(1, vita2d_texture_get_width(t)), th = vita2d_texture_get_height(t);
+    if (tw == rd_rw()) return th;
+    if (a <= 0 || fabsf(th / tw - a) > 0.03f * a) a = th / tw;
+  }
   if (a < 0.2f || a > 30) a = 1.45f;
-  return rd_rw() * a;
+  return roundf(rd_rw() * a);
+}
+// a page not here yet: its place, turned as the pages are, and why if it can't be had
+static void rd_wait(ComicSrc *s, int k, float rx, float ry, float rw, float rh, int alpha) {
+  float y0 = fmaxf(0, ry), y1 = fminf(rd_rh(), ry + rh), cx = rx + rw / 2, cy = (y0 + y1) / 2; // (the middle of what shows of it)
+  if (y1 - y0 < 1) return;
+  if (rd_portrait()) { float x = W - (ry + rh), y = rx, sx = W - cy; rrect(x, y, rh, rw, 12, RGBA(30, 26, 32, alpha)); cy = cx; cx = sx; }
+  else rrect(rx, ry, rw, rh, 12, RGBA(30, 26, 32, alpha));
+  const char *no = s->why(k);
+  if (!no) { spinner((int)cx, (int)cy, 16); return; }
+  text_center((int)cx, (int)cy - 4, with_alpha(ACC2, alpha), 15, no);
+  if (s->again) text_center((int)cx, (int)cy + 20, with_alpha(DIM, alpha), 13, "Tried again in a moment");
 }
 static void rd_go(ComicSrc *s, int k) { s->go(k); s->cur = s->now(); }
 // ----- two pages side by side (landscape, pages one at a time, not zoomed) -----
-static int rd_spread_on(ComicSrc *s) { return bk.cspread && !rd_portrait() && bk.cmode == 0 && !s->strip && rd.zoom < 1.01f && s->n > 1; }
+static int rd_two(int strip) { return bk.cspread && !rd_portrait() && bk.cmode == 0 && !strip; }
+static int rd_spread_on(ComicSrc *s) { return rd_two(s->strip) && rd.zoom < 1.01f && s->n > 1; }
 static int rd_wide(ComicSrc *s, int k) { // (a page wider than tall, a scan of two: shown alone)
   vita2d_texture *t = s->tex(k);
   float a = t ? vita2d_texture_get_height(t) / fmaxf(1, vita2d_texture_get_width(t)) : s->aspect(k);
@@ -281,7 +314,7 @@ static int comic_intro(ComicSrc *s) {
   return 0;
 }
 static int comic_reader(ComicSrc *s) {
-  if (rd.who != s->title || strcmp(bk_title, s->title ? s->title : "")) { memset(&rd, 0, sizeof rd); rd.who = s->title; rd.zoom = 1; rd.chrome_until = frame_no + 180; bk_open(s->title); }
+  if (rd.who != s->title || strcmp(bk_title, s->title ? s->title : "")) { memset(&rd, 0, sizeof rd); fine_drop(&vfine); rd.who = s->title; rd.zoom = 1; rd.chrome_until = frame_no + 180; bk_open(s->title); }
   if (!bk_own) { bk.cmode = cfg.cmode; bk.cdir = cfg.cdir; bk.cspread = cfg.cspread; } // (no setup of its own: the settings', as they change)
   if (!cfg.cintro || ci_closing) { if (!comic_intro(s)) return 0; ci_closing = 0; rd.chrome_until = frame_no + 180; }
   if (ro_open) { draw_reading_options(); return 0; }
@@ -322,20 +355,21 @@ static int comic_reader(ComicSrc *s) {
     if (s->cur == 0 && rd.off > 0) { rd.off *= in.touching ? 1 : 0.7f; if (!in.touching) rd.vel = 0; }
     if (s->cur == s->n - 1) { float lo = lenc > RH ? RH - lenc : 0; if (rd.off < lo) { rd.off = in.touching ? rd.off : lo + (rd.off - lo) * 0.7f; if (!in.touching) rd.vel = 0; } }
     // the pages: this one, those after it down the screen, those before it up
-    float y = rd.off;
+    float y = roundf(rd.off);
     for (int k = s->cur; k < s->n && y < RH; k++) {
       float len = rd_len(s, k);
       vita2d_texture *t = s->tex(k);
       if (t) rd_draw(t, 0, y, RW, len, 255);
-      else if (!por) { rrect(20, y, RW - 40, len, 12, RGBA(30, 26, 32, 255)); spinner(RW / 2, y + fminf(len, RH) / 2, 16); }
+      else rd_wait(s, k, 20, y, RW - 40, len, 255);
       y += len + RD_GAP;
     }
-    y = rd.off;
+    y = roundf(rd.off);
     for (int k = s->cur - 1; k >= 0 && y > 0; k--) {
       float len = rd_len(s, k);
       y -= len + RD_GAP;
       vita2d_texture *t = s->tex(k);
       if (t) rd_draw(t, 0, y, RW, len, 255);
+      else rd_wait(s, k, 20, y, RW - 40, len, 255);
     }
     if (in.tap && !top_band) rd.chrome_until = frame_no < rd.chrome_until ? frame_no : frame_no + 240;
     if (in.pressed & (SCE_CTRL_RTRIGGER)) { rd.off = 0; rd_go(s, s->cur + 1); }
@@ -371,7 +405,7 @@ static int comic_reader(ComicSrc *s) {
         float sc = fminf(half, RH / a), dw = sc, dh = sc * a;
         float x = (right ? RW / 2 + 2 : RW / 2 - 2 - dw) + sx, y = (RH - dh) / 2;
         if (pt) rd_draw(pt, x, y, dw, dh, (int)(255 * alpha_f));
-        else { rrect(x, y, dw, dh, 8, RGBA(30, 26, 32, (int)(255 * alpha_f))); spinner(x + dw / 2, y + dh / 2, 14); }
+        else rd_wait(s, k, x, y, dw, dh, (int)(255 * alpha_f));
       }
       vita2d_draw_rectangle(RW / 2 - 1 + sx, 0, 2, RH, RGBA(0, 0, 0, 120)); // (the fold)
       rd.fitw = 1;
@@ -382,6 +416,13 @@ static int comic_reader(ComicSrc *s) {
       rd.fitw = fmaxf(1, (RW / tw) / fit);
       float sc = fit * rd.zoom;
       float dw = tw * sc, dh = th * sc;
+      // (zoomed in: made again at that size once it has been it a moment)
+      if (rd.zoom > 1.01f) {
+        int w, h;
+        if (fine_due(&vfine, s->cur + 1, tw, dw, dh, s->own(s->cur), &w, &h)) s->finer(s->cur, w, h);
+        vita2d_texture *f = fine_tex(&vfine, s->cur + 1, tw, dw);
+        if (f) t = f;
+      }
       float mx = fmaxf(0, (dw - RW) / 2), my = fmaxf(0, (dh - RH) / 2);
       rd.pan_x = fminf(mx, fmaxf(-mx, rd.pan_x));
       rd.pan_y = fminf(my, fmaxf(-my, rd.pan_y));
@@ -395,7 +436,8 @@ static int comic_reader(ComicSrc *s) {
       rd_draw(t, x, y, dw, dh, alpha);
       // a tall page: the stick and ↑↓ go down it
       if (tall && rd.zoom < 1.01f) { rd.pan_y -= stick * 16; if (in.pressed & b_down) rd.pan_y -= RH * 0.7f; if (in.pressed & b_up) rd.pan_y += RH * 0.7f; }
-    } else spinner(W / 2, H / 2, 24);
+    } else if (s->why(s->cur)) rd_wait(s, s->cur, RW * 0.1f, RH * 0.1f, RW * 0.8f, RH * 0.8f, 255);
+    else spinner(W / 2, H / 2, 24);
     // touch: drag the page along to turn it, drag when zoomed, pinch
     static float pd0, z0;
     if (in.touching && in.tcount >= 2) {
@@ -459,8 +501,8 @@ static int comic_reader(ComicSrc *s) {
     char pn[64];
     if (rd_spread_on(s) && rd_pair(s, s->cur) == 2) snprintf(pn, sizeof pn, "%d-%d / %d", s->cur + 1, s->cur + 2, s->n);
     else snprintf(pn, sizeof pn, "%d / %d", s->cur + 1, s->n);
-    text_fit(70, 36, with_alpha(TEXT, a), 16, s->title ? s->title : "", W - 360);
-    text_center(W - 170, 36, with_alpha(DIM, a), 15, pn);
+    text_fit(70, 36, with_alpha(TEXT, a), 16, s->title ? s->title : "", W - 360 - s->room);
+    text_center(W - 170 - s->room, 36, with_alpha(DIM, a), 15, pn);
     rrect(W - 112, 10, 100, 40, 20, RGBA(0, 0, 0, a / 2));
     icon("sliders", W - 92, 30, with_alpha(ACC, a));
     text(W - 76, 36, with_alpha(TEXT, a), 14, "Options");
@@ -481,33 +523,45 @@ static int comic_reader(ComicSrc *s) {
 
 // ===== the Library's books =====
 // Their pages are the Library's list (a book open); the full-size pictures come one at a time from
-// the thumbnail thread (ask_big) into the screen's three shared buffers, so three are kept here (one whose
-// buffer is taken for a newer picture is let go: screen_upload), and the next pages are asked for once
-// the one shown is here.
-static struct { int item; vita2d_texture *t; } lc_cache[3];
-static int lc_next, lc_asked = -1;
+// the thumbnail thread (ask_big), four kept: the page shown, the next two and the one before it (in a strip
+// it still shows its foot), or the next spread's. The one wanted least makes way for a new one.
+#define LC_KEPT 4
+static const int LC_AT[2][LC_KEPT] = {{0, 1, -1, 2}, {0, 1, 2, 3}}; // (the pages wanted, from the one shown, the soonest first; [1]: two side by side)
+static struct { int item; vita2d_texture *t; } lc_cache[LC_KEPT];
+static int lc_asked = -1;
+static int lc_bad[4], lc_nbad; // (the last pages whose file couldn't be read, from 1: their thumbnail stays, and the others are asked for)
+static int lc_cant(int item) { for (int k = 0; k < 4; k++) if (lc_bad[k] == item + 1) return 1; return 0; }
 static unsigned lc_asked_gen, lc_asked_at;
 static vita2d_texture *lc_find(int item) {
   vita2d_texture *t = NULL;
-  for (int k = 0; k < 3; k++) if (lc_cache[k].item == item && lc_cache[k].t) t = lc_cache[k].t;
+  for (int k = 0; k < LC_KEPT; k++) if (lc_cache[k].item == item && lc_cache[k].t) t = lc_cache[k].t;
   return t;
 }
+static int lc_coming(int item) { return lc_find(item) || lc_asked == item; } // (here, or on its way: not asked for again as it's turned to)
+static int lc_rank(int item) { // (how soon it's wanted: 0 the page shown; 9 not at all)
+  for (int j = 0; j < LC_KEPT; j++) { int k = vk + LC_AT[rd_two(0)][j]; if (k >= 0 && k < nshown && shown[k] == item) return j; }
+  return 9;
+}
 static void lc_take(void) {
-  // (a full picture come for the viewer: kept here, in the slot of the buffer it went in)
+  // (a full picture come for the viewer: kept here)
   if (big_tex && big_item >= 0) {
-    int k = -1;
-    for (int j = 0; j < 3 && k < 0; j++) if (!lc_cache[j].t) k = j; // (a slot whose buffer was taken back first)
-    if (k < 0) { k = lc_next; lc_next = (lc_next + 1) % 3; }
+    int k = 0, most = -1;
+    for (int j = 0; j < LC_KEPT; j++) {
+      int d = lc_cache[j].item == big_item ? 11 : !lc_cache[j].t ? 10 : lc_rank(lc_cache[j].item); // (its own place, or an empty one)
+      if (d > most) { most = d; k = j; }
+    }
     if (lc_cache[k].t && lc_cache[k].t != big_tex) release_tex(lc_cache[k].t);
     lc_cache[k].item = big_item; lc_cache[k].t = big_tex;
     big_tex = NULL; // (the reader's now: not let go when the next comes)
     if (lc_asked == big_item) lc_asked = -1;
   }
-  if (lc_asked >= 0 && (frame_no - lc_asked_at > 240 || (big_failed && lc_asked_gen == (unsigned)big_gen))) lc_asked = -1;
+  if (lc_asked >= 0 && big_failed && lc_asked_gen == (unsigned)big_gen) { lc_bad[lc_nbad++ & 3] = lc_asked + 1; lc_asked = -1; }
+  else if (lc_asked >= 0 && frame_no - lc_asked_at > 1200) lc_asked = -1; // (lost)
 }
 static void lc_forget(void) {
-  for (int k = 0; k < 3; k++) { if (lc_cache[k].t) release_tex(lc_cache[k].t); lc_cache[k].t = NULL; lc_cache[k].item = -1; }
+  for (int k = 0; k < LC_KEPT; k++) { if (lc_cache[k].t) release_tex(lc_cache[k].t); lc_cache[k].t = NULL; lc_cache[k].item = -1; }
   lc_asked = -1;
+  memset(lc_bad, 0, sizeof lc_bad);
 }
 static vita2d_texture *lc_tex(int k) {
   if (k < 0 || k >= nshown) return NULL;
@@ -516,30 +570,40 @@ static vita2d_texture *lc_tex(int k) {
   return thumb_of(shown[k]);
 }
 static float lc_aspect(int k) {
-  if (k < 0 || k >= nshown) return 1.45f;
+  if (k < 0 || k >= nshown) return 0;
   const LvItem *it = &vault.items[shown[k]];
-  return it->width > 0 && it->height > 0 ? (float)it->height / it->width : 1.45f;
+  return it->width > 0 && it->height > 0 ? (float)it->height / it->width : 0;
 }
 static void lc_go(int k) {
   if (k < 0 || k >= nshown || k == vk) return;
+  int asks = !lc_coming(shown[k]);
   show_item(k); // (counted as looked at, as any page; it asks for its picture)
-  lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no;
+  if (asks) { lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no; }
 }
-static void lc_close(void) { lc_forget(); close_viewer(); }
+static void lc_close(void) { lc_forget(); fine_drop(&vfine); close_viewer(); }
 static int lc_now(void) { return vk; }
+static int lc_own(int k) { return k >= 0 && k < nshown ? vault.items[shown[k]].width : 0; }
+static const char *lc_why(int k) { return k >= 0 && k < nshown && lc_cant(shown[k]) ? "This page can't be read" : NULL; }
+static void lc_finer(int k, int w, int h) {
+  if (k < 0 || k >= nshown || !lc_find(shown[k]) || lc_asked >= 0) { vfine.w = 0; return; } // (the pages on their way first)
+  make_room((size_t)w * h * 4);
+  ask_fine(&vfine, shown[k], w, h);
+}
 static int lib_reading_comic(void) { return !slideshow && vk >= 0 && vk < nshown && is_comic(shown[vk]); }
 static void draw_lib_comic(void) {
   // (back after being away: what's kept may have been drawn over in the shared buffers since)
   static unsigned last_drawn;
-  if (frame_no - last_drawn > 1) lc_forget();
-  last_drawn = frame_no;
+  static int how; // (and read another way since: every page at another size)
+  if (frame_no - last_drawn > 1 || how != rd_how(0)) lc_forget();
+  last_drawn = frame_no; how = rd_how(0);
   lc_take();
-  // the pictures wanted: this page, then the next ones (two in a strip), one at a time
-  if (lc_asked < 0) {
-    for (int d = 0; d <= (bk.cmode == 1 || (bk.cspread && !rd_portrait()) ? 2 : 1); d++) { // (two pages side by side: the next spread's first too)
-      int k = vk + d;
-      if (k >= nshown) break;
-      if (!lc_find(shown[k])) { ask_big(shown[k]); lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no; break; }
+  // the pictures wanted, one at a time
+  if (lc_asked < 0 && !fine_busy(&vfine)) {
+    for (int j = 0; j < LC_KEPT; j++) {
+      int k = vk + LC_AT[rd_two(0)][j];
+      if (k < 0 || k >= nshown || lc_find(shown[k]) || lc_cant(shown[k])) continue;
+      ask_big(shown[k]); lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no;
+      break;
     }
   }
   // (and the thumbnails of those around, to show meanwhile)
@@ -547,7 +611,7 @@ static void draw_lib_comic(void) {
   for (int d = -1; d <= 3 && nw < 6; d++) { int k = vk + d; if (k >= 0 && k < nshown && !thumb_of(shown[k]) && tstate[shown[k]] != 3) want[nw++] = shown[k]; }
   if (nw) ask_thumbs(want, nw);
   static ComicSrc src;
-  src.n = nshown; src.cur = vk; src.tex = lc_tex; src.aspect = lc_aspect; src.go = lc_go; src.now = lc_now; src.close = lc_close;
+  src.n = nshown; src.cur = vk; src.tex = lc_tex; src.aspect = lc_aspect; src.go = lc_go; src.now = lc_now; src.close = lc_close; src.finer = lc_finer; src.own = lc_own; src.why = lc_why;
   src.title = lf.coll[0] ? lf.coll : vault.items[shown[vk]].collection;
   comic_reader(&src);
 }
