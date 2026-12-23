@@ -6,8 +6,8 @@
 //   - files' sizes come with their folder's list, read once, never asked for one by one;
 //   - all of it is done a piece at a time, with a rest before each, as long as a video is open (LvRest).
 // (Before, a cache that had grown past its limit lost thousands of files in one go some seconds after
-//  each start, and opening Settings asked for every file's size: the card was busy for minutes, and
-//  every video played meanwhile stuttered.)
+//  each start, and opening Settings asked for every file's size: the card was kept busy with that,
+//  whatever was playing.)
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

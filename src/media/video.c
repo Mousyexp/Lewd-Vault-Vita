@@ -1302,7 +1302,10 @@ static void soft_picture(LvVideo *v, SoftAt *at, int64_t ms) {
   int s = -1;
   int64_t t = now_us();
   pthread_mutex_lock(&v->mx);
-  while (v->run && v->vflush == at->seen && (s = pic_free(v)) < 0) pthread_cond_wait(&v->vcv, &v->mx);
+  while (v->run && v->vflush == at->seen && (s = pic_free(v)) < 0) {
+    if (v->grow) v->grow->ease = 0; // (every frame full: there's time to spare)
+    pthread_cond_wait(&v->vcv, &v->mx);
+  }
   pthread_mutex_unlock(&v->mx);
   at->waited += now_us() - t;
   if (s < 0 || !v->run || v->vflush != at->seen) return;
@@ -1342,12 +1345,13 @@ static void *soft_decode_main(void *arg) {
     }
     int64_t t = pkt_time(pkt, last + at.step), began = now_us();
     last = t;
+    pthread_mutex_lock(&v->mx);
     // (as several are decoded at a time, the picture that comes out next is one sent a few before this)
-    if (at.out >= 0) {
-      pthread_mutex_lock(&v->mx);
-      late = sw_late(v, at.out + at.step);
-      pthread_mutex_unlock(&v->mx);
-    }
+    if (at.out >= 0) late = sw_late(v, at.out + at.step);
+    // (a download beside it takes the processor too, decrypting, and goes ahead of the decoders: asked to
+    //  come slower from when few pictures are ready until all are again, as long as what's there lasts)
+    if (v->grow && (v->grow->ease || v->pic_qn < (v->npic - SHOWN) / 2)) v->grow->ease = !v->grow->done && grow_ahead(v, 0) > 6000;
+    pthread_mutex_unlock(&v->mx);
     at.waited = 0;
     // (pictures nothing else is decoded from (B-frames) left undecoded while it's behind, or before
     //  where a seek went, or at 4x; all decoded again once it has caught up)
@@ -1870,7 +1874,7 @@ static int let_go(LvVideo *v, int ms) {
   if (!(v->sw ? sw_close(v, ms) : av_close(v, ms))) return 0;
   free(v);
   __sync_sub_and_fetch(&videos, 1);
-  if (g) __sync_sub_and_fetch(&g->held, 1);
+  if (g) { g->ease = 0; __sync_sub_and_fetch(&g->held, 1); }
   return 1;
 }
 int lv_video_reap(void) {

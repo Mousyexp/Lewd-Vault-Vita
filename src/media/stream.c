@@ -208,7 +208,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     }
     int64_t from = g->have, most = from + room < MOST ? from + room : MOST;
     lv_http_set_referer(h, w->page);
-    st = lv_http_stream_file(h, url, q->path, from, (size_t)most, cancel, progress, &g->have, &g->total, err);
+    st = lv_http_stream_file(h, url, q->path, from, (size_t)most, cancel, progress, &g->have, &g->total, &g->ease, err);
     lv_http_set_referer(h, NULL);
     LOG("stream: slot %d from %lld: %d, %lld of %lld\n", s, (long long)from, st, (long long)g->have, (long long)g->total);
     if (st == 200 || (cancel && *cancel)) break;

@@ -21,6 +21,7 @@ typedef struct LvGrow {
   // stops when *cancel does. NULL: that end is waited for as the rest
   void (*bring)(struct LvGrow *g, int64_t from, volatile int *cancel);
   volatile int hurry;           // (its *cancel: closing, another seek, or all of it here now)
+  volatile int ease;            // (what's here will last, and its player needs the processor for the pictures: the rest may come slower)
   const uint8_t *volatile tail; // (tail_n bytes from tail_from on)
   volatile int64_t tail_from, tail_n;
 } LvGrow;

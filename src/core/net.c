@@ -347,6 +347,7 @@ typedef struct {
   volatile float *progress;
   int too_big;
   volatile int64_t *have, *total; // (a file played as it comes: what's on the card, and the whole)
+  volatile int *ease;              // (and whether it's to come slower)
   size_t flushed;                  // (written through to the card up to here)
   CURL *curl;                      // (its request: the size it said, for the first allocation)
   uint64_t flushed_at;             // (when it last was)
@@ -397,6 +398,7 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
         s->flushed_at = t;
         *s->have = (int64_t)s->n;
       }
+      if (s->ease && *s->ease) sceKernelDelayThread((unsigned)n * 2);
     }
     return sz * nm;
   }
@@ -511,8 +513,8 @@ static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 50
 // instead of leaving the video cut short: up to five times without real progress, a little longer
 // apart each time. While there's no Wi-Fi at all it isn't tried: waited for, two minutes.
 int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, size_t max, volatile int *cancel,
-                        volatile float *progress, volatile int64_t *have, volatile int64_t *total, const char **err) {
-  Sink s = {NULL, fopen(path, from > 0 ? "r+b" : "wb"), 0, 0, max, cancel, progress, 0, have, total};
+                        volatile float *progress, volatile int64_t *have, volatile int64_t *total, volatile int *ease, const char **err) {
+  Sink s = {NULL, fopen(path, from > 0 ? "r+b" : "wb"), 0, 0, max, cancel, progress, 0, have, total, ease};
   if (s.f && from > 0 && (fseeko(s.f, 0, SEEK_END) != 0 || ftello(s.f) < (off_t)from || fseeko(s.f, (off_t)from, SEEK_SET) != 0)) { fclose(s.f); s.f = NULL; }
   if (!s.f) { if (err) *err = from > 0 ? "What was there of it is gone" : "No room on the memory card"; return from > 0 ? -2 : -1; }
   // (written to the card in big pieces: the default buffer is small, and the card is slow at many small

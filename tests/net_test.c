@@ -46,7 +46,7 @@ static int file_right(int64_t n) {
   free(b); fclose(f);
   return ok;
 }
-static volatile int cancel;
+static volatile int cancel, ease;
 static volatile int64_t have, total;
 static const char *err;
 static LvHttp *h;
@@ -55,7 +55,7 @@ static const char *at(const char *what, int64_t n) { static int k; snprintf(url,
 static int stream(const char *u, int64_t from) {
   if (!from) have = total = 0;
   cancel = 0; nwaits = 0;
-  return lv_http_stream_file(h, u, path, from, 100u << 20, &cancel, NULL, &have, &total, &err);
+  return lv_http_stream_file(h, u, path, from, 100u << 20, &cancel, NULL, &have, &total, &ease, &err);
 }
 static void here(int64_t n) { // (that much of the file there already, as one let go of leaves it)
   FILE *f = fopen(path, "wb");
@@ -69,6 +69,14 @@ static void t_whole(void) {
   CHECK(stream(at("plain", N), 0) == 200 && have == N && total == N && file_right(N), "%lld of %lld, %s", (long long)have, (long long)total, err);
   CHECK(nwaits == 0, "%d waits", nwaits);
   CHECK(stream(at("moved", N), 0) == 200 && have == N && total == N && file_right(N), "after a redirect: %lld of %lld, %s", (long long)have, (long long)total, err);
+}
+static void t_eased(void) { // (asked to come slower: half a megabyte a second)
+  ease = 1;
+  uint64_t t = sceKernelGetProcessTimeWide();
+  int st = stream(at("plain", N), 0);
+  t = sceKernelGetProcessTimeWide() - t;
+  ease = 0;
+  CHECK(st == 200 && have == N && file_right(N) && t > 5900000 && t < 9000000, "%d, %lld in %d ms", st, (long long)have, (int)(t / 1000));
 }
 static void t_cut(void) { // (it breaks off three times, two fifths of the rest further each time)
   CHECK(stream(at("cut", N), 0) == 200 && have == N && total == N && file_right(N), "%lld of %lld, %s", (long long)have, (long long)total, err);
@@ -149,7 +157,7 @@ int main(int argc, char **argv) {
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
   snprintf(path, sizeof path, "%s/file", dir_of);
   static const struct { const char *name; void (*f)(void); } T[] = {
-    {"whole", t_whole}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
+    {"whole", t_whole}, {"eased", t_eased}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
     {"offline", t_offline}, {"cookies", t_cookies}, {"part", t_part}, {"cancel", t_cancel}};
   lv_net_base();
   for (unsigned k = 0; k < sizeof T / sizeof *T; k++) {

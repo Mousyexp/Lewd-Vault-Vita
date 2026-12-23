@@ -302,7 +302,7 @@ size.
 view its sample (~850-1500 px, made for screens), never the original. Saving keeps a JPEG sample as it
 is when it fits 1920 x 1088 (a Vita screen at 2x zoom) and otherwise makes one at that size; PNG and
 WebP become JPEG (the format the Vita decodes fastest). A Konachan wallpaper saved this way is 758 KB
-where the original is 22 MB. Its thumbnail is a JPEG just big enough to cover a card (~6-15 KB), its
+where the original is 22 MB. Its thumbnail is a JPEG as tall as the largest cards (288 rows), its
 row is *appended* to `index.csv` (the file isn't rewritten), and in an Untraceable vault all of it is
 encrypted. GIFs and videos are saved as they are. Saved posts carry a ✓ in the grid and aren't saved
 twice. The items are ordinary vault items (the PC opens them too), just Vita-sized.
@@ -541,9 +541,10 @@ video frames) and nothing is fetched ahead for ten seconds (`shed_here`, `lean`)
 lists stay, so coming back only fetches what's on screen. A debug build's `debug_lowmem.txt` in the
 data folder makes memory always short, to test it. Each
 worker closes its connection after 20 s with nothing to do (`wait_work`), Google Drive after each job,
-and the Wi-Fi server stops with its page. Icons and other small textures live in main memory, in 4 KiB
-pages, not a 256 KiB granule of video memory each (fifty icons and forty site tiles were ~22 MB of
-it). Debug builds log what's held at every change of screen (`res` lines in the log).
+and the Wi-Fi server stops with its page. The sites' tiles and other small textures live in main memory,
+in 4 KiB pages, not a 256 KiB granule of video memory each (fifty icons and forty site tiles were ~22 MB
+of it; the icons share one sheet now). Debug builds log what's held at every change of screen (`res`
+lines in the log).
 
 **Videos have memory of their own** (`src/media/vmem.c`): the 26 MB of main memory the Vita keeps in one
 piece, which nothing else in the app uses. The H.264 hardware's block and the frames live there, as
@@ -554,6 +555,15 @@ hardware is asked once a run, with two tiny pictures, whether it can write there
 thread doesn't stop in time (a memory card that hangs) gives the hardware and this memory back at once, the
 rest when it does (`lv_video_reap`): it used to keep them for good, and every video after it stuttered in
 the system's own player until the app was started again.
+
+**The memory card is left to the video.** The card does one thing at a time, and a folder on it has no
+index: opening a file, asking its size or removing it reads the folder through as far as that file. So the
+copies the app keeps (the cards made to size, 384 MB at most, in `ux0:data/LWDV00001/cards`; the Browser's
+pictures, 96 MB, in `previews`) are shared out among many small folders. Each folder's oldest go when it's
+past its share, 25 seconds after a start, one at a time with a rest before each, and none while a video is
+open (`src/core/card.h`, `card_rest` in `src/app/base.c`). Files' sizes (Settings, a Drive sync) come from
+reading each folder once, never one by one. Before, a full cache lost thousands of files in one go soon
+after each start, and the card was busy with that whatever was playing.
 
 **Smooth, frame after frame.** Motion goes by the clock, not by frames: each frame knows how long the
 last one took (`ft`), and the eases, the flings' slowing and the scrolls use it (`ease`, `decay`), so a
@@ -577,12 +587,20 @@ drawing thread: `index.csv` and `views.csv` are written by a writer
 thread (for `index.csv` the drawing thread only takes a pointer to each row, the writer makes the
 text: the vault's strings never change or go while it's open), videos are opened and closed on a thread of their
 own, textures are freed three frames after they're let go instead of waiting for the GPU, and at
-most six thumbnails a frame become textures. Every picture is decoded to exactly the pixels it's
-shown at: a card's thumbnail to the card's size (covered and cropped, cached at that size), the full
-view's picture to the screen (copied into one of three buffers made once), and to 1920 px only when
-zoomed in. Gradients are one stretched ramp, not a rectangle per line. Debug builds log each
-screen's frame times (`perf ...` in `log.txt`); they were checked in Vita3K pinned to one core and
-throttled to a quarter of it with a cgroup.
+most six thumbnails a frame become textures. Gradients are one stretched ramp, not a rectangle per
+line. Debug builds log each screen's frame times (`perf ...` in `log.txt`); they were checked in Vita3K
+pinned to one core and throttled to a quarter of it with a cgroup.
+
+**Sharp at every size.** What's on screen is made at the size it's drawn, not stretched to it.
+- A card's picture is made to that card's own size and drawn pixel for pixel, from a few sheets of video
+  memory (`src/app/tray.c`). Making a picture smaller, each new pixel is a weighted sum of the old ones
+  round it (`src/media/resize.c`): averaged in blocks, lines came out soft, and thick here and thin there.
+- The full view's picture and a comic's page come at the size they're shown. Zoomed in, or small above
+  its details, the picture is made again at that size once it has rested there a moment (`Fine` in
+  `src/app/pools.c`).
+- Letters, icons, discs and round corners are drawn once at the very size they're used, onto one sheet, and
+  copied from there, so a line of text is one draw (`src/app/ink.c`). Shades, glows and rings are smooth
+  shapes, not see-through boxes on top of one another (`src/app/light.c`).
 
 Tuned for the Cortex-A9 (and checked against the optimisation guide the port was given):
 `-O3 -mcpu=cortex-a9 -mfpu=neon`, unused code dropped at link time; sorting and filtering read a
@@ -617,7 +635,8 @@ Every error message has a red alert mark and a small shake; lock and unlock mess
 marks. Settings has an icon on every row (red on the ones that delete); the health check, the
 duplicates finder, Google Drive, the Viewing panel (a little picture of each size and orientation),
 the stats' headings and the touch-lock pill have theirs; empty screens show a big mark in a floating
-glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
+glass circle. All are in one sheet (`ui/icons.png`, by `tools/make-ui-icons.mjs`), from which the app
+makes each at exactly the size it draws.
 
 ## On a real Vita
 
@@ -641,8 +660,10 @@ glass circle. All are drawn by `tools/make-ui-icons.mjs` at exactly their size.
   one ahead of the drawing, on any core.
 - **The video player:** the sound is the clock. Pictures are decoded ahead on threads of their own
   and each is shown on the screen its time falls on (`media/pace.h`). Before it falls behind, VP8 and VP9
-  are decoded without smoothing the blocks' edges; behind, pictures nothing else needs aren't decoded at
-  all; after a seek, sound and picture start together.
+  are decoded without smoothing the blocks' edges, and a download beside them comes slower as long as what's
+  here lasts; behind, pictures nothing else needs aren't decoded at all; after a seek, sound and picture
+  start together. H.264 hardware that breaks down in the middle of a video is started again, the picture
+  going on from the next key frame.
 - **Network:** the Net module, `sceNetInit` (its 2 MB buffer static), then `sceNetCtlInit`, quickly
   and only when something needs it. libcurl and OpenSSL (seconds on a cold start) start on the first
   worker thread that fetches, never on the drawing thread. No SceSsl/SceHttp module is loaded. Each request first
@@ -736,19 +757,21 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/net.c` | libcurl over the Vita's network |
+| `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first |
 | `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
 | **`src/media/`** | **Pictures, videos, sounds** |
-| `media/image.c` | WebP/JPEG/PNG to pixels at the size they're shown |
+| `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/vmem.c`, `media/avc_four.h` | The memory videos play in; the two pictures the H.264 hardware is tried with |
 | `media/stream.c` | The Browser's videos as they download: the four files kept |
 | `media/sfx.c` | The sound engine and its packs |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
 | `app/base.c` | The debug log, memory and textures (`tex_new`), worker threads, the layout constants |
+| `app/ink.c`, `app/icon_table.h`, `app/light.c` | Letters, icons, discs and round corners, each made once at the size it's drawn; shades, glows and rings |
 | `app/theme.c`, `app/text.c`, `app/grid.c` | Colours; text; the justified grid |
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
-| `app/pictures.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; texture atlases and screen buffers; the thumbnail cache |
+| `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
 | `app/input.c`, `app/screens.c` | Buttons, stick, touch, the keyboard; the screens and notices |
 | `app/writer.c`, `app/undo.c` | Files written off the drawing thread; a delete held back for Undo |
 | `app/achievements.c` | Milestones and achievements |
@@ -773,6 +796,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
+| `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
 | `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |

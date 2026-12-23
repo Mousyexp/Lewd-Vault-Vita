@@ -104,6 +104,7 @@ static int sim_cond_destroy(pthread_cond_t *c) { nconds--; return pthread_cond_d
 static int64_t card_us = 700, card_rate = 9;   // (the memory card: what a read costs, and its MB/s)
 static int64_t dec_us = 7000, dec_key_us = 15000, soft_us = 9000; // (a picture decoded: by the hardware, a key one, in software)
 static double nolf_as = 1;                     // (how much of that it takes with its edges not smoothed)
+static volatile double beside = 1;             // (and how much longer with a download beside it)
 static int room[4] = {0, 60 << 20, 26 << 20, 40 << 20}; // (memory left: of video, of main memory in one piece, of main memory)
 static int hw_times = 1;                       // (the hardware gives its pictures their times back)
 static int hw_nv12 = 3;                        // (it does NV12: 1 in video memory, 2 in main memory in one piece; 0 it says so, -1 it doesn't, and puts it elsewhere)
@@ -117,7 +118,7 @@ static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
   return got;
 }
 static int sim_send_packet(AVCodecContext *c, const AVPacket *p) {
-  if (c->codec_type == AVMEDIA_TYPE_VIDEO && p) sleep_us(c->skip_loop_filter >= AVDISCARD_ALL ? (int64_t)((double)soft_us * nolf_as) : soft_us);
+  if (c->codec_type == AVMEDIA_TYPE_VIDEO && p) sleep_us((int64_t)((double)soft_us * beside * (c->skip_loop_filter >= AVDISCARD_ALL ? nolf_as : 1)));
   return avcodec_send_packet(c, p);
 }
 #define pthread_cond_wait sim_cond_wait
@@ -340,7 +341,7 @@ static void screen_goes_by(void) {
 static void play(double secs) { for (int k = (int)(secs * 59.94 + 0.5); k > 0; k--) screen_goes_by(); }
 static double pic_ms(int num) { return num * 1000.0 / fps; }
 static char dir[512], file[600];
-static struct { char from[600], to[600]; double rate, stop_at, stop_for, fail_at, brings; LvGrow g; uint8_t *all; volatile int quit, over; } dl; // (a download, grow_it)
+static struct { char from[600], to[600]; double rate, stop_at, stop_for, fail_at, brings, costs; int eased; LvGrow g; uint8_t *all; volatile int quit, over; } dl; // (a download, grow_it)
 static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
 static int room_was; // (video memory there was before it)
 static double step;  // (of the file's sound, how many samples a block of it is: fewer where it's played on the screen's beat)
@@ -423,6 +424,10 @@ static void *down_main(void *p) {
     double t = ((double)vtime - t0) / 1e6;
     if (dl.stop_for > 0 && t >= dl.stop_at && t < dl.stop_at + dl.stop_for) { t0 += 50000; dl.stop_for -= 0.05; continue; }
     if (dl.fail_at > 0 && t >= dl.fail_at) { dl.g.failed = 1; break; }
+    if (dl.costs > 0) { // (it takes the processor from the decoding; asked to, it comes at six tenths of its speed, and takes a third)
+      if (dl.g.ease) { t0 += 20000; dl.eased++; }
+      beside = dl.g.ease ? 1 + dl.costs / 3 : 1 + dl.costs;
+    }
     int64_t to = (int64_t)(t * dl.rate);
     if (to > dl.g.total) to = dl.g.total;
     fwrite(dl.all + at, 1, (size_t)(to - at), o);
@@ -432,6 +437,7 @@ static void *down_main(void *p) {
   }
   fclose(o);
   if (!dl.g.failed) { dl.g.done = 1; dl.g.hurry = 1; }
+  beside = 1;
   dl.over = 1;
   return NULL;
 }

@@ -685,6 +685,24 @@ static void t_grow_webm(void) { // (nothing there yet when it's opened; an index
     grow_end();
   }
 }
+static void t_grow_eases(void) { // (a picture takes 29 ms of the 33 there are, and three tenths more while the download beside it comes at full speed: that steps back before one is late, as long as there's enough here)
+  dl.costs = 0.3;
+  if (!grow_it("beeps.webm", 30, 20, 2, 0, 0)) return;
+  play(3);
+  soft_us = 29000;
+  play(12);
+  int s = first_shot(0);
+  if (getenv("LV_SHOW")) printf("%s: eased for %.1f s\n", test, dl.eased * 0.05);
+  smooth(s, nshot, 4, "a download beside a slow decoder");
+  CHECK(dl.eased > 20 && !waits_from(s + 10, NULL), "eased %d times, waited %d", dl.eased, waits_from(s + 10, NULL));
+  grow_end();
+  soft_us = 9000;
+  if (!grow_it("beeps.webm", 30, 20, 2, 0, 0)) return;
+  dl.costs = 0.3;
+  play(8);
+  CHECK(!dl.eased, "asked to come slower with time to spare, %d times", dl.eased);
+  grow_end();
+}
 static void t_grow_here(void) { // (how far it plays is what it says, however unevenly its bytes lie: the last third is ten times as big)
   dl.stop_at = 4; dl.stop_for = 60;
   if (!grow_it("uneven.mov", 30, 12, 1.5, 0, 0)) return;
@@ -777,5 +795,5 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails},
   {"grow_seek", t_grow_seek}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
-  {"grow_webm", t_grow_webm}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
+  {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

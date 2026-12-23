@@ -565,6 +565,15 @@ int main(int argc, char **argv) {
     CHECK(s.profile_idc == 110 && s.bit_depth_luma == 10 && s.bit_depth_chroma == 10 && s.width == 1280 && s.height == 720,
           "Hi10P fields: prof=%d depth=%d/%d %dx%d", s.profile_idc, s.bit_depth_luma, s.bit_depth_chroma, s.width, s.height);
 
+    // (which colours: said or not, and black at 0 or at 16)
+    uint8_t sps_colours[] = {
+      0x67, 0x64, 0x00, 0x1e, 0xac, 0xd9, 0x40, 0xa0, 0x2f, 0xf9, 0x70, 0x16, 0xa0, 0x20, 0x20, 0x28, 0x00, 0x00, 0x03, 0x00, 0x08, 0x00, 0x00, 0x03, 0x01, 0xe0, 0x78, 0xb1, 0x6c, 0xb0
+    };
+    CHECK(lv_h264_parse_sps(sps_base_720p, sizeof sps_base_720p, &s) == 0 && s.matrix == 2 && !s.full_range, "colours not said: %d, %d", s.matrix, s.full_range);
+    CHECK(lv_h264_parse_sps(sps_colours, sizeof sps_colours, &s) == 0 && s.width == 640 && s.matrix == 1 && !s.full_range, "BT.709: %d, %d", s.matrix, s.full_range);
+    memcpy(sps_colours + 12, "\xe0\xc0\xc0\xc8", 4);
+    CHECK(lv_h264_parse_sps(sps_colours, sizeof sps_colours, &s) == 0 && s.height == 360 && s.matrix == 6 && s.full_range, "BT.601, full range: %d, %d", s.matrix, s.full_range);
+
     // avcC extradata wrapper + Annex-B extradata wrapper + truncated reject.
     uint8_t avcc[6 + 2 + sizeof sps_high_1080p_8ref] = {1, 0x64, 0, 0x32, 0xff, 0xe1, 0, sizeof sps_high_1080p_8ref};
     memcpy(avcc + 8, sps_high_1080p_8ref, sizeof sps_high_1080p_8ref);

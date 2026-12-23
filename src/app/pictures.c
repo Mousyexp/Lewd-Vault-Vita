@@ -3,11 +3,11 @@
 // ---------- pictures, decoded on a worker thread ----------
 // The worker takes what the screen wants most (the big picture first, then the cards in view, then
 // the ones about to scroll in) and hands back pixels; this thread turns them into textures.
-// Thumbnails are cached small as JPEGs in ux0:data/LWDV00001/cache (encrypted for an Untraceable
+// Thumbnails are cached small as JPEGs in ux0:data/LWDV00001/cards (encrypted for an Untraceable
 // vault, with its key), so a card costs a few milliseconds after the first time.
 static unsigned lib_fill_at, lib_sel_at, lib_pop_at, pick_anim_at; static int lib_pop_item = -1, pick_anim_item = -1; // (pick_anim: the card just chosen or let go, its squeeze and its check popping)
 static void pick_anim(int i) { pick_anim_item = i; pick_anim_at = frame_no; }
-// // (the grid's animations: filling, the chosen one, one just saved)
+// (the grid's animations: filling, the chosen one, one just saved)
 static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in the tray (slot_of, pools.c), 3 failed
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // The vault and the thumbnail thread: the thread holds vmx while it reads an item; whatever changes
@@ -187,14 +187,14 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   if (k) memcpy(t->key, k, 32);
   return 0;
 }
-// Kept small for next time, once the copy is known to come back right: it is decoded again and
-// compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
 static void thumb_write(const ThumbSnap *t, const uint8_t *enc, size_t en) {
   const uint8_t *key = t->has_key ? t->key : NULL;
   if (lv_write_all(t->cp, key, enc, en) == 0) return;
   lv_keep_folder(&CARDS, t->kept); // (its folder's first)
   lv_write_all(t->cp, key, enc, en);
 }
+// Kept small for next time, once the copy is known to come back right: it is decoded again and
+// compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
 static void thumb_keep(const ThumbSnap *t, const LvPixels *px) {
   if (cache_broken) return;
   size_t en = 0;

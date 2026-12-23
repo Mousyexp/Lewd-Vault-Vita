@@ -175,6 +175,17 @@ int main(int argc, char **argv) {
     free(p.rgba);
     free(b);
   }
+  { size_t n; // (as grey alone, one byte each: the icons)
+    int w = 0, h = 0;
+    uint8_t *b = slurp(dir, "strip.png", &n), *g = b ? lv_decode_grey(b, n, &w, &h) : NULL;
+    LvPixels p = {0};
+    CHECK(g && lv_decode(b, n, 4000, 4000, &p) == 0 && p.w == w && p.h == h, "grey: %dx%d, not %dx%d", w, h, p.w, p.h);
+    int off = 0;
+    for (long i = 0; g && p.rgba && i < (long)w * h; i++) if (abs(g[i] - p.rgba[i * 4]) > 1) off++;
+    CHECK(!off, "grey: %d pixels unlike the picture's", off);
+    for (size_t cut = 0; b && cut < n; cut += n / 7 + 1) { int cw, ch; free(lv_decode_grey(b, cut, &cw, &ch)); } // (cut short: nothing, or what's there)
+    free(p.rgba); free(g); free(b);
+  }
   shrinking();
   { long card = line_colours(1), half = line_colours(0);
     CHECK(card >= 0 && half > 0 && card * 5 < half, "thin coloured lines are off by %ld kept whole, %ld at half the size", card, half); }

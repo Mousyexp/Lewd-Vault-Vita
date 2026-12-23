@@ -15,6 +15,9 @@ on:
       tests:
         description: "The test kit's tests (the saves again and again: what one leaves behind mustn't touch the next)"
         default: vidfmt save save save
+      video:
+        description: "The video in the screenshots: h264 (by the hardware, the emulator's) or vp9 (in software)"
+        default: h264
 permissions:
   actions: read
   contents: read
@@ -54,6 +57,7 @@ jobs:
         env:
           DISPLAY: ":9"
           SHARUN_ALLOW_SYS_VKICD: "1"
+          VIDEO: ${{ inputs.video }}
         run: |
           export VK_ICD_FILENAMES=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
@@ -62,10 +66,10 @@ jobs:
           ux0="$HOME/.local/share/Vita3K/Vita3K/ux0"
           mkdir -p "$ux0/data/LewdVault" "$ux0/data/LWDV00001"
           cp -r tests/fixtures/golden-vault "$ux0/data/LewdVault/Lewd Vault"
-          # (its video is only a name: a real one, a minute long, in its place. VP9: the emulator's H.264
-          #  hardware can't give pictures as the app asks for them)
-          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=30:d=60 -f lavfi -i sine=440:d=60 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 \
-            -b:v 600k -g 90 -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart "$ux0/data/LewdVault/Lewd Vault/Clips/000124_261016_v013_Clips.mp4"
+          # (its video is only a name: a real one, a minute long, in its place)
+          case "$VIDEO" in vp9) as="libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 600k";; *) as="libx264 -profile:v main -bf 2 -crf 24";; esac
+          ffmpeg -v error -y -f lavfi -i testsrc2=s=640x360:r=30:d=60 -f lavfi -i sine=440:d=60 -c:v $as \
+            -g 90 -pix_fmt yuv420p -c:a aac -shortest -movflags +faststart "$ux0/data/LewdVault/Lewd Vault/Clips/000124_261016_v013_Clips.mp4"
           printf 'vault=ux0:data/LewdVault/Lewd Vault\nlocal_vault=ux0:data/LewdVault/Lewd Vault\nonboarded=1\n' > "$ux0/data/LWDV00001/config.txt"
       - name: Shoot
         if: ${{ !inputs.kit }}
@@ -128,6 +132,7 @@ jobs:
           done
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
+          grep -hE "(avc|sw|video): " "$data"/log*.txt | tail -60 || true
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
