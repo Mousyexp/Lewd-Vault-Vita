@@ -8,8 +8,8 @@
 // as it is when it fits 1920 x 1088 (the most a Vita shows, zoomed), and otherwise makes a JPEG of
 // it at that size; its thumbnail is a card-sized JPEG; its row is appended to index.csv.
 //
-// Threads: one reads result pages, two fetch previews, one fetches the full view's sample (and what's
-// likely next), one saves. Everything they hand back carries the search's generation: a new search makes
+// Threads: one reads result pages, one fetches the full view's sample (and what's likely next), one saves;
+// the previews come from app/netpics.c. Everything they hand back carries the search's generation: a new search makes
 // whatever is still on its way from the old one go to waste instead of into the new grid.
 #include "../core/booru.h"
 #include "../core/net.h"
@@ -37,11 +37,10 @@ static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
 static volatile int wgen = 1;
 static volatile int list_cancel;
-static volatile int prev_cancel[2]; static int prev_ids;
 // (the full view's next picture, fetched ahead while it's looked at: its bytes, kept until it's shown)
 static uint8_t *pf_raw; static size_t pf_n; static int pf_post = -1, pf_gen, pf_want = -1, pf_busy = -1;
 static uint8_t *pb_raw; static size_t pb_n; static int pb_post = -1, pb_gen; // (the one just left: swiping back is at once, not fetched again)
-static volatile int pf_cancel; // (each preview thread's: a new search drops the one it's fetching) // (a new search: the page still being fetched for the old one is dropped at once)
+static volatile int pf_cancel; // (a new search: the one being fetched is dropped at once)
 static int wpage, wend, wloading, list_want;
 static char werr[160];
 static int wwant[48], nwwant;
@@ -433,7 +432,7 @@ static void *list_main(void *arg) {
   LvHttp *h2 = lv_http_new(); // (a second connection: episode pages checked two at a time)
   while (worker_run) {
     pthread_mutex_lock(&wmx);
-    while (worker_run && !list_want) wait_work(&wcv, &wmx, h);
+    while (worker_run && !list_want) pthread_cond_wait(&wcv, &wmx);
     int page = list_want, gen = wgen, ratings = job_q.ratings;
     list_want = 0;
     list_cancel = 0;
@@ -487,6 +486,7 @@ static void *list_main(void *arg) {
       // (a page all hidden still counts as a page: more come)
       count = kept;
     }
+    if (got && count) pics_seen(job_q.site, got[0].preview);
     // handed over: only the drawing thread changes the list it draws (see web_take_results)
     pthread_mutex_lock(&wmx);
     if (gen == wgen && !page_ready.ready) {
@@ -511,84 +511,45 @@ static void *list_main(void *arg) {
   return NULL;
 }
 
-// ----- the previews' copies on the card (PREVIEWS: pictures.c), a file per address (its hash). Not for an
-//       Untraceable vault: nothing of what was browsed is left on the card plain -----
-static void pv_path(const char *url, char *out, size_t cap) { lv_keep_path(&PREVIEWS, lv_keep_name(url, NULL, NULL), NULL, out, cap); }
-static int pv_cache_get(const char *url, uint8_t **b, size_t *n) {
-  if (vault.untraceable || !url[0]) return 0;
-  char p[200]; pv_path(url, p, sizeof p);
-  SceUID fd = sceIoOpen(p, SCE_O_RDONLY, 0);
-  if (fd < 0) return 0;
-  SceOff len = sceIoLseek(fd, 0, SCE_SEEK_END);
-  sceIoLseek(fd, 0, SCE_SEEK_SET);
-  uint8_t *d = len > 0 && len < (4 << 20) ? malloc((size_t)len + 1) : NULL;
-  int ok = d && sceIoRead(fd, d, (SceSize)len) == (int)len;
-  sceIoClose(fd);
-  if (!ok) { free(d); return 0; }
-  d[len] = 0; *b = d; *n = (size_t)len;
-  return 1;
-}
-static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
-  if (vault.untraceable || !url[0] || n < 64 || n > (1 << 20)) return;
-  char p[200], t[210]; pv_path(url, p, sizeof p);
-  snprintf(t, sizeof t, "%s.%u", p, (unsigned)sceKernelGetThreadId());
-  SceUID fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-  if (fd < 0) { lv_keep_folder(&PREVIEWS, lv_keep_name(url, NULL, NULL)); fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666); }
-  if (fd < 0) return;
-  int ok = sceIoWrite(fd, b, (SceSize)n) == (int)n;
-  sceIoClose(fd);
-  if (!ok || sceIoRename(t, p) < 0) sceIoRemove(t); // (written whole, then put in place: never half a file)
-}
-static void *preview_main(void *arg) {
-  pin_to_core(1); // (off the drawing thread's core)
-  LvHttp *h = lv_http_new();
-  pthread_mutex_lock(&wmx); int me = prev_ids++ & 1; pthread_mutex_unlock(&wmx);
-  while (worker_run) {
-    pthread_mutex_lock(&wmx);
-    // (asleep with nothing wanted, or while 20 finished ones wait to be taken: woken when they are. And
-    //  while a video is watched and still coming: it has the Wi-Fi to itself, but for its own preview)
-    while (worker_run && (nwwant == 0 || nwdone >= 20 || (screen == S_WEBVIEW && lv_net_watching && wwant[0] != wv))) wait_work(&wcv, &wmx, h);
-    if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
-    int p = wwant[0], ah = wwant_h[0], gen = wgen;
+// ----- the grid's previews: app/netpics.c fetches them -----
+static int web_next(PicAsk *a) {
+  int got = 0;
+  pthread_mutex_lock(&wmx);
+  // (none while 16 finished ones wait to be taken: np_wake as they are. Nor while a video is watched and still
+  //  coming: it has the Wi-Fi to itself, but for its own preview)
+  while (!got && nwwant && nwdone < 16 && !(screen == S_WEBVIEW && lv_net_watching && wwant[0] != wv)) {
+    const int p = wwant[0], ah = wwant_h[0];
     memmove(wwant, wwant + 1, --nwwant * sizeof *wwant);
     memmove(wwant_h, wwant_h + 1, nwwant * sizeof *wwant_h);
-    int aw = p < nposts ? card_pic_w(ah, post_shape(p)) : ah;
+    if (p >= nposts) continue;
     // (the address copied whole: signed CDN links run past a fixed buffer, and cut short never loaded)
-    char *url = strdup(p < nposts && posts[p].preview ? posts[p].preview : "");
-    int full = nwdone >= 20;
-    prev_cancel[me] = 0;
-    pthread_mutex_unlock(&wmx);
-    if (!url) { pthread_mutex_lock(&wmx); if (gen == wgen && p < nposts) wstate[p] = 0; pthread_mutex_unlock(&wmx); continue; } // (asked again later)
-    if (full || !url[0]) {
-      free(url);
-      pthread_mutex_lock(&wmx);
-      if (gen == wgen && p < nposts) wstate[p] = full ? 0 : 3;
-      pthread_mutex_unlock(&wmx);
-      if (full) sceKernelDelayThread(8000);
-      continue;
-    }
-    uint8_t *b = NULL;
-    size_t n = 0;
-    int st = pv_cache_get(url, &b, &n) ? 200 : -1; // (seen before: from the card)
-    int fetched = 0;
-    if (st != 200) { st = lv_http_get(h, url, &b, &n, 4 * 1024 * 1024, &prev_cancel[me], NULL, NULL); fetched = 1; }
-    LvPixels px = {0};
-    int ok = st == 200 && decode_exact(b, n, aw, ah, &px) == 0;
-    if (ok && fetched) pv_cache_put(url, b, n); // (only a picture that reads: an error page kept would never load again)
-    else if (!ok && !fetched) { char cp[200]; pv_path(url, cp, sizeof cp); sceIoRemove(cp); } // (a kept one that no longer reads: gone)
-    free(url);
-    free(b);
-    pthread_mutex_lock(&wmx);
-    if (gen == wgen && p < nposts) {
-      if (ok && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = p; d.gen = gen; d.px = px; d.ah = ah; wdone[nwdone++] = d; px.rgba = NULL; }
-      else wstate[p] = ok ? 0 : 3;
-    }
-    pthread_mutex_unlock(&wmx);
-    free(px.rgba);
+    if (!(a->url = strdup(posts[p].preview ? posts[p].preview : ""))) { wstate[p] = 0; break; } // (asked again later)
+    a->a = p; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p));
+    got = 1;
   }
-  lv_http_free(h);
-  return NULL;
+  pthread_mutex_unlock(&wmx);
+  return got;
 }
+static void web_here(PicAsk *a, LvPixels *px) {
+  pthread_mutex_lock(&wmx);
+  if (a->gen == wgen && a->a < nposts) {
+    if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; wdone[nwdone++] = d; px->rgba = NULL; }
+    else wstate[a->a] = px->rgba ? 0 : 3;
+  }
+  pthread_mutex_unlock(&wmx);
+  free(px->rgba);
+}
+static int web_wanted(const PicAsk *a) { return a->gen == wgen; }
+// (a search's first page on its way: where its pictures will come from is known from the last time)
+static int web_warm(int me, char *url, size_t cap) {
+  static int last[2] = {-1, -1};
+  pthread_mutex_lock(&wmx);
+  const int go = wloading && !nposts && last[me & 1] != wgen, site = job_q.site;
+  if (go) last[me & 1] = wgen;
+  pthread_mutex_unlock(&wmx);
+  return go && pics_from(site, url, cap);
+}
+static const NetPics web_pics = {.next = web_next, .here = web_here, .wanted = web_wanted, .warm = web_warm};
 
 static char *sdup0(const char *s) { return strdup(s ? s : ""); }
 static void lv_posts_free_one(LvPost *q) { free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); memset(q, 0, sizeof *q); }
@@ -809,7 +770,7 @@ static void *save_main(void *arg) {
   lv_http_set_later(h, 1); // (a video being watched comes first)
   while (worker_run) {
     pthread_mutex_lock(&wmx);
-    while (worker_run && !save_job.pending) wait_work(&wcv, &wmx, h);
+    while (worker_run && !save_job.pending) pthread_cond_wait(&wcv, &wmx);
     if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
     WSave j = save_job;
     memset(&save_job, 0, sizeof save_job);
@@ -837,7 +798,7 @@ static void *sample_main(void *arg) {
   LvHttp *h = lv_http_new();
   while (worker_run) {
     pthread_mutex_lock(&wmx);
-    while (worker_run && big_job.post < 0 && pf_want < 0) wait_work(&wcv, &wmx, h);
+    while (worker_run && big_job.post < 0 && pf_want < 0) pthread_cond_wait(&wcv, &wmx);
     if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
     if (big_job.post < 0) {
       // nothing asked for: the next picture ahead of time (a picture's sample only; if memory is
@@ -894,7 +855,7 @@ static void *sample_main(void *arg) {
         int slot;
         vid_trail("view: %s", want.key);
         st = lv_stream_get(h, &want, cancelp, &big_progress, &slot, &err);
-        pthread_mutex_lock(&wmx); pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); // (the grid's previews, waiting for it: preview_main)
+        np_wake(&web_pics); // (the grid's previews waited for it: web_next)
         int64_t came = lv_stream_have(slot);
         vid_trail("  -> %d, %lld bytes, '%s'", st, (long long)came, err ? err : "");
         // (broken off for good after most of a megabyte: what came plays, up to there)
@@ -943,8 +904,8 @@ static void *sample_main(void *arg) {
 }
 
 static void custom_sites_load(void);
-// (the Browser's four workers made by a helper: making a thread takes a while, and the drawing
-//  thread doesn't wait for four of them; the grid shows at once and fills as they start)
+// (the Browser's workers made by a helper: making a thread takes a while, and the drawing
+//  thread doesn't wait for them; the grid shows at once and fills as they start)
 static void *web_spawn(void *arg) {
   (void)arg;
   lv_stream_room = room_ux0;
@@ -957,8 +918,7 @@ static void *web_spawn(void *arg) {
   pthread_attr_setstacksize(&at, 512 * 1024); // (they decode pictures)
   // (a thread that won't start, the memory being short for a moment: tried again next time)
   if (pthread_create(&t, &at, list_main, NULL) != 0) { web_started = 0; return NULL; }
-  if (pthread_create(&t, &at, preview_main, NULL) != 0) LOG("a preview thread didn't start\n");
-  pthread_create(&t, &at, preview_main, NULL);
+  np_start(&web_pics);
   if (pthread_create(&t, &at, sample_main, NULL) != 0) LOG("the sample thread didn't start\n");
   return NULL;
 }
@@ -1060,7 +1020,6 @@ static void web_search(void) {
   pthread_mutex_lock(&wmx);
   wgen++;
   list_cancel = 1;
-  prev_cancel[0] = prev_cancel[1] = 1; // (the previews being fetched for the old search: dropped)
   free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; pf_cancel = 1; // (and a picture fetched ahead)
   free(pb_raw); pb_raw = NULL; pb_post = -1; // (and the one kept behind)
   int keep = 0;
@@ -1318,6 +1277,7 @@ static void wv_show(int k) {
   //  taken for the first site's and its page downloaded as the video: "the site sent a page")
   big_job.site = posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : job_q.site;
   pthread_cond_broadcast(&wcv);
+  np_wake(&web_pics);
   pthread_mutex_unlock(&wmx);
 }
 // The full view opened on a post, from the page that's up (back: where it goes when it closes): out of its card
@@ -1770,7 +1730,7 @@ static void web_take_results(void) {
   memcpy(got, wdone, n * sizeof *got);
   memmove(wdone, wdone + n, (nwdone - n) * sizeof *wdone);
   nwdone -= n;
-  if (n && nwwant) pthread_cond_broadcast(&wcv); // (room again for the preview threads)
+  if (n && nwwant) np_wake(&web_pics); // (room again for more of them)
   pthread_mutex_unlock(&wmx);
   for (int k = 0; k < n; k++) {
     WDone *d = &got[k];
@@ -1927,7 +1887,7 @@ static void ask_previews(const int *list, int n) {
   nwwant = 0;
   for (int k = 0; k < n && nwwant < 48; k++)
     if (preview_due(list[k])) { wstate[list[k]] = 1; wwant_h[nwwant] = (short)post_pic_h(list[k]); wwant[nwwant++] = list[k]; }
-  if (nwwant) pthread_cond_broadcast(&wcv);
+  if (nwwant) np_wake(&web_pics);
   pthread_mutex_unlock(&wmx);
 }
 
@@ -2104,21 +2064,30 @@ static char add_base[160];
 static volatile int add_state; // 0 idle, 1 asking, 2 found (add_kind), 3 none
 static volatile int add_kind;
 static void *add_main(void *arg) {
-  pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
-  LvHttp *h = lv_http_new();
-  static const int order[] = {BK_E621, BK_DANBOORU, BK_MOEBOORU, BK_GELBOORU};
-  int found = -1;
-  for (int k = 0; k < 4 && found < 0; k++) {
-    char url[300];
-    lv_booru_probe_url(order[k], add_base, url, sizeof url);
-    uint8_t *b = NULL;
-    size_t n = 0;
-    const char *err;
-    if (lv_http_get(h, url, &b, &n, 2u << 20, NULL, NULL, &err) == 200 && lv_booru_probe(order[k], (const char *)b, n)) found = order[k];
-    free(b);
+  LvMany *m = lv_many_new(4);
+  static const int order[4] = {BK_E621, BK_DANBOORU, BK_MOEBOORU, BK_GELBOORU};
+  int is[4] = {-1, -1, -1, -1}, asked = 0, found = -1; // (is: 1 that kind answers, 0 it doesn't, -1 not known yet)
+  while (m && found < 0) {
+    while (asked < 4 && lv_many_room(m) > 0) {
+      char url[300];
+      lv_booru_probe_url(order[asked], add_base, url, sizeof url);
+      if (!lv_many_add(m, url, NULL, 2u << 20, NULL, (void *)(intptr_t)(asked + 1))) is[asked] = 0;
+      asked++;
+    }
+    LvGot g;
+    if (lv_many_next(m, 200, &g)) {
+      const int k = (int)(intptr_t)g.tag - 1;
+      is[k] = g.st == 200 && g.b && lv_booru_probe(order[k], (const char *)g.b, g.n);
+      free(g.b);
+    }
+    // (the first of them that fits, all before it known not to)
+    int k = 0;
+    while (k < 4 && is[k] == 0) k++;
+    if (k == 4) break;
+    if (is[k] == 1) found = order[k];
   }
-  lv_http_free(h);
+  lv_many_free(m);
   add_kind = found;
   add_state = found >= 0 ? 2 : 3;
   return NULL;
@@ -2187,39 +2156,56 @@ static void draw_letter_icon(int x, int y, int sz, const char *name);
 static const char *KIND_NAMES[] = {"Danbooru", "Gelbooru", "Moebooru", "e621"};
 static LvSite find_sites[LV_MAX_SITES];
 static int find_nsites;
+static void find_read(int k, const uint8_t *b, size_t bn, LvCand *c, int *n) { // (list k's sites added to those in c)
+  if (k == 0) lv_disc_gallerydl((char *)b, bn, c, n, 160);
+  else if (k == 1) lv_disc_boorujs((char *)b, bn, c, n, 160);
+  else if (k == 2) lv_disc_pybooru((char *)b, bn, c, n, 160);
+  else lv_disc_lines((char *)b, bn, LV_GRABBER_KINDS[k - 3], c, n, 160);
+}
+// (one site being asked, its latest 40 first, then for its videos)
+typedef struct { int k, pass, videos, state; const char *key; LvSite site; FRow r; char why[40]; } FindOn;
+static int find_ask(LvMany *m, FindOn *o) {
+  char url[600];
+  lv_booru_url_ex(&o->site, o->pass ? video_tags_for(o->site.kind) : "", LV_R_ALL, LV_SORT_LATEST, 0, o->key, 0, url, sizeof url);
+  return lv_many_add(m, url, NULL, 4u << 20, NULL, o);
+}
+static void find_told(const FindOn *o) {
+  pthread_mutex_lock(&fdmx);
+  frows[o->k].state = o->state; frows[o->k].videos = o->videos;
+  snprintf(frows[o->k].why, sizeof frows[o->k].why, "%s", o->why);
+  pthread_mutex_unlock(&fdmx);
+}
 static void *find_main(void *arg) {
   (void)arg;
-  pin_to_core(2); // (off the drawing thread's core)
-  LvHttp *h = lv_http_new();
+  LvMany *m = lv_many_new(4);
   static LvCand c[160];
   int n = 0;
-  const char *err;
-  // the lists (each from GitHub, else jsDelivr's copy of it)
-  for (int k = 0; k < FIND_LISTS && h; k++) {
-    char url[300], mirror[300];
-    if (k == 0) snprintf(url, sizeof url, "%s", LV_INDEX_GALLERYDL);
-    else if (k == 1) snprintf(url, sizeof url, "%s", LV_INDEX_BOORUJS);
-    else if (k == 2) snprintf(url, sizeof url, "%s", LV_INDEX_PYBOORU);
-    else snprintf(url, sizeof url, "%s%s/sites.txt", LV_INDEX_GRABBER, LV_GRABBER_DIRS[k - 3]);
-    lv_disc_mirror(url, mirror, sizeof mirror);
-    for (int attempt = 0; attempt < 2; attempt++) {
-      uint8_t *b = NULL;
-      size_t bn = 0;
-      int got = lv_http_get(h, attempt ? mirror : url, &b, &bn, 4u << 20, NULL, NULL, &err) == 200 && b && bn > 10;
-      if (got) {
-        int before = n;
-        if (k == 0) lv_disc_gallerydl((char *)b, bn, c, &n, 160);
-        else if (k == 1) lv_disc_boorujs((char *)b, bn, c, &n, 160);
-        else if (k == 2) lv_disc_pybooru((char *)b, bn, c, &n, 160);
-        else lv_disc_lines((char *)b, bn, LV_GRABBER_KINDS[k - 3], c, &n, 160);
-        // (the big lists answering with nothing readable count as not read: the mirror is tried)
-        if (n > before || k >= 2) find_lists++;
-        else got = 0;
+  // the lists (each from GitHub, else jsDelivr's copy of it), several at once, then read in their order
+  uint8_t *body[FIND_LISTS] = {0};
+  size_t bodyn[FIND_LISTS] = {0};
+  for (int attempt = 0; attempt < 2 && m; attempt++) {
+    int next = 0;
+    while (next < FIND_LISTS || lv_many_running(m)) {
+      while (next < FIND_LISTS && lv_many_room(m) > 0) {
+        const int k = next++;
+        char url[300], mirror[300];
+        if (k == 0) snprintf(url, sizeof url, "%s", LV_INDEX_GALLERYDL);
+        else if (k == 1) snprintf(url, sizeof url, "%s", LV_INDEX_BOORUJS);
+        else if (k == 2) snprintf(url, sizeof url, "%s", LV_INDEX_PYBOORU);
+        else snprintf(url, sizeof url, "%s%s/sites.txt", LV_INDEX_GRABBER, LV_GRABBER_DIRS[k - 3]);
+        lv_disc_mirror(url, mirror, sizeof mirror);
+        if (!body[k] && (!attempt || mirror[0])) lv_many_add(m, attempt ? mirror : url, NULL, 4u << 20, NULL, (void *)(intptr_t)(k + 1));
       }
-      free(b);
-      if (got || !mirror[0]) break;
+      LvGot g;
+      if (!lv_many_next(m, 200, &g)) continue;
+      const int k = (int)(intptr_t)g.tag - 1;
+      int good = g.st == 200 && g.b && g.n > 10;
+      // (the big lists answering with nothing readable count as not read: the mirror is tried)
+      if (good && k < 2) { static LvCand look[160]; good = 0; find_read(k, g.b, g.n, look, &good); }
+      if (good) { body[k] = g.b; bodyn[k] = g.n; find_lists++; } else free(g.b);
     }
   }
+  for (int k = 0; k < FIND_LISTS; k++) if (body[k]) { find_read(k, body[k], bodyn[k], c, &n); free(body[k]); }
   // what was found, kept for next time; nothing read: what was found last time
   {
     static char buf[24000];
@@ -2255,44 +2241,47 @@ static void *find_main(void *arg) {
   }
   find_state = 2;
   pthread_mutex_unlock(&fdmx);
-  // each asked, as the Browser would: the latest 40, and how many are videos
-  for (int k = 0; h && k < nfrows; k++) {
-    pthread_mutex_lock(&fdmx);
-    FRow r = frows[k];
-    frows[k].state = 1;
-    pthread_mutex_unlock(&fdmx);
-    LvSite site = {.name = r.c.name, .kind = r.c.kind, .base = r.c.base};
-    if (r.site >= 0) site = find_sites[r.site];
-    char url[600];
-    int state = 3, videos = 0;
-    char why[40] = "doesn't answer";
-    const char *key = r.site >= 0 && wkeys[r.site][0] ? wkeys[r.site] : NULL;
-    if (site.needs_key && !key) snprintf(why, sizeof why, "needs an account key");
-    else {
-      for (int pass = 0; pass < 2; pass++) {
-        // (first as a picture site, then for its videos)
-        lv_booru_url_ex(&site, pass ? video_tags_for(site.kind) : "", LV_R_ALL, LV_SORT_LATEST, 0, key, 0, url, sizeof url);
-        uint8_t *b = NULL;
-        size_t bn = 0;
-        int st = lv_http_get(h, url, &b, &bn, 4u << 20, NULL, NULL, &err);
-        int np = 0;
-        LvPost *p = st == 200 && b ? lv_booru_parse(&site, (char *)b, bn, LV_R_ALL, &np) : NULL;
-        if (!pass) {
-          if (p && np > 0) state = 2;
-          else if (st == 403 || st == 503 || (b && bn > 15 && strstr((char *)b, "Just a moment"))) snprintf(why, sizeof why, "browser check (Cloudflare)");
-          else if (st == 200) snprintf(why, sizeof why, "answers, but not as a booru");
-        } else for (int q = 0; q < np; q++) videos += lv_post_is_video(&p[q]);
-        lv_posts_free(p, np);
-        free(b);
-        if (state != 2) break;
-      }
+  // each asked, as the Browser would: the latest 40, and how many are videos. Four at a time
+  FindOn on[4];
+  memset(on, 0, sizeof on);
+  for (int i = 0; i < 4; i++) on[i].k = -1;
+  lv_many_set_apart(m, 1);
+  int next = 0;
+  while (m && (next < nfrows || lv_many_running(m))) {
+    while (next < nfrows && lv_many_room(m) > 0) {
+      int i = 0;
+      while (i < 3 && on[i].k >= 0) i++;
+      FindOn *o = &on[i];
+      memset(o, 0, sizeof *o);
+      o->k = next++;
+      pthread_mutex_lock(&fdmx);
+      o->r = frows[o->k];
+      frows[o->k].state = 1;
+      pthread_mutex_unlock(&fdmx);
+      o->site = (LvSite){.name = o->r.c.name, .kind = o->r.c.kind, .base = o->r.c.base};
+      if (o->r.site >= 0) o->site = find_sites[o->r.site];
+      o->key = o->r.site >= 0 && wkeys[o->r.site][0] ? wkeys[o->r.site] : NULL;
+      o->state = 3;
+      snprintf(o->why, sizeof o->why, o->site.needs_key && !o->key ? "needs an account key" : "doesn't answer");
+      if ((o->site.needs_key && !o->key) || !find_ask(m, o)) { find_told(o); o->k = -1; }
     }
-    pthread_mutex_lock(&fdmx);
-    frows[k].state = state; frows[k].videos = videos;
-    snprintf(frows[k].why, sizeof frows[k].why, "%s", why);
-    pthread_mutex_unlock(&fdmx);
+    LvGot g;
+    if (!lv_many_next(m, 200, &g)) continue;
+    FindOn *o = g.tag;
+    int np = 0;
+    LvPost *p = g.st == 200 && g.b ? lv_booru_parse(&o->site, (char *)g.b, g.n, LV_R_ALL, &np) : NULL;
+    if (!o->pass) {
+      if (p && np > 0) o->state = 2;
+      else if (g.st == 403 || g.st == 503 || (g.b && g.n > 15 && strstr((char *)g.b, "Just a moment"))) snprintf(o->why, sizeof o->why, "browser check (Cloudflare)");
+      else if (g.st == 200) snprintf(o->why, sizeof o->why, "answers, but not as a booru");
+    } else for (int q = 0; q < np; q++) o->videos += lv_post_is_video(&p[q]);
+    lv_posts_free(p, np);
+    free(g.b);
+    if (o->state == 2 && !o->pass++ && find_ask(m, o)) continue;
+    find_told(o);
+    o->k = -1;
   }
-  lv_http_free(h);
+  lv_many_free(m);
   find_state = 3;
   return NULL;
 }
@@ -2693,35 +2682,40 @@ static CheckJob *check_jobs;
 static int ncheck_jobs;
 static void *check_main(void *arg) {
   (void)arg;
-  pin_to_core(2);
-  LvHttp *h = lv_http_new();
-  for (int k = 0; k < ncheck_jobs; k++) {
-    CheckJob *j = &check_jobs[k];
-    uint8_t *b = NULL;
-    size_t n = 0;
-    const char *err = NULL;
+  LvMany *m = lv_many_new(4); // (four at a time, each a site of its own)
+  lv_many_set_apart(m, 1);
+  int next = 0;
+  while (next < ncheck_jobs || lv_many_running(m)) {
+    CheckJob *j = NULL;
+    LvGot g;
+    memset(&g, 0, sizeof g);
+    while (!j && next < ncheck_jobs && (!m || lv_many_room(m) > 0)) {
+      CheckJob *q = &check_jobs[next++];
+      if (!m || !lv_many_add(m, q->url, NULL, 6u << 20, NULL, q)) { j = q; g.st = -1; } // (it couldn't be asked)
+    }
+    if (!j && !lv_many_next(m, 200, &g)) continue;
+    if (!j) j = g.tag;
     int ok = 0;
-    int st = h ? lv_http_get(h, j->url, &b, &n, 6u << 20, NULL, NULL, &err) : -1;
-    if (st == 200 && b) {
-      if (j->tab == 2 && j->msrc == MS_MANGADEX) { LvBook *bk = calloc(40, sizeof *bk); int tot = 0; ok = bk && lv_md_parse_list((char *)b, n, bk, 40, &tot) > 0; free(bk); }
-      else if (j->tab == 2 && j->msrc == MS_EHENTAI) { long long g[25]; char t[25][16]; ok = lv_eh_parse_list((char *)b, g, t, 25) > 0; }
+    if (g.st == 200 && g.b) {
+      if (j->tab == 2 && j->msrc == MS_MANGADEX) { LvBook *bk = calloc(40, sizeof *bk); int tot = 0; ok = bk && lv_md_parse_list((char *)g.b, g.n, bk, 40, &tot) > 0; free(bk); }
+      else if (j->tab == 2 && j->msrc == MS_EHENTAI) { long long gi[25]; char t[25][16]; ok = lv_eh_parse_list((char *)g.b, gi, t, 25) > 0; }
       else if (j->tab == 2) {
         LvBook *bk = calloc(60, sizeof *bk);
-        ok = bk && (LV_MSRC[j->msrc].family == MF_HHAND ? lv_hh_parse_list((char *)b, n, bk, 60) : lv_ms_parse_list(j->msrc, (char *)b, bk, 60)) > 0;
+        ok = bk && (LV_MSRC[j->msrc].family == MF_HHAND ? lv_hh_parse_list((char *)g.b, g.n, bk, 60) : lv_ms_parse_list(j->msrc, (char *)g.b, bk, 60)) > 0;
         free(bk);
       }
-      else { int np = 0; LvPost *p = lv_booru_parse(&j->site, (char *)b, n, LV_R_ALL, &np); ok = np > 0; lv_posts_free(p, np); }
+      else { int np = 0; LvPost *p = lv_booru_parse(&j->site, (char *)g.b, g.n, LV_R_ALL, &np); ok = np > 0; lv_posts_free(p, np); }
     }
-    free(b);
+    free(g.b);
     pthread_mutex_lock(&ssmx);
     SrcStat *s = srcstat_of(j->tab, j->name, 1);
     // (one that wants an account's API key and wasn't given one, or turned the key down: "API key
     //  required" (4), not "no answer": it answered, it wants the key)
-    if (s) s->st = ok ? 2 : (j->site.needs_key && (j->nokey || st == 401 || st == 403 || st == 200)) ? 4 : 3;
+    if (s) s->st = ok ? 2 : (j->site.needs_key && (j->nokey || g.st == 401 || g.st == 403 || g.st == 200)) ? 4 : 3;
     pthread_mutex_unlock(&ssmx);
     check_left--;
   }
-  lv_http_free(h);
+  lv_many_free(m);
   free(check_jobs); check_jobs = NULL; ncheck_jobs = 0;
   srcstat_save();
   check_left = 0;

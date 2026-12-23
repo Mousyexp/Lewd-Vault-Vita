@@ -25,7 +25,7 @@ void lv_log_line(const char *b, int n);
 typedef struct {
   LvGrow g; // (first: a player's download is its slot)
   char path[160];
-  char *key, *url, *page, *cookies; // (which video; where its file was found, from which page, and with what cookies)
+  char *key, *url, *page;           // (which video; where its file was found, and from which page)
   uint64_t url_at;
   unsigned used, ver;               // (when it was last wanted; one more with each video put here)
   volatile int busy;                // (a thread's to download)
@@ -44,7 +44,7 @@ static void set(char **at, char *s) { free(*at); *at = s; }
 
 // (under mx, no player on it: the video that was there forgotten. Its file stays, to be written over)
 static void slot_empty(Slot *q) {
-  set(&q->key, NULL); set(&q->url, NULL); set(&q->page, NULL); set(&q->cookies, NULL);
+  set(&q->key, NULL); set(&q->url, NULL); set(&q->page, NULL);
   q->g.tail = NULL;
   free(q->tail);
   q->tail = NULL;
@@ -102,24 +102,23 @@ int lv_stream_wipe(void) {
   return !left;
 }
 
-// The end of a file whose index is there, ahead of the rest (LvGrow.bring): a connection of its own, on
-// the thread of the player that waits for it.
+// The end of a file whose index is there, ahead of the rest (LvGrow.bring), on the thread of the player
+// that waits for it.
 static void bring(LvGrow *g, int64_t from, volatile int *cancel) {
   Slot *q = (Slot *)g;
-  char *url = NULL, *page = NULL, *cookies = NULL;
+  char *url = NULL, *page = NULL;
   pthread_mutex_lock(&mx);
   unsigned ver = q->ver;
   int64_t total = q->g.total;
   int go = !q->brought && !q->g.tail && q->url && from > 0 && total > from && total - from <= TAIL_MOST;
-  if (go) { q->brought = 1; url = copy(q->url); page = copy(q->page); cookies = copy(q->cookies); }
+  if (go) { q->brought = 1; url = copy(q->url); page = copy(q->page); }
   pthread_mutex_unlock(&mx);
-  if (!go || !url || (lv_stream_memory && !lv_stream_memory((size_t)(total - from) + (size_t)(4 * MB)))) { free(url); free(page); free(cookies); return; }
+  if (!go || !url || (lv_stream_memory && !lv_stream_memory((size_t)(total - from) + (size_t)(4 * MB)))) { free(url); free(page); return; }
   LvHttp *h = lv_http_new();
   uint8_t *b = NULL;
   size_t n = 0;
   int st = -1;
   if (h) {
-    lv_http_add_cookies(h, cookies);
     lv_http_set_referer(h, page);
     st = lv_http_get_part(h, url, from, total - 1, &b, &n, cancel, NULL);
   }
@@ -133,7 +132,7 @@ static void bring(LvGrow *g, int64_t from, volatile int *cancel) {
     q->g.tail = q->tail;
   } else if (*cancel && q->ver == ver) q->brought = 0; // (not wanted just now: maybe later)
   pthread_mutex_unlock(&mx);
-  free(b); free(url); free(page); free(cookies);
+  free(b); free(url); free(page);
 }
 
 // The place for that video: its own (the other thread at it is waited for), else the one longest not
@@ -204,7 +203,6 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
       if (!url[0]) { if (err) *err = "The video has no address"; st = -1; break; }
       pthread_mutex_lock(&mx);
       set(&q->url, copy(url));
-      set(&q->cookies, lv_http_cookies(h));
       q->url_at = sceKernelGetProcessTimeWide();
       pthread_mutex_unlock(&mx);
     }

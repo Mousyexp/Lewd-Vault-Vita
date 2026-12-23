@@ -394,10 +394,8 @@ static pthread_t worker;
 static int worker_started;
 static volatile int worker_done;
 static void *(*job_fn)(void *);
-// (a job: its work, then its connection to Google let go: no socket kept open between syncs)
 static void *job_main(void *arg) {
   void *r = job_fn(arg);
-  if (http) lv_http_drop(http);
   worker_done = 1;
   return r;
 }

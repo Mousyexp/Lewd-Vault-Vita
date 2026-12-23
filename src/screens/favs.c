@@ -144,53 +144,43 @@ static int fav_toggle_comic(const LvBook *b, int src) {
 // ---------- the screen ----------
 static int fav_tab, fav_sel, fav_back = S_LIBRARY;
 static float fav_scroll, fav_v; // (how far down; what's left of a flick)
-// previews: a small thread fetching each card's, decoded to the card's size
+// previews, made to the card's size: app/netpics.c fetches them
 #define FAV_CW 216
 #define FAV_CH 122
 #define FAV_BW 140
 #define FAV_BH 200
 typedef struct { char url[600]; int w, h, slot, gen; } FavJob;
 static FavJob fav_jobs[24];
-static int nfav_jobs, fav_thread_on;
+static int nfav_jobs;
 static volatile int fav_gen = 1;
-static struct { int slot, gen, h; LvPixels px; } fav_done[8];
+static struct { int slot, gen, h; LvPixels px; } fav_done[16];
 static int nfav_done;
 static pthread_mutex_t fvmx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t fvcv = PTHREAD_COND_INITIALIZER;
 static Tray fav_tray = {.fewer = 1};
 static PicRef fav_pic[FAV_MAX];     // (each one's picture, there)
 static signed char fav_ts[FAV_MAX]; // 0, 1 asked, 2 here, 3 failed
-static void *fav_main(void *arg) {
-  (void)arg;
-  pin_to_core(2);
-  LvHttp *h = lv_http_new();
-  while (worker_run) {
-    pthread_mutex_lock(&fvmx);
-    while (worker_run && !nfav_jobs) wait_work(&fvcv, &fvmx, h);
-    if (!worker_run) { pthread_mutex_unlock(&fvmx); break; }
-    FavJob j = fav_jobs[--nfav_jobs];
-    pthread_mutex_unlock(&fvmx);
-    if (j.gen != fav_gen) continue;
-    uint8_t *b = NULL;
-    size_t n = 0;
-    LvPixels px = {0};
-    int kept = pv_cache_get(j.url, &b, &n); // (seen before: from the card)
-    if (kept || (h && lv_http_get(h, j.url, &b, &n, 4u << 20, NULL, NULL, NULL) == 200 && b)) {
-      if (decode_exact(b, n, j.w, j.h, &px) != 0) px.rgba = NULL;
-      else if (!kept) pv_cache_put(j.url, b, n);
-    }
-    free(b);
-    pthread_mutex_lock(&fvmx);
-    if (nfav_done < 8 && j.gen == fav_gen) { fav_done[nfav_done].slot = j.slot; fav_done[nfav_done].gen = j.gen; fav_done[nfav_done].h = j.h; fav_done[nfav_done].px = px; nfav_done++; }
-    else {
-      free(px.rgba);
-      if (j.gen == fav_gen && fav_ts[j.slot] == 1) fav_ts[j.slot] = 0; // (no room to hand it over: asked again later, not left loading for ever)
-    }
-    pthread_mutex_unlock(&fvmx);
+static int fav_next(PicAsk *a) { // (the last asked for first)
+  int got = 0;
+  pthread_mutex_lock(&fvmx);
+  if (nfav_jobs && nfav_done < 8 && (a->url = strdup(fav_jobs[nfav_jobs - 1].url))) { // (none while eight wait to be taken)
+    const FavJob *j = &fav_jobs[--nfav_jobs];
+    a->w = j->w; a->h = j->h; a->a = j->slot; a->gen = j->gen;
+    got = 1;
   }
-  lv_http_free(h);
-  return NULL;
+  pthread_mutex_unlock(&fvmx);
+  return got;
 }
+static void fav_here(PicAsk *a, LvPixels *px) {
+  pthread_mutex_lock(&fvmx);
+  if (a->gen == fav_gen) {
+    if (nfav_done < 16) { fav_done[nfav_done].slot = a->a; fav_done[nfav_done].gen = a->gen; fav_done[nfav_done].h = a->h; fav_done[nfav_done].px = *px; nfav_done++; px->rgba = NULL; }
+    else if (fav_ts[a->a] == 1) fav_ts[a->a] = 0; // (no room to hand it over: asked again later, not left loading for ever)
+  }
+  pthread_mutex_unlock(&fvmx);
+  free(px->rgba);
+}
+static int fav_wanted(const PicAsk *a) { return a->gen == fav_gen; }
+static const NetPics fav_pics = {.next = fav_next, .here = fav_here, .wanted = fav_wanted};
 static void fav_drop_textures(void) {
   pthread_mutex_lock(&fvmx);
   fav_gen++;
@@ -229,7 +219,7 @@ static vita2d_texture *fav_tex(int k, int w, int h) {
     snprintf(j->url, sizeof j->url, "%s", favs[k].preview);
     j->w = w; j->h = h; j->slot = k; j->gen = fav_gen;
     fav_ts[k] = 1;
-    pthread_cond_signal(&fvcv);
+    np_wake(&fav_pics);
   }
   pthread_mutex_unlock(&fvmx);
   return t;
@@ -245,10 +235,11 @@ static void fav_take(void) {
   if (!nfav_done) return; // (nothing come: no lock)
   pthread_mutex_lock(&fvmx);
   int n = nfav_done < 3 ? nfav_done : 3; // (three a frame: the scroll never waits)
-  typeof(fav_done[0]) got[8];
+  typeof(fav_done[0]) got[3];
   memcpy(got, fav_done, n * sizeof *got);
   memmove(fav_done, fav_done + n, (nfav_done - n) * sizeof *fav_done);
   nfav_done -= n;
+  if (n && nfav_jobs) np_wake(&fav_pics); // (room again for more of them)
   pthread_mutex_unlock(&fvmx);
   for (int k = 0; k < n; k++) {
     int s = got[k].slot;
@@ -267,15 +258,11 @@ static float bar_busy(void) {
   return -1;
 }
 static void fav_thread_start(void) {
-  if (!fav_thread_on) {
-    lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
-    pthread_t t;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes previews)
-    fav_thread_on = pthread_create(&t, &at, fav_main, NULL) == 0;
-    if (fav_thread_on) pthread_detach(t);
-  }
+  static int on;
+  if (on) return;
+  on = 1;
+  lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
+  np_start(&fav_pics);
 }
 static int fav_list(int tab, int *out);
 static void fav_play(int at, int offline);
@@ -320,15 +307,7 @@ static void favs_open(int tab) {
   fav_drop_textures();
   fav_tab = tab; fav_sel = 0; fav_scroll = fav_v = 0;
   fav_back = screen == S_FAVS ? fav_back : screen;
-  if (!fav_thread_on) {
-    lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
-    pthread_t t;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes previews)
-    fav_thread_on = pthread_create(&t, &at, fav_main, NULL) == 0;
-    if (fav_thread_on) pthread_detach(t);
-  }
+  fav_thread_start();
   screen = S_FAVS;
 }
 // (the favourites of the tab, in order: their places in favs)

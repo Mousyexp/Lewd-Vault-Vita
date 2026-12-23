@@ -154,18 +154,6 @@ vita2d_texture *tex_new(unsigned w, unsigned h) {
   return in_main_memory(w, h);
 }
 // The C heap the same way: room for `need` more bytes and still under 95% of it.
-// A worker's wait for work (its mutex held, as pthread_cond_wait). With a connection open and nothing
-// to do for 20 s, the connection is closed: a part of the app left behind keeps no sockets.
-static void wait_work(pthread_cond_t *cv, pthread_mutex_t *mx, LvHttp *h) {
-  if (!lv_http_has_conn(h)) { pthread_cond_wait(cv, mx); return; }
-  struct timespec until;
-  clock_gettime(CLOCK_REALTIME, &until);
-  until.tv_sec += 20;
-  if (pthread_cond_timedwait(cv, mx, &until) == 0) return;
-  pthread_mutex_unlock(mx); // (closing may say goodbye to the server: not with the lock held)
-  lv_http_drop(h);
-  pthread_mutex_lock(mx);
-}
 // (what it has never grown into yet is enough nearly always, and known at once. Adding up what's free
 //  inside it (mallinfo) goes through every free piece, more of them the longer the app is used, with
 //  everyone else's malloc waiting: six times a second, on the drawing thread. Now only when it has to)

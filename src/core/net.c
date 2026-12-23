@@ -249,8 +249,24 @@ int lv_net_init(void) {
   pthread_mutex_unlock(&init_mx);
   return r;
 }
+// ---- what every request shares: the names looked up, the TLS sessions, the cookies ----
+// A place been to before needs no lookup then, and a short hello: its certificates aren't sent and gone
+// through again (the longest part of it on the Vita). And a page's cookie goes with its file, whichever
+// thread asks for that. Not the connections: curl can't have two threads share those (see the lanes)
+static CURLSH *share;
+static pthread_mutex_t share_mx[CURL_LOCK_DATA_LAST];
+static void share_lock(CURL *c, curl_lock_data d, curl_lock_access how, void *u) { (void)c; (void)how; (void)u; pthread_mutex_lock(&share_mx[d]); }
+static void share_unlock(CURL *c, curl_lock_data d, void *u) { (void)c; (void)u; pthread_mutex_unlock(&share_mx[d]); }
 static int net_init_locked(void) {
   curl_global_init(CURL_GLOBAL_ALL);
+  for (int k = 0; k < (int)CURL_LOCK_DATA_LAST; k++) pthread_mutex_init(&share_mx[k], NULL);
+  if ((share = curl_share_init())) {
+    curl_share_setopt(share, CURLSHOPT_LOCKFUNC, share_lock);
+    curl_share_setopt(share, CURLSHOPT_UNLOCKFUNC, share_unlock);
+    curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+    curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+    curl_share_setopt(share, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);
+  }
   __atomic_store_n(&up, 1, __ATOMIC_RELEASE); // (lv_net_init looks without the lock)
   return 0;
 }
@@ -269,6 +285,8 @@ void lv_net_warm(void) {
   if (pthread_create(&t, &at, net_warm_main, NULL) == 0) pthread_detach(t);
   else started = 0;
 }
+static volatile int net_gen;
+void lv_net_reset(void) { __sync_fetch_and_add(&net_gen, 1); }
 int lv_net_online(void) {
   int state = 0;
   if (!base_up) { lv_net_warm(); return 0; } // (not up yet: offline for now, never a wait)
@@ -277,70 +295,166 @@ int lv_net_online(void) {
   static volatile int last;
   uint64_t now = sceKernelGetProcessTimeWide();
   if (at && now - at < 1000000) return last;
-  if (sceNetCtlInetGetState(&state) < 0) { last = proxy[0] != 0; at = now; return last; }
-  last = state == SCE_NETCTL_STATE_CONNECTED || proxy[0];
+  int was = last, first = !at, on = sceNetCtlInetGetState(&state) < 0 ? proxy[0] != 0 : state == SCE_NETCTL_STATE_CONNECTED || proxy[0];
+  last = on;
   at = now;
-  return last;
+  if (on && !was && !first) lv_net_reset(); // (the Wi-Fi's back: the connections from before are gone)
+  return on;
 }
 
-struct LvHttp { CURL *c; int gen, open, later; char referer[512]; }; // (open: a request made since the connection was last let go)
-static volatile int net_gen;
-void lv_net_reset(void) { net_gen++; }
+// ---- the lanes: who has which connection ----
+// A request goes out on one of these, a thread's only for as long as that takes. The next, whichever
+// thread's, is given one that's connected to where it goes already: a new connection costs three round
+// trips, and a good while of sums on the Vita. (Before, each thread had handles of its own, up to fifteen in
+// all: a picture opened waited for a connection of its own though the grid's were open to the same place.)
+enum { LANES = 20, AT_ONCE = 4, HOSTS = 4, OPEN_MOST = 8 };
+#define KEEP 60000000ull // (us: a connection nobody uses is closed after a minute, about when the other end does)
+typedef struct {
+  CURLM *m;            // (its connections are this one's)
+  CURL *c[AT_ONCE];
+  int gen;             // (net_gen as they were made: older, and they're from before a sleep)
+  int busy;            // (a thread's now: all but this is its alone. Under lane_mx, as the rest is when it isn't)
+  struct { uint32_t host; uint64_t at; } to[HOSTS]; // (where it has a connection to, and when that was last used)
+} Lane;
+static Lane lanes[LANES];
+static pthread_mutex_t lane_mx = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t host_of(const char *url) { // ("https://a.b:1/c": all up to the path, which is what a connection is good for)
+  const char *p = strstr(url, "://"), *e = p ? p + 3 + strcspn(p + 3, "/?#") : url + strlen(url);
+  uint32_t h = 2166136261u;
+  for (const char *x = url; x < e; x++) h = (h ^ (uint32_t)(unsigned char)(*x >= 'A' && *x <= 'Z' ? *x + 32 : *x)) * 16777619u;
+  return h ? h : 1;
+}
+static uint64_t lane_last(const Lane *l) { uint64_t t = 0; for (int k = 0; k < HOSTS; k++) if (l->to[k].at > t) t = l->to[k].at; return t; }
+static uint64_t lane_to(const Lane *l, uint32_t host) { for (int k = 0; k < HOSTS; k++) if (l->to[k].host == host) return l->to[k].at; return 0; }
+static void lane_note(Lane *l, const char *url) { // (there's a connection to there, used just now)
+  uint32_t host = host_of(url);
+  int at = 0;
+  for (int k = 0; k < HOSTS; k++) { if (l->to[k].host == host) { at = k; break; } if (l->to[k].at < l->to[at].at) at = k; }
+  l->to[at].host = host;
+  l->to[at].at = sceKernelGetProcessTimeWide();
+}
+// (let go of, its connections closed. Not under lane_mx: it says goodbye to the other ends)
+static void lane_close(Lane *l) {
+  for (int k = 0; k < AT_ONCE; k++) { if (l->c[k]) curl_easy_cleanup(l->c[k]); l->c[k] = NULL; }
+  if (l->m) curl_multi_cleanup(l->m);
+  l->m = NULL;
+  memset(l->to, 0, sizeof l->to);
+}
+static CURL *lane_handle(Lane *l, int k) {
+  if (!l->m && (l->m = curl_multi_init())) curl_multi_setopt(l->m, CURLMOPT_MAXCONNECTS, (long)(AT_ONCE + 2));
+  if (l->m && !l->c[k] && (l->c[k] = curl_easy_init()) && share) curl_easy_setopt(l->c[k], CURLOPT_SHARE, share);
+  return l->m ? l->c[k] : NULL;
+}
+static int tidier; // (the thread that closes them, there or not)
+static void *tidy_main(void *arg);
+static Lane *lane_take(const char *url) {
+  uint32_t host = host_of(url);
+  uint64_t t = sceKernelGetProcessTimeWide(), when = 0;
+  Lane *best = NULL;
+  int open = 0;
+  pthread_mutex_lock(&lane_mx);
+  for (int k = 0; k < LANES; k++) {
+    Lane *l = &lanes[k];
+    if (l->busy) { open++; continue; }
+    if (l->gen != net_gen) continue;
+    uint64_t at = lane_to(l, host);
+    open += lane_last(l) != 0;
+    if (at > when && t - at < KEEP) { best = l; when = at; }
+  }
+  // (none: a lane there is with nothing open, else a new one; with many open, the one unused for longest)
+  if (!best) for (int k = 0; k < LANES; k++) {
+    Lane *l = &lanes[k];
+    if (l->busy) continue;
+    uint64_t last = l->gen == net_gen ? lane_last(l) : 0, rank = last ? last : l->m ? 1 : open < OPEN_MOST ? 2 : (uint64_t)-1;
+    if (!best || rank < when) { best = l; when = rank; }
+  }
+  if (best) best->busy = 1;
+  pthread_mutex_unlock(&lane_mx);
+  if (best && best->gen != net_gen) { lane_close(best); best->gen = net_gen; }
+  return best;
+}
+static void lane_give(Lane *l) {
+  pthread_mutex_lock(&lane_mx);
+  l->busy = 0;
+  int start = !tidier && l->m;
+  if (start) tidier = 1;
+  pthread_mutex_unlock(&lane_mx);
+  if (!start) return;
+  // (somebody to close them when nobody has used them for a minute: there only as long as any are open)
+  pthread_t t;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setstacksize(&at, 64 * 1024);
+  if (pthread_create(&t, &at, tidy_main, NULL) == 0) pthread_detach(t);
+  else { pthread_mutex_lock(&lane_mx); tidier = 0; pthread_mutex_unlock(&lane_mx); }
+  pthread_attr_destroy(&at);
+}
+// Connections nobody has used for a minute closed (all: every one that's idle). Returns in how many
+// seconds the next is due, -1 when none is open and idle.
+static int lanes_tidy(int all) {
+  int next = -1;
+  for (int k = 0; k < LANES; k++) {
+    Lane *l = &lanes[k];
+    pthread_mutex_lock(&lane_mx);
+    uint64_t t = sceKernelGetProcessTimeWide(), last = l->busy ? 0 : lane_last(l);
+    int due = !l->busy && l->m && (all || l->gen != net_gen || t - last >= KEEP);
+    if (due) l->busy = 1;
+    else if (!l->busy && l->m) { int s = (int)((KEEP - (t - last)) / 1000000) + 1; if (next < 0 || s < next) next = s; }
+    pthread_mutex_unlock(&lane_mx);
+    if (due) { lane_close(l); lane_give(l); }
+  }
+  return next;
+}
+static void *tidy_main(void *arg) {
+  (void)arg;
+  for (;;) {
+    int s = lanes_tidy(0);
+    if (s < 0) {
+      pthread_mutex_lock(&lane_mx);
+      int open = 0;
+      for (int k = 0; k < LANES; k++) open |= lanes[k].m != NULL && !lanes[k].busy;
+      if (!open) tidier = 0; // (whoever gives one back next starts another of these)
+      pthread_mutex_unlock(&lane_mx);
+      if (!open) return NULL;
+      s = 1;
+    }
+    static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += s;
+    pthread_mutex_lock(&lane_mx);
+    pthread_cond_timedwait(&cv, &lane_mx, &until);
+    pthread_mutex_unlock(&lane_mx);
+  }
+}
+void lv_net_close(void) { if (up) lanes_tidy(1); }
+int lv_net_idle(const char *url) {
+  uint32_t host = host_of(url);
+  uint64_t t = sceKernelGetProcessTimeWide();
+  int n = 0;
+  pthread_mutex_lock(&lane_mx);
+  for (int k = 0; k < LANES; k++) {
+    const Lane *l = &lanes[k];
+    if (l->busy || l->gen != net_gen) continue;
+    uint64_t at = lane_to(l, host);
+    n += at && t - at < KEEP;
+  }
+  pthread_mutex_unlock(&lane_mx);
+  return n;
+}
+
+struct LvHttp { int later; char referer[512]; };
 void lv_http_set_referer(LvHttp *h, const char *url) { if (h) snprintf(h->referer, sizeof h->referer, "%s", url ? url : ""); }
 volatile int lv_net_watching;
 void lv_http_set_later(LvHttp *h, int on) { if (h) h->later = on; }
 int lv_http_later(const LvHttp *h) { return h && h->later; }
 static volatile int no_compress;
 LvHttp *lv_http_new(void) {
-  lv_net_init(); // (libcurl ready before its first handle: on the worker that asks)
-  LvHttp *h = calloc(1, sizeof *h);
-  if (!h) return NULL;
-  h->c = curl_easy_init();
-  h->gen = net_gen;
-  if (!h->c) { free(h); return NULL; }
-  return h;
+  lv_net_init(); // (libcurl ready before its first request: on the worker that asks)
+  return calloc(1, sizeof(LvHttp));
 }
-int lv_http_has_conn(const LvHttp *h) { return h && h->open; }
-char *lv_http_cookies(LvHttp *h) {
-  struct curl_slist *ck = NULL;
-  char *o = NULL;
-  size_t n = 0;
-  if (h && h->c) curl_easy_getinfo(h->c, CURLINFO_COOKIELIST, &ck);
-  for (struct curl_slist *x = ck; x; x = x->next) {
-    size_t k = strlen(x->data);
-    char *b = realloc(o, n + k + 2);
-    if (!b) break;
-    o = b;
-    memcpy(o + n, x->data, k);
-    n += k;
-    o[n++] = '\n'; o[n] = 0;
-  }
-  curl_slist_free_all(ck);
-  return o;
-}
-void lv_http_add_cookies(LvHttp *h, const char *list) {
-  if (!h || !h->c || !list || !list[0]) return;
-  curl_easy_setopt(h->c, CURLOPT_COOKIEFILE, "");
-  char *b = strdup(list), *at = NULL;
-  for (char *l = b ? strtok_r(b, "\n", &at) : NULL; l; l = strtok_r(NULL, "\n", &at)) curl_easy_setopt(h->c, CURLOPT_COOKIELIST, l);
-  free(b);
-}
-// (a new handle for the old one: its connections closed, their sockets and TLS state given back. Its
-//  cookies go over: a video page's goes with its file, asked for later or picked up after a sleep)
-static void renew(LvHttp *h) {
-  char *ck = lv_http_cookies(h);
-  curl_easy_cleanup(h->c);
-  h->c = curl_easy_init();
-  h->open = 0;
-  lv_http_add_cookies(h, ck);
-  free(ck);
-}
-void lv_http_drop(LvHttp *h) { if (h && h->open) renew(h); }
-void lv_http_free(LvHttp *h) {
-  if (!h) return;
-  curl_easy_cleanup(h->c);
-  free(h);
-}
+void lv_http_free(LvHttp *h) { free(h); } // (its connections are the next one's)
 
 typedef struct {
   uint8_t *b;
@@ -359,11 +473,14 @@ typedef struct {
   size_t skip;                     // (a server that only sends whole files: this much of it is here already)
   int begun, full, other;          // (this answer's first bytes are in; the card is full; it isn't the rest of what's here)
   int code;                        // (curl's answer to the last try: whether it's worth picking up)
-  int later;                       // (its connection's: lv_http_set_later)
+  int later;                       // (its asker's: lv_http_set_later)
+  uint64_t came;                   // (all that came this time, passed over or not)
+  int wait;                        // (busy: in how many seconds it said to ask again, 0: it didn't)
 } Sink;
 
 static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   size_t n = sz * nm;
+  s->came += n;
   if (s->cancel && *s->cancel) return 0;
   if (!s->begun && (s->total || s->to > 0)) {
     s->begun = 1;
@@ -460,19 +577,19 @@ static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut,
   return s->cancel && *s->cancel;
 }
 
-static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const LvReq *rq);
+static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const LvReq *rq);
+static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 503 || st == 504; }
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,
                 volatile float *progress, const char **err) {
   Sink s = {NULL, NULL, 0, 0, max, cancel, progress, 0};
   *out = NULL;
   *n = 0;
   int st = perform(h, url, &s, err, NULL);
-  // (a server error or "too many": once more after a second, a hiccup being the usual cause)
-  if ((st == 429 || st == 500 || st == 502 || st == 503 || st == 504) && !(cancel && *cancel)) {
-    free(s.b);
-    Sink s2 = {NULL, NULL, 0, 0, max, cancel, progress, 0};
-    s = s2;
-    for (int w = 0; w < 10 && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
+  // (a server error or "too many": once more after a second, a hiccup being the usual cause; or when it
+  //  says to, if that isn't long)
+  if (busy(st) && s.wait <= 5 && !(cancel && *cancel)) {
+    s.n = 0;
+    for (int w = 10 * (s.wait > 0 ? s.wait : 1); w > 0 && !(cancel && *cancel); w--) sceKernelDelayThread(100000);
     st = perform(h, url, &s, err, NULL);
   }
   if (st < 0) { free(s.b); return st; }
@@ -514,7 +631,6 @@ static int resumable(int code) {
   }
   return 0;
 }
-static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 503 || st == 504; }
 
 // Straight into path (no .part: a player reads it as it grows), *have and *total kept up to date.
 // from: how much of it is there already, the rest added to it. 200: it's all there; else what went
@@ -579,40 +695,6 @@ int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8
 }
 
 // ---- requests with a method, headers and a body (Google Drive's API) ----
-typedef struct { FILE *f; uint64_t left; volatile int *cancel; int later; } Piece;
-static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
-  Piece *pc = u;
-  if (pc->cancel && *pc->cancel) return CURL_READFUNC_ABORT;
-  size_t n = sz * nm;
-  if (n > pc->left) n = (size_t)pc->left;
-  n = n ? fread(p, 1, n, pc->f) : 0;
-  pc->left -= n;
-  if (n && pc->later && lv_net_watching) sceKernelDelayThread((unsigned)n * 4);
-  return n;
-}
-typedef struct { char *out; size_t cap; Sink *s; } Hdr;
-static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
-  Hdr *hd = u;
-  size_t n = sz * nm;
-  if (hd->s && n > 5 && !strncasecmp(p, "HTTP/", 5)) hd->s->all = 0; // (another answer, after a redirect)
-  if (hd->s && n > 14 && !strncasecmp(p, "content-range:", 14)) { // ("bytes 0-99/1234": from where, and how long all of it is)
-    char v[80];
-    snprintf(v, sizeof v, "%.*s", (int)(n - 14 < sizeof v - 1 ? n - 14 : sizeof v - 1), p + 14);
-    const char *from = v + strcspn(v, "0123456789/"), *sl = strchr(v, '/');
-    hd->s->at = *from && *from != '/' ? strtoll(from, NULL, 10) : -1;
-    hd->s->all = sl && sl[1] >= '0' && sl[1] <= '9' ? strtoll(sl + 1, NULL, 10) : 0;
-  }
-  if (n > 9 && !strncasecmp(p, "location:", 9) && hd->out && hd->cap) {
-    const char *v = p + 9;
-    size_t m = n - 9;
-    while (m && (*v == ' ' || *v == '\t')) { v++; m--; }
-    while (m && (v[m - 1] == '\r' || v[m - 1] == '\n' || v[m - 1] == ' ')) m--;
-    if (m >= hd->cap) m = hd->cap - 1;
-    memcpy(hd->out, v, m);
-    hd->out[m] = 0;
-  }
-  return n;
-}
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err) {
   Sink s = {NULL, NULL, 0, 0, max, cancel, NULL, 0};
   *out = NULL;
@@ -640,12 +722,65 @@ int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *pa
   return st;
 }
 
-// (a video's connection, before it connects: a receive window of 192 KB (128 KB if that's refused).
-//  The system's small default caps a download at a window per round trip, so a far-away server sent
-//  slower than the Wi-Fi could take. Only ever more, and the connection goes ahead either way)
+// ---- one request under way ----
+typedef struct { FILE *f; uint64_t left; volatile int *cancel; int later; } Piece;
+typedef struct {
+  CURL *c;
+  Lane *l;
+  Sink *s;
+  const LvReq *rq;
+  const char *url;             // (the caller's: there until it's over)
+  struct curl_slist *hl;
+  Piece piece;
+  size_t n0;                   // (how much of it there was before)
+  int fresh, heard, again;     // (it connected anew for this; the answer's begun; it's been asked for a second time)
+  int done;
+  CURLcode r;
+  uint64_t begun, moved, seen; // (when it was asked for; when anything last came or went, and how much had by then)
+  uint64_t idle;               // (us: how long the connection it was given hadn't been used, 0: none to there)
+  char why[CURL_ERROR_SIZE];
+} Ask;
+
+static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
+  Piece *pc = u;
+  if (pc->cancel && *pc->cancel) return CURL_READFUNC_ABORT;
+  size_t n = sz * nm;
+  if (n > pc->left) n = (size_t)pc->left;
+  n = n ? fread(p, 1, n, pc->f) : 0;
+  pc->left -= n;
+  if (n && pc->later && lv_net_watching) sceKernelDelayThread((unsigned)n * 4);
+  return n;
+}
+static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
+  Ask *a = u;
+  Sink *s = a->s;
+  size_t n = sz * nm;
+  a->heard++;
+  if (n > 5 && !strncasecmp(p, "HTTP/", 5)) s->all = 0; // (another answer, after a redirect)
+  if (n > 14 && !strncasecmp(p, "content-range:", 14)) { // ("bytes 0-99/1234": from where, and how long all of it is)
+    char v[80];
+    snprintf(v, sizeof v, "%.*s", (int)(n - 14 < sizeof v - 1 ? n - 14 : sizeof v - 1), p + 14);
+    const char *from = v + strcspn(v, "0123456789/"), *sl = strchr(v, '/');
+    s->at = *from && *from != '/' ? strtoll(from, NULL, 10) : -1;
+    s->all = sl && sl[1] >= '0' && sl[1] <= '9' ? strtoll(sl + 1, NULL, 10) : 0;
+  }
+  if (a->rq && a->rq->location && a->rq->location_cap && n > 9 && !strncasecmp(p, "location:", 9)) {
+    const char *v = p + 9;
+    size_t m = n - 9;
+    while (m && (*v == ' ' || *v == '\t')) { v++; m--; }
+    while (m && (v[m - 1] == '\r' || v[m - 1] == '\n' || v[m - 1] == ' ')) m--;
+    if (m >= a->rq->location_cap) m = a->rq->location_cap - 1;
+    memcpy(a->rq->location, v, m);
+    a->rq->location[m] = 0;
+  }
+  return n;
+}
+// (a new connection, before it connects: a receive window of 192 KB (128 KB if that's refused). The
+//  system's small default caps what comes at a window per round trip, so a far-away server sent slower
+//  than the Wi-Fi could take. Only ever more, and the connection goes ahead either way)
 static int on_sockopt(void *u, curl_socket_t fd, curlsocktype purpose) {
-  (void)u;
   if (purpose != CURLSOCKTYPE_IPCXN) return CURL_SOCKOPT_OK;
+  ((Ask *)u)->fresh = 1;
   int was = 0, want = 192 * 1024;
   socklen_t len = sizeof was;
   if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &was, &len) == 0 && was >= want) return CURL_SOCKOPT_OK;
@@ -654,36 +789,29 @@ static int on_sockopt(void *u, curl_socket_t fd, curlsocktype purpose) {
     if (was >= want || setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &want, sizeof want) != 0) want = was;
   }
   static int said;
-  if (!said) { said = 1; LOG("net: video receive window %d -> %d bytes\n", was, want); }
+  if (!said) { said = 1; LOG("net: receive window %d -> %d bytes\n", was, want); }
   return CURL_SOCKOPT_OK;
 }
+static int ask_through(const Ask *a) { curl_off_t t = 0; return a->heard || (curl_easy_getinfo(a->c, CURLINFO_PRETRANSFER_TIME_T, &t) == CURLE_OK && t > 0); } // (connected, and its question sent)
+static int ask_gets(const Ask *a) { const LvReq *rq = a->rq; return !rq || (!rq->body && !rq->body_path && (!rq->method || !strcmp(rq->method, "GET"))); } // (it sends nothing: asked for twice, it does no harm)
 
-static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const LvReq *rq) {
-  static __thread char why[CURL_ERROR_SIZE];
-  Sink s0 = *sp;
-  sp->code = -1; // (until curl has tried: no network, offline)
-  why[0] = 0;
-  if (err) *err = why;
-  // (the first request: libcurl and OpenSSL started here, on this worker)
-  if (lv_net_init() < 0 || !h) { snprintf(why, sizeof why, "No network"); return -1; }
-  // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
-  if (!lv_net_online()) { snprintf(why, sizeof why, "Offline: turn on Wi-Fi in the Vita's settings"); return -1; }
-  // (woken up since the last request: a fresh handle, no connections from before)
-  if (h->gen != net_gen) { renew(h); h->gen = net_gen; }
-  if (!h->c && !(h->c = curl_easy_init())) { snprintf(why, sizeof why, "No network"); return -1; }
-  h->open = 1;
-  Sink *s = sp;
-  CURL *c = h->c;
-  s->curl = c;
-  s->later = h->later;
-  s->begun = 0;
-  s->all = 0; s->at = -1; s->skip = 0;
-  const size_t n0 = s->n; // (what's here from before: a download picked up)
-  curl_easy_reset(c); // (the connection itself stays open for the next request)
+// Asked for: what it's to be like, and on its way with whatever else is on that lane (its handle k). 0, or
+// -1: it couldn't be (a->why). Either way ask_end is next, once it's done.
+static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, Sink *s, const LvReq *rq) {
+  memset(a, 0, sizeof *a);
+  a->l = l; a->s = s; a->rq = rq; a->url = url; a->n0 = s->n;
+  a->r = CURLE_FAILED_INIT; a->done = 1;
+  s->code = -1; // (until curl has tried)
+  s->later = h && h->later;
+  s->begun = 0; s->all = 0; s->at = -1; s->skip = 0; s->came = 0;
+  CURL *c = a->c = s->curl = l ? lane_handle(l, k) : NULL;
+  if (!c) { snprintf(a->why, sizeof a->why, "No network"); return -1; }
+  curl_easy_reset(c); // (the connections themselves stay open)
+  curl_easy_setopt(c, CURLOPT_PRIVATE, a);
   curl_easy_setopt(c, CURLOPT_URL, url);
   curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
-  curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // (cookies kept per connection, in memory: a video page's cookie for its file)
-  if (h->referer[0]) curl_easy_setopt(c, CURLOPT_REFERER, h->referer); // (a video's file: the page it's on, as a browser says; some sites send a stub without it)
+  curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // (cookies kept, in memory: a video page's for its file)
+  if (h && h->referer[0]) curl_easy_setopt(c, CURLOPT_REFERER, h->referer); // (a video's file: the page it's on, as a browser says; some sites send a stub without it)
   curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
   curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "https,http");
@@ -694,8 +822,8 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   if (!no_compress && !s->have && !s->to) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
   if (s->to > 0 || s->from > 0) { // (a part of a file; on_data sees to what comes)
     char part[64];
-    int k = snprintf(part, sizeof part, "%lld-", (long long)s->from);
-    if (s->to > 0) snprintf(part + k, sizeof part - k, "%lld", (long long)s->to);
+    int n = snprintf(part, sizeof part, "%lld-", (long long)s->from);
+    if (s->to > 0) snprintf(part + n, sizeof part - n, "%lld", (long long)s->to);
     curl_easy_setopt(c, CURLOPT_RANGE, part);
   }
   // (a file's bytes only, never an error page's written among them)
@@ -716,51 +844,40 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
     curl_easy_setopt(c, CURLOPT_SSL_CTX_FUNCTION, ca_into_ctx);
   } else curl_easy_setopt(c, CURLOPT_CAINFO, cafile); // (none could be read: OpenSSL tries, and says why)
   curl_easy_setopt(c, CURLOPT_CA_CACHE_TIMEOUT, 0L); // (the store is filled by ca_into_ctx: nothing of curl's to keep)
-  curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 15L);
-  // (a video played as it comes: a connection that has all but stopped (under 1 KB a second for 10
-  //  seconds, a Wi-Fi hiccup the socket never hears of) is given up sooner, and picked up again where
-  //  it stopped on a new one; see lv_http_stream_file)
+  curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 900L); // (a name's address, good for a quarter of an hour; looked up again if there's no getting through to it)
+  curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 12L);
+  // (what has all but stopped: ask_watch sees sooner to what has stopped altogether)
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, s->have ? 1024L : 200L);
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->have ? 10L : 20L);
   // (a page (an answer to read, not a file being downloaded with its progress shown): 45 seconds at
   //  most in all. A server trickling bytes held a thread for minutes: "stuck loading")
   if (!s->f && !s->progress && !s->have && s->max && s->max <= (8u << 20)) curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
-  // (a video played as it comes: bigger reads from the socket, fewer passes through the write
-  //  callback, and a bigger receive window on its connection)
+  // (a video played as it comes: bigger reads from the socket, fewer passes through the write callback)
   curl_easy_setopt(c, CURLOPT_BUFFERSIZE, s->have ? 256L * 1024 : 64L * 1024);
-  if (s->have) curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_sockopt);
+  curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_sockopt);
+  curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, a);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, on_data);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, s);
-  curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
-  curl_easy_setopt(c, CURLOPT_XFERINFODATA, s);
-  curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-  curl_easy_setopt(c, CURLOPT_ERRORBUFFER, why);
-  if (proxy[0]) { curl_easy_setopt(c, CURLOPT_PROXY, proxy); curl_easy_setopt(c, CURLOPT_NOPROXY, "127.0.0.1,localhost"); }
-  struct curl_slist *hl = NULL;
-  Piece piece = {NULL, 0, s->cancel, h->later};
-  Hdr hd = {NULL, 0, NULL};
-  if (s->total || s->to > 0) {
-    hd.s = s;
-    curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
-    curl_easy_setopt(c, CURLOPT_HEADERDATA, &hd);
+  curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
+  curl_easy_setopt(c, CURLOPT_HEADERDATA, a);
+  if (s->progress) {
+    curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(c, CURLOPT_XFERINFODATA, s);
+    curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
   }
+  curl_easy_setopt(c, CURLOPT_ERRORBUFFER, a->why);
+  if (proxy[0]) { curl_easy_setopt(c, CURLOPT_PROXY, proxy); curl_easy_setopt(c, CURLOPT_NOPROXY, "127.0.0.1,localhost"); }
   if (rq) {
-    for (const char *const *x = rq->headers; x && *x; x++) hl = curl_slist_append(hl, *x);
-    hl = curl_slist_append(hl, "Expect:"); // (no waiting for "100 Continue")
+    for (const char *const *x = rq->headers; x && *x; x++) a->hl = curl_slist_append(a->hl, *x);
+    a->hl = curl_slist_append(a->hl, "Expect:"); // (no waiting for "100 Continue")
     if (rq->body_path) {
-      piece.f = fopen(rq->body_path, "rb");
-      if (piece.f) setvbuf(piece.f, NULL, _IONBF, 0); // (curl takes 64 KB at a time: straight from the card, not 1 KB at a time)
-      if (!piece.f || fseeko(piece.f, (off_t)rq->body_off, SEEK_SET) != 0) {
-        if (piece.f) fclose(piece.f);
-        curl_slist_free_all(hl);
-        snprintf(why, sizeof why, "The file couldn't be read");
-        return -1;
-      }
-      piece.left = rq->body_n;
+      a->piece = (Piece){fopen(rq->body_path, "rb"), rq->body_n, s->cancel, s->later};
+      if (a->piece.f) setvbuf(a->piece.f, NULL, _IONBF, 0); // (curl takes 64 KB at a time: straight from the card, not 1 KB at a time)
+      if (!a->piece.f || fseeko(a->piece.f, (off_t)rq->body_off, SEEK_SET) != 0) { snprintf(a->why, sizeof a->why, "The file couldn't be read"); return -1; }
       curl_easy_setopt(c, CURLOPT_UPLOAD, 1L);
       curl_easy_setopt(c, CURLOPT_READFUNCTION, on_read);
-      curl_easy_setopt(c, CURLOPT_READDATA, &piece);
+      curl_easy_setopt(c, CURLOPT_READDATA, &a->piece);
       curl_easy_setopt(c, CURLOPT_INFILESIZE_LARGE, (curl_off_t)rq->body_n);
       if (rq->method) curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, rq->method);
     } else if (rq->body) {
@@ -770,64 +887,261 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
     } else if (rq->method) {
       curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, rq->method);
       if (!strcmp(rq->method, "PUT")) { curl_easy_setopt(c, CURLOPT_UPLOAD, 1L); curl_easy_setopt(c, CURLOPT_INFILESIZE_LARGE, (curl_off_t)0); }
+      if (!strcmp(rq->method, "HEAD")) curl_easy_setopt(c, CURLOPT_NOBODY, 1L);
     }
-    curl_easy_setopt(c, CURLOPT_HTTPHEADER, hl);
-    if (rq->location && rq->location_cap) {
-      rq->location[0] = 0;
-      hd.out = rq->location;
-      hd.cap = rq->location_cap;
-      curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
-      curl_easy_setopt(c, CURLOPT_HEADERDATA, &hd);
-      curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);
-    }
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, a->hl);
+    if (rq->location && rq->location_cap) { rq->location[0] = 0; curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L); }
   }
-  CURLcode r = curl_easy_perform(c);
-  // (a connection that broke before anything came, an old kept-alive one the server had closed or
-  //  one that died in a sleep: once more on a new connection, never the same socket. Only requests
-  //  that send nothing, and only when nothing was written yet.)
-  int fresh_ok = !rq || (!rq->body && !rq->body_path && (!rq->method || !strcmp(rq->method, "GET")));
-  if (fresh_ok && s->n == n0 && !(s->cancel && *s->cancel) &&
-      (r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR || r == CURLE_GOT_NOTHING || r == CURLE_SSL_CONNECT_ERROR || r == CURLE_PARTIAL_FILE || r == CURLE_COULDNT_CONNECT)) {
-    s->begun = 0; s->all = 0; s->at = -1; s->skip = 0;
-    curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 1L);
-    curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 1L);
-    why[0] = 0;
-    r = curl_easy_perform(c);
-    curl_easy_setopt(c, CURLOPT_FRESH_CONNECT, 0L);
-    curl_easy_setopt(c, CURLOPT_FORBID_REUSE, 0L);
-  }
-  s->code = (int)r;
-  if (piece.f) fclose(piece.f);
-  curl_slist_free_all(hl);
-  if (r == CURLE_BAD_CONTENT_ENCODING && !no_compress) {
-    no_compress = 1;
-    free(s->b);
-    if (s->f) rewind(s->f);
-    *s = s0;
-    if (s0.f) s->f = s0.f;
-    return perform(h, url, s, err, rq);
-  }
+  a->begun = a->moved = sceKernelGetProcessTimeWide();
+  uint64_t used = lane_to(l, host_of(url));
+  a->idle = used ? a->begun - used + 1 : 0;
+  if (curl_multi_add_handle(l->m, c) != CURLM_OK) { snprintf(a->why, sizeof a->why, "No network"); return -1; }
+  a->done = 0;
+  return 0;
+}
+static void ask_stop(Ask *a, CURLcode r) { curl_multi_remove_handle(a->l->m, a->c); a->r = r; a->done = 1; } // (its connection goes with it)
+// (looked at each time round. What curl waits for by itself takes it 20 seconds to give up on)
+static void ask_watch(Ask *a) {
+  Sink *s = a->s;
+  if (a->done) return;
+  if (s->cancel && *s->cancel) { ask_stop(a, CURLE_ABORTED_BY_CALLBACK); return; }
+  uint64_t t = sceKernelGetProcessTimeWide(), seen = s->came + (a->piece.f ? a->rq->body_n - a->piece.left : 0) + (uint64_t)a->heard;
+  if (seen != a->seen) { a->seen = seen; a->moved = t; return; }
+  uint64_t still = t - a->moved;
+  if (still < 2000000) return;
+  if (!lv_net_online()) { snprintf(a->why, sizeof a->why, "The Wi-Fi was lost"); ask_stop(a, CURLE_COULDNT_CONNECT); return; }
+  // (a connection from before that says nothing: most likely it's been gone for a while, and nobody told
+  //  us. Asked for again on a new one, which is there in half a second)
+  if (!a->fresh && !a->heard && !a->again && ask_gets(a) && still > (a->idle > 1000000 ? 4000000 : 10000000)) { LOG("net: no word on an old connection: a new one\n"); lv_net_reset(); a->l->gen = net_gen; ask_stop(a, CURLE_GOT_NOTHING); return; }
+  // (a video that came and stopped: a new connection is quicker than waiting for that one to come round.
+  //  lv_http_stream_file goes on from where it was)
+  if (s->have && still > (a->heard ? 4000000 : 10000000)) { ask_stop(a, CURLE_OPERATION_TIMEDOUT); return; }
+  if (!s->have && !s->f && a->heard && !a->again && ask_gets(a) && still > 8000000) { s->n = a->n0; ask_stop(a, CURLE_GOT_NOTHING); }
+}
+// (it has ended: 1 for good, 0: asked for once more. A connection that broke before anything came, an old
+//  one the server had closed or one that died in a sleep: once more on a new one, never the same. Only
+//  requests that send nothing, and only when nothing was kept yet)
+static int ask_over(Ask *a) {
+  Sink *s = a->s;
+  CURLcode r = a->r;
+  int plain = 0;
+  if (r == CURLE_BAD_CONTENT_ENCODING && !no_compress) { no_compress = plain = 1; s->n = a->n0; if (s->f) fseeko(s->f, (off_t)s->n, SEEK_SET); }
+  else if (a->again || !ask_gets(a) || s->n != a->n0 || (s->cancel && *s->cancel) || !lv_net_online() ||
+           !(r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR || r == CURLE_GOT_NOTHING || r == CURLE_SSL_CONNECT_ERROR || r == CURLE_PARTIAL_FILE || r == CURLE_COULDNT_CONNECT)) return 1;
+  s->begun = 0; s->all = 0; s->at = -1; s->skip = 0; s->came = 0;
+  if (plain) curl_easy_setopt(a->c, CURLOPT_ACCEPT_ENCODING, NULL);
+  if (a->piece.f) { fseeko(a->piece.f, (off_t)a->rq->body_off, SEEK_SET); a->piece.left = a->rq->body_n; }
+  curl_easy_setopt(a->c, CURLOPT_FRESH_CONNECT, 1L);
+  if (r == CURLE_COULDNT_CONNECT) curl_easy_setopt(a->c, CURLOPT_DNS_CACHE_TIMEOUT, 0L); // (it may have moved)
+  a->why[0] = 0;
+  a->again = 1; a->fresh = a->heard = 0; a->seen = 0;
+  a->begun = a->moved = sceKernelGetProcessTimeWide();
+  if (curl_multi_add_handle(a->l->m, a->c) != CURLM_OK) return 1;
+  a->done = 0;
+  return 0;
+}
+// (over for good: the site's answer, or -1 and why)
+static int ask_end(Ask *a) {
+  Sink *s = a->s;
+  CURL *c = a->c;
+  CURLcode r = a->r;
   long status = 0;
+  s->code = c && r != CURLE_FAILED_INIT ? (int)r : -1;
+  if (c) curl_easy_setopt(c, CURLOPT_ERRORBUFFER, NULL); // (a's own: curl keeps its handle, and may say something as it closes)
+  if (a->piece.f) fclose(a->piece.f);
+  a->piece.f = NULL;
+  curl_slist_free_all(a->hl);
+  a->hl = NULL;
+  if (!c || r == CURLE_FAILED_INIT) return -1;
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+  curl_off_t wait = 0;
+  if (busy((int)status) && curl_easy_getinfo(c, CURLINFO_RETRY_AFTER, &wait) == CURLE_OK) s->wait = (int)(wait > 3600 ? 3600 : wait);
   if (r == CURLE_HTTP_RETURNED_ERROR && status >= 400) r = CURLE_OK; // (the site's answer, said below)
-  if (r != CURLE_OK) {
-    if (s->too_big) snprintf(why, sizeof why, "Too big for the Vita");
-    else if (s->cancel && *s->cancel) snprintf(why, sizeof why, "Cancelled");
-    else if (!why[0]) snprintf(why, sizeof why, "%s", curl_easy_strerror(r));
-    { // (which address failed, and why: in the log, for the reports; the address cut at its path)
-      char host[120];
-      const char *hp = strstr(url, "://");
-      snprintf(host, sizeof host, "%s", hp ? hp + 3 : url);
-      host[strcspn(host, "/?")] = 0;
-      LOG("net fail %s: %d %s\n", host, (int)r, why);
-    }
-    // (a certificate "not yet valid" or "expired" everywhere is usually the Vita's own clock: it's
-    //  said so, and the check stays on)
-    if ((r == CURLE_PEER_FAILED_VERIFICATION || r == CURLE_SSL_CACERT_BADFILE || r == CURLE_SSL_CERTPROBLEM) &&
-        (strcasestr(why, "not yet valid") || strcasestr(why, "expired") || time(NULL) < 1735689600 /* 2025-01-01 */))
-      snprintf(why, sizeof why, "The Vita's date or time looks wrong: set it in the Vita's Settings (secure sites check it)");
-    return -1;
+  if (r == CURLE_OK) {
+    char *went = NULL;
+    lane_note(a->l, a->url);
+    if (curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &went) == CURLE_OK && went && host_of(went) != host_of(a->url)) lane_note(a->l, went);
+    if (status >= 400) snprintf(a->why, sizeof a->why, "The site answered %ld", status);
+    return (int)status;
   }
-  if (status >= 400) snprintf(why, sizeof why, "The site answered %ld", status);
-  return (int)status;
+  if (s->too_big) snprintf(a->why, sizeof a->why, "Too big for the Vita");
+  else if (s->cancel && *s->cancel) snprintf(a->why, sizeof a->why, "Cancelled");
+  else if (!a->why[0]) snprintf(a->why, sizeof a->why, "%s", curl_easy_strerror(r));
+  { // (which address failed, and why: in the log, for the reports; the address cut at its path)
+    char host[120];
+    const char *hp = strstr(a->url, "://");
+    snprintf(host, sizeof host, "%s", hp ? hp + 3 : a->url);
+    host[strcspn(host, "/?")] = 0;
+    LOG("net fail %s: %d %s\n", host, (int)r, a->why);
+  }
+  // (a certificate "not yet valid" or "expired" everywhere is usually the Vita's own clock: it's
+  //  said so, and the check stays on)
+  if ((r == CURLE_PEER_FAILED_VERIFICATION || r == CURLE_SSL_CACERT_BADFILE || r == CURLE_SSL_CERTPROBLEM) &&
+      (strcasestr(a->why, "not yet valid") || strcasestr(a->why, "expired") || time(NULL) < 1735689600 /* 2025-01-01 */))
+    snprintf(a->why, sizeof a->why, "The Vita's date or time looks wrong: set it in the Vita's Settings (secure sites check it)");
+  return -1;
+}
+// (all there is to do on a lane now; nothing, and it waits up to ms for something. Never long: what's
+//  asked for may not be wanted any more, and nothing here can be woken for that)
+static void lane_run(Lane *l, int ms) {
+  int on = 0, n = 0, over = 0;
+  curl_multi_perform(l->m, &on);
+  for (CURLMsg *m; (m = curl_multi_info_read(l->m, &n));) {
+    Ask *a = NULL;
+    if (m->msg != CURLMSG_DONE) continue;
+    CURL *c = m->easy_handle;
+    CURLcode r = m->data.result; // (m is gone with the handle)
+    if (curl_easy_getinfo(c, CURLINFO_PRIVATE, &a) != CURLE_OK || !a) continue;
+    ask_stop(a, r);
+    over++;
+  }
+  if (!over && on && ms > 0) curl_multi_poll(l->m, NULL, 0, ms, NULL);
+}
+
+static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const LvReq *rq) {
+  static __thread char why[CURL_ERROR_SIZE];
+  s->code = -1; // (until curl has tried: no network, offline)
+  why[0] = 0;
+  if (err) *err = why;
+  // (the first request: libcurl and OpenSSL started here, on this worker)
+  if (lv_net_init() < 0 || !h) { snprintf(why, sizeof why, "No network"); return -1; }
+  // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
+  if (!lv_net_online()) { snprintf(why, sizeof why, "Offline: turn on Wi-Fi in the Vita's settings"); return -1; }
+  Lane *l = lane_take(url);
+  Ask a;
+  if (ask_begin(&a, l, 0, h, url, s, rq) == 0)
+    do { while (!a.done) { lane_run(l, 80); ask_watch(&a); } } while (!ask_over(&a));
+  int st = ask_end(&a);
+  if (l) lane_give(l);
+  snprintf(why, sizeof why, "%s", a.why);
+  return st;
+}
+
+// ---- several at once, on one thread ----
+struct LvMany {
+  int most, run;
+  int apart;    // (each goes to a site of its own)
+  uint64_t few; // (the site said it's too many: one at a time until then)
+  Lane *l;
+  LvHttp h;
+  struct { int on, st; void *tag; char *url, *ref, *path, *vb; const LvReq *rq; Ask a; Sink s; uint64_t due; } q[AT_ONCE]; // (on: 1 under way, 2 to be asked for again when it's due)
+};
+LvMany *lv_many_new(int most) {
+  lv_net_init();
+  LvMany *m = calloc(1, sizeof *m);
+  if (m) m->most = most < 1 ? 1 : most > AT_ONCE ? AT_ONCE : most;
+  return m;
+}
+void lv_many_set_later(LvMany *m, int on) { if (m) m->h.later = on; }
+void lv_many_set_apart(LvMany *m, int on) { if (m) m->apart = on; }
+int lv_many_running(const LvMany *m) { return m ? m->run : 0; }
+int lv_many_room(const LvMany *m) {
+  if (!m) return 0;
+  int most = !m->apart && m->few > sceKernelGetProcessTimeWide() ? 1 : m->most;
+  // (the first one to a place it isn't connected to goes ahead by itself until it's through: the others
+  //  say a short hello then, and meanwhile the Vita has one to work out, not three)
+  int going = !m->run || m->apart;
+  for (int k = 0; k < AT_ONCE; k++) if (m->q[k].on) going |= m->q[k].on != 1 || m->q[k].a.done || (m->q[k].a.idle && !m->q[k].a.fresh) || ask_through(&m->q[k].a);
+  if (!going) return 0;
+  return most > m->run ? most - m->run : 0;
+}
+static void many_ask(LvMany *m, int k) {
+  if (!m->l) m->l = lane_take(m->q[k].url);
+  snprintf(m->h.referer, sizeof m->h.referer, "%s", m->q[k].ref ? m->q[k].ref : "");
+  m->q[k].on = 1;
+  Ask *a = &m->q[k].a;
+  Sink *s = &m->q[k].s;
+  const char *no = NULL;
+  if (m->q[k].path) {
+    if (!s->f && (s->f = fopen(m->q[k].path, "wb"))) { if ((m->q[k].vb = malloc(64 * 1024))) setvbuf(s->f, m->q[k].vb, _IOFBF, 64 * 1024); }
+    else if (s->f) rewind(s->f);
+    if (!s->f) no = "No room on the memory card";
+  }
+  if (!no && !lv_net_online()) no = "Offline: turn on Wi-Fi in the Vita's settings";
+  if (!no) { ask_begin(a, m->l, k, &m->h, m->q[k].url, s, m->q[k].rq); return; }
+  memset(a, 0, sizeof *a);
+  a->done = 1; a->r = CURLE_FAILED_INIT; a->s = s;
+  snprintf(a->why, sizeof a->why, "%s", no);
+}
+int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag) {
+  if (!m || !url || !url[0]) return 0;
+  for (int k = 0; k < AT_ONCE; k++) {
+    if (m->q[k].on) continue;
+    memset(&m->q[k], 0, sizeof m->q[k]);
+    if (!(m->q[k].url = strdup(url))) return 0;
+    m->q[k].tag = tag;
+    m->q[k].rq = rq;
+    m->q[k].ref = referer && referer[0] ? strdup(referer) : NULL;
+    m->q[k].path = path ? strdup(path) : NULL;
+    m->q[k].s.max = max;
+    m->q[k].s.cancel = cancel;
+    m->run++;
+    many_ask(m, k);
+    return 1;
+  }
+  return 0;
+}
+int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag) { return lv_many_req(m, url, referer, NULL, NULL, max, cancel, tag); }
+// (one over: the next free)
+static void many_out(LvMany *m, int k, LvGot *g) {
+  Sink *s = &m->q[k].s;
+  g->tag = m->q[k].tag;
+  g->st = m->q[k].st;
+  g->b = NULL; g->n = 0;
+  snprintf(g->err, sizeof g->err, "%s", m->q[k].a.why);
+  if (s->f) {
+    if (fclose(s->f) != 0 && g->st >= 200 && g->st < 300) g->st = -1;
+    if (g->st < 200 || g->st >= 300) remove(m->q[k].path);
+    g->n = s->n;
+  } else if (g->st >= 0) {
+    if (!s->b) { s->b = malloc(1); s->cap = 1; }
+    if (s->b) { s->b[s->n] = 0; g->b = s->b; g->n = s->n; s->b = NULL; } else g->st = -1;
+  }
+  free(s->b);
+  free(m->q[k].url); free(m->q[k].ref); free(m->q[k].path); free(m->q[k].vb);
+  memset(&m->q[k], 0, sizeof m->q[k]);
+  if (--m->run == 0 && m->l) { lane_give(m->l); m->l = NULL; }
+}
+int lv_many_next(LvMany *m, int ms, LvGot *g) {
+  if (!m || !m->run) return 0;
+  uint64_t until = sceKernelGetProcessTimeWide() + (uint64_t)ms * 1000;
+  int room = lv_many_room(m);
+  for (;;) {
+    uint64_t t = sceKernelGetProcessTimeWide();
+    int under = 0;
+    for (int k = 0; k < AT_ONCE; k++) {
+      if (m->q[k].on == 1) {
+        Ask *a = &m->q[k].a;
+        ask_watch(a);
+        if (!a->done || (a->c && a->r != CURLE_FAILED_INIT && !ask_over(a))) { under++; continue; }
+        int st = m->q[k].st = ask_end(a), off = a->s->cancel && *a->s->cancel;
+        // (busy, or too many at once: once more in a while, as lv_http_get, and one at a time for now)
+        if (st == 429) m->few = t + 30000000;
+        if (busy(st) && !off && !m->q[k].due && a->s->wait <= 5) { m->q[k].on = 2; m->q[k].due = t + (uint64_t)(a->s->wait > 0 ? a->s->wait : 1) * 1000000; a->s->n = 0; continue; }
+        many_out(m, k, g);
+        return 1;
+      }
+      if (m->q[k].on == 2) {
+        volatile int *no = m->q[k].s.cancel;
+        if (no && *no) { m->q[k].st = -1; snprintf(m->q[k].a.why, sizeof m->q[k].a.why, "Cancelled"); many_out(m, k, g); return 1; }
+        if (t >= m->q[k].due) { many_ask(m, k); under++; }
+      }
+    }
+    if (t >= until || (!room && lv_many_room(m))) return 0; // (there's room now: the next one's asked for)
+    int left = (int)((until - t) / 1000) + 1;
+    if (left > 80) left = 80;
+    if (under) lane_run(m->l, left); else sceKernelDelayThread((unsigned)left * 1000);
+  }
+}
+void lv_many_free(LvMany *m) {
+  if (!m) return;
+  for (int k = 0; k < AT_ONCE; k++) {
+    if (!m->q[k].on) continue;
+    if (m->q[k].on == 1 && !m->q[k].a.done) ask_stop(&m->q[k].a, CURLE_ABORTED_BY_CALLBACK);
+    if (m->q[k].on == 1) ask_end(&m->q[k].a);
+    LvGot g;
+    m->q[k].st = -1;
+    many_out(m, k, &g);
+  }
+  free(m);
 }

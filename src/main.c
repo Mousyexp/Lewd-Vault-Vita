@@ -92,6 +92,7 @@
 #include "app/undo.c"
 #include "app/achievements.c"
 #include "app/thumb_cache.c"
+#include "app/netpics.c"
 #include "screens/picker.c"
 #include "screens/unlock.c"
 #include "app/icons.c"
@@ -474,7 +475,7 @@ int main(void) {
         int lib_now = now == S_LIBRARY || now == S_VIEWER || now == S_SHOW || now == S_SETTINGS;
         if (lib_was && !lib_now && loaded_vault) ask_thumbs(NULL, 0);
         if ((was == S_WEB || was == S_WEBVIEW) && now != S_WEB && now != S_WEBVIEW && web_started) ask_previews(NULL, 0);
-        if (was == S_WEBVIEW && web_started) { pthread_mutex_lock(&wmx); pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); } // (the grid's previews go on: preview_main)
+        if (was == S_WEBVIEW && web_started) np_wake(&web_pics); // (the grid's previews go on: web_next)
         if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
         if (was == S_VIDEOS && now != S_VIDEOS) vb_drop_wants();
         if ((was == S_FAVS || was == S_VIDEOS) && now != S_FAVS && now != S_VIDEOS) fav_drop_wants();

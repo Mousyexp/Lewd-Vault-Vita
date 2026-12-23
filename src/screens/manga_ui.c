@@ -1,7 +1,6 @@
 // Manga: the covers of a source (MangaDex or E-Hentai), a book's page (its chapters), and the reader.
-// Opened from the Manga tab of the sites window. Everything that goes over the network happens on one
-// worker thread (lists, covers, chapters, pages), newest wish first; the screen shows a spinner
-// meanwhile. Covers are decoded to exactly a card's size, pages to exactly the screen's (twice that
+// Opened from the Manga tab of the sites window. Its lists, chapters and pages come on one worker thread,
+// newest wish first, the covers from app/netpics.c; the screen shows a spinner meanwhile. Covers are decoded to exactly a card's size, pages to exactly the screen's (twice that
 // only when zoomed in). Compiled inside main.c, after vbrowse.c.
 #include "../core/manga.h"
 
@@ -62,23 +61,27 @@ enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_PAGE, 
 //  seq: which reading it's of; fine: vfine's ask, for it again made to fit w x h)
 typedef struct { int kind, a, b, gen, src, moved, seq, w, h, fine; char url[600]; } MJob;
 enum { PG_AHEAD = 4 }; // (its file only, kept in memory for when it's turned to)
-static MJob mjobs[32];
-static int nmjobs;
+static MJob mjobs[32], mcov[32]; // (mcov: the covers, app/netpics.c's to fetch)
+static int nmjobs, nmcov;
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
 static int mg_thread_on;
 typedef struct { int kind, a, b, gen, moved, seq, fine; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
-static MDone mdone[16];
+enum { MDONE = 24 };
+static MDone mdone[MDONE];
 static int nmdone;
+static const NetPics mg_pics;
 static int mg_on = -1, mg_on_b, mg_on_seq; // (the page being fetched now; under mgmx, as the two lists)
 static int mg_seq; // (a new one for each chapter opened: a page still on its way from the last isn't taken for this one's)
 
+static int mg_is_cover(int kind) { return kind == MJ_COVER || kind == MJ_BIGCOVER || kind == MJ_PCOVER; }
 static MJob *mg_put(int kind, int a, int b, const char *url) { // (mgmx held; NULL: no room)
-  // (the newest wish goes first; the oldest covers go if it's full)
-  if (nmjobs == 32) { for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind == MJ_COVER) { memmove(&mjobs[k], &mjobs[k + 1], (--nmjobs - k) * sizeof *mjobs); break; } }
-  if (nmjobs >= 32) return NULL;
-  MJob *j = &mjobs[nmjobs++];
+  // (the newest wish goes first; the oldest cover goes if there are too many)
+  const int cover = mg_is_cover(kind);
+  if (cover && nmcov == 32) { for (int k = 0; k < nmcov; k++) if (mcov[k].kind == MJ_COVER) { memmove(&mcov[k], &mcov[k + 1], (--nmcov - k) * sizeof *mcov); break; } }
+  if (cover ? nmcov >= 32 : nmjobs >= 32) return NULL;
+  MJob *j = cover ? &mcov[nmcov++] : &mjobs[nmjobs++];
   j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved; j->seq = mg_seq; j->w = j->h = j->fine = 0;
   snprintf(j->url, sizeof j->url, "%s", url ? url : "");
   return j;
@@ -86,7 +89,7 @@ static MJob *mg_put(int kind, int a, int b, const char *url) { // (mgmx held; NU
 static void mg_push(int kind, int a, int b, const char *url) {
   pthread_mutex_lock(&mgmx);
   mg_put(kind, a, b, url);
-  pthread_cond_signal(&mgcv);
+  if (mg_is_cover(kind)) np_wake(&mg_pics); else pthread_cond_signal(&mgcv);
   pthread_mutex_unlock(&mgmx);
 }
 // ---------- the Continue row's covers: a few kept by their address (the books may be from any source) ----------
@@ -122,16 +125,16 @@ static void pcov_done(int k, int hash, const LvPixels *px) {
 static void mg_drop_covers(void) {
   pthread_mutex_lock(&mgmx);
   int kept = 0;
-  for (int k = 0; k < nmjobs; k++) {
-    if (mjobs[k].kind == MJ_COVER) { int a = mjobs[k].a + mg_moved - mjobs[k].moved; if (mg.cstate && mjobs[k].gen == mg_gen && a >= 0 && a < mg.nbooks) mg.cstate[a] = 0; }
-    else mjobs[kept++] = mjobs[k];
+  for (int k = 0; k < nmcov; k++) {
+    if (mcov[k].kind == MJ_COVER) { int a = mcov[k].a + mg_moved - mcov[k].moved; if (mg.cstate && mcov[k].gen == mg_gen && a >= 0 && a < mg.nbooks) mg.cstate[a] = 0; }
+    else mcov[kept++] = mcov[k];
   }
-  nmjobs = kept;
+  nmcov = kept;
   pthread_mutex_unlock(&mgmx);
 }
 static void mg_done(MDone *d) {
   pthread_mutex_lock(&mgmx);
-  while (nmdone == 16 && worker_run) pthread_cond_wait(&mgcv, &mgmx); // (woken when some are taken, not looking every 5 ms)
+  while (nmdone == MDONE && worker_run) pthread_cond_wait(&mgcv, &mgmx); // (woken when some are taken, not looking every 5 ms)
   mdone[nmdone++] = *d;
   mg_on = -1;
   pthread_mutex_unlock(&mgmx);
@@ -141,6 +144,44 @@ static int mg_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max
   LvReq rq = {.headers = MG_UA};
   return lv_http_req(h, url, &rq, b, n, max, NULL, err);
 }
+// ----- the covers: app/netpics.c fetches them, the last asked for first (none while eight things wait to be taken) -----
+static int mg_next(PicAsk *a) {
+  int got = 0;
+  pthread_mutex_lock(&mgmx);
+  while (!got && nmcov && nmdone < 8) {
+    const MJob *j = &mcov[--nmcov];
+    if (j->gen != mg_gen) continue;
+    if (!(a->url = strdup(j->url))) { nmcov++; break; }
+    a->kind = j->kind; a->a = j->a; a->b = j->b; a->c = j->moved; a->gen = j->gen;
+    a->w = j->kind == MJ_COVER ? MG_CW + 2 * CARD_GROW : j->kind == MJ_PCOVER ? PC_W : MG_BIG_W;
+    a->h = j->kind == MJ_COVER ? MG_CH + 2 * CARD_GROW : j->kind == MJ_PCOVER ? PC_H : MG_BIG_H;
+    got = 1;
+  }
+  pthread_mutex_unlock(&mgmx);
+  return got;
+}
+static void mg_here(PicAsk *a, LvPixels *px) {
+  pthread_mutex_lock(&mgmx);
+  if (a->gen == mg_gen && nmdone < MDONE) { // (there's room always: eight, and the six there can be on their way)
+    MDone *d = &mdone[nmdone++];
+    memset(d, 0, sizeof *d);
+    d->kind = a->kind; d->a = a->a; d->b = a->b; d->moved = a->c; d->gen = a->gen; d->px = *px;
+    px->rgba = NULL;
+  }
+  pthread_mutex_unlock(&mgmx);
+  free(px->rgba);
+}
+static int mg_wanted(const PicAsk *a) { return a->gen == mg_gen; }
+// (a source's first list on its way. Its number in pics_from: after the Browser's)
+static int mg_warm(int me, char *url, size_t cap) {
+  static int last[2];
+  const int gen = mg_gen;
+  if (!mg.loading || mg.nbooks || last[me & 1] == gen) return 0;
+  last[me & 1] = gen;
+  return pics_from(1000 + mg.src, url, cap);
+}
+static const LvReq MG_ASK = {.headers = MG_UA};
+static const NetPics mg_pics = {.next = mg_next, .here = mg_here, .wanted = mg_wanted, .warm = mg_warm, .rq = &MG_ASK};
 // A page's picture. E-Hentai: the picture page first, for the picture's address; a picture server
 // that doesn't answer: the page again, asking for another server (its "reload"), twice at most.
 // Stops early when *gen moves on from gen.
@@ -269,9 +310,9 @@ static void *mg_main(void *arg) {
   LvHttp *h = lv_http_new();
   while (worker_run) {
     pthread_mutex_lock(&mgmx);
-    while (worker_run && !nmjobs) wait_work(&mgcv, &mgmx, h);
+    while (worker_run && !nmjobs) pthread_cond_wait(&mgcv, &mgmx);
     if (!worker_run) { pthread_mutex_unlock(&mgmx); break; }
-    // newest first (the reader's page before the covers asked for earlier)
+    // newest first (the reader's page before the rest)
     MJob j = mjobs[--nmjobs];
     for (int k = nmjobs - 1; k >= 0; k--) if (mjobs[k].kind == MJ_PAGE && j.kind != MJ_PAGE) { MJob t = mjobs[k]; mjobs[k] = j; j = t; break; }
     mg_on = j.kind == MJ_PAGE && !j.fine && j.gen == mg_gen ? j.a : -1; mg_on_b = j.b; mg_on_seq = j.seq;
@@ -323,13 +364,7 @@ static void *mg_main(void *arg) {
           } else if (st == 200) d.n = 0;
         }
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The site's answer couldn't be read");
-        break;
-      case MJ_COVER: case MJ_BIGCOVER: case MJ_PCOVER:
-        { // (seen before: from the card)
-          int kept = pv_cache_get(j.url, &b, &n);
-          if ((kept || mg_get(h, j.url, &b, &n, 4u << 20, &err) == 200) &&
-              decode_exact(b, n, j.kind == MJ_COVER ? MG_CW + 2 * CARD_GROW : j.kind == MJ_PCOVER ? PC_W : MG_BIG_W, j.kind == MJ_COVER ? MG_CH + 2 * CARD_GROW : j.kind == MJ_PCOVER ? PC_H : MG_BIG_H, &d.px) == 0 && !kept) pv_cache_put(j.url, b, n);
-        }
+        else if (d.n > 0) pics_seen(1000 + j.src, d.books[0].cover);
         break;
       case MJ_CHAPTERS:
         if (j.src == MS_MANGADEX) {
@@ -671,6 +706,7 @@ static void mg_start_thread(void) {
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes pages)
   mg_thread_on = pthread_create(&t, &at, mg_main, NULL) == 0;
+  np_start(&mg_pics);
 }
 
 // ---------- the lists ----------
@@ -710,7 +746,7 @@ static int fav_find(int kind, const char *page);
 static void mg_search_cancel(void) {
   pthread_mutex_lock(&mgmx);
   mg_gen++;
-  nmjobs = 0;
+  nmjobs = nmcov = 0;
   for (int k = 0; k < nmdone; k++) { free(mdone[k].px.rgba); free(mdone[k].books); free(mdone[k].ch); lv_strings_free(mdone[k].urls, mdone[k].n); }
   nmdone = 0;
   pthread_mutex_unlock(&mgmx);
@@ -722,7 +758,7 @@ static void mg_search_cancel(void) {
 static void mg_search(void) {
   pthread_mutex_lock(&mgmx);
   mg_gen++;
-  nmjobs = 0;
+  nmjobs = nmcov = 0;
   for (int k = 0; k < nmdone; k++) { free(mdone[k].px.rgba); free(mdone[k].books); free(mdone[k].ch); lv_strings_free(mdone[k].urls, mdone[k].n); }
   nmdone = 0;
   pthread_mutex_unlock(&mgmx);
@@ -907,7 +943,7 @@ static void mg_take(void) {
   memcpy(got, mdone, n * sizeof *got);
   memmove(mdone, mdone + n, (nmdone - n) * sizeof *mdone);
   nmdone -= n;
-  if (n) pthread_cond_broadcast(&mgcv); // (room again: a worker waiting to hand one over carries on)
+  if (n) { pthread_cond_broadcast(&mgcv); if (nmcov) np_wake(&mg_pics); } // (room again: a worker waiting to hand one over carries on)
   pthread_mutex_unlock(&mgmx);
   for (int k = 0; k < n; k++) {
     MDone *d = &got[k];
@@ -915,7 +951,7 @@ static void mg_take(void) {
     if (k > 0 && frame_busy()) {
       pthread_mutex_lock(&mgmx);
       int rest = n - k;
-      if (nmdone + rest <= 16) { memmove(mdone + rest, mdone, nmdone * sizeof *mdone); memcpy(mdone, got + k, rest * sizeof *got); nmdone += rest; pthread_mutex_unlock(&mgmx); break; }
+      if (nmdone + rest <= MDONE) { memmove(mdone + rest, mdone, nmdone * sizeof *mdone); memcpy(mdone, got + k, rest * sizeof *got); nmdone += rest; pthread_mutex_unlock(&mgmx); break; }
       pthread_mutex_unlock(&mgmx); // (no room to put them back: done now after all)
     }
     if (d->gen != mg_gen) { free(d->px.rgba); free(d->books); free(d->ch); lv_strings_free(d->urls, d->n); continue; }

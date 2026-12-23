@@ -185,7 +185,7 @@ static void *net_main(void *arg) {
     r->bytes = n;
     if (err && *err) snprintf(r->err, sizeof r->err, "%s", err);
     free(b);
-    lv_http_drop(h); // (each one from nothing: a fresh connection, as the app's first ask would be)
+    lv_net_close(); // (each one from nothing: a fresh connection, as the app's first ask would be)
     net_done = k + 1;
   }
   lv_http_free(h);

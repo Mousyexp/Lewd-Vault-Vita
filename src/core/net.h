@@ -16,7 +16,10 @@ const char *lv_net_ca_status(void);
 void lv_http_progress_bytes(volatile float *p, int64_t *now, int64_t *total);
 // Clear any recorded progress entry for p (both byte counters and *p itself).
 void lv_http_progress_reset(volatile float *p);
-typedef struct LvHttp LvHttp;
+// Connections are shared by all of them: each request is given one that's open to where it goes, if there
+// is one nobody's using, and leaves it open for the next, whichever thread's. So are the names looked up,
+// the TLS sessions and the cookies.
+typedef struct LvHttp LvHttp; // (who asks: one for each thread)
 LvHttp *lv_http_new(void);
 void lv_http_set_referer(LvHttp *h, const char *url); // (sent with each request until set again; NULL or "": none)
 // All it fetches or sends from now on is for later (a save, a sync): it gives way, a quarter of a megabyte
@@ -25,13 +28,9 @@ void lv_http_set_later(LvHttp *h, int on);
 int lv_http_later(const LvHttp *h);
 extern volatile int lv_net_watching; // (how many such videos are coming now: media/stream.c says)
 void lv_http_free(LvHttp *h);
-// Its connection let go (a worker with nothing to do for a while: a socket, its TLS state and its
-// buffers back to the Vita's small network pool); the next request opens one again.
-void lv_http_drop(LvHttp *h);
-int lv_http_has_conn(const LvHttp *h);
-// Its cookies, a line each (malloc'd, NULL when there are none), for another to go by.
-char *lv_http_cookies(LvHttp *h);
-void lv_http_add_cookies(LvHttp *h, const char *list);
+// (A connection nobody has used for a minute is closed: each is a socket, its TLS state and its buffers.)
+void lv_net_close(void); // every one that's idle, now
+int lv_net_idle(const char *url); // how many threads could ask there this moment on a connection that's open already
 // GET into memory (malloc'd, NUL-terminated). Returns the HTTP status (200...), or -1 when nothing
 // came back; *err gets a short reason. Stops at max bytes, or when *cancel turns non-zero;
 // *progress (0..1) follows the download when the size is known.
@@ -47,7 +46,7 @@ int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t fr
                         volatile float *progress, volatile int64_t *have, volatile int64_t *total, volatile int *ease, const char **err);
 // Bytes from-to of a file (both counted in), into memory (malloc'd): 206 when they came.
 int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err);
-// After the Vita wakes up: every handle drops its connections before its next request.
+// After the Vita wakes up: no connection from before is used again.
 void lv_net_reset(void);
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,
                 volatile float *progress, const char **err);
@@ -68,3 +67,22 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
 // The answer into a file (removed unless it's a 2xx).
 int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
                      volatile float *progress, const char **err);
+
+// Several at once, on one thread: added while there's room, then taken as each is over, in whatever order.
+//   while (lv_many_room(m) && next(&it)) lv_many_add(m, it->url, NULL, 4 << 20, NULL, it);
+//   if (lv_many_next(m, 100, &g)) { ...; free(g.b); }
+// A site that says it's too many is asked one at a time for a while. What answers 429 or 5xx is asked for
+// once more after a second, as lv_http_get does.
+typedef struct LvMany LvMany;
+typedef struct { void *tag; int st; uint8_t *b; size_t n; char err[96]; } LvGot; // (st: as lv_http_get; b malloc'd, NUL-terminated, or NULL)
+LvMany *lv_many_new(int most); // (four at most)
+void lv_many_free(LvMany *m);  // (what's under way is let go of)
+void lv_many_set_later(LvMany *m, int on);
+void lv_many_set_apart(LvMany *m, int on); // (each of them to another site: none waits for the first to be connected, nor for what another site said)
+int lv_many_room(const LvMany *m);    // how many more may be added now
+int lv_many_running(const LvMany *m); // how many haven't been taken yet
+int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag); // 1 when it's added
+// (as lv_http_req, or lv_http_req_file with a path: then no b. rq is the caller's, there until it's over)
+int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag);
+// 1 and one of them, over; 0: none yet, after ms at most (sooner when there's room for another).
+int lv_many_next(LvMany *m, int ms, LvGot *g);

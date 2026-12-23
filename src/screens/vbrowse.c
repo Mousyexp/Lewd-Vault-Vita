@@ -260,155 +260,165 @@ static void vb_publish(int row, int gen, LvPost *p, int n, const char *err, int 
 // (a row's search answered in the last minute, kept: the rows of a source that answers every order
 //  with the same page (HentaiOcean's feed, 440 KB) fetch it once, not once a row)
 static struct { char url[1024]; uint8_t *b; size_t n; uint64_t at; } vbc[2];
+static char vbc_on[2][1024]; // (what each of the two workers is fetching: asked for by the other too, that one waits for it)
 static pthread_mutex_t vbc_mx = PTHREAD_MUTEX_INITIALIZER;
-static int vb_cache_get(const char *u, uint8_t **b, size_t *n) {
+static pthread_cond_t vbc_cv = PTHREAD_COND_INITIALIZER;
+static int vb_cache_get(int me, const char *u, uint8_t **b, size_t *n) { // (0: it's `me`'s to fetch and to put, whatever comes)
   int got = 0;
-  uint64_t now = sceKernelGetProcessTimeWide();
   pthread_mutex_lock(&vbc_mx);
+  while (worker_run && u[0] && !strcmp(vbc_on[me ^ 1], u)) pthread_cond_wait(&vbc_cv, &vbc_mx);
+  uint64_t now = sceKernelGetProcessTimeWide();
   for (int k = 0; k < 2 && !got; k++)
     if (vbc[k].b && now - vbc[k].at < 60000000ull && strlen(u) < sizeof vbc[k].url && !strcmp(vbc[k].url, u)) {
       uint8_t *c = malloc(vbc[k].n + 1);
       if (c) { memcpy(c, vbc[k].b, vbc[k].n + 1); *b = c; *n = vbc[k].n; got = 1; }
     }
+  if (!got) snprintf(vbc_on[me], sizeof vbc_on[me], "%s", strlen(u) < sizeof vbc_on[me] ? u : "");
   pthread_mutex_unlock(&vbc_mx);
   return got;
 }
-static void vb_cache_put(const char *u, const uint8_t *b, size_t n) {
-  if (strlen(u) >= sizeof vbc[0].url || n > (2u << 20)) return;
-  uint8_t *c = malloc(n + 1);
-  if (!c) return;
-  memcpy(c, b, n); c[n] = 0;
+static void vb_cache_put(int me, const char *u, const uint8_t *b, size_t n) {
+  uint8_t *c = b && strlen(u) < sizeof vbc[0].url && n <= (2u << 20) ? malloc(n + 1) : NULL;
+  if (c) { memcpy(c, b, n); c[n] = 0; }
   pthread_mutex_lock(&vbc_mx);
-  int k = vbc[0].at <= vbc[1].at ? 0 : 1; // (the older one goes)
-  free(vbc[k].b);
-  snprintf(vbc[k].url, sizeof vbc[k].url, "%s", u); vbc[k].b = c; vbc[k].n = n; vbc[k].at = sceKernelGetProcessTimeWide();
+  if (c) {
+    int k = vbc[0].at <= vbc[1].at ? 0 : 1; // (the older one goes)
+    free(vbc[k].b);
+    snprintf(vbc[k].url, sizeof vbc[k].url, "%s", u); vbc[k].b = c; vbc[k].n = n; vbc[k].at = sceKernelGetProcessTimeWide();
+  }
+  vbc_on[me][0] = 0;
+  pthread_cond_broadcast(&vbc_cv);
   pthread_mutex_unlock(&vbc_mx);
 }
+// ----- its pictures: app/netpics.c fetches them. The banner's first, then the cards', the last asked for first -----
+static int vb_next(PicAsk *a) {
+  int got = 0;
+  pthread_mutex_lock(&vbmx);
+  if (nvb_done < 8) { // (none while eight wait to be taken)
+    int r = -1, c = 0, big = 0;
+    for (int b = 0; b < 3 && !big; b++) if (vb_big[b].state == 1) { vb_big[b].state = 4; big = 1; r = vb_big[b].r; c = vb_big[b].k; }
+    if (!big && nvb_want) { r = vb_want[nvb_want - 1].row; c = vb_want[nvb_want - 1].card; nvb_want--; }
+    if (r >= 0 && r < VB_ROWS) {
+      const LvPost *q = vrows[r].p && c >= 0 && c < vrows[r].n ? &vrows[r].p[c] : NULL;
+      a->url = strdup(q && q->preview ? q->preview : ""); // (none: said to have failed, not a loading card for ever)
+      a->kind = big; a->a = r; a->b = c; a->c = vrows[r].rg; a->gen = vb_gen;
+      a->w = big ? VB_BW : VB_PW; a->h = big ? VB_BH : VB_PH;
+      got = 1;
+    }
+  }
+  pthread_mutex_unlock(&vbmx);
+  return got;
+}
+static void vb_here(PicAsk *a, LvPixels *px) {
+  pthread_mutex_lock(&vbmx);
+  const int same = a->gen == vb_gen && vrows[a->a].rg == a->c;
+  if (same && nvb_done < 16) { vb_done[nvb_done++] = (VbDone){a->a, a->b, a->gen, a->c, a->kind, *px}; px->rgba = NULL; }
+  else {
+    if (a->kind) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == a->a && vb_big[b].k == a->b) vb_big[b].state = 0;
+    // (no room to hand it over: asked again later, not left loading for ever)
+    if (same && !a->kind && a->b < VB_PER && vrows[a->a].ts[a->b] == 1) vrows[a->a].ts[a->b] = 0;
+  }
+  pthread_mutex_unlock(&vbmx);
+  free(px->rgba);
+}
+static int vb_wanted(const PicAsk *a) {
+  pthread_mutex_lock(&vbmx);
+  const int same = a->gen == vb_gen && vrows[a->a].rg == a->c;
+  pthread_mutex_unlock(&vbmx);
+  return same;
+}
+// (a source's first list on its way)
+static int vb_warm(int me, char *url, size_t cap) {
+  static int last[2] = {-1, -1};
+  pthread_mutex_lock(&vbmx);
+  const int go = vb_src >= 0 && vrows[0].state == 1 && last[me & 1] != vb_gen, site = go ? vsource_site(vb_src) : -1;
+  if (go) last[me & 1] = vb_gen;
+  pthread_mutex_unlock(&vbmx);
+  return go && pics_from(site, url, cap);
+}
+static const NetPics vb_pics = {.next = vb_next, .here = vb_here, .wanted = vb_wanted, .warm = vb_warm};
+// (two of these: a row's list each, two rows at once)
 static void *vb_main(void *arg) {
-  pin_to_core(2); // (off the drawing thread's core)
-  // (the first thread: the rows' lists first, pictures when there are none to fetch; the other two:
-  //  pictures only (the banner, the cards), never held up behind a list or an episode site's checks)
-  int helper = arg != NULL;
+  const int me = (int)(intptr_t)arg;
+  pin_to_core(1 + me); // (off the drawing thread's core)
   LvHttp *h = lv_http_new();
   LvHttp *h2 = lv_http_new(); // (a second connection: episode pages checked two at a time)
   while (worker_run) {
     pthread_mutex_lock(&vbmx);
-    int job = -1, card = -2, big = 0, gen = vb_gen, src = vb_src;
+    int job = -1, gen = vb_gen, src = vb_src;
     while (worker_run) {
       gen = vb_gen;
       src = vb_src;
-      // the first row's list, then the banner, then the cards on screen, then the other rows' lists
-      // (the row being looked at first): pictures show before every list is in (on an episode site
-      // each list is a page check per episode)
-      job = -1;
-      if (!helper && src >= 0 && vrows[0].state == 0 && !vb_list.ready) { job = 0; vrows[0].state = 1; break; }
-      for (int b = 0; b < 3 && !big; b++) if (vb_big[b].state == 1) { vb_big[b].state = 4; big = 1; job = vb_big[b].r; card = vb_big[b].k; }
-      if (big) break;
-      if (nvb_want) { job = vb_want[nvb_want - 1].row; card = vb_want[nvb_want - 1].card; nvb_want--; break; }
-      // (the other rows' lists only while the video browser is on screen: not fetched and checked
-      //  in the background while something else is looked at, or a video from it streams)
-      int episodes = 0;
-      { int st2 = src >= 0 ? vsource_site(src) : -1; episodes = st2 >= 0 && lv_site_checks_items(&LV_SITES[st2]); }
-      (void)episodes;
-      for (int d = 0; d < vb_nrows && src >= 0 && !vb_list.ready && screen == S_VIDEOS && !helper; d++) {
+      // the first row's list, then the others', the row being looked at first. Those only while the video browser
+      // is on screen: not fetched and checked in the background while something else is looked at, or a video from
+      // it streams
+      if (src >= 0 && vrows[0].state == 0) job = 0;
+      for (int d = 0; job < 0 && d < vb_nrows && src >= 0 && screen == S_VIDEOS; d++) {
         int r = (vb_row < vb_nrows ? vb_row : 0) + d;
         if (r >= vb_nrows) r -= vb_nrows;
-        if (vrows[r].state == 0) { job = r; vrows[r].state = 1; break; }
+        if (vrows[r].state == 0) job = r;
       }
-      if (job >= 0) break;
-      wait_work(&vbcv, &vbmx, h);
+      if (job >= 0) { vrows[job].state = 1; break; }
+      pthread_cond_wait(&vbcv, &vbmx);
     }
-    // the post's address, copied while held
-    char url[1024] = "";
-    if (card >= 0 && job >= 0 && vrows[job].p && card < vrows[job].n) snprintf(url, sizeof url, "%s", vrows[job].p[card].preview);
     int site = src >= 0 ? vsource_site(src) : -1;
     char key[200] = "", tags[200] = "";
     if (site >= 0) { snprintf(key, sizeof key, "%s", wkeys[site]); vrow_tags(src, job >= 0 ? job : 0, tags, sizeof tags); }
     int ratings = cfg.ratings;
-    int rgen = job >= 0 && job < VB_ROWS ? vrows[job].rg : 0;
     pthread_mutex_unlock(&vbmx);
     if (!worker_run) break;
-    if (card == -2) {
-      // a row: its search
-      if (site < 0) continue;
-      char u[2048];
-      LvSite sc = LV_SITES[site]; // (a copy: the list of sites can change on the drawing thread)
-      lv_booru_url_ex(&sc, tags, ratings, VROWS[job].sort, VROWS[job].span, key, 1, u, sizeof u);
-      uint8_t *b = NULL;
-      size_t n = 0;
-      const char *err = NULL;
-      int st = vb_cache_get(u, &b, &n) ? 200 : -1;
-      if (st != 200) { st = lv_http_get(h, u, &b, &n, 8u << 20, NULL, NULL, &err); if (st == 200 && b) vb_cache_put(u, b, n); }
-      int count = 0;
-      LvPost *got = st == 200 ? lv_booru_parse(&sc, (const char *)b, n, ratings, &count) : NULL;
-      LOG("vb row %d: %s -> %d, %u bytes, %d posts\n", job, u, st, (unsigned)n, count);
-      if (got && lv_site_checks_items(&sc)) {
-        // (an episode site: each one's page is read first, a few at a time, and those that pass are
-        //  shown as they come: the row's first cards after a few pages, not after all of them)
-        int shown_n = 0;
-        for (int pos = 0, step = 2; pos < count; pos += step, step = 4) {
-          int m = count - pos < step ? count - pos : step; // (two first: something to see soonest)
-          // (off screen: paused here until it's back, or another source is opened)
-          pthread_mutex_lock(&vbmx);
-          while (worker_run && gen == vb_gen && screen != S_VIDEOS && shown_n > 0) pthread_cond_wait(&vbcv, &vbmx);
-          pthread_mutex_unlock(&vbmx);
-          if (gen != vb_gen || shown_n >= VB_PER) { for (int k = pos; k < count; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } break; }
-          LvPost *part = malloc(m * sizeof *part);
-          if (!part) { for (int k = pos; k < pos + m; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } continue; }
-          memcpy(part, got + pos, m * sizeof *part);
-          int ok = check_items2(h, h2, &sc, part, m, &vb_gen, gen), kept = 0;
-          LOG("vb row %d: checked %d of %d\n", job, ok, m);
-          for (int k = 0; k < ok; k++) {
-            if (lv_post_is_video(&part[k]) && shown_n + kept < VB_PER) part[kept++] = part[k];
-            else { LvPost *q = &part[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
-          }
-          if (kept) { vb_publish(job, gen, part, kept, "", shown_n > 0); shown_n += kept; }
-          else free(part);
+    // a row: its search
+    if (site < 0) continue;
+    char u[2048];
+    LvSite sc = LV_SITES[site]; // (a copy: the list of sites can change on the drawing thread)
+    lv_booru_url_ex(&sc, tags, ratings, VROWS[job].sort, VROWS[job].span, key, 1, u, sizeof u);
+    uint8_t *b = NULL;
+    size_t n = 0;
+    const char *err = NULL;
+    int st = vb_cache_get(me, u, &b, &n) ? 200 : -1;
+    if (st != 200) { st = lv_http_get(h, u, &b, &n, 8u << 20, NULL, NULL, &err); vb_cache_put(me, u, st == 200 ? b : NULL, n); }
+    int count = 0;
+    LvPost *got = st == 200 ? lv_booru_parse(&sc, (const char *)b, n, ratings, &count) : NULL;
+    LOG("vb row %d: %s -> %d, %u bytes, %d posts\n", job, u, st, (unsigned)n, count);
+    if (got && lv_site_checks_items(&sc)) {
+      // (an episode site: each one's page is read first, a few at a time, and those that pass are
+      //  shown as they come: the row's first cards after a few pages, not after all of them)
+      int shown_n = 0;
+      for (int pos = 0, step = 2; pos < count; pos += step, step = 4) {
+        int m = count - pos < step ? count - pos : step; // (two first: something to see soonest)
+        // (off screen: paused here until it's back, or another source is opened)
+        pthread_mutex_lock(&vbmx);
+        while (worker_run && gen == vb_gen && screen != S_VIDEOS && shown_n > 0) pthread_cond_wait(&vbcv, &vbmx);
+        pthread_mutex_unlock(&vbmx);
+        if (gen != vb_gen || shown_n >= VB_PER) { for (int k = pos; k < count; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } break; }
+        LvPost *part = malloc(m * sizeof *part);
+        if (!part) { for (int k = pos; k < pos + m; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } continue; }
+        memcpy(part, got + pos, m * sizeof *part);
+        int ok = check_items2(h, h2, &sc, part, m, &vb_gen, gen), kept = 0;
+        LOG("vb row %d: checked %d of %d\n", job, ok, m);
+        for (int k = 0; k < ok; k++) {
+          if (lv_post_is_video(&part[k]) && shown_n + kept < VB_PER) part[kept++] = part[k];
+          else { LvPost *q = &part[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
         }
-        free(got); // (the posts went on in parts, or were freed)
-        if (!shown_n) vb_publish(job, gen, NULL, 0, st == 200 ? "Nothing here could be shown" : err && err[0] ? err : "No answer from the site", 0);
-        free(b);
-        continue;
+        if (kept) { pics_seen(site, part[0].preview); vb_publish(job, gen, part, kept, "", shown_n > 0); shown_n += kept; }
+        else free(part);
       }
-      // (videos only: some sites' video tags also have pictures)
-      int kept = 0;
-      for (int k = 0; got && k < count; k++) {
-        if (lv_post_is_video(&got[k]) && kept < VB_PER) got[kept++] = got[k];
-        else { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
-      }
-      const char *why = st == 200 ? (got ? "" : "The site's answer couldn't be read") : err && err[0] ? err : "No answer from the site";
-      if (b && strstr((const char *)b, "Just a moment")) why = "The site is asking for a browser check";
-      vb_publish(job, gen, got, kept, why, 0);
+      free(got); // (the posts went on in parts, or were freed)
+      if (!shown_n) vb_publish(job, gen, NULL, 0, st == 200 ? "Nothing here could be shown" : err && err[0] ? err : "No answer from the site", 0);
       free(b);
       continue;
     }
-    if (!url[0]) { // (no picture to fetch: said so, not a loading card for ever)
-      pthread_mutex_lock(&vbmx);
-      if (gen == vb_gen && !big && card >= 0 && card < VB_PER && job >= 0 && job < VB_ROWS && vrows[job].rg == rgen) vrows[job].ts[card] = 3;
-      if (big) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == job && vb_big[b].k == card) vb_big[b].state = 3;
-      pthread_mutex_unlock(&vbmx);
-      continue;
+    // (videos only: some sites' video tags also have pictures)
+    int kept = 0;
+    for (int k = 0; got && k < count; k++) {
+      if (lv_post_is_video(&got[k]) && kept < VB_PER) got[kept++] = got[k];
+      else { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
     }
-    // a card's preview (or the banner's), at exactly its size
-    uint8_t *b = NULL;
-    size_t n = 0;
-    VbDone d = {job, card, gen, rgen, big, {0}};
-    int fetched = 0, st = pv_cache_get(url, &b, &n) ? 200 : -1; // (seen before: from the card)
-    if (st != 200) { st = lv_http_get(h, url, &b, &n, 4u << 20, NULL, NULL, NULL); fetched = 1; }
-    if (st == 200) {
-      if (decode_exact(b, n, big ? VB_BW : VB_PW, big ? VB_BH : VB_PH, &d.px) != 0) d.px.rgba = NULL;
-      else if (fetched) pv_cache_put(url, b, n);
-    }
+    const char *why = st == 200 ? (got ? "" : "The site's answer couldn't be read") : err && err[0] ? err : "No answer from the site";
+    if (b && strstr((const char *)b, "Just a moment")) why = "The site is asking for a browser check";
+    if (got && kept) pics_seen(site, got[0].preview);
+    vb_publish(job, gen, got, kept, why, 0);
     free(b);
-    pthread_mutex_lock(&vbmx);
-    if (nvb_done < 16 && gen == vb_gen && vrows[job].rg == rgen) vb_done[nvb_done++] = d;
-    else {
-      free(d.px.rgba);
-      if (big) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == job && vb_big[b].k == card) vb_big[b].state = 0;
-      // (no room to hand it over: asked again later, not left loading for ever)
-      if (gen == vb_gen && !big && card < VB_PER && vrows[job].rg == rgen && vrows[job].ts[card] == 1) vrows[job].ts[card] = 0;
-    }
-    pthread_mutex_unlock(&vbmx);
   }
   lv_http_free(h);
   if (h2) lv_http_free(h2);
@@ -521,9 +531,10 @@ static void vb_open(int k) {
     pthread_t t;
     pthread_attr_t at;
     pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes previews)
+    pthread_attr_setstacksize(&at, 256 * 1024);
     vb_thread_on = pthread_create(&t, &at, vb_main, NULL) == 0;
-    if (vb_thread_on) { pthread_create(&t, &at, vb_main, (void *)1); pthread_create(&t, &at, vb_main, (void *)2); } // (two more: pictures only)
+    if (vb_thread_on) pthread_create(&t, &at, vb_main, (void *)1);
+    np_start(&vb_pics);
   }
   screen = S_VIDEOS;
 }
@@ -640,6 +651,7 @@ static void vb_take(void) {
   memcpy(got, vb_done, n * sizeof *got);
   memmove(vb_done, vb_done + n, (nvb_done - n) * sizeof *vb_done);
   nvb_done -= n;
+  if (n) np_wake(&vb_pics); // (room again for more of them)
   pthread_mutex_unlock(&vbmx);
   for (int k = 0; k < n; k++) {
     VbDone *d = &got[k];
@@ -742,7 +754,7 @@ static void vb_ask(int r, int k) {
     memmove(vb_want, vb_want + 1, (nvb_want - 1) * sizeof *vb_want); nvb_want--;
   }
   vb_want[nvb_want].row = r; vb_want[nvb_want].card = k; nvb_want++; vrows[r].ts[k] = 1;
-  pthread_cond_broadcast(&vbcv);
+  np_wake(&vb_pics);
   pthread_mutex_unlock(&vbmx);
 }
 // (a row's cards from lo to hi asked for from the outside in: c, the one nearest the eye, asked last,
@@ -805,7 +817,7 @@ static void vb_big_ask(int r, int k) {
   pthread_mutex_lock(&vbmx);
   release_tex(vb_big[to].t);
   vb_big[to].t = NULL; vb_big[to].r = r; vb_big[to].k = k; vb_big[to].rg = vrows[r].rg; vb_big[to].used = drawn_no; vb_big[to].state = 1;
-  pthread_cond_broadcast(&vbcv);
+  np_wake(&vb_pics);
   pthread_mutex_unlock(&vbmx);
 }
 // Drawn over a box, its own pixels one for one: a part of it, closer in by z (1 as it is) and moved across

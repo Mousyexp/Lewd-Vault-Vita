@@ -142,12 +142,12 @@ static void t_offline(void) {
   CHECK(st == -1 && have == 500000 && nwaits > 1200 && nwaits < 1700, "gone for good: %d after %d waits", st, nwaits);
   online = 1; extra += 2000000;
 }
-static void t_cookies(void) { // (a page's cookie goes with its file: on this connection, a new one, and after a sleep)
+static void t_cookies(void) { // (a page's cookie goes with its file: on another connection, and after a sleep)
   uint8_t *b; size_t n;
   CHECK(stream(at("cookie", N), 0) == 403, "no cookie, and it came");
   CHECK(lv_http_get(h, at("page", 4), &b, &n, 1000, NULL, NULL, &err) == 200, "%s", err);
   free(b);
-  lv_http_drop(h);
+  lv_net_close();
   CHECK(stream(at("cookie", N), 0) == 200 && file_right(N), "a new connection: %s", err);
   lv_net_reset();
   here(100000);
