@@ -104,7 +104,8 @@ int lv_stream_wipe(void) {
 
 // The end of a file whose index is there, ahead of the rest (LvGrow.bring): a connection of its own, on
 // the thread of the player that waits for it.
-static int64_t end_get(LvHttp *h, Slot *q, int64_t from, volatile int *cancel) {
+static void bring(LvGrow *g, int64_t from, volatile int *cancel) {
+  Slot *q = (Slot *)g;
   char *url = NULL, *page = NULL, *cookies = NULL;
   pthread_mutex_lock(&mx);
   unsigned ver = q->ver;
@@ -112,18 +113,17 @@ static int64_t end_get(LvHttp *h, Slot *q, int64_t from, volatile int *cancel) {
   int go = !q->brought && !q->g.tail && q->url && from > 0 && total > from && total - from <= TAIL_MOST;
   if (go) { q->brought = 1; url = copy(q->url); page = copy(q->page); cookies = copy(q->cookies); }
   pthread_mutex_unlock(&mx);
-  if (!go || !url || (lv_stream_memory && !lv_stream_memory((size_t)(total - from) + (size_t)(4 * MB)))) { free(url); free(page); free(cookies); return 0; }
-  LvHttp *own = h ? NULL : lv_http_new();
+  if (!go || !url || (lv_stream_memory && !lv_stream_memory((size_t)(total - from) + (size_t)(4 * MB)))) { free(url); free(page); free(cookies); return; }
+  LvHttp *h = lv_http_new();
   uint8_t *b = NULL;
   size_t n = 0;
   int st = -1;
-  if (own) lv_http_add_cookies(own, cookies);
-  if (h || own) {
-    lv_http_set_referer(h ? h : own, page);
-    st = lv_http_get_part(h ? h : own, url, from, total - 1, &b, &n, cancel, NULL);
-    if (h) lv_http_set_referer(h, NULL);
+  if (h) {
+    lv_http_add_cookies(h, cookies);
+    lv_http_set_referer(h, page);
+    st = lv_http_get_part(h, url, from, total - 1, &b, &n, cancel, NULL);
   }
-  lv_http_free(own);
+  lv_http_free(h);
   LOG("stream: its end, %lld bytes from %lld: %d\n", (long long)(total - from), (long long)from, st);
   pthread_mutex_lock(&mx);
   if (st == 206 && (int64_t)n == total - from && q->ver == ver && !q->tail) {
@@ -131,33 +131,9 @@ static int64_t end_get(LvHttp *h, Slot *q, int64_t from, volatile int *cancel) {
     q->g.tail_from = from; q->g.tail_n = (int64_t)n;
     __sync_synchronize();
     q->g.tail = q->tail;
-  } else {
-    n = 0;
-    if (*cancel && q->ver == ver) q->brought = 0; // (not wanted just now: maybe later)
-  }
+  } else if (*cancel && q->ver == ver) q->brought = 0; // (not wanted just now: maybe later)
   pthread_mutex_unlock(&mx);
   free(b); free(url); free(page); free(cookies);
-  return (int64_t)n;
-}
-static void bring(LvGrow *g, int64_t from, volatile int *cancel) { end_get(NULL, (Slot *)g, from, cancel); }
-
-// Where an MP4's index is when it comes after its pictures: past them, by what its start says (its
-// boxes: each says how long it is). 0: before them, or it isn't known.
-static int64_t index_after(const char *path, int64_t have, int64_t total) {
-  FILE *f = fopen(path, "rb");
-  int64_t at = 0, r = 0;
-  for (int k = 0; f && k < 16 && at + 16 <= have; k++) {
-    uint8_t b[16];
-    if (fseeko(f, (off_t)at, SEEK_SET) != 0 || fread(b, 1, 16, f) != 16) break;
-    uint64_t n = (uint64_t)b[0] << 24 | b[1] << 16 | b[2] << 8 | b[3];
-    if (n == 1) { n = 0; for (int i = 8; i < 16; i++) n = n << 8 | b[i]; }
-    if (!k && memcmp(b + 4, "ftyp", 4)) break;
-    if (!memcmp(b + 4, "moov", 4) || n < 8 || n > (uint64_t)total) break;
-    at += (int64_t)n;
-    if (!memcmp(b + 4, "mdat", 4)) { r = at; break; }
-  }
-  if (f) fclose(f);
-  return r > have && r < total ? r : 0;
 }
 
 // The place for that video: its own (the other thread at it is waited for), else the one longest not
@@ -188,14 +164,13 @@ static int slot_take(const LvWant *w, volatile int *cancel) {
   return -1;
 }
 // (how much more may come: as much as the card has room for. Too little: the videos kept from before
-//  make room, but not for one only fetched ahead)
-static int64_t room_for(const Slot *q, const LvWant *w) {
+//  make room)
+static int64_t room_for(const Slot *q) {
   for (int k = 0; k <= SLOTS; k++) {
     long long room = lv_stream_room ? lv_stream_room() : -1;
     if (room < 0) return 400 * MB;
     int old = -1;
-    if (room < SPARE + (w->upto ? 300 : 200) * MB) {
-      if (w->upto) return 0;
+    if (room < SPARE + 200 * MB) {
       pthread_mutex_lock(&mx);
       for (int i = 0; i < SLOTS; i++) if (&sl[i] != q && sl[i].path[0] && slot_free(&sl[i]) && (old < 0 || sl[i].used < sl[old].used)) old = i;
       if (old >= 0) slot_delete(&sl[old]);
@@ -213,11 +188,9 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
   Slot *q = &sl[s];
   LvGrow *g = &q->g;
   if (g->done) { st = 200; goto over; }
-  int64_t room = room_for(q, w);
-  if (room <= 0) { if (err) *err = "No room on the memory card"; goto over; }
+  int64_t room = room_for(q);
   for (int k = 0; k < 4; k++) {
     if (g->total > 0 && g->have >= g->total) { st = 200; break; }
-    if (w->upto > 0 && g->have >= w->upto) { st = 206; break; }
     pthread_mutex_lock(&mx);
     if (q->url && w->find && sceKernelGetProcessTimeWide() - q->url_at > FOUND_FOR) set(&q->url, NULL);
     snprintf(url, sizeof url, "%s", q->url ? q->url : "");
@@ -235,10 +208,10 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     }
     int64_t from = g->have, most = from + room < MOST ? from + room : MOST;
     lv_http_set_referer(h, w->page);
-    st = lv_http_stream_file(h, url, q->path, from, w->upto, (size_t)most, cancel, progress, &g->have, &g->total, err);
+    st = lv_http_stream_file(h, url, q->path, from, (size_t)most, cancel, progress, &g->have, &g->total, err);
     lv_http_set_referer(h, NULL);
     LOG("stream: slot %d from %lld: %d, %lld of %lld\n", s, (long long)from, st, (long long)g->have, (long long)g->total);
-    if (st == 200 || st == 206 || (cancel && *cancel)) break;
+    if (st == 200 || (cancel && *cancel)) break;
     int gone = st == 403 || st == 404 || st == 410;
     if (!gone && st != -2) break; // (cut short: not its address's fault)
     // (its address has run out, by now or while it came: read again from its page, and on from there)
@@ -252,13 +225,11 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     if (st != -2 || g->held) break;
     g->have = 0; g->total = 0; // (what's there can't be added to: from its start)
   }
-  // (fetched ahead, and its index at its end: that too, so it can start from what's here)
-  if (st == 206 && g->total > 0) { int64_t at = index_after(q->path, g->have, g->total); if (at) end_get(h, q, at, cancel); }
 over:
   pthread_mutex_lock(&mx);
   // (stopped because nobody wants it now: no more comes for the moment, but it isn't failed. A player
   //  just opened on what's there waits for the rest to go on)
-  if (st != 200 && st != 206 && !(cancel && *cancel)) g->failed = 1;
+  if (st != 200 && !(cancel && *cancel)) g->failed = 1;
   if (st != 200) q->busy = 0;
   pthread_mutex_unlock(&mx);
   return st;

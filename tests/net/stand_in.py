@@ -8,14 +8,6 @@ asked, sent, lock = {}, {}, threading.Lock()
 BLOCK = bytes((i * 167 + (i >> 8) * 31 + 7) & 255 for i in range(65536))
 
 
-def mp4(a, b, n, out):  # (an MP4's boxes over it: its pictures up to 200,000 bytes before its end, its index there)
-    heads = {0: (24, b"ftyp"), 24: (n - 200000 - 24, b"mdat")}
-    for at, (size, name) in heads.items():
-        for i, c in enumerate(size.to_bytes(4, "big") + name):
-            if a <= at + i < b:
-                out[at + i - a] = c
-
-
 def piece(a, b):  # (bytes a to b, b not counted in: a block's every byte shifted by which block it is)
     out = bytearray()
     while a < b:
@@ -96,6 +88,7 @@ class Site(socketserver.StreamRequestHandler):
         if not ranged:
             a, b = 0, n
         cut = {"cut": 1 if t <= 3 else 0, "expired": 1, "busy": t == 1, "other": t == 1, "whole": t == 1, "nosize": t == 1, "cookie": t == 1, "dead": 1}.get(what, 0)
+        drip = what in ("hold", "swap") and t == 1  # (two fifths, then next to nothing: until it's let go of)
         lines = ["Content-Range: bytes %d-%d/%d" % (a, b - 1, n)] if ranged else []
         if what != "nosize":
             lines.append("Content-Length: %d" % (b - a))
@@ -105,17 +98,17 @@ class Site(socketserver.StreamRequestHandler):
             return False
         self.head(206 if ranged else 200, *lines)
         end = a + (b - a) * 2 // 5 if cut else b
+        slow = a + (b - a) * 2 // 5 if drip else end
         while a < end:
-            m = min(end, a + 65536)
-            out = bytearray(piece(a, m))
-            if what == "mp4":
-                mp4(a, m, n, out)
-            self.wfile.write(out)
+            m = min(end, a + (65536 if a < slow else 50))
+            self.wfile.write(piece(a, m))
             with lock:
                 sent[path] = sent.get(path, 0) + m - a
             a = m
             if what == "slow":
                 time.sleep(0.02)
+            elif a >= slow and drip:
+                time.sleep(0.005)
         self.wfile.flush()
         return not cut and what != "nosize"
 

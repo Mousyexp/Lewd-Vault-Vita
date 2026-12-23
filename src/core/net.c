@@ -353,7 +353,7 @@ typedef struct {
   int64_t from, to;                // (a part of a file: its first byte, and its last; to 0: on to the end)
   int64_t all, at;                 // (the answer to that: the whole file's size, and where it starts)
   size_t skip;                     // (a server that only sends whole files: this much of it is here already)
-  int begun, full, enough, other;  // (this answer's first bytes are in; the card is full; as far as asked; it isn't the rest of what's here)
+  int begun, full, other;          // (this answer's first bytes are in; the card is full; it isn't the rest of what's here)
   int code;                        // (curl's answer to the last try: whether it's worth picking up)
 } Sink;
 
@@ -371,7 +371,7 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
     if (code != 206) { s->all = len > 0 ? (int64_t)len : 0; s->skip = (size_t)s->from; }
     else if (s->at != s->from) { s->other = 1; return 0; }
     if (s->total) { // (how long all of it is, before any of it is said to be here)
-      if (code == 206 && s->all <= 0 && !s->to && len > 0) s->all = s->from + (int64_t)len;
+      if (code == 206 && s->all <= 0 && len > 0) s->all = s->from + (int64_t)len;
       // (picked up part way, and it isn't the length it was: another file by now, not the rest of this one)
       if (s->from > 0 && s->all > 0 && *s->total > 0 && s->all != *s->total) { s->other = 1; return 0; }
       if (s->all > 0) *s->total = s->all;
@@ -386,7 +386,6 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   if (s->f) {
     if (fwrite(p, 1, n, s->f) != n) { s->full = 1; return 0; }
     s->n += n;
-    if (s->to > 0 && (int64_t)s->n > s->to + 1) { s->enough = 1; return 0; } // (all of it sent where a part was asked for: that's it for now)
     // (on the card before it's said to be; a quarter of a megabyte at a time: the card is slow at
     //  many small writes. A slow download is also written through every quarter second, so a player
     //  waiting on it isn't held up until a whole quarter megabyte has come)
@@ -505,14 +504,13 @@ static int resumable(int code) {
 static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 503 || st == 504; }
 
 // Straight into path (no .part: a player reads it as it grows), *have and *total kept up to date.
-// from: how much of it is there already, the rest added to it; upto: only as far as there for now (0:
-// all of it). 200: it's all there; 206: as far as asked; else what went wrong, what came kept (-2: this
-// can't be added to it).
+// from: how much of it is there already, the rest added to it. 200: it's all there; else what went
+// wrong, what came kept (-2: this can't be added to it).
 // A connection that breaks or stalls part way is picked up where it stopped (the rest asked for with a
 // Range request; a server that only sends whole files: from its start again, what's here passed over)
 // instead of leaving the video cut short: up to five times without real progress, a little longer
 // apart each time. While there's no Wi-Fi at all it isn't tried: waited for, two minutes.
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, int64_t upto, size_t max, volatile int *cancel,
+int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, size_t max, volatile int *cancel,
                         volatile float *progress, volatile int64_t *have, volatile int64_t *total, const char **err) {
   Sink s = {NULL, fopen(path, from > 0 ? "r+b" : "wb"), 0, 0, max, cancel, progress, 0, have, total};
   if (s.f && from > 0 && (fseeko(s.f, 0, SEEK_END) != 0 || ftello(s.f) < (off_t)from || fseeko(s.f, (off_t)from, SEEK_SET) != 0)) { fclose(s.f); s.f = NULL; }
@@ -526,14 +524,11 @@ int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t fr
   for (int tries = 0, off = 0;;) {
     size_t before = s.n;
     s.from = (int64_t)s.n;
-    s.to = upto > s.from ? upto - 1 : 0;
     st = perform(h, url, &s, err, NULL);
     if (s.n > 0 && *total > 0 && (int64_t)s.n >= *total) { st = 200; break; } // (all of it; if only the goodbye failed, no matter)
-    if (s.enough) { st = 206; break; }
     if (st == 200) break;
     if (st == 206) {
-      if (upto > 0 && (int64_t)s.n >= upto) break;
-      if (upto <= 0 && *total <= 0) { st = 200; break; }
+      if (*total <= 0) { st = 200; break; }
       if (s.n == before) { st = -1; break; }
       continue; // (sent less than it was asked for: the rest)
     }
@@ -552,7 +547,7 @@ int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t fr
     if (cancel && *cancel) { st = -1; break; }
     tries++;
   }
-  if (fclose(s.f) != 0) { s.full = 1; if (st == 200 || st == 206) st = -1; }
+  if (fclose(s.f) != 0) { s.full = 1; if (st == 200) st = -1; }
   free(vb);
   if (s.full && err) *err = "No room on the memory card";
   *have = (int64_t)s.n;
@@ -663,7 +658,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   Sink *s = sp;
   CURL *c = h->c;
   s->curl = c;
-  s->begun = s->enough = 0;
+  s->begun = 0;
   s->all = 0; s->at = -1; s->skip = 0;
   const size_t n0 = s->n; // (what's here from before: a download picked up)
   curl_easy_reset(c); // (the connection itself stays open for the next request)

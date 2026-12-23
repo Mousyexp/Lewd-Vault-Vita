@@ -353,12 +353,11 @@ in `src/media/video.c`): it starts once there's enough to go on with, about a se
 comes faster than it plays, up to twelve when it comes slower, and waits with "Buffering" if it catches
 up. An MP4 whose index is at its end has that part fetched first, from sites that send parts of
 files; from the others it waits for the end. A lighter part of the bar shows how much has come, and
-seeking (a tap on the bar, a drag, the left stick, ↑ ↓ ten seconds) goes as far as that. Four files are
-kept: the video shown, the one before, the first 4 MB of the next (or of the episode chosen on a
-video's page), fetched when nothing else is, and the one being saved. So going back plays at once, and
-a video left part way goes on downloading from where it stopped. With no Wi-Fi a download waits up to
-two minutes for it. The Vita stays awake while one runs; last time's files are deleted from the card at
-the start.
+seeking (a tap on the bar, a drag, the left stick, ↑ ↓ ten seconds) goes as far as that. No video is
+fetched before it's opened. Four files are kept: the video shown, the two before it and the one being
+saved. So going back plays at once, and a video left part way goes on downloading from where it
+stopped. With no Wi-Fi a download waits up to two minutes for it. The Vita stays awake while one runs;
+last time's files are deleted from the card at the start.
 
 **Saves run in the background**, one after another, up to sixteen waiting, whatever you watch
 meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.

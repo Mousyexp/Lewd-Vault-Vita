@@ -1,7 +1,6 @@
 // The Browser's videos as they download, onto the card and played from there as they come (video.h,
-// LvGrow). Four files in turn: the one shown, the one before, the next one's start, fetched ahead, and
-// one being saved. One let go of part way keeps what came of it: shown again, it plays at once and the
-// rest goes on.
+// LvGrow). Four files in turn: the one shown, the two before and one being saved. One let go of part way
+// keeps what came of it: shown again, it plays at once and the rest goes on.
 #pragma once
 #include "../core/net.h"
 #include "video.h"
@@ -15,7 +14,6 @@ typedef struct {
   void *u;
   int (*other)(const char *url, char *out, size_t cap); // another copy's address, when that one isn't there: 0 (NULL: none)
   const char *ext;
-  int64_t upto;     // only its start, this many bytes (0: all of it)
 } LvWant;
 
 // Where its files go (a folder, no slash after it). What an earlier run left there is deleted.
@@ -25,8 +23,8 @@ extern int (*lv_stream_memory)(size_t n);  // 1 when there's memory for n bytes 
 
 // Downloads it, on this thread, going on from what's there. Two threads may each have one going; the same
 // video asked for by both: the second waits, then goes on from where the first got to. 200: all of it is
-// there, and it's this thread's until lv_stream_checked, called next, says if it's any good; 206: as far as
-// asked; else what went wrong (*err), what came kept. *slot: its place, -1 when there was none.
+// there, and it's this thread's until lv_stream_checked, called next, says if it's any good; else what
+// went wrong (*err), what came kept. *slot: its place, -1 when there was none.
 int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile float *progress, int *slot, const char **err);
 void lv_stream_checked(int slot, int ok); // (ok: its players may go on to its end; else it's forgotten)
 void lv_stream_keep(int slot, int on);    // (being read: its place isn't given to another. Asked for before lv_stream_checked)

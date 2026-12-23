@@ -38,11 +38,6 @@ static volatile int prev_cancel[2]; static int prev_ids;
 static uint8_t *pf_raw; static size_t pf_n; static int pf_post = -1, pf_gen, pf_want = -1, pf_busy = -1;
 static uint8_t *pb_raw; static size_t pb_n; static int pb_post = -1, pb_gen; // (the one just left: swiping back is at once, not fetched again)
 static volatile int pf_cancel; // (each preview thread's: a new search drops the one it's fetching) // (a new search: the page still being fetched for the old one is dropped at once)
-// (the start of a video likely to be opened next (the full view's next one, an overview's), fetched
-//  ahead, so it plays at once: the one asked for, and which is being fetched now)
-#define WARM_BYTES (4 << 20)
-static struct { int pending, site; LvPost p; } warm_job;
-static char *warm_key;
 static int wpage, wend, wloading, list_want;
 static char werr[160];
 static int wwant[48], nwwant;
@@ -739,20 +734,8 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   return -1;
 }
 static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA; }
-static LvWant video_want(const LvPost *p, int *kind, int64_t upto) {
-  return (LvWant){.key = wres_key(p), .page = p->page, .file = p->file, .find = paged_kind(*kind) ? page_video : NULL, .u = kind, .other = lv_video_fallback, .ext = p->ext, .upto = upto};
-}
-static int post_site(const LvPost *p) { return p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site; }
-static void warm_drop_locked(void) { if (warm_job.pending) { lv_posts_free_one(&warm_job.p); warm_job.pending = 0; } }
-static void web_warm(const LvPost *p, int site) {
-  if (site < 0 || site >= LV_NSITES || !lv_post_is_video(p) || !ahead_ok() || (loaded_vault && vault.untraceable)) return;
-  pthread_mutex_lock(&wmx);
-  warm_drop_locked();
-  post_copy(p, &warm_job.p);
-  warm_job.site = site;
-  warm_job.pending = 1;
-  pthread_cond_broadcast(&wcv);
-  pthread_mutex_unlock(&wmx);
+static LvWant video_want(const LvPost *p, int *kind) {
+  return (LvWant){.key = wres_key(p), .page = p->page, .file = p->file, .find = paged_kind(*kind) ? page_video : NULL, .u = kind, .other = lv_video_fallback, .ext = p->ext};
 }
 
 // The save's files, written here on the save thread: the vault is locked only while it's touched.
@@ -836,7 +819,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
   if (lv_post_is_video(post)) {
     // (the file it plays from, the rest of it fetched first. Only a whole one is copied: cut short by a
     //  swipe, that was a broken file in the vault)
-    LvWant want = video_want(post, &kind, 0);
+    LvWant want = video_want(post, &kind);
     const char *err = NULL;
     char why[96];
     int slot;
@@ -922,26 +905,8 @@ static void *sample_main(void *arg) {
   LvHttp *h = lv_http_new();
   while (worker_run) {
     pthread_mutex_lock(&wmx);
-    while (worker_run && big_job.post < 0 && pf_want < 0 && !warm_job.pending) wait_work(&wcv, &wmx, h);
+    while (worker_run && big_job.post < 0 && pf_want < 0) wait_work(&wcv, &wmx, h);
     if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
-    if (big_job.post < 0 && pf_want < 0) {
-      LvPost next = warm_job.p;
-      int kind = LV_SITES[warm_job.site < LV_NSITES ? warm_job.site : 0].kind, slot;
-      const char *why = NULL;
-      warm_job.pending = 0;
-      warm_key = strdup(wres_key(&next));
-      pf_cancel = 0;
-      pthread_mutex_unlock(&wmx);
-      LvWant w = video_want(&next, &kind, WARM_BYTES);
-      int st = warm_key ? lv_stream_get(h, &w, &pf_cancel, NULL, &slot, &why) : -1;
-      if (st == 200) { char no[96]; lv_stream_checked(slot, video_file_ok(lv_stream_path(slot), paged_kind(kind) ? 300 * 1024 : 4 * 1024, no, sizeof no)); }
-      pthread_mutex_lock(&wmx);
-      free(warm_key);
-      warm_key = NULL;
-      pthread_mutex_unlock(&wmx);
-      lv_posts_free_one(&next);
-      continue;
-    }
     if (big_job.post < 0) {
       // nothing asked for: the next picture ahead of time (a picture's sample only; if memory is
       // short, not at all: the one shown comes first)
@@ -989,9 +954,9 @@ static void *sample_main(void *arg) {
         st = 200;
       } else if (video) {
         // a video: onto the card (it never has to fit in memory), where it's played as it comes and
-        // copied into the vault from by a save. What's there of it already (its start fetched ahead, or
-        // as far as it had come when it was left) is gone on from: stream.c
-        LvWant want = video_want(&post, &site_kind, 0);
+        // copied into the vault from by a save. What's there of it already (as far as it had come when it
+        // was left) is gone on from: stream.c
+        LvWant want = video_want(&post, &site_kind);
         static char vwhy[96];
         int slot;
         vid_trail("view: %s", want.key);
@@ -1102,7 +1067,7 @@ static int wq_hidden; // (the search the video browser put there for a row: not 
 // (memory short: the picture fetched ahead and the one kept behind let go; app/memory.c's shed_here)
 static void web_shed(void) {
   pthread_mutex_lock(&wmx);
-  free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; warm_drop_locked(); if (pf_busy >= 0 || warm_key) pf_cancel = 1;
+  free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; if (pf_busy >= 0) pf_cancel = 1;
   free(pb_raw); pb_raw = NULL; pb_post = -1;
   pthread_mutex_unlock(&wmx);
 }
@@ -1168,7 +1133,7 @@ static void web_search(void) {
   wgen++;
   list_cancel = 1;
   prev_cancel[0] = prev_cancel[1] = 1; // (the previews being fetched for the old search: dropped)
-  free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; warm_drop_locked(); pf_cancel = 1; // (and a picture or a video's start fetched ahead)
+  free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; pf_cancel = 1; // (and a picture fetched ahead)
   free(pb_raw); pb_raw = NULL; pb_post = -1; // (and the one kept behind)
   int keep = 0;
   for (int k = 0; k < nwdone; k++) {
@@ -1246,7 +1211,7 @@ static const LvGrow *wv_stream; // (the player's download)
 static LvGrow *wv_grow;
 static char wv_path[160];
 static int wv_asked;
-static int wv_dir = 1; // (which way the last swipe went: the next one that way is fetched ahead)
+static int wv_dir = 1; // (which way the last swipe went: the next picture that way is fetched ahead)
 static float wzoom = 1, wpan_x, wpan_y, wswipe;
 static int wdetails;
 static float wdetails_y;
@@ -1379,15 +1344,13 @@ static void wv_show(int k) {
   wv_err[0] = 0;
   pthread_mutex_lock(&wmx);
   big_cancel = 1; // (the one before stops)
-  // (what's being fetched ahead gives way, unless it's this one: then it's waited for; a video plays meanwhile)
-  if (pf_busy != wv && !(warm_key && !strcmp(warm_key, wres_key(&posts[wv])))) pf_cancel = 1;
+  if (pf_busy != wv) pf_cancel = 1; // (a picture being fetched ahead gives way, unless it's this one: then it's waited for)
   pf_want = -1;
-  warm_drop_locked();
   big_job.post = wv;
   big_job.gen = wgen;
   // (its own site: a video site's post is its page, the MP4 read from it; left at 0, every video was
   //  taken for the first site's and its page downloaded as the video: "the site sent a page")
-  big_job.site = post_site(&posts[wv]);
+  big_job.site = posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : job_q.site;
   pthread_cond_broadcast(&wcv);
   pthread_mutex_unlock(&wmx);
   // (and the next ones: their previews ahead of time)
@@ -1634,7 +1597,7 @@ static int save_ask(int k, uint8_t *raw, size_t rawn) {
   memset(&j, 0, sizeof j);
   post_copy(p, &j.p);
   j.post = k; j.gen = wgen; j.vgen = vgen; j.full = cfg.wfull;
-  j.site = post_site(p);
+  j.site = p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site;
   snprintf(j.cat, sizeof j.cat, "%s", sw_cat[0] ? sw_cat : save_category_for(j.site));
   j.nsfw = sw_nsfw; j.stars = sw_stars; j.notags = sw_notags;
   snprintf(j.own, sizeof j.own, "%s", sw_own);
@@ -1834,12 +1797,9 @@ static void web_take_results(void) {
     } else if (d->kind == WD_SAMPLE) {
       if (d->post == wv) {
         wv_loading = 0;
-        // (shown: the next one fetched ahead, a picture whole, a video's start, if it isn't already)
+        // (shown: the next one fetched ahead, if it's a picture and isn't already; a video never is)
         { int nx = wv + wv_dir;
-          if (nx >= 0 && nx < nposts && ahead_ok()) {
-            if (lv_post_is_video(&posts[nx])) web_warm(&posts[nx], post_site(&posts[nx]));
-            else if (pf_post != nx && pf_busy != nx) { pthread_mutex_lock(&wmx); pf_want = nx; pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); }
-          } }
+          if (nx >= 0 && nx < nposts && ahead_ok() && !lv_post_is_video(&posts[nx]) && pf_post != nx && pf_busy != nx) { pthread_mutex_lock(&wmx); pf_want = nx; pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); } }
         if (d->cut) say("The download broke off: it plays as far as it came");
         if (d->err[0]) { snprintf(wv_err, sizeof wv_err, "%s", d->err); wv_failed = !(d->px.rgba); }
         if (d->px.rgba) { release_tex(wv_tex); wv_tex = screen_upload(1, &d->px); wv_tex_post = d->post; }
@@ -4451,7 +4411,7 @@ static void draw_webview(void) {
       memcpy(copy, wv_raw, wv_rawn);
       pthread_mutex_lock(&wmx);
       free(big_job.raw);
-      big_job.post = wv; big_job.gen = wgen; big_job.site = post_site(&posts[wv]); big_job.hires = 1; big_job.raw = copy; big_job.rawn = wv_rawn;
+      big_job.post = wv; big_job.gen = wgen; big_job.site = posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : job_q.site; big_job.hires = 1; big_job.raw = copy; big_job.rawn = wv_rawn;
       pthread_cond_broadcast(&wcv);
       pthread_mutex_unlock(&wmx);
       wv_hi_post = wv;

@@ -35,10 +35,10 @@ int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, si
                      volatile float *progress, const char **err);
 // The same, straight into path while *have (bytes on the card) and *total (the whole, once the answer
 // says) are kept up to date: for a video played while it downloads. from: the bytes of it there already
-// (the rest is added to them); upto: only as far as there for now (0: all of it). 200: all of it is
-// there, 206: as far as asked, -2: what's there can't be added to (another file by now, or it's gone),
-// else as lv_http_get. Broken off, it's picked up again where it stopped, for up to minutes.
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, int64_t upto, size_t max, volatile int *cancel,
+// (the rest is added to them). 200: all of it is there, -2: what's there can't be added to (another file
+// by now, or it's gone), else as lv_http_get. Broken off, it's picked up again where it stopped, for up
+// to minutes.
+int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, size_t max, volatile int *cancel,
                         volatile float *progress, volatile int64_t *have, volatile int64_t *total, const char **err);
 // Bytes from-to of a file (both counted in), into memory (malloc'd): 206 when they came.
 int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err);
