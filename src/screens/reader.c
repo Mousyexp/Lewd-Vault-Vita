@@ -196,13 +196,13 @@ static unsigned ci_at; static int ci_row, ci_closing; static unsigned ci_close_a
 static float ci_knob[3] = {-1, -1, -1};
 static void glass_panel(float x, float y, float w, float h, float r, int a) {
   const unsigned WHITE = RGBA(255, 255, 255, 255), BLACK = RGBA(0, 0, 0, 255);
-  for (int s = 5; s >= 1; s--) rrect_round(x - s * 3, y + 10 - s, w + s * 6, h + s * 5, r + s * 3, with_alpha(BLACK, a * (10 + (5 - s) * 7) / 255));
+  glow_box(x, y + 12, w, h, r, 26, with_alpha(BLACK, a * 110 / 255));
   rrect_round(x - 1, y - 1, w + 2, h + 2, r + 1, with_alpha(WHITE, a * 70 / 255));                          // (the rim)
   rrect_round(x, y, w, h, r, with_alpha(mix_col(SURF2, BG, 0.15f), a * 200 / 255));                          // (the body: the page faintly through)
   rrect_round(x, y, w, h, r, with_alpha(mix_col(ACC, RGBA(160, 180, 220, 255), 0.6f), a * 18 / 255));        // (a cool tint)
-  for (int i = 0; i < 5; i++) { float hh = h * (0.42f - i * 0.07f); rrect_round(x + 2 + i * 2, y + 2 + i * 0.6f, w - 4 - i * 4, hh, fminf(r - 2, hh / 2), with_alpha(WHITE, a * 6 / 255)); } // (light from above)
-  for (int s = 0; s < 4; s++) { float ins = r * 0.8f + s * w * 0.09f; rrect(x + ins, y + 0.6f, w - 2 * ins, 1.3f, 0.6f, with_alpha(WHITE, a * 40 / 255)); } // (the top edge's highlight)
-  rrect(x + r, y + h - 2, w - 2 * r, 1, 0.5f, with_alpha(WHITE, a * 22 / 255));                               // (light caught at the foot)
+  sheen(x, y, w, h, r, 0, 0.42f, a * 32 / 255);                                                              // (light from above)
+  grad(x + r, y, w / 2 - r, 1, WHITE, 0, a * 130 / 255, 1); grad(x + w / 2, y, w / 2 - r, 1, WHITE, a * 130 / 255, 0, 1); // (the top edge's highlight)
+  vita2d_draw_rectangle(x + r, y + h - 2, w - 2 * r, 1, with_alpha(WHITE, a * 22 / 255));                     // (light caught at the foot)
 }
 // a choice of two: a glass track, the chosen side a lit capsule sliding to it
 static int ci_switch(int row, float x, float y, float w, const char *a, const char *b, int *val, int focus, int alpha) {
@@ -210,10 +210,10 @@ static int ci_switch(int row, float x, float y, float w, const char *a, const ch
   if (ci_knob[row] < 0) ci_knob[row] = (float)*val;
   ci_knob[row] += (*val - ci_knob[row]) * ease(0.28f);
   rrect_round(x, y, w, h, h / 2, with_alpha(RGBA(0, 0, 0, 255), alpha * 90 / 255));
-  rrect_round(x + 1, y + 1, w - 2, h * 0.45f, h / 2 - 1, with_alpha(RGBA(0, 0, 0, 255), alpha * 40 / 255)); // (pressed in: shade at its top)
+  shade_box(roundf(x), roundf(y), w, h, h / 2, 0, h * 0.6f, RGBA(0, 0, 0, alpha * 70 / 255), 0); // (pressed in: shade at its top)
   float kx = x + 3 + ci_knob[row] * (half - 3);
   rrect_round(kx, y + 3, half - 3, h - 6, (h - 6) / 2, with_alpha(ACC, alpha * (focus ? 255 : 215) / 255));
-  rrect_round(kx + 2, y + 4, half - 7, (h - 6) * 0.45f, (h - 6) / 2 - 2, with_alpha(RGBA(255, 255, 255, 255), alpha * 50 / 255));
+  sheen(kx, y + 3, half - 3, h - 6, (h - 6) / 2, 0, 0.6f, alpha * 70 / 255);
   for (int k = 0; k < 2; k++) {
     float on = k ? ci_knob[row] : 1 - ci_knob[row];
     unsigned c = mix_col(with_alpha(TEXT, alpha), RGBA(20, 12, 16, alpha), on);
@@ -244,7 +244,7 @@ static int comic_intro(ComicSrc *s) {
     float ca = cosf(ang), sa = sinf(ang), hw = k ? 15 : 22, hh2 = k ? 9 : 13;
     float pts[4][2] = {{-hw, -hh2}, {hw, -hh2}, {hw, hh2}, {-hw, hh2}};
     for (int q = 0; q < 4; q++) { float px2 = pts[q][0], py2 = pts[q][1]; pts[q][0] = ix + px2 * ca - py2 * sa; pts[q][1] = iy + px2 * sa + py2 * ca; }
-    for (int q = 0; q < 4; q++) { int n2 = (q + 1) % 4; for (int t = 0; t <= 12; t++) { float f = t / 12.0f; circle(pts[q][0] + (pts[n2][0] - pts[q][0]) * f, pts[q][1] + (pts[n2][1] - pts[q][1]) * f, k ? 1.0f : 1.6f, with_alpha(k ? TEXT : ACC, a)); } }
+    for (int q = 0; q < 4; q++) { const float *p = pts[q], *t = pts[(q + 1) % 4]; line(p[0], p[1], t[0], t[1], k ? 1.0f : 1.6f, with_alpha(k ? TEXT : ACC, a)); }
   }
   text(cx + 86, cy + 44, with_alpha(TEXT, a), 22, "Before you read");
   text(cx + 86, cy + 66, with_alpha(DIM, a), 13, "Three things, set once. They're in the reading options too.");
@@ -265,7 +265,7 @@ static int comic_intro(ComicSrc *s) {
   if (bfocus) rrect_round(bx - 4 - pulse * 3, by - 4 - pulse * 3, bw + 8 + pulse * 6, bh + 8 + pulse * 6, bh / 2 + 4, with_alpha(ACC, a * 60 / 255));
   rrect_round(bx, by + 3, bw, bh, bh / 2, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
   rrect_round(bx, by, bw, bh, bh / 2, with_alpha(ACC, a));
-  rrect_round(bx + 3, by + 2, bw - 6, bh * 0.45f, bh / 2 - 3, with_alpha(RGBA(255, 255, 255, 255), a * 60 / 255));
+  sheen(bx, by, bw, bh, bh / 2, 0, 0.6f, a * 90 / 255);
   text_center((int)(bx + bw / 2), (int)by + 30, RGBA(20, 12, 16, a), 17, "Start reading");
   if (ci_closing) { if (out_t >= 1) { ci_at = 0; return 1; } return 0; }
   // the buttons: ↑↓ between the rows and the button, ←→ (or ✕) change, ✕ on the button starts

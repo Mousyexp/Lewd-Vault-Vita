@@ -128,6 +128,17 @@ static int png_small(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels 
   out->rgba = ob; out->w = ow; out->h = oh;
   return 0;
 }
+uint8_t *lv_decode_grey(const uint8_t *data, size_t n, int *w, int *h) {
+  png_image im;
+  memset(&im, 0, sizeof im);
+  im.version = PNG_IMAGE_VERSION;
+  if (!png_image_begin_read_from_memory(&im, data, n)) return NULL;
+  im.format = PNG_FORMAT_GRAY;
+  uint8_t *px = im.width <= 4096 && im.height <= 4096 ? malloc(PNG_IMAGE_SIZE(im)) : NULL;
+  if (!px || !png_image_finish_read(&im, NULL, px, 0, NULL)) { free(px); png_image_free(&im); return NULL; }
+  *w = (int)im.width; *h = (int)im.height;
+  return px;
+}
 static int png(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   { int r = png_small(d, n, max_w, max_h, out); if (r != -2) return r; } // (made small a row at a time when it can be)
   png_image im;

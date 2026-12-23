@@ -1148,10 +1148,11 @@ static void draw_manga(void) {
         if (t) draw_cover_round(t, x, y, PC_W, PC_H, 10, RGBA(255, 255, 255, 255));
         else { skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
         float f = prog[k].total > 0 ? fminf(1, (prog[k].page + 1) / (float)prog[k].total) : -1;
-        if (f >= 0 && !prog[k].chlabel[0]) { // (how far: a ring of dots, the share in it)
+        if (f >= 0 && !prog[k].chlabel[0]) { // (how far: a ring, the share in it)
           float rcx = x + PC_W - 18, rcy = y + PC_H - 18, rr = 11;
           circle(rcx, rcy, rr + 4, RGBA(0, 0, 0, 160));
-          for (int d = 0; d < 32; d++) { float an = -1.5708f + d / 32.0f * 6.2832f; circle(rcx + cosf(an) * rr, rcy + sinf(an) * rr, 1.6f, d < (int)(32 * f) ? ACC : with_alpha(TEXT, 40)); }
+          ring(rcx, rcy, rr, 1.5f, with_alpha(TEXT, 40));
+          arc(rcx, rcy, rr, 1.5f, 0, f, ACC);
           char pc[8]; if (f >= 1) snprintf(pc, sizeof pc, "\u2713"); else snprintf(pc, sizeof pc, "%d", (int)(f * 100));
           text_center((int)rcx, (int)rcy + 4, TEXT, f >= 1 ? 12 : 9, pc);
         } else { // (a chapter's: its page, small, in a dark capsule)
@@ -1238,7 +1239,7 @@ static void draw_manga(void) {
   } else { // (the filter: English only, a glass button lit when on)
     const char *fl = mg_english ? "English" : "All languages";
     int fw = text_w(14, fl) + 46, fx = rx - fw;
-    if (mg_english) { rrect(fx, 12, fw, 40, 20, with_alpha(ACC, 150)); rrect(fx + 2, 13, fw - 4, 15, 7, with_alpha(TEXT, 30)); } else glass(fx, 12, fw, 40, 0);
+    if (mg_english) { rrect(fx, 12, fw, 40, 20, with_alpha(ACC, 150)); sheen(fx, 12, fw, 40, 20, 1, 0.6f, 44); } else glass(fx, 12, fw, 40, 0);
     icon("sliders", fx + 20, 32, TEXT);
     text(fx + 34, 37, TEXT, 14, fl);
     if (hit(fx, 8, fw, 48) || (in.pressed & SCE_CTRL_TRIANGLE)) { mg_english = !mg_english; sfx_toggle(mg_english); mg_search(); }
@@ -1383,7 +1384,7 @@ static void draw_book(void) {
       float rr = r * (pressed ? 0.92f : 1);
       circle(cx, by + 3, rr + 1, RGBA(0, 0, 0, 110));
       circle(cx, by, rr, lit ? ACC : mix_col(SURF2, ACC, 0.18f));
-      circle(cx, by - rr * 0.32f, rr * 0.66f, RGBA(255, 255, 255, lit ? 60 : 30)); // (gloss)
+      gloss(cx, by, rr, RGBA(255, 255, 255, lit ? 120 : 60));
       unsigned ink = lit ? RGBA(20, 12, 16, 255) : TEXT;
       if (k2 == 0) heart(cx, by + 2, 10, ink);
       else if (msave_on) spinner((int)cx, (int)by, 11); else icon("save", cx, by, ink);
@@ -1504,7 +1505,7 @@ static void draw_reader(void) {
     const int ww = 460, wh = 250, wx = (W - ww) / 2, wy = (H - wh) / 2;
     rrect(wx, wy + 4, ww, wh, 24, RGBA(0, 0, 0, 110));
     rrect(wx, wy, ww, wh, 24, SURF);
-    rrect(wx + 2, wy + 2, ww - 4, 50, 22, with_alpha(TEXT, 8));
+    sheen(wx, wy, ww, wh, 24, 1, 70.0f / wh, 16);
     float f = msave_total > 0 ? fminf(1, msave_done / (float)msave_total) : 0;
     // the page just come, small, at the left
     vita2d_texture *pt = mg.ptex_page[0] >= 0 ? mg.ptex[0] : NULL;
@@ -1512,8 +1513,8 @@ static void draw_reader(void) {
     text(wx + 24, wy + 36, TEXT, 18, msave_on ? "Saving for offline" : "Saved for offline");
     // the ring, and the count in it
     float rcx = wx + 210, rcy = wy + 128, rr = 40;
-    for (int k = 0; k < 60; k++) { float an = -1.5708f + k * 6.2832f / 60; circle(rcx + cosf(an) * rr, rcy + sinf(an) * rr, 3, with_alpha(TEXT, 30)); }
-    for (int k = 0; k < (int)(60 * f); k++) { float an = -1.5708f + k * 6.2832f / 60; circle(rcx + cosf(an) * rr, rcy + sinf(an) * rr, 3.4f, ACC); }
+    ring(rcx, rcy, rr, 3, with_alpha(TEXT, 30));
+    arc(rcx, rcy, rr, 3, 0, f, ACC);
     char c[32]; snprintf(c, sizeof c, "%d%%", (int)(f * 100));
     text_center((int)rcx, (int)rcy + 7, TEXT, 18, c);
     char pg[48]; snprintf(pg, sizeof pg, "%d of %d pages", msave_done, msave_total);

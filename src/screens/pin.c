@@ -231,7 +231,7 @@ static void draw_pin(void) {
     for (int k = 0; k < n0 && k < 6; k++) if (pin_dot_at[k] > last) last = pin_dot_at[k];
     float beat = last ? fmaxf(0, 1 - (frame_no - last) / 12.0f) : 0;
     float sc = 1 + 0.05f * sinf(frame_no * 0.06f) + 0.18f * beat + (pin_ok_at ? 0.6f * pin_out(ok_t) : 0);
-    for (int g = 3; g >= 1; g--) circle(cx, 150 + rise, (40 + g * 12) * sc, with_alpha(ACC, (int)((14 + 30 * beat) * in_t * fade / g)));
+    glow(cx, 150 + rise, 96 * sc, with_alpha(ACC, (int)((70 + 90 * beat) * in_t * fade)));
     heart(cx, 150 + rise, 34 * sc, with_alpha(ACC, a));
     heart(cx - 10 * sc, 138 + rise, 9 * sc, RGBA(255, 255, 255, 50 * a / 255)); // (a glint on it)
   }
@@ -438,7 +438,7 @@ static void draw_stats(void) {
       int done = have >= goal;
       float f = (float)fmin(1, have / goal);
       rrect(x, y, cw, chh, 18, with_alpha(SURF, (int)(255 * e)));
-      if (done) rrect(x + 2, y + 1, cw - 4, chh * 0.45f, 16, with_alpha(ACC, (int)(30 * e)));
+      if (done) shade_box(roundf(x), roundf(y), cw, chh, 18 * 1.25f, 1, chh * 0.6f, with_alpha(ACC, (int)(52 * e)), with_alpha(ACC, 0)); // (lit by its badge)
       // (the badge at the left, its name beside it; what it takes under, then a bar or Done)
       float bx = x + 34, by = y + 36;
       if (done) { float gl = 0.5f + 0.5f * sinf(frame_no * 0.05f + k); circle(bx, by, 27 + gl * 3, with_alpha(ACC, (int)(40 * e))); }
@@ -502,14 +502,12 @@ static void draw_stats(void) {
     int tot = kinds[0] + kinds[1] + kinds[2];
     unsigned col[3] = {ACC, ACC2, mix_col(ACC, TEXT, 0.55f)};
     const char *nm[3] = {"Pictures", "GIFs", "Videos"};
-    float a0 = -1.5708f;
-    const int N = 120;
-    for (int d = 0; d < N; d++) circle(ccx + cosf(a0 + d * 6.2832f / N) * rr, ccy + sinf(a0 + d * 6.2832f / N) * rr, 9, with_alpha(TEXT, 12));
+    ring(ccx, ccy, rr, 9, with_alpha(TEXT, 20));
+    float from = 0;
     for (int k = 0; k < 3 && tot; k++) {
-      float part = kinds[k] / (float)tot * grow;
-      int n = (int)(part * N);
-      for (int d = 0; d < n; d++) { float an = a0 + (d + 0.5f) * 6.2832f / N; circle(ccx + cosf(an) * rr, ccy + sinf(an) * rr, 9, col[k]); }
-      a0 += part * 6.2832f;
+      float part = kinds[k] / (float)tot * grow, clear = part > 0.999f ? 0 : 10.5f / (6.2832f * rr); // (its round ends drawn in: a gap between one part and the next)
+      if (part > 0) arc(ccx, ccy, rr, 9, from + fminf(clear, part / 2 - 0.0005f), from + fmaxf(part - clear, part / 2 + 0.0005f), col[k]);
+      from += part;
     }
     snprintf(b, sizeof b, "%d", tot);
     text_center((int)ccx, (int)ccy + 4, TEXT, 20, b);

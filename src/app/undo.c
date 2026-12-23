@@ -102,12 +102,12 @@ static void undo_draw(void) {
   rrect_round(x, y, w, h, h / 2, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 235 / 255));
   rrect_round(x + 1, y, w - 2, h, h / 2, with_alpha(TEXT, a / 9));
   rrect_round(x + 2, y + 1, w - 4, h - 2, h / 2 - 1, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 235 / 255));
-  rrect_round(x + 10, y + 2, w - 20, h * 0.37f, h * 0.19f, with_alpha(TEXT, a / 16));
+  sheen(x + 2, y + 1, w - 4, h - 2, h / 2 - 1, 0, 0.6f, a / 8);
   icon("trash", x + 28, y + h / 2, with_alpha(ACC, a));
   text(x + 46, (int)(y + h / 2 + 6), with_alpha(TEXT, a), 16, undo_msg);
   float bw = 98, bx = x + w - bw - 5, by = y + 5, bh = h - 10;
   rrect_round(bx, by, bw, bh, bh / 2, with_alpha(ACC, a * 70 / 255));
-  rrect_round(bx + 1, by + 1, bw - 2, bh * 0.45f, bh * 0.22f, with_alpha(TEXT, a / 10));
+  sheen(bx, by, bw, bh, bh / 2, 0, 0.6f, a / 6);
   icon("undo", bx + 20, by + bh / 2, with_alpha(TEXT, a));
   text(bx + 36, (int)(by + bh / 2 + 6), with_alpha(TEXT, a), 16, "Undo");
   // (the time it has left: a thin line under the button, running down)

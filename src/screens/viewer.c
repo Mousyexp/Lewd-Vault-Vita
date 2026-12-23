@@ -311,7 +311,7 @@ static void show_item(int k) {
 static void fv_back_draw(int a) {
   circle(38, 34, 25, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
   circle(38, 34, 23, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
-  circle(38, 28, 15, with_alpha(TEXT, a / 16)); // (light from above)
+  gloss(38, 34, 23, with_alpha(TEXT, a / 7)); // (light from above)
   icon("back", 37, 34, with_alpha(TEXT, a));
 }
 static int fv_back_hit(void) { return in.tap && in.tap_x < 70 && in.tap_y < 82; }
@@ -354,10 +354,13 @@ static void res_badge(int w, int h, int a) {
   float x = 74, y = 16, bw = 46, bh = 34;
   rrect(x - 1, y + 2, bw + 2, bh, 12, with_alpha(RGBA(0, 0, 0, 255), a * 80 / 255));
   rrect(x, y, bw, bh, 12, with_alpha(c, a));
-  rrect(x + 2, y + 2, bw - 4, bh * 0.42f, 9, with_alpha(RGBA(255, 255, 255, 255), a * 55 / 255));
+  sheen(x, y, bw, bh, 12, 1, 0.6f, a * 100 / 255);
   if (r[0] == 'S' && r[1] == '+') { // (a shine sweeping across)
     float sx = fmodf(frame_no * 1.6f, bw + 60) - 30;
-    if (sx > -10 && sx < bw - 4) rrect(x + fmaxf(2, sx), y + 2, fminf(10, bw - 2 - fmaxf(2, sx)), bh - 4, 4, with_alpha(RGBA(255, 255, 255, 255), a * 90 / 255));
+    const float from = fmaxf(3, sx), mid = fminf(bw - 3, fmaxf(3, sx + 8)), to = fminf(bw - 3, sx + 16);
+    const unsigned white = RGBA(255, 255, 255, 255);
+    if (mid > from) grad(x + from, y + 3, mid - from, bh - 6, white, (int)(a * 110 * (from - sx) / 8 / 255), (int)(a * 110 * (mid - sx) / 8 / 255), 1);
+    if (to > mid) grad(x + mid, y + 3, to - mid, bh - 6, white, (int)(a * 110 * (sx + 16 - mid) / 8 / 255), (int)(a * 110 * (sx + 16 - to) / 8 / 255), 1);
   }
   text_center((int)(x + bw / 2), (int)(y + 24), with_alpha(RGBA(24, 16, 20, 255), a), 18, r);
   // (what it is, beside it: "Quality" and its size; a tap on either opens the ranks explained)

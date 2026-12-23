@@ -151,7 +151,7 @@ static void draw_splash(const char *line, int alpha) {
     float cx = ox + FL_W / 2.0f;
     float beat = fmaxf(0, sinf(t * 2.4f)), bs = 1 + 0.015f * beat * beat * beat;
     // (a glow of the rose behind it, breathing)
-    for (int g = 4; g >= 1; g--) circle(cx, oy + fl_tip * 0.55f, 90 + g * 18 * bs, with_alpha(SP_ROSE, (int)(fa * (0.05f + 0.03f * beat) / g)));
+    glow(cx, oy + fl_tip * 0.55f, 190 * bs, with_alpha(SP_ROSE, (int)(fa * (0.22f + 0.08f * beat))));
     // empty: the icon dark, as glass with nothing in it
     vita2d_draw_texture_tint_scale(fl_tex, cx - FL_W * bs / 2, oy + FL_H / 2.0f - FL_H * bs / 2, bs, bs, RGBA(70, 34, 54, fa * 230 / 255));
     // the fill: the icon in its own colours below the wave, a darker wave just behind it
@@ -209,11 +209,11 @@ static void draw_splash(const char *line, int alpha) {
     float fw = fmaxf(ph, pw * fminf(1, shown_f));
     rrect_round(px, py, fw, ph, ph / 2, with_alpha(SP_ROSE, ta));
     grad(px + ph / 2, py, fw - ph, ph, RGBA(255, 196, 216, 255), 0, ta * 200 / 255, 1); // (lighter towards its head)
-    rrect_round(px + 2, py + 1.5f, fw - 4, ph * 0.4f, ph * 0.2f, RGBA(255, 255, 255, ta * 60 / 255));
+    sheen(px, py, fw, ph, ph / 2, 0, 0.6f, ta * 90 / 255);
     float gl = fmodf(t * 0.55f, 1.6f);
     if (gl < 1 && fw > 40) rrect_round(px + 4 + gl * (fw - 30), py + 2, 22, ph - 4, (ph - 4) / 2, RGBA(255, 255, 255, (int)(ta * 0.35f * sinf(gl * 3.14159f))));
     float hx = px + fw - ph / 2, hy = py + ph / 2, hb = 0.5f + 0.5f * sinf(t * 5);
-    for (int g = 3; g >= 1; g--) circle(hx, hy, ph / 2 + g * (3 + 2 * hb), RGBA(255, 196, 216, ta * 22 / 255 / g * 2));
+    glow(hx, hy, ph / 2 + 12 + 6 * hb, RGBA(255, 196, 216, ta * 150 / 255));
     circle(hx, hy, ph / 2 - 1, RGBA(255, 236, 242, ta));
     char pc[8]; snprintf(pc, sizeof pc, "%d%%", (int)(fminf(1, shown_f) * 100 + 0.5f));
     text((int)(px + pw + 14), (int)(py + 12), with_alpha(TEXT, ta * 180 / 255), 15, pc);

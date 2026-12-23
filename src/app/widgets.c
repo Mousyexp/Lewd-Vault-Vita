@@ -81,7 +81,7 @@ static int head_button_w(int right, const char *ic, const char *label, unsigned 
     else glass(bx, by, bw, bhh, 1);
   } else {
     rrect(bx, by, bw, bhh, bhh / 2, pressed ? mix_col(bg, RGBA(0, 0, 0, 255), 0.25f) : bg);
-    rrect_round(bx + 3, by + 1, bw - 6, bhh * 0.4f, bhh * 0.2f, with_alpha(TEXT, 14)); // (a sheen on a tinted one)
+    sheen(bx, by, bw, bhh, bhh / 2, 1, 0.55f, 24); // (light on a tinted one)
   }
   int cy = y + 8 + bh / 2;
   float roll = 0; int la = 255; // (its name rolling up into place, the icon giving a turn)
@@ -187,14 +187,13 @@ static void wm_input(void) {
 }
 // (a glass orb: a deeper rim, the colour, a glow low in it, a gloss on top, the mark white on it)
 static void glass_orb(float cx, float cy, float r, unsigned col, const char *ic, float isc, int a) {
-  circle(cx, cy + 2, r + 1, RGBA(0, 0, 0, 70 * a / 255));
+  const unsigned white = RGBA(255, 255, 255, 255);
+  glow(cx, cy + 3, r * 1.3f, RGBA(0, 0, 0, 150 * a / 255));
   circle(cx, cy, r, with_alpha(mix_col(col, RGBA(0, 0, 0, 255), 0.4f), a));
   circle(cx, cy, r - 1.5f, with_alpha(col, a));
-  circle(cx, cy + r * 0.3f, r * 0.62f, with_alpha(mix_col(col, RGBA(255, 255, 255, 255), 0.3f), 110 * a / 255));
-  circle(cx, cy + r * 0.45f, r * 0.38f, with_alpha(mix_col(col, RGBA(255, 255, 255, 255), 0.45f), 70 * a / 255));
-  circle(cx, cy - r * 0.42f, r * 0.62f, RGBA(255, 255, 255, 40 * a / 255));
-  circle(cx, cy - r * 0.52f, r * 0.42f, RGBA(255, 255, 255, 45 * a / 255));
-  circle(cx - r * 0.38f, cy - r * 0.5f, r * 0.14f, RGBA(255, 255, 255, 140 * a / 255)); // (a glint)
+  glow(cx, cy + r * 0.35f, r * 0.65f, with_alpha(mix_col(col, white, 0.5f), 190 * a / 255));
+  gloss(cx, cy, r, with_alpha(white, 130 * a / 255));
+  glow(cx - r * 0.38f, cy - r * 0.5f, r * 0.26f, with_alpha(white, 220 * a / 255)); // (a glint)
   icon_sc(ic, cx, cy + 1.5f, isc, RGBA(0, 0, 0, 80 * a / 255));
   icon_sc(ic, cx, cy, isc, RGBA(255, 255, 255, a));
 }
@@ -264,25 +263,6 @@ static int sel_in_view(const void *grid, int sel, float scroll, float view_h) {
   for (int k = grid_first(g, scroll); k < g->n; k++) if (g->r[k].y >= scroll - 2) return k;
   return grid_first(g, scroll);
 }
-// (the Wi-Fi mark, drawn: three arcs and a dot, centred on (cx, cy) as a whole)
-static void wifi_mark_s(float cx, float cy, unsigned c, float sc) {
-  float by = cy + 6.5f * sc; // (the dot: the arcs' centre)
-  circle(cx, by, 2.2f * sc, c);
-  for (int k = 1; k <= 3; k++) {
-    float r = 4.6f * k * sc, thick = 1.25f * sc;
-    int n = 6 + k * 5;
-    for (int j = 0; j <= n; j++) { float an = -2.36f + 1.57f * j / n; circle(cx + cosf(an) * r, by + sinf(an) * r, thick, c); }
-  }
-}
-// a small bin: its lid and handle, its body narrowing to the foot, three grooves
-static void bin_mark_s(float cx, float cy, unsigned c, float sc) {
-  rrect(cx - 3 * sc, cy - 10 * sc, 6 * sc, 3 * sc, 1, c);              // (the handle)
-  rrect(cx - 8 * sc, cy - 8 * sc, 16 * sc, 2.5f * sc, 1, c);          // (the lid)
-  int rows = (int)(13 * sc + 0.5f);
-  for (int k = 0; k < rows; k++) { float inset = k * 0.18f; vita2d_draw_rectangle(cx - 6.5f * sc + inset, cy - 4 * sc + k, 13 * sc - 2 * inset, 1, c); }
-  unsigned g = RGBA(20, 12, 16, 200);
-  for (int k = -1; k <= 1; k++) vita2d_draw_rectangle(cx + k * 3.5f * sc - 0.5f, cy - 2 * sc, 1.2f * sc, 9 * sc, g);
-}
 // (a small button pressed: it squeezes in, springs back a little past its size and settles, and a ring
 //  of its colour spreads out from it and fades)
 static unsigned pop_at[8];
@@ -296,26 +276,21 @@ static float pop_sc_at(unsigned at) {
   return 1 - 0.2f * expf(-q * 7) * cosf(q * 16);
 }
 static float pop_sc(int id) { return pop_sc_at(pop_at[id]); }
-static void ring_dots(float cx, float cy, float r, float th, unsigned c) {
-  int n = (int)(r * 1.1f) + 8;
-  for (int j = 0; j < n; j++) { float an = j * 6.2832f / n; circle(cx + cosf(an) * r, cy + sinf(an) * r, th, c); }
-}
 static void pop_ring_at(unsigned at, float cx, float cy, float r, unsigned c) {
   unsigned a = frame_no - at;
   if (!at || a > 22) return;
   float p = a / 22.0f, e = 1 - (1 - p) * (1 - p);
-  ring_dots(cx, cy, r + 14 * e, 1.6f * (1 - p) + 0.4f, with_alpha(c, (int)(200 * (1 - p))));
+  ring(cx, cy, r + 14 * e, 1.6f * (1 - p) + 0.4f, with_alpha(c, (int)(200 * (1 - p))));
   circle(cx, cy, r * (0.6f + 0.4f * e), with_alpha(c, (int)(50 * (1 - p))));
 }
 static void pop_ring(int id, float cx, float cy, float r, unsigned c) { pop_ring_at(pop_at[id], cx, cy, r, c); }
 // (the Library's small round buttons: 42 across in its taller row, pressed in; pressed, they pop)
 #define INSET_D 42
 static void inset_well(float cx, float cy, float d, unsigned c) {
-  float x = cx - d / 2, y = cy - d / 2;
-  rrect_round(x - 1, y - 1, d + 2, d + 2, d / 2 + 1, with_alpha(RGBA(0, 0, 0, 255), 80));
-  rrect_round(x, y, d, d, d / 2, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
-  rrect_round(x + 1, y + 1, d - 2, d * 0.45f, d * 0.22f, RGBA(0, 0, 0, 70));       // (shadow inside its top)
-  circle(cx, cy, d * 0.38f, with_alpha(c, 34));                                      // (its colour glowing in it)
+  circle(cx, cy, d / 2 + 1, RGBA(0, 0, 0, 80));
+  circle(cx, cy, d / 2, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
+  shade_box(cx - d / 2 + 0.5f, cy - d / 2 + 0.5f, d - 1, d - 1, d, 0, d * 0.6f, RGBA(0, 0, 0, 100), 0); // (shadow inside its top)
+  glow(cx, cy, d * 0.5f, with_alpha(c, 70));                                         // (its colour glowing in it)
 }
 static int online_inset(int right) {
   int on = online_now(), d = INSET_D, x = right - d, y = HDR_Y + HDR_PAD + 7;
@@ -323,7 +298,7 @@ static int online_inset(int right) {
   float sc = pop_sc(0), cx = x + d / 2.0f, cy = y + d / 2.0f;
   pop_ring(0, cx, cy, d / 2.0f, c);
   inset_well(cx, cy, d * sc, c);
-  wifi_mark_s(cx, cy - 1, c, 1.22f * sc);
+  { static int mark = -2; if (mark == -2) mark = icon_find("sec_wifi"); icon_at(mark, 0, cx, cy - 1, 30 * sc, c); }
   if (hit(x - 4, y - 6, d + 8, d + 12)) { in.tap = 0; pop_hit(0); wm_open(cx, y + d + 4, on); }
   if (speed_state == 1) { float an = frame_no * 0.15f; circle(cx + cosf(an) * 18, cy + sinf(an) * 18, 2.2f, c); } // (measuring: a dot going round)
   return d;
@@ -337,12 +312,11 @@ static int stats_corner(void) {
   int on = online_now();
   circle(W, y0, R + 2, with_alpha(BG, 200));
   circle(W, y0, R, SURF2);
-  // (glossy: a deeper rose body, a bright rim, light pooled up its curve, a sheen across the top)
-  circle(W, y0, R - 1, mix_col(with_alpha(SURF2, 255), ACC, 0.30f));
-  circle(W, y0, R - 1, with_alpha(RGBA(255, 255, 255, 255), 40));
-  circle(W, y0, R - 2.5f, mix_col(with_alpha(SURF2, 255), ACC, 0.26f));
-  for (int k = 0; k < 5; k++) circle(W, y0, R - 4 - k * 5, with_alpha(mix_col(SURF2, BG, 0.5f), 10)); // (darker towards the corner: depth)
-  for (int k = 0; k < 4; k++) circle(W - R * 0.58f, y0 + R * 0.24f, R * (0.30f - k * 0.06f), with_alpha(RGBA(255, 255, 255, 255), 9)); // (the shine)
+  // (glossy: a bright rim, a deeper rose body, darker towards the corner, light pooled up its curve)
+  circle(W, y0, R - 1, mix_col(mix_col(with_alpha(SURF2, 255), ACC, 0.30f), RGBA(255, 255, 255, 255), 0.16f));
+  circle(W, y0, R - 2, mix_col(with_alpha(SURF2, 255), ACC, 0.26f));
+  glow(W, y0, R - 4, with_alpha(mix_col(SURF2, BG, 0.5f), 80));
+  glow(W - R * 0.58f, y0 + R * 0.24f, R * 0.36f, RGBA(255, 255, 255, 46)); // (the shine)
   (void)on;
   { // (three rounded bars, rising: the stats)
     unsigned ink = mix_col(ACC, RGBA(255, 255, 255, 255), 0.12f);
@@ -350,7 +324,7 @@ static int stats_corner(void) {
     static const float bh[3] = {12, 24, 17.5f};
     for (int k = 0; k < 3; k++) {
       rrect_round(bx0 + k * sp, base - bh[k], bw, bh[k], bw / 2, ink);
-      rrect_round(bx0 + k * sp + 1.2f, base - bh[k] + 1.2f, bw * 0.42f, bh[k] * 0.55f, bw * 0.21f, RGBA(255, 255, 255, 70)); // (each bar's gloss)
+      sheen(bx0 + k * sp, base - bh[k], bw, bh[k], bw / 2, 0, 0.7f, 100); // (each bar's gloss)
     }
   }
   // (its own touch: the corner, a little more than drawn)

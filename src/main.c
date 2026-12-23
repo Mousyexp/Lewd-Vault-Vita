@@ -44,6 +44,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <vita2d.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_MODULE_H
 
 #include "media/image.h"
 #include "media/resize.h"
@@ -68,6 +71,8 @@
 // their own (CMakeLists.txt).
 #include "app/base.c"
 #include "app/theme.c"
+#include "app/ink.c"
+#include "app/light.c"
 #include "app/text.c"
 #include "app/grid.c"
 #include "app/config.c"
@@ -157,15 +162,12 @@ int main(void) {
   }
   // (a bigger per-frame vertex pool than vita2d's 1 MB: room to spare on the busiest screen)
   vita2d_init_advanced(POOL_SIZE);
-  make_disc();
-  make_sqdisc();
-  make_ring();
+  ink_start();
   marks_make();
   splash_tex = vita2d_load_PNG_file("app0:splash.png");
   sfx_init(); // (no sounds read yet: the first one played reads the pack chosen, below)
   vita2d_set_clear_color(BG);
   vita2d_set_vblank_wait(0); // (main's loop waits with sceDisplayWaitVblankStartCB)
-  font_at(16); // (the font read in, and its commonest size made)
   pgf = vita2d_load_default_pgf();
   rnd_state ^= (unsigned)time(NULL);
   cfg_load();
@@ -259,16 +261,15 @@ int main(void) {
 
     undo_watch(); // (a delete's Undo: a tap on its pill, or △, puts the items back)
     batt_watch(); // (the battery low for the first time: a card saying so, once; a tap or a button puts it away)
-    // (under the loading screen, a size a frame: the letters the screens use most drawn into the font's
-    //  cache now, so the first time a screen shows text at that size it isn't drawing them then)
+    // (under the loading screen, a size a frame: the letters the screens use most drawn into their sheet
+    //  now, so the first time a screen shows text at that size it isn't drawing them then)
     {
       static const unsigned char WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, 22, 26, 24, 10, 28}; // (every size used more than a few times)
       static unsigned warmed;
       if (warmed < sizeof WARM && frame_no < splash_until && frame_no > 2)
         text_w_raw(WARM[warmed++], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&");
     }
-    // (and the icons: the app's own, then the sites', two a frame, read from the card now rather than
-    //  the first time a screen shows them)
+    // (and the sites' logos, two a frame, read from the card now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
 #ifdef LV_TESTKIT
     if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }
@@ -286,6 +287,8 @@ int main(void) {
     // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
     // flight at most), so they're freed without waiting for it
     if (npending) { free_due(); PT("textures freed"); }
+    ink_turn();
+    ring_off = 0;
     videos_close_now();
     PT("videos closed");
     // (a backup for the sleep callback: the wall clock jumped, but frames don't take seconds;

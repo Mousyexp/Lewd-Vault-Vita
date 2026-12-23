@@ -3,32 +3,25 @@
 // ----- the cover: a phone's lock screen, nothing of the vault (SELECT, from anywhere) -----
 // (a calm wallpaper, the date over a big bold time, three round widgets, the corner buttons and the
 //  home bar: it reads as a locked device, not as an app)
-static void cov_arc(float cx, float cy, float r, float th, float from, float to, unsigned c) {
-  int n = (int)(fabsf(to - from) * r / 2) + 2;
-  for (int k = 0; k <= n; k++) { float an = from + (to - from) * k / n; circle(cx + cosf(an) * r, cy + sinf(an) * r, th, c); }
-}
-static void cov_line(float x0, float y0, float x1, float y1, float th, unsigned c) {
-  int n = (int)(hypotf(x1 - x0, y1 - y0) / 1.5f) + 1;
-  for (int k = 0; k <= n; k++) circle(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n, th, c);
-}
 static void cov_wallpaper(void) {
-  // (three stops, deep indigo to violet to a warm dusk, in 4-pixel bands)
-  static const float st[3][3] = {{18, 22, 64}, {86, 48, 138}, {226, 120, 128}};
-  for (int y = 0; y < H; y += 4) {
-    float v = (float)y / H, t = v < 0.55f ? v / 0.55f : (v - 0.55f) / 0.45f;
-    const float *p = st[v < 0.55f ? 0 : 1], *q = st[v < 0.55f ? 1 : 2];
-    t = t * t * (3 - 2 * t);
-    vita2d_draw_rectangle(0, y, W, 4, RGBA((int)(p[0] + (q[0] - p[0]) * t), (int)(p[1] + (q[1] - p[1]) * t), (int)(p[2] + (q[2] - p[2]) * t), 255));
+  // (three stops, deep indigo to violet to a warm dusk)
+  static const unsigned st[3] = {RGBA(18, 22, 64, 255), RGBA(86, 48, 138, 255), RGBA(226, 120, 128, 255)};
+  enum { ROWS = 25 };
+  float ys[ROWS]; unsigned cs[ROWS];
+  for (int k = 0; k < ROWS; k++) {
+    float v = k / (ROWS - 1.0f), t = v < 0.55f ? v / 0.55f : (v - 0.55f) / 0.45f;
+    ys[k] = H * v; cs[k] = mix_col4(st[v < 0.55f ? 0 : 1], st[v < 0.55f ? 1 : 2], t * t * (3 - 2 * t));
   }
+  shade_rows(0, W, ys, cs, ROWS);
   // (soft lights drifting very slowly)
-  static const unsigned lc[4] = {RGBA(255, 150, 190, 3), RGBA(120, 140, 255, 3), RGBA(255, 190, 140, 3), RGBA(190, 120, 255, 3)};
+  static const unsigned lc[4] = {RGBA(255, 150, 190, 66), RGBA(120, 140, 255, 66), RGBA(255, 190, 140, 66), RGBA(190, 120, 255, 66)};
   float t = frame_no * 0.004f;
   for (int b = 0; b < 4; b++) {
     float bx = W * (0.15f + 0.24f * b) + sinf(t * (0.7f + b * 0.2f) + b * 2.1f) * 90;
     float by = H * (b % 2 ? 0.8f : 0.35f) + cosf(t * (0.6f + b * 0.15f) + b) * 60;
-    for (int k = 0; k < 22; k++) circle(bx, by, (230 - k * 10), lc[b]); // (many faint rings: no edges)
+    glow(bx, by, 250, lc[b]);
   }
-  for (int y = 0; y < 150; y += 4) vita2d_draw_rectangle(0, y, W, 4, RGBA(0, 0, 0, (int)(50 * (1 - y / 150.0f)))); // (the text above reads)
+  shade_box(0, 0, W, 150, 0, 0, 150, RGBA(0, 0, 0, 50), 0); // (the text above reads)
 }
 static void draw_cover_screen(void) {
   static unsigned seen, open_at;
@@ -72,8 +65,8 @@ static void draw_cover_screen(void) {
   for (int k = 0; k < 3; k++) circle(W / 2 + (k - 1) * gap, wy, 34, glassc);
   {
     float cx = W / 2 - gap;
-    cov_arc(cx, wy, 26, 2.2f, 0, 6.2832f, dim);
-    if (pc > 0) cov_arc(cx, wy, 26, 2.2f, -1.5708f, -1.5708f + 6.2832f * pc / 100, chg ? RGBA(90, 214, 120, A) : wh);
+    ring(cx, wy, 26, 2.2f, dim);
+    arc(cx, wy, 26, 2.2f, 0, pc / 100.0f, chg ? RGBA(90, 214, 120, A) : wh);
     char b[8];
     snprintf(b, sizeof b, "%d", pc);
     for (int o = 0; o < 2; o++) text_center((int)cx + o, (int)wy + 6, wh, 16, b);
@@ -82,10 +75,10 @@ static void draw_cover_screen(void) {
     float cx = W / 2;
     for (int k = 0; k < 12; k++) { float an = k * 0.5236f; circle(cx + cosf(an) * 25, wy + sinf(an) * 25, k % 3 ? 1.0f : 1.6f, k % 3 ? dim : soft); }
     float mh = (l.tm_min + l.tm_sec / 60.0f) * 0.10472f - 1.5708f, hh = ((l.tm_hour % 12) + l.tm_min / 60.0f) * 0.5236f - 1.5708f;
-    cov_line(cx, wy, cx + cosf(hh) * 13, wy + sinf(hh) * 13, 1.8f, wh);
-    cov_line(cx, wy, cx + cosf(mh) * 20, wy + sinf(mh) * 20, 1.3f, wh);
+    line(cx, wy, cx + cosf(hh) * 13, wy + sinf(hh) * 13, 1.8f, wh);
+    line(cx, wy, cx + cosf(mh) * 20, wy + sinf(mh) * 20, 1.3f, wh);
     float sh = l.tm_sec * 0.10472f - 1.5708f;
-    cov_line(cx, wy, cx + cosf(sh) * 21, wy + sinf(sh) * 21, 0.6f, RGBA(255, 150, 120, A));
+    line(cx, wy, cx + cosf(sh) * 21, wy + sinf(sh) * 21, 0.6f, RGBA(255, 150, 120, A));
     circle(cx, wy, 2.6f, wh);
   }
   {

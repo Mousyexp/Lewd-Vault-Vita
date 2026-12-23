@@ -12,6 +12,9 @@ typedef struct {
 
 // Fits inside max_w x max_h (never larger than the picture itself). 0 on success.
 int lv_decode(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out);
+// A grey PNG's pixels as they are, a byte each (the app's icons: how much of each pixel is covered).
+// malloc'd, w * h, or NULL.
+uint8_t *lv_decode_grey(const uint8_t *data, size_t n, int *w, int *h);
 // A JPEG of these pixels (saved pictures and their thumbnails: on the Vita a JPEG decodes faster than
 // anything else). malloc'd, or NULL.
 uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n);

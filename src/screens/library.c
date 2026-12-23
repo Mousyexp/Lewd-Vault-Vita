@@ -252,8 +252,12 @@ static void tube_bar(float x, float bt, float bh2, float f, int drag, const char
   unsigned dk = with_alpha(mix_col(with_alpha(BG, 255), RGBA(0, 0, 0, 255), 0.35f), 255);
   rrect(x - 1, bt - 21, tw2 + 2, bh2 + 42, 13, RGBA(0, 0, 0, 140));
   rrect(x, bt - 20, tw2, bh2 + 40, 12, mix_col(dk, TEXT, 0.10f));
-  for (int j = 1; j <= 4; j++) rrect(x + 1 + j * 2, bt - 19 + j, tw2 - 2 - j * 4, bh2 + 38 - j * 2, 11 - j, RGBA(255, 255, 255, 7));
-  rrect(x + 1, bt - 19, tw2 - 2, 10, 9, RGBA(0, 0, 0, 60)); // (shade at its top: it's hollow)
+  { // (lit faintly down its middle, shaded at its top: it's hollow)
+    const float m = x + tw2 / 2;
+    grad(x + 2, bt - 12, m - x - 2, bh2 + 24, TEXT, 0, 30, 1);
+    grad(m, bt - 12, m - x - 2, bh2 + 24, TEXT, 30, 0, 1);
+    shade_box(roundf(x) + 1, bt - 19, tw2 - 2, bh2 + 38, 14, 1, 26, RGBA(0, 0, 0, 110), 0);
+  }
   { float cx = x + tw2 / 2, cy = bt - 13; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 0.5f - r, cy + r, 1 + r * 2, 1, with_alpha(TEXT, 130)); } // (▲)
   { float cx = x + tw2 / 2, cy = bt + bh2 + 9; for (int r = 0; r < 5; r++) vita2d_draw_rectangle(cx - 4.5f + r, cy + r, 9 - r * 2, 1, with_alpha(TEXT, 130)); } // (▼)
   f = fminf(1, fmaxf(0, f));
@@ -261,8 +265,13 @@ static void tube_bar(float x, float bt, float bh2, float f, int drag, const char
   float g = drag ? 2 : 0, hx = x + 3 - g, hw = tw2 - 6 + g * 2;
   rrect(hx, ty2 + 2, hw, th2, 9, RGBA(0, 0, 0, 100));
   rrect(hx, ty2, hw, th2, 9, mix_col(ACC, RGBA(0, 0, 0, 255), 0.35f));
-  for (int j = 1; j <= 4; j++) rrect(hx + j * 1.5f, ty2 + 1, hw - j * 3, th2 - 2, 9 - j, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), fmaxf(0, 0.35f - j * 0.085f)), 255));
-  rrect(hx + hw * 0.36f, ty2 + 3, hw * 0.16f, th2 - 6, 2, RGBA(255, 255, 255, 70)); // (the light along it)
+  { // (rounder towards its middle, and light along it)
+    const float m = hx + hw / 2;
+    grad(hx + 1, ty2 + 4, hw / 2 - 1, th2 - 8, ACC, 0, 255, 1);
+    grad(m, ty2 + 4, hw / 2 - 1, th2 - 8, ACC, 255, 0, 1);
+    grad(m - hw * 0.26f, ty2 + 4, hw * 0.18f, th2 - 8, RGBA(255, 255, 255, 255), 0, 90, 1);
+    grad(m - hw * 0.08f, ty2 + 4, hw * 0.18f, th2 - 8, RGBA(255, 255, 255, 255), 90, 0, 1);
+  }
   for (int r = -1; r <= 1; r++) vita2d_draw_rectangle(hx + 5, ty2 + th2 / 2 + r * 4, hw - 10, 1, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.5f), 200)); // (ridges)
   if (drag && label && label[0]) {
     int bw2 = text_w(15, label) + 28, bx2 = (int)x - bw2 - 10, by2 = (int)(ty2 + th2 / 2 - 17);
@@ -498,7 +507,7 @@ static void draw_library(void) {
       x += gx; y += gy; cw -= 2 * gx; ch -= 2 * gy;
       if (chosen) {
         float br = 0.75f + 0.25f * sinf(frame_no * 0.09f + k * 0.7f), ga = ease * br;
-        for (int g = 4; g >= 1; g--) rrect_round(x - grow - g * 3, y - grow - g * 3, cw + 2 * grow + g * 6, ch + 2 * grow + g * 6, 10 + g * 3, with_alpha(ACC, (int)(ga * (70 - g * 14))));
+        glow_box(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 10, 16, with_alpha(ACC, (int)(ga * 130)));
         if (i == pick_anim_item && pa < 1) { float rp = pa, rr = 4 + rp * 14; rrect_round(x - grow - rr, y - grow - rr, cw + 2 * grow + 2 * rr, ch + 2 * grow + 2 * rr, 10 + rr, with_alpha(ACC, (int)(90 * (1 - rp)))); } // (a ring going out)
       }
     }
@@ -539,14 +548,15 @@ static void draw_library(void) {
         float f = fminf(1, book_read[i] / (float)book_count[i]);
         float rcx = x + cw - 22, rcy = y + ch - 66, rr = 14;
         circle(rcx, rcy, rr + 4, RGBA(0, 0, 0, 150));
-        for (int d = 0; d < 40; d++) { float an = -1.5708f + d / 40.0f * 6.2832f; circle(rcx + cosf(an) * rr, rcy + sinf(an) * rr, 1.8f, d < (int)(40 * f) ? ACC : with_alpha(TEXT, 40)); }
+        ring(rcx, rcy, rr, 1.75f, with_alpha(TEXT, 40));
+        arc(rcx, rcy, rr, 1.75f, 0, f, ACC);
         char pc2[8]; if (f >= 1) snprintf(pc2, sizeof pc2, "\u2713"); else snprintf(pc2, sizeof pc2, "%d", (int)(f * 100));
         text_center((int)rcx, (int)rcy + 4, TEXT, f >= 1 ? 13 : 10, pc2);
       }
       if (book_new && book_new[i]) { // (a new chapter in it, not read yet: a ribbon across its corner)
         float rx = x + cw - 70, ry = y + 34;
         rrect_round(rx, ry, 66, 20, 10, ACC);
-        rrect_round(rx + 2, ry + 1, 62, 8, 4, RGBA(255, 255, 255, 50));
+        sheen(rx, ry, 66, 20, 10, 0, 0.6f, 70);
         text_center((int)(rx + 33), (int)ry + 15, RGBA(20, 12, 16, 255), 11, "NEW");
       }
       grad(x, y + ch - 46, cw, 46, RGBA(0, 0, 0, 255), 0, 200, 0);
@@ -555,7 +565,7 @@ static void draw_library(void) {
         int bw = text_w(11, "Offline") + 30;
         rrect(x + 18, y + 7, bw, 20, 10, RGBA(0, 0, 0, 120));
         rrect(x + 18, y + 6, bw, 20, 10, with_alpha(mix_col(SURF2, ACC, 0.3f), 220));
-        rrect(x + 20, y + 7, bw - 4, 8, 4, with_alpha(TEXT, 30));
+        sheen(x + 18, y + 6, bw, 20, 10, 1, 0.6f, 44);
         icon("save", x + 30, y + 16, ACC);
         text(x + 40, y + 20, TEXT, 11, "Offline");
       }
@@ -571,7 +581,7 @@ static void draw_library(void) {
       int bw = text_w(11, bl) + 34;
       rrect(x + 8, y + 9, bw, 22, 11, RGBA(0, 0, 0, 120));
       rrect(x + 8, y + 8, bw, 22, 11, with_alpha(mix_col(SURF2, ACC, 0.35f), 225));
-      rrect(x + 10, y + 9, bw - 4, 9, 4, with_alpha(TEXT, 30));
+      sheen(x + 8, y + 8, bw, 22, 11, 1, 0.6f, 44);
       icon("book", x + 21, y + 19, ACC);
       text(x + 32, y + 23, TEXT, 11, bl);
     }
@@ -609,11 +619,11 @@ static void draw_library(void) {
         int lw = text_w(13, g1) + 22;
         rrect_round(x + 6, y + ch - 30 - 22, lw, 24, 12, RGBA(0, 0, 0, 120));
         rrect_round(x + 5, y + ch - 32 - 22, lw, 24, 12, with_alpha(mix_col(SURF2, ACC, 0.35f), 235));
-        rrect_round(x + 7, y + ch - 31 - 22, lw - 4, 10, 5, with_alpha(TEXT, 28));
+        sheen(x + 5, y + ch - 32 - 22, lw, 24, 12, 0, 0.6f, 42);
         text(x + 16, y + ch - 15 - 22, TEXT, 13, g1);
       }
     }
-    if (popping) { int pa = (int)(200 * (1 - (frame_no - lib_pop_at) / 40.0f)); for (int g = 1; g <= 3; g++) ring9(x - g * 3, y - g * 3, cw + g * 6, ch + g * 6, with_alpha(ACC, pa / g)); } // (and a pink glow)
+    if (popping) { int pa = (int)(200 * (1 - (frame_no - lib_pop_at) / 40.0f)); ring9(x - 3, y - 3, cw + 6, ch + 6, with_alpha(ACC, pa)); } // (and a pink ring)
     if (t && thumb_in(i) < 1) { unsigned tc, ph = tint_get(it->id, &tc) ? mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f) : SURF; vita2d_draw_rectangle(x, y, cw, ch, with_alpha(ph, (int)(255 * (1 - thumb_in(i))))); } // (its picture just come: fading up from the loading card)
     if (ap < 1) vita2d_draw_rectangle(x - 4, y - 4, cw + 8, ch + 8, with_alpha(BG, (int)(255 * (1 - ap))));
     if (in.touching && in.tx >= x && in.tx < x + cw && in.ty >= y && in.ty < y + ch && lib_long_press_card(k)) { sel = k; }
@@ -784,7 +794,7 @@ static void draw_library(void) {
     float sc = pop_sc(2), cx = x + d / 2.0f, cy = y + d / 2.0f;
     pop_ring(2, cx, cy, d / 2.0f, ACC);
     inset_well(cx, cy, d * sc, ACC);
-    bin_mark_s(cx, cy + 1, ACC, 1.25f * sc);
+    { static int mark = -2; if (mark == -2) mark = icon_find("trash"); icon_at(mark, 0, cx, cy, 27 * sc, ACC); }
     if (hit(x - 4, y - 6, d + 8, d + 12) && !book_inside && !bin_go) { pop_hit(2); sfx(SFX_TICK); bin_go = frame_no + 9; }
     if (bin_go && (int)(frame_no - bin_go) > 20) bin_go = 0; // (left before it opened)
     if (bin_go && (int)(frame_no - bin_go) >= 0) { bin_go = 0; sfx(SFX_OPEN); clean_open(); in = saved_in; in.pressed = 0; in.tap = 0; return; }

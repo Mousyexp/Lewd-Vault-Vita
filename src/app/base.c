@@ -118,17 +118,13 @@ static int mem_free(int *user, int *cdram) {
 }
 // (main memory comes in 4 KiB pages; a texture this small goes there, not into a 256 KiB granule)
 #define SMALL_TEX (128u << 10)
-static vita2d_texture *in_main_memory(vita2d_texture *(*make)(unsigned, unsigned, const char *), unsigned w, unsigned h, const char *path) {
+static vita2d_texture *in_main_memory(unsigned w, unsigned h) {
   SceKernelMemBlockType was = vita2d_texture_get_alloc_memblock_type();
   vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
-  vita2d_texture *t = make(w, h, path);
+  vita2d_texture *t = vita2d_create_empty_texture(w, h);
   vita2d_texture_set_alloc_memblock_type(was);
   return t;
 }
-static vita2d_texture *make_empty(unsigned w, unsigned h, const char *path) { (void)path; return vita2d_create_empty_texture(w, h); }
-static vita2d_texture *make_png(unsigned w, unsigned h, const char *path) { (void)w; (void)h; return vita2d_load_PNG_file(path); }
-// An icon's PNG (a few KB of pixels): in main memory, not a 256 KiB granule of video memory each
-static vita2d_texture *load_png_small(const char *path) { return in_main_memory(make_png, 0, 0, path); }
 static void make_room(size_t need); // (the parts not on screen let go, if memory is short: below)
 static int (*tex_no_room)(void); // (app/memory.c's release_hidden_now, once there is one; main thread only)
 vita2d_texture *tex_new(unsigned w, unsigned h) {
@@ -136,7 +132,7 @@ vita2d_texture *tex_new(unsigned w, unsigned h) {
   long need = ((long)((w + 7) & ~7u) * h * 4 + 4096 + 0x3FFFF) & ~0x3FFFFL;
   int user = 0, cdram = 0, known = mem_free(&user, &cdram) == 0;
   vita2d_texture *t = NULL;
-  if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = in_main_memory(make_empty, w, h, NULL))) return t;
+  if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = in_main_memory(w, h))) return t;
   if (!known || cdram - need >= (long)RESERVE_CDRAM) t = vita2d_create_empty_texture(w, h);
   if (t) return t;
   if (known && user - need < (long)RESERVE_USER) {
@@ -146,11 +142,7 @@ vita2d_texture *tex_new(unsigned w, unsigned h) {
     LOG("tex_new %ux%u: no room (user %d, cdram %d)\n", w, h, user, cdram);
     return NULL;
   }
-  SceKernelMemBlockType was = vita2d_texture_get_alloc_memblock_type();
-  vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
-  t = vita2d_create_empty_texture(w, h);
-  vita2d_texture_set_alloc_memblock_type(was);
-  return t;
+  return in_main_memory(w, h);
 }
 // The C heap the same way: room for `need` more bytes and still under 95% of it.
 // A worker's wait for work (its mutex held, as pthread_cond_wait). With a connection open and nothing

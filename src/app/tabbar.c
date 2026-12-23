@@ -8,68 +8,35 @@ static unsigned mix_col(unsigned a, unsigned b, float t) { // (a to b; alpha fro
   int bl = (int)(((a >> 16) & 255) * (1 - t) + ((b >> 16) & 255) * t);
   return RGBA(r, g, bl, (a >> 24) & 255);
 }
-// Liquid glass, as iOS has it: the chosen thing in a lens of glass, a breath of the accent in it, a
-// faint even rim, light from above as a soft gradient, a faint shadow under it. round: a pill (the tab bar); else squircle corners (segments).
 // A progress pill: an indented track (shadow inside its top, a lit lip at its foot), the done part
-// the accent with diagonal stripes running along it and a glass sheen on top; f < 0: not known how
-// far, a striped part sliding to and fro. The stripes are a small repeating texture.
-static vita2d_texture *stripe_tex;
-static void make_stripes(void) {
-  if (stripe_tex) return;
-  stripe_tex = tex_new(64, 64);
-  if (!stripe_tex) return;
-  uint8_t *d = vita2d_texture_get_datap(stripe_tex);
-  unsigned stride = vita2d_texture_get_stride(stripe_tex);
-  for (int y = 0; y < 64; y++)
-    for (int x = 0; x < 64; x++) {
-      float u = fmodf(x + y + 0.5f, 32.0f), edge = fminf(fabsf(u - 8), fabsf(u - 24)); // (a band 16 wide every 32)
-      float a = u > 8 && u < 24 ? 1.0f : 0.0f;
-      a = fminf(1, fmaxf(0, edge < 0.7f ? 0.5f + (a > 0 ? edge : -edge) / 1.4f : a));
-      uint8_t *p = d + y * stride + x * 4;
-      p[0] = p[1] = p[2] = 255; p[3] = (uint8_t)(a * 255);
-    }
-  vita2d_texture_set_filters(stripe_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetUAddrMode(&stripe_tex->gxm_tex, SCE_GXM_TEXTURE_ADDR_REPEAT);
-  sceGxmTextureSetVAddrMode(&stripe_tex->gxm_tex, SCE_GXM_TEXTURE_ADDR_REPEAT);
-}
-static void rrect_round(float x, float y, float w, float h, float r, unsigned c);
+// the accent with diagonal stripes running along it and light on its top; f < 0: not known how
+// far, a striped part sliding to and fro.
 static void pill_progress(float x, float y, float w, float h, float f, int a) {
-  make_stripes();
+  const unsigned black = RGBA(0, 0, 0, 255);
   float r = h / 2;
   // the track, pressed in
-  rrect_round(x - 1, y - 1, w + 2, h + 2, r + 1, with_alpha(RGBA(0, 0, 0, 255), a * 70 / 255));
-  rrect_round(x, y, w, h, r, with_alpha(mix_col(BG, RGBA(0, 0, 0, 255), 0.35f), a));
-  rrect_round(x + 1, y + 1, w - 2, h * 0.45f, fminf(r - 1, h * 0.22f), with_alpha(RGBA(0, 0, 0, 255), a * 60 / 255)); // (its shadow inside)
-  rrect_round(x + r * 0.6f, y + h - 2.5f, w - r * 1.2f, 1.5f, 0.75f, with_alpha(TEXT, a * 22 / 255));                  // (the lip lit below)
+  rrect_round(x - 1, y - 1, w + 2, h + 2, r + 1, with_alpha(black, a * 70 / 255));
+  rrect_round(x, y, w, h, r, with_alpha(mix_col(BG, black, 0.35f), a));
+  shade_box(roundf(x), roundf(y), roundf(w), roundf(h), r, 0, h * 0.6f, with_alpha(black, a * 90 / 255), 0); // (its shadow inside)
+  vita2d_draw_rectangle(x + r, y + h - 2, w - r * 2, 1, with_alpha(TEXT, a * 22 / 255));                    // (the lip lit below)
   float fx = x, fw;
   if (f < 0) { float run = 0.5f + 0.5f * sinf(frame_no / 60.0f * 2.4f); fw = fmaxf(h * 2, w * 0.3f); fx = x + (w - fw) * run; }
   else fw = fmaxf(f > 0 ? h : 0, w * fminf(1, f));
   if (fw <= 0) return;
   rrect_round(fx, y, fw, h, r, with_alpha(ACC, a));
-  // the stripes, along the straight part (the ends stay plain), running
-  if (stripe_tex && fw > h) {
-    float sc = h / 64.0f, off = fmodf(frame_no * 0.6f, 32.0f);
-    float sx = fx + r * 0.7f, sw = fw - r * 1.4f;
-    vita2d_draw_texture_tint_part_scale(stripe_tex, sx, y, -off, 0, sw / sc, 64, sc, sc, with_alpha(mix_col(ACC, TEXT, 0.35f), a * 90 / 255));
-  }
-  rrect_round(fx + 2, y + 1.5f, fw - 4, h * 0.42f, fminf(r - 1.5f, h * 0.21f), with_alpha(TEXT, a * 55 / 255)); // (glass on top)
+  if (fw > h) stripes(fx + r * 0.7f, y, fw - r * 1.4f, h, frame_no * 0.6f * h / 64, with_alpha(mix_col(ACC, TEXT, 0.35f), a * 90 / 255)); // (along the straight part: the ends stay plain)
+  sheen(fx, y, fw, h, r, 0, 0.6f, a * 80 / 255);
 }
 static void glass_ex(float x, float y, float w, float h, int round, float r);
 static void glass(float x, float y, float w, float h, int round) { glass_ex(x, y, w, h, round, round ? h / 2 : h * 0.42f); }
-// (the same glass with corners of a radius of its own: a squircle-like tile, not a pill)
+// Liquid glass, as iOS has it: the chosen thing in a lens of glass, a breath of the accent in it, a
+// faint even rim, light from above, a faint shadow under it. round: a pill (the tab bar); else squircle corners (segments).
 static void glass_ex(float x, float y, float w, float h, int round, float r) {
   void (*rr)(float, float, float, float, float, unsigned) = round ? rrect_round : rrect;
   rr(x, y + 1.5f, w, h, r, RGBA(0, 0, 0, 36));                                     // (its shadow)
   rr(x, y, w, h, r, with_alpha(TEXT, 30));                                         // (its rim: faint, even, all round)
   rr(x + 1, y + 1, w - 2, h - 2, r - 1, with_alpha(mix_col(SURF2, ACC, 0.32f), 235)); // (the glass, a little of the accent in it)
-  // (light from above: a soft gradient, a few faint layers, no edge of its own)
-  // (each layer inset from the ends by as much as its corners are tighter than the bubble's, so its
-  //  top edge stays inside the bubble's curve: nothing sticks out at the corners)
-  for (int k = 0; k < 4; k++) {
-    float hh = (h - 2) * (0.62f - k * 0.13f), lr = fminf(r - 1, hh / 2), in = fmaxf(0, r - 1 - lr);
-    if (w - 2 - 2 * in < 2 * lr) continue;
-    rr(x + 1 + in, y + 1, w - 2 - 2 * in, hh, lr, with_alpha(TEXT, 7));
-  }
+  sheen(x + 1, y + 1, w - 2, h - 2, r - 1, !round, 0.62f, 30);                       // (light from above)
 }
 // (the chosen tab's capsule: the glass bubble, as before)
 static void tab_bubble(float x, float y, float w, float h) { if (w < h) w = h; glass(x, y, w, h, 1); }
@@ -142,15 +109,10 @@ static void draw_bar(void) {
 #undef PILL_H
 #define PILL_W pw
 #define PILL_H ph
-  // dark glass, as the old pill's colour, built up in layers: a soft stacked shadow, a dark outer edge,
-  // (the earlier colouring: a soft shadow, the glassy body, a light rim along its top)
-  rrect_round(px - 4, py + 2, PILL_W + 8, PILL_H + 8, (PILL_H + 8) / 2, RGBA(0, 0, 0, 50));
-  rrect_round(px - 1, py + 3, PILL_W + 2, PILL_H + 2, (PILL_H + 2) / 2, RGBA(0, 0, 0, 70));
+  // dark glass: a soft shadow under it, its body, light along its top
+  glow_box(px, py + 4, PILL_W, PILL_H, PILL_H / 2, 12, RGBA(0, 0, 0, 100));
   rrect_round(px, py, PILL_W, PILL_H, PILL_H / 2, with_alpha(SURF2, 238));
-  { // (the light along its top: its ends drawn in as far as the pill's own curve, so they stay inside it)
-    float hh = PILL_H / 2.0f, lr = hh / 2, in_ = PILL_H / 2.0f - lr;
-    rrect_round(px + in_, py + 1.5f, PILL_W - 2 * in_, hh, lr, with_alpha(TEXT, 12));
-  }
+  sheen(px, py, PILL_W, PILL_H, PILL_H / 2, 0, 0.6f, 20); // (the light along its top)
   static const char *labels[] = {"Library", "Browser", "Slideshow", "Settings"};
   static const char *icons[][2] = {{"library", "library_fill"}, {"compass", "compass_fill"}, {"play", "play_fill"}, {"gear", "gear_fill"}};
   int sel_tab = tab_of_screen();
@@ -210,12 +172,9 @@ static void draw_bar(void) {
     if (k == 1) {
       float f = bar_busy();
       if (f >= 0) {
-        int dots = 24;
-        for (int d = 0; d < dots; d++) {
-          float a = -1.5708f + d * 6.2832f / dots;
-          int lit = f > 1.5f ? ((d - (int)(frame_no / 3)) % dots + dots) % dots < 7 : d < (int)(f * dots + 0.5f);
-          circle(cx + cosf(a) * 17, iy + sinf(a) * 17, 1.6f, lit ? ACC : with_alpha(TEXT, 40));
-        }
+        ring(cx, iy, 17, 1.5f, with_alpha(TEXT, 40));
+        if (f > 1.5f) { float at = frame_no % 72 / 72.0f; arc(cx, iy, 17, 1.5f, at, at + 0.29f, ACC); } // (not known how far: a piece going round)
+        else arc(cx, iy, 17, 1.5f, 0, fminf(1, f), ACC);
       }
     }
     // (the button that leads here: ○ goes round Library, Browser, Slideshow, Settings)

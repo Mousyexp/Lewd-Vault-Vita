@@ -63,7 +63,7 @@ static void batt_draw(void) {
   rrect_round(bx, by, bw, bh, 26, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 240 / 255));
   rrect_round(bx + 1, by, bw - 2, bh, 26, with_alpha(TEXT, a / 9));
   rrect_round(bx + 2, by + 1, bw - 4, bh - 2, 25, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 240 / 255));
-  rrect_round(bx + 10, by + 3, bw - 20, 38, 19, with_alpha(TEXT, a / 18)); // (the glass's shine)
+  sheen(bx + 2, by + 1, bw - 4, bh - 2, 25, 0, 0.4f, a / 9); // (the glass's shine)
   // (a little battery, its last sliver of charge breathing)
   float ix = W / 2 - 24, iy = by + 26;
   rrect_round(ix, iy, 44, 22, 6, with_alpha(TEXT, a * 200 / 255));

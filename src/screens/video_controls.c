@@ -355,7 +355,7 @@ static void vctl_draw(const LvVideo *v, int a, float have) {
     grad(sx0, by, sw / 2, th, TEXT, 0, a / 5, 1); grad(sx0 + sw / 2, by, sw / 2, th, TEXT, a / 5, 0, 1);
   }
   rrect(bx, by, fmaxf(th, bw * shown_f), th, th / 2, with_alpha(mix_col(ACC, TEXT, 0.25f), a)); // (played: a touch of pink)
-  rrect(bx + 2, by + 1, fmaxf(th, bw * shown_f) - 4, th * 0.4f, th * 0.2f, with_alpha(TEXT, a / 4));
+  sheen(bx, by, fmaxf(th, bw * shown_f), th, th / 2, 1, 0.6f, a * 2 / 5);
   circle(bx + bw * shown_f, VC_BAR_Y, 14 + vc_grow * 8, ink);
   char t1[16], t2[20];
   uint64_t at = vc_scrub ? (uint64_t)(d * vc_scrub_f) : q;

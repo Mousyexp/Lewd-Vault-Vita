@@ -188,15 +188,11 @@ static void pad_badge(float bx, float by, float r, int kind, int a) {
   float px[4], py[4]; int n;
   if (kind == 0) { float tr = r * 0.54f; n = 3; px[0] = bx; py[0] = by - tr; px[1] = bx + tr * 0.866f; py[1] = by + tr * 0.5f; px[2] = bx - tr * 0.866f; py[2] = by + tr * 0.5f; }
   else if (kind == 1) { float h = r * 0.4f; n = 4; px[0] = bx - h; py[0] = by - h; px[1] = bx + h; py[1] = by - h; px[2] = bx + h; py[2] = by + h; px[3] = bx - h; py[3] = by + h; }
-  else if (kind == 2) { for (int k = 0; k < 40; k++) { float an = k * 6.2832f / 40; circle(bx + cosf(an) * r * 0.46f, by + sinf(an) * r * 0.46f, th, g); } return; }
-  else { float h = r * 0.42f; for (int k = 0; k <= 10; k++) { float t = k / 10.0f; circle(bx - h + 2 * h * t, by - h + 2 * h * t, th, g); circle(bx - h + 2 * h * t, by + h - 2 * h * t, th, g); } return; }
-  for (int e = 0; e < n; e++) {
-    float ax = px[e], ay = py[e], cx = px[(e + 1) % n], cy = py[(e + 1) % n];
-    for (int k = 0; k <= 10; k++) { float t = k / 10.0f; circle(ax + (cx - ax) * t, ay + (cy - ay) * t, th, g); }
-  }
+  else if (kind == 2) { ring(bx, by, r * 0.46f, th, g); return; }
+  else { float h = r * 0.42f; line(bx - h, by - h, bx + h, by + h, th, g); line(bx - h, by + h, bx + h, by - h, th, g); return; }
+  for (int e = 0; e < n; e++) line(px[e], py[e], px[(e + 1) % n], py[(e + 1) % n], th, g);
 }
 enum { PB_TRI, PB_SQUARE, PB_CIRCLE, PB_CROSS };
-static vita2d_font *script_font; // (the title's: Great Vibes, script.ttf, SIL OFL)
 // (a page's title as Settings draws it: the word in bold at 52 with a soft drop in the accent's shade, a
 //  heart for the dot of the i at byte `dot` (-1: none), a stroke under it. On a plain background the
 //  i's own dot is covered with the background first; on a patterned one the heart covers it alone)
@@ -226,19 +222,17 @@ static void page_title_dot(float x, int ty, const char *word, int dot, int plain
     heart(ix + 1, ty - 35, 15 * beat, with_alpha(ACC, a));
   }
 }
-// (a title in the script, its words drawn apart (the script's own space is too narrow), a soft drop
+// (a title in the script (Great Vibes, SIL OFL), its words drawn apart (the script's own space is too narrow), a soft drop
 //  in the accent's shade under it; y its baseline. Its width back)
 static float pk_script(float x, float y, int size, const char *s, int a) {
-  if (!script_font) script_font = vita2d_load_font_file("app0:script.ttf");
-  if (!script_font) { text((int)x, (int)y - size / 3, with_alpha(TEXT, a), size / 2, s); return text_w(size / 2, s); }
   unsigned sh = with_alpha(mix_col(BG, ACC, 0.5f), a), fg = with_alpha(TEXT, a);
   char w[64]; float cx = x; const char *p = s;
   while (*p) {
     int n = 0; while (p[n] && p[n] != ' ' && n < 63) n++;
     memcpy(w, p, n); w[n] = 0;
-    vita2d_font_draw_text(script_font, (int)cx + 2, (int)y + 3, sh, size, w);
-    vita2d_font_draw_text(script_font, (int)cx, (int)y, fg, size, w);
-    cx += vita2d_font_text_width(script_font, size, w);
+    ink_text(1, (int)cx + 2, (int)y + 3, sh, size, w);
+    ink_text(1, (int)cx, (int)y, fg, size, w);
+    cx += ink_text_w(1, size, w);
     p += n; while (*p == ' ') { p++; cx += size * 0.35f; }
   }
   return cx - x;

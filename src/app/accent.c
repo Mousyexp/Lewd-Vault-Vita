@@ -54,26 +54,16 @@ static void accent_follow(void) {
     if (dr < 4) ACC = want;
   }
 }
+// (the sites' logos, two a frame: pictures, video sources, comics; their slots as the sites window has them)
 static void warm_icons(void) {
-  static SceUID dir = -2;
   static int site = 0;
   for (int n = 0; n < 2; n++) {
-    if (dir == -2) dir = sceIoDopen("app0:ui");
-    if (dir >= 0) {
-      SceIoDirent e;
-      memset(&e, 0, sizeof e);
-      if (sceIoDread(dir, &e) > 0) {
-        char *dot = strrchr(e.d_name, '.');
-        if (dot && !strcmp(dot, ".png")) { *dot = 0; char *nm = strdup(e.d_name); if (nm) ui_icon(nm); } // (kept: the table points at it)
-        continue;
-      }
-      sceIoDclose(dir); dir = -1;
-    }
-    // then the sites': pictures, video sources, comics (their slots as the sites window has them)
     int nv = nvsources();
-    if (site < LV_NSITES) { site_icon_named(site, LV_SITES[site].icon); site++; }
-    else if (site < LV_NSITES + nv && site - LV_NSITES < 32) { int k = site - LV_NSITES; site_icon_named(32 + k, vsource_icon(k)); site++; }
-    else if (site < LV_NSITES + nv + MS_N) { int k = site - LV_NSITES - nv; site_icon_named(64 + k, LV_MSRC[k].icon); site++; }
+    int slot, wait; const char *ic;
+    if (site < LV_NSITES) { slot = SITE_SLOT(site); ic = LV_SITES[site].icon; }
+    else if (site < LV_NSITES + nv && site - LV_NSITES < 32) { int k = site - LV_NSITES; slot = 32 + k; ic = vsource_icon(k); }
+    else if (site < LV_NSITES + nv + MS_N) { int k = site - LV_NSITES - nv; slot = 64 + k; ic = LV_MSRC[k].icon; }
     else return;
+    site_icon_named(slot, ic, LOGO_BIG, &wait); site++;
   }
 }

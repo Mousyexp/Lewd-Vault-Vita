@@ -161,7 +161,7 @@ static void draw_rear_window(void) {
   const float bx = px + 30, by = py + 70, bw = 420, bh = 236;
   rrect_round(bx - 2, by + 4, bw + 4, bh, bh / 2 - 6, RGBA(0, 0, 0, 90));
   rrect_round(bx, by, bw, bh, bh / 2 - 8, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.3f));
-  rrect_round(bx + 4, by + 3, bw - 8, bh * 0.4f, bh * 0.2f, with_alpha(TEXT, 10));
+  sheen(bx, by, bw, bh, bh / 2 - 8, 0, 0.6f, 18);
   circle(bx + bw / 2, by + 22, 7, RGBA(10, 10, 12, 255)); // (the camera)
   circle(bx + bw / 2, by + 22, 3, with_alpha(ACC, 120));
   text_center(bx + bw / 2, by + bh - 16, FAINT, 11, "PS Vita");

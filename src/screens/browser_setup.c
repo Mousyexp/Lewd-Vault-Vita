@@ -157,9 +157,7 @@ static void draw_browser_setup(void) {
     unsigned tc = o[i].off ? FAINT : on ? TEXT : DIM;
     int tx = (int)x + 18;
     if (o[i].slot >= 0) {
-      vita2d_texture *t = site_icon_named(o[i].slot, o[i].ic);
-      if (t) vita2d_draw_texture_tint_scale(t, x + 12, y + 9, 28 / 112.0f, 28 / 112.0f, RGBA(255, 255, 255, a));
-      else draw_letter_icon((int)x + 12, (int)y + 9, 28, o[i].name);
+      draw_logo(o[i].slot, o[i].ic, o[i].name, x + 12, y + 9, 28, a);
       tx = (int)x + 48;
     } else if (o[i].ic) { icon_sc(o[i].ic, x + 26, y + ph / 2.0f, 0.8f, on ? ACC : tc); tx = (int)x + 46; }
     text(tx, (int)y + ph / 2 + 6, with_alpha(tc, a), 15, o[i].name);
@@ -172,8 +170,8 @@ static void draw_browser_setup(void) {
   vita2d_disable_clipping();
   if (!n) text(px0, py0 + 26, DIM, 15, "No source of this kind is reachable now.");
   if (rows * (ph + pgap) - pgap > ph_area) { // (more below or above: a faint fade at that edge)
-    if (bs_scroll > 2) for (int k = 0; k < 6; k++) vita2d_draw_rectangle(wx + 4, py0 - 4 + k * 3, ww - 8, 3, with_alpha(SURF, 200 - k * 33));
-    if (bs_scroll < rows * (ph + pgap) - pgap - ph_area - 2) for (int k = 0; k < 6; k++) vita2d_draw_rectangle(wx + 4, py0 + ph_area + 1 - k * 3, ww - 8, 3, with_alpha(SURF, 200 - k * 33));
+    if (bs_scroll > 2) grad(wx + 4, py0 - 4, ww - 8, 18, SURF, 200, 0, 0);
+    if (bs_scroll < rows * (ph + pgap) - pgap - ph_area - 2) grad(wx + 4, py0 + ph_area - 14, ww - 8, 18, SURF, 0, 200, 0);
   }
   // the foot: Back, the step dots, Next (Done on the last)
   int fy = wy + wh - 62, bh = 46;
@@ -183,7 +181,7 @@ static void draw_browser_setup(void) {
   rrect_round(nx, fy + 3, nw, bh, bh / 2.0f, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.45f), A));
   int ndown = in.touching && in.down_x >= nx && in.down_x < nx + nw && in.down_y >= fy && in.down_y < fy + bh;
   rrect_round(nx, fy + (ndown ? 2 : 0), nw, bh, bh / 2.0f, with_alpha(ACC, A));
-  rrect_round(nx + 8, fy + 2 + (ndown ? 2 : 0), nw - 16, bh * 0.4f, bh * 0.2f, RGBA(255, 255, 255, 40 * A / 255));
+  sheen(nx, fy + (ndown ? 2 : 0), nw, bh, bh / 2.0f, 0, 0.6f, 75 * A / 255);
   text(nx + 22, fy + bh / 2 + 7 + (ndown ? 2 : 0), RGBA(255, 255, 255, A), 16, "✕");
   text(nx + 46, fy + bh / 2 + 7 + (ndown ? 2 : 0), RGBA(255, 255, 255, A), 16, nl);
   int bw = text_w(15, "Back") + 64, bx = wx + 24;

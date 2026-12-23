@@ -113,7 +113,7 @@ static void view_btn_draw(int video, int a, int rx) {
   float sq = pressed ? 2 : 0;
   rrect(bx + sq, 12 + sq, bw - 2 * sq, 38 - 2 * sq, 19 - sq, with_alpha(TEXT, a / 8));                                        // (its rim)
   rrect(bx + 1 + sq, 13 + sq, bw - 2 - 2 * sq, 36 - 2 * sq, 18 - sq, with_alpha(mix_col(SURF2, ACC, 0.38f), a * 235 / 255)); // (the glass, the accent in it)
-  rrect_round(bx + 5, 14, bw - 10, 15, 7.5f, with_alpha(TEXT, a / 14));                                                       // (light along its top)
+  sheen(bx + 1 + sq, 13 + sq, bw - 2 - 2 * sq, 36 - 2 * sq, 18 - sq, 1, 0.6f, a / 7);                                        // (light along its top)
   int vm = view_mode(video);
   icon_sc(view_portrait(video) ? "vo_port" : VF_ICON[vm >= 0 && vm < 5 ? vm : 0], bx + 21, 31, 1.1f, with_alpha(TEXT, a));
   text(bx + 38, 37, with_alpha(TEXT, a), 16, VF_SHORT[view_mode(video)]);

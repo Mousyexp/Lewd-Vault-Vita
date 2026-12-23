@@ -26,15 +26,11 @@ static float ob_out(float u) { u = fminf(1, fmaxf(0, u)); return 1 - (1 - u) * (
 static float ob_back(float u) { u = fminf(1, fmaxf(0, u)); float v = u - 1; return 1 + 2.7f * v * v * v + 1.7f * v * v; }
 // (liquid glass: see-through, the colours behind showing, a bright rim and light from above)
 static void ob_glass(float x, float y, float w, float h, float r, int a) {
-  rrect_round(x, y + 6, w, h, r, RGBA(0, 0, 0, 40 * a / 255));
+  glow_box(x, y + 6, w, h, r, 12, RGBA(0, 0, 0, 56 * a / 255));
   rrect_round(x, y, w, h, r, with_alpha(TEXT, 46 * a / 255));
-  rrect_round(x + 1.5f, y + 1.5f, w - 3, h - 3, r - 1.5f, with_alpha(mix_col(SURF, ACC, 0.10f), 200 * a / 255));
-  for (int k = 0; k < 4; k++) {
-    float hh = (h - 3) * (0.5f - k * 0.11f), lr = fminf(r - 1.5f, hh / 2), in = fmaxf(0, r - 1.5f - lr);
-    if (w - 3 - 2 * in < 2 * lr) continue;
-    rrect_round(x + 1.5f + in, y + 1.5f, w - 3 - 2 * in, hh, lr, with_alpha(TEXT, 6 * a / 255));
-  }
-  rrect_round(x + r, y + 1.5f, w - 2 * r, 2, 1, with_alpha(TEXT, 40 * a / 255)); // (the light caught on its top edge)
+  rrect_round(x + 1, y + 1, w - 2, h - 2, r - 1, with_alpha(mix_col(SURF, ACC, 0.10f), 200 * a / 255));
+  sheen(x + 1, y + 1, w - 2, h - 2, r - 1, 0, 0.55f, 26 * a / 255);
+  grad(x + r, y, w / 2 - r, 1, TEXT, 0, 90 * a / 255, 1); grad(x + w / 2, y, w / 2 - r, 1, TEXT, 90 * a / 255, 0, 1); // (the light caught on its top edge)
 }
 // (an icon in a small glass bubble, bobbing gently; e: how far in it is)
 static void ob_bubble(const char *ic, float cx, float cy, float e, int k, int a) {
@@ -42,7 +38,7 @@ static void ob_bubble(const char *ic, float cx, float cy, float e, int k, int a)
   float r = 19 * s;
   circle(cx, cy + bob + 3, r, RGBA(0, 0, 0, 40 * a / 255));
   circle(cx, cy + bob, r, with_alpha(mix_col(SURF2, ACC, 0.35f), 235 * a / 255));
-  circle(cx, cy + bob - r * 0.35f, r * 0.62f, with_alpha(TEXT, 14 * a / 255));
+  gloss(cx, cy + bob, r, with_alpha(TEXT, 36 * a / 255));
   icon_pop(ic, cx, cy + bob, s, with_alpha(ACC, a)); // (sharp once it has landed)
 }
 // (the first start's switch: the knob on a spring, a little past and back)
@@ -52,7 +48,7 @@ static void ob_switch(float x, float y, int on, float *kp, float *kv, int a) {
   const float sw = 50, sh = 28;
   float kpos = fminf(1.12f, fmaxf(-0.12f, *kp)), mix = fminf(1, fmaxf(0, *kp));
   rrect_round(x, y, sw, sh, sh / 2, with_alpha(mix_col(SURF2, ACC, mix), a));
-  rrect_round(x + 2, y + 1, sw - 4, sh * 0.45f, sh * 0.22f, with_alpha(TEXT, 18 * a / 255));
+  sheen(x, y, sw, sh, sh / 2, 0, 0.6f, 32 * a / 255);
   float kx = x + sh / 2 + kpos * (sw - sh), sq = 1 + 0.25f * fabsf(*kv) * 4; // (stretched as it moves: liquid)
   rrect_round(kx - (sh / 2 - 3) * sq, y + 4.5f, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(0, 0, 0, 70 * a / 255));
   rrect_round(kx - (sh / 2 - 3) * sq, y + 3, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(250, 246, 248, a));
@@ -68,8 +64,7 @@ static void ob_backdrop(float par, int A) { // (the background, slow liquid blob
     float bY = H * (b % 2 ? 0.72f : 0.28f) + cosf(t * (0.42f + b * 0.07f) + b) * 60;
     float r = 120 + 40 * sinf(t * 0.6f + b * 1.7f) + (b % 3) * 30;
     unsigned c = b % 2 ? ACC2 : ACC;
-    circle(bx, bY, r, with_alpha(c, 34 * A / 255));
-    circle(bx + 10, bY - 8, r * 0.6f, with_alpha(c, 30 * A / 255));
+    glow(bx, bY, r * 1.4f, with_alpha(c, 84 * A / 255));
   }
   for (int k = 0; k < 18; k++) { // (small lights rising, twinkling)
     float ph = fmodf(t * (0.05f + (k % 5) * 0.012f) + k * 0.137f, 1.0f);
@@ -146,20 +141,20 @@ static int ob_press3d(ObBtn *b, float x, float y, float w, float h, int style, i
   unsigned side = mix_col(face, RGBA(0, 0, 0, 255), 0.45f);
   unsigned rim = mix_col(face, RGBA(255, 255, 255, 255), style == 1 ? 0.5f : 0.2f);
   float fy = y + b->d; // (the face's top: pushed down while pressed)
-  unsigned glow = style == 0 ? TEXT : ACC;
+  unsigned lit = style == 0 ? TEXT : ACC;
   if (u < 1) { // (released: a halo and a ring of light going out from it, fading)
     float e = ob_out(u), g = 3 + 18 * e;
-    rrect_round(x - g, fy - g, w + 2 * g, h + D + 2 * g, R + g, with_alpha(glow, (int)(46 * (1 - u) * a / 255)));
-    ring9(x - g, fy - g, w + 2 * g, h + 2 * g, with_alpha(glow, (int)(170 * (1 - u) * (1 - u) * a / 255)));
+    glow_box(x, fy, w, h + D, R, g + 4, with_alpha(lit, (int)(110 * (1 - u) * a / 255)));
+    ring9(x - g, fy - g, w + 2 * g, h + 2 * g, with_alpha(lit, (int)(170 * (1 - u) * (1 - u) * a / 255)));
   }
   float rest = 1 - fmaxf(0, b->d) / D; // (1 standing, 0 pressed flat)
   rrect_round(x + 4 - 3 * rest, y + D + 1 + 4 * rest, w - 8 + 6 * rest, h, R, RGBA(0, 0, 0, (int)((36 + 44 * rest) * a / 255))); // (its shadow)
   rrect_round(x, y + D, w, h, R, with_alpha(side, a));                                    // (its side: the depth)
   rrect_round(x, fy, w, h, R, with_alpha(rim, a));                                        // (the light round its edge)
-  rrect_round(x + 1.5f, fy + 1.5f, w - 3, h - 3, R - 1.5f, with_alpha(face, a));           // (its face)
-  rrect_round(x + 3, fy + 3, w - 6, fminf(h * 0.44f, 30), R - 3, RGBA(255, 255, 255, (style == 1 ? 40 : 18) * a / 255)); // (the sheen, round its corners)
-  grad(x + R, fy + h * 0.56f, w - 2 * R, h * 0.4f, RGBA(0, 0, 0, 255), 0, 30 * a / 255, 0); // (a little darker to its foot)
-  if (u < 0.4f) rrect_round(x + 1.5f, fy + 1.5f, w - 3, h - 3, R - 1.5f, RGBA(255, 255, 255, (int)(120 * (1 - u / 0.4f) * a / 255))); // (the flash)
+  rrect_round(x + 1, fy + 1, w - 2, h - 2, R - 1, with_alpha(face, a));                   // (its face)
+  sheen(x + 1, fy + 1, w - 2, h - 2, R - 1, 0, fminf(0.6f, 40 / h), (style == 1 ? 72 : 32) * a / 255); // (light along its top)
+  shade_box(roundf(x) + 1, roundf(fy) + 1, roundf(w) - 2, roundf(h) - 2, R - 1, 0, h, 0, RGBA(0, 0, 0, 36 * a / 255)); // (a little darker to its foot)
+  if (u < 0.4f) rrect_round(x + 1, fy + 1, w - 2, h - 2, R - 1, RGBA(255, 255, 255, (int)(120 * (1 - u / 0.4f) * a / 255))); // (the flash)
   if (focus) focus_ring(x, fy, w, h + D - b->d);
   if (face_y) *face_y = fy;
   return fired;
@@ -340,7 +335,7 @@ static void draw_onboarding(void) {
       float kw = 74, kh = 30, kx = tx + 4, ky = ry + (bh - kh) / 2 + (1 - ob_back(e)) * 6;
       rrect_round(kx, ky + 3, kw, kh, kh / 2, RGBA(0, 0, 0, 90 * la / 255));
       rrect_round(kx, ky, kw, kh, kh / 2, with_alpha(RGBA(34, 26, 32, 255), la));
-      rrect_round(kx + 2, ky + 2, kw - 4, kh * 0.45f, kh / 2 - 2, RGBA(255, 255, 255, 26 * la / 255));
+      sheen(kx, ky, kw, kh, kh / 2, 0, 0.6f, 46 * la / 255);
       text_center((int)(kx + kw / 2), (int)ky + 21, with_alpha(TEXT, la), 13, "SELECT");
       float wx = kx + kw + 14;
       text((int)wx, (int)ry + 22, with_alpha(ACC, la), 17, "Panic button");

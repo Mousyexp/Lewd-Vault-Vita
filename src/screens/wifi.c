@@ -762,9 +762,9 @@ static void draw_wifi(void) {
       int pw = text_w(15, m) + 44, px = W - 20 - pw;
       float g = 0.5f + 0.5f * sinf(t * 3.0f);
       rrect_round(px, 44, pw, 32, 16, RGBA(255, 255, 255, 26 * pa / 255));
-      rrect_round(px + 1, 45, pw - 2, 12, 6, RGBA(255, 255, 255, 18 * pa / 255));
-      rrect_round(px + 14 - 3 - 3 * g, 60 - 3 - 3 * g, 6 + 6 * g, 6 + 6 * g, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255));
-      rrect_round(px + 11, 57, 6, 6, 3, RGBA(111, 227, 167, pa));
+      sheen(px, 44, pw, 32, 16, 0, 0.6f, 32 * pa / 255);
+      circle(px + 14, 60, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255));
+      circle(px + 14, 60, 3, RGBA(111, 227, 167, pa));
       text(px + 26, 65, with_alpha(TEXT, pa), 15, m);
     }
   }
@@ -790,9 +790,9 @@ static void draw_wifi(void) {
     { // (the address: a pill of the accent, a light breathing round it)
       int uw = text_w(28, url) + 40;
       float g = 0.5f + 0.5f * sinf(t * 2.4f);
-      rrect_round(lx - 4, 146 - 4, uw + 8, 52, 26, with_alpha(ACC, (int)((30 + 30 * g) * a / 255)));
+      glow_box(lx, 146, uw, 44, 22, 12, with_alpha(ACC, (int)((60 + 60 * g) * a / 255)));
       rrect_round(lx, 146, uw, 44, 22, with_alpha(ACC, a));
-      rrect_round(lx + 3, 148, uw - 6, 18, 9, RGBA(255, 255, 255, 40 * a / 255));
+      sheen(lx, 146, uw, 44, 22, 0, 0.6f, 80 * a / 255);
       text((int)lx + 20, 178, RGBA(20, 12, 16, a), 28, url);
     }
     text((int)lx, 222, with_alpha(DIM, a), 17, "(or scan the code) and send pictures and videos.");

@@ -1,15 +1,17 @@
-// The app's icons (ui/*.png): white glyphs on transparent, in the manner of iOS's symbols
-// (rounded 2 px strokes; a filled variant for a selected tab), rendered at exactly the size the Vita
-// draws them (the tab bar's at 30 px, the small ones at 22 px), so nothing is scaled. The app tints
-// them (vita2d_draw_texture_tint). Rendered by Chromium (Playwright).
+// The app's icons: white glyphs, in the manner of iOS's symbols (rounded 2 px strokes; a filled variant for
+// a selected tab), laid out on a square of 24. All in one sheet, ui/icons.png, each once, four times that
+// size: how much of each pixel it covers. The app makes the exact size it draws from there (src/app/ink.c)
+// and tints it, so nothing is ever stretched; most are drawn at 24 px, their lines whole pixels. Also
+// written: src/app/icon_table.h, the names, sizes and places. Rendered by Chromium (Playwright).
 //   node tools/make-ui-icons.mjs
 import { createRequire } from 'node:module';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
-const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'ui');
-mkdirSync(out, { recursive: true });
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+mkdirSync(join(root, 'ui'), { recursive: true });
 
 const S = 'fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"';
 const F = 'fill="#fff"';
@@ -48,6 +50,7 @@ const ICONS = {
   heart_fill: `<path d="M12 20 C5.5 15.5 2.8 12.4 2.8 8.7 C2.8 6 4.9 4 7.5 4 C9.4 4 11 5.1 12 6.6 C13 5.1 14.6 4 16.5 4 C19.1 4 21.2 6 21.2 8.7 C21.2 12.4 18.5 15.5 12 20 Z" ${F}/>`,
   info: `<circle cx="12" cy="12" r="9.3" ${S}/><path d="M12 11 v6" ${S} stroke-width="2.2"/><circle cx="12" cy="7.6" r="1.25" ${F}/>`,
   plus: `<path d="M12 4.5 V19.5 M4.5 12 H19.5" ${S} stroke-width="2.3"/>`,
+  check: `<path d="M4.8 12.6 L9.6 17.3 L19.2 6.8" ${Sw(2.6)}/>`,
   xmark: `<path d="M6 6 L18 18 M18 6 L6 18" ${S} stroke-width="2.3"/>`,
   more: `<circle cx="5.5" cy="12" r="1.8" ${F}/><circle cx="12" cy="12" r="1.8" ${F}/><circle cx="18.5" cy="12" r="1.8" ${F}/>`,
   film: `<rect x="3" y="4" width="18" height="16" rx="2.8" ${S}/><path d="M7.5 4 V20 M16.5 4 V20 M3 9.3 H7.5 M3 14.7 H7.5 M16.5 9.3 H21 M16.5 14.7 H21" ${S}/>`,
@@ -187,18 +190,75 @@ const FDS = {
 };
 for (const [k, v] of Object.entries(FDS)) { ICONS[k] = v; ICONS[k + '_l'] = v; }
 for (const k of ['kind_image', 'kind_clip', 'kind_camera', 'kind_book']) ICONS[k + '_l'] = ICONS[k];
-const SIZE = { big_search: 56, big_heart: 56, big_check: 56, big_stack: 56, big_tray: 56, big_book: 56, fd_classic: 40, fd_round: 40, fd_open: 40, fd_heart: 40, fd_star: 40, fd_stack: 40, fd_classic_l: 72, fd_round_l: 72, fd_open_l: 72, fd_heart_l: 72, fd_star_l: 72, fd_stack_l: 72, sec_sliders: 18, sec_play: 18, sec_lock: 18, sec_wifi: 18, sec_photos: 18, sec_book: 18, sec_xmark: 18, sec_heart: 18, sec_swipe: 18, kind_image: 28, kind_clip: 28, kind_camera: 28, kind_book: 28, kind_image_l: 36, kind_clip_l: 36, kind_camera_l: 36, kind_book_l: 36 };
-const TAB = ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill'];
-
-const browser = await chromium.launch();
-const page = await browser.newPage();
-const ONLY = process.argv.slice(2); // (names given: only those made again)
-for (const [name, body] of Object.entries(ICONS)) {
-  if (ONLY.length && !ONLY.includes(name)) continue;
-  const px = SIZE[name] || (TAB.includes(name) ? 30 : 22);
-  await page.setViewportSize({ width: px, height: px });
-  await page.setContent(`<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${px}" height="${px}">${body}</svg></body>`);
-  await page.screenshot({ path: join(out, `${name}.png`), omitBackground: true, clip: { x: 0, y: 0, width: px, height: px } });
+// (the heart of the big ones, a tap's and the PIN pad's: rounder, filling its square)
+ICONS.heart_big = `<path d="M12 23.9 C11.49 20.14 1.31 15.29 1.31 10.5 C1.31 7.39 3.37 4.82 6.74 4.82 C8.85 4.82 10.39 5.51 12 8.63 C13.61 5.51 15.15 4.82 17.26 4.82 C20.63 4.82 22.69 7.39 22.69 10.5 C22.69 15.29 12.51 20.14 12 23.9 Z" ${F}/>`;
+// (the size each is drawn at when nothing else is said: 24 for most)
+const SIZE = { heart_big: 96 };
+for (const k of ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill']) SIZE[k] = 30; // (the tab bar's)
+for (const k of Object.keys(ICONS)) {
+  if (k.startsWith('big_')) SIZE[k] = 56;
+  if (k.startsWith('sec_')) SIZE[k] = 18;
+  if (k.startsWith('fd_')) SIZE[k] = k.endsWith('_l') ? 72 : 40;
+  if (k.startsWith('kind_')) SIZE[k] = k.endsWith('_l') ? 36 : 30;
 }
+
+// ---- the sheet ----
+const CELL = 96, COLS = 12;
+const names = Object.keys(ICONS).sort(), drawn = [...new Set(names.map((n) => ICONS[n]))];
+const w = COLS * CELL, h = Math.ceil(drawn.length / COLS) * CELL;
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: w, height: h } });
+await page.setContent('<body style="margin:0;background:#000">' + drawn.map((d, k) =>
+  // (a mask is found by its id: each icon's own)
+  `<svg style="position:absolute;left:${(k % COLS) * CELL}px;top:${Math.floor(k / COLS) * CELL}px" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${CELL}" height="${CELL}">${d.replaceAll('id="m"', `id="m${k}"`).replaceAll('url(#m)', `url(#m${k})`)}</svg>`).join('') + '</body>');
+const shot = await page.screenshot();
 await browser.close();
-console.log(`${Object.keys(ICONS).length} icons in ui/`);
+
+// (white on black: a pixel's brightness is how much of it is covered. Kept as a grey PNG, a third the size)
+const chunks = [];
+let ihdr;
+for (let at = 8; at < shot.length;) {
+  const n = shot.readUInt32BE(at), type = shot.toString('latin1', at + 4, at + 8), body = shot.subarray(at + 8, at + 8 + n);
+  if (type === 'IHDR') ihdr = body;
+  if (type === 'IDAT') chunks.push(body);
+  at += n + 12;
+}
+const bpp = ihdr[9] === 6 ? 4 : 3, raw = inflateSync(Buffer.concat(chunks)), px = Buffer.alloc(w * h * bpp);
+if (ihdr.readUInt32BE(0) !== w || ihdr.readUInt32BE(4) !== h || ihdr[8] !== 8 || (ihdr[9] !== 6 && ihdr[9] !== 2)) throw new Error('an unexpected screenshot');
+for (let y = 0; y < h; y++) {
+  const f = raw[y * (w * bpp + 1)];
+  for (let x = 0; x < w * bpp; x++) {
+    const v = raw[y * (w * bpp + 1) + 1 + x], a = x >= bpp ? px[y * w * bpp + x - bpp] : 0, b = y ? px[(y - 1) * w * bpp + x] : 0, c = x >= bpp && y ? px[(y - 1) * w * bpp + x - bpp] : 0;
+    const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+    px[y * w * bpp + x] = v + [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][f];
+  }
+}
+const grey = Buffer.alloc((w + 1) * h);
+for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+  const v = px[(y * w + x) * bpp], up = y ? px[((y - 1) * w + x) * bpp] : 0;
+  if (x === 0) grey[y * (w + 1)] = 2; // (each row as what changed from the one above)
+  grey[y * (w + 1) + 1 + x] = v - up;
+}
+const crcs = Array.from({ length: 256 }, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+const chunk = (type, body) => {
+  const t = Buffer.concat([Buffer.from(type, 'latin1'), body]), n = Buffer.alloc(4), c = Buffer.alloc(4);
+  let crc = 0xffffffff;
+  for (const v of t) crc = crcs[(crc ^ v) & 255] ^ (crc >>> 8);
+  n.writeUInt32BE(body.length); c.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+  return Buffer.concat([n, t, c]);
+};
+const head = Buffer.alloc(13);
+head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; // (8 bits, grey)
+writeFileSync(join(root, 'ui', 'icons.png'), Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(grey, { level: 9 })), chunk('IEND', Buffer.alloc(0))]));
+
+writeFileSync(join(root, 'src', 'app', 'icon_table.h'), `// Made by tools/make-ui-icons.mjs, with ui/icons.png: each icon's name, the size it's drawn at when nothing
+// else is said, and its cell in the sheet (ICON_CELL px, ICON_COLS to a row). In order of their names.
+#define ICON_CELL ${CELL}
+#define ICON_COLS ${COLS}
+#define ICON_CELLS ${drawn.length}
+static const struct { const char *name; unsigned char px, cell; } ICONS[] = {
+${names.map((n) => `  {"${n}", ${SIZE[n] || 24}, ${drawn.indexOf(ICONS[n])}},`).join('\n')}
+};
+#define NICONS ((int)(sizeof ICONS / sizeof *ICONS))
+`);
+console.log(`${names.length} icons, ${drawn.length} drawings in ui/icons.png`);

@@ -55,7 +55,8 @@ static void draw_wheel(void) {
   if (wheel_tex) vita2d_draw_texture_tint(wheel_tex, cx - R, cy - R, hsv(0, 0, cfg.acc_v / 100.f));
   // the brightness slider
   const float sx = 420, sy = 180, sw = 30, sh = 220;
-  for (int k = 0; k < 22; k++) rrect(sx, sy + k * 10, sw, 11, k == 0 || k == 21 ? 6 : 0, hsv(cfg.acc_h, cfg.acc_s / 100.f, 1 - k / 21.f * 0.75f));
+  rrect_round(sx - 1, sy - 1, sw + 2, sh + 2, 9, with_alpha(TEXT, 60));
+  shade_box(sx, sy, sw, sh, 8, 0, sh, hsv(cfg.acc_h, cfg.acc_s / 100.f, 1), hsv(cfg.acc_h, cfg.acc_s / 100.f, 0.25f));
   float ky = sy + (1 - (cfg.acc_v - 25) / 75.f) * sh;
   rrect(sx - 6, ky - 4, sw + 12, 8, 4, TEXT);
   // the knob on the wheel
@@ -346,7 +347,7 @@ static void draw_settings(void) {
       float sq = held ? 2 : 0;
       glass(sx + sq, py + sq, SWW - 2 * sq, ph - 2 * sq, 0);
       float u = sw_at ? (frame_no - sw_at) / 14.0f : 1, pop = u < 1 ? 1 + 0.25f * sinf(u * 3.14159f) : 1;
-      circle(sx + 38, py + ph / 2, 24 * pop, ACC); circle(sx + 38, py + ph / 2 - 8, 15 * pop, RGBA(255, 255, 255, 50));
+      circle(sx + 38, py + ph / 2, 24 * pop, ACC); gloss(sx + 38, py + ph / 2, 24 * pop, RGBA(255, 255, 255, 80));
       // (the folder light, its heart dark: as the vault card's dark heart beside it)
       icon_sc("fd_heart", sx + 38, py + ph / 2 + 1, 0.95f * pop, RGBA(255, 242, 247, 255));
       heart(sx + 38, py + ph / 2 + 5.5f * pop, 7 * pop, with_alpha(BG, 255));
@@ -360,7 +361,7 @@ static void draw_settings(void) {
     }
     glass(px, py, pw, ph, 0);
     // (the accent as an avatar, a heart in it)
-    circle(px + 38, py + ph / 2, 24, ACC); circle(px + 38, py + ph / 2 - 8, 15, RGBA(255, 255, 255, 50));
+    circle(px + 38, py + ph / 2, 24, ACC); gloss(px + 38, py + ph / 2, 24, RGBA(255, 255, 255, 80));
     heart(px + 38, py + ph / 2 + 1, 8, with_alpha(BG, 255)); // (cut out in the background's colour)
     const char *vn = strrchr(cfg.vault, '/'); vn = vn ? vn + 1 : cfg.vault[0] ? cfg.vault : "Your vault";
     const float tw0 = 210; // (the words' room: the ring right after them, nothing wasted)
@@ -406,7 +407,7 @@ static void draw_settings(void) {
       int sct = -ORDER[k] - 1;
       { float g = 0.5f + 0.5f * sinf(frame_no * 0.05f + sct); // (each section's icon on a disc, a soft glow of the accent round it, pulsing; nothing changes size)
         float gy = y + hh - 16;
-        for (int k = 4; k >= 1; k--) circle(46, gy, 4 + k * 4, with_alpha(ACC, (int)((8 + 12 * g) * (5 - k) / 4))); // (no disc: only a glow behind the mark)
+        glow(46, gy, 24, with_alpha(ACC, (int)(24 + 34 * g))); // (no disc: only a glow behind the mark)
         icon(SECT_ICON[sct], 46, gy, ACC); }
       { // (its name in the accent, bold: drawn twice, a pixel apart)
         int sw = text_w(17, SECT[sct]) + 1;
@@ -503,7 +504,7 @@ static void draw_settings(void) {
         const float sw = 50, shh = 28, sx0 = 30 + set_slide + RW - 24 - sw, sy0 = y + 13;
         float kpos = fminf(1.12f, fmaxf(-0.12f, kp[r])), on_mix = fminf(1, fmaxf(0, kp[r]));
         rrect_round(sx0, sy0, sw, shh, shh / 2, mix_col(SURF2, ACC, on_mix));
-        rrect_round(sx0 + 2, sy0 + 1, sw - 4, shh * 0.45f, shh * 0.22f, with_alpha(TEXT, 18));
+        sheen(sx0, sy0, sw, shh, shh / 2, 0, 0.6f, 30);
         float kx = sx0 + shh / 2 + kpos * (sw - shh);
         circle(kx, sy0 + shh / 2 + 1.5f, shh / 2 - 3, RGBA(0, 0, 0, 80));
         circle(kx, sy0 + shh / 2, shh / 2 - 3, RGBA(250, 246, 248, 255));

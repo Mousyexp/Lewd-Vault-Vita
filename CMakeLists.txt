@@ -43,6 +43,8 @@ add_executable(${PROJECT_NAME} src/main.c
   src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/drive.c src/core/mediainfo.c src/core/cond.c
   src/core/threads.c src/media/image.c src/media/resize.c src/media/video.c src/media/vmem.c src/media/stream.c src/media/sfx.c
   src/third_party/qrcodegen.c)
+# (src/app/ink.c draws the letters itself, each at its exact size)
+target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
 # Google Drive: a build can carry a "TVs and Limited Input devices" key of the PC's Google Cloud project
 # (CI secrets; never in the repository). Without one, it's typed in once on the Vita.
 if(NOT "$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_ID}" STREQUAL "" AND NOT "$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET}" STREQUAL "")
@@ -164,138 +166,7 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sounds/slideshow.wav sounds/slideshow.wav
   FILE sounds/more.wav sounds/more.wav
   FILE sounds/start.wav sounds/start.wav
-  FILE ui/chev_l.png ui/chev_l.png
-  FILE ui/eco.png ui/eco.png
-  FILE ui/lock.png ui/lock.png
-  FILE ui/crown.png ui/crown.png
-  FILE ui/calendar.png ui/calendar.png
-  FILE ui/alert.png ui/alert.png
-  FILE ui/unlock.png ui/unlock.png
-  FILE ui/speaker.png ui/speaker.png
-  FILE ui/bell.png ui/bell.png
-  FILE ui/note.png ui/note.png
-  FILE ui/cloud.png ui/cloud.png
-  FILE ui/key.png ui/key.png
-  FILE ui/phone.png ui/phone.png
-  FILE ui/stopc.png ui/stopc.png
-  FILE ui/signout.png ui/signout.png
-  FILE ui/calc.png ui/calc.png
-  FILE ui/tlock.png ui/tlock.png
-  FILE ui/pulse.png ui/pulse.png
-  FILE ui/palette.png ui/palette.png
-  FILE ui/layers.png ui/layers.png
-  FILE ui/convert.png ui/convert.png
-  FILE ui/folder.png ui/folder.png
-  FILE ui/textsize.png ui/textsize.png
-  FILE ui/drop.png ui/drop.png
-  FILE ui/sdcard.png ui/sdcard.png
-  FILE ui/glow.png ui/glow.png
-  FILE ui/hash.png ui/hash.png
-  FILE ui/file_x.png ui/file_x.png
-  FILE ui/orphan.png ui/orphan.png
-  FILE ui/ruler.png ui/ruler.png
-  FILE ui/vf_fit.png ui/vf_fit.png
-  FILE ui/vf_fill.png ui/vf_fill.png
-  FILE ui/vf_orig.png ui/vf_orig.png
-  FILE ui/vf_width.png ui/vf_width.png
-  FILE ui/vf_stretch.png ui/vf_stretch.png
-  FILE ui/vo_land.png ui/vo_land.png
-  FILE ui/vo_port.png ui/vo_port.png
-  FILE ui/big_search.png ui/big_search.png
-  FILE ui/big_heart.png ui/big_heart.png
-  FILE ui/big_check.png ui/big_check.png
-  FILE ui/big_stack.png ui/big_stack.png
-  FILE ui/big_tray.png ui/big_tray.png
-  FILE ui/big_book.png ui/big_book.png
-  FILE ui/fd_classic.png ui/fd_classic.png
-  FILE ui/fd_round.png ui/fd_round.png
-  FILE ui/fd_open.png ui/fd_open.png
-  FILE ui/fd_heart.png ui/fd_heart.png
-  FILE ui/fd_star.png ui/fd_star.png
-  FILE ui/fd_stack.png ui/fd_stack.png
-  FILE ui/fd_classic_l.png ui/fd_classic_l.png
-  FILE ui/fd_round_l.png ui/fd_round_l.png
-  FILE ui/fd_open_l.png ui/fd_open_l.png
-  FILE ui/fd_heart_l.png ui/fd_heart_l.png
-  FILE ui/fd_star_l.png ui/fd_star_l.png
-  FILE ui/fd_stack_l.png ui/fd_stack_l.png
-  FILE ui/moon.png ui/moon.png
-  FILE ui/trash.png ui/trash.png
-  FILE ui/undo.png ui/undo.png
-  FILE ui/sec_sliders.png ui/sec_sliders.png
-  FILE ui/sec_play.png ui/sec_play.png
-  FILE ui/sec_lock.png ui/sec_lock.png
-  FILE ui/sec_wifi.png ui/sec_wifi.png
-  FILE ui/sec_photos.png ui/sec_photos.png
-  FILE ui/sec_book.png ui/sec_book.png
-  FILE ui/sec_xmark.png ui/sec_xmark.png
-  FILE ui/sec_heart.png ui/sec_heart.png
-  FILE ui/sec_swipe.png ui/sec_swipe.png
-  FILE ui/chev_r.png ui/chev_r.png
-  FILE ui/refresh.png ui/refresh.png
-  FILE ui/all.png ui/all.png
-  FILE ui/album.png ui/album.png
-  FILE ui/bookmark.png ui/bookmark.png
-  FILE ui/direction.png ui/direction.png
-  FILE ui/eraser.png ui/eraser.png
-  FILE ui/eye.png ui/eye.png
-  FILE ui/eye_off.png ui/eye_off.png
-  FILE ui/flame.png ui/flame.png
-  FILE ui/grid.png ui/grid.png
-  FILE ui/history.png ui/history.png
-  FILE ui/hourglass.png ui/hourglass.png
-  FILE ui/newest.png ui/newest.png
-  FILE ui/oldest.png ui/oldest.png
-  FILE ui/pages.png ui/pages.png
-  FILE ui/rotate.png ui/rotate.png
-  FILE ui/save.png ui/save.png
-  FILE ui/scroll.png ui/scroll.png
-  FILE ui/shuffle.png ui/shuffle.png
-  FILE ui/sparkle.png ui/sparkle.png
-  FILE ui/stack.png ui/stack.png
-  FILE ui/star.png ui/star.png
-  FILE ui/swipe.png ui/swipe.png
-  FILE ui/tap.png ui/tap.png
-  FILE ui/touchpad.png ui/touchpad.png
-  FILE ui/zoom.png ui/zoom.png
-  FILE ui/tag.png ui/tag.png
-  FILE ui/wifi.png ui/wifi.png
-  FILE ui/back.png ui/back.png
-  FILE ui/book.png ui/book.png
-  FILE ui/compass.png ui/compass.png
-  FILE ui/compass_fill.png ui/compass_fill.png
-  FILE ui/film.png ui/film.png
-  FILE ui/clip.png ui/clip.png
-  FILE ui/camera.png ui/camera.png
-  FILE ui/kind_image.png ui/kind_image.png
-  FILE ui/kind_image_l.png ui/kind_image_l.png
-  FILE ui/kind_clip.png ui/kind_clip.png
-  FILE ui/kind_clip_l.png ui/kind_clip_l.png
-  FILE ui/kind_camera.png ui/kind_camera.png
-  FILE ui/kind_camera_l.png ui/kind_camera_l.png
-  FILE ui/kind_book.png ui/kind_book.png
-  FILE ui/kind_book_l.png ui/kind_book_l.png
-  FILE ui/gear.png ui/gear.png
-  FILE ui/gear_fill.png ui/gear_fill.png
-  FILE ui/heart.png ui/heart.png
-  FILE ui/heart_fill.png ui/heart_fill.png
-  FILE ui/heart_big.png ui/heart_big.png
-  FILE ui/image.png ui/image.png
-  FILE ui/info.png ui/info.png
-  FILE ui/more.png ui/more.png
-  FILE ui/photos.png ui/photos.png
-  FILE ui/photos_fill.png ui/photos_fill.png
-  FILE ui/library.png ui/library.png
-  FILE ui/library_fill.png ui/library_fill.png
-  FILE ui/stats.png ui/stats.png
-  FILE ui/play.png ui/play.png
-  FILE ui/play_fill.png ui/play_fill.png
-  FILE ui/plus.png ui/plus.png
-  FILE ui/search.png ui/search.png
-  FILE ui/sliders.png ui/sliders.png
-  FILE ui/sort.png ui/sort.png
-  FILE ui/xmark.png ui/xmark.png
-  FILE ui/check.png ui/check.png
+  FILE ui/icons.png ui/icons.png
   FILE sites/danbooru.png sites/danbooru.png
   FILE sites/yandere.png sites/yandere.png
   FILE sites/konachan.png sites/konachan.png

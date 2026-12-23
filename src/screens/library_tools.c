@@ -629,11 +629,11 @@ static void draw_sort_sheet(void) {
     float r = (on ? 23 : 20) * (0.6f + 0.4f * e);
     circle(ix, iy + 2, r, RGBA(0, 0, 0, (int)(70 * e)));
     circle(ix, iy, r, with_alpha(SORT_COL[k], (int)(255 * e)));
-    circle(ix, iy - r * 0.32f, r * 0.6f, RGBA(255, 255, 255, (int)(40 * e))); // (glass light on top)
+    gloss(ix, iy, r, RGBA(255, 255, 255, (int)(90 * e))); // (glass light on top)
     icon_sc(SORT_ICONS[k], ix, iy, (on ? 1.35f : 1.2f) * (0.7f + 0.3f * e), RGBA(255, 255, 255, (int)(255 * e)));
     if (cur) { circle(ix + r * 0.74f, iy - r * 0.74f, 8, RGBA(90, 214, 120, 255)); icon("check", ix + r * 0.74f, iy - r * 0.74f, RGBA(20, 12, 16, 255)); }
-    int nw = text_w(12, SORTS[k]); if (nw > cw - 10) nw = cw - 10;
-    text_fit((int)(cx + (cw - nw) / 2), (int)(cy + 70), on ? TEXT : DIM, 12, SORTS[k], cw - 10);
+    int nw = text_w(12, SORTS[k]); if (nw > cw - 4) nw = cw - 4;
+    text_fit((int)(cx + (cw - nw) / 2), (int)(cy + 70), on ? TEXT : DIM, 12, SORTS[k], cw - 4);
     if (hit((int)cx, (int)cy, cw, ch)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
   // (the D-pad: across the two columns, and between rows)

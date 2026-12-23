@@ -41,7 +41,7 @@ static void vsrc_build(void) {
   pthread_mutex_lock(&vbmx);
   vsrc_built = 2; // (2: rebuilt, vsource_site's answers forgotten)
   // (the switcher's icons are kept by place: the places may have moved)
-  for (int k = 32; k < 32 + VSRC_MAX; k++) { if (site_tex[k]) release_tex(site_tex[k]); site_tex[k] = NULL; site_tex_tried[k] = 0; }
+  for (int k = 32; k < 32 + VSRC_MAX; k++) site_logo_forget(k);
   NVSRC = 0;
   for (int k = 0; k < NVSRC_BUILTIN; k++) if (!VSRC_BUILTIN[k].blocked) VSRC[NVSRC++] = VSRC_BUILTIN[k];
   for (int k = 0; k < nvs_added && NVSRC < VSRC_MAX - 2; k++) {
@@ -895,7 +895,7 @@ static void play_disc(float cx, float cy, float r, int pressed, unsigned at) {
   }
   circle(cx, cy + 2, r * sc, RGBA(0, 0, 0, 90));
   circle(cx, cy, r * sc, at ? mix_col(ACC, TEXT, 0.25f * (1 - pu)) : ACC);
-  circle(cx, cy - r * 0.3f * sc, r * 0.62f * sc, RGBA(255, 255, 255, 50));
+  gloss(cx, cy, r * sc, RGBA(255, 255, 255, 80));
   float lead = at ? 7 * sinf(pu * 3.14159f) : 0;
   vc_tri(cx - 3 + lead, cy, r * 0.5f * sc, RGBA(20, 12, 16, 255));
 }
@@ -950,10 +950,10 @@ static void draw_vb_detail(void) {
     // (Play, tapped: the pill swells and a glow runs out from it, the triangle leaps; then it plays)
     float pu = b == 0 && vbd_play_at ? fminf(1, (frame_no - vbd_play_at) / (float)PLAY_POP) : 0;
     float sw2 = b == 0 && vbd_play_at ? 6 * sinf(pu * 3.14159f) : 0;
-    if (b == 0 && vbd_play_at) for (int g = 3; g >= 1; g--) rrect_round(bx - g * 5 * pu - sw2, by + lift - g * 5 * pu - sw2, bw + g * 10 * pu + 2 * sw2, 44 + g * 10 * pu + 2 * sw2, 22 + g * 5 * pu + sw2, with_alpha(ACC, (int)(60 * (1 - pu) / g)));
+    if (b == 0 && vbd_play_at) glow_box(bx - sw2, by + lift - sw2, bw + 2 * sw2, 44 + 2 * sw2, 22 + sw2, 4 + 20 * pu, with_alpha(ACC, (int)(110 * (1 - pu))));
     rrect_round(bx - sw2, by + 3 + lift - sw2, bw + 2 * sw2, 44 + 2 * sw2, 22 + sw2, RGBA(0, 0, 0, 90));
     rrect_round(bx - sw2, by + lift - sw2, bw + 2 * sw2, 44 + 2 * sw2, 22 + sw2, b == 0 && vbd_play_at ? mix_col(bg, TEXT, 0.3f * (1 - pu)) : bg);
-    rrect_round(bx + 3 - sw2, by + 2 + lift - sw2, bw - 6 + 2 * sw2, 16, 8, RGBA(255, 255, 255, 30));
+    sheen(bx - sw2, by + lift - sw2, bw + 2 * sw2, 44 + 2 * sw2, 22 + sw2, 0, 0.6f, 44);
     if (b == 0) vc_tri(bx + 26 + 8 * sinf(pu * 3.14159f), by + 22 + lift, 10, RGBA(20, 12, 16, 255));
     text(bx + (b == 0 ? 44 : 18), by + 29 + lift, b == 0 ? RGBA(20, 12, 16, 255) : TEXT, 16, bl[b]);
     if (on) focus_ring(bx, by + lift, bw, 44);
@@ -1153,11 +1153,12 @@ static void draw_vb_quick(void) {
   if (t) draw_cover_round(t, px + 16, py + 14, 120, 68, 10, RGBA(255, 255, 255, (int)(255 * vis)));
   else rrect(px + 16, py + 14, 120, 68, 10, SURF);
   char tt[160]; vb_title_of(p, tt, sizeof tt); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
-  text_fade(150, (int)py + 42, TEXT, 18, tt, pw - 150, mix_col(SURF2, ACC, 0.32f), 2);
+  const int tx = (int)px + 150; // (beside its picture)
+  text_fade(tx, (int)py + 42, TEXT, 18, tt, pw - 166, mix_col(SURF2, ACC, 0.32f), 2);
   { char sub[80] = ""; int site = vsource_site(vb_src);
     if (p->duration > 0) snprintf(sub, sizeof sub, "%d:%02d  \xc2\xb7  %s", p->duration / 60, p->duration % 60, site >= 0 ? LV_SITES[site].name : "");
     else snprintf(sub, sizeof sub, "%s", site >= 0 ? LV_SITES[site].name : "");
-    text(150, (int)py + 66, DIM, 13, sub); }
+    text(tx, (int)py + 66, DIM, 13, sub); }
   // (the actions: each slides in a moment after the one above)
   for (int i = 0; i < n; i++) {
     float ie = fminf(1, fmaxf(0, (frame_no - vbq_at - 3 - i * 2) / 12.0f)); ie = 1 - (1 - ie) * (1 - ie);
@@ -1180,7 +1181,7 @@ static void draw_vb_quick(void) {
 static void draw_videos(void) {
   if (!VROWS[0].title) vrows_for(vb_src); // (the rows not made yet: this source's)
   Input vb_keep = in; // (All's window open: the page under it gets no input)
-  if (vb_all_row >= 0 || vbq_on) { memset(&in, 0, sizeof in); in.now = vb_keep.now; }
+  if (vb_all_row >= 0 || vbq_on) { memset(&in, 0, sizeof in); in.now = vb_keep.now; ring_off = 1; }
   // (a touch: across a row, or up and down the page, whichever it moves along first)
   if (!in.touching) vb_lock = 0;
   else if (!vb_lock && (fabsf((float)(in.tx - in.down_x)) > 12 || fabsf((float)(in.ty - in.down_y)) > 12)) vb_lock = fabsf((float)(in.tx - in.down_x)) > fabsf((float)(in.ty - in.down_y)) ? 1 : 2;
@@ -1191,7 +1192,7 @@ static void draw_videos(void) {
     if (frame_no - seen > 2) { pthread_mutex_lock(&vbmx); pthread_cond_broadcast(&vbcv); pthread_mutex_unlock(&vbmx); }
     seen = frame_no;
   }
-  if (vbd_on) { draw_vb_detail(); draw_bar(); in = vb_keep; return; } // (a video's overview, over the page)
+  if (vbd_on) { ring_off = 0; draw_vb_detail(); draw_bar(); in = vb_keep; return; } // (a video's overview, over the page)
   int nup = upnext_n();
   if (vb_row > VB_ROWS || (vb_row == VB_ROWS && !nup)) vb_row = 0;
   vita2d_draw_rectangle(0, 0, W, H, RGBA(8, 6, 10, 255));
@@ -1402,7 +1403,7 @@ static void draw_videos(void) {
           if (cw > 170) continue;
           if (cx + cw > px0 + 40) { cx = 30; cy += 30; lines++; if (lines >= maxl) break; }
           rrect(cx, cy, cw, 24, 12, with_alpha(TEXT, 26));
-          rrect(cx + 1, cy + 1, cw - 2, 10, 5, with_alpha(TEXT, 14));
+          sheen(cx, cy, cw, 24, 12, 1, 0.6f, 22);
           text(cx + 10, cy + 17, DIM, 12, t);
           cx += cw + 6;
         } }
@@ -1414,7 +1415,7 @@ static void draw_videos(void) {
       if (hp_at && frame_no - hp_at >= PLAY_POP) { int rr = hp_r, kk = hp_k; hp_at = 0; vb_play(rr, kk); in = vb_keep; return; }
       int pressed = !hp_at && in.touching && hypotf(in.tx - pcx, in.ty - pcy) < pr + 6;
       float br = 0.5f - 0.5f * cosf(frame_no * 6.2832f / 180.0f); // (a slow breath, three seconds)
-      for (int g = 4; g >= 1; g--) circle(pcx, pcy, pr + g * 4, with_alpha(ACC, (int)((10 + 10 * br) / g)));
+      glow(pcx, pcy, pr + 22, with_alpha(ACC, (int)(80 + 60 * br)));
       play_disc(pcx, pcy, pr, pressed, hp_at);
       { // (watched part way: "Resume" and where, a bar of how far under it)
         int w = wres_find(wres_key(&hr->p[hk])); char pl[32] = "Play";
@@ -1470,7 +1471,7 @@ static void draw_videos(void) {
   vb_plan(hh);
 
   draw_bar();
-  in = vb_keep;
+  in = vb_keep; ring_off = 0;
   if (vb_all_row >= 0) draw_vb_all();
   else if (vbq_on) draw_vb_quick();
 }
@@ -1486,7 +1487,7 @@ static void draw_vb_all(void) {
   int wx = 24, wy = 18 + (int)((1 - e) * 60), ww = W - 48, wh = H - 36;
   rrect(wx, wy + 4, ww, wh, 24, RGBA(0, 0, 0, 100));
   rrect(wx, wy, ww, wh, 24, with_alpha(SURF, 250));
-  rrect(wx + 2, wy + 2, ww - 4, 56, 22, with_alpha(TEXT, 8));
+  sheen(wx, wy, ww, wh, 24, 1, 76.0f / wh, 16);
   icon("grid", wx + 30, wy + 30, ACC);
   text(wx + 52, wy + 38, TEXT, 21, VROWS[r].title);
   // ✕: a round glass button with the ○ key's badge, squeezed under a finger, a ring as it closes
@@ -1496,7 +1497,7 @@ static void draw_vb_all(void) {
     circle(xc, yc + 2, r * sc + 1, RGBA(0, 0, 0, 70));
     circle(xc, yc, r * sc, with_alpha(TEXT, 34));
     circle(xc, yc, r * sc - 1.5f, mix_col(SURF2, ACC, pressed ? 0.45f : 0.22f));
-    circle(xc, yc - r * 0.36f, r * 0.6f * sc, with_alpha(TEXT, 16)); // (light from above)
+    gloss(xc, yc, r * sc, with_alpha(TEXT, 50)); // (light from above)
     icon_sc("xmark", xc, yc, 1.15f * sc, TEXT);
     text(wx + ww - 40 - 22 - text_w(13, "\u25cb Close") - 10, wy + 36, FAINT, 13, "\u25cb Close");
     if ((in.tap && hypotf(in.tap_x - xc, in.tap_y - yc) < r + 10) || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_CLOSE); vb_all_row = -1; in.tap = 0; in.pressed = 0; return; } }

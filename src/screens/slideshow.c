@@ -502,7 +502,7 @@ static void draw_show_plan(void) {
     rrect(bx - 5 - pulse * 3, by - 5 - pulse * 3, bw + 10 + pulse * 6, SB_H + 10 + pulse * 6, (SB_H + 10) / 2, with_alpha(ACC, (int)(40 + 40 * pulse)));
     rrect(bx + sq, by + 3 + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2, RGBA(0, 0, 0, 70));
     rrect(bx + sq, by + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2, pressed ? mix_col(ACC, RGBA(0, 0, 0, 255), 0.15f) : ACC);
-    rrect(bx + 4 + sq, by + 3 + sq, bw - 8 - sq * 2, 19 - sq, 10, RGBA(255, 255, 255, pressed ? 14 : 28)); // (a glassy top)
+    sheen(bx + sq, by + sq, bw - sq * 2, SB_H - sq * 2, SB_H / 2.0f, 1, 0.6f, pressed ? 24 : 48); // (a glassy top)
     // (the shine: a slanted band sweeping the whole button quickly, every two seconds or so)
     float sh = fmodf(frame_no * 9.0f, bw + 900) - 60;
     if (sh > -40 && sh < bw + 20) {
@@ -524,7 +524,7 @@ static void draw_show_plan(void) {
       int ex = cx + 22 + bw, pressed = in.touching && in.tx >= ex && in.tx < ex + bw && in.ty >= by && in.ty < by + SB_H, pd = pressed ? 2 : 0;
       rrect(ex, by + 3, bw, SB_H, SB_H / 2, RGBA(0, 0, 0, 80));
       rrect(ex, by + pd, bw, SB_H, SB_H / 2, RGBA(214, 96, 136, 225));
-      rrect(ex + 3, by + 2 + pd, bw - 6, 20, 10, RGBA(255, 220, 232, pressed ? 50 : 95));
+      sheen(ex, by + pd, bw, SB_H, SB_H / 2, 1, 0.6f, pressed ? 60 : 110);
       rrect(ex + 10, by + SB_H - 6 + pd, bw - 20, 2, 1, RGBA(255, 255, 255, 70));
       // (its button as on the pad: a black disc with the pink square in it)
       int tw2 = text_w(16, "End session"), gx2 = ex + bw / 2 - (tw2 + 34) / 2;
@@ -568,7 +568,7 @@ static void draw_show_plan(void) {
       if (in.tap && hypotf(in.tap_x - bcx, in.tap_y - bcy) < 19 + 10) pop_at[k & 15][b] = frame_no ? frame_no : 1;
       circle(bcx, bcy + 1.5f, r, RGBA(0, 0, 0, 70));
       circle(bcx, bcy, r, pressed ? with_alpha(ACC, 200) : mix_col(SURF2, ACC, on ? 0.30f : 0.10f));
-      circle(bcx, bcy - r * 0.35f, r * 0.62f, with_alpha(TEXT, pressed ? 30 : 14)); // (light from above)
+      gloss(bcx, bcy, r, with_alpha(TEXT, pressed ? 70 : 36)); // (light from above)
       unsigned gc = pressed ? RGBA(20, 12, 16, 255) : (on ? TEXT : DIM);
       if (numeric) text_center((int)bcx, (int)bcy + 8, gc, 22, b ? "+" : "−");
       else icon(b ? "chev_r" : "chev_l", bcx, bcy, gc);

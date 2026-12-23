@@ -1636,7 +1636,7 @@ static int draw_qm(float scroll) {
   if (my + mh > H - 10) my = H - 10 - mh;
   rrect(mx - 1, my + 3, mw + 2, mh, 18, RGBA(0, 0, 0, (int)(110 * t)));
   rrect(mx, my, mw, mh, 18, with_alpha(SURF, (int)(250 * t)));
-  rrect(mx + 2, my + 2, mw - 4, mh * 0.4f, 16, with_alpha(TEXT, (int)(10 * t)));
+  sheen(mx, my, mw, mh, 18, 1, 0.5f, (int)(20 * t));
   const LvPost *pp = &posts[qm_post];
   int saved = is_saved(pp);
   const char *lab[2] = {saved ? "Saved" : is_saving(pp) ? "Saving…" : "Save", "Find similar"};
@@ -1971,12 +1971,12 @@ static int kind_buttons(int x, int y, int active) {
     int bx = x + k * (s + gap);
     rrect(bx, y + 2, s, s, 13, RGBA(0, 0, 0, 70));
     rrect(bx, y, s, s, 13, SURF2);
-    rrect(bx + 2, y + 2, s - 4, s * 0.42f, 11, with_alpha(TEXT, 14));
+    sheen(bx, y, s, s, 13, 1, 0.55f, 24);
   }
   if (active >= 0 && active < 4) { // (the well, where it is on its way)
     float bx = x + well * (s + gap);
     rrect(bx, y, s, s, 13, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
-    rrect(bx + 1, y + 1, s - 2, s * 0.4f, 11, RGBA(0, 0, 0, 70));
+    shade_box(roundf(bx) + 1, y + 1, s - 2, s - 2, 15, 1, s * 0.5f, RGBA(0, 0, 0, 100), 0);
     rrect(bx + 6, y + s - 3, s - 12, 1.5f, 0.75f, with_alpha(ACC, 160));
   }
   for (int k = 0; k < 4; k++) {
@@ -2332,7 +2332,7 @@ static void draw_own_window(void) {
   const int ww = 640, wh = 420, wx = (W - ww) / 2, wy = (H - wh) / 2 + (int)(rise * rise * 40); // (it rises in)
   rrect(wx, wy + 4, ww, wh, 24, RGBA(0, 0, 0, 90));
   rrect(wx, wy, ww, wh, 24, SURF);
-  rrect(wx + 2, wy + 2, ww - 4, 60, 22, with_alpha(TEXT, 8));
+  sheen(wx, wy, ww, wh, 24, 1, 80.0f / wh, 16);
   icon("plus", wx + 32, wy + 32, ACC);
   text(wx + 54, wy + 40, TEXT, 21, "Your own source");
   text(wx + 24, wy + 82, DIM, 14, "Any site that answers like one of these: its name, its address, how it answers.");
@@ -2483,22 +2483,51 @@ static float sites_scroll;
 // (the icons by slot: the sites 0-30, the add tile 31, the video sources 32-63, the comics' 64-95, the sites past 30 from 96)
 // (the sites from the 32nd on: slots 96 and up)
 #define SITE_SLOT(k) ((k) < 31 ? (k) : 96 + (k) - 31)
-static vita2d_texture *site_tex[96 + LV_MAX_SITES];
-static int site_tex_tried[96 + LV_MAX_SITES];
-static vita2d_texture *site_icon_named(int slot, const char *name) {
+// The logos (app0:sites/, 112 px), each made at the very size it's shown: LOGO_BIG in the sites window, about
+// half that on a chip or a pill. (In main memory: 20 KB, not a 256 KB granule of video memory, each.)
+#define LOGO_BIG 70
+static struct { vita2d_texture *t[2]; short px[2]; } site_logo[96 + LV_MAX_SITES]; // (big, small; px 0: not tried yet)
+static vita2d_texture *load_logo(const char *name, int px) {
+  char path[96];
+  snprintf(path, sizeof path, "app0:sites/%s.png", name);
+  size_t n = 0;
+  uint8_t *b = lv_read_all(path, NULL, &n);
+  LvPixels p = {0};
+  int bad = !b || lv_decode(b, n, 4096, 4096, &p) != 0 || !p.rgba;
+  free(b);
+  if (bad) return NULL;
+  LvPixels o = {.rgba = malloc((size_t)px * px * 4), .w = px, .h = px};
+  vita2d_texture *t = NULL;
+  if (o.rgba && p.w > px && p.h > px) {
+    // (each colour counts for as much as it's seen: what's see-through would show as a dark rim)
+    for (uint8_t *q = p.rgba, *end = q + (size_t)p.w * p.h * 4; q < end; q += 4) for (int c = 0; c < 3; c++) q[c] = (uint8_t)((q[c] * q[3] + 127) / 255);
+    if (!lv_shrink(p.rgba, (size_t)p.w * 4, p.w, p.h, o.rgba, (size_t)px * 4, px, px)) {
+      for (uint8_t *q = o.rgba, *end = q + (size_t)px * px * 4; q < end; q += 4) for (int c = 0; c < 3 && q[3]; c++) { int v = q[c] * 255 / q[3]; q[c] = (uint8_t)(v > 255 ? 255 : v); }
+      t = upload(&o);
+    }
+  } else t = upload(&p);
+  free(o.rgba); free(p.rgba);
+  return t;
+}
+// slot's logo, px across: NULL while it's still to come (*wait 1), or when there's none (0)
+static vita2d_texture *site_icon_named(int slot, const char *name, int px, int *wait) {
+  *wait = 0;
   if (slot < 0 || slot >= 96 + LV_MAX_SITES || !name) return NULL;
   // (three new ones a frame at most: a window of forty fills in over a few frames, none of them late)
   static unsigned frame; static int loads;
   if (frame != frame_no) { frame = frame_no; loads = 0; }
-  if (!site_tex_tried[slot] && loads >= 3) return NULL;
-  if (!site_tex_tried[slot]) {
+  const int k = px < LOGO_BIG * 3 / 4;
+  if (site_logo[slot].px[k] != px) {
+    if (loads >= 3) { *wait = 1; return NULL; }
     loads++;
-    site_tex_tried[slot] = 1;
-    char p[96];
-    snprintf(p, sizeof p, "app0:sites/%s.png", name);
-    site_tex[slot] = load_png_small(p); // (main memory: 50 KB, not a 256 KiB granule each)
+    release_tex(site_logo[slot].t[k]);
+    site_logo[slot].px[k] = (short)px;
+    site_logo[slot].t[k] = load_logo(name, px);
   }
-  return site_tex[slot];
+  return site_logo[slot].t[k];
+}
+static void site_logo_forget(int slot) { // (another source has its place)
+  for (int k = 0; k < 2; k++) { release_tex(site_logo[slot].t[k]); site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = 0; }
 }
 // a site of its own, with no picture: a rounded square in a colour from its name, its first letter
 static void draw_letter_icon(int x, int y, int sz, const char *name) {
@@ -2506,20 +2535,26 @@ static void draw_letter_icon(int x, int y, int sz, const char *name) {
   for (const char *p = name; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
   unsigned col = RGBA(90 + h % 120, 70 + (h >> 8) % 110, 110 + (h >> 16) % 120, 255);
   rrect(x, y, sz, sz, sz / 4, col);
-  rrect(x, y, sz, sz / 2, sz / 4, with_alpha(TEXT, 30));
+  sheen(x, y, sz, sz, sz / 4, 1, 0.7f, 50);
   char l[2] = {(char)toupper((unsigned char)name[0]), 0};
   text_center(x + sz / 2, y + sz / 2 + sz / 5, TEXT, sz / 2, l);
+}
+// a source's logo, px across, its top left corner at x, y; a: of 255
+static void draw_logo(int slot, const char *ic, const char *name, float x, float y, int px, int a) {
+  int wait;
+  vita2d_texture *t = site_icon_named(slot, ic, px, &wait);
+  x = roundf(x); y = roundf(y);
+  if (t) { const float sc = px / (float)vita2d_texture_get_width(t); vita2d_draw_texture_tint_scale(t, x, y, sc, sc, RGBA(255, 255, 255, a)); }
+  else if (!wait) draw_letter_icon((int)x, (int)y, px, name);
 }
 // The source's button at the top of the Browser's pages: its logo always first, then its name; a name
 // too long for the room fades out at the end rather than pushing the logo off. Returns its width.
 static int source_chip(int x, int y, int h, int slot, const char *ic, const char *name, int maxw, unsigned bg, unsigned fg) {
-  vita2d_texture *logo = site_icon_named(slot, ic);
   const int fs = 17, isz = h - 10;
   int nw = text_w(fs, name), w = 6 + isz + 10 + nw + 30;
   if (w > maxw) w = maxw;
   rrect(x, y, w, h, h / 2, bg);
-  if (logo) vita2d_draw_texture_scale(logo, x + 5, y + 5, isz / 112.0f, isz / 112.0f);
-  else draw_letter_icon(x + 5, y + 5, isz, name);
+  draw_logo(slot, ic, name, x + 5, y + 5, isz, 255);
   int tx = x + 5 + isz + 9, room = x + w - 28 - tx;
   if (room > 8) {
     vita2d_set_clip_rectangle(tx, y, tx + room, y + h);
@@ -2681,7 +2716,7 @@ static void pill_switch(int key, float x, float y, float w, float h, int on) {
   kp[key] += kv[key] * ft;
   float kpos = fminf(1.12f, fmaxf(-0.12f, kp[key])), mixv = fminf(1, fmaxf(0, kp[key]));
   rrect_round(x, y, w, h, h / 2, mix_col(SURF, ACC, mixv));
-  rrect_round(x + 2, y + 1, w - 4, h * 0.45f, h * 0.22f, with_alpha(TEXT, 18));
+  sheen(x, y, w, h, h / 2, 0, 0.6f, 30);
   float kx = x + h / 2 + kpos * (w - h);
   circle(kx, y + h / 2 + 1.5f, h / 2 - 3, RGBA(0, 0, 0, 80));
   circle(kx, y + h / 2, h / 2 - 3, RGBA(250, 246, 248, 255));
@@ -2761,8 +2796,7 @@ static void draw_sites_sheet(void) {
     circle(xcx, xcy + 2, pr + 1, RGBA(0, 0, 0, 90));                                 // (its shadow)
     circle(xcx, xcy, pr + 1, with_alpha(TEXT, 34));                                 // (a faint rim)
     circle(xcx, xcy, pr, with_alpha(mix_col(SURF2, ACC, 0.22f), 240));              // (the glass)
-    for (int k = 0; k < 3; k++) circle(xcx, xcy - pr * (0.28f + k * 0.08f), pr * (0.62f - k * 0.14f), with_alpha(TEXT, 10)); // (light from above)
-    circle(xcx - pr * 0.36f, xcy - pr * 0.42f, pr * 0.16f, with_alpha(TEXT, 40));  // (a glint)
+    gloss(xcx, xcy, pr, with_alpha(TEXT, 50));                                     // (light from above)
     icon("xmark", xcx, xcy + 1, TEXT);
   }
   if (frame_no - sh_open < 3) in.tap = 0; // (the tap that opened it isn't one outside it)
@@ -2802,7 +2836,7 @@ static void draw_sites_sheet(void) {
     if (bx < room_l + 8) bx = room_l + 8; // (a long label: kept off the pill)
     rrect_round(bx, by + 2, bw, bh, bh / 2.0f, RGBA(0, 0, 0, 70));
     rrect_round(bx, by, bw, bh, bh / 2.0f, SURF2);
-    rrect_round(bx + bh * 0.3f, by + 2, bw - bh * 0.6f, bh * 0.4f, bh * 0.2f, with_alpha(TEXT, 14));
+    sheen(bx, by, bw, bh, bh / 2.0f, 0, 0.55f, 24);
     if (check_left > 0) spinner(bx + 24, by + bh / 2, 8); else icon("refresh", bx + 24, by + bh / 2, TEXT);
     text(bx + 42, by + bh / 2 + 6, TEXT, 15, cl);
     if (hit(bx, by - 4, bw, bh + 8) || (in.pressed & SCE_CTRL_TRIANGLE)) { check_sources(vt); in.tap = 0; in.pressed &= ~SCE_CTRL_TRIANGLE; }
@@ -2831,12 +2865,9 @@ static void draw_sites_sheet(void) {
     else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; cur = site == cfg.site; slot = SITE_SLOT(site); }
     rrect(x, y, tw, th, 18, on ? SURF2 : with_alpha(SURF2, 140));
     if (on) focus_ring(x, y, tw, th);
-    vita2d_texture *t = site_icon_named(slot, ic);
-    int isz = 70;
-    if (t) vita2d_draw_texture_tint_scale(t, x + tw / 2 - isz / 2, y + 10, isz / 112.0f, isz / 112.0f, blocked ? RGBA(255, 255, 255, 110) : RGBA(255, 255, 255, 255));
-    else draw_letter_icon(x + tw / 2 - isz / 2, y + 10, isz, name);
+    draw_logo(slot, ic, name, x + tw / 2 - LOGO_BIG / 2, y + 10, LOGO_BIG, blocked ? 110 : 255);
     text_fit(x + 10, y + 100, cur ? ACC : TEXT, 15, name, tw - 20);
-    if (about) text_fit(x + 10, y + 122, FAINT, 12, about, tw - 20);
+    if (about) text_fit(x + 10, y + 122, FAINT, 12, about, tw - 16);
     if (cur) { circle(x + tw - 16, y + 16, 10, ACC); text_center(x + tw - 16, y + 21, RGBA(20, 12, 16, 255), 13, "✓"); }
     if (vt == 1 && !add && vsrc_is_added(k)) { rrect(x + 8, y + 8, 50, 20, 10, RGBA(0, 0, 0, 160)); text_center(x + 33, y + 23, DIM, 12, "\u25a1 off"); }
     // (an image site, not a booru: said so on its tile)
@@ -3423,7 +3454,7 @@ static void draw_web(void) {
       int pw = text_w(12, "Saved") + 38;
       rrect(x + 7, y + 9, pw, 26, 13, RGBA(0, 0, 0, 110));
       rrect(x + 6, y + 7, pw, 26, 13, with_alpha(mix_col(SURF2, ACC, 0.35f), 225));
-      rrect(x + 8, y + 8, pw - 4, 11, 6, with_alpha(TEXT, 26)); // (light on its top)
+      sheen(x + 6, y + 7, pw, 26, 13, 1, 0.6f, 40); // (light on its top)
       circle(x + 19, y + 20, 9, ACC);
       icon("check", x + 19, y + 20, RGBA(20, 12, 16, 255));
       text(x + 32, y + 25, TEXT, 12, "Saved");
@@ -4252,7 +4283,7 @@ static void wv_save_pill_draw(int chrome) {
   // (round glass: a shadow, its colour (the accent; saved: glass with a check), light from above, a rim)
   circle(cx, cy + 3, r + 1, RGBA(0, 0, 0, a / 3));
   circle(cx, cy, r, saved ? with_alpha(mix_col(SURF2, ACC, 0.25f), a * 220 / 255) : with_alpha(ACC, a));
-  circle(cx, cy - r * 0.32f, r * 0.68f, with_alpha(RGBA(255, 255, 255, 255), a / 6));
+  gloss(cx, cy, r, RGBA(255, 255, 255, a / 3));
   unsigned ink = saved ? with_alpha(TEXT, a) : RGBA(20, 12, 16, a);
   if (going) spinner((int)cx, (int)cy - 6, 11);
   else if (saved) { icon("check", cx, cy - 7, with_alpha(ACC, a)); }
@@ -4530,7 +4561,7 @@ static void draw_webview(void) {
       if (l1) {
         int fav = fav_find(0, p->page) >= 0;
         rrect(x1, 12, w1, 38, 19, fav ? with_alpha(ACC, a) : with_alpha(SURF2, a));
-        rrect_round(x1 + 4, 13, w1 - 8, 15, 7.5f, with_alpha(TEXT, a / 14)); // (glass light along its top)
+        sheen(x1, 12, w1, 38, 19, 1, 0.6f, a / 7); // (glass light along its top)
         text(x1 + 14, 37, fav ? RGBA(20, 12, 16, a) : with_alpha(TEXT, a), 16, l1);
         tri_badge(x1 + w1 - 15, 31, 10, a); // (△ on the pad: the same)
       }

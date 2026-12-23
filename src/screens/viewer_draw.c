@@ -250,7 +250,7 @@ static void draw_viewer(void) {
     if (vc_locked && frame_no - vc_lock_seen < 120) {
       float hf = hold_from ? fminf(1, (frame_no - hold_from) / 60.0f) : 0;
       circle(VC_LOCK_X, VC_LOCK_Y, 22, RGBA(0, 0, 0, 170));
-      for (int d2 = 0; d2 < (int)(40 * hf); d2++) { float an = -1.5708f + d2 / 40.0f * 6.2832f; circle(VC_LOCK_X + cosf(an) * 24, VC_LOCK_Y + sinf(an) * 24, 2, ACC); }
+      arc(VC_LOCK_X, VC_LOCK_Y, 24, 2, 0, hf, ACC);
       padlock(VC_LOCK_X, VC_LOCK_Y - 1, 0, TEXT);
       text(VC_LOCK_X + 32, VC_LOCK_Y + 5, DIM, 13, "Hold to unlock");
     }
@@ -439,7 +439,7 @@ static void draw_viewer(void) {
       float hx = VH_HEART_X, hy = VH_HEART_Y, hr = 25 * (1 + (sc - 1) * 0.4f);
       circle(hx, hy + 3, hr + 1, RGBA(0, 0, 0, a / 3));
       circle(hx, hy, hr, nl ? with_alpha(mix_col(ACC, RGBA(255, 90, 140, 255), 0.5f), a) : with_alpha(mix_col(SURF2, ACC, 0.2f), a * 200 / 255));
-      circle(hx, hy - hr * 0.32f, hr * 0.64f, RGBA(255, 255, 255, a / 6));
+      gloss(hx, hy, hr, RGBA(255, 255, 255, a / 3));
       heart(hx, hy + 1, 11 * sc, nl ? RGBA(255, 255, 255, a) : with_alpha(TEXT, a));
       if (pu < 1) { // (small hearts bursting from the button)
         float e = ob_out(pu * 1.4f);

@@ -145,12 +145,11 @@ static void cel_watch(void) {
 }
 // (an icon squeezed across and up and down on its own: a badge turning, blinking)
 static void icon_xy(const char *name, float cx, float cy, float sx, float sy, unsigned col) {
-  vita2d_texture *t = ui_icon(name);
-  if (!t || sx <= 0.01f || sy <= 0.01f) return;
-  if (fabsf(sx - 1) < 0.015f && fabsf(sy - 1) < 0.015f) { float w = vita2d_texture_get_width(t), h = vita2d_texture_get_height(t); vita2d_draw_texture_tint(t, (int)(cx - w / 2), (int)(cy - h / 2), col); return; }
-  float w = vita2d_texture_get_width(t) * sx, h = vita2d_texture_get_height(t) * sy;
-  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  vita2d_draw_texture_tint_scale(t, cx - w / 2, cy - h / 2, sx, sy, col);
+  int k = icon_find(name);
+  if (k < 0 || sx <= 0.01f || sy <= 0.01f) return;
+  const float px = ICONS[k].px;
+  if (fabsf(sx - 1) < 0.015f && fabsf(sy - 1) < 0.015f) icon_at(k, 0, cx, cy, px, col);
+  else icon_moving(k, 0, cx, cy, px * sx, px * sy, col);
 }
 static float cel_rnd(int k, int salt) { unsigned h = (unsigned)(k * 2654435761u) ^ (unsigned)(salt * 40503u); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; return (h & 65535) / 65535.0f; }
 static float back_out(float p) { const float s = 1.70158f * 1.3f; return 1 + (s + 1) * powf(p - 1, 3) + s * powf(p - 1, 2); }
@@ -322,8 +321,8 @@ static void cel_fx(int fx, int back, float cx, float cy, float age, int a, float
     case FX_RADAR: // (a sweep going round, pings lighting up where it passes)
       if (!back || age > 210) break;
       { float o = fminf(1, age / 20.0f) * (age > 170 ? 1 - (age - 170) / 40.0f : 1), sw = age * 0.09f;
-        for (int r = 1; r <= 3; r++) for (int s = 0; s < 60; s++) { float an = s * 6.2832f / 60; circle(cx + cosf(an) * r * 34, cy + sinf(an) * r * 34, 1, with_alpha(ACC, (int)(a * o * 0.35f))); }
-        for (int s = 0; s < 14; s++) { float an = sw - s * 0.06f; for (int q = 2; q < 20; q++) circle(cx + cosf(an) * q * 5.4f, cy + sinf(an) * q * 5.4f, 1.6f, with_alpha(ACC, (int)(a * o * 0.5f * (1 - s / 14.0f)))); }
+        for (int r = 1; r <= 3; r++) ring(cx, cy, r * 34, 0.8f, with_alpha(ACC, (int)(a * o * 0.35f)));
+        for (int s = 0; s < 14; s++) { float an = sw - s * 0.06f; line(cx + cosf(an) * 11, cy + sinf(an) * 11, cx + cosf(an) * 103, cy + sinf(an) * 103, 1.6f, with_alpha(ACC, (int)(a * o * 0.5f * (1 - s / 14.0f)))); }
         for (int k = 0; k < 5; k++) { float an = cel_rnd(k, 21) * 6.2832f, r = 50 + cel_rnd(k, 22) * 50;
           float since = fmodf(sw - an + 62.832f, 6.2832f); float g = since < 2.5f ? 1 - since / 2.5f : 0;
           circle(cx + cosf(an) * r, cy + sinf(an) * r, 3 + 4 * g, with_alpha(TEXT, (int)(a * o * (0.3f + 0.7f * g)))); } }
@@ -350,7 +349,7 @@ static void cel_draw(void) {
   rrect_round(bx, by, bw, bh, 28, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), a * 240 / 255));
   rrect_round(bx + 1, by, bw - 2, bh, 28, with_alpha(TEXT, a / 9));
   rrect_round(bx + 2, by + 1, bw - 4, bh - 2, 27, with_alpha(mix_col(SURF2, ACC, 0.2f), a * 240 / 255));
-  rrect_round(bx + 12, by + 3, bw - 24, 46, 22, with_alpha(TEXT, a / 18));
+  sheen(bx + 2, by + 1, bw - 4, bh - 2, 27, 0, 0.35f, a / 9);
   // (its badge comes in its own way: each achievement moves differently)
   float age = (float)(frame_no - cel_at), cx = W / 2, cy = by + 2;
   float p = fminf(1, age / 18.0f), sx = 1, sy = 1, dx = 0, dy = 0, rot_glow = 0;
@@ -372,16 +371,16 @@ static void cel_draw(void) {
   float gl = 0.5f + 0.5f * sinf(frame_no * 0.07f), r = 38, bcx = cx + dx, bcy = cy + dy;
   float rx = r * sx, ry2 = r * sy;
   if (fabsf(sx - sy) < 0.01f) {
-    circle(bcx, bcy, rx + 8 + gl * 4 + rot_glow * 6, with_alpha(rot_glow ? RGBA(150, 160, 255, 255) : ACC, a / 5));
+    glow(bcx, bcy, rx + 30 + gl * 8 + rot_glow * 10, with_alpha(rot_glow ? RGBA(150, 160, 255, 255) : ACC, a * 3 / 4));
     circle(bcx, bcy + 3, rx, RGBA(0, 0, 0, a / 3));
     circle(bcx, bcy, rx, with_alpha(ACC, a));
-    circle(bcx, bcy - rx * 0.3f, rx * 0.6f, RGBA(255, 255, 255, a / 5));
+    gloss(bcx, bcy, rx, RGBA(255, 255, 255, a * 2 / 5));
   } else { // (squeezed: an ellipse of rounded rectangles, the coin turning, the eye blinking)
     float m = fminf(rx, ry2);
     rrect_round(bcx - rx - 6, bcy - ry2 - 6, rx * 2 + 12, ry2 * 2 + 12, m + 6, with_alpha(ACC, a / 6));
     rrect_round(bcx - rx, bcy - ry2 + 3, rx * 2, ry2 * 2, m, RGBA(0, 0, 0, a / 3));
     rrect_round(bcx - rx, bcy - ry2, rx * 2, ry2 * 2, m, with_alpha(ACC, a));
-    rrect_round(bcx - rx * 0.6f, bcy - ry2 * 0.9f, rx * 1.2f, ry2 * 0.9f, fminf(rx * 0.6f, ry2 * 0.45f), RGBA(255, 255, 255, a / 5));
+    sheen(bcx - rx, bcy - ry2, rx * 2, ry2 * 2, m, 0, 0.6f, a / 3);
   }
   icon_xy(ACH[cel_k].ic, bcx, bcy, sx, sy, RGBA(20, 12, 16, a));
   cel_fx(fx, 0, cx, cy, age, a, bx, by, bw, bh);
