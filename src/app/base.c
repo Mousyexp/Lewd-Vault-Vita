@@ -101,6 +101,9 @@ static void card_rest(int ms) {
   if (ms) sceKernelDelayThread((unsigned)ms * 1000);
   while (lv_video_any()) sceKernelDelayThread(500 * 1000);
 }
+// (a big file being copied into the vault, or read for a sync, n bytes of it just now (lv_file_rest): 4 MB a
+//  second at most while a video plays, so that the card is never kept from it for long)
+static void file_rest(size_t n) { if (lv_video_any()) sceKernelDelayThread((unsigned)(n / 4)); }
 // The C heap: 128 MB. Measured in use: a few MB browsing, ~30 MB at most while a big picture is
 // decoded (a vault of 10,000 items adds a few MB of strings). What it doesn't take is left to the
 // textures that don't fit in video memory (tex_new), the video player and the system: a Vita app has

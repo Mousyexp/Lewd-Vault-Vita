@@ -117,6 +117,7 @@ double lv_media_duration_mem(const unsigned char *b, size_t n) {
 double lv_media_duration(const char *path) {
   FILE *f = fopen(path, "rb");
   if (!f) return 0;
+  setvbuf(f, NULL, _IONBF, 0); // (a few small reads, then a big one: straight from the card, not 1 KB at a time)
   static const size_t HEAD = 256 * 1024;
   unsigned char buf[16];
   double secs = 0;

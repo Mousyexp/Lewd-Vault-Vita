@@ -73,9 +73,11 @@ static long sent(const char *u) { // (how much of that file the site has sent)
   free(b);
   return r;
 }
-static struct { LvWant w; volatile int cancel; int st, slot; int64_t have; } beside; // (what a second thread downloads)
+static struct { LvWant w; volatile int cancel; int st, slot, later; int64_t have; } beside; // (what a second thread downloads)
+static int later_next; // (the next one started there is a save's)
 static void *beside_main(void *a) {
   LvHttp *hh = lv_http_new();
+  lv_http_set_later(hh, beside.later);
   beside.st = lv_stream_get(hh, &beside.w, &beside.cancel, NULL, &beside.slot, NULL);
   if (beside.st == 200) lv_stream_checked(beside.slot, 1);
   beside.have = lv_stream_have(beside.slot);
@@ -86,6 +88,8 @@ static pthread_t beside_start(const char *key, const char *u) {
   pthread_t t;
   memset(&beside, 0, sizeof beside);
   beside.w = want(key, u);
+  beside.later = later_next;
+  later_next = 0;
   pthread_create(&t, NULL, beside_main, NULL);
   while (!there(key)) usleep(5000);
   return t;
@@ -128,6 +132,33 @@ static void s_two(void) { // (one looked at and one saved at the same time, or t
   st = lv_stream_get(h, &(LvWant){"a", NULL, u, NULL, NULL, NULL, "mp4"}, &cancel, NULL, &slot, &err);
   pthread_join(t, NULL); pthread_join(t2, NULL);
   CHECK(st == -1 && beside.st == 200 && there("a") == 2 && !lv_stream_busy(), "the one waiting stopped: %d and %d", st, beside.st);
+  lv_stream_wipe();
+}
+static volatile int seen_most;
+static void *see(void *a) { while (!*(volatile int *)a) { if (lv_net_watching > seen_most) seen_most = lv_net_watching; usleep(2000); } return NULL; }
+static void s_later(void) { // (a save beside one that's watched gives way to it; by itself, or once that's here, it doesn't)
+  enum { M = 2500000 };
+  char u[300], v[300];
+  volatile int over = 0;
+  pthread_t t, t2;
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  snprintf(v, sizeof v, "%s", at("slow", M + 1));
+  seen_most = 0;
+  later_next = 1;
+  t = beside_start("a", u);
+  pthread_create(&t2, NULL, see, (void *)&over);
+  usleep(100000);
+  CHECK(seen_most == 0, "a save's taken for one that's watched");
+  int before = nwaits;
+  CHECK(before == 0, "it gives way to nothing: %d waits", before);
+  int st = get(want("b", v));
+  CHECK(st == 200 && slot_right(M + 1) && seen_most == 1 && lv_net_watching == 0, "%d, %d watched at most, %d now, %s", st, seen_most, lv_net_watching, err);
+  CHECK(nwaits > 20, "the save didn't give way: %d waits", nwaits);
+  pthread_join(t, NULL);
+  over = 1;
+  pthread_join(t2, NULL);
+  slot = beside.slot;
+  CHECK(beside.st == 200 && slot_right(M), "the save: %d", beside.st);
   lv_stream_wipe();
 }
 static void s_stopped(void) { // (let go of part way: what came is kept, it isn't said to have failed, and nothing of it is sent again)
@@ -216,7 +247,7 @@ int main(int argc, char **argv) {
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
   snprintf(path, sizeof path, "%s/file", dir_of);
-  static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room}, {"end", s_end}};
+  static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room}, {"end", s_end}};
   lv_net_base();
   snprintf(path, sizeof path, "%s/play1.webm", dir_of);
   fclose(fopen(path, "w"));
@@ -224,7 +255,11 @@ int main(int argc, char **argv) {
   test = "start";
   CHECK(fopen(path, "r") == NULL, "what an earlier run left is still there");
   snprintf(path, sizeof path, "%s/file", dir_of);
-  for (unsigned k = 0; k < sizeof T / sizeof *T; k++) { test = T[k].name; h = lv_http_new(); T[k].f(); lv_http_free(h); }
+  for (unsigned k = 0; k < sizeof T / sizeof *T; k++) {
+    test = T[k].name; nwaits = 0;
+    h = lv_http_new(); T[k].f(); lv_http_free(h);
+    CHECK(lv_net_watching == 0, "%d still said to be watched", lv_net_watching); // (however it ended)
+  }
   if (bad) return 1;
   printf("stream: ok\n");
   return 0;

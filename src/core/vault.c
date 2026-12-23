@@ -322,9 +322,9 @@ static void backup_daily(LvVault *v, const char *today) {
     snprintf(from, sizeof from, "%s/%s", v->root, names[k][0]);
     snprintf(to, sizeof to, "%s/%s", dir, names[k][1]);
     if (stat(from, &st) != 0 || st.st_size == 0) continue;
-    FILE *a = fopen(from, "rb"), *b = a ? fopen(to, "wb") : NULL;
+    FILE *a = lv_fopen_big(from, "rb"), *b = a ? lv_fopen_big(to, "wb") : NULL;
     char small[1024];
-    size_t bsz = 16384;
+    size_t bsz = 65536;
     char *buf = malloc(bsz);
     if (!buf) { buf = small; bsz = sizeof small; }
     size_t n;
@@ -911,6 +911,53 @@ static void save_next_uid(LvVault *v, long next) {
   free(st);
 }
 
+// (the folder an item's file goes in, as the PC has it: Media/ with Discreet names, else its category's)
+static void item_dir(const LvVault *v, const char *category, char *out, size_t cap) {
+  if (v->discreet) snprintf(out, cap, "Media");
+  else safe_name(category, out, cap);
+}
+// (".part": a sync passes it over, here and on the PC. One place for each that may be at it at once, the
+//  same ones again: what a power cut left there is written over by the next)
+static volatile int coming[8];
+void lv_vault_bring_to(const LvVault *v, LvBring *b) {
+  b->path[0] = 0;
+  b->place = 0;
+  while (b->place < 8 && __sync_lock_test_and_set(&coming[b->place], 1)) b->place++;
+  if (b->place == 8) return;
+  snprintf(b->path, sizeof b->path, "%s/_app", v->root);
+  mkdir(b->path, 0777);
+  snprintf(b->path, sizeof b->path, "%s/_app/coming-%d.part", v->root, b->place);
+  b->has_key = lv_key(v) != NULL;
+  if (b->has_key) memcpy(b->key, lv_key(v), 32);
+}
+int lv_vault_bring(const LvBring *b, const LvNew *n, const uint8_t *data, size_t len) {
+  if (!b->path[0] || (!data && !n->from)) return -1;
+  remove(b->path);
+  const uint8_t *key = b->has_key ? b->key : NULL;
+  if (data) return lv_write_all(b->path, key, data, len);
+  if (n->spare && !key && rename(n->from, b->path) == 0) return 0;
+  return lv_copy_file(n->from, b->path, key);
+}
+int lv_vault_bring_fits(const LvVault *v, const LvBring *b) {
+  const uint8_t *k = lv_key(v);
+  return !b->path[0] || (k ? b->has_key && !memcmp(k, b->key, 32) : !b->has_key);
+}
+void lv_vault_bring_end(LvBring *b) {
+  if (!b->path[0]) return;
+  remove(b->path);
+  memset(b->key, 0, sizeof b->key);
+  b->path[0] = 0;
+  __sync_lock_release(&coming[b->place]);
+}
+void lv_vault_bring_clear(const char *root) {
+  for (int k = 0; k < 8; k++) {
+    if (__sync_lock_test_and_set(&coming[k], 1)) continue; // (on its way right now)
+    char p[1100];
+    for (int half = 0; half < 2; half++) { snprintf(p, sizeof p, "%s/_app/coming-%d.part%s", root, k, half ? ".part" : ""); remove(p); }
+    __sync_lock_release(&coming[k]);
+  }
+}
+
 int lv_vault_add_files(LvVault *v, const LvNew *n, const uint8_t *data, size_t len, const char *ext,
                        const uint8_t *thumb, size_t tlen, int tw, int th, LvAdded *out, const char **why) {
   static const char *msg;
@@ -927,13 +974,10 @@ int lv_vault_add_files(LvVault *v, const LvNew *n, const uint8_t *data, size_t l
   const char *tags = n->tags ? n->tags : "";
   const char *src = n->source ? n->source : "";
   const char *ext_s = (ext && ext[0]) ? ext : "jpg";
-  // where the PC would put it: Media/ with Discreet names, else the category's folder
   char kind_letter = !strcmp(kind, "video") ? 'v' : !strcmp(kind, "gif") ? 'g' : 'i';
-  if (v->discreet) {
-    snprintf(dir, sizeof dir, "Media");
-    snprintf(name, sizeof name, "%s_file.%s", uid, ext_s);
-  } else {
-    safe_name(cat, dir, sizeof dir);
+  item_dir(v, cat, dir, sizeof dir);
+  if (v->discreet) snprintf(name, sizeof name, "%s_file.%s", uid, ext_s);
+  else {
     char ymd[8] = "000000";
     if (strlen(added) >= 10) snprintf(ymd, sizeof ymd, "%.2s%.2s%.2s", added + 2, added + 5, added + 8);
     snprintf(name, sizeof name, "%s_%s_%c%02d%d_%s.%s", uid, ymd, kind_letter, n->nsfw, n->quality > 9 ? 9 : n->quality, dir, ext_s);
@@ -941,8 +985,10 @@ int lv_vault_add_files(LvVault *v, const LvNew *n, const uint8_t *data, size_t l
   snprintf(path, sizeof path, "%s/%s", v->root, dir);
   mkdir(path, 0777);
   snprintf(path, sizeof path, "%s/%s/%s", v->root, dir, name);
-  // (data NULL: the file is at n->from, copied in pieces: a big video never has to fit in memory)
-  if (data ? lv_write_all(path, lv_key(v), data, len) != 0 : lv_copy_file(n->from, path, lv_key(v)) != 0) { msg = "The file could not be written (is the memory card full?)"; if (why) *why = msg; return -1; }
+  // (data NULL: the file is here already, n->brought, or at n->from, copied in pieces: a big video never
+  //  has to fit in memory)
+  int put = data ? lv_write_all(path, lv_key(v), data, len) : n->brought ? (remove(path), rename(n->brought, path)) : lv_copy_file(n->from, path, lv_key(v));
+  if (put != 0) { msg = "The file could not be written (is the memory card full?)"; if (why) *why = msg; return -1; }
   // the thumbnail, made card-sized, in _app/thumbs (named the way the PC's are)
   tid[0] = 0;
   if (thumb && tlen) {
@@ -1494,10 +1540,6 @@ static int renamed_file(const char *old, const char *uid, const char *kind, cons
   char code = !strcmp(kind, "video") ? 'v' : !strcmp(kind, "gif") ? 'g' : 'i';
   snprintf(out, cap, "%s_%.6s_%c%02d%d_%s%s", uid, day, code, nsfw < 0 ? 0 : nsfw, quality > 9 ? 9 : quality < 0 ? 0 : quality, safe, dot ? dot : "");
   return 1;
-}
-static void item_dir(LvVault *v, const char *category, char *out, size_t cap) {
-  if (v->discreet) snprintf(out, cap, "Media");
-  else safe_name(category, out, cap);
 }
 
 // Our rows plus theirs (by column name), folded the way vaultsync.rs folds them: a row deleted on

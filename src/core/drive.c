@@ -22,6 +22,7 @@
 #include "drive.h"
 #include "favmerge.h"
 #include "json.h"
+#include "lvcrypt.h"
 #include "vault.h"
 #include "net.h"
 #include <errno.h>
@@ -67,6 +68,8 @@ static uint64_t token_until;
 static volatile int cancel;
 static pthread_mutex_t amx = PTHREAD_MUTEX_INITIALIZER; // (acct, token)
 static LvHttp *http;
+// (its files give way to a video being watched)
+static void http_ready(void) { if (!http && (http = lv_http_new())) lv_http_set_later(http, 1); }
 
 static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
 static void say(const char *m) { snprintf(drive.message, sizeof drive.message, "%s", m); }
@@ -224,14 +227,14 @@ static void md5_hex(Md5 *m, char out[33]) {
   for (int i = 0; i < 16; i++) snprintf(out + 2 * i, 3, "%02x", (v[i / 4] >> (8 * (i % 4))) & 255);
 }
 static int file_md5(const char *path, char out[33]) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = lv_fopen_big(path, "rb");
   out[0] = 0;
   if (!f) return -1;
   Md5 m;
   md5_init(&m);
   static uint8_t buf[256 * 1024];
   size_t n;
-  while ((n = fread(buf, 1, sizeof buf, f)) > 0 && !cancel) md5_add(&m, buf, n);
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0 && !cancel) { md5_add(&m, buf, n); if (lv_file_rest) lv_file_rest(n); }
   fclose(f);
   if (cancel) return -1;
   md5_hex(&m, out);
@@ -320,7 +323,7 @@ static int call_json(const char *url, LvReq *rq, Json *j, uint8_t **raw, const c
 static void *sign_in_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 2); // (off the drawing thread's core)
   (void)arg;
-  if (!http) http = lv_http_new();
+  http_ready();
   const char *why = NULL;
   char form[600] = "";
   form_add(form, sizeof form, "client_id", acct.id);
@@ -425,7 +428,7 @@ void drive_sign_out(void) {
   pthread_mutex_lock(&amx);
   // (Google forgets the sign-in too; with no network it lapses by itself)
   if (acct.refresh[0]) {
-    if (!http) http = lv_http_new();
+    http_ready();
     char form[400] = "";
     form_add(form, sizeof form, "token", acct.refresh);
     static const char *const hs[] = {"Content-Type: application/x-www-form-urlencoded", NULL};
@@ -667,7 +670,7 @@ int drive_has_manifest(const char *root) {
   return sceIoGetstat(p, &st) >= 0;
 }
 int drive_folder_exists(const char *folder) {
-  if (!http) http = lv_http_new();
+  http_ready();
   Plan pl;
   memset(&pl, 0, sizeof pl);
   const char *why = NULL;
@@ -902,7 +905,7 @@ static void favs_after(int r, const char *why);
 static void *sync_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 2); // (off the drawing thread's core)
   (void)arg;
-  if (!http) http = lv_http_new();
+  http_ready();
   Plan pl;
   memset(&pl, 0, sizeof pl);
   const char *why = NULL;
@@ -1203,7 +1206,7 @@ static int side_put(const char *parent, const char *name, const char *path, cons
   return upload(path, name, parent, id[0] ? id : NULL, nid, md5, why);
 }
 static int copy_plain(const char *from, const char *to) {
-  FILE *a = fopen(from, "rb"), *b = fopen(to, "wb");
+  FILE *a = lv_fopen_big(from, "rb"), *b = lv_fopen_big(to, "wb");
   if (!b) { if (a) fclose(a); return -1; }
   char buf[4096];
   size_t n;
@@ -1238,7 +1241,7 @@ static void favs_after(int r, const char *why) {
 }
 static void *favs_main(void *arg) {
   (void)arg;
-  if (!http) http = lv_http_new();
+  http_ready();
   const char *why = NULL;
   favs_after(favs_work(&why), why);
   drive_side_busy = 0;
@@ -1255,7 +1258,7 @@ static char rep_path[300], rep_name[120];
 volatile int drive_report_state; // (0, 1 sending, 2 sent, 3 failed)
 static void *report_main(void *arg) {
   (void)arg;
-  if (!http) http = lv_http_new();
+  http_ready();
   const char *why = NULL;
   char folder[80], sub[80];
   int r = side_folder(folder, sizeof folder, &why);

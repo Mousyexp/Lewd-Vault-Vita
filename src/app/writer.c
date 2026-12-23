@@ -18,6 +18,7 @@ static pthread_cond_t scv = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t scv_done = PTHREAD_COND_INITIALIZER; // (the saver: a job finished, room or all written)
 static int saver_started;
 static int saver_snap; // (1: the writer is making an index's text from the vault's strings)
+static int saver_index; // (1: it's at an index.csv)
 static void snap_text(SaveJob *j) {
   if (!j->rows) return;
   j->data = lv_csv_text(j->rows, j->nc, j->nrows);
@@ -35,6 +36,7 @@ static void *saver_main(void *arg) {
     memmove(sjobs, sjobs + 1, --nsjobs * sizeof *sjobs);
     saver_busy = 1;
     saver_snap = j.rows != NULL;
+    saver_index = !strcmp(j.name, "index.csv");
     pthread_mutex_unlock(&smx);
     if (j.rows) { // (the index's text, made here)
       snap_text(&j);
@@ -205,6 +207,74 @@ static void snap_settle(void) {
   for (int k = 0; k < nsjobs; k++) snap_text(&sjobs[k]);
   while (saver_snap) pthread_cond_wait(&scv_done, &smx);
   pthread_mutex_unlock(&smx);
+}
+// Free room where the vault is (its device: ux0:, uma0:...), -1 when unknown.
+static long long free_room(const char *root) {
+  char dev[16];
+  const char *c = strchr(root, ':');
+  if (!c || c - root > 10) return -1;
+  snprintf(dev, sizeof dev, "%.*s", (int)(c - root + 1), root);
+  SceIoDevInfo info;
+  memset(&info, 0, sizeof info);
+  if (sceIoDevctl(dev, 0x3001, NULL, 0, &info, sizeof info) < 0) return -1;
+  return (long long)info.free_size;
+}
+// The vault that something was asked for (which: vault_no then), held: 1, vmx the caller's to let go of.
+// Closed just now, it's waited for a little: a sync reads it again when it's through.
+static int vault_hold(unsigned which, const char **why) {
+  for (int t = 0; t < 300 && worker_run; t++) {
+    pthread_mutex_lock(&vmx);
+    if (which == vault_no && loaded_vault) return 1;
+    pthread_mutex_unlock(&vmx);
+    if (which != vault_no) { *why = "Not saved: another vault was opened"; return 0; }
+    sceKernelDelayThread(100 * 1000);
+  }
+  *why = "Not saved: the vault was closed";
+  return 0;
+}
+// A new item written into the vault: its bytes in data, or its file at n->from, len bytes. 0, or -1 (*why
+// says). *reads: vault_reads, as it went in. Not the drawing thread's: a video's copy takes up to a minute.
+// That's made without holding the vault: it used to be held throughout, no picture of the library came
+// meanwhile, and the whole app stood still once something was rated or deleted.
+static int vault_bring_in(LvNew *n, unsigned which, const uint8_t *data, size_t len, const char *ext, const uint8_t *thumb, size_t tn, int tw, int th,
+                          LvAdded *out, int *reads, const char **why) {
+  LvBring b = {0};
+  int r = -1;
+  if (!vault_hold(which, why)) return -1;
+  long long room = free_room(vault.root);
+  int moves = n->spare && !lv_key(&vault) && !strncmp(n->from, vault.root, strcspn(vault.root, ":") + 1); // (on the same card, as it is: it takes no more room)
+  int fits = room < 0 || moves || room >= (long long)len + 4 * 1024 * 1024;
+  if (fits) lv_vault_bring_to(&vault, &b);
+  pthread_mutex_unlock(&vmx);
+  if (!fits) *why = "Not enough room on the memory card";
+  else if (lv_vault_bring(&b, n, data, len) != 0) *why = "The file could not be written (is the memory card full?)";
+  else {
+    saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
+    if (vault_hold(which, why)) {
+      n->brought = b.path;
+      if (lv_vault_bring_fits(&vault, &b)) {
+        pthread_mutex_lock(&ixmx);
+        r = lv_vault_add_files(&vault, n, NULL, len, ext, thumb, tn, tw, th, out, why);
+        pthread_mutex_unlock(&ixmx);
+        *reads = vault_reads;
+      } else *why = "Not saved: the vault's password was changed";
+      pthread_mutex_unlock(&vmx);
+      n->brought = NULL;
+    }
+  }
+  lv_vault_bring_end(&b);
+  return r;
+}
+// (then, on the drawing thread, vmx held: into the loaded vault. An index.csv made ready without it and not
+//  on the card yet would take its row out again there: written once more after that, with it)
+static int vault_join(const LvNew *n, const LvAdded *a) {
+  if (lv_vault_add_memory(&vault, n, a) != 0) return -1;
+  pthread_mutex_lock(&smx);
+  int old = saver_busy && saver_index;
+  for (int k = 0; k < nsjobs; k++) old |= !strcmp(sjobs[k].name, "index.csv");
+  pthread_mutex_unlock(&smx);
+  if (old) vault.index_dirty = 1;
+  return 0;
 }
 // The items flagged in drop (one byte an item) out of the vault: the list closed up at once; index.csv,
 // then the files' move to _trash, queued for the writer. How many went; *ok 0: the index couldn't be made.

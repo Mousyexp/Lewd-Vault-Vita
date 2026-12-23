@@ -18,6 +18,7 @@
 #include <psp2/display.h>
 #include <psp2/ctrl.h>
 #include <psp2/ime_dialog.h>
+#include <psp2/io/devctl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -134,6 +135,7 @@ static void warm_icons(void);
 static void accent_follow(void);
 int main(void) {
   heap_start = sbrk(0);
+  lv_file_rest = file_rest;
   sceIoMkdir("ux0:data", 0777);
   sceIoMkdir(DATA, 0777);
 #ifndef LV_DEBUG
@@ -442,6 +444,7 @@ int main(void) {
         int lib_now = now == S_LIBRARY || now == S_VIEWER || now == S_SHOW || now == S_SETTINGS;
         if (lib_was && !lib_now && loaded_vault) ask_thumbs(NULL, 0);
         if ((was == S_WEB || was == S_WEBVIEW) && now != S_WEB && now != S_WEBVIEW && web_started) ask_previews(NULL, 0);
+        if (was == S_WEBVIEW && web_started) { pthread_mutex_lock(&wmx); pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); } // (the grid's previews go on: preview_main)
         if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
         if (was == S_VIDEOS && now != S_VIDEOS) vb_drop_wants();
         if ((was == S_FAVS || was == S_VIDEOS) && now != S_FAVS && now != S_VIDEOS) fav_drop_wants();

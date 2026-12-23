@@ -414,6 +414,7 @@ static void close_vault(void) {
   lv_vault_save_views(&vault);
   drop_textures();
   loaded_vault = 0;
+  vault_reads++;
   lv_vault_free(&vault);
   pthread_mutex_unlock(&vmx);
   tint_free();
@@ -427,7 +428,9 @@ static void open_vault(const char *path_in) {
   char path[512];
   snprintf(path, sizeof path, "%s", path_in);
   close_vault();
+  static char last[512];
   pthread_mutex_lock(&vmx);
+  if (strcmp(last, path)) { vault_no++; snprintf(last, sizeof last, "%s", path); }
   lv_vault_init(&vault, path);
   pthread_mutex_unlock(&vmx);
   if (!decoy_session) {
@@ -453,8 +456,11 @@ static void *load_main(void *arg) {
     if (ok != 1) st = ok == 0 ? 4 : 5;
   }
   if (st == 2 && lv_vault_load(&vault, &load_why) != 0) st = 3;
+  char root[sizeof vault.root];
+  snprintf(root, sizeof root, "%s", vault.root);
   pthread_mutex_unlock(&vmx);
   load_state = st;
+  if (st == 2) lv_vault_bring_clear(root); // (the vault's on screen by now)
   return NULL;
 }
 static void start_load(int unlock) {

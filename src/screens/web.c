@@ -12,7 +12,6 @@
 // likely next), one saves. Everything they hand back carries the search's generation: a new search makes
 // whatever is still on its way from the old one go to waste instead of into the new grid.
 #include "../core/booru.h"
-#include <psp2/io/devctl.h>
 #include "../core/net.h"
 
 #define MAX_POSTS 2000
@@ -46,13 +45,14 @@ static volatile int pf_cancel; // (each preview thread's: a new search drops the
 static int wpage, wend, wloading, list_want;
 static char werr[160];
 static int wwant[48], nwwant;
+static int wv; // (the post shown in the full view)
 static short wwant_h[48]; // (the height its card wants each at: card_pic_h)
 // a page of results from the list thread, waiting to be added to the grid
 static struct { int ready, page, count; LvPost *posts; char err[160]; } page_ready;
 
 enum { WD_PREVIEW, WD_SAMPLE, WD_SAVE };
 typedef struct {
-  int kind, post, gen, vgen;
+  int kind, post, gen, reads; // (reads: a save's, vault_bring_in)
   LvPixels px;
   LvAdded added; // (a save: what was written, for the loaded vault)
   LvNew nw;
@@ -167,7 +167,7 @@ static volatile int save_inflight;
 // (a save's own job, on a thread of its own (save_main): the post copied when asked, so moving on, swiping
 //  or a new search neither replaces it nor cancels it, nor waits for it; only the Saves pane's ✕ stops it.
 //  Those asked for while one goes wait their turn)
-typedef struct { int pending, seq, post, gen, vgen, full, site, nsfw, stars, notags; LvPost p; uint8_t *raw; size_t rawn; char cat[64], own[512]; vita2d_texture *thumb; } WSave;
+typedef struct { int pending, seq, post, gen, full, site, nsfw, stars, notags; unsigned which; LvPost p; uint8_t *raw; size_t rawn; char cat[64], own[512]; vita2d_texture *thumb; } WSave;
 static WSave save_job, saveq[16];
 static int nsaveq, save_seq; // (save_seq: the one going, or the last that did)
 static char save_key[600]; // (which post is being saved: wres_key's)
@@ -545,8 +545,9 @@ static void *preview_main(void *arg) {
   pthread_mutex_lock(&wmx); int me = prev_ids++ & 1; pthread_mutex_unlock(&wmx);
   while (worker_run) {
     pthread_mutex_lock(&wmx);
-    // (asleep with nothing wanted, or while 20 finished ones wait to be taken: woken when they are)
-    while (worker_run && (nwwant == 0 || nwdone >= 20)) wait_work(&wcv, &wmx, h);
+    // (asleep with nothing wanted, or while 20 finished ones wait to be taken: woken when they are. And
+    //  while a video is watched and still coming: it has the Wi-Fi to itself, but for its own preview)
+    while (worker_run && (nwwant == 0 || nwdone >= 20 || (screen == S_WEBVIEW && lv_net_watching && wwant[0] != wv))) wait_work(&wcv, &wmx, h);
     if (!worker_run) { pthread_mutex_unlock(&wmx); break; }
     int p = wwant[0], ah = wwant_h[0], gen = wgen;
     memmove(wwant, wwant + 1, --nwwant * sizeof *wwant);
@@ -661,18 +662,6 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
 
 static char save_src[256]; // (a video save's file: its whole download, stream.c's; the save thread's alone)
 
-// Free room where the vault is (its device: ux0:, uma0:...), -1 when unknown.
-static long long free_room(const char *root) {
-  char dev[16];
-  const char *c = strchr(root, ':');
-  if (!c || c - root > 10) return -1;
-  snprintf(dev, sizeof dev, "%.*s", (int)(c - root + 1), root);
-  SceIoDevInfo info;
-  memset(&info, 0, sizeof info);
-  if (sceIoDevctl(dev, 0x3001, NULL, 0, &info, sizeof info) < 0) return -1;
-  return (long long)info.free_size;
-}
-
 static long long room_ux0(void) { return free_room("ux0:"); }
 
 // A video, as stream.c is asked for it: its file's address known, or named on its page (that page read
@@ -723,7 +712,7 @@ static double mp4_seconds(const char *path) {
   sceIoClose(fd);
   return r;
 }
-static void write_save(const LvPost *post, WDone *d, int vgen_asked, const char *cat, int nsfw, int stars, int notags, int site_idx, const char *own) {
+static void write_save(const LvPost *post, WDone *d, unsigned which, const char *cat, int nsfw, int stars, int notags, int site_idx, const char *own) {
   int video = lv_post_is_video(post), gif = post->ext[0] && !strcmp(post->ext, "gif");
   const char *sname = (site_idx >= 0 && site_idx < LV_NSITES) ? LV_SITES[site_idx].name : "web";
   snprintf(d->name, sizeof d->name, "%s %lld.%s", sname, post->id, d->ext[0] ? d->ext : "jpg");
@@ -739,34 +728,16 @@ static void write_save(const LvPost *post, WDone *d, int vgen_asked, const char 
   LvNew nw = {.name = d->name, .category = d->cat, .kind = video ? "video" : gif ? "gif" : "image", .tags = ptags,
               .source = ppage, .added = d->when, .nsfw = nsfw >= 0 ? nsfw : RATING_NSFW[ri], .quality = stars, .width = d->w, .height = d->h,
               .from = d->a ? NULL : save_src, .duration = post->duration > 0 ? post->duration : video && !d->a ? mp4_seconds(save_src) : 0};
-  saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
-  size_t need = d->a ? d->an : 0;
-  if (!d->a) { struct stat st; if (stat(save_src, &st) == 0) need = (size_t)st.st_size; d->an = need; }
-  pthread_mutex_lock(&vmx);
-  if (vgen_asked != vgen || !loaded_vault) {
-    pthread_mutex_unlock(&vmx);
-    snprintf(d->err, sizeof d->err, "Not saved: another vault was opened");
-    return;
-  }
-  long long room = free_room(vault.root);
-  if (room >= 0 && room < (long long)need + 4 * 1024 * 1024) {
-    pthread_mutex_unlock(&vmx);
-    snprintf(d->err, sizeof d->err, "Not enough room on the memory card");
-    return;
-  }
+  if (!d->a) { struct stat st; d->an = stat(save_src, &st) == 0 ? (size_t)st.st_size : 0; }
   const char *why = NULL;
   save_trail(0, "worker: writing %s (%u bytes) to '%s'", d->name, (unsigned)d->an, d->cat);
-  pthread_mutex_lock(&ixmx);
-  int r = lv_vault_add_files(&vault, &nw, d->a, d->an, d->ext, d->b, d->bn, d->tw, d->th, &d->added, &why);
-  pthread_mutex_unlock(&ixmx);
+  int r = vault_bring_in(&nw, which, d->a, d->an, d->ext, d->b, d->bn, d->tw, d->th, &d->added, &d->reads, &why);
   save_trail(0, "worker: written r=%d uid %s", r, r == 0 ? d->added.uid : "-");
-  pthread_mutex_unlock(&vmx);
   if (r != 0) { snprintf(d->err, sizeof d->err, "%s", why ? why : "It couldn't be saved"); return; }
   // what the loaded vault needs, kept on the result without pointing at this frame's stack
   d->nw = nw;
   d->nw.name = NULL; d->nw.category = NULL; d->nw.added = NULL; d->nw.from = NULL; d->nw.collection = NULL;
   d->nw.tags = sdup0(ptags); d->nw.source = sdup0(ppage);
-  d->vgen = vgen_asked;
 }
 
 // One save: what it needs fetched, made ready and written into the vault
@@ -823,7 +794,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
   if (!d->err[0]) prepare_save(h, post, raw, rawn, d, j->full);
   else free(raw);
   save_trail(0, "worker: prepared %dx%d thumb %u bytes, err '%s'", d->w, d->h, (unsigned)d->bn, d->err);
-  if (!d->err[0]) write_save(post, d, j->vgen, j->cat, j->nsfw, j->stars, j->notags, j->site, j->own);
+  if (!d->err[0]) write_save(post, d, j->which, j->cat, j->nsfw, j->stars, j->notags, j->site, j->own);
   if (kept >= 0) lv_stream_keep(kept, 0);
   // (the file is on the card now: its bytes needn't wait in memory)
   free(d->a); d->a = NULL;
@@ -835,6 +806,7 @@ static void *save_main(void *arg) {
   (void)arg;
   pin_to_core(2); // (off the drawing thread's core)
   LvHttp *h = lv_http_new();
+  lv_http_set_later(h, 1); // (a video being watched comes first)
   while (worker_run) {
     pthread_mutex_lock(&wmx);
     while (worker_run && !save_job.pending) wait_work(&wcv, &wmx, h);
@@ -922,6 +894,7 @@ static void *sample_main(void *arg) {
         int slot;
         vid_trail("view: %s", want.key);
         st = lv_stream_get(h, &want, cancelp, &big_progress, &slot, &err);
+        pthread_mutex_lock(&wmx); pthread_cond_broadcast(&wcv); pthread_mutex_unlock(&wmx); // (the grid's previews, waiting for it: preview_main)
         int64_t came = lv_stream_have(slot);
         vid_trail("  -> %d, %lld bytes, '%s'", st, (long long)came, err ? err : "");
         // (broken off for good after most of a megabyte: what came plays, up to there)
@@ -1143,9 +1116,7 @@ static void web_more(void) {
 }
 
 // ---------- the full view ----------
-
 static int wv_back = S_WEB;  // (where the full view goes back to: the grid, or the video browser)
-static int wv;               // the post shown
 static vita2d_texture *wv_tex;
 static Stage wv_in; static int wv_in_fine; // (it, or its copy at another size (wfine), on its way into its texture)
 static int wv_tex_post = -1, wv_loading, wv_failed;
@@ -1326,6 +1297,12 @@ static void wv_show(int k) {
   big_cancel = 1; // (the one before stops)
   if (pf_busy != wv) pf_cancel = 1; // (a picture being fetched ahead gives way, unless it's this one: then it's waited for)
   pf_want = -1;
+  for (int i = 1; i < nwwant; i++) if (wwant[i] == wv) { // (its preview's waiting still: it's the next to come)
+    short ph = wwant_h[i];
+    memmove(wwant + 1, wwant, i * sizeof *wwant); memmove(wwant_h + 1, wwant_h, i * sizeof *wwant_h);
+    wwant[0] = wv; wwant_h[0] = ph;
+    break;
+  }
   big_job.post = wv;
   big_job.gen = wgen;
   free(big_job.raw); big_job.raw = NULL; big_job.fine = 0;
@@ -1578,7 +1555,7 @@ static int save_ask(int k, uint8_t *raw, size_t rawn) {
   WSave j;
   memset(&j, 0, sizeof j);
   post_copy(p, &j.p);
-  j.post = k; j.gen = wgen; j.vgen = vgen; j.full = cfg.wfull;
+  j.post = k; j.gen = wgen; j.which = vault_no; j.full = cfg.wfull;
   j.site = p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site;
   snprintf(j.cat, sizeof j.cat, "%s", sw_cat[0] ? sw_cat : save_category_for(j.site));
   j.nsfw = sw_nsfw; j.stars = sw_stars; j.notags = sw_notags;
@@ -1763,7 +1740,7 @@ static void web_take_results(void) {
     // (a save going into the loaded vault, the vault taken by a thread writing a file with it: it and
     //  the rest back at the front for the next frame, the screen not held up waiting)
     int vlock = 0;
-    if (d->kind == WD_SAVE && !d->err[0] && d->added.uid[0] && d->vgen == vgen && loaded_vault) {
+    if (d->kind == WD_SAVE && !d->err[0] && d->added.uid[0] && d->reads == vault_reads && loaded_vault) {
       vlock = pthread_mutex_trylock(&vmx) == 0;
       if (!vlock) {
         pthread_mutex_lock(&wmx);
@@ -1812,7 +1789,7 @@ static void web_take_results(void) {
       if (mine && ndl && dls[0].have <= 0 && d->added.path[0]) { SceIoStat st; if (sceIoGetstat(d->added.path, &st) >= 0) dls[0].have = st.st_size; } // (too quick for the progress: the file's own size)
       if (mine) dl_end(!d->err[0] && d->added.uid[0], d->err[0] ? d->err : NULL);
       if (d->err[0] || !d->added.uid[0]) { if (mine) { sfx(SFX_ERROR); say(d->err[0] ? d->err : "It couldn't be saved"); } }
-      else if (d->vgen == vgen && loaded_vault) {
+      else if (d->reads == vault_reads && loaded_vault) {
         // Re-point LvNew's fixed buffers at d (the save thread's copy is gone by now).
         d->nw.name = d->name;
         d->nw.category = d->cat;
@@ -1825,7 +1802,7 @@ static void web_take_results(void) {
         int before = vault.n;
         if (!vlock) pthread_mutex_lock(&vmx); // (taken above)
         vlock = 0;
-        int ok = lv_vault_add_memory(&vault, &d->nw, &d->added) == 0;
+        int ok = vault_join(&d->nw, &d->added) == 0;
         pthread_mutex_unlock(&vmx);
         save_trail(0, "main: into the Library ok=%d (%d items)", ok, vault.n);
         if (ok) library_grew(before);
@@ -3963,8 +3940,8 @@ static void wv_btns(int *x1, int *w1, int *x2, int *w2) {
 // ---------- an offline copy made 480p by a conversion service ----------
 // (the Vita can't re-encode video: the original's address goes to one of your services, which makes an
 //  854 x 480 H.264 MP4; the Vita downloads that into the vault. Each service with a key is tried in turn.)
-typedef struct { char src[1500], page[600], preview[600], name[200], cat[64], tags[4000]; int w, h, nsfw, vgen; } ConvJob;
-typedef struct { LvNew nw; LvAdded added; char name[200], cat[64], when[40], page[600], tags[4000]; int vgen; } ConvDone;
+typedef struct { char src[1500], page[600], preview[600], name[200], cat[64], tags[4000]; int w, h, nsfw; unsigned which; } ConvJob;
+typedef struct { LvNew nw; LvAdded added; char name[200], cat[64], when[40], page[600], tags[4000]; int reads; } ConvDone;
 static volatile int conv_on;
 static char conv_msg[200];
 static volatile unsigned conv_msg_seq;
@@ -4019,6 +3996,7 @@ static void *conv_main(void *arg) {
   // the 480p copy: down onto the card (a new connection: the result's address needs no key)
   conv_say("Downloading the 480p copy\u2026");
   LvHttp *d = lv_http_new();
+  lv_http_set_later(d, 1);
   size_t n = 0;
   const char *err = NULL;
   char path[] = DATA "/conv480.mp4";
@@ -4043,18 +4021,13 @@ static void *conv_main(void *arg) {
   snprintf(c.tags, sizeof c.tags, "%s", j->tags);
   now_iso(c.when, sizeof c.when);
   LvNew nw = {.name = c.name, .category = c.cat, .kind = "video", .tags = c.tags, .source = c.page, .added = c.when, .nsfw = j->nsfw,
-              .quality = 3, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path};
-  saver_flush();
-  pthread_mutex_lock(&vmx);
+              .quality = 3, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path, .spare = 1};
   const char *why = NULL;
-  pthread_mutex_lock(&ixmx);
-  int ok = loaded_vault && vgen == j->vgen && lv_vault_add_files(&vault, &nw, NULL, n, "mp4", thumb, tn, tw, th, &c.added, &why) == 0;
-  pthread_mutex_unlock(&ixmx);
-  pthread_mutex_unlock(&vmx);
+  int ok = vault_bring_in(&nw, j->which, NULL, n, "mp4", thumb, tn, tw, th, &c.added, &c.reads, &why) == 0;
   free(thumb);
   remove(path);
   if (!ok) { conv_say(why ? why : "It couldn't be saved"); free(j); conv_on = 0; return NULL; }
-  c.nw = nw; c.vgen = j->vgen;
+  c.nw = nw;
   conv_done = c;
   conv_done_ready = 1;
   free(j);
@@ -4067,11 +4040,11 @@ static void conv_take(void) {
   if (seen != conv_msg_seq) { seen = conv_msg_seq; say(conv_msg); }
   if (!conv_done_ready) return;
   ConvDone *c = &conv_done;
-  if (c->vgen == vgen && loaded_vault) {
+  if (c->reads == vault_reads && loaded_vault) {
     c->nw.name = c->name; c->nw.category = c->cat; c->nw.added = c->when; c->nw.tags = c->tags; c->nw.source = c->page;
     int before = vault.n;
     if (pthread_mutex_trylock(&vmx) != 0) return; // (the vault busy with a file being written: next frame)
-    int ok = lv_vault_add_memory(&vault, &c->nw, &c->added) == 0;
+    int ok = vault_join(&c->nw, &c->added) == 0;
     pthread_mutex_unlock(&vmx);
     if (ok) library_grew(before);
     saved_add(c->page);
@@ -4092,7 +4065,7 @@ static void conv_start(const LvPost *p, int site) {
   snprintf(j->tags, sizeof j->tags, "%s", p->tags);
   int ri = p->rating == LV_R_EXPLICIT ? 3 : p->rating == LV_R_QUESTIONABLE ? 2 : p->rating == LV_R_SENSITIVE ? 1 : 0;
   j->nsfw = RATING_NSFW[ri];
-  j->w = p->width; j->h = p->height; j->vgen = vgen;
+  j->w = p->width; j->h = p->height; j->which = vault_no;
   pthread_t t;
   pthread_attr_t at;
   pthread_attr_init(&at);

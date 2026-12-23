@@ -187,6 +187,8 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
   if (s < 0) { if (err) *err = "The video before is still closing"; return -1; }
   Slot *q = &sl[s];
   LvGrow *g = &q->g;
+  int watched = !lv_http_later(h);
+  if (watched) __sync_fetch_and_add(&lv_net_watching, 1); // (what's fetched for later gives way: a save's, a sync's)
   if (g->done) { st = 200; goto over; }
   int64_t room = room_for(q);
   for (int k = 0; k < 4; k++) {
@@ -226,6 +228,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     g->have = 0; g->total = 0; // (what's there can't be added to: from its start)
   }
 over:
+  if (watched) __sync_fetch_and_sub(&lv_net_watching, 1);
   pthread_mutex_lock(&mx);
   // (stopped because nobody wants it now: no more comes for the moment, but it isn't failed. A player
   //  just opened on what's there waits for the rest to go on)

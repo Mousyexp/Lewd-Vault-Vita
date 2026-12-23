@@ -78,6 +78,25 @@ static void t_eased(void) { // (asked to come slower: half a megabyte a second)
   ease = 0;
   CHECK(st == 200 && have == N && file_right(N) && t > 5900000 && t < 9000000, "%d, %lld in %d ms", st, (long long)have, (int)(t / 1000));
 }
+static void t_later(void) { // (a save's, or a sync's, beside a video being watched: a quarter of a megabyte a second; else at full speed)
+  lv_http_set_later(h, 1);
+  for (int k = 0; k < 2; k++) {
+    lv_net_watching = k;
+    uint64_t t = sceKernelGetProcessTimeWide();
+    int st = stream(at("plain", N), 0);
+    t = sceKernelGetProcessTimeWide() - t;
+    CHECK(st == 200 && have == N && file_right(N) && (k ? t > 11900000 && t < 16000000 : t < 1000000), "%s: %d, %lld in %d ms", k ? "beside one" : "alone", st, (long long)have, (int)(t / 1000));
+    // (sent, the same: the stand-in says how much came, and whether it's right)
+    here(1000000);
+    uint8_t *b = NULL; size_t n = 0;
+    t = sceKernelGetProcessTimeWide();
+    st = lv_http_req(h, at("take", 700000), &(LvReq){.method = "PUT", .body_path = path, .body_off = 300000, .body_n = 700000}, &b, &n, 100, &cancel, &err);
+    t = sceKernelGetProcessTimeWide() - t;
+    CHECK(st == 200 && b && !strcmp((char *)b, "700000 right") && (k ? t > 2700000 && t < 5000000 : t < 1000000), "sent, %s: %d, '%s' in %d ms", k ? "beside one" : "alone", st, b ? (char *)b : "-", (int)(t / 1000));
+    free(b);
+  }
+  lv_net_watching = 0;
+}
 static void t_cut(void) { // (it breaks off three times, two fifths of the rest further each time)
   CHECK(stream(at("cut", N), 0) == 200 && have == N && total == N && file_right(N), "%lld of %lld, %s", (long long)have, (long long)total, err);
 }
@@ -157,7 +176,7 @@ int main(int argc, char **argv) {
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
   snprintf(path, sizeof path, "%s/file", dir_of);
   static const struct { const char *name; void (*f)(void); } T[] = {
-    {"whole", t_whole}, {"eased", t_eased}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
+    {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
     {"offline", t_offline}, {"cookies", t_cookies}, {"part", t_part}, {"cancel", t_cancel}};
   lv_net_base();
   for (unsigned k = 0; k < sizeof T / sizeof *T; k++) {

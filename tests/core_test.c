@@ -26,6 +26,9 @@ static char *slurp(const char *p, size_t *n) {
   return b;
 }
 
+static size_t rested;
+static void rest(size_t n) { rested += n; }
+
 static void hex(const uint8_t *b, size_t n, char *out) { for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", b[i]); }
 
 int main(int argc, char **argv) {
@@ -252,6 +255,27 @@ int main(int argc, char **argv) {
     uint8_t *a1 = lv_read_all(p2, NULL, &an), *b1 = lv_read_all(to, key, &bn);
     CHECK(a1 && b1 && an == bn && !memcmp(a1, b1, an), "the copy reads back the same");
     free(a1); free(b1);
+    // (every length near the pieces it's copied and written in, plain and encrypted; each piece told of)
+    static const size_t SZ[] = {0, 1, 16, 16367, 16368, 16369, 16384, 131055, 131056, 131057, 131072, 131073, 400001};
+    snprintf(p2, sizeof p2, "%s/from.bin", tmp);
+    lv_file_rest = rest;
+    for (unsigned k = 0; k < sizeof SZ / sizeof *SZ; k++) {
+      uint8_t *src = malloc(SZ[k] + 1);
+      for (size_t i = 0; i < SZ[k]; i++) src[i] = (uint8_t)(i * 31 + (i >> 8) * 7);
+      CHECK(lv_write_all(p2, NULL, src, SZ[k]) == 0, "write %zu", SZ[k]);
+      for (int enc = 0; enc < 2; enc++) for (int mem = 0; mem < 2; mem++) {
+        struct stat st;
+        rested = 0;
+        CHECK((mem ? lv_write_all(to, enc ? key : NULL, src, SZ[k]) : lv_copy_file(p2, to, enc ? key : NULL)) == 0, "%s %zu", mem ? "write" : "copy", SZ[k]);
+        CHECK(mem || rested == SZ[k], "told of %zu bytes of %zu", rested, SZ[k]);
+        CHECK(stat(to, &st) == 0 && (size_t)st.st_size == SZ[k] + (enc ? 16 : 0), "%zu bytes there of %zu", (size_t)st.st_size, SZ[k]);
+        b1 = lv_read_all(to, enc ? key : NULL, &bn);
+        CHECK(b1 && bn == SZ[k] && !memcmp(b1, src, bn), "%s, %zu bytes, %s: not the same", mem ? "written" : "copied", SZ[k], enc ? "encrypted" : "plain");
+        free(b1);
+      }
+      free(src);
+    }
+    lv_file_rest = NULL;
     // an append is either all there or not at all
     snprintf(p2, sizeof p2, "%s/views.csv", tmp);
     size_t before_n = 0;
@@ -261,6 +285,82 @@ int main(int argc, char **argv) {
     uint8_t *after = lv_read_all(p2, NULL, &after_n);
     CHECK(after_n == before_n + 5 && !memcmp(after, before, before_n), "appended");
     free(before); free(after);
+    lv_vault_free(&b);
+    snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- a file on its way in while the vault is left to others, then added as it is ----
+  for (int enc = 0; enc < 2; enc++) {
+    char tmp[200], cmd[700], from[300];
+    snprintf(tmp, sizeof tmp, "/tmp/lv-vita-bring-%d-%d", (int)getpid(), enc);
+    snprintf(cmd, sizeof cmd, "rm -rf %s && cp -r '%s/%s' %s", tmp, fx, enc ? "golden-untraceable" : "golden-vault", tmp);
+    CHECK(system(cmd) == 0, "copy");
+    LvVault b;
+    lv_vault_init(&b, tmp);
+    if (enc) CHECK(lv_vault_unlock(&b, "hunter2") == 1, "unlock");
+    CHECK(lv_vault_load(&b, &why) == 0, "load");
+    size_t len = 300001, n = 0;
+    uint8_t *src = malloc(len);
+    for (size_t i = 0; i < len; i++) src[i] = (uint8_t)(i * 13 + (i >> 8));
+    snprintf(from, sizeof from, "%s/from.bin", tmp);
+    for (int k = 0; k < 3; k++) { // (a file copied, a file that may be moved, bytes from memory)
+      CHECK(lv_write_all(from, NULL, src, len) == 0, "write");
+      LvNew nw = {.name = "A clip", .category = "Clips", .kind = "video", .tags = "", .source = "", .added = "2026-12-23T10:00:00.000Z", .nsfw = 5, .quality = 2,
+                  .width = 640, .height = 360, .from = k < 2 ? from : NULL, .spare = k == 1};
+      LvBring g;
+      LvAdded ad;
+      lv_vault_bring_to(&b, &g);
+      CHECK(g.path[0] && strstr(g.path, "/_app/coming-0.part") && lv_vault_bring(&g, &nw, k < 2 ? NULL : src, len) == 0 && access(g.path, F_OK) == 0, "on its way to '%s'", g.path);
+      CHECK((access(from, F_OK) == 0) == (k != 1 || enc), "%d: the file it came from is%s there", k, access(from, F_OK) == 0 ? "" : "n't");
+      CHECK(lv_vault_bring_fits(&b, &g), "%d: it doesn't fit", k);
+      nw.brought = g.path;
+      CHECK(lv_vault_add_files(&b, &nw, NULL, len, "mp4", NULL, 0, 0, 0, &ad, &why) == 0 && access(g.path, F_OK) != 0, "%d: added: %s", k, why ? why : "");
+      lv_vault_bring_end(&g);
+      uint8_t *got = lv_read_all(ad.path, lv_key(&b), &n);
+      CHECK(got && n == len && !memcmp(got, src, n), "%d: not the same in the vault", k);
+      free(got);
+      CHECK(lv_vault_add_memory(&b, &nw, &ad) == 0, "in the loaded vault");
+      if (enc) { char *raw = slurp(ad.path, &n); CHECK(raw && n == len + 16 && !memcmp(raw, "LVX1", 4), "%d: stored encrypted", k); free(raw); }
+    }
+    // (nowhere to come from; not wanted after all; the password changed meanwhile; nine at once)
+    LvNew no = {.name = "x", .from = "/tmp/lv-vita-not-there"};
+    LvBring g, m[9];
+    lv_vault_bring_to(&b, &g);
+    CHECK(lv_vault_bring(&g, &no, NULL, 5) != 0, "a file that isn't there, brought");
+    CHECK(lv_vault_bring(&g, &no, src, len) == 0 && lv_vault_bring_fits(&b, &g), "bytes from memory");
+    if (enc) b.key[5] ^= 1; else { b.has_key = 1; memset(b.key, 7, 32); }
+    CHECK(!lv_vault_bring_fits(&b, &g), "it still fits with another password");
+    char gone[1200];
+    snprintf(gone, sizeof gone, "%s", g.path);
+    lv_vault_bring_end(&g);
+    CHECK(access(gone, F_OK) != 0 && !g.path[0], "what wasn't wanted is still there");
+    for (int k = 0; k < 9; k++) lv_vault_bring_to(&b, &m[k]);
+    CHECK(m[7].path[0] && !m[8].path[0] && lv_vault_bring(&m[8], &no, src, len) != 0, "nine at once");
+    lv_vault_bring_end(&m[3]); lv_vault_bring_end(&m[8]);
+    lv_vault_bring_to(&b, &m[8]);
+    CHECK(m[8].path[0] && m[8].place == 3, "the place that's free again: %d", m[8].place);
+    for (int k = 0; k < 9; k++) lv_vault_bring_end(&m[k]);
+    snprintf(cmd, sizeof cmd, "test -z \"$(find %s -name '*.part*')\"", tmp);
+    CHECK(system(cmd) == 0, "something's left on its way");
+    // (the app closed in the middle of one: cleared, but not what's on its way at that moment)
+    lv_vault_bring_to(&b, &g);
+    CHECK(lv_vault_bring(&g, &no, src, len) == 0, "another");
+    snprintf(cmd, sizeof cmd, "cd %s/_app && echo x > coming-0.part.part && echo x > coming-1.part && echo x > coming-7.part.part", tmp);
+    CHECK(system(cmd) == 0, "what's left behind");
+    lv_vault_bring_clear(tmp);
+    snprintf(cmd, sizeof cmd, "test \"$(cd %s/_app && ls | grep part | tr '\\n' ' ')\" = 'coming-0.part coming-0.part.part '", tmp);
+    CHECK(system(cmd) == 0, "cleared: not the one on its way, and all the others");
+    lv_vault_bring_end(&g);
+    lv_vault_bring_clear(tmp);
+    snprintf(cmd, sizeof cmd, "test -z \"$(find %s -name '*.part*')\"", tmp);
+    CHECK(system(cmd) == 0, "something's left behind");
+    free(src);
+    lv_vault_free(&b);
+    // (and it's all there when read again)
+    lv_vault_init(&b, tmp);
+    if (enc) lv_vault_unlock(&b, "hunter2");
+    CHECK(lv_vault_load(&b, &why) == 0 && !strcmp(b.items[b.n - 1].name, "A clip") && !strcmp(b.items[b.n - 3].name, "A clip"), "read again");
     lv_vault_free(&b);
     snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
     CHECK(system(cmd) == 0, "clean up");

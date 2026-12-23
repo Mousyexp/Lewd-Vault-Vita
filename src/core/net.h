@@ -19,6 +19,11 @@ void lv_http_progress_reset(volatile float *p);
 typedef struct LvHttp LvHttp;
 LvHttp *lv_http_new(void);
 void lv_http_set_referer(LvHttp *h, const char *url); // (sent with each request until set again; NULL or "": none)
+// All it fetches or sends from now on is for later (a save, a sync): it gives way, a quarter of a megabyte
+// a second at most, while a video that's being watched is still coming over the same Wi-Fi.
+void lv_http_set_later(LvHttp *h, int on);
+int lv_http_later(const LvHttp *h);
+extern volatile int lv_net_watching; // (how many such videos are coming now: media/stream.c says)
 void lv_http_free(LvHttp *h);
 // Its connection let go (a worker with nothing to do for a while: a socket, its TLS state and its
 // buffers back to the Vita's small network pool); the next request opens one again.

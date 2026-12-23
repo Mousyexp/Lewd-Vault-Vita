@@ -27,7 +27,7 @@ static pthread_t wf_thread;
 static char wf_ip[32];
 static volatile int wf_got, wf_failed, wf_busy;
 static volatile int64_t wf_bytes, wf_total; // (the file coming now)
-typedef struct { LvNew nw; LvAdded added; char name[200], cat[128], when[40], kind[8], tags[2048], col[256], src[1024]; int vgen; } WfDone;
+typedef struct { LvNew nw; LvAdded added; char name[200], cat[128], when[40], kind[8], tags[2048], col[256], src[1024]; int reads; } WfDone;
 static WfDone wf_done[8];
 static int nwf_done;
 static pthread_mutex_t wfmx = PTHREAD_MUTEX_INITIALIZER;
@@ -294,8 +294,8 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   }
   const char *tmp = pieces ? part : WF_TMP;
   if (at == 0) {
-    long long room = free_room(vault.root);
-    if (room >= 0 && room < total + 16 * 1024 * 1024) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 507, "Not enough room on the memory card"); return; }
+    long long room = free_room(vault.root), need = total * (vault.untraceable ? 2 : 1) + 16 * 1024 * 1024; // (Untraceable: an encrypted copy of it is made)
+    if (room >= 0 && room < need) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 507, "Not enough room on the memory card"); return; }
   } else if (wf_file_size(tmp) != at) { // (a piece out of step: the page asks where to carry on from)
     wf_drop_body(c, len - (long long)already_n);
     char m[48];
@@ -308,8 +308,11 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   wf_total = total;
   wf_bytes = at;
   snprintf(wf_last, sizeof wf_last, "%s", name);
+  char *vb = malloc(256 * 1024); // (onto the card in big pieces, not as it comes off the Wi-Fi, a kilobyte or two at a time)
+  if (vb) setvbuf(f, vb, _IOFBF, 256 * 1024);
   int ok = wf_take_body(c, f, len, already, already_n, at);
   if (fclose(f) != 0) ok = 0;
+  free(vb);
   if (!ok) {
     if (!pieces) { remove(tmp); wf_failed++; }
     if (wf_run) wf_text(c, 500, "The file didn't all arrive");
@@ -348,16 +351,10 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   if (q > 3) q = 3; // (one to three stars, as on the PC)
   nsfw = nsfw < 0 ? 0 : nsfw > 10 ? 10 : nsfw;
   q = q < 0 ? 0 : q > 3 ? 3 : q;
-  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = tmp,
+  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = tmp, .spare = 1,
               .collection = d.col, .nsfw = nsfw, .quality = q, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
-  saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
-  pthread_mutex_lock(&vmx);
   const char *why = NULL;
-  pthread_mutex_lock(&ixmx);
-  int r = loaded_vault ? lv_vault_add_files(&vault, &nw, NULL, (size_t)len, e2, thumb, tn, tw, th, &d.added, &why) : -1;
-  pthread_mutex_unlock(&ixmx);
-  d.vgen = vgen;
-  pthread_mutex_unlock(&vmx);
+  int r = vault_bring_in(&nw, vault_no, NULL, (size_t)len, e2, thumb, tn, tw, th, &d.added, &d.reads, &why);
   free(thumb);
   remove(tmp);
   if (r != 0) { wf_failed++; wf_text(c, 500, why ? why : "It couldn't be added"); return; }
@@ -720,9 +717,9 @@ static void wf_take(void) {
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     WfDone *d = &got[k];
-    if (d->vgen != vgen || !loaded_vault) continue;
+    if (d->reads != vault_reads || !loaded_vault) continue;
     d->nw.name = d->name; d->nw.category = d->cat; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.tags = d->tags; d->nw.source = d->src; d->nw.collection = d->col;
-    lv_vault_add_memory(&vault, &d->nw, &d->added);
+    vault_join(&d->nw, &d->added);
     sfx(SFX_SAVED);
   }
   if (vlock) pthread_mutex_unlock(&vmx);

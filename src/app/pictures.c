@@ -15,6 +15,8 @@ static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // opened: work for one that's gone is dropped, never used.
 static pthread_mutex_t vmx = PTHREAD_MUTEX_INITIALIZER;
 static volatile int vgen = 1;
+static volatile unsigned vault_no; // (which vault it is: one more when another's opened, not when the same one is read again, after a sync or a lock)
+static volatile int vault_reads; // (one more each time one's let go of, vmx held: what was written into it before that is in its list once it's read again)
 
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static int want[64], nwant;

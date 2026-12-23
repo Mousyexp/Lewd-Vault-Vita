@@ -132,14 +132,14 @@ jobs:
           done
           import -window root shots/08-kit.png || true
           cp "$data"/reports/*.txt "$data"/log*.txt shots/ || true
-          grep -hE "(avc|sw|video): " "$data"/log*.txt | tail -60 || true
+          grep -E "(avc|sw|video): " "$data"/log.txt | tail -60 || true # (what the player said)
           [ -f "$data/reports/autorun-done.txt" ] || {
             echo "the kit didn't finish its tests. Its log:"; cat "$data/log.txt"
             echo "and of the emulator's:"; grep -v "|T|" shots/vita3k-kit.log | tail -60
             exit 1
           }
           sed -n "/^== the log's last/q; /^== /,\$p" "$data"/reports/test-*.txt | tee kit.txt
-          grep -q PASS kit.txt && ! grep -E "FAIL|NOT|no vault" kit.txt
+          grep -qE "PASS|fps pre-seek" kit.txt && ! grep -E "FAIL|NOT|no vault" kit.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

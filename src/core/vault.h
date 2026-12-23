@@ -92,7 +92,19 @@ typedef struct {
   int nsfw, quality, width, height;
   double duration;
   const char *collection; // (optional: a comic's pages share one)
+  int spare;              // (the file at from isn't needed after: moved in rather than copied, when it can be)
+  const char *brought;    // (in the vault's folder already: lv_vault_bring)
 } LvNew;
+// An item's file on its way in, ahead of lv_vault_add_files: that needs the vault to itself, and a video's
+// copy takes up to a minute on a memory card. Told where to go (reads the vault), written there (doesn't:
+// data, or a copy of n->from), then, once it's added as n->brought or isn't wanted after all, over: what's
+// left of it goes.
+typedef struct { char path[1100]; uint8_t key[32]; int has_key, place; } LvBring; // (path "": nowhere)
+void lv_vault_bring_to(const LvVault *v, LvBring *b);
+int lv_vault_bring(const LvBring *b, const LvNew *n, const uint8_t *data, size_t len); // (0, or -1: it couldn't be written)
+int lv_vault_bring_fits(const LvVault *v, const LvBring *b); // (1: the vault still wants its files as this one was made)
+void lv_vault_bring_end(LvBring *b);
+void lv_vault_bring_clear(const char *root); // (what an app closed in the middle of one left in that vault: gone)
 // The same in two steps, for a thread that does the slow part: the files and the row (reads the
 // loaded items only for the next number), then the loaded vault (on the thread that draws it).
 typedef struct { char uid[16], name[400], path[1300], thumb[128], tsize[32]; unsigned ixw; } LvAdded;

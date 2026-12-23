@@ -415,13 +415,14 @@ static void *mg_main(void *arg) {
 // mode shows it as a book. On a thread of its own, so reading goes on meanwhile.
 typedef struct { char id[200], label[80]; } SChap; // (a whole series: its chapters, each saved in turn)
 typedef struct {
-  int src, vgen, total;
+  int src, total;
+  unsigned which;
   char **urls; int n;
   LvBook book;
   char coll[200], tags[1400];
   SChap *chaps; int nchaps; // (a series: chapter after chapter; else the pages above, one chapter)
 } MSave;
-typedef struct { LvNew nw; LvAdded added; char name[240], when[40], kind[8], coll[200]; int vgen; } MSaved;
+typedef struct { LvNew nw; LvAdded added; char name[240], when[40], kind[8], coll[200]; int reads; } MSaved;
 static volatile int msave_series_at, msave_series_n; // (a series: the chapter being saved, of how many)
 // (no characters a file name can't have, no doubled or trailing spaces)
 static void coll_clean(char *s) {
@@ -452,6 +453,7 @@ static void *msave_main(void *arg) {
   MSave *j = arg;
   pin_to_core(1);
   LvHttp *h = lv_http_new();
+  lv_http_set_later(h, 1);
   const char *err = NULL;
   int gen = msave_gen;
   // E-Hentai: every picture page of the gallery (the reader may have seen only the first few)
@@ -515,24 +517,16 @@ static void *msave_main(void *arg) {
     now_iso(d.when, sizeof d.when);
     LvNew nw = {.name = d.name, .category = "Comics", .kind = d.kind, .tags = j->tags, .source = j->urls[k], .added = d.when,
                 .nsfw = 9, .quality = 0, .width = w, .height = hh, .collection = j->coll};
-    saver_flush(); // (a rewrite of index.csv waiting to be written goes first: this appends to it)
-    pthread_mutex_lock(&vmx);
     const char *why = NULL;
-    int r = -1;
-    if (loaded_vault && vgen == j->vgen) {
-      long long room = free_room(vault.root);
-      if (room >= 0 && room < (long long)n + 4 * 1024 * 1024) why = "Not enough room on the memory card";
-      else { pthread_mutex_lock(&ixmx); r = lv_vault_add_files(&vault, &nw, b, n, ext, th, tn, tw, tht, &d.added, &why); pthread_mutex_unlock(&ixmx); }
-    } else why = "Another vault was opened";
-    pthread_mutex_unlock(&vmx);
+    int r = vault_bring_in(&nw, j->which, b, n, ext, th, tn, tw, tht, &d.added, &d.reads, &why);
     free(b); free(th);
     if (r != 0) {
       msave_failed += j->n - k; msave_done = j->n;
-      snprintf(msave_title, sizeof msave_title, "%s", why ? why : "It couldn't be saved");
+      snprintf(msave_title, sizeof msave_title, "%s", !why ? "it couldn't be written" : !strncmp(why, "Not saved: ", 11) ? why + 11 : why); // (msave_take puts "Not saved: " before it)
       stop = 1; // (no room, another vault: the rest of a series too)
       break;
     }
-    d.nw = nw; d.vgen = j->vgen;
+    d.nw = nw;
     snprintf(d.coll, sizeof d.coll, "%s", j->coll);
     pthread_mutex_lock(&msmx);
     if (nmsaved == capmsaved) { MSaved *nm = realloc(msaved, (capmsaved + 16) * sizeof *nm); if (nm) { msaved = nm; capmsaved += 16; } }
@@ -564,10 +558,10 @@ static void msave_take(void) {
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     MSaved *d = &got[k];
-    if (d->vgen != vgen || !loaded_vault) continue;
+    if (d->reads != vault_reads || !loaded_vault) continue;
     d->nw.name = d->name; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.category = "Comics";
     d->nw.tags = msave_tags; d->nw.source = ""; d->nw.collection = d->coll;
-    lv_vault_add_memory(&vault, &d->nw, &d->added);
+    vault_join(&d->nw, &d->added);
   }
   pthread_mutex_unlock(&vmx);
   if (vault.n > before) library_grew(before);
@@ -599,7 +593,7 @@ static void msave_start(void) {
   if (!mg.npages || mg.book < 0) { sfx_nope(); say("The pages are still coming"); return; }
   MSave *j = calloc(1, sizeof *j);
   if (!j) return;
-  j->src = mg.src; j->vgen = vgen; j->book = mg.books[mg.book];
+  j->src = mg.src; j->which = vault_no; j->book = mg.books[mg.book];
   j->total = mg.pages_total;
   j->urls = calloc(mg.npages, sizeof *j->urls);
   if (!j->urls) { free(j); return; }
@@ -639,7 +633,7 @@ static void msave_series_start(void) {
   if (mg.book < 0 || !mg.nch || !mg.ch) { sfx_nope(); say("The chapters are still coming"); return; }
   MSave *j = calloc(1, sizeof *j);
   if (!j || !(j->chaps = calloc(mg.nch, sizeof *j->chaps))) { if (j) free(j); return; }
-  j->src = mg.src; j->vgen = vgen; j->book = mg.books[mg.book];
+  j->src = mg.src; j->which = vault_no; j->book = mg.books[mg.book];
   for (int c = 0; c < mg.nch; c++) {
     char coll[200];
     snprintf(coll, sizeof coll, "%.150s \u2013 %.40s", j->book.title, mg.ch[c].label);

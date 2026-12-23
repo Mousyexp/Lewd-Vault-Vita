@@ -283,10 +283,13 @@ int lv_net_online(void) {
   return last;
 }
 
-struct LvHttp { CURL *c; int gen, open; char referer[512]; }; // (open: a request made since the connection was last let go)
+struct LvHttp { CURL *c; int gen, open, later; char referer[512]; }; // (open: a request made since the connection was last let go)
 static volatile int net_gen;
 void lv_net_reset(void) { net_gen++; }
 void lv_http_set_referer(LvHttp *h, const char *url) { if (h) snprintf(h->referer, sizeof h->referer, "%s", url ? url : ""); }
+volatile int lv_net_watching;
+void lv_http_set_later(LvHttp *h, int on) { if (h) h->later = on; }
+int lv_http_later(const LvHttp *h) { return h && h->later; }
 static volatile int no_compress;
 LvHttp *lv_http_new(void) {
   lv_net_init(); // (libcurl ready before its first handle: on the worker that asks)
@@ -356,10 +359,10 @@ typedef struct {
   size_t skip;                     // (a server that only sends whole files: this much of it is here already)
   int begun, full, other;          // (this answer's first bytes are in; the card is full; it isn't the rest of what's here)
   int code;                        // (curl's answer to the last try: whether it's worth picking up)
+  int later;                       // (its connection's: lv_http_set_later)
 } Sink;
 
-static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
-  Sink *s = u;
+static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   size_t n = sz * nm;
   if (s->cancel && *s->cancel) return 0;
   if (!s->begun && (s->total || s->to > 0)) {
@@ -398,7 +401,6 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
         s->flushed_at = t;
         *s->have = (int64_t)s->n;
       }
-      if (s->ease && *s->ease) sceKernelDelayThread((unsigned)n * 2);
     }
     return sz * nm;
   }
@@ -423,6 +425,15 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   memcpy(s->b + s->n, p, n);
   s->n += n;
   return sz * nm;
+}
+// (what comes, taken; then, where it's to come slower, a rest as long as that much should have lasted. It
+//  comes 16 KB at a time at most: a cancel never waits long)
+static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
+  Sink *s = u;
+  size_t r = take(p, sz, nm, s);
+  int us = s->later && lv_net_watching ? 4 : s->ease && *s->ease ? 2 : 0;
+  if (r && us) sceKernelDelayThread((unsigned)(r * us));
+  return r;
 }
 // (the bytes behind each progress pointer: a transfer's size and how far, for those who show it)
 static struct { volatile float *p; volatile int64_t now, total; } prog_bytes[4];
@@ -568,7 +579,7 @@ int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8
 }
 
 // ---- requests with a method, headers and a body (Google Drive's API) ----
-typedef struct { FILE *f; uint64_t left; volatile int *cancel; } Piece;
+typedef struct { FILE *f; uint64_t left; volatile int *cancel; int later; } Piece;
 static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
   Piece *pc = u;
   if (pc->cancel && *pc->cancel) return CURL_READFUNC_ABORT;
@@ -576,6 +587,7 @@ static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
   if (n > pc->left) n = (size_t)pc->left;
   n = n ? fread(p, 1, n, pc->f) : 0;
   pc->left -= n;
+  if (n && pc->later && lv_net_watching) sceKernelDelayThread((unsigned)n * 4);
   return n;
 }
 typedef struct { char *out; size_t cap; Sink *s; } Hdr;
@@ -618,8 +630,11 @@ int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *pa
   Sink s = {NULL, fopen(path, "wb"), 0, 0, (size_t)-1, cancel, progress, 0};
   *n = 0;
   if (!s.f) { if (err) *err = "No room on the memory card"; return -1; }
+  char *vb = malloc(256 * 1024); // (as lv_http_get_file: in big pieces onto the card)
+  if (vb) setvbuf(s.f, vb, _IOFBF, 256 * 1024);
   int st = perform(h, url, &s, err, rq);
   if (fclose(s.f) != 0 && st >= 200 && st < 300) st = -1;
+  free(vb);
   if (st < 200 || st >= 300) remove(path);
   *n = s.n;
   return st;
@@ -660,6 +675,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   Sink *s = sp;
   CURL *c = h->c;
   s->curl = c;
+  s->later = h->later;
   s->begun = 0;
   s->all = 0; s->at = -1; s->skip = 0;
   const size_t n0 = s->n; // (what's here from before: a download picked up)
@@ -722,7 +738,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
   curl_easy_setopt(c, CURLOPT_ERRORBUFFER, why);
   if (proxy[0]) { curl_easy_setopt(c, CURLOPT_PROXY, proxy); curl_easy_setopt(c, CURLOPT_NOPROXY, "127.0.0.1,localhost"); }
   struct curl_slist *hl = NULL;
-  Piece piece = {NULL, 0, s->cancel};
+  Piece piece = {NULL, 0, s->cancel, h->later};
   Hdr hd = {NULL, 0, NULL};
   if (s->total || s->to > 0) {
     hd.s = s;
@@ -734,6 +750,7 @@ static int perform(LvHttp *h, const char *url, Sink *sp, const char **err, const
     hl = curl_slist_append(hl, "Expect:"); // (no waiting for "100 Continue")
     if (rq->body_path) {
       piece.f = fopen(rq->body_path, "rb");
+      if (piece.f) setvbuf(piece.f, NULL, _IONBF, 0); // (curl takes 64 KB at a time: straight from the card, not 1 KB at a time)
       if (!piece.f || fseeko(piece.f, (off_t)rq->body_off, SEEK_SET) != 0) {
         if (piece.f) fclose(piece.f);
         curl_slist_free_all(hl);

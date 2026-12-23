@@ -366,8 +366,8 @@ saved. So going back plays at once, and a video left part way goes on downloadin
 stopped. With no Wi-Fi a download waits up to two minutes for it. The Vita stays awake while one runs;
 last time's files are deleted from the card at the start.
 
-**Saves run in the background**, one after another, up to sixteen waiting, whatever you watch
-meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
+**Saves run in the background**, one after another, up to sixteen waiting, and give way to whatever you
+watch meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
 
 AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
 
@@ -474,15 +474,14 @@ which makes `build/LewdVault.vpk`. `.github/workflows/vita.yml` does the same in
 in an emulator, reads a password from `debug_password.txt` there and an HTTP proxy from
 `debug_proxy.txt` (with its authority in `debug_ca.pem`).
 
-Testing in Vita3K works for the library, pictures, the Untraceable unlock, VP8 and VP9 video and the
-Browser (searching, previews, the full view, saving). H.264 plays there with its sound and its clock,
-but black: Vita3K's decoder can't give the RGBA pictures the app asks for (and with B-frames they come
-in decoding order, two of three too late to show). Its sceAvPlayer stand-in can't play MP4 (it hangs or
-crashes the emulator), and its NEON emulation garbles WebP *encoding* and zlib's unpacking: the
-thumbnail cache checks every thumbnail it writes by reading it back, and if a compressed download ever
-fails to unpack the app asks for plain ones from then on. None of that should happen on a Vita. What
-does matter on both: no `vita2d_wait_rendering_done()` while a frame is being drawn. It isn't allowed
-there, and Vita3K loses what the frame had drawn so far.
+Testing in Vita3K works for the library, pictures, the Untraceable unlock, video (H.264 through its
+stand-in for the hardware, VP8, VP9, MPEG-4) and the Browser (searching, previews, the full view,
+saving). How smoothly H.264 plays on a Vita it can't tell: its decoder is the PC's. Its sceAvPlayer
+stand-in can't play MP4 (it hangs or crashes the emulator), and its NEON emulation garbles WebP
+*encoding* and zlib's unpacking: the thumbnail cache checks every thumbnail it writes by reading it
+back, and if a compressed download ever fails to unpack the app asks for plain ones from then on. None
+of that should happen on a Vita. What does matter on both: no `vita2d_wait_rendering_done()` while a
+frame is being drawn. It isn't allowed there, and Vita3K loses what the frame had drawn so far.
 
 ## Speed
 
@@ -564,6 +563,16 @@ past its share, 25 seconds after a start, one at a time with a rest before each,
 open (`src/core/card.h`, `card_rest` in `src/app/base.c`). Files' sizes (Settings, a Drive sync) come from
 reading each folder once, never one by one. Before, a full cache lost thousands of files in one go soon
 after each start, and the card was busy with that whatever was playing.
+
+**What runs beside a video gives way to it.** A save's file is written into the vault's `_app` first
+(`coming-0.part`: a sync passes it over, and what's left of one is cleared when the vault is opened)
+without the vault being held, then moved to its place and noted in `index.csv` in a moment
+(`vault_bring_in` in `src/app/writer.c`). The vault used to be held for the whole copy, up to a minute
+for a big video: no picture of the Library came meanwhile, and the app stood still once something was
+rated or deleted. Such copies and a sync's checksums read the card 128 KB and more at a time, not the C
+library's 1 KB, and at most 4 MB a second while a video is open (`lv_file_rest`). Over Wi-Fi, a save or
+a sync takes a quarter of a megabyte a second at most while the video you watch is still coming
+(`lv_http_set_later`), and the grid's previews wait until it's all here.
 
 **Smooth, frame after frame.** Motion goes by the clock, not by frames: each frame knows how long the
 last one took (`ft`), and the eases, the flings' slowing and the scrolls use it (`ease`, `decay`), so a
@@ -773,7 +782,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
 | `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
 | `app/input.c`, `app/screens.c` | Buttons, stick, touch, the keyboard; the screens and notices |
-| `app/writer.c`, `app/undo.c` | Files written off the drawing thread; a delete held back for Undo |
+| `app/writer.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; a delete held back for Undo |
 | `app/achievements.c` | Milestones and achievements |
 | `app/icons.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |

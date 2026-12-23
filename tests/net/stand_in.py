@@ -55,6 +55,12 @@ class Site(socketserver.StreamRequestHandler):
         if rng.startswith("bytes="):
             x, y = rng[6:].split("-")
             a, b = int(x), min(n, int(y) + 1) if y else n
+        if what == "take":  # (sent to it: a file's last n bytes, n more before them)
+            got = self.rfile.read(int(hd.get("content-length", 0)))
+            s = b"%d %s" % (len(got), b"right" if got == piece(1000000 - n, 1000000) else b"wrong")
+            self.head(200, "Content-Length: %d" % len(s))
+            self.wfile.write(s)
+            return True
         if what == "page":  # (a video's page, whose cookie its file wants)
             self.head(200, "Set-Cookie: k=v1; Path=/", "Content-Length: 4")
             self.wfile.write(b"page")

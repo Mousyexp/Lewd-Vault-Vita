@@ -153,6 +153,12 @@ void lv_random(uint8_t *out, size_t n) {
 }
 
 // ---------- files ----------
+void (*lv_file_rest)(size_t n);
+FILE *lv_fopen_big(const char *path, const char *mode) {
+  FILE *f = fopen(path, mode);
+  if (f) setvbuf(f, NULL, _IONBF, 0);
+  return f;
+}
 static int open_file(LvFile *lf, const char *path, const uint8_t *key, int direct) {
   memset(lf, 0, sizeof *lf);
   lf->f = fopen(path, "rb");
@@ -204,19 +210,20 @@ uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n) {
 int lv_write_all(const char *path, const uint8_t *key, const void *data, size_t n) {
   char tmp[1024];
   snprintf(tmp, sizeof tmp, "%s.part", path);
-  FILE *f = fopen(tmp, "wb");
+  FILE *f = lv_fopen_big(tmp, "wb");
   if (!f) return -1;
   int ok = 1;
   if (key) {
-    uint8_t nonce[12];
+    // (the header with the first piece, as in lv_copy_file)
+    uint8_t nonce[12], buf[16384];
     lv_random(nonce, 12);
-    ok &= fwrite(MAGIC, 1, 4, f) == 4 && fwrite(nonce, 1, 12, f) == 12;
-    uint8_t buf[16384];
-    for (size_t at = 0; ok && at < n; at += sizeof buf) {
-      size_t t = n - at < sizeof buf ? n - at : sizeof buf;
-      memcpy(buf, (const uint8_t *)data + at, t);
-      lv_chacha20_xor(key, nonce, at, buf, t);
-      ok &= fwrite(buf, 1, t, f) == t;
+    memcpy(buf, MAGIC, 4); memcpy(buf + 4, nonce, 12);
+    for (size_t at = 0, head = 16; ok && (at < n || head); head = 0) {
+      size_t t = n - at < sizeof buf - head ? n - at : sizeof buf - head;
+      memcpy(buf + head, (const uint8_t *)data + at, t);
+      lv_chacha20_xor(key, nonce, at, buf + head, t);
+      ok &= fwrite(buf, 1, head + t, f) == head + t;
+      at += t;
     }
   } else {
     ok &= fwrite(data, 1, n, f) == n;
@@ -273,27 +280,31 @@ int lv_append(const char *path, const uint8_t *key, const void *data, size_t n) 
 }
 
 int lv_copy_file(const char *from, const char *to, const uint8_t *key) {
-  FILE *a = fopen(from, "rb");
+  FILE *a = lv_fopen_big(from, "rb");
   if (!a) return -1;
   char tmp[1100];
   snprintf(tmp, sizeof tmp, "%s.part", to);
-  FILE *b = fopen(tmp, "wb");
+  FILE *b = lv_fopen_big(tmp, "wb");
   if (!b) { fclose(a); return -1; }
   int ok = 1;
   uint8_t nonce[12], small_buf[4096];
-  size_t bsz = 65536;
+  size_t bsz = 128 * 1024, head = 0;
   uint8_t *buf = malloc(bsz);
   if (!buf) { buf = small_buf; bsz = sizeof small_buf; }
+  // (the header goes with the first piece: every piece is then written where a block of the card starts)
   if (key) {
     lv_random(nonce, 12);
-    ok &= fwrite(MAGIC, 1, 4, b) == 4 && fwrite(nonce, 1, 12, b) == 12;
+    memcpy(buf, MAGIC, 4); memcpy(buf + 4, nonce, 12);
+    head = 16;
   }
   uint64_t at = 0;
   size_t n;
-  while (ok && (n = fread(buf, 1, bsz, a)) > 0) {
-    if (key) lv_chacha20_xor(key, nonce, at, buf, n);
-    ok &= fwrite(buf, 1, n, b) == n;
+  while (ok && ((n = fread(buf + head, 1, bsz - head, a)) > 0 || head)) {
+    if (key) lv_chacha20_xor(key, nonce, at, buf + head, n);
+    ok &= fwrite(buf, 1, head + n, b) == head + n;
     at += n;
+    head = 0;
+    if (lv_file_rest) lv_file_rest(n);
   }
   if (buf != small_buf) free(buf);
   ok &= !ferror(a); // (a read that failed part way: not a shorter copy said to be whole)
