@@ -179,7 +179,7 @@ struct LvVideo {
   // ---- H.264 in hardware (sceAvcdec) ----
   int hw;                    // (the pictures are decoded by the Vita's H.264 hardware)
   Avc avc;
-  int avc_w16, avc_h16;
+  int avc_w16, avc_h16, avc_refs;
   uint8_t *avc_hdr; int avc_hdr_n, avc_nal; // (SPS and PPS with start codes; the packets' length size: 0 start codes already)
   uint8_t *avc_buf; size_t avc_cap;
   int64_t avc_pts[32]; int avc_npts; // (the times of the frames sent and not yet out: the earliest is the next shown)
@@ -1063,6 +1063,7 @@ static int avc_open(LvVideo *v, const AVCodecParameters *cp) {
   if (avc_parse_extra(v, cp->extradata, cp->extradata_size) != 0) return -1;
   if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("avc: the video before still has the hardware\n"); return -1; }
   avc_check();
+  v->avc_refs = refs;
   if (avc_start(&v->avc, v->avc_w16, v->avc_h16, refs, avc_as.places) != 0) return -1;
   v->hd = is_hd(said && sps.matrix != 2 ? sps.matrix : (int)cp->color_space, w, h);
   v->full = (said && sps.full_range) || cp->color_range == AVCOL_RANGE_JPEG;
@@ -1111,13 +1112,22 @@ static void avc_moved(LvVideo *v) {
   for (int q = 0; q < v->avc_npts && v->avc_nstale < 32; q++) v->avc_stale[v->avc_nstale++] = v->avc_pts[q];
   v->avc_npts = 0;
 }
+// (the hardware started anew under a video that's playing: past a packet it can't get over, or a sleep, it
+//  can refuse every one after it. The picture stood still then, its sound going on, until the video was
+//  opened again)
+static int avc_again(LvVideo *v) {
+  LOG("avc: started again at %lld\n", (long long)v->pos_ms);
+  avc_stop(&v->avc);
+  v->avc_npts = v->avc_nstale = 0; // (nothing from before is in there now)
+  return avc_start(&v->avc, v->avc_w16, v->avc_h16, v->avc_refs, avc_as.places);
+}
 // The H.264 hardware's thread: the next packet into a free frame, as long as there is one
 static void *avc_decode_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2); // (off the drawing thread's core)
   sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 12); // (ahead of the drawing: frames ready before they're due)
   LvVideo *v = arg;
-  int seen = v->vflush, errors = 0;
-  int64_t skip_until = -1, show_at = 0, last_in = 0, stale_until = 0;
+  int seen = v->vflush, errors = 0, anew = 0, tries = 0; // (errors: packets in a row with no picture back, a refused one counted four times; anew: it waits for a key frame)
+  int64_t skip_until = -1, show_at = 0, last_in = 0, stale_until = 0, again_at = 0;
   while (v->run) {
     int slot, cut;
     int64_t late;
@@ -1133,6 +1143,14 @@ static void *avc_decode_main(void *arg) {
     int64_t pts = pkt_time(pkt, last_in + 33);
     last_in = pts;
     if (cut) { avc_moved(v); stale_until = pts + 1000; }
+    if (errors >= 32 && v->pic_front >= 0 && now_us() >= again_at) { // (none has more than 16 on their way at once)
+      again_at = now_us() + 1000000;
+      anew = 1;
+      if (avc_again(v) == 0) errors = tries = 0;
+      else if (++tries == 5) v->failed = 1; // (the screen goes on in the system player)
+    }
+    if (anew && (tries || !(pkt->flags & AV_PKT_FLAG_KEY))) { av_packet_free(&pkt); continue; }
+    anew = 0;
     // (a picture nothing else needs, too late to be shown, isn't decoded at all: after a seek, before where
     //  it went; at 4x, where the screen skips most anyway; and while the decoding's behind, to catch up)
     if (avc_nonref(pkt->data, pkt->size, v->avc_nal) && (skip_until >= 0 ? pts < skip_until - 40 : v->speed >= 400 || late > 100)) {
@@ -1148,13 +1166,14 @@ static void *avc_decode_main(void *arg) {
     int r = avc_decode(&v->avc, v->avc_buf, n, &got, v->pic[slot], avc_as.nv12, v->avc_w16, v->avc_h16);
     // (sixty pictures sent, two seconds or so, and not one back: given up on; the screen reopens it in
     //  the system player: lv_video_failed)
-    if (r == 0 && v->pic_front < 0) {
+    if (r < 0) LOG("avc: decode error %x at %lld\n", r, (long long)pts);
+    errors = r > 0 ? 0 : errors + (r < 0 ? 4 : 1);
+    if (r <= 0) {
       pthread_mutex_lock(&v->mx);
-      if (!v->pic_qn && ++errors >= 60) v->failed = 1;
+      if (errors >= 60 && v->pic_front < 0 && !v->pic_qn) v->failed = 1;
       pthread_mutex_unlock(&v->mx);
+      continue;
     }
-    if (r < 0) { LOG("avc: decode error %x at %lld\n", r, (long long)pts); if ((errors += 10) >= 60 && v->pic_front < 0) v->failed = 1; continue; }
-    if (r == 0) continue;
     // (its time: the earliest of those sent and not yet out, as frames come out in the order they're shown;
     //  or, once the hardware's own time on its pictures has matched that 8 times, its own: then a picture
     //  from before a seek is known by its time and dropped, and the new place's pictures keep theirs)
@@ -1650,12 +1669,15 @@ int lv_video_buffers_itself(const LvVideo *v) { return v && v->sw; }
 int lv_video_seeking(const LvVideo *v) { return v && v->sw && (v->seek_to >= 0 || v->pos_stale); }
 
 int lv_video_sys_only; // (Settings › Video player: the system player for MP4s)
+static int videos; // (the players there are, those still closing too)
+int lv_video_any(void) { return __sync_add_and_fetch(&videos, 0) > 0; }
 static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow *g, int sw) {
   static unsigned ids;
   lv_video_reap();
   LvVideo *v = calloc(1, sizeof *v);
   if (!v) return NULL;
   v->id = __sync_add_and_fetch(&ids, 1);
+  __sync_add_and_fetch(&videos, 1);
   snprintf(v->path, sizeof v->path, "%s", path);
   if (key) { memcpy(v->key, key, 32); v->has_key = 1; }
   v->loop = loop;
@@ -1847,6 +1869,7 @@ static int let_go(LvVideo *v, int ms) {
   LvGrow *g = v->grow;
   if (!(v->sw ? sw_close(v, ms) : av_close(v, ms))) return 0;
   free(v);
+  __sync_sub_and_fetch(&videos, 1);
   if (g) __sync_sub_and_fetch(&g->held, 1);
   return 1;
 }

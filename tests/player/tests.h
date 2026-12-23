@@ -395,6 +395,34 @@ static void t_busy_decoder(void) { // (now and then a picture takes three times 
   smooth(a, nshot, 2, "a decoder busy now and then");
   close_it();
 }
+static void t_breaks_down(void) { // (the hardware refuses every packet from one on, or takes them and gives nothing back, as after a sleep: started anew, the picture goes on from the next key frame, the sound never stopping)
+  for (int how = 1; how <= 2; how++) {
+    if (!open_it("a.mov", 30, 0)) return;
+    play(3.2);
+    int made = hw.made, h = nheard, broke = nshot;
+    hw_broken = how;
+    play(3.4);
+    CHECK(hw.made == made + 1 && !lv_video_failed(V), "broken down (%d): started %d times%s", how, hw.made - made, lv_video_failed(V) ? ", and given up on" : "");
+    int a = nshot - 30;
+    play(2);
+    in_sync(a, nshot, "after it broke down"); smooth(a, nshot, 3, "after it broke down");
+    sound_whole(h, "while it was broken down");
+    int still = 0, most = 0;
+    for (int k = broke; k < nshot; k++) { still = shot[k].num == shot[k - 1].num ? still + 1 : 0; if (still > most) most = still; }
+    CHECK(most < (how == 1 ? 60 : 180), "broken down (%d): the picture stood still for %d screens", how, most); // (key frames are two seconds apart: the next, or, known a second later, the one after)
+    seek_and_look(1000, 1, "after it broke down");
+    close_it();
+  }
+  // (and none to be had any more: said, for the screen to go on in the system player)
+  if (!open_it("a.mov", 30, 1)) return;
+  play(2);
+  hw_broken = hw_gone = 1;
+  int k = 0;
+  while (!lv_video_failed(V) && k < 15) { play(1); k++; }
+  CHECK(k >= 4 && k < 12, "no hardware any more: known after %d s", k);
+  hw_broken = hw_gone = 0;
+  close_it();
+}
 // ---- the memory it plays in ----
 static void t_no_room(void) { // (none of the main memory in one piece, and video memory short: fewer frames, at worst in main memory; none at all: it doesn't open)
   static const int left[] = {60 << 20, 20 << 20, 13 << 20, 9 << 20};
@@ -744,7 +772,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
-  {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder},
+  {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
   {"even_motion", t_even_motion}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails},

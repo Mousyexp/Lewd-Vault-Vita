@@ -511,15 +511,9 @@ static void *list_main(void *arg) {
   return NULL;
 }
 
-// ----- the previews' cache on the card: ux0:data/LWDV00001/cache/web, a file per address (its hash),
-//       up to about 48 MB (pruned when the Browser starts). Not for an Untraceable vault: nothing of
-//       what was browsed is left on the card plain -----
-#define PV_DIR DATA "/cache/web"
-static void pv_path(const char *url, char *out, size_t cap) {
-  unsigned long long h = 1469598103934665603ull;
-  for (const char *c = url; *c; c++) h = (h ^ (unsigned char)*c) * 1099511628211ull;
-  snprintf(out, cap, PV_DIR "/%016llx", h);
-}
+// ----- the previews' copies on the card (PREVIEWS: pictures.c), a file per address (its hash). Not for an
+//       Untraceable vault: nothing of what was browsed is left on the card plain -----
+static void pv_path(const char *url, char *out, size_t cap) { lv_keep_path(&PREVIEWS, lv_keep_name(url, NULL, NULL), NULL, out, cap); }
 static int pv_cache_get(const char *url, uint8_t **b, size_t *n) {
   if (vault.untraceable || !url[0]) return 0;
   char p[200]; pv_path(url, p, sizeof p);
@@ -539,42 +533,11 @@ static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
   char p[200], t[210]; pv_path(url, p, sizeof p);
   snprintf(t, sizeof t, "%s.%u", p, (unsigned)sceKernelGetThreadId());
   SceUID fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-  if (fd < 0) { sceIoMkdir(DATA "/cache", 0777); sceIoMkdir(PV_DIR, 0777); fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666); }
+  if (fd < 0) { lv_keep_folder(&PREVIEWS, lv_keep_name(url, NULL, NULL)); fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666); }
   if (fd < 0) return;
   int ok = sceIoWrite(fd, b, (SceSize)n) == (int)n;
   sceIoClose(fd);
   if (!ok || sceIoRename(t, p) < 0) sceIoRemove(t); // (written whole, then put in place: never half a file)
-}
-// (at start, on its own thread: kept under about 48 MB, the oldest first out)
-static void pv_cache_prune(void) {
-  DIR *d = opendir(PV_DIR);
-  if (!d) return;
-  typedef struct { char name[24]; long long size; long long when; } PvF;
-  int cap = 4096, nf = 0; PvF *fs = malloc(cap * sizeof *fs);
-  long long total = 0;
-  struct dirent *e;
-  while (fs && (e = readdir(d))) {
-    if (e->d_name[0] == '.' || nf >= cap) continue;
-    char p[200]; snprintf(p, sizeof p, PV_DIR "/%s", e->d_name);
-    SceIoStat st;
-    if (sceIoGetstat(p, &st) < 0) continue;
-    if (strchr(e->d_name, '.')) { sceIoRemove(p); continue; } // (a write cut short)
-    snprintf(fs[nf].name, sizeof fs[nf].name, "%s", e->d_name);
-    fs[nf].size = st.st_size; total += st.st_size;
-    fs[nf].when = ((long long)st.st_mtime.year * 400 + st.st_mtime.month * 32 + st.st_mtime.day) * 86400LL + st.st_mtime.hour * 3600 + st.st_mtime.minute * 60 + st.st_mtime.second;
-    nf++;
-  }
-  closedir(d);
-  const long long LIMIT = 48ll << 20, KEEP = 36ll << 20;
-  while (fs && total > LIMIT && nf > 0) {
-    int old = 0;
-    for (int k = 1; k < nf; k++) if (fs[k].when < fs[old].when) old = k;
-    char p[200]; snprintf(p, sizeof p, PV_DIR "/%s", fs[old].name);
-    sceIoRemove(p); total -= fs[old].size;
-    fs[old] = fs[--nf];
-    if (total <= KEEP) break;
-  }
-  free(fs);
 }
 static void *preview_main(void *arg) {
   pin_to_core(1); // (off the drawing thread's core)
@@ -1024,7 +987,6 @@ static void *web_spawn(void *arg) {
   if (pthread_create(&t, &at, preview_main, NULL) != 0) LOG("a preview thread didn't start\n");
   pthread_create(&t, &at, preview_main, NULL);
   if (pthread_create(&t, &at, sample_main, NULL) != 0) LOG("the sample thread didn't start\n");
-  pv_cache_prune(); // (here, on the helper: the card read off the drawing thread)
   return NULL;
 }
 static void web_start(void) {
@@ -4361,6 +4323,7 @@ static void draw_webview(void) {
     if (rescued != wv || rescued_gen != wgen) {
       rescued = wv; rescued_gen = wgen;
       vid_trail("our player stalled (pos %llu ms): the system player instead", (unsigned long long)lv_video_pos(wv_vid));
+      wres_note(wres_key(p), lv_video_pos(wv_vid), lv_video_duration(wv_vid)); // (on from here)
       video_close_later(wv_vid); wv_vid = NULL;
       wv_asked = 3;
       web_video_open_async(wv_path, wv_grow, !wv_is_long(), wv, 1);

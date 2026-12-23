@@ -21,23 +21,6 @@ static volatile int64_t store_vault, store_data;
 static volatile int64_t store_kind[3]; // (pictures and GIFs, videos, comic pages: their bytes)
 static unsigned char *store_kinds; static int store_kinds_n; // (each item's kind, taken on the drawing thread for the measurer)
 static int is_comic(int i);
-static int64_t dir_bytes(const char *dir, int depth) {
-  DIR *d = opendir(dir);
-  if (!d) return 0;
-  int64_t t = 0;
-  struct dirent *e;
-  char p[600];
-  while ((e = readdir(d))) {
-    if (e->d_name[0] == '.') continue;
-    snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
-    struct stat st;
-    if (stat(p, &st) != 0) continue;
-    if (S_ISDIR(st.st_mode)) { if (depth < 6) t += dir_bytes(p, depth + 1); }
-    else t += st.st_size;
-  }
-  closedir(d);
-  return t;
-}
 // (a folder's files and folders under it gone; the folder itself kept when keep_top)
 static void rm_tree(const char *dir, int depth) {
   DIR *d = opendir(dir);
@@ -67,14 +50,12 @@ static void *store_main(void *arg) {
   int64_t *b = calloc(n + 1, sizeof *b);
   int64_t sum = 0;
   int64_t kb[3] = {0, 0, 0};
-  for (int i = 0; b && paths && i < n; i++) {
-    struct stat st;
-    if (paths[i] && stat(paths[i], &st) == 0) { b[i] = st.st_size; sum += st.st_size; if (store_kinds && i < store_kinds_n) kb[store_kinds[i] < 3 ? store_kinds[i] : 0] += st.st_size; }
-  }
+  if (b && paths) lv_card_sizes(paths, n, b, card_rest);
+  for (int i = 0; b && i < n; i++) { sum += b[i]; if (store_kinds && i < store_kinds_n) kb[store_kinds[i] < 3 ? store_kinds[i] : 0] += b[i]; }
   for (int k = 0; k < 3; k++) store_kind[k] = kb[k];
   for (int i = 0; paths && i < n; i++) free(paths[i]);
   free(paths);
-  store_data = dir_bytes(DATA, 0);
+  store_data = lv_card_bytes(DATA, card_rest);
   store_vault = sum + (vault.root[0] ? 0 : 0);
   static pthread_mutex_t sm = PTHREAD_MUTEX_INITIALIZER;
   pthread_mutex_lock(&sm);

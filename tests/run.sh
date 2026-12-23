@@ -36,12 +36,14 @@ build pace && "$out-pace"
 # Vita's own headers. They need FFmpeg and its libraries, or libcurl and python3 (skipped, and said,
 # without them)
 sdk=$(mktemp -d)
-for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videodec psp2/io/fcntl psp2/net/net \
-  psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
+for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videodec psp2/io/dirent psp2/io/fcntl \
+  psp2/io/stat psp2/net/net psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
   mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
 done
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
+# (the memory card's own upkeep)
+build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
 if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h; then
   build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c src/media/vmem.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lpthread

@@ -201,8 +201,9 @@ int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct) { return 0; }
 
 // ---- the H.264 hardware: libavcodec, a picture in, at most one out, as late as its B-frames need ----
 // (one decoder at a time, its memory in one piece: 5 pictures of 1280 x 720 looked back at take 10.5 MB)
-static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib, fmt, refs; } hw;
-int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib) return -1; hw.lib = 1; return 0; }
+static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib, fmt, refs, made; } hw; // (made: how many decoders)
+static int hw_broken, hw_gone; // (every packet refused (1), or taken with nothing back (2), until the decoder's made anew; none can be made)
+int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib || hw_gone) return -1; hw.lib = 1; return 0; }
 int sceVideodecTermLibrary(int codec) { if (hw.c) return -1; hw.lib = 0; return 0; }
 int sceAvcdecSetDecodeMode(int codec, int mode) { return 0; }
 int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { d->frameMemSize = q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1); return 0; }
@@ -214,6 +215,7 @@ int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDeco
   if (!hw.lib || !b || blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW || (hw_nv12 == 1 && blocks[b].type != SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW)) return (int)0x80620007;
   CHECK((uint8_t *)c->frameBuf.pBuf + c->frameBuf.size <= blocks[b].p + blocks[b].size && c->frameBuf.size >= q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1), "the decoder's memory too small");
   hw.refs = (int)q->numOfRefFrames;
+  hw.made++; hw_broken = 0;
   const AVCodec *h = avcodec_find_decoder(AV_CODEC_ID_H264);
   hw.c = avcodec_alloc_context3(h);
   hw.c->thread_count = 1;
@@ -228,6 +230,7 @@ int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPictu
   p->pts = au->pts.lower;
   int key = au->es.size > 4 && (((uint8_t *)au->es.pBuf)[4] & 0x1f) == 7;
   sleep_us(key ? dec_key_us : dec_us);
+  if (hw_broken) { av_packet_free(&p); out->numOfOutput = 0; return hw_broken == 1 ? (int)0x80620004 : 0; }
   int r = avcodec_send_packet(hw.c, p);
   av_packet_free(&p);
   out->numOfOutput = 0;

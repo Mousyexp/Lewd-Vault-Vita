@@ -61,6 +61,7 @@ static void draw_viewer(void) {
     static int rescued = -1;
     if (rescued != shown[vk]) {
       rescued = shown[vk];
+      if (lv_video_pos(vid) > 10000) resume_to = (int64_t)lv_video_pos(vid); // (on from here)
       video_close_later(vid);
       vid = NULL;
       vopen_sys_next = 1; // (opened on the closer's thread, as any video: never on this one)

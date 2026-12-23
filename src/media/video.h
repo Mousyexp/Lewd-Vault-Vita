@@ -71,5 +71,6 @@ void lv_video_close(LvVideo *v);
 // (closed ones whose threads hadn't stopped in time, let go of if they have by now: how many are left. Not
 //  the drawing thread's: it may take a few ms)
 int lv_video_reap(void);
+int lv_video_any(void); // (is there one, or one still closing? What can wait, on the card, waits: core/card.h)
 int lv_video_pool_trim(void); // (the video memory kept between videos let go, when none is playing: 1 if there was any)
 uint32_t lv_video_room(int sys); // (how much video memory should be free before one is opened; sys: in the system player)

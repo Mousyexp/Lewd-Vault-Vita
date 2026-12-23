@@ -24,13 +24,14 @@
 #include "json.h"
 #include "vault.h"
 #include "net.h"
-#include <dirent.h>
 #include <errno.h>
 #include <psp2/io/devctl.h>
+#include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/rtc.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -481,7 +482,7 @@ static void map_free(Map *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); 
 typedef struct { char *path; int64_t size, mtime; } Local;
 typedef struct { char *path, *id, *md5; int64_t size; } Remote;
 typedef struct { char *path, *id, *md5; int64_t size, mtime; } Synced;
-typedef struct { Local *l; int nl, capl; Remote *r; int nr, capr; Synced *m; int nm, capm; char root_id[80]; } Plan;
+typedef struct { Local *l; int nl, capl; Remote *r; int nr, capr; Synced *m; int nm, capm; char root_id[80]; int agree; } Plan; // (agree: walk)
 
 static int ok_path(const char *rel) {
   if (!strcmp(rel, "_app/cache") || !strncmp(rel, "_app/cache/", 11) || !strncmp(rel, "_app/.incoming", 14) || !strncmp(rel, "_app/backups", 12)) return 0;
@@ -496,22 +497,32 @@ static int ok_path(const char *rel) {
   return 1;
 }
 static int64_t mtime_of(const struct stat *st) { return (int64_t)st->st_mtime * 1000; }
+// (each file's size and time come with its folder's list. Asked for one by one, the card looked the folder
+//  through again for each: minutes for thousands of files, and any video played meanwhile stuttered. The
+//  first eight are asked for too: were the two ever to differ, all are asked for, as before)
 static void walk(const char *root, const char *rel, Plan *pl, int depth) {
   if (depth > 12) return;
   char dir[1100];
   snprintf(dir, sizeof dir, "%s%s%s", root, rel[0] ? "/" : "", rel);
-  DIR *d = opendir(dir);
-  if (!d) return;
-  struct dirent *e;
-  while ((e = readdir(d)) && !cancel) {
-    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+  SceUID d = sceIoDopen(dir);
+  if (d < 0) return;
+  SceIoDirent e;
+  while (memset(&e, 0, sizeof e), sceIoDread(d, &e) > 0 && !cancel) {
+    if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, "..")) continue;
     char r2[900], full[1300];
-    snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
+    snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e.d_name);
     if (!ok_path(r2)) continue;
-    snprintf(full, sizeof full, "%s/%s", root, r2);
-    struct stat st;
-    if (stat(full, &st) != 0) continue;
-    if (S_ISDIR(st.st_mode)) { walk(root, r2, pl, depth + 1); continue; }
+    if (SCE_S_ISDIR(e.d_stat.st_mode)) { walk(root, r2, pl, depth + 1); continue; }
+    time_t t = 0;
+    sceRtcGetTime_t(&e.d_stat.st_mtime, &t);
+    int64_t size = e.d_stat.st_size, at = (int64_t)t * 1000;
+    if (pl->agree < 8) {
+      struct stat st;
+      snprintf(full, sizeof full, "%s/%s", root, r2);
+      if (stat(full, &st) != 0) continue;
+      pl->agree = pl->agree >= 0 && size == st.st_size && at == mtime_of(&st) ? pl->agree + 1 : -1;
+      size = st.st_size; at = mtime_of(&st);
+    }
     if (pl->nl == pl->capl) {
       int c = pl->capl ? pl->capl * 2 : 256;
       Local *nl = realloc(pl->l, c * sizeof *nl);
@@ -521,9 +532,9 @@ static void walk(const char *root, const char *rel, Plan *pl, int depth) {
     }
     char *p = strdup(r2);
     if (!p) continue;
-    pl->l[pl->nl++] = (Local){p, st.st_size, mtime_of(&st)};
+    pl->l[pl->nl++] = (Local){p, size, at};
   }
-  closedir(d);
+  sceIoDclose(d);
 }
 
 static void manifest_path(const char *root, char *o, size_t cap) {

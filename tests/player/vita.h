@@ -1,6 +1,6 @@
-// The little of the Vita's system that src/media/video.c, src/core/net.c and src/core/cond.c use, for
-// their tests on a PC (player_test.c, net_test.c, cond_test.c): what the SDK's headers declare (run.sh
-// gives this file their names: psp2/audioout.h, vita2d.h...).
+// The little of the Vita's system that src/media/video.c, src/core/net.c, cond.c and card.c use, for
+// their tests on a PC (player_test.c, net_test.c, cond_test.c, card_test.c): what the SDK's headers
+// declare (run.sh gives this file their names: psp2/audioout.h, vita2d.h...).
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -39,6 +39,20 @@ int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at);
 int sceIoRead(SceUID f, void *buf, SceSize n);
 SceOff sceIoLseek(SceUID f, SceOff at, int whence);
 enum { SCE_SEEK_SET, SCE_SEEK_CUR, SCE_SEEK_END };
+typedef struct { unsigned short year, month, day, hour, minute, second; unsigned microsecond; } SceDateTime;
+// (the PC's own headers have these three as macros)
+#undef st_ctime
+#undef st_atime
+#undef st_mtime
+typedef struct { int st_mode; unsigned st_attr; SceOff st_size; SceDateTime st_ctime, st_atime, st_mtime; unsigned st_private[6]; } SceIoStat;
+typedef struct { SceIoStat d_stat; char d_name[256]; void *d_private; int dummy; } SceIoDirent;
+#define SCE_S_ISDIR(m) (((m) & 0170000) == 0010000)
+SceUID sceIoDopen(const char *path);
+int sceIoDread(SceUID d, SceIoDirent *e);
+int sceIoDclose(SceUID d);
+int sceIoRemove(const char *path);
+int sceIoRmdir(const char *path);
+int sceIoMkdir(const char *path, int mode);
 enum { SCE_SYSMODULE_AVPLAYER, SCE_SYSMODULE_AVCDEC, SCE_SYSMODULE_NET };
 int sceSysmoduleLoadModule(int m);
 

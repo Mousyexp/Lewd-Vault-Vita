@@ -1,66 +1,33 @@
-// The thumbnail cache, kept in bounds.
+// The copies kept on the card: made room for, and those of older versions let go.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// ---------- the thumbnail cache kept in bounds ----------
-// (DATA/cache: every vault's thumbnails and the Browser's previews. A while after a vault
-//  opens, a thread of its own, at a low priority, adds up what's there; past 384 MB the oldest files go,
-//  oldest first, until it's under 300 MB. Each vault's tints.txt stays. Nothing waits for it: a thumbnail
-//  it took is made again the next time it's wanted)
-#define CACHE_CAP (384ll << 20)
-#define CACHE_KEEP (300ll << 20)
-typedef struct { unsigned long long when; unsigned size; short dir; char name[58]; } CacheEnt;
-static int cache_ent_cmp(const void *a, const void *b) {
-  unsigned long long x = ((const CacheEnt *)a)->when, y = ((const CacheEnt *)b)->when;
-  return x < y ? -1 : x > y;
+// (the Library's cards and the Browser's previews (CARDS, PREVIEWS: pictures.c); a while after a vault
+//  opens, a thread of its own goes through them, a little at a time and never while a video's open
+//  (core/card.h). Nothing waits for it: one it took is made, or fetched, again the next time it's wanted)
+static void keeper_rest(int ms) {
+  card_rest(ms);
+  for (int k = 0; k < 40; k++) { // (cards on their way to the screen go first)
+    pthread_mutex_lock(&mx);
+    int busy = nwant > 0;
+    pthread_mutex_unlock(&mx);
+    if (!busy) break;
+    sceKernelDelayThread(50 * 1000);
+  }
 }
-static void *cache_trim_main(void *arg) {
+static void *keeper_main(void *arg) {
   (void)arg;
   sceKernelDelayThread(25 * 1000000); // (after the opening's own work)
-  char dirs[48][80]; int nd = 0;
-  { // (the folders: cache/<each vault>, cache/web)
-    SceUID d = sceIoDopen(DATA "/cache");
-    SceIoDirent e;
-    while (d >= 0 && nd < 48 && sceIoDread(d, &e) > 0) {
-      if (e.d_name[0] == '.' || !SCE_S_ISDIR(e.d_stat.st_mode) || strlen(e.d_name) > 40) continue;
-      snprintf(dirs[nd++], 80, DATA "/cache/%s", e.d_name);
-    }
-    if (d >= 0) sceIoDclose(d);
-  }
-  CacheEnt *ent = NULL; int n = 0, cap = 0; long long total = 0;
-  for (int k = 0; k < nd; k++) {
-    SceUID d = sceIoDopen(dirs[k]);
-    SceIoDirent e;
-    while (d >= 0 && sceIoDread(d, &e) > 0) {
-      if (e.d_name[0] == '.' || SCE_S_ISDIR(e.d_stat.st_mode)) continue;
-      total += e.d_stat.st_size;
-      if (!strcmp(e.d_name, "tints.txt") || strlen(e.d_name) >= sizeof ent->name) continue;
-      if (n == cap) { int nc = cap ? cap * 2 : 1024; CacheEnt *ne = realloc(ent, nc * sizeof *ne); if (!ne) break; ent = ne; cap = nc; }
-      const SceDateTime *t = &e.d_stat.st_mtime;
-      ent[n].when = ((((((unsigned long long)t->year * 13 + t->month) * 32 + t->day) * 24 + t->hour) * 60 + t->minute) * 60 + t->second) * 1000000ull + t->microsecond;
-      ent[n].size = (unsigned)e.d_stat.st_size; ent[n].dir = (short)k;
-      snprintf(ent[n].name, sizeof ent[n].name, "%s", e.d_name);
-      n++;
-    }
-    if (d >= 0) sceIoDclose(d);
-  }
-  if (total > CACHE_CAP && n) {
-    qsort(ent, n, sizeof *ent, cache_ent_cmp);
-    char p[160]; int gone = 0;
-    for (int k = 0; k < n && total > CACHE_KEEP; k++) {
-      snprintf(p, sizeof p, "%s/%s", dirs[ent[k].dir], ent[k].name);
-      if (sceIoRemove(p) >= 0) { total -= ent[k].size; gone++; }
-      if (gone % 64 == 0) sceKernelDelayThread(2000); // (a breath now and then: the card is shared)
-    }
-    LOG("cache trimmed: %d files, %lld MB left\n", gone, total >> 20);
-  }
-  free(ent);
+  int gone = lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest);
+  (void)gone;
+  LOG("the copies kept: %d of the oldest let go\n", gone);
+  lv_card_empty(DATA "/cache", "tints.txt", keeper_rest); // (older versions', thousands in a folder; the colours stay)
   return NULL;
 }
-static void cache_trim_start(void) {
-  static int started; // (once a run: the cache only grows by what this run makes)
+static void keeper_start(void) {
+  static int started; // (once a run: they only grow by what this run makes)
   if (started) return;
   started = 1;
   pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 48 * 1024);
-  if (pthread_create(&t, &at, cache_trim_main, NULL) == 0) pthread_detach(t);
+  if (pthread_create(&t, &at, keeper_main, NULL) == 0) pthread_detach(t);
   pthread_attr_destroy(&at);
 }
 static void finish_open(void) {
@@ -92,7 +59,7 @@ static void finish_open(void) {
   sceIoMkdir(DATA "/cache", 0777);
   sceIoMkdir(cache_dir, 0777);
   tint_load(cache_dir);
-  cache_trim_start(); // (too big: its oldest files go, on a thread of its own, a while from now)
+  keeper_start();
   apply_theme();
   cat = -1;
   query[0] = 0;

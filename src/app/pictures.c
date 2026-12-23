@@ -24,7 +24,11 @@ typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; 
 static Done done[16];
 static int ndone;
 static volatile int worker_run = 1;
-static char cache_dir[600];
+// The copies kept on the card, each in many small folders, its oldest going when it's past its share
+// (core/card.h, thumb_cache.c): the Library's cards made to size, the Browser's pictures
+static const LvKeep CARDS = {DATA "/cards", 64, 384ll << 20};
+static const LvKeep PREVIEWS = {DATA "/previews", 32, 96ll << 20};
+static char cache_dir[600]; // (the vault's: its pictures' colours)
 
 static unsigned long fnv(const char *s) {
   unsigned long h = 2166136261u;
@@ -166,13 +170,16 @@ static float pic_aspect(const LvItem *it) { return clamp_aspect(it->width > 0 &&
 static int card_pic_w(int h, float aspect); // (tray.c)
 // (what a picture's decoding needs, copied holding the vault, so the slow part, reading the card and
 //  decoding, runs without it: the drawing thread, which takes it to add a saved picture, never waits)
-typedef struct { char cp[800]; char *path; int w, h, kw, kh, moving, has_key; uint8_t key[32]; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept)
+typedef struct { char cp[200]; uint64_t kept; char *path; int w, h, kw, kh, moving, has_key; uint8_t key[32]; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept: cp, its name)
 static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   LvItem *it = &vault.items[i];
   float a = pic_aspect(it);
   t->h = want_h > 0 ? want_h : THUMB_H; t->w = card_pic_w(t->h, a);
   t->kh = kept_h(t->h); t->kw = card_pic_w(t->kh ? t->kh : t->h, a);
-  snprintf(t->cp, sizeof t->cp, "%s/%08lx%08lx-h%d.jpg", cache_dir, fnv(it->thumb), fnv(it->id), t->kh);
+  char end[20];
+  snprintf(end, sizeof end, "-h%d.jpg", t->kh);
+  t->kept = lv_keep_name(vault.root, it->thumb, it->id);
+  lv_keep_path(&CARDS, t->kept, end, t->cp, sizeof t->cp);
   t->moving = is_video(it) || is_gif(it);
   t->path = it->path ? strdup(it->path) : NULL;
   const uint8_t *k = lv_key(&vault);
@@ -182,17 +189,23 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
 }
 // Kept small for next time, once the copy is known to come back right: it is decoded again and
 // compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
-static void thumb_keep(const char *cp, const uint8_t *key, const LvPixels *px) {
+static void thumb_write(const ThumbSnap *t, const uint8_t *enc, size_t en) {
+  const uint8_t *key = t->has_key ? t->key : NULL;
+  if (lv_write_all(t->cp, key, enc, en) == 0) return;
+  lv_keep_folder(&CARDS, t->kept); // (its folder's first)
+  lv_write_all(t->cp, key, enc, en);
+}
+static void thumb_keep(const ThumbSnap *t, const LvPixels *px) {
   if (cache_broken) return;
   size_t en = 0;
   uint8_t *enc = lv_encode_card(px, &en);
-  if (enc && cache_proven >= 3) lv_write_all(cp, key, enc, en); // (the encoder's been right: no decoding again to check)
+  if (enc && cache_proven >= 3) thumb_write(t, enc, en); // (the encoder's been right: no decoding again to check)
   else {
     LvPixels back;
     if (enc && lv_decode(enc, en, px->w, px->h, &back) == 0) {
       int ok = back.w == px->w && back.h == px->h && pixels_close(px, &back);
       free(back.rgba);
-      if (ok) { lv_write_all(cp, key, enc, en); cache_proven++; }
+      if (ok) { thumb_write(t, enc, en); cache_proven++; }
       else cache_broken = 1;
     }
   }
@@ -242,7 +255,7 @@ static int thumb_pixels(int i, int my_vgen, const ThumbSnap *t, int fine, LvPixe
   r = decode_exact(b, n, t->kw, t->kh ? t->kh : t->h, px);
   free(b);
   if (r != 0) return -1;
-  if (t->kh) thumb_keep(t->cp, key, px);
+  if (t->kh) thumb_keep(t, px);
   // (kept a little bigger than it's wanted: now to its card's own size)
   if (px->w > t->w && px->h > t->h) {
     uint8_t *o = malloc((size_t)t->w * t->h * 4);
