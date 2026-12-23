@@ -72,7 +72,8 @@ enum { MDONE = 24 };
 static MDone mdone[MDONE];
 static int nmdone;
 static const NetPics mg_pics;
-static int mg_on = -1, mg_on_b, mg_on_seq; // (the page being fetched now; under mgmx, as the two lists)
+static int mg_on = -1, mg_on_b, mg_on_seq, mg_on_kind; // (the page being fetched now, and what kind of job is; under mgmx, as the two lists)
+static volatile int mg_off; // (that one isn't wanted any more: it stops at once, and the next begins)
 static int mg_seq; // (a new one for each chapter opened: a page still on its way from the last isn't taken for this one's)
 
 static int mg_is_cover(int kind) { return kind == MJ_COVER || kind == MJ_BIGCOVER || kind == MJ_PCOVER; }
@@ -140,9 +141,10 @@ static void mg_done(MDone *d) {
   pthread_mutex_unlock(&mgmx);
 }
 static const char *const MG_UA[] = {"User-Agent: LewdVaultVita/1.0 (PS Vita)", NULL};
-static int mg_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max, const char **err) {
+// (off: isn't wanted any more once it's 1, or NULL)
+static int mg_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max, volatile int *off, const char **err) {
   LvReq rq = {.headers = MG_UA};
-  return lv_http_req(h, url, &rq, b, n, max, NULL, err);
+  return lv_http_req(h, url, &rq, b, n, max, off, err);
 }
 // ----- the covers: app/netpics.c fetches them, the last asked for first (none while eight things wait to be taken) -----
 static int mg_next(PicAsk *a) {
@@ -184,7 +186,7 @@ static const LvReq MG_ASK = {.headers = MG_UA};
 static const NetPics mg_pics = {.next = mg_next, .here = mg_here, .wanted = mg_wanted, .warm = mg_warm, .rq = &MG_ASK};
 // A page's picture. E-Hentai: the picture page first, for the picture's address; a picture server
 // that doesn't answer: the page again, asking for another server (its "reload"), twice at most.
-// Stops early when *gen moves on from gen.
+// Stops as soon as *off is 1.
 // ----- a webtoon's strip (700 x 23000, a chapter in three or four): cut into page-sized bands once,
 //       top to bottom, each kept as a small JPEG; the reader and Save ask for one band at a time -----
 typedef struct { char url[640]; int nb; uint8_t **jpg; size_t *len; } Strip;
@@ -221,7 +223,7 @@ static int strip_band(void *ctx, int k, LvPixels *px) {
   free(px->rgba);
   return k + 1 >= s->nb;
 }
-static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total, uint8_t **b, size_t *n, const char **err) {
+static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total, volatile int *off, uint8_t **b, size_t *n, const char **err) {
   int r = strip_copy(url, k, b, n);
   if (r) return r > 0;
   pthread_mutex_lock(&strip_cut_mx);
@@ -229,7 +231,7 @@ static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total,
   if (r) { pthread_mutex_unlock(&strip_cut_mx); return r > 0; }
   uint8_t *raw = NULL; size_t rn = 0;
   int iw = 0, ih = 0;
-  if (mg_get(h, url, &raw, &rn, 24u << 20, err) != 200 || !lv_image_size(raw, rn, &iw, &ih) || iw < 1 || ih < 1) {
+  if (mg_get(h, url, &raw, &rn, 24u << 20, off, err) != 200 || !lv_image_size(raw, rn, &iw, &ih) || iw < 1 || ih < 1) {
     free(raw); pthread_mutex_unlock(&strip_cut_mx); return 0;
   }
   // (cut a few bands at a time: never the whole strip's pixels; a progressive JPEG's coefficients
@@ -266,37 +268,37 @@ static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total,
   return strip_copy(url, k, b, n) > 0;
 }
 
-static int mg_fetch_page(LvHttp *h, int src, const char *url, volatile int *genp, int gen, uint8_t **b, size_t *n, const char **err) {
+static int mg_fetch_page(LvHttp *h, int src, const char *url, volatile int *off, uint8_t **b, size_t *n, const char **err) {
   *b = NULL; *n = 0;
   {
     char base[700];
     int bk, brows, btot;
-    if (lv_band_of(url, base, sizeof base, &bk, &brows, &btot)) return mg_fetch_band(h, base, bk, brows, btot, b, n, err);
+    if (lv_band_of(url, base, sizeof base, &bk, &brows, &btot)) return mg_fetch_band(h, base, bk, brows, btot, off, b, n, err);
   }
   if (src != MS_EHENTAI) {
-    if (mg_get(h, url, b, n, 16u << 20, err) == 200) return 1;
+    if (mg_get(h, url, b, n, 16u << 20, off, err) == 200) return 1;
     // (a gallery site's page that isn't the kind its thumbnail was: the others tried)
-    if (LV_MSRC[src].family != MF_GALLERY) return 0;
+    if (LV_MSRC[src].family != MF_GALLERY || (off && *off)) return 0;
     static const char *const EXT[] = {"webp", "jpg", "png", "gif"};
     char alt[700];
     const char *dot = strrchr(url, '.');
     if (!dot) return 0;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < 4 && !(off && *off); k++) {
       if (!strcmp(dot + 1, EXT[k])) continue;
       free(*b); *b = NULL;
       snprintf(alt, sizeof alt, "%.*s.%s", (int)(dot - url), url, EXT[k]);
-      if (mg_get(h, alt, b, n, 16u << 20, err) == 200) return 1;
+      if (mg_get(h, alt, b, n, 16u << 20, off, err) == 200) return 1;
     }
     return 0;
   }
   char img[600], page_url[700];
   snprintf(page_url, sizeof page_url, "%s", url);
-  for (int attempt = 0; attempt < 3 && *genp == gen; attempt++) {
+  for (int attempt = 0; attempt < 3 && !(off && *off); attempt++) {
     img[0] = 0;
     char nl[64] = "";
-    if (mg_get(h, page_url, b, n, 1u << 20, err) == 200) { lv_eh_parse_page((char *)*b, img, sizeof img); lv_eh_parse_reload((char *)*b, nl, sizeof nl); }
+    if (mg_get(h, page_url, b, n, 1u << 20, off, err) == 200) { lv_eh_parse_page((char *)*b, img, sizeof img); lv_eh_parse_reload((char *)*b, nl, sizeof nl); }
     free(*b); *b = NULL;
-    if (img[0] && mg_get(h, img, b, n, 16u << 20, err) == 200) return 1;
+    if (img[0] && mg_get(h, img, b, n, 16u << 20, off, err) == 200) return 1;
     free(*b); *b = NULL;
     if (!nl[0]) break;
     snprintf(page_url, sizeof page_url, "%s%snl=%s", url, strchr(url, '?') ? "&" : "?", nl);
@@ -315,7 +317,8 @@ static void *mg_main(void *arg) {
     // newest first (the reader's page before the rest)
     MJob j = mjobs[--nmjobs];
     for (int k = nmjobs - 1; k >= 0; k--) if (mjobs[k].kind == MJ_PAGE && j.kind != MJ_PAGE) { MJob t = mjobs[k]; mjobs[k] = j; j = t; break; }
-    mg_on = j.kind == MJ_PAGE && !j.fine && j.gen == mg_gen ? j.a : -1; mg_on_b = j.b; mg_on_seq = j.seq;
+    mg_on = j.kind == MJ_PAGE && !j.fine && j.gen == mg_gen ? j.a : -1; mg_on_b = j.b; mg_on_seq = j.seq; mg_on_kind = j.kind;
+    mg_off = 0;
     pthread_mutex_unlock(&mgmx);
     if (j.gen != mg_gen) continue;
     MDone d;
@@ -328,12 +331,12 @@ static void *mg_main(void *arg) {
     switch (j.kind) {
       case MJ_LIST:
         if (j.src == MS_MANGADEX) {
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &err);
+          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
           d.books = calloc(40, sizeof *d.books);
           d.n = st == 200 && d.books ? lv_md_parse_list((char *)b, n, d.books, 40, &d.total) : -1;
         } else if (j.src != MS_EHENTAI) {
           // the other sites: a page of their list, as HTML (or HentaiHand's JSON)
-          st = mg_get(h, j.url, &b, &n, 6u << 20, &err);
+          st = mg_get(h, j.url, &b, &n, 6u << 20, &mg_off, &err);
           d.books = calloc(60, sizeof *d.books);
           if (st == 200 && d.books) d.n = LV_MSRC[j.src].family == MF_HHAND ? lv_hh_parse_list((char *)b, n, d.books, 60) : lv_ms_parse_list(j.src, (char *)b, d.books, 60);
           else d.n = -1;
@@ -346,7 +349,7 @@ static void *mg_main(void *arg) {
           d.total = 1 << 30;
         } else {
           // E-Hentai: the list's galleries, then their details from its API
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &err);
+          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
           long long gids[25];
           char toks[25][16];
           int ng = st == 200 ? lv_eh_parse_list((char *)b, gids, toks, 25) : 0;
@@ -357,7 +360,7 @@ static void *mg_main(void *arg) {
             lv_eh_gdata_body(gids, toks, ng, body, sizeof body);
             static const char *const hs[] = {"Content-Type: application/json", NULL};
             LvReq rq = {.method = "POST", .headers = hs, .body = body, .body_len = strlen(body)};
-            st = lv_http_req(h, LV_EH_API, &rq, &b, &n, 2u << 20, NULL, &err);
+            st = lv_http_req(h, LV_EH_API, &rq, &b, &n, 2u << 20, &mg_off, &err);
             d.books = calloc(25, sizeof *d.books);
             d.n = st == 200 && d.books ? lv_eh_parse_gdata((char *)b, n, d.books, 25) : -1;
             d.total = 1 << 30; // (more pages until one is empty)
@@ -368,7 +371,7 @@ static void *mg_main(void *arg) {
         break;
       case MJ_CHAPTERS:
         if (j.src == MS_MANGADEX) {
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &err);
+          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
           d.ch = calloc(100, sizeof *d.ch);
           d.n = st == 200 && d.ch ? lv_md_parse_feed((char *)b, n, d.ch, 100, &d.total) : -1;
         } else {
@@ -380,8 +383,8 @@ static void *mg_main(void *arg) {
             char ajax[760];
             snprintf(ajax, sizeof ajax, "%s%sajax/chapters/", url, url[strlen(url) - 1] == '/' ? "" : "/");
             LvReq rq = {.method = "POST", .headers = MG_UA, .body = "", .body_len = 0};
-            st = lv_http_req(h, ajax, &rq, &b, &n, 4u << 20, NULL, &err);
-          } else st = mg_get(h, url, &b, &n, 6u << 20, &err);
+            st = lv_http_req(h, ajax, &rq, &b, &n, 4u << 20, &mg_off, &err);
+          } else st = mg_get(h, url, &b, &n, 6u << 20, &mg_off, &err);
           d.ch = calloc(300, sizeof *d.ch);
           d.n = st == 200 && d.ch ? lv_ms_parse_chapters(j.src, (char *)b, book, d.ch, 300) : -1;
           if (d.n == -2) { d.n = -1; err = "Not shown here: tagged as something never shown"; }
@@ -389,7 +392,7 @@ static void *mg_main(void *arg) {
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The chapters couldn't be read");
         break;
       case MJ_PAGES:
-        st = mg_get(h, j.url, &b, &n, 8u << 20, &err);
+        st = mg_get(h, j.url, &b, &n, 8u << 20, &mg_off, &err);
         if (st == 200 && j.src == MS_MANGADEX) d.n = lv_md_parse_pages((char *)b, n, &d.urls);
         else if (st == 200 && LV_MSRC[j.src].family == MF_GALLERY) d.n = lv_ms_parse_gallery(j.src, (char *)b, &d.urls);
         else if (st == 200 && LV_MSRC[j.src].family == MF_HHAND) d.n = lv_hh_parse_images((char *)b, n, &d.urls);
@@ -412,7 +415,7 @@ static void *mg_main(void *arg) {
         int got_img = 0;
         for (int c = 0; c < 8 && !got_img; c++) if (pc[c].b && !strncmp(pc[c].url, j.url, sizeof pc[c].url - 1)) { if (j.b & PG_AHEAD) break; b = malloc(pc[c].n); if (b) { memcpy(b, pc[c].b, pc[c].n); n = pc[c].n; got_img = 1; } }
         if (!got_img && (!(j.b & PG_AHEAD) || heap_room(32u << 20))) {
-          got_img = mg_fetch_page(h, j.src, j.url, &mg_gen, j.gen, &b, &n, &err);
+          got_img = mg_fetch_page(h, j.src, j.url, &mg_off, &b, &n, &err);
           if (got_img && n < (8u << 20) && heap_room(n + (24u << 20))) {
             int c = pc_next; pc_next = (pc_next + 1) % 8;
             free(pc[c].b); pc[c].b = NULL;
@@ -437,8 +440,8 @@ static void *mg_main(void *arg) {
       }
     }
     free(b);
-    if (j.gen == mg_gen) mg_done(&d);
-    else {
+    if (j.gen == mg_gen && !mg_off) mg_done(&d);
+    else { // (nobody waits for it now)
       free(d.px.rgba); free(d.books); free(d.ch); lv_strings_free(d.urls, d.n);
       pthread_mutex_lock(&mgmx); mg_on = -1; pthread_mutex_unlock(&mgmx);
     }
@@ -472,7 +475,7 @@ static void coll_clean(char *s) {
   while (o > s && o[-1] == ' ') o--;
   *o = 0;
 }
-static volatile int msave_on, msave_done, msave_total, msave_failed, msave_gen = 1;
+static volatile int msave_on, msave_done, msave_total, msave_failed;
 static char msave_title[200];
 static MSaved *msaved; // (pages written, waiting for the drawing thread)
 static int nmsaved, capmsaved;
@@ -486,25 +489,94 @@ static const char *pic_ext(const uint8_t *b, size_t n) {
   if (n >= 6 && !memcmp(b, "GIF8", 4)) return "gif";
   return NULL;
 }
+// (its pages' files, one after another on a thread of their own: the next one comes while one is made into its
+//  thumbnail and written. No further: two of them in memory at most)
+typedef struct {
+  LvHttp *h;
+  int src, n, on;
+  char **urls;
+  pthread_t t;
+  pthread_mutex_t mx;
+  pthread_cond_t cv;
+  volatile int off; // (no more are wanted)
+  int here, ok;     // (one waits to be taken; and it's a picture)
+  uint8_t *b;
+  size_t len;
+} MsFeed;
+static int ms_fetch(const MsFeed *f, int k, volatile int *off, uint8_t **b, size_t *n) {
+  const char *err = NULL;
+  int ok = 0;
+  *b = NULL; *n = 0;
+  for (int t = 0; t < 2 && !ok && !*off; t++) { free(*b); ok = mg_fetch_page(f->h, f->src, f->urls[k], off, b, n, &err); } // (once more)
+  return ok;
+}
+static void *ms_feed_main(void *arg) {
+  MsFeed *f = arg;
+  pin_to_core(2);
+  for (int k = 0; k < f->n && !f->off; k++) {
+    uint8_t *b;
+    size_t n;
+    const int ok = ms_fetch(f, k, &f->off, &b, &n);
+    pthread_mutex_lock(&f->mx);
+    f->b = b; f->len = n; f->ok = ok; f->here = 1;
+    pthread_cond_broadcast(&f->cv);
+    while (f->here && !f->off) pthread_cond_wait(&f->cv, &f->mx);
+    pthread_mutex_unlock(&f->mx);
+  }
+  return NULL;
+}
+static void ms_feed_begin(MsFeed *f, LvHttp *h, int src, char **urls, int n) {
+  memset(f, 0, sizeof *f);
+  f->h = h; f->src = src; f->urls = urls; f->n = n;
+  pthread_mutex_init(&f->mx, NULL);
+  pthread_cond_init(&f->cv, NULL);
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setstacksize(&at, 256 * 1024);
+  f->on = n > 1 && pthread_create(&f->t, &at, ms_feed_main, f) == 0;
+  pthread_attr_destroy(&at);
+}
+static int ms_feed_next(MsFeed *f, int k, uint8_t **b, size_t *n) { // (page k: 1 and its file. In their order, each once)
+  if (!f->on) return ms_fetch(f, k, &f->off, b, n);
+  pthread_mutex_lock(&f->mx);
+  while (!f->here) pthread_cond_wait(&f->cv, &f->mx);
+  *b = f->b; *n = f->len;
+  const int ok = f->ok;
+  f->b = NULL; f->here = 0;
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mx);
+  return ok;
+}
+static void ms_feed_end(MsFeed *f) {
+  if (f->on) {
+    pthread_mutex_lock(&f->mx);
+    f->off = 1;
+    pthread_cond_broadcast(&f->cv);
+    pthread_mutex_unlock(&f->mx);
+    pthread_join(f->t, NULL);
+  }
+  free(f->b);
+  pthread_mutex_destroy(&f->mx);
+  pthread_cond_destroy(&f->cv);
+}
 static void *msave_main(void *arg) {
   MSave *j = arg;
   pin_to_core(1);
   LvHttp *h = lv_http_new();
   lv_http_set_later(h, 1);
   const char *err = NULL;
-  int gen = msave_gen;
   // E-Hentai: every picture page of the gallery (the reader may have seen only the first few)
   if (j->src == MS_EHENTAI && h) {
     lv_strings_free(j->urls, j->n);
     j->urls = NULL; j->n = 0;
     char gid[24];
     snprintf(gid, sizeof gid, "%s", j->book.id);
-    for (int p = 0; p < 60 && msave_gen == gen && (j->n < j->total || !j->total); p++) {
+    for (int p = 0; p < 60 && (j->n < j->total || !j->total); p++) {
       char url[600];
       lv_eh_gallery_url(&j->book, p, url, sizeof url);
       uint8_t *b = NULL; size_t n = 0;
       char **got = NULL;
-      int m = mg_get(h, url, &b, &n, 8u << 20, &err) == 200 ? lv_eh_parse_gallery((char *)b, gid, &got) : -1;
+      int m = mg_get(h, url, &b, &n, 8u << 20, NULL, &err) == 200 ? lv_eh_parse_gallery((char *)b, gid, &got) : -1;
       free(b);
       if (m <= 0) { lv_strings_free(got, m); break; }
       char **nu = realloc(j->urls, (j->n + m) * sizeof *nu);
@@ -517,7 +589,7 @@ static void *msave_main(void *arg) {
     msave_total = j->n;
   }
   int nch = j->nchaps ? j->nchaps : 1, stop = 0;
-  for (int c = 0; c < nch && h && msave_gen == gen && !stop; c++) {
+  for (int c = 0; c < nch && h && !stop; c++) {
   if (j->nchaps) {
     // (a series: this chapter's pages, then they're saved as one comic of their own)
     lv_strings_free(j->urls, j->n);
@@ -525,7 +597,7 @@ static void *msave_main(void *arg) {
     char url[600];
     if (j->src == MS_MANGADEX) lv_md_pages_url(j->chaps[c].id, url, sizeof url); else lv_ms_url(j->src, j->chaps[c].id, url, sizeof url);
     uint8_t *b = NULL; size_t n = 0;
-    if (mg_get(h, url, &b, &n, 8u << 20, &err) == 200)
+    if (mg_get(h, url, &b, &n, 8u << 20, NULL, &err) == 200)
       j->n = j->src == MS_MANGADEX ? lv_md_parse_pages((char *)b, n, &j->urls) : LV_MSRC[j->src].family == MF_HHAND ? lv_hh_parse_images((char *)b, n, &j->urls) : lv_ms_parse_pages(j->src, (char *)b, &j->urls);
     free(b);
     msave_series_at = c + 1;
@@ -534,10 +606,11 @@ static void *msave_main(void *arg) {
     coll_clean(j->coll);
     msave_done = msave_failed = 0; msave_total = j->n;
   }
-  for (int k = 0; k < j->n && h && msave_gen == gen; k++) {
-    uint8_t *b = NULL; size_t n = 0;
-    int ok = mg_fetch_page(h, j->src, j->urls[k], &msave_gen, gen, &b, &n, &err);
-    if (!ok && msave_gen == gen) { free(b); ok = mg_fetch_page(h, j->src, j->urls[k], &msave_gen, gen, &b, &n, &err); } // (once more)
+  MsFeed feed;
+  ms_feed_begin(&feed, h, j->src, j->urls, j->n);
+  for (int k = 0; k < j->n; k++) {
+    uint8_t *b; size_t n;
+    int ok = ms_feed_next(&feed, k, &b, &n);
     const char *ext = ok ? pic_ext(b, n) : NULL;
     int w = 0, hh = 0;
     if (!ext || !lv_image_size(b, n, &w, &hh)) { free(b); msave_failed++; msave_done++; continue; }
@@ -571,6 +644,7 @@ static void *msave_main(void *arg) {
     pthread_mutex_unlock(&msmx);
     msave_done++;
   }
+  ms_feed_end(&feed);
   } // (the chapters)
   if (!h) msave_failed = msave_total;
   lv_http_free(h);
@@ -746,6 +820,7 @@ static int fav_find(int kind, const char *page);
 static void mg_search_cancel(void) {
   pthread_mutex_lock(&mgmx);
   mg_gen++;
+  mg_off = 1;
   nmjobs = nmcov = 0;
   for (int k = 0; k < nmdone; k++) { free(mdone[k].px.rgba); free(mdone[k].books); free(mdone[k].ch); lv_strings_free(mdone[k].urls, mdone[k].n); }
   nmdone = 0;
@@ -758,6 +833,7 @@ static void mg_search_cancel(void) {
 static void mg_search(void) {
   pthread_mutex_lock(&mgmx);
   mg_gen++;
+  mg_off = 1;
   nmjobs = nmcov = 0;
   for (int k = 0; k < nmdone; k++) { free(mdone[k].px.rgba); free(mdone[k].books); free(mdone[k].ch); lv_strings_free(mdone[k].urls, mdone[k].n); }
   nmdone = 0;
@@ -780,8 +856,9 @@ static struct { int page, tries; uint64_t at; char err[120]; } mg_bad[4]; // (th
 static void mg_free_pages(void) {
   pthread_mutex_lock(&mgmx);
   mg_seq++;
+  if (mg_on_kind == MJ_PAGE || mg_on_kind == MJ_PAGES) mg_off = 1;
   int n = 0;
-  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_PAGE) mjobs[n++] = mjobs[k];
+  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_PAGE && mjobs[k].kind != MJ_PAGES) mjobs[n++] = mjobs[k];
   nmjobs = n;
   pthread_mutex_unlock(&mgmx);
   stage_drop(&mg_in.s);
@@ -844,7 +921,7 @@ static void *strip_pf_main(void *arg) {
   if (lv_band_of(url, base, sizeof base, &k, &rows, &total)) {
     LvHttp *h = lv_http_new();
     uint8_t *b = NULL; size_t n = 0; const char *err = NULL;
-    if (h && mg_fetch_band(h, base, k, rows, total, &b, &n, &err)) free(b);
+    if (h && mg_fetch_band(h, base, k, rows, total, NULL, &b, &n, &err)) free(b);
     LOG("strip cut ahead: %s\n", base);
     lv_http_free(h);
   }
@@ -903,7 +980,7 @@ static int mg_coming(int page, int b) {
   if (ahead ? mg.pinfo[page].got : k >= 0 && mg.ptex[k] && mg.ptex_page[k] == page && mg.ptex_how[k] == b) return 1;
   if (bad >= 0 && sceKernelGetProcessTimeWide() - mg_bad[bad].at < 3000000ull << (mg_bad[bad].tries < 5 ? mg_bad[bad].tries - 1 : 4)) return 1; // (3 s, 6, 12, .. 48)
   if (mg_in.s.t && !mg_in.fine && mg_in.page == page && (ahead || mg_in.how == b)) return 1;
-  if (mg_on == page && mg_on_seq == mg_seq && (ahead || mg_on_b == b)) return 1;
+  if (mg_on == page && !mg_off && mg_on_seq == mg_seq && (ahead || mg_on_b == b)) return 1;
   for (int j = 0; j < nmdone; j++) if (mdone[j].kind == MJ_PAGE && !mdone[j].fine && mdone[j].a == page && mdone[j].seq == mg_seq && (ahead || mdone[j].b == b)) return 1;
   return 0;
 }
@@ -913,6 +990,10 @@ static void mg_ask_pages(int how) {
   const int AT[] = {0, 1, 2, mg_two ? 3 : -1, mg_two ? -1 : 3, 4, 5};
   MJob fine = {0};
   pthread_mutex_lock(&mgmx);
+  // (the one being fetched is none of these any more: turned past)
+  int on = mg_on < 0 || mg_on_seq != mg_seq;
+  for (int j = 0; j < 7 && !on; j++) on = AT[j] >= 0 && mg.page + AT[j] == mg_on;
+  if (!on) mg_off = 1;
   int n = 0;
   for (int k = 0; k < nmjobs; k++) {
     if (mjobs[k].kind != MJ_PAGE) mjobs[n++] = mjobs[k];
@@ -1021,7 +1102,7 @@ static void mg_take(void) {
         else free(d->ch);
         break;
       case MJ_PAGES:
-        if (d->a != mg.book || d->b != mg.chapter || screen != S_READER) { lv_strings_free(d->urls, d->n); break; }
+        if (d->seq != mg_seq || d->a != mg.book || d->b != mg.chapter || screen != S_READER) { lv_strings_free(d->urls, d->n); break; }
         mg.pages_loading = 0;
         if (d->n <= 0) { snprintf(mg.err, sizeof mg.err, "%s", d->n < 0 ? d->err : "No pages"); lv_strings_free(d->urls, d->n); break; }
         // (E-Hentai: a gallery page adds its share of the picture pages)

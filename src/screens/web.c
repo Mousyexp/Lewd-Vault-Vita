@@ -373,63 +373,85 @@ static int hmama_video(LvHttp *h, const char *page, char *mp4, size_t cap, volat
   if (!ok && err) *err = "The episode has no file";
   return ok ? 0 : -1;
 }
-static int check_one(LvHttp *h, const LvSite *s, LvPost *q) {
-  unsigned long long ph = page_hash(q->page);
-  int slot = (int)(ph % ICHECK_N), ok = -1;
+static void post_drop(LvPost *q) { free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
+// (what's known of it from before: 1 it passes, -1 it doesn't, 0 not looked at yet)
+static int check_known(LvPost *q) {
+  const unsigned long long ph = page_hash(q->page);
+  const int slot = (int)(ph % ICHECK_N);
+  int r = 0;
   pthread_mutex_lock(&icmx);
   if (icheck[slot].h == ph) {
-    ok = icheck[slot].ok;
-    if (ok && icheck[slot].file) { char *f = strdup(icheck[slot].file); if (f) { free(q->file); q->file = f; } else ok = -1; }
+    r = icheck[slot].ok ? 1 : -1;
+    if (r > 0 && icheck[slot].file) { char *f = strdup(icheck[slot].file); if (f) { free(q->file); q->file = f; } else r = 0; }
   }
   pthread_mutex_unlock(&icmx);
-  if (ok < 0) {
-    uint8_t *b = NULL;
-    size_t bn = 0;
-    int st = lv_http_get(h, q->page, &b, &bn, 2u << 20, NULL, NULL, NULL);
-    ok = st == 200 && b && lv_item_check(s, q, (char *)b);
-    free(b);
-    // (kept only when the page answered: one that didn't may answer next time)
-    if (st == 200) {
-      pthread_mutex_lock(&icmx);
-      free(icheck[slot].file);
-      icheck[slot].h = ph; icheck[slot].ok = (signed char)ok; icheck[slot].file = ok ? strdup(q->file) : NULL;
-      pthread_mutex_unlock(&icmx);
+  return r;
+}
+// The posts of a list, each one's own page read, up to four at a time over connections that are kept, and
+// told about in the list's order: which pass is known of the first few long before the last is read.
+typedef struct {
+  LvMany *m;
+  const LvSite *s;
+  LvPost *p;
+  int n;
+  volatile int *gen; // (they're wanted as long as this is g)
+  int g;
+  signed char *ok;   // (one each: 1 passes, -1 doesn't, 0 not known yet)
+  int next, seen;    // (asked for up to here, known up to here)
+  volatile int off;
+} Checks;
+static int checks_begin(Checks *c, LvMany *m, const LvSite *s, LvPost *p, int n, volatile int *gen, int g) {
+  *c = (Checks){m, s, p, n, gen, g, calloc((size_t)n + 1, 1), 0, 0, 0};
+  return c->ok && m;
+}
+// How many, from the first, are known about: once that's more than before, or when it won't be any more.
+// hold: no more are asked for, just now.
+static int checks_more(Checks *c, int hold) {
+  const int before = c->seen;
+  for (;;) {
+    if (*c->gen != c->g) c->off = 1;
+    while (!hold && !c->off && c->next < c->n) {
+      const int k = c->next;
+      if (!c->ok[k]) c->ok[k] = (signed char)check_known(&c->p[k]);
+      if (!c->ok[k]) {
+        if (lv_many_room(c->m) <= 0) break;
+        if (!lv_many_add(c->m, c->p[k].page, NULL, 2u << 20, &c->off, (void *)(intptr_t)k)) c->ok[k] = -1;
+      }
+      c->next++;
     }
+    while (c->seen < c->n && c->ok[c->seen]) c->seen++;
+    if (c->seen > before || !lv_many_running(c->m)) return c->seen;
+    LvGot g;
+    if (!lv_many_next(c->m, 100, &g)) continue;
+    const int k = (int)(intptr_t)g.tag, ok = g.st == 200 && g.b && lv_item_check(c->s, &c->p[k], (char *)g.b);
+    free(g.b);
+    c->ok[k] = ok ? 1 : -1;
+    // (kept only when the page answered: one that didn't may answer next time)
+    if (g.st != 200) continue;
+    const unsigned long long ph = page_hash(c->p[k].page);
+    const int slot = (int)(ph % ICHECK_N);
+    pthread_mutex_lock(&icmx);
+    free(icheck[slot].file);
+    icheck[slot].h = ph; icheck[slot].ok = (signed char)ok; icheck[slot].file = ok ? strdup(c->p[k].file) : NULL;
+    pthread_mutex_unlock(&icmx);
   }
-  return ok;
 }
-typedef struct { LvHttp *h; const LvSite *s; LvPost *p; int n; volatile int *gen; int g; signed char *ok; } CheckHalf;
-static void *check_half(void *a) { // (the odd ones, on a second connection, beside the caller's even ones)
-  CheckHalf *c = a;
-  for (int k = 1; k < c->n && *c->gen == c->g; k += 2) c->ok[k] = (signed char)check_one(c->h, c->s, &c->p[k]);
-  return NULL;
-}
-// The posts whose pages pass (each episode's own page read), kept in order at the front; the rest
-// freed. Two at a time when there's a second connection (h2): about half the wait.
-static int check_items2(LvHttp *h, LvHttp *h2, const LvSite *s, LvPost *p, int n, volatile int *gen, int g) {
-  signed char *ok = calloc(n + 1, 1);
-  if (!ok) return 0;
-  pthread_t t; int helper = 0;
-  CheckHalf ch = {h2, s, p, n, gen, g, ok};
-  if (h2 && n > 1) {
-    pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-    helper = pthread_create(&t, &at, check_half, &ch) == 0;
-  }
-  for (int k = 0; k < n && *gen == g; k += helper ? 2 : 1) ok[k] = (signed char)check_one(h, s, &p[k]);
-  if (helper) pthread_join(t, NULL);
+// (all of them: those that pass at the front, in their order, the rest freed)
+static int check_items(LvMany *m, const LvSite *s, LvPost *p, int n, volatile int *gen, int g) {
+  Checks c;
+  if (checks_begin(&c, m, s, p, n, gen, g)) while (checks_more(&c, 0) < n && !c.off) {}
+  c.off = 1;
+  while (lv_many_running(m)) checks_more(&c, 1);
   int kept = 0;
-  for (int k = 0; k < n; k++) {
-    if (ok[k] == 1 && *gen == g) p[kept++] = p[k];
-    else { LvPost *q = &p[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
-  }
-  free(ok);
+  for (int k = 0; k < n; k++) { if (c.ok && c.ok[k] == 1 && *gen == g) p[kept++] = p[k]; else post_drop(&p[k]); }
+  free(c.ok);
   return kept;
 }
 
 static void *list_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   LvHttp *h = lv_http_new();
-  LvHttp *h2 = lv_http_new(); // (a second connection: episode pages checked two at a time)
+  LvMany *m = lv_many_new(4);
   while (worker_run) {
     pthread_mutex_lock(&wmx);
     while (worker_run && !list_want) pthread_cond_wait(&wcv, &wmx);
@@ -475,12 +497,12 @@ static void *list_main(void *arg) {
     if (!url[0]) { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
     int count = 0;
     LvPost *got = st == 200 ? lv_booru_parse(s, (const char *)b, n, ratings, &count) : NULL;
-    if (got && lv_site_checks_items(s)) count = check_items2(h, h2, s, got, count, &wgen, gen);
+    if (got && lv_site_checks_items(s)) count = check_items(m, s, got, count, &wgen, gen);
     // (the hidden tags: those posts never reach the grid)
     if (got && hidden[0]) {
       int kept = 0;
       for (int k = 0; k < count; k++) {
-        if (has_hidden(got[k].tags, hidden)) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); continue; }
+        if (has_hidden(got[k].tags, hidden)) { post_drop(&got[k]); continue; }
         got[kept++] = got[k];
       }
       // (a page all hidden still counts as a page: more come)
@@ -507,7 +529,7 @@ static void *list_main(void *arg) {
     free(b);
   }
   lv_http_free(h);
-  if (h2) lv_http_free(h2);
+  lv_many_free(m);
   return NULL;
 }
 
@@ -591,10 +613,13 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
     d->a = raw; d->an = rawn; raw = NULL;
     snprintf(d->ext, sizeof d->ext, "%s", p->ext[0] ? p->ext : (video ? "mp4" : "gif"));
     d->w = p->width; d->h = p->height;
-    uint8_t *b = NULL;
-    size_t n = 0;
-    if (p->preview && p->preview[0] && lv_http_get(h, p->preview, &b, &n, 4 * 1024 * 1024, NULL, NULL, NULL) == 200) d->b = saved_thumb(b, n, &d->bn, &d->tw, &d->th);
-    free(b);
+    // (the one its card was made from, kept on the memory card; else asked for)
+    for (int k = 0; k < 2 && p->preview && p->preview[0] && !d->b; k++) {
+      uint8_t *b = NULL;
+      size_t n = 0;
+      if (k ? lv_http_get(h, p->preview, &b, &n, 4 * 1024 * 1024, &save_cancel, NULL, NULL) == 200 : pv_cache_get(p->preview, &b, &n)) d->b = saved_thumb(b, n, &d->bn, &d->tw, &d->th);
+      free(b);
+    }
     return;
   }
   int landscape = lv_image_size(raw, rawn, &w, &hh) && w >= hh;
@@ -1697,7 +1722,7 @@ static void web_take_results(void) {
       if (np && ns && nso) {
         for (int k = 0; k < count; k++) { posts[nposts + k] = got[k]; wstate[nposts + k] = 0; wslot_of[nposts + k] = -1; }
         // (the ones not taken: freed with the array below)
-        if (count < page_ready.count) { for (int k = count; k < page_ready.count; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } }
+        if (count < page_ready.count) { for (int k = count; k < page_ready.count; k++) post_drop(&got[k]); }
         nposts += count;
         web_regrid();
 
@@ -2157,6 +2182,7 @@ static const char *KIND_NAMES[] = {"Danbooru", "Gelbooru", "Moebooru", "e621"};
 static LvSite find_sites[LV_MAX_SITES];
 static int find_nsites;
 static void find_read(int k, const uint8_t *b, size_t bn, LvCand *c, int *n) { // (list k's sites added to those in c)
+  if (k < 0 || k >= FIND_LISTS) return;
   if (k == 0) lv_disc_gallerydl((char *)b, bn, c, n, 160);
   else if (k == 1) lv_disc_boorujs((char *)b, bn, c, n, 160);
   else if (k == 2) lv_disc_pybooru((char *)b, bn, c, n, 160);
@@ -4217,7 +4243,7 @@ static void *conv_main(void *arg) {
   uint8_t *thumb = NULL, *pb = NULL;
   size_t tn = 0, pn = 0;
   int tw = 0, th = 0;
-  if (st == 200 && d && lv_http_get(d, j->preview, &pb, &pn, 4u << 20, NULL, NULL, NULL) == 200) thumb = saved_thumb(pb, pn, &tn, &tw, &th);
+  if (st == 200 && (pv_cache_get(j->preview, &pb, &pn) || lv_http_get(d, j->preview, &pb, &pn, 4u << 20, NULL, NULL, NULL) == 200)) thumb = saved_thumb(pb, pn, &tn, &tw, &th);
   free(pb);
   lv_http_free(d);
   if (st != 200) { conv_say(err && err[0] ? err : "The 480p copy didn't download"); free(thumb); free(j); conv_on = 0; return NULL; }

@@ -4,9 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <psp2/kernel/processmgr.h>
-#include <psp2/kernel/threadmgr.h>
 
 #ifdef LV_DEBUG
 void lv_log_line(const char *b, int n);
@@ -21,6 +21,9 @@ void lv_log_line(const char *b, int n);
 #define MOST (1536 * MB)        // (of one video)
 #define TAIL_MOST (8 * MB)      // (of a file's end, in memory)
 #define FOUND_FOR 600000000ull  // (an address read from a page is asked again for ten minutes: some run out)
+#ifndef CLOSING
+#define CLOSING 3000            // (ms: how long a player that's closing is waited for)
+#endif
 
 typedef struct {
   LvGrow g; // (first: a player's download is its slot)
@@ -36,6 +39,7 @@ static Slot sl[SLOTS];
 static unsigned turn;
 static char dir[120];
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER; // (all but what LvGrow's own notes say)
+static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;   // (a place was let go of)
 long long (*lv_stream_room)(void);
 int (*lv_stream_memory)(size_t n);
 
@@ -65,6 +69,7 @@ static void slot_delete(Slot *q) {
   if (p[0]) remove(p);
   pthread_mutex_lock(&mx);
   q->busy = 0;
+  pthread_cond_broadcast(&cv);
 }
 static int slot_free(const Slot *q) { return !q->g.held && !q->busy && !q->kept; }
 static int slot_of(const char *key) {
@@ -81,7 +86,7 @@ void lv_stream_start(const char *d) {
 }
 const char *lv_stream_path(int s) { return s >= 0 && s < SLOTS ? sl[s].path : ""; }
 int64_t lv_stream_have(int s) { return s >= 0 && s < SLOTS ? sl[s].g.have : 0; }
-void lv_stream_keep(int s, int on) { if (s >= 0 && s < SLOTS) { pthread_mutex_lock(&mx); sl[s].kept += on ? 1 : -1; pthread_mutex_unlock(&mx); } }
+void lv_stream_keep(int s, int on) { if (s >= 0 && s < SLOTS) { pthread_mutex_lock(&mx); sl[s].kept += on ? 1 : -1; if (!on) pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mx); } }
 int lv_stream_busy(void) { for (int k = 0; k < SLOTS; k++) if (sl[k].busy) return 1; return 0; }
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap) {
   LvGrow *g = NULL;
@@ -136,10 +141,11 @@ static void bring(LvGrow *g, int64_t from, volatile int *cancel) {
 }
 
 // The place for that video: its own (the other thread at it is waited for), else the one longest not
-// wanted, emptied. A player still closing there is waited for a little.
+// wanted, emptied. A player still closing there is waited for a little (it doesn't say when it's done:
+// looked at every 50 ms).
 static int slot_take(const LvWant *w, volatile int *cancel) {
   char was[sizeof sl[0].path] = "";
-  for (int t = 0; t < 60 && !(cancel && *cancel); t++) {
+  for (int t = 0; t < CLOSING / 50 && !(cancel && *cancel); t++) {
     pthread_mutex_lock(&mx);
     int s = slot_of(w->key);
     if (s >= 0 && sl[s].busy) s = t = -1;
@@ -155,10 +161,15 @@ static int slot_take(const LvWant *w, volatile int *cancel) {
       }
     }
     if (s >= 0) { sl[s].used = ++turn; sl[s].busy = 1; sl[s].g.failed = 0; }
+    else {
+      struct timespec until;
+      clock_gettime(CLOCK_REALTIME, &until);
+      if ((until.tv_nsec += 50000000) >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
+      pthread_cond_timedwait(&cv, &mx, &until);
+    }
     pthread_mutex_unlock(&mx);
     if (s >= 0 && was[0] && strcmp(was, sl[s].path)) remove(was); // (of another kind: it isn't written over)
     if (s >= 0) return s;
-    sceKernelDelayThread(50000);
   }
   return -1;
 }
@@ -231,7 +242,7 @@ over:
   // (stopped because nobody wants it now: no more comes for the moment, but it isn't failed. A player
   //  just opened on what's there waits for the rest to go on)
   if (st != 200 && !(cancel && *cancel)) g->failed = 1;
-  if (st != 200) q->busy = 0;
+  if (st != 200) { q->busy = 0; pthread_cond_broadcast(&cv); }
   pthread_mutex_unlock(&mx);
   return st;
 }
@@ -241,5 +252,6 @@ void lv_stream_checked(int s, int ok) {
   if (ok) { __sync_synchronize(); sl[s].g.done = 1; sl[s].g.hurry = 1; }
   else { sl[s].g.failed = 1; set(&sl[s].key, NULL); sl[s].used = 0; }
   sl[s].busy = 0;
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mx);
 }

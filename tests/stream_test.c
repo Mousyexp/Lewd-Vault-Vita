@@ -3,6 +3,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #define NET_ONLY_HELP
 #include "net_test.c"
+#define CLOSING 600 // (less than the app waits)
 #include "../src/media/stream.c"
 
 static char keep[2][300];
@@ -33,6 +34,8 @@ static int left(LvWant w) { // (let go of after a megabyte or so: a file that st
   pthread_join(t, NULL);
   return st == -1 && there(w.key) == 1 && lv_stream_have(slot) >= 1000000 && slot_right(lv_stream_have(slot));
 }
+static double real_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static void *closes(void *g) { usleep(150000); ((LvGrow *)g)->held = 0; return NULL; }
 static void s_turns(void) { // (four in turn; one a player is on is left alone; the one longest not wanted gives way)
   static char u[5][300], z[300];
   for (int k = 0; k < 5; k++) snprintf(u[k], sizeof u[k], "%s", at("plain", 100000 + k));
@@ -55,10 +58,15 @@ static void s_turns(void) { // (four in turn; one a player is on is left alone; 
   CHECK(!lv_stream_wipe() && there("a") == 2 && there("z") == 2 && !there("c") && !there("d"), "a wipe with a player on one");
   CHECK(get(want("b", u[1])) == 200 && get(want("c", u[2])) == 200, "%s", err);
   LvGrow *gb = lv_stream_of("b", p, sizeof p), *gc = lv_stream_of("c", p, sizeof p);
-  gb->held = gc->held = 1; nwaits = 0;
+  gb->held = gc->held = 1;
+  double t0 = real_ms();
   int st = get(want("e", u[4]));
-  CHECK(st == -1 && slot == -1 && nwaits == 60 && strstr(err, "closing"), "all played: %d after %d waits, %s", st, nwaits, err);
-  g->held = gb->held = gc->held = 0;
+  CHECK(st == -1 && slot == -1 && real_ms() - t0 >= CLOSING - 1 && strstr(err, "closing"), "all played: %d after %.0f ms, %s", st, real_ms() - t0, err);
+  pthread_t t;
+  pthread_create(&t, NULL, closes, gb);
+  CHECK(get(want("e", u[4])) == 200 && there("e") == 2 && !there("b") && there("c") == 2, "one that closes isn't waited for: %s", err);
+  pthread_join(t, NULL);
+  g->held = gc->held = 0;
   CHECK(!lv_stream_wipe() && there("z") == 2 && gz->done, "one that's read let go");
   lv_stream_keep(sz, 0);
   CHECK(lv_stream_wipe(), "something left");

@@ -14,6 +14,7 @@
 #include <ctype.h>
 #include <unistd.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <psp2/net/netctl.h>
@@ -42,12 +43,30 @@ static volatile uint64_t wf_peer_at;
 static char wf_peer[32];
 
 
+// Connections are served side by side, each on its own thread: the page's calls and thumbnails go on while a
+// big file comes in. At most WF_CONNS at once; more wait to be accepted.
+// (keep: it takes another question after this one's answer: a page of thumbnails comes over a few connections,
+//  not over one each. Only when all of what was asked has been read, or they'd run together. stays: the other
+//  end is one for that, a browser)
+enum { WF_CONNS = 4 };
+static struct { volatile int c; int keep, stays; } wf_conn[WF_CONNS] = {{-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}, {-1, 0, 0}};
+static int wf_place(int c) { int k = 0; while (k < WF_CONNS - 1 && wf_conn[k].c != c) k++; return k; } // (where that socket is served)
+static void wf_keep(int c, int on) { wf_conn[wf_place(c)].keep = on; }
+static int wf_send(int c, const char *b, size_t n) { // (all of it: 1, or 0: the other end is gone)
+  while (n) { int s = send(c, b, n > 65536 ? 65536 : n, 0); if (s <= 0) { wf_keep(c, 0); return 0; } b += s; n -= (size_t)s; }
+  return 1;
+}
+static int wf_head(int c, char *h, size_t cap, int code, const char *type, uint64_t n) {
+  return snprintf(h, cap, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\nConnection: %s\r\nCache-Control: no-store\r\n\r\n",
+                  code, code == 200 ? "OK" : code == 404 ? "Not Found" : "Error", type, (unsigned long long)n, wf_conn[wf_place(c)].keep ? "keep-alive" : "close");
+}
 static void wf_reply(int c, int code, const char *type, const char *body, size_t n) {
   char h[256];
-  int hn = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n",
-                    code, code == 200 ? "OK" : code == 404 ? "Not Found" : "Error", type, (unsigned)n);
-  send(c, h, hn, 0);
-  for (size_t at = 0; at < n;) { int s = send(c, body + at, n - at > 16384 ? 16384 : n - at, 0); if (s <= 0) break; at += s; }
+  int hn = wf_head(c, h, sizeof h, code, type, n);
+  // (a short one in one go with its head: one packet, not two)
+  char *both = n <= 48 * 1024 ? malloc((size_t)hn + n) : NULL;
+  if (both) { memcpy(both, h, (size_t)hn); memcpy(both + hn, body, n); wf_send(c, both, (size_t)hn + n); free(both); return; }
+  if (wf_send(c, h, (size_t)hn)) wf_send(c, body, n);
 }
 static void wf_text(int c, int code, const char *m) { wf_reply(c, code, "text/plain; charset=utf-8", m, strlen(m)); }
 static int wf_hex(char x) { return x >= '0' && x <= '9' ? x - '0' : x >= 'a' && x <= 'f' ? x - 'a' + 10 : x >= 'A' && x <= 'F' ? x - 'A' + 10 : -1; }
@@ -170,25 +189,27 @@ static void wf_send_item(int c, const char *path, int thumb) {
     memset(key, 0, sizeof key);
     return;
   }
-  LvFile lf; // (read in 64 KB pieces: straight from the file)
+  LvFile lf; // (read in big pieces: straight from the file)
   if (!p[0] || lv_open_direct(&lf, p, has_key ? key : NULL) != 0) { memset(key, 0, sizeof key); wf_text(c, 404, "No such item"); return; }
   memset(key, 0, sizeof key);
+  const size_t PIECE = 128 * 1024;
+  char *buf = malloc(PIECE);
+  if (!buf) { lv_close(&lf); wf_text(c, 500, "The Vita is out of memory"); return; }
   char h[256];
-  int hn = snprintf(h, sizeof h, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n", (unsigned long long)lf.len);
-  send(c, h, hn, 0);
-  char *buf = malloc(65536);
-  if (!buf) { lv_close(&lf); return; }
+  int hn = wf_head(c, h, sizeof h, 200, "application/octet-stream", lf.len);
+  int ok = wf_send(c, h, (size_t)hn);
   __sync_fetch_and_add(&wf_busy, 1);
   wf_total = (int64_t)lf.len;
   wf_bytes = 0;
-  for (uint64_t at = 0; at < lf.len && wf_run;) {
-    size_t n = lv_read_at(&lf, at, buf, lf.len - at > 65536 ? 65536 : (size_t)(lf.len - at));
+  uint64_t at = 0;
+  while (ok && at < lf.len && wf_run) {
+    size_t n = lv_read_at(&lf, at, buf, lf.len - at > PIECE ? PIECE : (size_t)(lf.len - at));
     if (!n) break;
-    size_t sent = 0;
-    while (sent < n) { int s = send(c, buf + sent, n - sent, 0); if (s <= 0) { at = lf.len; break; } sent += (size_t)s; }
+    ok = wf_send(c, buf, n);
     at += n;
     wf_bytes = (int64_t)at;
   }
+  if (at < lf.len) wf_keep(c, 0); // (cut short: the other end must see it end here)
   __sync_fetch_and_sub(&wf_busy, 1);
   free(buf);
   lv_close(&lf);
@@ -313,6 +334,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   int ok = wf_take_body(c, f, len, already, already_n, at);
   if (fclose(f) != 0) ok = 0;
   free(vb);
+  wf_keep(c, ok && wf_conn[wf_place(c)].stays); // (all of the body's been read: another may follow)
   if (!ok) {
     if (!pieces) { remove(tmp); wf_failed++; }
     if (wf_run) wf_text(c, 500, "The file didn't all arrive");
@@ -406,19 +428,29 @@ static void wf_sync_call(int c, int job, const char *body, long long len, const 
   if (out) { wf_reply(c, 200, "application/json; charset=utf-8", out, strlen(out)); free(out); }
   else wf_text(c, 503, "The Vita is busy: try again");
 }
-static void wf_serve(int c) {
-  // the request's head (and maybe the start of its body; each connection has its own)
-  char req[8192];
+// One request on a connection, answered. 1: another may follow.
+static int wf_serve_one(int c, char *req, size_t reqcap);
+static int wf_serve(int c) {
+  // (its head, and maybe the start of its body: each connection has its own)
+  const size_t cap = 8192;
+  char *req = malloc(cap);
+  wf_keep(c, 0);
+  int more = req ? wf_serve_one(c, req, cap) : 0;
+  free(req);
+  return more && wf_run;
+}
+static void wf_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n);
+static int wf_serve_one(int c, char *req, size_t reqcap) {
   size_t n = 0;
   char *end = NULL;
-  while (n < sizeof req - 1 && wf_run) {
-    int r = recv(c, req + n, sizeof req - 1 - n, 0);
-    if (r <= 0) return;
+  while (n < reqcap - 1 && wf_run) {
+    int r = recv(c, req + n, reqcap - 1 - n, 0);
+    if (r <= 0) return 0;
     n += r;
     req[n] = 0;
     if ((end = strstr(req, "\r\n\r\n"))) break;
   }
-  if (!end) return;
+  if (!end) return 0;
   *end = 0;
   const char *body = end + 4;
   size_t body_n = n - (size_t)(body - req);
@@ -426,10 +458,16 @@ static void wf_serve(int c) {
   sscanf(req, "%7s %1023s", method, path);
   long long len = -1;
   const char *ua = "";
+  int stay = strstr(req, " HTTP/1.1") != NULL;
   for (char *l = strstr(req, "\r\n"); l; l = strstr(l + 2, "\r\n")) {
     if (!strncasecmp(l + 2, "Content-Length:", 15)) len = atoll(l + 17);
     if (!strncasecmp(l + 2, "User-Agent:", 11)) ua = l + 13;
+    if (!strncasecmp(l + 2, "Connection:", 11)) { const char *v = l + 13; while (*v == ' ') v++; if (!strncasecmp(v, "close", 5)) stay = 0; }
+    if (!strncasecmp(l + 2, "Transfer-Encoding:", 18)) stay = 0;
   }
+  // (nothing came with it but its head: once it's answered, the next one may come. An upload says so itself)
+  const int stays = wf_conn[wf_place(c)].stays = stay && strstr(ua, "Mozilla");
+  wf_keep(c, stays && len <= 0 && !body_n);
   // (a browser with the page open: what it is, for the screen; the desktop app's calls aren't a browser's)
   if (strstr(ua, "Mozilla") && strcmp(path, "/bye")) {
     const char *k = strstr(ua, "iPhone") ? "An iPhone" : strstr(ua, "iPad") ? "An iPad" : strstr(ua, "Android") ? "An Android phone"
@@ -439,6 +477,10 @@ static void wf_serve(int c) {
     pthread_mutex_unlock(&wfmx);
     wf_peer_at = sceKernelGetProcessTimeWide();
   }
+  wf_answer(c, method, path, len, body, body_n);
+  return wf_conn[wf_place(c)].keep;
+}
+static void wf_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n) {
 #ifdef LV_TESTKIT
   // (the test kit's reports: a list, and each one to download; only names in the reports folder)
   if (!strcmp(method, "GET") && (!strcmp(path, "/reports") || !strcmp(path, "/reports/"))) {
@@ -561,17 +603,27 @@ static void wf_serve(int c) {
   else wf_text(c, 404, "Nothing here");
 }
 
-// (connections are served side by side, each on its own thread: the page's calls and thumbnails go on
-//  while a big file comes in. At most WF_CONNS at once; more wait to be accepted)
-#define WF_CONNS 4
-static volatile int wf_client[WF_CONNS] = {-1, -1, -1, -1}; // (the connections being served, to cut on stop)
 static volatile int wf_workers;
 static pthread_mutex_t wf_cmx = PTHREAD_MUTEX_INITIALIZER;
+// (what comes next on a connection that stays open: waited for a few seconds, and not at all once every
+//  place is taken: somebody else may be at the door)
+static int wf_next(int c) {
+  for (int k = 0; k < 40 && wf_run; k++) {
+    fd_set rs;
+    FD_ZERO(&rs);
+    FD_SET(c, &rs);
+    struct timeval tv = {0, 100000};
+    int r = select(c + 1, &rs, NULL, NULL, &tv);
+    if (r) return r > 0;
+    if (wf_workers >= WF_CONNS) return 0;
+  }
+  return 0;
+}
 static void *wf_worker(void *arg) {
-  int slot = (int)(intptr_t)arg, c = wf_client[slot];
-  if (wf_run) wf_serve(c);
+  int slot = (int)(intptr_t)arg, c = wf_conn[slot].c;
+  while (wf_run && wf_serve(c) && wf_next(c)) {}
   pthread_mutex_lock(&wf_cmx);
-  wf_client[slot] = -1;
+  wf_conn[slot].c = -1;
   wf_workers--;
   pthread_mutex_unlock(&wf_cmx);
   close(c);
@@ -584,6 +636,10 @@ static void *wf_main(void *arg) {
   if (s < 0) { snprintf(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; wf_ended = 1; return NULL; }
   int one = 1;
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  // (room for what comes while the card is written, and for what goes while it's read: said before it
+  //  listens, the connections have it from their first packet)
+  for (int k = 0, big[2] = {256 * 1024, 128 * 1024}; k < 2; k++) if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, &big[k], sizeof big[k]) == 0) break;
+  for (int k = 0, big[2] = {192 * 1024, 96 * 1024}; k < 2; k++) if (setsockopt(s, SOL_SOCKET, SO_SNDBUF, &big[k], sizeof big[k]) == 0) break;
   struct sockaddr_in a;
   memset(&a, 0, sizeof a);
   a.sin_family = AF_INET;
@@ -629,10 +685,11 @@ static void *wf_main(void *arg) {
     if (c < 0) continue;
     struct timeval to = {20, 0};
     setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
+    setsockopt(c, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one); // (an answer's last packet doesn't wait for word that the one before it came)
     pthread_mutex_lock(&wf_cmx);
     int slot = -1;
-    for (int k = 0; k < WF_CONNS && slot < 0; k++) if (wf_client[k] < 0) slot = k;
-    if (slot >= 0) { wf_client[slot] = c; wf_workers++; }
+    for (int k = 0; k < WF_CONNS && slot < 0; k++) if (wf_conn[k].c < 0) slot = k;
+    if (slot >= 0) { wf_conn[slot].c = c; wf_workers++; }
     pthread_mutex_unlock(&wf_cmx);
     if (slot < 0) { close(c); continue; }
     pthread_t t;
@@ -641,7 +698,7 @@ static void *wf_main(void *arg) {
     pthread_attr_setstacksize(&at, 512 * 1024); // (it makes thumbnails)
     pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&t, &at, wf_worker, (void *)(intptr_t)slot) != 0) {
-      pthread_mutex_lock(&wf_cmx); wf_client[slot] = -1; wf_workers--; pthread_mutex_unlock(&wf_cmx);
+      pthread_mutex_lock(&wf_cmx); wf_conn[slot].c = -1; wf_workers--; pthread_mutex_unlock(&wf_cmx);
       close(c);
     }
     pthread_attr_destroy(&at);
@@ -651,7 +708,7 @@ static void *wf_main(void *arg) {
   // (the connections still being served: cut, and waited for, at most 3 s)
   for (int k = 0; k < 150 && wf_workers > 0; k++) {
     pthread_mutex_lock(&wf_cmx);
-    for (int j = 0; j < WF_CONNS; j++) if (wf_client[j] >= 0) shutdown(wf_client[j], SHUT_RDWR);
+    for (int j = 0; j < WF_CONNS; j++) if (wf_conn[j].c >= 0) shutdown(wf_conn[j].c, SHUT_RDWR);
     pthread_mutex_unlock(&wf_cmx);
     sceKernelDelayThread(20000);
   }
@@ -688,7 +745,7 @@ static void wf_leave(void) {
   wf_code[0] = 0;
   // (a transfer stalled mid-file: its connection cut, so leaving doesn't wait out its 20 s)
   pthread_mutex_lock(&wf_cmx);
-  for (int k = 0; k < WF_CONNS; k++) if (wf_client[k] >= 0) shutdown(wf_client[k], SHUT_RDWR);
+  for (int k = 0; k < WF_CONNS; k++) if (wf_conn[k].c >= 0) shutdown(wf_conn[k].c, SHUT_RDWR);
   pthread_mutex_unlock(&wf_cmx);
 }
 // (and before a sleep's fresh start or another vault: ended for certain)

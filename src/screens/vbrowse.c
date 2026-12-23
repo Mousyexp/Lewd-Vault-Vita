@@ -342,7 +342,7 @@ static void *vb_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   pin_to_core(1 + me); // (off the drawing thread's core)
   LvHttp *h = lv_http_new();
-  LvHttp *h2 = lv_http_new(); // (a second connection: episode pages checked two at a time)
+  LvMany *m = lv_many_new(3); // (episodes' pages)
   while (worker_run) {
     pthread_mutex_lock(&vbmx);
     int job = -1, gen = vb_gen, src = vb_src;
@@ -381,28 +381,36 @@ static void *vb_main(void *arg) {
     LvPost *got = st == 200 ? lv_booru_parse(&sc, (const char *)b, n, ratings, &count) : NULL;
     LOG("vb row %d: %s -> %d, %u bytes, %d posts\n", job, u, st, (unsigned)n, count);
     if (got && lv_site_checks_items(&sc)) {
-      // (an episode site: each one's page is read first, a few at a time, and those that pass are
-      //  shown as they come: the row's first cards after a few pages, not after all of them)
-      int shown_n = 0;
-      for (int pos = 0, step = 2; pos < count; pos += step, step = 4) {
-        int m = count - pos < step ? count - pos : step; // (two first: something to see soonest)
-        // (off screen: paused here until it's back, or another source is opened)
-        pthread_mutex_lock(&vbmx);
-        while (worker_run && gen == vb_gen && screen != S_VIDEOS && shown_n > 0) pthread_cond_wait(&vbcv, &vbmx);
-        pthread_mutex_unlock(&vbmx);
-        if (gen != vb_gen || shown_n >= VB_PER) { for (int k = pos; k < count; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } break; }
-        LvPost *part = malloc(m * sizeof *part);
-        if (!part) { for (int k = pos; k < pos + m; k++) { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); } continue; }
-        memcpy(part, got + pos, m * sizeof *part);
-        int ok = check_items2(h, h2, &sc, part, m, &vb_gen, gen), kept = 0;
-        LOG("vb row %d: checked %d of %d\n", job, ok, m);
-        for (int k = 0; k < ok; k++) {
-          if (lv_post_is_video(&part[k]) && shown_n + kept < VB_PER) part[kept++] = part[k];
-          else { LvPost *q = &part[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
+      // (an episode site: each one's page is read first, a few at a time, and those that pass are shown as
+      //  soon as they and all before them are known: the row's first cards after a page or two, not after all)
+      int shown_n = 0, from = 0;
+      Checks c;
+      if (checks_begin(&c, m, &sc, got, count, &vb_gen, gen)) while (from < count && shown_n < VB_PER && gen == vb_gen) {
+        // (off screen: what's on its way is seen to its end, and no more asked for until it's back, or another
+        //  source is opened)
+        const int away = screen != S_VIDEOS && shown_n > 0;
+        if (away && !lv_many_running(m)) {
+          pthread_mutex_lock(&vbmx);
+          while (worker_run && gen == vb_gen && screen != S_VIDEOS) pthread_cond_wait(&vbcv, &vbmx);
+          pthread_mutex_unlock(&vbmx);
+          if (!worker_run) break;
+          continue;
         }
+        const int upto = checks_more(&c, away);
+        LvPost *part = upto > from ? malloc((size_t)(upto - from) * sizeof *part) : NULL;
+        int kept = 0;
+        for (; from < upto; from++) {
+          if (part && c.ok[from] == 1 && lv_post_is_video(&got[from]) && shown_n + kept < VB_PER) part[kept++] = got[from];
+          else post_drop(&got[from]);
+        }
+        LOG("vb row %d: %d of %d looked at, %d more\n", job, upto, count, kept);
         if (kept) { pics_seen(site, part[0].preview); vb_publish(job, gen, part, kept, "", shown_n > 0); shown_n += kept; }
         else free(part);
       }
+      c.off = 1;
+      while (lv_many_running(m)) checks_more(&c, 1);
+      for (; from < count; from++) post_drop(&got[from]);
+      free(c.ok);
       free(got); // (the posts went on in parts, or were freed)
       if (!shown_n) vb_publish(job, gen, NULL, 0, st == 200 ? "Nothing here could be shown" : err && err[0] ? err : "No answer from the site", 0);
       free(b);
@@ -412,7 +420,7 @@ static void *vb_main(void *arg) {
     int kept = 0;
     for (int k = 0; got && k < count; k++) {
       if (lv_post_is_video(&got[k]) && kept < VB_PER) got[kept++] = got[k];
-      else { LvPost *q = &got[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
+      else post_drop(&got[k]);
     }
     const char *why = st == 200 ? (got ? "" : "The site's answer couldn't be read") : err && err[0] ? err : "No answer from the site";
     if (b && strstr((const char *)b, "Just a moment")) why = "The site is asking for a browser check";
@@ -421,7 +429,7 @@ static void *vb_main(void *arg) {
     free(b);
   }
   lv_http_free(h);
-  if (h2) lv_http_free(h2);
+  lv_many_free(m);
   return NULL;
 }
 // ---- the last source's rows, kept: back to it, it's all there at once ----
@@ -566,7 +574,7 @@ static void vb_dedupe(VRow *row) {
     int rep = 0;
     for (int j = 0; j < kept && !rep; j++)
       rep = vb_same_post(&row->p[i], &row->p[j]) || (row->p[i].preview && row->p[j].preview && !strcmp(row->p[i].preview, row->p[j].preview));
-    if (rep) { LvPost *q = &row->p[i]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); continue; }
+    if (rep) { post_drop(&row->p[i]); continue; }
     if (kept != i) row->p[kept] = row->p[i];
     kept++;
   }
@@ -1145,7 +1153,7 @@ static void vbh_filter(LvPost *p, int *n) {
   if (!p || !nvbh) return;
   int kept = 0;
   for (int i = 0; i < *n; i++) {
-    if (vbh_has(&p[i])) { LvPost *q = &p[i]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); continue; }
+    if (vbh_has(&p[i])) { post_drop(&p[i]); continue; }
     if (kept != i) p[kept] = p[i];
     kept++;
   }
@@ -1160,7 +1168,7 @@ static void vb_row_remove(int r, int k) {
   nvb_want = j;
   row->rg++;
   for (int c = 0; c < VB_PER; c++) if (row->ts[c] == 1) row->ts[c] = 0;
-  LvPost *q = &row->p[k]; free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags);
+  post_drop(&row->p[k]);
   memmove(row->p + k, row->p + k + 1, (row->n - k - 1) * sizeof *row->p);
   if (k < VB_PER) {
     tray_let(&vb_tray, row->pic[k]);
