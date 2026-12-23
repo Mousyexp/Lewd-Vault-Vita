@@ -58,13 +58,17 @@ typedef struct {
   const char *const *headers; // "Name: value" ..., NULL-terminated (or NULL)
   const void *body;
   size_t body_len;
-  const char *body_path;      // (or the body from this file: body_n bytes from body_off)
+  const char *body_path;      // (or the body from this file: body_n bytes from body_off; with body before them, if there is one, and tail after)
   uint64_t body_off, body_n;
+  const void *tail;
+  size_t tail_len;
   char *location;             // (the Location header goes here, if any)
   size_t location_cap;
 } LvReq;
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err);
-// The answer into a file (removed unless it's a 2xx).
+// The answer into a file, all of it (200) or as much as came: *n, in and out, is how much of it is there
+// already. Broken off, it's picked up where it stopped, as lv_http_stream_file does (-2: this can't be
+// added to what's there).
 int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
                      volatile float *progress, const char **err);
 
@@ -82,7 +86,7 @@ void lv_many_set_apart(LvMany *m, int on); // (each of them to another site: non
 int lv_many_room(const LvMany *m);    // how many more may be added now
 int lv_many_running(const LvMany *m); // how many haven't been taken yet
 int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag); // 1 when it's added
-// (as lv_http_req, or lv_http_req_file with a path: then no b. rq is the caller's, there until it's over)
+// (as lv_http_req; with a path, a 2xx answer goes into that file, not into b. rq is the caller's, there until it's over)
 int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag);
 // 1 and one of them, over; 0: none yet, after ms at most (sooner when there's room for another).
 int lv_many_next(LvMany *m, int ms, LvGot *g);

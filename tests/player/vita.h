@@ -4,6 +4,8 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/stat.h>
+#include <time.h>
 
 typedef int SceUID;
 typedef unsigned SceSize, SceUInt;
@@ -40,11 +42,9 @@ int sceIoRead(SceUID f, void *buf, SceSize n);
 SceOff sceIoLseek(SceUID f, SceOff at, int whence);
 enum { SCE_SEEK_SET, SCE_SEEK_CUR, SCE_SEEK_END };
 typedef struct { unsigned short year, month, day, hour, minute, second; unsigned microsecond; } SceDateTime;
-// (the PC's own headers have these three as macros)
-#undef st_ctime
-#undef st_atime
-#undef st_mtime
-typedef struct { int st_mode; unsigned st_attr; SceOff st_size; SceDateTime st_ctime, st_atime, st_mtime; unsigned st_private[6]; } SceIoStat;
+// (the PC's own headers have st_ctime, st_atime and st_mtime as macros, st_ctim.tv_sec and so on: so here too)
+typedef struct { SceDateTime tv_sec; } SceStatTime;
+typedef struct { int st_mode; unsigned st_attr; SceOff st_size; SceStatTime st_ctim, st_atim, st_mtim; unsigned st_private[6]; } SceIoStat;
 typedef struct { SceIoStat d_stat; char d_name[256]; void *d_private; int dummy; } SceIoDirent;
 #define SCE_S_ISDIR(m) (((m) & 0170000) == 0010000)
 SceUID sceIoDopen(const char *path);
@@ -53,6 +53,11 @@ int sceIoDclose(SceUID d);
 int sceIoRemove(const char *path);
 int sceIoRmdir(const char *path);
 int sceIoMkdir(const char *path, int mode);
+int sceIoRename(const char *from, const char *to);
+int sceIoGetstat(const char *path, SceIoStat *st);
+typedef struct { SceOff max_size, free_size; int cluster_size; void *unk; } SceIoDevInfo;
+int sceIoDevctl(const char *dev, unsigned cmd, const void *in, int inlen, void *out, int outlen);
+int sceRtcGetTime_t(const SceDateTime *d, time_t *t);
 enum { SCE_SYSMODULE_AVPLAYER, SCE_SYSMODULE_AVCDEC, SCE_SYSMODULE_NET };
 int sceSysmoduleLoadModule(int m);
 

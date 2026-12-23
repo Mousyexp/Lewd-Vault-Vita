@@ -2,7 +2,8 @@
 # The Vita app's portable parts on this PC: the vault core (src/core) against the golden vaults, the
 # sites' readers against saved answers, both fed broken input (fuzz_test.c); the GIF decoder
 # (gif_test.c) and the picture decoder (src/media/image.c, image_test.c) against saved files and broken
-# copies of them; the video player and the Browser's downloads (src/media, src/core/net.c).
+# copies of them; the video player and the Browser's downloads (src/media, src/core/net.c); the Google
+# Drive sync (src/core/drive.c).
 set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/lv-vita-test"
@@ -36,7 +37,7 @@ build pace && "$out-pace"
 # Vita's own headers. They need FFmpeg and its libraries, or libcurl and python3 (skipped, and said,
 # without them)
 sdk=$(mktemp -d)
-for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/sysmodule psp2/videodec psp2/io/dirent psp2/io/fcntl \
+for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/rtc psp2/sysmodule psp2/videodec psp2/io/devctl psp2/io/dirent psp2/io/fcntl \
   psp2/io/stat psp2/net/net psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
   mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
 done
@@ -67,8 +68,15 @@ if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
     kill $srv; rm -rf "$d"; [ $r = 0 ]
     port=$((port + 1))
   done
+  # (the Google Drive sync, against a Drive that goes wrong now and then)
+  build drive -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" src/core/net.c src/core/json.c src/core/favmerge.c src/core/vault.c src/core/lvcrypt.c -lcurl -lssl -lcrypto -lpthread
+  d=$(mktemp -d)
+  python3 -I tests/drive_mock.py $port "$d/pc" "$d/drive" --quiet & srv=$!
+  sleep 1
+  r=0; "$out-drive" "http://127.0.0.1:$port" "$d" || r=$?
+  kill $srv; rm -rf "$d"; [ $r = 0 ]
 else
-  echo "net, stream: skipped (no python3 or libcurl here)"
+  echo "net, stream, drive: skipped (no python3 or libcurl here)"
 fi
 rm -rf "$sdk"
 # The Wi-Fi page (tools/wifi_page.html) in Chromium against a stand-in for the Vita's server: needs

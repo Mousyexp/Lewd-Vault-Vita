@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""A stand-in for the bits of Google the Vita's Drive client uses (src/drive.c), for testing it in
-Vita3K without a Google account: the device sign-in, tokens, and Drive v3 (list in pages, folders,
-resumable uploads, downloads, trash), all in memory.
+"""A stand-in for the bits of Google the Vita's Drive client uses (src/core/drive.c), for testing it
+without a Google account (tests/drive_test.c, or a debug build in Vita3K): the device sign-in, tokens, and
+Drive v3 (list in pages, folders, ids given out beforehand, uploads in one request or resumable ones,
+downloads, trash), all in memory.
 
     python3 -I tests/drive_mock.py <port> <seed folder> [<dump folder>]
 
-The seed folder plays the PC's vault, already in Drive as "Lewd Vault". A debug build of the Vita app
+The seed folder plays the PC's vault, already in Drive as "Lewd Vault" (none there: one is made up). A debug build of the Vita app
 talks to it when ux0:data/LWDV00001/debug_drive.txt holds http://127.0.0.1:<port>. GET /debug/dump
-writes what Drive holds now into the dump folder (the paths below "Lewd Vault").
+writes what Drive holds now into the dump folder (the paths below "Lewd Vault"). GET /debug/fault makes
+it go wrong as Google and the Wi-Fi do (fault() below), /debug/slow?ms= gives each answer a round trip,
+/debug/stats says what it was asked for since the last time (and how many at once).
 """
 import hashlib
 import json
 import os
+import random
 import sys
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -28,11 +33,26 @@ files = {}  # id -> {name, parents, mimeType, data, trashed}
 sessions = {}  # id -> {meta, existing, total, data}
 polls = {"n": 0}
 counter = [100]
+faults = []  # [{on, what, n, after}]: see fault()
+stats = {}  # kind of request -> how often
+going = {"now": 0, "most": 0, "ms": 0, "bytes": 0}
+reserved = set()  # (ids given out)
 
 
 def new_id():
     counter[0] += 1
     return "f%06d" % counter[0]
+
+
+def make_up():
+    r = random.Random(5)
+    odd = [("Pictures", "Comics/An album", "Clips' own")[k % 3] + "/" + ("plain", "It's \u2665 n\u00famber")[k % 2] + " %d.jpg" % k for k in range(43)]
+    sizes = {"index.csv": 5000, "views.csv": 200, "_app/key/words.txt": 0, "Videos/a big one.mp4": 700011}
+    for name, n in list(sizes.items()) + [(o, r.randrange(100, 200000)) for o in odd]:
+        p = os.path.join(SEED, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(r.randbytes(n))
 
 
 def seed():
@@ -53,6 +73,8 @@ def seed():
     return root
 
 
+if not os.path.isdir(SEED):
+    make_up()
 ROOT = seed()
 
 
@@ -78,11 +100,64 @@ def path_of(fid):
 
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # (an answer's head and body go out one after the other: neither waits for the other's receipt)
+
+    lose = False
 
     def log_message(self, *a):
-        sys.stderr.write("mock: %s %s\n" % (self.command, self.path[:120]))
+        if "--quiet" not in sys.argv:
+            sys.stderr.write("mock: %s %s\n" % (self.command, self.path[:120]))
+
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):  # (the client let go of it)
+            pass
+
+    def handle_one_request(self):
+        self.lose = False
+        super().handle_one_request()
+
+    def hang_up(self):
+        self.close_connection = True
+        try:
+            self.connection.shutdown(2)
+        except OSError:
+            pass
+        return True
+
+    def fault(self, kind):
+        """Whether this request, of that kind, goes wrong: 401, 429, 500, "rate" (403, too fast), "full"
+        (403, no room), "drop" (hung up on, nothing done) or "lost" (done, and then hung up on)."""
+        with lock:
+            stats[kind] = stats.get(kind, 0) + 1
+            hit = None
+            for f in faults:
+                if f["on"] in (kind, "all"):
+                    if f["after"] > 0:
+                        f["after"] -= 1
+                    elif f["n"] > 0:
+                        f["n"] -= 1
+                        hit = f["what"]
+                    break
+        if hit is None or hit == "cut":
+            self.cut = hit == "cut"
+            return False
+        if hit == "lost":
+            self.lose = True
+            return False
+        if hit == "drop":
+            return self.hang_up()
+        if hit in ("rate", "full"):
+            why = {"rate": "userRateLimitExceeded", "full": "storageQuotaExceeded"}[hit]
+            self.send(403, {"error": {"code": 403, "errors": [{"reason": why}]}})
+        else:
+            self.send(int(hit), {"error": {"code": int(hit)}})
+        return True
 
     def send(self, code, body=b"", headers=None, ctype="application/json"):
+        if self.lose:
+            return self.hang_up()
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         self.send_response(code)
@@ -97,16 +172,116 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n) if n else b""
 
+    def media(self, fid):  # (a file's bytes, all of them or from where it's asked)
+        d, a = files[fid]["data"], 0
+        r = self.headers.get("Range")
+        if r:
+            a = int(r.split("=")[1].split("-")[0])
+            if a >= len(d):
+                return self.send(416, b"")
+        part = d[a:]
+        self.send_response(206 if r else 200)
+        if r:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (a, len(d) - 1, len(d)))
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(part)))
+        self.end_headers()
+        if self.cut:
+            part = part[: len(part) // 2]
+        with lock:
+            going["bytes"] += len(part)
+        self.wfile.write(part)
+        if self.cut:
+            self.wfile.flush()
+            self.hang_up()
+
+    def busy(self, on):  # (how many are on their way together; each a round trip long)
+        with lock:
+            going["now"] += 1 if on else -1
+            going["most"] = max(going["most"], going["now"])
+        if on and going["ms"]:
+            time.sleep(going["ms"] / 1000)
+
+    def do_POST(self):
+        self.busy(True)
+        try:
+            self.post()
+        finally:
+            self.busy(False)
+
+    def do_PATCH(self):
+        self.busy(True)
+        try:
+            self.patch()
+        finally:
+            self.busy(False)
+
+    def do_PUT(self):
+        self.busy(True)
+        try:
+            self.put()
+        finally:
+            self.busy(False)
+
+    def do_GET(self):
+        if self.path.startswith("/debug/"):
+            return self.debug()
+        self.busy(True)
+        try:
+            self.get()
+        finally:
+            self.busy(False)
+
+    def debug(self):
+        global PAGE
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        with lock:
+            if u.path == "/debug/fault":
+                faults.append({"on": q["on"], "what": q["what"], "n": int(q.get("n", "1")), "after": int(q.get("after", "0"))})
+                return self.send(200, {})
+            if u.path == "/debug/calm":
+                faults.clear()
+                return self.send(200, {})
+            if u.path == "/debug/slow":
+                going["ms"] = int(q["ms"])
+                return self.send(200, {})
+            if u.path == "/debug/page":  # (how many files a list's page has)
+                PAGE = int(q["n"])
+                return self.send(200, {})
+            if u.path == "/debug/touch":  # (every file whose name starts like that changed on another device)
+                hit = [f for f in files.values() if f["name"].startswith(q["pre"]) and not f["trashed"] and f["mimeType"] != FOLDER]
+                for f in hit:
+                    f["data"] += b"!"
+                return self.send(200, {"files": len(hit)})
+            if u.path == "/debug/stats":  # ("list 3\nput 20\n…")
+                o = "".join("%s %d\n" % kv for kv in sorted(stats.items())) + "most %d\nbytes %d\n" % (going["most"], going["bytes"])
+                paths = [path_of(fid) for fid, f in files.items() if f["mimeType"] != FOLDER and not f["trashed"]]
+                o += "files %d\ntwice %d\n" % (len(paths), len(paths) - len(set(paths)))
+                stats.clear()
+                going["most"] = going["bytes"] = 0
+                return self.send(200, o.encode(), ctype="text/plain")
+            if u.path == "/debug/trash":  # (a file deleted on another device)
+                for fid, f in files.items():
+                    if f["name"] == q["name"] and not f["trashed"]:
+                        f["trashed"] = True
+                        return self.send(200, {})
+                return self.send(404, {})
+        self.get()
+
     def authed(self):
         if self.headers.get("Authorization") != "Bearer at-1":
             self.send(401, {"error": {"code": 401}})
             return False
         return True
 
-    def do_POST(self):
+    def post(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
         raw = self.body()
+        kind = {"/drive/v3/files": "folder", "/upload/drive/v3/files": "start" if q.get("uploadType") == ["resumable"] else "put"}.get(u.path)
+        if kind and self.fault(kind):
+            return
         with lock:
             if u.path == "/debug/set":  # (a file's bytes replaced, by its name: another device's change)
                 name = q.get("name", [""])[0]
@@ -137,18 +312,37 @@ class H(BaseHTTPRequestHandler):
                 return
             if u.path == "/drive/v3/files":
                 meta = json.loads(raw or b"{}")
-                fid = new_id()
+                fid = meta.get("id") or new_id()
+                if fid in files:
+                    return self.send(409, {"error": {"code": 409}})
                 files[fid] = {"name": meta["name"], "parents": meta.get("parents", ["root"]), "mimeType": meta.get("mimeType", "application/octet-stream"), "data": b"", "trashed": False}
                 return self.send(200, {"id": fid})
+            if u.path == "/upload/drive/v3/files" and q.get("uploadType") == ["multipart"]:
+                edge = self.headers.get("Content-Type").split("boundary=")[1].encode()
+                parts = raw.split(b"--" + edge)
+                if parts[0] != b"" or len(parts) != 4 or parts[3] != b"--":
+                    return self.send(400, {"error": "not multipart"})
+                about, data = (x[2:-2].split(b"\r\n\r\n", 1) for x in parts[1:3])
+                meta = json.loads(about[1])
+                fid = meta.get("id") or new_id()
+                if fid in files:
+                    return self.send(409, {"error": {"code": 409}})
+                if meta.get("id") and fid not in reserved:
+                    return self.send(400, {"error": "an id Drive never gave out"})
+                files[fid] = {"name": meta["name"], "parents": meta["parents"], "mimeType": data[0].decode().split(": ")[1], "data": data[1], "trashed": False}
+                return self.send(200, {"id": fid, "md5Checksum": info(fid)["md5Checksum"]})
             if u.path == "/upload/drive/v3/files" and q.get("uploadType") == ["resumable"]:
                 sid = new_id()
                 sessions[sid] = {"meta": json.loads(raw or b"{}"), "existing": None, "total": int(self.headers.get("X-Upload-Content-Length")), "data": b""}
                 return self.send(200, {}, {"Location": "http://127.0.0.1:%d/upload/session/%s" % (PORT, sid)})
         self.send(404, {"error": "not here"})
 
-    def do_PATCH(self):
+    def patch(self):
         u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
         raw = self.body()
+        if self.fault("trash" if not u.path.startswith("/upload/") else "start" if q.get("uploadType") == ["resumable"] else "put"):
+            return
         with lock:
             if not self.authed():
                 return
@@ -157,6 +351,9 @@ class H(BaseHTTPRequestHandler):
                 fid = parts[-1]
                 if fid not in files:
                     return self.send(404, {})
+                if q.get("uploadType") == ["media"]:
+                    files[fid]["data"] = raw
+                    return self.send(200, {"id": fid, "md5Checksum": info(fid)["md5Checksum"]})
                 sid = new_id()
                 sessions[sid] = {"meta": {}, "existing": fid, "total": int(self.headers.get("X-Upload-Content-Length")), "data": b""}
                 return self.send(200, {}, {"Location": "http://127.0.0.1:%d/upload/session/%s" % (PORT, sid)})
@@ -170,9 +367,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, info(fid))
         self.send(404, {})
 
-    def do_PUT(self):
+    def put(self):
         u = urllib.parse.urlparse(self.path)
         raw = self.body()
+        if self.fault("piece"):
+            return
         with lock:
             sid = u.path.split("/")[-1]
             s = sessions.get(sid)
@@ -197,9 +396,16 @@ class H(BaseHTTPRequestHandler):
             o = info(fid)
             return self.send(200, {"id": fid, "md5Checksum": o["md5Checksum"]})
 
-    def do_GET(self):
+    def get(self):
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
+        if u.path.startswith("/drive/") and self.fault("list" if u.path == "/drive/v3/files" else "ids" if u.path.endswith("/generateIds") else "get" if "alt" in q else "about"):
+            return
+        if q.get("alt") == ["media"]:  # (not under the lock: several at once)
+            if not self.authed():
+                return
+            fid = u.path.split("/")[-1]
+            return self.media(fid) if fid in files else self.send(404, {})
         with lock:
             if u.path == "/debug/file":  # (a file by its name, wherever it is: the Vita's own files)
                 name = q.get("name", [""])[0]
@@ -228,6 +434,10 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"files": n})
             if not self.authed():
                 return
+            if u.path == "/drive/v3/files/generateIds":
+                ids = [new_id() for _ in range(int(q.get("count", ["10"])[0]))]
+                reserved.update(ids)
+                return self.send(200, {"ids": ids})
             if u.path == "/drive/v3/files":
                 query = q.get("q", [""])[0]
                 live = [fid for fid, f in files.items() if not f["trashed"]]
@@ -249,8 +459,6 @@ class H(BaseHTTPRequestHandler):
                 fid = u.path.split("/")[-1]
                 if fid not in files:
                     return self.send(404, {"error": {"code": 404}})
-                if q.get("alt") == ["media"]:
-                    return self.send(200, files[fid]["data"], ctype="application/octet-stream")
                 return self.send(200, info(fid))
         self.send(404, {})
 

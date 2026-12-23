@@ -13,6 +13,9 @@ typedef struct {
   // a sync: how far, and what it did
   volatile int total, done, up, down, here, there, conflicts, failed;
   volatile int64_t bytes_left; // (downloads still to come)
+  // the big file on its way: frac of n bytes, after the at that are there already, of all in all (0: none)
+  volatile float frac;
+  volatile int64_t at, n, all;
   char message[300];
   char file[200]; // (the one now)
 } DriveStatus;

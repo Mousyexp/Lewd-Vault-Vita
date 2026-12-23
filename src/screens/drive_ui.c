@@ -191,14 +191,18 @@ static void draw_drive(void) {
     spinner(44, y + 4, 12);
     text(66, y + 10, TEXT, 20, drive.message);
     if (!drive.signing) {
-      float f = drive.total ? drive.done / (float)drive.total : 0;
+      const int64_t big = drive.all;
+      const float part = big > 0 ? cv_01((drive.at + drive.frac * drive.n) / (float)big) : 0; // (of the big file on its way)
+      float f = drive.total ? fminf(1, (drive.done + part) / (float)drive.total) : 0;
       pill_progress(30, y + 34, W - 60, 20, f, 255);
       char b[200];
       snprintf(b, sizeof b, "%d of %d  ·  %d up  ·  %d down%s", drive.done, drive.total, drive.up, drive.down,
                drive.failed ? "  ·  some failed" : "");
       roll_text(key_of(50, 2, 1), 30, y + 80, DIM, 16, b, 0);
       if (drive.bytes_left > 0) { snprintf(b, sizeof b, "%lld MB still to come", (long long)(drive.bytes_left >> 20)); roll_text(key_of(50, 3, 1), 30, y + 104, FAINT, 15, b, 0); }
-      text_fit(30, y + 128, FAINT, 14, drive.file, W - 60);
+      const int fw = big > 0 ? W - 130 : W - 60;
+      text_fit(30, y + 128, FAINT, 14, drive.file, fw);
+      if (big > 0) { snprintf(b, sizeof b, "%d%%", (int)(part * 100)); roll_text(key_of(50, 4, 1), 30 + fminf(text_w(14, drive.file), fw) + 14, y + 128, DIM, 14, b, 0); }
       text(30, y + 170, FAINT, 15, "Keep the Vita awake and on Wi-Fi. ○ stops (what's done stays done).");
     }
     if (in.pressed & SCE_CTRL_CIRCLE) { drive_cancel(); say("Stopping…"); }

@@ -49,7 +49,10 @@ static char DEVICE_URL[200] = "https://oauth2.googleapis.com/device/code", TOKEN
             UPLOAD[200] = "https://www.googleapis.com/upload/drive/v3/files";
 #define FOLDER_MIME "application/vnd.google-apps.folder"
 #define CONFLICT " (from Drive)"
+#ifndef CHUNK // (its test has smaller ones)
 #define CHUNK (8u * 1024 * 1024) // (a multiple of 256 KB, as resumable uploads want)
+#define SMALL (4u << 20)         // (a file up to this big goes in one request, several of them at once)
+#endif
 
 #ifdef LV_DEBUG
 #include <psp2/io/fcntl.h>
@@ -62,6 +65,7 @@ void lv_log_line(const char *b, int n);
 #endif
 
 DriveStatus drive;
+volatile int drive_side_busy;
 static struct { char id[160], secret[80], refresh[300], last[40]; } acct;
 static char token[2100];
 static uint64_t token_until;
@@ -70,9 +74,14 @@ static pthread_mutex_t amx = PTHREAD_MUTEX_INITIALIZER; // (acct, token)
 static LvHttp *http;
 // (its files give way to a video being watched)
 static void http_ready(void) { if (!http && (http = lv_http_new())) lv_http_set_later(http, 1); }
+#define SIGNED_OUT "Google signed you out: sign in again"
+#define AGENT "User-Agent: LewdVault/1.0 (PS Vita; gzip)" // (Google compresses its lists only for an app that says so in its name)
 
 static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
 static void say(const char *m) { snprintf(drive.message, sizeof drive.message, "%s", m); }
+// (what's said last: whoever sees it so sees all that was written before)
+static void now_is(int state) { __sync_synchronize(); drive.state = state; }
+static void rest(int ms) { for (; ms > 0 && !cancel; ms -= 50) sceKernelDelayThread(50000); }
 
 // ---------- the account ----------
 static void save_account(void) {
@@ -279,7 +288,7 @@ static int refresh_token(const char **why) {
       acct.refresh[0] = 0;
       save_account();
       pthread_mutex_unlock(&amx);
-      if (why) *why = "Google signed you out: sign in again";
+      if (why) *why = SIGNED_OUT;
     } else if (why) *why = err[0] ? "Google refused the key: check it" : "No answer from Google";
     return -1;
   }
@@ -290,23 +299,38 @@ static int refresh_token(const char **why) {
   return 0;
 }
 
+// (rq with the token and the app's name among its headers; hs: room for 8, auth: for the token's line)
+#define AUTH 2200
+static LvReq signed_req(const LvReq *rq, const char **hs, char *auth) {
+  pthread_mutex_lock(&amx);
+  snprintf(auth, AUTH, "Authorization: Bearer %s", token);
+  pthread_mutex_unlock(&amx);
+  int k = 0;
+  hs[k++] = auth;
+  hs[k++] = AGENT;
+  for (const char *const *x = rq ? rq->headers : NULL; x && *x && k < 7; x++) hs[k++] = *x;
+  hs[k] = NULL;
+  LvReq r = rq ? *rq : (LvReq){0};
+  r.headers = hs;
+  return r;
+}
+static void token_over(void) { pthread_mutex_lock(&amx); token[0] = 0; pthread_mutex_unlock(&amx); }
+// (too many at once: Google says so with 429, or with 403 and why)
+static int too_fast(int st, const uint8_t *b) { return st == 429 || (st == 403 && b && strstr((const char *)b, "ateLimitExceeded")); }
+static int is_full(int st, const uint8_t *b) { return st == 403 && b && strstr((const char *)b, "storageQuotaExceeded"); }
+#define FULL "Your Google Drive is full"
+
 // A call to Drive with the token (a fresh one once if it's turned down). Returns the status.
 static int call(const char *url, LvReq *rq, uint8_t **out, size_t *n, const char **why) {
   for (int attempt = 0; attempt < 3; attempt++) {
     if (refresh_token(why) != 0) return -1;
-    char auth[2200];
-    snprintf(auth, sizeof auth, "Authorization: Bearer %s", token);
+    char auth[AUTH];
     const char *hs[8];
-    int k = 0;
-    hs[k++] = auth;
-    for (const char *const *x = rq ? rq->headers : NULL; x && *x && k < 7; x++) hs[k++] = *x;
-    hs[k] = NULL;
-    LvReq r2 = rq ? *rq : (LvReq){0};
-    r2.headers = hs;
+    LvReq r2 = signed_req(rq, hs, auth);
     int st = lv_http_req(http, url, &r2, out, n, 64u << 20, &cancel, why);
-    if (st == 401) { free(*out); *out = NULL; pthread_mutex_lock(&amx); token[0] = 0; pthread_mutex_unlock(&amx); continue; }
-    if ((st == 429 || st >= 500 || st < 0) && attempt < 2 && !cancel) { free(*out); *out = NULL; sceKernelDelayThread(1500000 << attempt); continue; }
-    if (st == 403 && *out && strstr((char *)*out, "storageQuotaExceeded")) *why = "Your Google Drive is full";
+    if (st == 401) { free(*out); *out = NULL; token_over(); continue; }
+    if ((too_fast(st, *out) || st >= 500 || st < 0) && attempt < 2 && !cancel) { free(*out); *out = NULL; rest(1500 << attempt); continue; }
+    if (is_full(st, *out)) *why = FULL;
     return st;
   }
   return -1;
@@ -337,7 +361,7 @@ static void *sign_in_main(void *arg) {
     snprintf(drive.message, sizeof drive.message, "%s", !strcmp(e, "invalid_client") ? "Google doesn't know this key: check the Client ID"
              : !strcmp(e, "unauthorized_client") || !strcmp(e, "invalid_scope") ? "This key isn't for TVs and limited input devices (docs/GUIDE.md)"
              : why && *why ? why : "No answer from Google");
-    drive.state = DRV_FAILED;
+    now_is(DRV_FAILED);
     return NULL;
   }
   char device[300];
@@ -350,7 +374,7 @@ static void *sign_in_main(void *arg) {
   free(raw);
   if (every < 5) every = 5;
   drive.code_until = now_us() + (uint64_t)((life > 0 ? life : 1800) * 1000000.0);
-  drive.state = DRV_CODE;
+  now_is(DRV_CODE);
   // asking now and then whether it's been allowed
   while (!cancel && now_us() < drive.code_until) {
     for (int k = 0; k < (int)(every * 10) && !cancel; k++) sceKernelDelayThread(100000);
@@ -378,16 +402,16 @@ static void *sign_in_main(void *arg) {
       save_account();
       pthread_mutex_unlock(&amx);
       say("Signed in to Google Drive");
-      drive.state = DRV_DONE;
+      now_is(DRV_DONE);
       return NULL;
     }
     if (!strcmp(e, "slow_down")) every += 5;
-    else if (!strcmp(e, "access_denied")) { say("It wasn't allowed on the phone"); drive.state = DRV_FAILED; return NULL; }
+    else if (!strcmp(e, "access_denied")) { say("It wasn't allowed on the phone"); now_is(DRV_FAILED); return NULL; }
     else if (!strcmp(e, "expired_token")) break;
-    else if (e[0] && strcmp(e, "authorization_pending")) { snprintf(drive.message, sizeof drive.message, "Google said: %s", e); drive.state = DRV_FAILED; return NULL; }
+    else if (e[0] && strcmp(e, "authorization_pending")) { snprintf(drive.message, sizeof drive.message, "Google said: %s", e); now_is(DRV_FAILED); return NULL; }
   }
   say(cancel ? "Sign-in stopped" : "The code ran out: try again");
-  drive.state = DRV_FAILED;
+  now_is(DRV_FAILED);
   return NULL;
 }
 static pthread_t worker;
@@ -417,31 +441,38 @@ void drive_sign_in(void) {
   if (drive.state == DRV_CODE || drive.state == DRV_SYNCING) return;
   memset((void *)&drive, 0, sizeof drive);
   drive.signing = 1;
-  drive.state = DRV_SYNCING; // (busy: until the code is there)
+  now_is(DRV_SYNCING); // (busy: until the code is there)
   say("Asking Google for a code…");
-  if (start_worker(sign_in_main, NULL) != 0) { say("The sign-in couldn't start"); drive.state = DRV_FAILED; }
+  if (start_worker(sign_in_main, NULL) != 0) { say("The sign-in couldn't start"); now_is(DRV_FAILED); }
+}
+static char gone[400]; // (the sign-in that's over, for Google)
+static void *sign_out_main(void *arg) {
+  (void)arg;
+  http_ready();
+  static const char *const hs[] = {"Content-Type: application/x-www-form-urlencoded", NULL};
+  LvReq rq = {.method = "POST", .headers = hs, .body = gone, .body_len = strlen(gone)};
+  uint8_t *o = NULL;
+  size_t n;
+  const char *why;
+  lv_http_req(http, REVOKE_URL, &rq, &o, &n, 65536, &cancel, &why);
+  free(o);
+  memset(gone, 0, sizeof gone);
+  __sync_synchronize();
+  drive_side_busy = 0;
+  return NULL;
 }
 void drive_sign_out(void) {
-  if (drive.state == DRV_CODE || drive.state == DRV_SYNCING) return;
+  if (drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy) return;
   pthread_mutex_lock(&amx);
-  // (Google forgets the sign-in too; with no network it lapses by itself)
-  if (acct.refresh[0]) {
-    http_ready();
-    char form[400] = "";
-    form_add(form, sizeof form, "token", acct.refresh);
-    static const char *const hs[] = {"Content-Type: application/x-www-form-urlencoded", NULL};
-    LvReq rq = {.method = "POST", .headers = hs, .body = form, .body_len = strlen(form)};
-    uint8_t *o = NULL;
-    size_t n;
-    const char *why;
-    lv_http_req(http, REVOKE_URL, &rq, &o, &n, 65536, NULL, &why);
-    free(o);
-  }
+  gone[0] = 0;
+  if (acct.refresh[0]) form_add(gone, sizeof gone, "token", acct.refresh);
   acct.refresh[0] = 0;
   acct.last[0] = 0;
   token[0] = 0;
   save_account();
   pthread_mutex_unlock(&amx);
+  // (Google forgets the sign-in too, asked on a thread; with no network it lapses by itself)
+  if (gone[0]) { drive_side_busy = 1; if (start_worker(sign_out_main, NULL) != 0) drive_side_busy = 0; }
   say("Signed out of Google Drive");
 }
 
@@ -480,6 +511,7 @@ static int map_put(Map *m, char *k, int v) {
 static void map_free(Map *m) { free(m->k); free(m->v); memset(m, 0, sizeof *m); }
 
 // ---------- the vault on the card ----------
+static char sync_root[600], sync_folder[80];
 typedef struct { char *path; int64_t size, mtime; } Local;
 typedef struct { char *path, *id, *md5; int64_t size; } Remote;
 typedef struct { char *path, *id, *md5; int64_t size, mtime; } Synced;
@@ -501,6 +533,7 @@ static int64_t mtime_of(const struct stat *st) { return (int64_t)st->st_mtime * 
 // (each file's size and time come with its folder's list. Asked for one by one, the card looked the folder
 //  through again for each: minutes for thousands of files, and any video played meanwhile stuttered. The
 //  first eight are asked for too: were the two ever to differ, all are asked for, as before)
+static volatile int walk_off; // (not wanted any more)
 static void walk(const char *root, const char *rel, Plan *pl, int depth) {
   if (depth > 12) return;
   char dir[1100];
@@ -508,7 +541,7 @@ static void walk(const char *root, const char *rel, Plan *pl, int depth) {
   SceUID d = sceIoDopen(dir);
   if (d < 0) return;
   SceIoDirent e;
-  while (memset(&e, 0, sizeof e), sceIoDread(d, &e) > 0 && !cancel) {
+  while (memset(&e, 0, sizeof e), sceIoDread(d, &e) > 0 && !cancel && !walk_off) {
     if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, "..")) continue;
     char r2[900], full[1300];
     snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e.d_name);
@@ -537,6 +570,8 @@ static void walk(const char *root, const char *rel, Plan *pl, int depth) {
   }
   sceIoDclose(d);
 }
+
+static void *walk_main(void *arg) { walk(sync_root, "", arg, 0); return NULL; }
 
 static void manifest_path(const char *root, char *o, size_t cap) {
   unsigned h = hash(root);
@@ -690,6 +725,8 @@ static const char *node_path(Node *nd, Map *ids, int k, const char *root, int de
   if (nd[k].path) snprintf(nd[k].path, n, "%s/%s", u, nd[k].name);
   return nd[k].path;
 }
+static const Node *id_nodes;
+static int cmp_ids(const void *a, const void *b) { return strcmp(id_nodes[*(const int *)a].id, id_nodes[*(const int *)b].id); }
 // Everything below the folder: files (by path) into pl->r, folders (by path) into *folders.
 static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *nfold, const char **why) {
   Node *nd = NULL;
@@ -715,7 +752,8 @@ static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *
       json_gs(&j, f, "md5Checksum", md5, sizeof md5);
       json_gs(&j, f, "size", size, sizeof size);
       if (!id[0] || strchr(name, '/')) continue;
-      nd[nn++] = (Node){strdup(id), strdup(name), parent[0] ? strdup(parent) : NULL, strdup(md5), atoll(size), !strcmp(mime, FOLDER_MIME), NULL, 0};
+      Node x = {strdup(id), strdup(name), parent[0] ? strdup(parent) : NULL, strdup(md5), atoll(size), !strcmp(mime, FOLDER_MIME), NULL, 0};
+      if (x.id && x.name) nd[nn++] = x; else { free(x.id); free(x.name); free(x.parent); free(x.md5); }
     }
     json_gs(&j, 0, "nextPageToken", token_p, sizeof token_p);
     json_free(&j);
@@ -728,7 +766,8 @@ static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *
   for (int k = 0; k < nn; k++) if (nd[k].id) map_put(&ids, nd[k].id, k);
   int *order = malloc((nn + 1) * sizeof *order);
   for (int k = 0; order && k < nn; k++) order[k] = k;
-  for (int a = 1; order && a < nn; a++) { int x = order[a], b = a - 1; while (b >= 0 && strcmp(nd[order[b]].id, nd[x].id) > 0) { order[b + 1] = order[b]; b--; } order[b + 1] = x; }
+  id_nodes = nd;
+  if (order) qsort(order, nn, sizeof *order, cmp_ids);
   Map seen;
   map_init(&seen, nn);
   for (int o = 0; order && o < nn; o++) {
@@ -756,17 +795,51 @@ static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *
   return cancel ? -1 : 0;
 }
 
+// Ids for what's to be made in Drive, given out by it beforehand (a hundred or so at a time): what's asked
+// for again because no answer came is still made only once. 0, or -1: there are none.
+static char (*fresh_id)[64];
+static int nfresh, fresh_at, fresh_none, fresh_want; // (fresh_want: how many more there'll be use for)
+static int new_id(char *out, size_t cap) {
+  out[0] = 0;
+  if (fresh_at >= nfresh && !fresh_none) {
+    char url[300];
+    Json j;
+    uint8_t *raw = NULL;
+    const char *why = NULL;
+    snprintf(url, sizeof url, "%s/generateIds?count=%d&space=drive&fields=ids", FILES, fresh_want < 10 ? 10 : fresh_want > 200 ? 200 : fresh_want);
+    nfresh = fresh_at = 0;
+    if (call_json(url, NULL, &j, &raw, &why) == 0) {
+      int a = json_get(&j, 0, "ids");
+      int n = a >= 0 ? j.t[a].size : 0;
+      free(fresh_id);
+      fresh_id = n > 0 ? calloc(n, sizeof *fresh_id) : NULL;
+      for (int k = 0; fresh_id && k < n; k++) { json_str(&j, json_at(&j, a, k), fresh_id[nfresh], sizeof *fresh_id); nfresh += fresh_id[nfresh][0] != 0; }
+      json_free(&j);
+      free(raw);
+    }
+    fresh_none = !nfresh;
+  }
+  if (fresh_at >= nfresh) return -1;
+  snprintf(out, cap, "%s", fresh_id[fresh_at++]);
+  fresh_want--;
+  return 0;
+}
+static void ids_over(void) { free(fresh_id); fresh_id = NULL; nfresh = fresh_at = fresh_none = fresh_want = 0; }
+
 static int make_folder(const char *name, const char *parent, char *id_out, size_t cap, const char **why) {
-  char ne[600], meta[800];
+  char ne[600], id[80], as[96] = "", meta[900];
   json_esc(name, ne, sizeof ne);
-  snprintf(meta, sizeof meta, "{\"name\":\"%s\",\"mimeType\":\"" FOLDER_MIME "\",\"parents\":[\"%s\"]}", ne, parent);
+  if (new_id(id, sizeof id) == 0) snprintf(as, sizeof as, "\"id\":\"%s\",", id);
+  snprintf(meta, sizeof meta, "{%s\"name\":\"%s\",\"mimeType\":\"" FOLDER_MIME "\",\"parents\":[\"%s\"]}", as, ne, parent);
   static const char *const hs[] = {"Content-Type: application/json; charset=UTF-8", NULL};
   LvReq rq = {.method = "POST", .headers = hs, .body = meta, .body_len = strlen(meta)};
   Json j;
   uint8_t *raw = NULL;
   char fu[240];
-    snprintf(fu, sizeof fu, "%s?fields=id", FILES);
-    if (call_json(fu, &rq, &j, &raw, why) != 0) return -1;
+  snprintf(fu, sizeof fu, "%s?fields=id", FILES);
+  int r = call_json(fu, &rq, &j, &raw, why);
+  if (r == -409 && id[0]) { snprintf(id_out, cap, "%s", id); return 0; } // (made already: only its answer was lost)
+  if (r != 0) return -1;
   json_gs(&j, 0, "id", id_out, cap);
   json_free(&j);
   free(raw);
@@ -791,11 +864,69 @@ static int folder_for(const char *rel_dir, const char *root, Map *by_path, char 
   return 0;
 }
 
-// A file up, in resumable pieces: a new one into parent, or over existing. Its Drive id and md5 out.
+// A small file up, in one request: a new one into parent (as id, if there is one), or over existing.
+typedef struct { LvReq rq; const char *hs[2]; char url[400], type[96], id[80], head[1100], tail[32]; } Put;
+static const char *type_of(const char *name) {
+  static const char *const t[][2] = {{"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"}, {"png", "image/png"}, {"gif", "image/gif"}, {"webp", "image/webp"},
+                                     {"mp4", "video/mp4"}, {"webm", "video/webm"}, {"csv", "text/csv"}, {"txt", "text/plain"}, {"json", "application/json"}};
+  const char *dot = strrchr(name, '.');
+  for (int k = 0; dot && k < (int)(sizeof t / sizeof *t); k++) if (!strcasecmp(dot + 1, t[k][0])) return t[k][1];
+  return "application/octet-stream";
+}
+#define EDGE "lewd-vault-7c1e0d5a94b2"
+static void put_make(Put *p, const char *path, uint64_t size, const char *name, const char *parent, const char *existing) {
+  memset(p, 0, sizeof *p);
+  p->rq = (LvReq){.headers = p->hs, .body_path = path, .body_n = size};
+  p->hs[0] = p->type;
+  if (existing) {
+    p->rq.method = "PATCH";
+    snprintf(p->url, sizeof p->url, "%s/%s?uploadType=media&fields=id,md5Checksum", UPLOAD, existing);
+    snprintf(p->type, sizeof p->type, "Content-Type: %s", type_of(name));
+    return;
+  }
+  char ne[600], as[96] = "";
+  json_esc(name, ne, sizeof ne);
+  if (new_id(p->id, sizeof p->id) == 0) snprintf(as, sizeof as, "\"id\":\"%s\",", p->id);
+  p->rq.method = "POST";
+  snprintf(p->url, sizeof p->url, "%s?uploadType=multipart&fields=id,md5Checksum", UPLOAD);
+  snprintf(p->type, sizeof p->type, "Content-Type: multipart/related; boundary=" EDGE);
+  snprintf(p->head, sizeof p->head, "--" EDGE "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{%s\"name\":\"%s\",\"parents\":[\"%s\"]}\r\n"
+           "--" EDGE "\r\nContent-Type: %s\r\n\r\n", as, ne, parent, type_of(name));
+  snprintf(p->tail, sizeof p->tail, "\r\n--" EDGE "--");
+  p->rq.body = p->head; p->rq.body_len = strlen(p->head);
+  p->rq.tail = p->tail; p->rq.tail_len = strlen(p->tail);
+}
+// (what Drive answered to one: 0 and the file's id and md5, or -1)
+static int put_took(const Put *p, int st, const uint8_t *b, size_t n, char *id_out, char *md5_out, const char **why) {
+  Json j;
+  uint8_t *raw = NULL;
+  if (st == 409 && p->id[0]) { // (it's there: an earlier try went through, only its answer was lost)
+    char url[300];
+    snprintf(url, sizeof url, "%s/%s?fields=id,md5Checksum", FILES, p->id);
+    if (call_json(url, NULL, &j, &raw, why) != 0) return -1;
+  } else if ((st != 200 && st != 201) || !b || json_parse(&j, (const char *)b, n) != 0) { if (!*why || !**why) *why = "Drive didn't take the file"; return -1; }
+  json_gs(&j, 0, "id", id_out, 80);
+  json_gs(&j, 0, "md5Checksum", md5_out, 40);
+  json_free(&j);
+  free(raw);
+  return id_out[0] ? 0 : -1;
+}
+// A file up: a new one into parent, or over existing; a big one in resumable pieces. Its Drive id and md5 out.
 static int upload(const char *path, const char *name, const char *parent, const char *existing, char *id_out, char *md5_out, const char **why) {
   struct stat st;
   if (stat(path, &st) != 0) { *why = "The file is gone"; return -1; }
   uint64_t total = (uint64_t)st.st_size;
+  uint8_t *o = NULL;
+  size_t n;
+  if (total && total <= SMALL) {
+    Put *p = malloc(sizeof *p);
+    if (!p) { *why = "Not enough memory"; return -1; }
+    put_make(p, path, total, name, parent, existing);
+    int s = call(p->url, &p->rq, &o, &n, why), r = s < 0 ? -1 : put_took(p, s, o, n, id_out, md5_out, why);
+    free(o);
+    free(p);
+    return r;
+  }
   char ne[600], meta[900], url[600], len_h[64], loc[1500];
   json_esc(name, ne, sizeof ne);
   if (existing) { snprintf(meta, sizeof meta, "{}"); snprintf(url, sizeof url, "%s/%s?uploadType=resumable&fields=id,md5Checksum", UPLOAD, existing); }
@@ -803,12 +934,12 @@ static int upload(const char *path, const char *name, const char *parent, const 
   snprintf(len_h, sizeof len_h, "X-Upload-Content-Length: %llu", (unsigned long long)total);
   const char *hs[] = {"Content-Type: application/json; charset=UTF-8", len_h, NULL};
   LvReq rq = {.method = existing ? "PATCH" : "POST", .headers = hs, .body = meta, .body_len = strlen(meta), .location = loc, .location_cap = sizeof loc};
-  uint8_t *o = NULL;
-  size_t n;
   int st0 = call(url, &rq, &o, &n, why);
   free(o);
   if (st0 != 200 || !loc[0]) { if (!*why || !**why) *why = "Drive didn't take the file"; return -1; }
   uint64_t at = 0;
+  drive.frac = 0; drive.at = drive.n = 0; drive.all = (int64_t)total;
+  int r = -1;
   for (;;) {
     uint64_t piece = total - at < CHUNK ? total - at : CHUNK;
     char range[96];
@@ -817,38 +948,42 @@ static int upload(const char *path, const char *name, const char *parent, const 
     const char *h2[] = {range, NULL};
     LvReq put = {.method = "PUT", .headers = h2, .body_path = total ? path : NULL, .body_off = at, .body_n = piece};
     o = NULL;
+    drive.at = (int64_t)at;
     // (the upload's own address needs no token, but one does no harm: the same call, with retries)
     int s = call(loc, &put, &o, &n, why);
-    if (s == 308) { free(o); at += piece; snprintf(drive.file, sizeof drive.file, "%s (%d%%)", name, (int)(at * 100 / (total ? total : 1))); continue; }
+    if (s == 308) { free(o); at += piece; continue; }
     if (s == 200 || s == 201) {
       Json j;
       int ok = o && json_parse(&j, (const char *)o, n) == 0;
       if (ok) { json_gs(&j, 0, "id", id_out, 80); json_gs(&j, 0, "md5Checksum", md5_out, 40); json_free(&j); }
-      free(o);
-      return id_out[0] ? 0 : -1;
-    }
+      r = id_out[0] ? 0 : -1;
+    } else if (!*why || !**why) *why = "The upload was cut off";
     free(o);
-    if (!*why || !**why) *why = "The upload was cut off";
-    return -1;
+    break;
   }
+  drive.all = 0;
+  return r;
 }
-static int download(const char *id, const char *to, const char **why) {
+static int download(const char *id, const char *to, int64_t size, const char **why) {
   char url[300];
   snprintf(url, sizeof url, "%s/%s?alt=media", FILES, id);
-  for (int attempt = 0; attempt < 3; attempt++) {
-    if (refresh_token(why) != 0) return -1;
-    char auth[2200];
-    snprintf(auth, sizeof auth, "Authorization: Bearer %s", token);
-    const char *hs[] = {auth, NULL};
-    LvReq rq = {.headers = hs};
-    size_t n;
-    int st = lv_http_req_file(http, url, &rq, to, &n, &cancel, NULL, why);
-    if (st == 200) return 0;
-    if (st == 401) { pthread_mutex_lock(&amx); token[0] = 0; pthread_mutex_unlock(&amx); continue; }
-    if ((st == 429 || st >= 500 || st < 0) && attempt < 2 && !cancel) { sceKernelDelayThread(1500000 << attempt); continue; }
-    return -1;
+  size_t n = 0;
+  int r = -1;
+  drive.frac = 0; drive.at = 0; drive.n = size; drive.all = size > SMALL ? size : 0;
+  for (int attempt = 0; attempt < 3 && refresh_token(why) == 0; attempt++) {
+    char auth[AUTH];
+    const char *hs[8];
+    LvReq rq = signed_req(NULL, hs, auth);
+    int st = lv_http_req_file(http, url, &rq, to, &n, &cancel, &drive.frac, why); // (what came of it stays, for the next try)
+    if (st == 200) { r = 0; break; }
+    if (st == 401) { token_over(); continue; }
+    if (st == -2) continue; // (it's another file by now: from its start)
+    if (!(st == 403 || st == 429 || st >= 500 || st < 0) || cancel) break;
+    if (attempt < 2) rest(1500 << attempt);
   }
-  return -1;
+  if (r != 0) remove(to);
+  drive.all = 0;
+  return r;
 }
 static int trash_remote(const char *id, const char **why) {
   char url[300];
@@ -865,11 +1000,10 @@ static int trash_remote(const char *id, const char **why) {
 // ---------- one sync ----------
 enum { A_UP, A_DOWN, A_DEL_HERE, A_DEL_THERE, A_CONFLICT };
 typedef struct { const char *path; int act, l, r, m; } Step;
-static char sync_root[600], sync_folder[80];
 static int sync_make;
 static Plan *sort_plan;
 static int64_t step_size(const Step *s) {
-  if (s->act == A_DEL_HERE || s->act == A_DEL_THERE) return -1;
+  if (s->act == A_DEL_HERE || s->act == A_DEL_THERE) return s->act == A_DEL_HERE ? -2 : -1;
   if (s->act == A_UP) return sort_plan->l[s->l].size;
   return sort_plan->r[s->r].size;
 }
@@ -898,6 +1032,173 @@ static void to_trash(const char *full, const char *rel) {
   if (rename(full, to) != 0) remove(full);
 }
 
+// A file that came, put in its place. 1, or 0 and why not in *e.
+static int down_done(Plan *pl, Map *mm, const Step *s, const char *full, const char *tmp, const char **e) {
+  int ok = 0;
+  // (changed here since the look round: Drive's copy goes beside it instead)
+  struct stat st;
+  int same = s->l < 0 ? stat(full, &st) != 0 : stat(full, &st) == 0 && st.st_size == pl->l[s->l].size && mtime_of(&st) == pl->l[s->l].mtime;
+  if (!same) {
+    char c[1320];
+    conflict_name(full, c, sizeof c);
+    remove(c);
+    rename(tmp, c);
+    drive.conflicts++;
+  } else {
+    char old[1320];
+    snprintf(old, sizeof old, "%s.drive.old", full);
+    remove(old);
+    if (s->l >= 0) rename(full, old);
+    if (rename(tmp, full) == 0) {
+      remove(old);
+      if (stat(full, &st) == 0) synced_set(pl, mm, s->path, pl->r[s->r].id, st.st_size, mtime_of(&st), pl->r[s->r].md5);
+      ok = 1;
+    } else {
+      if (s->l >= 0) rename(old, full);
+      remove(tmp);
+      *e = "It couldn't be put in place";
+    }
+  }
+  drive.down++;
+  drive.bytes_left -= pl->r[s->r].size;
+  return ok;
+}
+
+// One thing by itself: 1, or 0 and why not in *e.
+static int step_alone(Plan *pl, Map *mm, Map *fby, char ***fids, int *nf, const Step *s, const char **e) {
+  const char *p = s->path, *slash = strrchr(p, '/'), *name = slash ? slash + 1 : p;
+  char full[1300], tmp[1320], dir[900], id[80] = "", md5[40] = "";
+  snprintf(full, sizeof full, "%s/%s", sync_root, p);
+  snprintf(tmp, sizeof tmp, "%s.drive.part", full);
+  snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - p) : 0, p);
+  switch (s->act) {
+    case A_UP: {
+      char parent[80] = "";
+      if ((s->r < 0 && folder_for(dir, pl->root_id, fby, fids, nf, parent, sizeof parent, e) != 0) ||
+          upload(full, name, parent, s->r >= 0 ? pl->r[s->r].id : NULL, id, md5, e) != 0) return 0;
+      synced_set(pl, mm, p, id, pl->l[s->l].size, pl->l[s->l].mtime, md5);
+      drive.up++;
+      return 1;
+    }
+    case A_DOWN:
+      mkdirs_for(full);
+      return download(pl->r[s->r].id, tmp, pl->r[s->r].size, e) == 0 && down_done(pl, mm, s, full, tmp, e);
+    case A_CONFLICT: {
+      // the same file after all (a first sync of a copied vault): just noted
+      char mine[33];
+      if (pl->l[s->l].size == pl->r[s->r].size && file_md5(full, mine) == 0 && !strcmp(mine, pl->r[s->r].md5)) {
+        synced_set(pl, mm, p, pl->r[s->r].id, pl->l[s->l].size, pl->l[s->l].mtime, mine);
+        return 1;
+      }
+      // the Vita's copy wins; Drive's is kept beside it
+      char c[1320];
+      conflict_name(full, c, sizeof c);
+      if (download(pl->r[s->r].id, tmp, pl->r[s->r].size, e) != 0) return 0;
+      remove(c);
+      rename(tmp, c);
+      drive.bytes_left -= pl->r[s->r].size;
+      drive.conflicts++;
+      if (upload(full, name, "", pl->r[s->r].id, id, md5, e) != 0) return 0;
+      synced_set(pl, mm, p, id, pl->l[s->l].size, pl->l[s->l].mtime, md5);
+      return 1;
+    }
+    case A_DEL_HERE:
+      to_trash(full, p);
+      synced_drop(pl, mm, p);
+      drive.here++;
+      return 1;
+    case A_DEL_THERE:
+      if (trash_remote(pl->r[s->r].id, e) != 0) return 0;
+      synced_drop(pl, mm, p);
+      drive.there++;
+      return 1;
+  }
+  return 0;
+}
+
+// ---- several files at once ----
+// A small file's time goes into asking for it, not into its bytes: up to four are on their way together
+// (they come to six megabytes at most). The big ones go one by one, after them. One Drive turns down for
+// being too fast, or that breaks off, is asked for again a while later, the others going on meanwhile.
+#define FLY 4
+typedef struct {
+  const Step *s;     // (NULL: free)
+  int tries;         // (how often it's been asked for again)
+  uint64_t due;      // (it's to be asked for again then; 0: it's on its way)
+  int64_t size;
+  Put put;           // (an upload)
+  LvReq rq;          // (as it goes, with the token)
+  const char *hs[8];
+  char auth[AUTH], url[400], full[1300], to[1320], err[96];
+} Fly;
+static LvMany *fly_m;
+static Fly *fly;
+static uint64_t fly_slow; // (one at a time until then)
+static int fly_on(void) { int n = 0; for (int k = 0; fly && k < FLY; k++) n += fly[k].s != NULL; return n; }
+static int fly_can(const Plan *pl, const Step *s) {
+  if (!fly || !fly_m) return 0;
+  if (s->act == A_UP) return pl->l[s->l].size > 0 && pl->l[s->l].size <= SMALL;
+  if (s->act == A_DOWN) return pl->r[s->r].size <= SMALL;
+  return s->act == A_DEL_THERE;
+}
+static int fly_room(int64_t size) {
+  int on = fly_on();
+  int64_t all = size;
+  for (int k = 0; k < FLY; k++) if (fly[k].s) all += fly[k].size;
+  return !on || (on < (fly_slow > now_us() ? 1 : FLY) && all <= SMALL * 3 / 2 && lv_many_room(fly_m) > 0);
+}
+// (on its way: 0, or -1 and why in f->err)
+static int fly_ask(Fly *f) {
+  const char *why = NULL;
+  static const char *const hj[] = {"Content-Type: application/json; charset=UTF-8", NULL};
+  LvReq r = f->s->act == A_UP ? f->put.rq : f->s->act == A_DOWN ? (LvReq){0} : (LvReq){.method = "PATCH", .headers = hj, .body = "{\"trashed\":true}", .body_len = 16};
+  f->due = 0;
+  if (refresh_token(&why) != 0) { snprintf(f->err, sizeof f->err, "%s", why ? why : "No answer from Google"); return -1; }
+  f->rq = signed_req(&r, f->hs, f->auth);
+  if (lv_many_req(fly_m, f->url, NULL, &f->rq, f->to[0] ? f->to : NULL, f->to[0] ? (size_t)-1 : 1u << 20, &cancel, f)) return 0;
+  snprintf(f->err, sizeof f->err, "Not enough memory");
+  return -1;
+}
+static Fly *fly_start(const Plan *pl, const Step *s, const char *parent) {
+  Fly *f = fly;
+  while (f->s) f++;
+  memset(f, 0, sizeof *f);
+  f->s = s;
+  snprintf(f->full, sizeof f->full, "%s/%s", sync_root, s->path);
+  if (s->act == A_UP) {
+    const char *slash = strrchr(s->path, '/');
+    f->size = pl->l[s->l].size;
+    put_make(&f->put, f->full, (uint64_t)f->size, slash ? slash + 1 : s->path, parent, s->r >= 0 ? pl->r[s->r].id : NULL);
+    snprintf(f->url, sizeof f->url, "%s", f->put.url);
+  } else {
+    snprintf(f->url, sizeof f->url, "%s/%s%s", FILES, pl->r[s->r].id, s->act == A_DOWN ? "?alt=media" : "");
+    if (s->act == A_DOWN) { f->size = pl->r[s->r].size; snprintf(f->to, sizeof f->to, "%s.drive.part", f->full); mkdirs_for(f->full); }
+  }
+  return f;
+}
+// Drive's answer to one: 1 it's done, 0 it isn't and won't be (f->err), -1: asked for again
+static int fly_over(Plan *pl, Map *mm, Fly *f, const LvGot *g) {
+  const Step *s = f->s;
+  const char *e = NULL;
+  int ok = 0;
+  if (g->st == 401 && f->tries < 3) { token_over(); f->tries++; f->due = 1; return -1; }
+  if (g->st == 200 || (g->st == 409 && s->act == A_UP)) {
+    if (s->act == A_UP) {
+      char id[80] = "", md5[40] = "";
+      if (put_took(&f->put, g->st, g->b, g->n, id, md5, &e) == 0) { synced_set(pl, mm, s->path, id, pl->l[s->l].size, pl->l[s->l].mtime, md5); drive.up++; ok = 1; }
+    } else if (s->act == A_DOWN) ok = down_done(pl, mm, s, f->full, f->to, &e);
+    else ok = 1;
+  } else if (g->st == 404 && s->act == A_DEL_THERE) ok = 1;
+  else if ((too_fast(g->st, g->b) || g->st >= 500 || g->st < 0) && f->tries < 3 && !cancel) {
+    if (too_fast(g->st, g->b)) fly_slow = now_us() + 20000000;
+    f->due = now_us() + (1500000u << f->tries++);
+    return -1;
+  } else e = is_full(g->st, g->b) ? FULL : g->err;
+  if (ok && s->act == A_DEL_THERE) { synced_drop(pl, mm, s->path); drive.there++; }
+  if (!ok) snprintf(f->err, sizeof f->err, "%s", e && *e ? e : "failed");
+  return ok;
+}
+
 static int favs_work(const char **why);
 static void favs_after(int r, const char *why);
 static void *sync_main(void *arg) {
@@ -912,6 +1213,14 @@ static void *sync_main(void *arg) {
   int nf = 0;
   Step *steps = NULL;
   int ns = 0;
+  // (the card's looked through meanwhile: a second or more for thousands of files)
+  pthread_t looker;
+  pthread_attr_t la;
+  walk_off = 0;
+  pthread_attr_init(&la);
+  pthread_attr_setstacksize(&la, 256 * 1024);
+  int looking = pthread_create(&looker, &la, walk_main, &pl) == 0;
+  if (!looking) walk(sync_root, "", &pl, 0);
   manifest_load(sync_root, &pl);
   char old_root[80];
   snprintf(old_root, sizeof old_root, "%s", pl.root_id);
@@ -929,7 +1238,7 @@ static void *sync_main(void *arg) {
   map_init(&fby, 64);
   if (list_remote(&pl, &fby, &fids, &nf, &why) != 0) goto fail;
   say("Looking at the vault on the memory card…");
-  walk(sync_root, "", &pl, 0);
+  if (looking) { pthread_join(looker, NULL); looking = 0; }
   if (cancel) { why = "Sync stopped"; goto fail; }
   // an encrypted vault in Drive must have been made with the same password as this one
   {
@@ -945,7 +1254,7 @@ static void *sync_main(void *arg) {
         char tmp[700];
         snprintf(tmp, sizeof tmp, DIRP "/key.check.part");
         sceIoMkdir(DIRP, 0777);
-        if (download(pl.r[k].id, tmp, &why) != 0) goto fail;
+        if (download(pl.r[k].id, tmp, pl.r[k].size, &why) != 0) goto fail;
         FILE *g = fopen(tmp, "rb");
         uint8_t theirs[512];
         size_t tn = g ? fread(theirs, 1, sizeof theirs, g) : 0;
@@ -1021,109 +1330,61 @@ static void *sync_main(void *arg) {
   qsort(steps, ns, sizeof *steps, cmp_steps);
   drive.total = ns;
   say("Syncing…");
-  int since_save = 0;
-  for (int k = 0; k < ns && !cancel; k++) {
-    Step *s = &steps[k];
-    const char *p = s->path;
-    char full[1300];
-    snprintf(full, sizeof full, "%s/%s", sync_root, p);
-    const char *slash = strrchr(p, '/');
-    const char *name = slash ? slash + 1 : p;
-    char dir[900];
-    snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - p) : 0, p);
-    snprintf(drive.file, sizeof drive.file, "%s", p);
+  ids_over();
+  for (int k = 0; k < ns; k++) fresh_want += steps[k].act == A_UP && steps[k].r < 0;
+  if (fresh_want) fresh_want += 10; // (their folders)
+  fly_m = lv_many_new(FLY);
+  fly = calloc(FLY, sizeof *fly);
+  fly_slow = 0;
+  lv_many_set_later(fly_m, 1);
+  int next = 0, since_save = 0;
+  uint64_t saved = now_us();
+  while (!cancel && (next < ns || fly_on())) {
+    const Step *s = NULL; // (the one that's over this time round, ok: it's done)
     const char *e = NULL;
+    char said[96];
     int ok = 0;
-    if (s->act == A_CONFLICT) {
-      // the same file after all (a first sync of a copied vault): just noted
-      char md5[33];
-      if (pl.l[s->l].size == pl.r[s->r].size && file_md5(full, md5) == 0 && !strcmp(md5, pl.r[s->r].md5)) {
-        synced_set(&pl, &mm, p, pl.r[s->r].id, pl.l[s->l].size, pl.l[s->l].mtime, md5);
-        ok = 1;
-        goto next;
-      }
+    // one asked for again, or the next one, if there's room for it with what's on its way
+    Fly *f = NULL;
+    for (int k = 0; fly && k < FLY && !f; k++) if (fly[k].s && fly[k].due && fly[k].due <= now_us() && lv_many_room(fly_m) > 0) f = &fly[k];
+    if (!f && next < ns && fly_can(&pl, &steps[next]) && fly_room(steps[next].act == A_UP ? pl.l[steps[next].l].size : steps[next].act == A_DOWN ? pl.r[steps[next].r].size : 0)) {
+      const Step *t = &steps[next++];
+      char parent[80] = "", dir[900];
+      const char *slash = strrchr(t->path, '/');
+      snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - t->path) : 0, t->path);
+      snprintf(drive.file, sizeof drive.file, "%s", t->path);
+      if (t->act == A_UP && t->r < 0 && folder_for(dir, pl.root_id, &fby, &fids, &nf, parent, sizeof parent, &e) != 0) s = t;
+      else f = fly_start(&pl, t, parent);
     }
-    switch (s->act) {
-      case A_UP: {
-        char parent[80], id[80] = "", md5[40] = "";
-        if (folder_for(dir, pl.root_id, &fby, &fids, &nf, parent, sizeof parent, &e) == 0 &&
-            upload(full, name, parent, s->r >= 0 ? pl.r[s->r].id : NULL, id, md5, &e) == 0) {
-          synced_set(&pl, &mm, p, id, pl.l[s->l].size, pl.l[s->l].mtime, md5);
-          drive.up++;
-          ok = 1;
-        }
-        break;
-      }
-      case A_DOWN: {
-        char tmp[1320];
-        snprintf(tmp, sizeof tmp, "%s.drive.part", full);
-        mkdirs_for(full);
-        if (download(pl.r[s->r].id, tmp, &e) == 0) {
-          // (changed here since the look round: Drive's copy goes beside it instead)
-          struct stat st;
-          int same = s->l < 0 ? stat(full, &st) != 0 : stat(full, &st) == 0 && st.st_size == pl.l[s->l].size && mtime_of(&st) == pl.l[s->l].mtime;
-          if (!same) {
-            char c[1320];
-            conflict_name(full, c, sizeof c);
-            remove(c);
-            rename(tmp, c);
-            drive.conflicts++;
-          } else {
-            char old[1320];
-            snprintf(old, sizeof old, "%s.drive.old", full);
-            remove(old);
-            if (s->l >= 0) rename(full, old);
-            if (rename(tmp, full) == 0) {
-              remove(old);
-              if (stat(full, &st) == 0) synced_set(&pl, &mm, p, pl.r[s->r].id, st.st_size, mtime_of(&st), pl.r[s->r].md5);
-              ok = 1;
-            } else {
-              if (s->l >= 0) rename(old, full);
-              remove(tmp);
-              e = "It couldn't be put in place";
-            }
-          }
-          drive.down++;
-          drive.bytes_left -= pl.r[s->r].size;
-        }
-        break;
-      }
-      case A_CONFLICT: {
-        // the Vita's copy wins; Drive's is kept beside it
-        char tmp[1320], c[1320], id[80] = "", md5[40] = "";
-        snprintf(tmp, sizeof tmp, "%s.drive.part", full);
-        conflict_name(full, c, sizeof c);
-        if (download(pl.r[s->r].id, tmp, &e) == 0) {
-          remove(c);
-          rename(tmp, c);
-          drive.bytes_left -= pl.r[s->r].size;
-          if (upload(full, name, "", pl.r[s->r].id, id, md5, &e) == 0) {
-            synced_set(&pl, &mm, p, id, pl.l[s->l].size, pl.l[s->l].mtime, md5);
-            ok = 1;
-          }
-          drive.conflicts++;
-        }
-        break;
-      }
-      case A_DEL_HERE:
-        to_trash(full, p);
-        synced_drop(&pl, &mm, p);
-        drive.here++;
-        ok = 1;
-        break;
-      case A_DEL_THERE:
-        if (trash_remote(pl.r[s->r].id, &e) == 0) { synced_drop(&pl, &mm, p); drive.there++; ok = 1; }
-        break;
+    if (f) {
+      if (fly_ask(f) == 0) continue;
+      snprintf(said, sizeof said, "%s", f->err);
+      s = f->s; e = said; f->s = NULL;
+    } else if (!s && next < ns && !fly_can(&pl, &steps[next]) && (steps[next].act == A_DEL_HERE || !fly_on())) {
+      s = &steps[next++]; // (one by itself)
+      snprintf(drive.file, sizeof drive.file, "%s", s->path);
+      ok = step_alone(&pl, &mm, &fby, &fids, &nf, s, &e);
+    } else if (!s) {
+      LvGot g;
+      if (!lv_many_next(fly_m, 200, &g)) { if (!lv_many_running(fly_m)) rest(50); continue; }
+      f = g.tag;
+      ok = fly_over(&pl, &mm, f, &g);
+      free(g.b);
+      if (ok < 0) continue;
+      snprintf(said, sizeof said, "%s", f->err);
+      s = f->s; e = said; f->s = NULL;
     }
-  next:
     if (!ok) {
-      if (e && (strstr(e, "full") || strstr(e, "signed you out"))) { why = e; manifest_save(sync_root, &pl); goto fail; }
+      if (cancel) break; // (stopped, not gone wrong)
       drive.failed++;
-      snprintf(drive.message, sizeof drive.message, "%s: %s", p, e ? e : "failed");
-      LOG("drive: %s: %s\n", p, e ? e : "failed");
+      snprintf(drive.message, sizeof drive.message, "%s: %s", s->path, e && *e ? e : "failed");
+      LOG("drive: %s: %s\n", s->path, e ? e : "failed");
+      if (e && (strstr(e, "is full") || strstr(e, "signed you out"))) { why = strstr(e, "is full") ? FULL : SIGNED_OUT; manifest_save(sync_root, &pl); goto fail; }
     }
-    drive.done = k + 1;
-    if (++since_save >= 25) { manifest_save(sync_root, &pl); since_save = 0; }
+    drive.done++;
+    // (all of the list is written each time: not after every few of thousands of small files. What's done
+    //  since is found to be the same the next time)
+    if (++since_save >= 25 && now_us() - saved > 10000000) { manifest_save(sync_root, &pl); since_save = 0; saved = now_us(); }
   }
   manifest_save(sync_root, &pl);
   if (cancel) { why = "Sync stopped"; goto fail; }
@@ -1145,13 +1406,19 @@ static void *sync_main(void *arg) {
     drive_favs_state = 1;
     favs_after(favs_work(&fw), fw);
   }
-  drive.state = DRV_DONE;
+  now_is(DRV_DONE);
   goto out;
 fail:
   if (why && why != drive.message) snprintf(drive.message, sizeof drive.message, "%s", why);
   else if (!why) say("The sync didn't finish");
-  drive.state = DRV_FAILED;
+  now_is(DRV_FAILED);
 out:
+  if (looking) { walk_off = 1; pthread_join(looker, NULL); }
+  lv_many_free(fly_m); // (what's still on its way is let go of)
+  for (int k = 0; fly && k < FLY; k++) if (fly[k].s && fly[k].to[0]) remove(fly[k].to);
+  free(fly);
+  fly_m = NULL; fly = NULL;
+  ids_over();
   free(steps);
   map_free(&lm); map_free(&rm); map_free(&mm);
   for (int k = 0; k < fby.cap; k++) if (fby.k && fby.k[k]) free(fby.k[k]);
@@ -1170,7 +1437,6 @@ out:
 #define SIDE_FOLDER "Lewd Vault (Vita)"
 volatile int drive_favs_state, drive_favs_added, drive_favs_removed, drive_favs_runs, drive_favs_fails;
 char drive_favs_msg[160];
-volatile int drive_side_busy;
 // (a file or folder by its name in a folder: its id, or "" when it isn't there; 0, or -1)
 static int find_child(const char *parent, const char *name, char *id, size_t cap, const char **why) {
   char nq[300], q[600], qe[1600], url[1900];
@@ -1197,11 +1463,9 @@ static int side_folder(char *id, size_t cap, const char **why) {
   snprintf(id, cap, "%s", pl.root_id);
   return 0;
 }
-// (a file into a folder: the one of that name replaced, else a new one)
-static int side_put(const char *parent, const char *name, const char *path, const char **why) {
-  char id[80], nid[80] = "", md5[40] = "";
-  if (find_child(parent, name, id, sizeof id, why) != 0) return -1;
-  return upload(path, name, parent, id[0] ? id : NULL, nid, md5, why);
+static int same_file(const char *a, const char *b) {
+  char x[33], y[33];
+  return file_md5(a, x) == 0 && file_md5(b, y) == 0 && !strcmp(x, y);
 }
 static int copy_plain(const char *from, const char *to) {
   FILE *a = lv_fopen_big(from, "rb"), *b = lv_fopen_big(to, "wb");
@@ -1222,10 +1486,12 @@ static int favs_work(const char **why) {
   if (side_folder(folder, sizeof folder, why) != 0) return -1;
   if (find_child(folder, "favorites.tsv", id, sizeof id, why) != 0) return -1;
   sceIoRemove(DIRP "/fav_theirs.tsv");
-  if (id[0] && download(id, DIRP "/fav_theirs.tsv", why) != 0) return -1;
+  if (id[0] && download(id, DIRP "/fav_theirs.tsv", 0, why) != 0) return -1;
   int ad = 0, rm = 0;
   if (lv_favs_merge(DRIVE_FAV_START, DIRP "/fav_theirs.tsv", DRIVE_FAV_BASE, DRIVE_FAV_MERGED, &ad, &rm) != 0) { *why = "The favourites couldn't be put together"; return -1; }
-  if (side_put(folder, "favorites.tsv", DRIVE_FAV_MERGED, why) != 0) return -1;
+  char nid[80] = "", md5[40] = "";
+  if (!(id[0] && same_file(DRIVE_FAV_MERGED, DIRP "/fav_theirs.tsv")) && // (Drive's has it all already)
+      upload(DRIVE_FAV_MERGED, "favorites.tsv", folder, id[0] ? id : NULL, nid, md5, why) != 0) return -1;
   sceIoRemove(DIRP "/fav_theirs.tsv");
   drive_favs_added = ad; drive_favs_removed = rm;
   return 0;
@@ -1242,7 +1508,7 @@ static void *favs_main(void *arg) {
   http_ready();
   const char *why = NULL;
   favs_after(favs_work(&why), why);
-  drive_side_busy = 0;
+  __sync_synchronize(); drive_side_busy = 0;
   return NULL;
 }
 int drive_favs_sync(void) {
@@ -1258,14 +1524,15 @@ static void *report_main(void *arg) {
   (void)arg;
   http_ready();
   const char *why = NULL;
-  char folder[80], sub[80];
+  char folder[80], sub[80], id[80], nid[80] = "", md5[40] = "";
   int r = side_folder(folder, sizeof folder, &why);
   if (r == 0) r = find_child(folder, "Test reports", sub, sizeof sub, &why);
   if (r == 0 && !sub[0]) r = make_folder("Test reports", folder, sub, sizeof sub, &why);
-  if (r == 0) r = side_put(sub, rep_name, rep_path, &why);
+  if (r == 0) r = find_child(sub, rep_name, id, sizeof id, &why);
+  if (r == 0) r = upload(rep_path, rep_name, sub, id[0] ? id : NULL, nid, md5, &why);
   LOG("drive report %s: %d %s\n", rep_name, r, why ? why : "");
   drive_report_state = r == 0 ? 2 : 3;
-  drive_side_busy = 0;
+  __sync_synchronize(); drive_side_busy = 0;
   return NULL;
 }
 int drive_send_report(const char *path, const char *name) {
@@ -1284,7 +1551,7 @@ void drive_sync(const char *root, const char *folder, int make) {
   snprintf(sync_folder, sizeof sync_folder, "%s", folder);
   sync_make = make;
   sceIoMkdir(root, 0777);
-  drive.state = DRV_SYNCING;
+  now_is(DRV_SYNCING);
   say("Starting…");
-  if (start_worker(sync_main, NULL) != 0) { say("The sync couldn't start"); drive.state = DRV_FAILED; }
+  if (start_worker(sync_main, NULL) != 0) { say("The sync couldn't start"); now_is(DRV_FAILED); }
 }
