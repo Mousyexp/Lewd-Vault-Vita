@@ -196,8 +196,10 @@ void lv_search_compile(const char *query, LvSearch *s);
 int lv_search_match(const LvSearch *s, const LvItem *it);
 
 // The CSV pieces (exposed for the tests).
-typedef struct { char ***rows; int *ncells; int nrows; } LvCsv;
+// (the cells lie in text, one after another, and the pointers to them in cells: two blocks however many there are)
+typedef struct { char ***rows; int *ncells; int nrows; char *text, **cells; } LvCsv;
 void lv_csv_parse(const char *text, LvCsv *out);
+void lv_csv_take(char *text, LvCsv *out); // (the same, text itself cut up into the cells: it's out's then, malloc'ed)
 void lv_csv_free(LvCsv *c);
 char *lv_csv_text(char ***rows, const int *ncells, int nrows); // malloc'd
 char *lv_views_csv(const LvVault *v);

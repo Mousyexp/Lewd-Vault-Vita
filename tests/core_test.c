@@ -550,8 +550,8 @@ int main(int argc, char **argv) {
         if (!strcmp(cv.rows[0][k], "id")) cid = k;
       }
       for (int r = 1; r < cv.nrows; r++) if (!strcmp(cv.rows[r][cid], keep_id)) {
-        free(cv.rows[r][ct]); cv.rows[r][ct] = strdup("theirs");
-        free(cv.rows[r][cc]); cv.rows[r][cc] = strdup("Unlogged");
+        cv.rows[r][ct] = "theirs"; // (the cells are lv_csv_free's, all at once)
+        cv.rows[r][cc] = "Unlogged";
       }
       // their other item: a copy of our first row, added at another time
       char ***rows = malloc((cv.nrows + 1) * sizeof *rows);

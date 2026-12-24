@@ -30,7 +30,7 @@ static char *sdup(const char *s) { return dupn(s ? s : "", strlen(s ? s : "")); 
 
 // The items' strings: thousands of small ones, made once and dropped together, so they go into a few
 // big blocks instead of one malloc each (less time, no fragmentation of the Vita's fixed heap).
-typedef struct LvArena { struct LvArena *next; size_t used, cap; char data[]; } LvArena;
+typedef struct LvArena { struct LvArena *next; size_t used, cap; void *with[2]; char data[]; } LvArena; // (with: other blocks that go when it goes)
 // (room for n bytes more, for strings that all have to be there or none: 1, or 0 with no memory. A big block, or
 //  what's needed when there isn't memory for that)
 static int arena_room(LvArena **a, size_t n) {
@@ -39,7 +39,7 @@ static int arena_room(LvArena **a, size_t n) {
   LvArena *b = n < cap ? malloc(sizeof *b + cap) : NULL;
   if (!b) b = malloc(sizeof *b + (cap = n));
   if (!b) { lv_oom = 1; return 0; }
-  b->next = *a; b->used = 0; b->cap = cap;
+  b->next = *a; b->used = 0; b->cap = cap; b->with[0] = b->with[1] = NULL;
   *a = b;
   return 1;
 }
@@ -59,8 +59,17 @@ static char **arena_cells(LvArena **a, int n) {
   (*a)->used = at + (size_t)n * sizeof(char *);
   return p;
 }
+// (a and b, malloc'ed, stay as long as the strings. 0: no memory to note it, and they're still the caller's)
+static int arena_with(LvArena **to, void *a, void *b) {
+  if (!arena_room(to, 0)) return 0;
+  LvArena *n = malloc(sizeof *n);
+  if (!n) { lv_oom = 1; return 0; }
+  *n = (LvArena){.next = (*to)->next, .with = {a, b}};
+  (*to)->next = n;
+  return 1;
+}
 static void arena_free(LvArena *a) {
-  while (a) { LvArena *n = a->next; free(a); a = n; }
+  while (a) { LvArena *n = a->next; free(a->with[0]); free(a->with[1]); free(a); a = n; }
 }
 void lv_vault_moved(LvVault *v) { static unsigned n; v->listed = __sync_add_and_fetch(&n, 1); }
 int64_t lv_time_key(const char *s, int digits) {
@@ -70,6 +79,11 @@ int64_t lv_time_key(const char *s, int digits) {
     if (*s >= '0' && *s <= '9') { k = k * 10 + (*s - '0'); n++; }
   while (n++ < digits) k *= 10;
   return k;
+}
+static unsigned id_hash(const char *s) {
+  unsigned h = 2166136261u;
+  for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
+  return h ^ h >> 15;
 }
 uint64_t lv_hash64(const char *s) {
   uint64_t h = 1469598103934665603ull;
@@ -142,57 +156,46 @@ static void bput(Buf *b, const char *s, size_t n) {
 }
 static void bstr(Buf *b, const char *s) { bput(b, s, strlen(s)); }
 
-void lv_csv_parse(const char *text, LvCsv *out) {
+void lv_csv_take(char *text, LvCsv *out) {
   memset(out, 0, sizeof *out);
-  if (!strncmp(text, "\xEF\xBB\xBF", 3)) text += 3;
-  int caprows = 0, capcells = 0, ncells = 0;
-  char **row = NULL;
-  Buf cell = {0};
-  bput(&cell, "", 0);
-  if (!cell.s) return;
+  // (no more cells and rows than separators, and one)
+  size_t cells = 1, rows = 1;
+  for (const char *p = text; *p; p++) if (*p <= ',') { if (*p == ',') cells++; else if (*p == '\n' || (*p == '\r' && p[1] != '\n')) { cells++; rows++; } }
+  out->text = text;
+  out->cells = malloc(cells * sizeof *out->cells);
+  out->rows = malloc(rows * sizeof *out->rows);
+  out->ncells = malloc(rows * sizeof *out->ncells);
+  if (!out->cells || !out->rows || !out->ncells) { lv_csv_free(out); lv_oom = 1; return; }
+  // (a cell and its 0 are never longer than it and what ends it: w stays behind p)
+  char **at = out->cells, **row = at, *w = text, *begun = w;
+#define CELL() (*w++ = 0, *at++ = begun, begun = w)
+#define ROW() (out->rows[out->nrows] = row, out->ncells[out->nrows++] = (int)(at - row), row = at)
   int quoted = 0;
-  // (out of memory: cells and rows stop being added, and lv_oom says so)
-#define PUSH_CELL() do { if (ncells == capcells) { int c_ = capcells ? capcells * 2 : 16; char **r_ = realloc(row, c_ * sizeof *row); \
-    if (r_) { row = r_; capcells = c_; } else lv_oom = 1; } if (ncells < capcells) row[ncells++] = sdup(cell.s); cell.n = 0; cell.s[0] = 0; } while (0)
-#define PUSH_ROW() do { if (out->nrows == caprows) { int c_ = caprows ? caprows * 2 : 64; char ***r_ = realloc(out->rows, c_ * sizeof *out->rows); \
-    if (r_) { out->rows = r_; } int *n_ = realloc(out->ncells, c_ * sizeof *out->ncells); if (n_) { out->ncells = n_; } \
-    if (r_ && n_) caprows = c_; else lv_oom = 1; } if (out->nrows < caprows) { out->rows[out->nrows] = row; out->ncells[out->nrows++] = ncells; } \
-    else { for (int k_ = 0; k_ < ncells; k_++) sfree(row[k_]); free(row); } row = NULL; ncells = 0; capcells = 0; } while (0)
-  for (const char *p = text; *p; p++) {
-    char ch = *p;
-    if (quoted) {
-      if (ch == '"') {
-        if (p[1] == '"') { bput(&cell, "\"", 1); p++; }
-        else quoted = 0;
-      } else {
-        size_t run = strcspn(p, "\"");
-        bput(&cell, p, run);
-        p += run - 1;
-      }
-    } else if (ch == '"') quoted = 1;
-    else if (ch == ',') PUSH_CELL();
-    else if (ch == '\r' || ch == '\n') {
-      if (ch == '\r' && p[1] == '\n') p++;
-      PUSH_CELL();
-      PUSH_ROW();
-    } else {
-      // (a run of plain characters at once)
-      size_t run = strcspn(p, "\",\r\n");
-      bput(&cell, p, run);
-      p += run - 1;
-    }
+  const char *p = text;
+  if (!strncmp(p, "\xEF\xBB\xBF", 3)) p += 3;
+  for (char c; (c = *p); p++) {
+    if ((unsigned char)c > ',') *w++ = c; // (nothing past the comma means anything)
+    else if (quoted) {
+      if (c != '"') *w++ = c;
+      else if (p[1] == '"') { *w++ = c; p++; }
+      else quoted = 0;
+    } else if (c == '"') quoted = 1;
+    else if (c == ',') CELL();
+    else if (c == '\r' || c == '\n') { if (c == '\r' && p[1] == '\n') p++; CELL(); ROW(); }
+    else *w++ = c;
   }
-  if (cell.n || ncells) { PUSH_CELL(); PUSH_ROW(); }
-  free(cell.s);
-  free(row);
+  if (w > begun || at > row) { CELL(); ROW(); }
+#undef CELL
+#undef ROW
+}
+void lv_csv_parse(const char *text, LvCsv *out) {
+  const size_t n = strlen(text) + 1;
+  char *t = malloc(n);
+  if (!t) { memset(out, 0, sizeof *out); lv_oom = 1; return; }
+  lv_csv_take(memcpy(t, text, n), out);
 }
 void lv_csv_free(LvCsv *c) {
-  for (int r = 0; r < c->nrows; r++) {
-    for (int k = 0; k < c->ncells[r]; k++) sfree(c->rows[r][k]);
-    free(c->rows[r]);
-  }
-  free(c->rows);
-  free(c->ncells);
+  free(c->rows); free(c->ncells); free(c->cells); free(c->text);
   memset(c, 0, sizeof *c);
 }
 
@@ -273,9 +276,24 @@ void lv_num_or_empty(double f, char *out, size_t cap) {
   }
 }
 
+// (a plain number as the lists have it, "12" or "0.5": what strtod says of it, without all else it's ready for. Both
+//  sides of the division are exact, so it rounds as strtod does)
+static double number(const char *s, const char **end) {
+  static const double TEN[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15};
+  long long m = 0;
+  int n = 0, dec = 0;
+  const char *p = s;
+  for (; n < 15 && *p >= '0' && *p <= '9'; p++, n++) m = m * 10 + (*p - '0');
+  if (n && *p == '.') for (p++; n < 15 && *p >= '0' && *p <= '9'; p++, n++, dec++) m = m * 10 + (*p - '0');
+  if (!*p) { *end = p; return (double)m / TEN[dec]; } // (nothing at all: 0, and the end where it began)
+  char *e;
+  const double f = strtod(s, &e);
+  *end = e;
+  return f;
+}
 static long long int_of(const char *s) {
-  char *end;
-  double f = strtod(s, &end);
+  const char *end;
+  double f = number(s, &end);
   if (end == s || !isfinite(f)) return 0;
   return (long long)f;
 }
@@ -631,18 +649,18 @@ int lv_vault_load(LvVault *v, const char **why) {
   }
 
   LvCsv c;
-  lv_csv_parse(text, &c);
-  free(text);
-  if (c.nrows == 0 || lv_oom) { lv_csv_free(&c); msg = lv_oom ? "Not enough memory for this vault" : "index.csv is empty"; lv_oom = 0; if (why) *why = msg; return -1; }
+  lv_csv_take(text, &c);
+  // (its cells are the vault's from here on, as they are, and the items point at them: nothing's copied)
+  if (c.nrows && arena_with(&v->arena, c.text, c.cells)) { c.text = NULL; c.cells = NULL; }
+  if (c.nrows == 0 || lv_oom) { lv_csv_free(&c); lv_vault_free(v); msg = lv_oom ? "Not enough memory for this vault" : "index.csv is empty"; lv_oom = 0; if (why) *why = msg; return -1; }
   char **h = c.rows[0];
   int hn = c.ncells[0];
   int ci[19];
   const char *names[19] = {"id", "uid", "file", "original_name", "category", "kind", "nsfw", "quality", "added",
                            "width", "height", "duration", "preview_id", "thumb", "collection", "tags", "source", "collection_cover", ""};
   for (int k = 0; k < 18; k++) ci[k] = col(h, hn, names[k]);
-  v->head = arena_cells(&v->arena, hn);
-  v->nhead = v->head ? hn : 0;
-  for (int k = 0; k < v->nhead; k++) v->head[k] = arena_dup(&v->arena, h[k]);
+  v->head = h;
+  v->nhead = hn;
 
   Map by_path = map_new(c.nrows), by_uid = map_new(c.nrows);
   v->unlisted = list_files(v->root, &by_path, &by_uid) != 0;
@@ -659,10 +677,7 @@ int lv_vault_load(LvVault *v, const char **why) {
     LvItem *it = &v->items[v->n++];
     // every cell kept (a rewrite gives back the same row); the fields are those same strings
     it->ncells = n;
-    it->cells = arena_cells(&v->arena, n);
-    if (!it->cells) { it->ncells = 0; v->n--; continue; }
-    for (int k = 0; k < n; k++) it->cells[k] = arena_dup(&v->arena, row[k]);
-    row = it->cells;
+    it->cells = row;
 #define F(k) ((ci[k] >= 0 && ci[k] < n) ? row[ci[k]] : empty_)
     it->id = F(0); it->uid = F(1); it->file = F(2); it->name = F(3); it->category = F(4); it->kind = F(5);
     it->nsfw = (int)int_of(F(6));
@@ -670,7 +685,8 @@ int lv_vault_load(LvVault *v, const char **why) {
     it->added = F(8);
     it->width = (int)int_of(F(9));
     it->height = (int)int_of(F(10));
-    it->duration = strtod(F(11), NULL);
+    const char *to;
+    it->duration = number(F(11), &to);
     it->preview_id = F(12); it->thumb = F(13); it->collection = F(14); it->tags = F(15); it->source = F(16);
     it->cover = !strcmp(F(17), "1");
 #undef F
@@ -721,9 +737,9 @@ int lv_vault_load(LvVault *v, const char **why) {
     return -1;
   }
   if (text) {
-    lv_csv_parse(text, &c);
-    free(text);
-    if (c.nrows) {
+    lv_csv_take(text, &c);
+    if (c.nrows && arena_with(&v->arena, c.text, NULL)) {
+      c.text = NULL;
       char **vh = c.rows[0];
       int vn = c.ncells[0];
       int k_id = col(vh, vn, "id"), k_uid = col(vh, vn, "uid"), k_views = col(vh, vn, "views"),
@@ -737,34 +753,35 @@ int lv_vault_load(LvVault *v, const char **why) {
         int n = c.ncells[r];
         if (n == 0 || !row[0][0]) continue;
         LvView *w = &v->views[v->nviews++];
-        w->id = arena_dup(&v->arena, cell(row, n, k_id));
-        w->uid = arena_dup(&v->arena, cell(row, n, k_uid));
+        w->id = (char *)cell(row, n, k_id);
+        w->uid = (char *)cell(row, n, k_uid);
         w->views = int_of(cell(row, n, k_views));
-        w->last = arena_dup(&v->arena, cell(row, n, k_last));
+        w->last = (char *)cell(row, n, k_last);
         w->likes = int_of(cell(row, n, k_likes));
-        w->last_like = arena_dup(&v->arena, cell(row, n, k_ll));
+        w->last_like = (char *)cell(row, n, k_ll);
         const char *s = cell(row, n, k_secs);
-        char *end;
-        double sec = strtod(s, &end);
+        const char *end;
+        double sec = number(s, &end);
         w->seconds = end == s || !isfinite(sec) ? 0 : sec;
       }
     }
     lv_csv_free(&c);
   }
   lv_vault_moved(v);
-  // each item's row
-  {
-    Map at = map_new(v->nviews);
-    for (int k = 0; k < v->nviews; k++) {
-      char num[16];
-      snprintf(num, sizeof num, "%d", k);
-      map_put(&at, v->views[k].id, num);
+  // each item's row (of two with one id, the first)
+  if (v->nviews) {
+    unsigned cap = 64;
+    while (cap < (unsigned)v->nviews * 2) cap *= 2;
+    int *at = malloc(cap * sizeof *at);
+    if (!at) lv_oom = 1;
+    else {
+      memset(at, 0xFF, cap * sizeof *at);
+#define ROW_OF(x) unsigned h = id_hash(x) & (cap - 1); while (at[h] >= 0 && strcmp(v->views[at[h]].id, x)) h = (h + 1) & (cap - 1)
+      for (int k = 0; k < v->nviews; k++) { ROW_OF(v->views[k].id); if (at[h] < 0) at[h] = k; }
+      for (int i = 0; i < v->n; i++) { ROW_OF(v->items[i].id); v->items[i].view = at[h]; }
+#undef ROW_OF
+      free(at);
     }
-    for (int i = 0; i < v->n; i++) {
-      const char *k = map_get(&at, v->items[i].id);
-      v->items[i].view = k ? atoi(k) : -1;
-    }
-    map_free(&at);
   }
   // the hot fields, side by side
   v->hot = malloc((v->room + 1) * sizeof *v->hot);
@@ -1634,11 +1651,6 @@ int lv_vault_flush_logs(LvVault *v) {
 }
 
 // ---------- many items by their ids ----------
-static unsigned id_hash(const char *s) {
-  unsigned h = 2166136261u;
-  for (; *s; s++) h = (h ^ (unsigned char)*s) * 16777619u;
-  return h ^ h >> 15;
-}
 int lv_ids_find(LvIds *t, const LvVault *v, const char *id) {
   if (!id[0]) return -1;
   if (!t->at || t->listed != v->listed || t->n != v->n) {
@@ -1675,7 +1687,7 @@ static Map read_tombstones(LvVault *v, int *count) {
   *count = 0;
   char *t = read_or_stop(v, "_app/deleted.csv");
   LvCsv c = {0};
-  if (t) lv_csv_parse(t, &c);
+  if (t) lv_csv_take(t, &c);
   Map m = map_new(c.nrows + 8);
   time_t cutt = time(NULL) - (time_t)TOMBSTONE_DAYS * 86400;
   struct tm g;
@@ -1693,14 +1705,13 @@ static Map read_tombstones(LvVault *v, int *count) {
     }
   }
   lv_csv_free(&c);
-  free(t);
   return m;
 }
 // "id\x01column" -> "at\x01value", the latest change to each
 static Map read_edits(LvVault *v) {
   char *t = read_or_stop(v, "_app/edits.csv");
   LvCsv c = {0};
-  if (t) lv_csv_parse(t, &c);
+  if (t) lv_csv_take(t, &c);
   Map m = map_new(c.nrows + 8);
   Buf val = {0};
   if (c.nrows) {
@@ -1726,7 +1737,6 @@ static Map read_edits(LvVault *v) {
   }
   free(val.s);
   lv_csv_free(&c);
-  free(t);
   return m;
 }
 // A copy of a log ("deleted (from Drive).csv" in _app): its rows joined to ours, the copy put away.
@@ -1756,7 +1766,7 @@ static int fold_log_copies(LvVault *v) {
     lost |= gone;
     if (!t) continue;
     LvCsv c;
-    lv_csv_parse(t, &c);
+    lv_csv_take(t, &c);
     Buf rows = {0};
     static const char *dh[] = {"id", "uid", "deleted_at"}, *eh[] = {"id", "column", "value", "at"};
     const char **h = del ? dh : eh;
@@ -1771,7 +1781,6 @@ static int fold_log_copies(LvVault *v) {
       }
     }
     lv_csv_free(&c);
-    free(t);
     int ok = !lv_oom && (!rows.n || log_add(v->root, lv_key(v), del ? 0 : 1, rows.s, rows.n) == 0);
     free(rows.s);
     if (ok) { park_copy(v, p, names[k]); done++; } else lost = 1;
@@ -2076,7 +2085,7 @@ static int merge_views(char **ours_text, const char *theirs_text, int *counts, c
       for (int r = 1; r < b.nrows; r++) {
         if (b.ncells[r] < 7 || !*b.rows[r][0] || map_get(tomb, b.rows[r][0])) continue;
         char **t = b.rows[r];
-        if (*renamed && renamed_id(renamed, t[0], ren[r][0], ren[r][1])) { sfree(t[0]); sfree(t[1]); t[0] = sdup(ren[r][0]); t[1] = sdup(ren[r][1]); }
+        if (*renamed && renamed_id(renamed, t[0], ren[r][0], ren[r][1])) { t[0] = ren[r][0]; t[1] = ren[r][1]; }
         const char *ix = map_get(&at, t[0]);
         if (!ix) { // (a row only they have)
           char nx[16];
@@ -2148,7 +2157,7 @@ static int sweep_views(LvVault *v, const Map *tomb) {
   char *t = read_or_stop(v, "views.csv");
   if (!t) return !lv_oom; // (none)
   LvCsv c;
-  lv_csv_parse(t, &c);
+  lv_csv_take(t, &c);
   char ***kept = c.nrows ? malloc(c.nrows * sizeof *kept) : NULL;
   int *kn = c.nrows ? malloc(c.nrows * sizeof *kn) : NULL;
   int w = 0, ok = !lv_oom && (!c.nrows || (kept && kn));
@@ -2165,7 +2174,6 @@ static int sweep_views(LvVault *v, const Map *tomb) {
   }
   free(kept); free(kn);
   lv_csv_free(&c);
-  free(t);
   return ok;
 }
 static int sweep_tombstones(LvVault *v, const Map *tomb) {
@@ -2173,14 +2181,14 @@ static int sweep_tombstones(LvVault *v, const Map *tomb) {
   char *t = read_or_stop(v, "index.csv");
   if (t) {
     LvCsv c;
-    lv_csv_parse(t, &c);
+    lv_csv_take(t, &c);
     if (c.nrows && !lv_oom) {
       char **h = c.rows[0];
       int nh = c.ncells[0], ci = col(h, nh, "id"), cf = col(h, nh, "file"), cc = col(h, nh, "category");
       static const char *helpers[] = {"thumb", "preview_id", "stream_id"};
       char ***kept = malloc(c.nrows * sizeof *kept);
       int *kn = malloc(c.nrows * sizeof *kn);
-      if (!kept || !kn) { free(kept); free(kn); lv_csv_free(&c); free(t); return 0; }
+      if (!kept || !kn) { free(kept); free(kn); lv_csv_free(&c); return 0; }
       kept[0] = c.rows[0]; kn[0] = c.ncells[0];
       int w = 1;
       for (int r = 1; r < c.nrows; r++) {
@@ -2207,7 +2215,6 @@ static int sweep_tombstones(LvVault *v, const Map *tomb) {
       free(kept); free(kn);
     }
     lv_csv_free(&c);
-    free(t);
   }
   return gone;
 }

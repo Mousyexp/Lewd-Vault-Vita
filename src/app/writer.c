@@ -144,6 +144,14 @@ static void logs_write(SaveJob *j, const uint8_t *key) {
   job_drop(&l);
   saver_missed(MISS_FILE, j->which);
 }
+static int folders_for(const char *path) { // (an app file's, those that aren't there made: the cache's go when it's emptied. 1: one was)
+  char p[512];
+  int made = 0;
+  if (strncmp(path, DATA "/", sizeof DATA)) return 0;
+  snprintf(p, sizeof p, "%s", path);
+  for (char *s = p + sizeof DATA; (s = strchr(s, '/')); *s++ = '/') { *s = 0; made |= sceIoMkdir(p, 0777) >= 0; }
+  return made;
+}
 static int file_put(SaveJob *j) { // (1: it's on the card)
   if (!j->data) { saver_missed(MISS_FILE, 0); return 0; }
   if (unread(j->root, 0)) { // (what's in it isn't in this one: it couldn't be read as the app started)
@@ -153,6 +161,7 @@ static int file_put(SaveJob *j) { // (1: it's on the card)
     if (rename(j->root, aside_as) == 0) unread(j->root, -1); // (nor now: put beside)
   }
   if (lv_write_all(j->root, NULL, j->data, j->n) == 0) return 1;
+  if (folders_for(j->root) && lv_write_all(j->root, NULL, j->data, j->n) == 0) return 1;
   saver_missed(MISS_FILE, 0);
   job_keep(j);
   return 0;
