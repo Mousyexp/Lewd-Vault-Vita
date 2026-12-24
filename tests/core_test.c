@@ -46,6 +46,15 @@ int main(int argc, char **argv) {
   char p[1024], h[200];
   uint8_t d[32];
 
+  // half a letter at the end of a text cut to fit
+  {
+    char t[16];
+    static const struct { const char *is, *whole; } T[] = {{"", ""}, {"abc", "abc"}, {"\xE3\x81\x82", "\xE3\x81\x82"}, {"a\xE3\x81", "a"}, {"a\xE3", "a"},
+      {"\xE3\x81\x82\xE3\x81\x84\xE3", "\xE3\x81\x82\xE3\x81\x84"}, {"\xF0\x9F\x98", ""}, {"x\xF0\x9F\x98\x80", "x\xF0\x9F\x98\x80"}, {"\xC3\xA9", "\xC3\xA9"}, {"e\xC3", "e"}};
+    for (size_t k = 0; k < sizeof T / sizeof *T; k++) { snprintf(t, sizeof t, "%s", T[k].is); lv_utf8_whole(t); CHECK(!strcmp(t, T[k].whole), "no. %d: '%s'", (int)k, t); }
+    CHECK(lv_utf8("a") == 1 && lv_utf8("") == 0 && lv_utf8("\x81") == 0 && lv_utf8("\xC0\x80") == 0 && lv_utf8("\xED\xA0\x80") == 0 && lv_utf8("\xF5\x80\x80\x80") == 0, "what isn't a letter");
+  }
+
   // SHA-256 and ChaCha20 against their published vectors
   lv_sha256((const uint8_t *)"abc", 3, d);
   hex(d, 32, h);
@@ -420,6 +429,40 @@ int main(int argc, char **argv) {
     CHECK(e.items[0].quality == 3 && e.items[0].nsfw == 8 && !strcmp(e.items[0].category, "Faves") && !strcmp(e.items[0].tags, "blue_hair \"quoted\""), "the edit is on the card");
     CHECK(!strcmp(e.items[3].uid, "000126") && !strcmp(e.items[3].kind, "image"), "the added row is whole");
     CHECK(!strcmp(e.items[1].thumb, "thumbs-X2FwcC90aHVtYnMvcGFjay0yNjEwMTYtMS5iaW4:0:4096"), "the other rows untouched");
+    { // (half letters stay out of the file, whatever they came from: the PC couldn't read any of it then)
+      char *was = strdup(e.items[2].tags);
+      CHECK(lv_item_set(&e, 2, "tags", "a\xE3\x81 b\x82 \xE3\x81\x82, \"q\" \xFF" "c\xF0\x9F\x98\x80\xE3") == 0, "odd tags");
+      char *t = lv_index_csv(&e);
+      CHECK(t && strstr(t, "\"a b \xE3\x81\x82, \"\"q\"\" c\xF0\x9F\x98\x80\""), "without the halves: %s", t ? t : "");
+      for (const char *c = t; c && *c; c += lv_utf8(c)) if (!lv_utf8(c)) { CHECK(0, "half a letter in it"); break; }
+      free(t);
+      CHECK(lv_item_set(&e, 2, "tags", was) == 0, "back");
+      free(was);
+    }
+    { // (a write of index.csv cut short between its two renames: still a vault, no new one can be made over it, and it's whole again)
+      char old[720];
+      snprintf(old, sizeof old, "%s.old", p2);
+      LvVault c;
+      CHECK(lv_vault_save_index(&e) == 0 && rename(p2, old) == 0 && lv_is_vault(tmp), "set aside, and no vault");
+      why = NULL;
+      CHECK(lv_vault_create(tmp, &why) != 0 && why, "a new vault made over it");
+      lv_vault_init(&c, tmp);
+      CHECK(lv_vault_load(&c, &why) == 0 && c.n == e.n && access(old, F_OK) != 0, "not put back: %d of %d", c.n, e.n);
+      lv_vault_free(&c);
+      snprintf(old, sizeof old, "%s.drive.old", p2); // (the same, by a Drive sync)
+      CHECK(rename(p2, old) == 0 && lv_is_vault(tmp), "set aside by a sync, and no vault");
+      lv_vault_init(&c, tmp);
+      CHECK(lv_vault_load(&c, &why) == 0 && c.n == e.n && access(old, F_OK) != 0, "not put back after a sync: %d of %d", c.n, e.n);
+      lv_vault_free(&c);
+    }
+    { // (a new item's words, kept together)
+      char a[] = "name", b[] = "tags of it";
+      LvNew n = {.name = a, .tags = b, .kind = "image"};
+      char *w = lv_new_keep(&n);
+      memset(a, 'x', 4); memset(b, 'x', 4);
+      CHECK(w && !strcmp(n.name, "name") && !strcmp(n.tags, "tags of it") && !strcmp(n.kind, "image") && !n.source, "its words");
+      free(w);
+    }
     // a delete: the file goes to _trash, the row goes
     char moved[800];
     snprintf(moved, sizeof moved, "%s/_trash/000124_261016_v013_Clips.mp4", tmp);
@@ -587,7 +630,7 @@ int main(int argc, char **argv) {
       lv_ids_free(&ids);
       // (one that may still be taken back isn't the sync's to know of, until it's told)
       char *r = lv_log_rows(1);
-      CHECK(!r && noted && strstr(noted, id0), "held back: '%s', '%s'", r ? r : "", noted ? noted : "");
+      CHECK(r && !r[0] && noted && strstr(noted, id0), "held back: '%s', '%s'", r ? r : "", noted ? noted : "");
       free(r);
       lv_vault_removed(noted);
       r = lv_log_rows(1);
@@ -598,7 +641,9 @@ int main(int argc, char **argv) {
       { // (written by a thread of its own: taken out here, put in there)
         char *rows[2];
         lv_logs_take(rows);
-        CHECK(rows[0] && !lv_log_rows(1), "taken");
+        char *none = lv_log_rows(1);
+        CHECK(rows[0] && none && !none[0], "taken");
+        free(none);
         CHECK(lv_logs_put(tmp, NULL, rows) == 0 && !rows[0] && !rows[1], "put");
         now = lv_log_text(tmp, NULL, 1, NULL);
         CHECK(strstr(now, id0) != NULL, "in the log on the card");
@@ -704,6 +749,8 @@ int main(int argc, char **argv) {
     LvAdded ad;
     static const uint8_t px[] = "not really a picture";
     CHECK(lv_vault_add_files(&e2, &nw, px, sizeof px, "jpg", NULL, 0, 0, 0, &ad, &why2) == 0, "an item into it: %s", why2 ? why2 : "");
+    CHECK(ad.row && !strncmp(ad.row, "item-000001,000001,", 19) && ad.size == sizeof px, "its row and its size: %s", ad.row ? ad.row : "none");
+    free(ad.row);
     lv_vault_free(&e2);
     lv_vault_init(&e2, nd);
     CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 1, "and it's there after: %d", e2.n);
@@ -728,6 +775,7 @@ int main(int argc, char **argv) {
       memset(s_name, 0xAA, sizeof s_name);
       memset(s_cat, 0xBB, sizeof s_cat);
       memset(s_added, 0xCC, sizeof s_added);
+      free(aseq.row);
       nseq.name = r_name;
       nseq.category = r_cat;
       nseq.added = r_added;
@@ -739,6 +787,47 @@ int main(int argc, char **argv) {
     lv_vault_free(&e2);
     lv_vault_init(&e2, nd);
     CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 6, "reloads 6 items cleanly: %d", e2.n);
+    // Written with a light copy (its folder, key, columns and next number), the vault itself not needed; an index with
+    // its columns in another order, one unknown and some missing gets its row in its own order.
+    {
+      char ip[600];
+      snprintf(ip, sizeof ip, "%s/index.csv", nd);
+      static const char ODD[] = "\xEF\xBB\xBFuid,id,mine,category,file,kind,added,original_name,tags\r\n000041,item-000041,kept,Saved,none.jpg,image,2026-12-01T10:00:00.000Z,Old one,a b\r\n";
+      CHECK(lv_write_all(ip, NULL, ODD, sizeof ODD - 1) == 0, "an index in another order");
+      lv_vault_free(&e2);
+      lv_vault_init(&e2, nd);
+      CHECK(lv_vault_load(&e2, &why2) == 0 && e2.n == 1 && e2.top == 41, "read: %d, %ld", e2.n, e2.top);
+      LvVault w;
+      lv_vault_light(&e2, &w);
+      CHECK(w.n == 0 && !w.items && w.nhead == 9 && w.head[0] != e2.head[0] && !strcmp(w.root, e2.root) && w.top == 41, "the light copy");
+      LvNew nl = {.name = "Light, \"one\"", .category = "Saved", .kind = "image", .tags = "x y", .source = "https://example.org/2", .added = "2026-12-24T10:00:00.000Z", .nsfw = 1, .quality = 3, .width = 5, .height = 6};
+      LvAdded al;
+      CHECK(lv_vault_add_files(&w, &nl, px, sizeof px, "jpg", NULL, 0, 0, 0, &al, &why2) == 0, "written with it: %s", why2 ? why2 : "");
+      lv_vault_light_end(&w);
+      CHECK(!w.head && !w.root[0], "and it's gone");
+      CHECK(al.row && !strncmp(al.row, "000042,item-000042,,Saved,", 26), "the row in the file's order: %s", al.row ? al.row : "none");
+      CHECK(lv_vault_add_memory(&e2, &nl, &al) == 0 && e2.n == 2 && e2.top == 42 && e2.items[1].bytes == sizeof px, "into the vault");
+      free(al.row);
+      LvVault e3;
+      lv_vault_init(&e3, nd);
+      CHECK(lv_vault_load(&e3, &why2) == 0 && e3.n == 2 && e3.items[1].path && !strcmp(e3.items[1].name, "Light, \"one\"") && !strcmp(e3.items[1].tags, "x y") && !strcmp(e3.items[0].tags, "a b"), "read back: %d", e3.n);
+      char *t3 = lv_index_csv(&e3), *t2 = lv_index_csv(&e2);
+      CHECK(t2 && t3 && !strcmp(t2, t3), "the same whether joined or read");
+      free(t2); free(t3);
+      // (many at once: the list grows an eighth at a time, every one in its place)
+      for (int k = 0; k < 500; k++) {
+        char u[16];
+        LvAdded am = {.size = k};
+        snprintf(am.uid, sizeof am.uid, "%06d", 43 + k);
+        snprintf(u, sizeof u, "Many %d", k);
+        LvNew nm = {.name = u, .category = k % 3 ? "Saved" : "Other", .kind = "image", .added = "2026-12-24T10:00:00.000Z"};
+        CHECK(lv_vault_add_memory(&e2, &nm, &am) == 0, "many %d", k);
+      }
+      int right = e2.n == 502 && e2.room >= 502 && e2.top == 542;
+      for (int k = 0; right && k < 500; k++) { char u[16]; snprintf(u, sizeof u, "Many %d", k); right = !strcmp(e2.items[k + 2].name, u) && e2.items[k + 2].bytes == k && e2.hot[k + 2].quality == 0; }
+      CHECK(right, "five hundred more: %d of %d", e2.n, e2.room);
+      lv_vault_free(&e3);
+    }
     lv_vault_free(&e2);
     snprintf(cmd, sizeof cmd, "rm -rf \"%s/lv-new-%d\"", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
     CHECK(system(cmd) == 0, "clean up");

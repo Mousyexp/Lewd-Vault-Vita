@@ -26,16 +26,19 @@ static int wf_started;
 static volatile int wf_ended; // (its thread has nothing left to do: joining it waits for nothing)
 static pthread_t wf_thread;
 static char wf_ip[32];
+// (words one thread leaves for another, whole: what came last for the screen, the screen's code for the connections)
+static pthread_mutex_t wf_wmx = PTHREAD_MUTEX_INITIALIZER;
+static void wf_words(char *to, size_t cap, const char *from) { pthread_mutex_lock(&wf_wmx); snprintf(to, cap, "%s", from); pthread_mutex_unlock(&wf_wmx); }
 static volatile int wf_got, wf_failed, wf_busy;
 static volatile int64_t wf_bytes, wf_total; // (the file coming now)
-typedef struct { LvNew nw; LvAdded added; char name[200], cat[128], when[40], kind[8], tags[2048], col[256], src[1024]; int reads; } WfDone;
+typedef struct { LvNew nw; LvAdded added; char *words; int reads; } WfDone; // (words: what nw's point to)
 static WfDone wf_done[8];
-static int nwf_done;
+static volatile int nwf_done;
 static pthread_mutex_t wfmx = PTHREAD_MUTEX_INITIALIZER;
 static char wf_key[CV_N][2048]; // (conversion keys pasted on the page, for the drawing thread)
 static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
-static int wf_key_set[CV_N];
+static volatile int wf_key_set[CV_N];
 
 #include "wifi_page.h" // (the page a phone or PC opens: tools/wifi_page.html)
 // (who has the page open: its last call, and what it is, from its browser's User-Agent)
@@ -105,9 +108,10 @@ static void wf_field(const char *path, const char *key, char *out, size_t cap) {
 }
 // 1: the request carries the code on the screen
 static int wf_paired(const char *path) {
-  char code[16];
+  char code[16], mine[sizeof wf_code];
   wf_field(path, "code", code, sizeof code);
-  if (wf_bad >= 10 || !wf_code[0] || strcmp(code, wf_code)) { if (wf_bad < 10) wf_bad++; return 0; }
+  wf_words(mine, sizeof mine, wf_code);
+  if (wf_bad >= 10 || !mine[0] || strcmp(code, mine)) { if (wf_bad < 10) wf_bad++; return 0; }
   return 1;
 }
 typedef struct { char *s; size_t n, cap; int bad; } WfBuf; // (bad: there was no memory for all of it)
@@ -128,9 +132,12 @@ static void wf_bstr(WfBuf *b, const char *s) { wf_bput(b, s, strlen(s)); }
 static void wf_json(WfBuf *b, const char *s) {
   wf_bput(b, "\"", 1);
   for (const unsigned char *p = (const unsigned char *)(s ? s : ""), *q = p;; q++) {
-    if (*q >= 32 && *q != '"' && *q != '\\') continue;
+    if (*q >= 32 && *q < 0x80 && *q != '"' && *q != '\\') continue;
+    const int u = *q >= 0x80 ? lv_utf8((const char *)q) : 0;
+    if (u) { q += u - 1; continue; }
     if (q > p) wf_bput(b, (const char *)p, (size_t)(q - p)); // (as it is up to here, in one go)
     if (!*q) break;
+    if (*q >= 0x80) { p = q + 1; continue; } // (half a letter: whoever reads this would refuse all of it)
     char t[8];
     if (*q >= 32) snprintf(t, sizeof t, "\\%c", *q);
     else if (*q == '\n' || *q == '\r' || *q == '\t') snprintf(t, sizeof t, "\\%c", *q == '\n' ? 'n' : *q == '\r' ? 'r' : 't');
@@ -151,9 +158,9 @@ static void wf_reply_json(int c, WfBuf *b) {
 static void wf_list(int c) {
   if (!loaded_vault) { wf_text(c, 409, "No vault is open on the Vita"); return; }
   WfBuf b = {0};
-  wf_bstr(&b, "{\"items\":[");
-  pthread_mutex_lock(&vmx);
-  for (int i = 0; i < vault.n; i++) {
+  for (Walk w = {.by = 32}; walk(&w);) {
+   if (w.anew) { b.n = 0; wf_bstr(&b, "{\"items\":["); }
+   for (int i = w.from; i < w.to; i++) {
     LvItem *it = &vault.items[i];
     if (i) wf_bstr(&b, ",");
     char num[96];
@@ -170,8 +177,8 @@ static void wf_list(int c) {
     snprintf(num, sizeof num, ",\"nsfw\":%d,\"quality\":%d,\"width\":%d,\"height\":%d,\"duration\":%.3f,\"here\":%d}",
              it->nsfw, it->quality, it->width, it->height, it->duration, it->path ? 1 : 0);
     wf_bstr(&b, num);
+   }
   }
-  pthread_mutex_unlock(&vmx);
   wf_bstr(&b, "]}");
   wf_reply_json(c, &b);
 }
@@ -185,17 +192,19 @@ static void wf_send_item(int c, const char *path, int thumb) {
   int has_key = 0;
   uint8_t *tb = NULL;
   size_t tn = 0;
+  LvThumbAt th = {0};
   pthread_mutex_lock(&vmx);
   static LvIds ids; // (vmx held)
   const int i = lv_ids_find(&ids, &vault, id);
   if (i >= 0) {
     LvItem *it = &vault.items[i];
-    if (thumb) tb = lv_thumb_bytes(&vault, it, &tn);
+    if (thumb) th.path[0] = 0, lv_thumb_at(&vault, it, &th);
     else if (it->path) snprintf(p, sizeof p, "%s", it->path);
   }
   if (vault.has_key) { memcpy(key, vault.key, 32); has_key = 1; }
   pthread_mutex_unlock(&vmx);
   if (thumb) {
+    if (th.path[0]) tb = lv_thumb_read(&th, has_key ? key : NULL, &tn);
     if (tb) wf_reply(c, 200, "application/octet-stream", (const char *)tb, tn); else wf_text(c, 404, "No thumbnail");
     free(tb);
     memset(key, 0, sizeof key);
@@ -276,16 +285,25 @@ static void wf_drop_body(int c, long long left) {
 // One file in: the body onto the card, then into the vault. Whole in one POST, or in pieces
 // (up=<token>&at=<where this piece starts>&total=<the file's size>): a cut connection loses only the
 // piece it was sending, and GET /upload-at?up= says how much is here to carry on from.
-static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n);
+typedef struct { char *cat, *tags, *col, *added, *src, *orig; } WfTold; // (what came with it, as long as it is)
+static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n, const WfTold *m);
 static void wf_upload(int c, const char *query, long long len, const char *already, size_t already_n) {
+  static const char *const K[6] = {"category", "tags", "collection", "added", "source", "orig"};
+  WfTold m;
+  char **const to[6] = {&m.cat, &m.tags, &m.col, &m.added, &m.src, &m.orig};
+  const size_t cap = strlen(query) + 8;
+  char *words = malloc(cap), *d = words;
+  if (!words) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 500, "The Vita is out of memory"); return; }
+  for (int k = 0; k < 6; k++) { *to[k] = d; wf_field(query, K[k], d, cap - (size_t)(d - words)); d += strlen(d) + 1; } // (never longer than they are in the address)
   pthread_mutex_lock(&wf_upmx);
   __sync_fetch_and_add(&wf_busy, 1);
-  wf_upload_locked(c, query, len, already, already_n);
+  wf_upload_locked(c, query, len, already, already_n, &m);
   __sync_fetch_and_sub(&wf_busy, 1);
   pthread_mutex_unlock(&wf_upmx);
+  free(words);
 }
-static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n) {
-  char name[200];
+static void wf_upload_locked(int c, const char *query, long long len, const char *already, size_t already_n, const WfTold *m) {
+  char name[1100];
   const char *nq = strstr(query, "name=");
   wf_name(nq ? nq + 5 : "upload", name, sizeof name);
   const char *kind = wf_kind(name);
@@ -304,24 +322,20 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   // (details: from the paired desktop app, or typed on the page; the code isn't needed for those, as
   //  anyone on the Wi-Fi can send a file. One already here, by when it was added and its name, isn't
   //  taken twice: only the paired app sends "added")
-  char m_cat[128], m_tags[2048], m_col[256], m_added[40], m_src[1024], m_orig[200], m_n[8], m_q[8], m_d[32];
+  char m_n[8], m_q[8], m_d[32];
   int paired = strstr(query, "code=") && wf_paired(query);
   if (strstr(query, "code=") && !paired) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 403, "Wrong pair code"); return; }
-  wf_field(query, "category", m_cat, sizeof m_cat);
-  wf_field(query, "tags", m_tags, sizeof m_tags);
-  wf_field(query, "collection", m_col, sizeof m_col);
-  wf_field(query, "added", m_added, sizeof m_added);
-  wf_field(query, "source", m_src, sizeof m_src);
-  wf_field(query, "orig", m_orig, sizeof m_orig);
   wf_field(query, "nsfw", m_n, sizeof m_n);
   wf_field(query, "quality", m_q, sizeof m_q);
   wf_field(query, "duration", m_d, sizeof m_d);
-  if (!paired) m_added[0] = m_src[0] = m_orig[0] = m_d[0] = 0;
-  for (char *p = m_cat; *p; p++) if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 32) *p = '_'; // (a category is a folder)
-  if (paired && m_added[0] && at == 0) {
+  if (!paired) m->added[0] = m->src[0] = m->orig[0] = m_d[0] = 0;
+  for (char *p = m->cat; *p; p++) if (*p == '/' || *p == '\\' || *p == ':' || (unsigned char)*p < 32) *p = '_'; // (a category is a folder)
+  if (strlen(m->cat) > 190) { m->cat[190] = 0; lv_utf8_whole(m->cat); }
+  if (paired && m->added[0] && at == 0) {
     int have = 0;
+    const int64_t when = lv_time_key(m->added, 14); // (its time as a number first: that's the hot record's)
     pthread_mutex_lock(&vmx);
-    for (int i = 0; i < vault.n && !have; i++) have = !strcmp(vault.items[i].added, m_added) && !strcmp(vault.items[i].name, m_orig[0] ? m_orig : name);
+    for (int i = 0; i < vault.n && !have; i++) have = vault.hot[i].added == when && !strcmp(vault.items[i].added, m->added) && !strcmp(vault.items[i].name, m->orig[0] ? m->orig : name);
     pthread_mutex_unlock(&vmx);
     if (have) { wf_drop_body(c, len - (long long)already_n); if (pieces) remove(part); wf_text(c, 200, "already there"); return; }
   }
@@ -331,16 +345,16 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
     if (room >= 0 && room < need) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 507, "Not enough room on the memory card"); return; }
   } else if (wf_file_size(tmp) != at) { // (a piece out of step: the page asks where to carry on from)
     wf_drop_body(c, len - (long long)already_n);
-    char m[48];
-    snprintf(m, sizeof m, "%lld", wf_file_size(tmp) < 0 ? 0 : wf_file_size(tmp));
-    wf_text(c, 409, m);
+    char here[48];
+    snprintf(here, sizeof here, "%lld", wf_file_size(tmp) < 0 ? 0 : wf_file_size(tmp));
+    wf_text(c, 409, here);
     return;
   }
   FILE *f = fopen(tmp, at == 0 ? "wb" : "ab");
   if (!f) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 500, "The card can't be written"); return; }
   wf_total = total;
   wf_bytes = at;
-  snprintf(wf_last, sizeof wf_last, "%s", name);
+  wf_words(wf_last, sizeof wf_last, name);
   char *vb = malloc(256 * 1024); // (onto the card in big pieces, not as it comes off the Wi-Fi, a kilobyte or two at a time)
   if (vb) setvbuf(f, vb, _IOFBF, 256 * 1024);
   int ok = wf_take_body(c, f, len, already, already_n, at);
@@ -369,13 +383,8 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
       free(b);
     }
   }
-  snprintf(d.name, sizeof d.name, "%s", m_orig[0] ? m_orig : name);
-  snprintf(d.cat, sizeof d.cat, "%s", m_cat[0] ? m_cat : cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
-  snprintf(d.kind, sizeof d.kind, "%s", kind);
-  snprintf(d.tags, sizeof d.tags, "%s", m_tags);
-  snprintf(d.col, sizeof d.col, "%s", m_col);
-  snprintf(d.src, sizeof d.src, "%s", m_src);
-  if (m_added[0]) snprintf(d.when, sizeof d.when, "%s", m_added); else now_iso(d.when, sizeof d.when);
+  char when[40];
+  if (!m->added[0]) now_iso(when, sizeof when);
   const char *ext = strrchr(name, '.') + 1;
   char e2[8];
   snprintf(e2, sizeof e2, "%s", ext);
@@ -385,19 +394,22 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   if (q > 3) q = 3; // (one to three stars, as on the PC)
   nsfw = nsfw < 0 ? 0 : nsfw > 10 ? 10 : nsfw;
   q = q < 0 ? 0 : q > 3 ? 3 : q;
-  LvNew nw = {.name = d.name, .category = d.cat, .kind = d.kind, .tags = d.tags, .source = d.src, .added = d.when, .width = w, .height = h, .from = tmp, .spare = 1,
-              .collection = d.col, .nsfw = nsfw, .quality = q, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
+  LvNew nw = {.name = m->orig[0] ? m->orig : name, .category = m->cat[0] ? m->cat : cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", .kind = kind, .tags = m->tags,
+              .source = m->src, .added = m->added[0] ? m->added : when, .width = w, .height = h, .from = tmp, .spare = 1,
+              .collection = m->col, .nsfw = nsfw, .quality = q, .duration = m_d[0] ? strtod(m_d, NULL) : 0};
   const char *why = NULL;
   int r = vault_bring_in(&nw, vault_no, NULL, (size_t)len, e2, thumb, tn, tw, th, &d.added, &d.reads, &why);
   free(thumb);
   remove(tmp);
   if (r != 0) { wf_failed++; wf_text(c, 500, why ? why : "It couldn't be added"); return; }
   d.nw = nw;
+  d.words = lv_new_keep(&d.nw); // (no memory: it's on the card, and there when the vault's opened again)
   // (the loaded vault gets it on the drawing thread: wf_take)
   pthread_mutex_lock(&wfmx);
   for (int t = 0; t < 500 && nwf_done == 8 && wf_run; t++) { pthread_mutex_unlock(&wfmx); sceKernelDelayThread(10000); pthread_mutex_lock(&wfmx); } // (the screen hasn't taken the ones before)
-  if (nwf_done < 8) wf_done[nwf_done++] = d;
+  if (nwf_done < 8 && d.words) { wf_done[nwf_done++] = d; d.words = NULL; }
   pthread_mutex_unlock(&wfmx);
+  free(d.words);
   wf_got++;
   wf_text(c, 200, "ok");
 }
@@ -407,7 +419,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
 // favourites: a step at a time there (wf_sync_tick), until it says that's all (1), a few milliseconds of a frame at
 // most. Waited for here, asleep, up to twenty seconds. 0: it didn't come to it.
 typedef int (*WfStep)(void *u);
-static WfStep wf_step; static void *wf_step_u; // (under wf_jmx, held while a step's made)
+static volatile WfStep wf_step; static void *wf_step_u; // (under wf_jmx, held while a step's made)
 static pthread_mutex_t wf_jmx = PTHREAD_MUTEX_INITIALIZER, wf_smx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wf_jcv = PTHREAD_COND_INITIALIZER;
 static int wf_there(WfStep step, void *u) {
@@ -446,33 +458,36 @@ static void wf_sync_call(int c, int job, long long len, const char *already, siz
   if (b.s || b.bad) wf_reply_json(c, &b); else wf_text(c, 503, "The Vita is busy: try again");
 }
 // One request on a connection, answered. 1: another may follow.
-static int wf_serve_one(int c, char *req, size_t reqcap);
+static int wf_serve_one(int c, char **at, size_t cap);
 static int wf_serve(int c) {
   // (its head, and maybe the start of its body: each connection has its own)
   const size_t cap = 8192;
   char *req = malloc(cap);
   wf_keep(c, 0);
-  int more = req ? wf_serve_one(c, req, cap) : 0;
+  int more = req ? wf_serve_one(c, &req, cap) : 0;
   free(req);
   return more && wf_run;
 }
 static void wf_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n);
-static int wf_serve_one(int c, char *req, size_t reqcap) {
+static int wf_serve_one(int c, char **at, size_t cap) {
   size_t n = 0;
-  char *end = NULL;
-  while (n < reqcap - 1 && wf_run) {
-    int r = recv(c, req + n, reqcap - 1 - n, 0);
+  char *end = NULL, *req = *at;
+  while (!end && wf_run) {
+    if (n == cap - 1) { // (a file's details are in the address, all of its tags too: as long as they are)
+      if (cap >= 512 * 1024 || !(req = realloc(*at, cap * 2))) return 0;
+      *at = req; cap *= 2;
+    }
+    int r = recv(c, req + n, cap - 1 - n, 0);
     if (r <= 0) return 0;
+    const size_t from = n > 3 ? n - 3 : 0;
     n += r;
     req[n] = 0;
-    if ((end = strstr(req, "\r\n\r\n"))) break;
+    end = strstr(req + from, "\r\n\r\n");
   }
   if (!end) return 0;
   *end = 0;
   const char *body = end + 4;
   size_t body_n = n - (size_t)(body - req);
-  char method[8] = "", path[1024] = "";
-  sscanf(req, "%7s %1023s", method, path);
   long long len = -1;
   const char *ua = "";
   int stay = strstr(req, " HTTP/1.1") != NULL;
@@ -482,6 +497,12 @@ static int wf_serve_one(int c, char *req, size_t reqcap) {
     if (!strncasecmp(l + 2, "Connection:", 11)) { const char *v = l + 13; while (*v == ' ') v++; if (!strncasecmp(v, "close", 5)) stay = 0; }
     if (!strncasecmp(l + 2, "Transfer-Encoding:", 18)) stay = 0;
   }
+  // (what it asks for, and where: the first line's first two words, taken apart in place)
+  const char *method = req;
+  char *path = req + strcspn(req, " \r\n");
+  if (*path != ' ') return 0;
+  *path++ = 0;
+  path[strcspn(path, " \r\n")] = 0;
   // (nothing came with it but its head: once it's answered, the next one may come. An upload says so itself)
   const int stays = wf_conn[wf_place(c)].stays = stay && strstr(ua, "Mozilla");
   wf_keep(c, stays && len <= 0 && !body_n);
@@ -648,7 +669,7 @@ static void *wf_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
   int s = socket(AF_INET, SOCK_STREAM, 0);
-  if (s < 0) { snprintf(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; wf_ended = 1; return NULL; }
+  if (s < 0) { wf_words(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; wf_ended = 1; return NULL; }
   int one = 1;
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
   // (room for what comes while the card is written, and for what goes while it's read: said before it
@@ -661,7 +682,7 @@ static void *wf_main(void *arg) {
   a.sin_port = htons(WF_PORT);
   a.sin_addr.s_addr = htonl(INADDR_ANY);
   if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) {
-    snprintf(wf_last, sizeof wf_last, "Port %d is taken", WF_PORT);
+    { char m[40]; snprintf(m, sizeof m, "Port %d is taken", WF_PORT); wf_words(wf_last, sizeof wf_last, m); }
     close(s);
     wf_run = 0; wf_ended = 1;
     return NULL;
@@ -741,10 +762,12 @@ static void wf_start(void) {
   if (sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_IP_ADDRESS, &info) >= 0) snprintf(wf_ip, sizeof wf_ip, "%s", info.ip_address);
   else wf_ip[0] = 0;
   wf_got = wf_failed = 0;
-  wf_last[0] = 0;
+  wf_words(wf_last, sizeof wf_last, "");
   uint8_t rnd[4];
   lv_random(rnd, sizeof rnd);
-  snprintf(wf_code, sizeof wf_code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
+  char code[sizeof wf_code];
+  snprintf(code, sizeof code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
+  wf_words(wf_code, sizeof wf_code, code);
   wf_bad = wf_paired_n = 0;
   wf_peer_at = 0;
   wf_run = 1; wf_ended = 0;
@@ -758,7 +781,7 @@ static void wf_start(void) {
 //  was serving end, up to 3 s: the screen stood still for as long)
 static void wf_leave(void) {
   wf_run = 0;
-  wf_code[0] = 0;
+  wf_words(wf_code, sizeof wf_code, "");
   // (a transfer stalled mid-file: its connection cut, so leaving doesn't wait out its 20 s)
   pthread_mutex_lock(&wf_cmx);
   for (int k = 0; k < WF_CONNS; k++) if (wf_conn[k].c >= 0) shutdown(wf_conn[k].c, SHUT_RDWR);
@@ -783,17 +806,15 @@ static void wf_take(void) {
   for (int s = 0; s < CV_N; s++)
     if (wf_key_set[s]) { wf_key_set[s] = 0; snprintf(conv_keys[s], sizeof conv_keys[s], "%s", wf_key[s]); conv_keys_save(); sfx(SFX_DONE); say(conv_keys[s][0] ? "A conversion key came from the Wi-Fi page" : "A conversion key was removed"); }
   int n = vlock ? nwf_done : 0;
-  static WfDone got[8];
+  WfDone got[8];
   memcpy(got, wf_done, n * sizeof *got);
   if (vlock) nwf_done = 0;
   pthread_mutex_unlock(&wfmx);
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     WfDone *d = &got[k];
-    if (d->reads != vault_reads || !loaded_vault) continue;
-    d->nw.name = d->name; d->nw.category = d->cat; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.tags = d->tags; d->nw.source = d->src; d->nw.collection = d->col;
-    vault_join(&d->nw, &d->added);
-    sfx(SFX_SAVED);
+    if (d->reads == index_reads && loaded_vault) { vault_join(&d->nw, &d->added); sfx(SFX_SAVED); }
+    free(d->words);
   }
   if (vlock) pthread_mutex_unlock(&vmx);
   if (vault.n > before) library_grew(before);
@@ -806,7 +827,9 @@ static void draw_wifi(void) {
   #define WF_IN(d) cv_out3(run(born + (d), 18))
   pk_stripes(pk_t(), 255);
   { const float e = WF_IN(0); GROUP((e - 1) * 20, 0, 1, 0, 0, e); page_title2(30, 66, "Wi-Fi Transfer", 1, 4, 0, 255); } // (a heart on each i)
-  if (!wf_run && !wf_last[0]) wf_start();
+  char last[sizeof wf_last];
+  wf_words(last, sizeof last, wf_last);
+  if (!wf_run && !last[0]) wf_start();
   { // (a phone or PC with the page open: said once as it comes and goes, and a pill at the top right while it's there)
     static int was;
     static char who[32];
@@ -854,7 +877,7 @@ static void draw_wifi(void) {
   if (every(60)) online = lv_net_online(); // (once a second, not every frame)
   float lx = cx + 22;
   if (!online && !wf_ip[0]) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
-  else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, wf_last[0] ? wf_last : wf_started ? "One moment\u2026" : "It couldn't start");
+  else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, last[0] ? last : wf_started ? "One moment\u2026" : "It couldn't start");
   else {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
     { // (the address: a pill of the accent, a light breathing round it)
@@ -875,12 +898,12 @@ static void draw_wifi(void) {
       { GROUP(0, 0, pop_sc_at(got_at), lx + 10, 258, 1); icon("save", lx + 10, 258, ACC); }
       if (text_w(17, b) <= cw - 60) roll_text(key_of(51, 2, 1), lx + 30, 264, TEXT, 17, b, 0); else text_fit((int)lx + 30, 264, TEXT, 17, b, cw - 60);
     }
-    if (wf_busy && wf_total > 0) {
-      float f = (float)wf_bytes / (float)wf_total;
-      pill_progress(lx, 282, cw - 44, 20, f, a);
-      text_fit((int)lx, 326, with_alpha(FAINT, a), 15, wf_last, cw - 44);
-    } else if (wf_last[0]) {
-      snprintf(b, sizeof b, "Last: %s", wf_last);
+    const int64_t all = wf_total, here = wf_bytes;
+    if (wf_busy && all > 0) {
+      pill_progress(lx, 282, cw - 44, 20, cv_01((float)here / (float)all), a);
+      text_fit((int)lx, 326, with_alpha(FAINT, a), 15, last, cw - 44);
+    } else if (last[0]) {
+      snprintf(b, sizeof b, "Last: %s", last);
       text_fit((int)lx, 300, with_alpha(FAINT, a), 15, b, cw - 44);
     }
     { // (the pair code for the desktop app: its digits in two groups, on a small glass pill)
@@ -904,6 +927,6 @@ static void draw_wifi(void) {
     pad_badge(W - 30 - bw - 18, 431, 11, PB_CIRCLE, a);
   }
   #undef WF_IN
-  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); wf_leave(); wf_last[0] = 0; screen = wf_return; }
+  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); wf_leave(); wf_words(wf_last, sizeof wf_last, ""); screen = wf_return; }
   draw_bar();
 }

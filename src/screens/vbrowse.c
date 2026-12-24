@@ -57,10 +57,10 @@ static void vsrc_build(void) {
   pthread_mutex_unlock(&vbmx);
 }
 static void vsrc_load(void) {
-  FILE *f = fopen(DATA "/video_sources.txt", "r");
+  Lines f = kept_lines(DATA "/video_sources.txt");
   char ln[200];
   nvs_added = 0;
-  while (f && fgets(ln, sizeof ln, f) && nvs_added < VSRC_MAX - NVSRC_BUILTIN) {
+  while (nvs_added < VSRC_MAX - NVSRC_BUILTIN && line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *t = strchr(ln, '\t');
     if (!t || t == ln) continue;
@@ -72,7 +72,7 @@ static void vsrc_load(void) {
     snprintf(vs_title[nvs_added], sizeof vs_title[0], "%s", t2 ? t2 + 1 : "");
     nvs_added++;
   }
-  if (f) fclose(f);
+  lines_end(&f);
   vsrc_build();
 }
 static void vsrc_save(void) {
@@ -200,7 +200,8 @@ static void vrow_tags(int src, int r, char *out, size_t cap) {
 }
 typedef struct {
   LvPost *p;
-  int n, state; // 0 to ask, 1 asked, 2 here, 3 failed
+  int n;
+  volatile int state; // 0 to ask, 1 asked, 2 here, 3 failed (looked at without the lock too)
   char err[96];
   PicRef pic[VB_PER];     // (per card: its picture, in vb_tray)
   signed char ts[VB_PER]; // per card: 0 nothing, 1 asked, 2 here, 3 failed
@@ -229,7 +230,7 @@ static vita2d_texture *vb_tex(VRow *w, int k) {
   if (!t && w->ts[k] == 2) w->ts[k] = 0;
   return t;
 }
-static struct { int r, k, rg, state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
+static struct { int r, k, rg; volatile int state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
 static int vb_row, vb_col[VB_ROWS + 1];
 static float vb_y, vb_x[VB_ROWS + 1]; // (the view: how far down; each row: how far along; [VB_ROWS]: Up next)
 // (where each source was left: its row and each row's card, put back when it's opened again)
@@ -244,10 +245,10 @@ static int vb_thread_on;
 // (the thread's work and results)
 typedef struct { int row, card, gen, rg, big; LvPixels px; } VbDone; // (big: the banner's, not the card's)
 static VbDone vb_done[16];
-static int nvb_done;
+static volatile int nvb_done; // (looked at without the lock: whether there's anything)
 static struct { int row, card; } vb_want[24];
-static int nvb_want;
-static struct { int row, gen; LvPost *p; int n; char err[96]; int ready, append; } vb_list; // (append: more of a row already shown)
+static volatile int nvb_want;
+static struct { int row, gen; LvPost *p; int n; char err[96]; volatile int ready; int append; } vb_list; // (append: more of a row already shown)
 // (the worker hands a row's posts to the drawing thread: the whole list, or a part to add to it)
 static void vb_publish(int row, int gen, LvPost *p, int n, const char *err, int append) {
   pthread_mutex_lock(&vbmx);
@@ -373,6 +374,7 @@ static void *vb_main(void *arg) {
     int site = src >= 0 ? vsource_site(src) : -1;
     char key[200] = "", tags[200] = "";
     if (site >= 0) { snprintf(key, sizeof key, "%s", wkeys[site]); vrow_tags(src, job >= 0 ? job : 0, tags, sizeof tags); }
+    const VRowDef def = VROWS[job >= 0 ? job : 0]; // (copied here: another source chosen changes them)
     int ratings = cfg.ratings;
     pthread_mutex_unlock(&vbmx);
     if (!worker_run) break;
@@ -380,7 +382,7 @@ static void *vb_main(void *arg) {
     if (site < 0) continue;
     char u[2048];
     LvSite sc = LV_SITES[site]; // (a copy: the list of sites can change on the drawing thread)
-    lv_booru_url_ex(&sc, tags, ratings, VROWS[job].sort, VROWS[job].span, key, 1, u, sizeof u);
+    lv_booru_url_ex(&sc, tags, ratings, def.sort, def.span, key, 1, u, sizeof u);
     uint8_t *b = NULL;
     size_t n = 0;
     const char *err = NULL;
@@ -644,8 +646,7 @@ static void vb_group(VRow *row, int from) {
 static int vb_row_shown(int r) { return r == VB_ROWS || (r < vb_nrows && !vrows[r].dup && !(vrows[r].state == 2 && !vrows[r].n && r > 0) && !(vrows[r].state == 3 && r > 0 && VROWS[r].tag && VROWS[r].tag[0])); }
 static void vbh_filter(LvPost *p, int *n);
 static void vb_take(void) {
-  if (!vb_list.ready && !nvb_done) return; // (nothing come: no lock)
-  pthread_mutex_lock(&vbmx);
+  if ((!vb_list.ready && !nvb_done) || !lock_now(&vbmx)) return; // (nothing come: no lock)
   if (vb_list.ready) {
     if (vb_list.gen == vb_gen) vb_built++;
     if (vb_list.gen == vb_gen) vbh_filter(vb_list.p, &vb_list.n); // (those you've hidden: not shown)
@@ -760,16 +761,17 @@ static void vb_drop_wants(void) {
 // A card's picture asked for. The list is taken from its end (the last asked, first), so asking again
 // for one still waiting moves it to the end: each frame asks in order of need, least first, and the
 // one looked at comes first. Full: the least needed (the oldest) gives way.
+static int vb_has; // (vbmx: 1 vb_plan has it and lets go of it at its end, 2 it couldn't be had this time)
 static void vb_ask(int r, int k) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n || k >= VB_PER) return;
   if (vrows[r].ts[k] == 2 && !tray_find(&vb_tray, vrows[r].pic[k])) vrows[r].ts[k] = 0;
   if (vrows[r].ts[k] > 1 || (vb_tray.full_at && frame_no - vb_tray.full_at < 30)) return;
-  pthread_mutex_lock(&vbmx);
+  if (!vb_has) vb_has = lock_now(&vbmx) ? 1 : 2;
+  if (vb_has == 2) return;
   if (vrows[r].ts[k] == 1) { // (waiting: to the end)
     for (int i = 0; i < nvb_want - 1; i++)
       if (vb_want[i].row == r && vb_want[i].card == k) { memmove(vb_want + i, vb_want + i + 1, (nvb_want - 1 - i) * sizeof *vb_want); vb_want[nvb_want - 1].row = r; vb_want[nvb_want - 1].card = k; break; }
-    pthread_mutex_unlock(&vbmx); // (no wake: it's already been asked; being fetched, or in the list)
-    return;
+    return; // (no wake: it's already been asked; being fetched, or in the list)
   }
   if (nvb_want >= 24) {
     int r0 = vb_want[0].row, c0 = vb_want[0].card;
@@ -778,8 +780,8 @@ static void vb_ask(int r, int k) {
   }
   vb_want[nvb_want].row = r; vb_want[nvb_want].card = k; nvb_want++; vrows[r].ts[k] = 1;
   np_wake(&vb_pics);
-  pthread_mutex_unlock(&vbmx);
 }
+static void vb_asked(void) { if (vb_has == 1) pthread_mutex_unlock(&vbmx); vb_has = 0; } // (after a frame's last vb_ask)
 // (a row's cards from lo to hi asked for from the outside in: c, the one nearest the eye, asked last,
 //  so fetched first, then its neighbours either side, and so on)
 static void vb_ask_around(int r, int lo, int hi, int c) {
@@ -822,6 +824,7 @@ static void vb_plan(float hh) {
       int c = r == vb_row ? vb_col[r] : (int)((vb_x[r] + mid - 30 - VB_CW / 2.0f) / step + 0.5f);
       vb_ask_around(r, VB_FIRST(r), VB_LAST(r), c);
     }
+  vb_asked();
   #undef VB_FIRST
   #undef VB_LAST
 }
@@ -836,8 +839,7 @@ static void vb_big_ask(int r, int k) {
     if (vb_big[b].state && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg) return;
     if (vb_big[b].state != 4 && (to < 0 || vb_big[b].used < vb_big[to].used)) to = b;
   }
-  if (to < 0 || (vb_big[to].t && drawn_no - vb_big[to].used < 2)) return;
-  pthread_mutex_lock(&vbmx);
+  if (to < 0 || (vb_big[to].t && drawn_no - vb_big[to].used < 2) || !lock_now(&vbmx)) return;
   release_tex(vb_big[to].t);
   vb_big[to].t = NULL; vb_big[to].r = r; vb_big[to].k = k; vb_big[to].rg = vrows[r].rg; vb_big[to].used = drawn_no; vb_big[to].state = 1;
   np_wake(&vb_pics);
@@ -1140,11 +1142,10 @@ static unsigned vbh_hash(const LvPost *p) {
 static void vbh_load(void) {
   if (vbh_loaded) return;
   vbh_loaded = 1;
-  FILE *f = fopen(DATA "/vb_hidden.txt", "r");
-  if (!f) return;
+  Lines f = kept_lines(DATA "/vb_hidden.txt");
   char line[32];
-  while (nvbh < VBH_MAX && fgets(line, sizeof line, f)) { unsigned h = (unsigned)strtoul(line, NULL, 16); if (h) vbh[nvbh++] = h; }
-  fclose(f);
+  while (nvbh < VBH_MAX && line_next(&f, line, sizeof line)) { unsigned h = (unsigned)strtoul(line, NULL, 16); if (h) vbh[nvbh++] = h; }
+  lines_end(&f);
 }
 static int vbh_has(const LvPost *p) {
   vbh_load();
@@ -1733,7 +1734,7 @@ static void draw_vb_all(void) {
     for (int k = first; k < n; k++) {
       const float x = wx + 20 + (k % cols) * (cw + gap), y = top + (k / cols) * (ch + gap) - at;
       if (y > wy + wh) break;
-      if (!page_behind) vb_ask(r, k);
+      if (!page_behind) { vb_ask(r, k); vb_asked(); }
       if (vb_flies(r, k) && fly_card(&wfly, wfly.id, x, y, cw, ch)) continue;
       const float e = cv_out3(run(win_in.at + 3 + (k - first), 16));
       GROUP(0, 26 * (1 - e), (0.92f + 0.08f * e) * sink(key_of(11, k, 5), touch_on(x, y, cw, ch) && in.down_y > top), x + cw / 2.0f, y + ch / 2.0f, e);

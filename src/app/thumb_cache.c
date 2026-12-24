@@ -16,6 +16,7 @@ static void keeper_rest(int ms) {
 static void *keeper_main(void *arg) {
   (void)arg;
   sceKernelDelayThread(25 * 1000000); // (after the opening's own work)
+  la_update_stats();
   int gone = lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest);
   (void)gone;
   LOG("the copies kept: %d of the oldest let go\n", gone);
@@ -32,18 +33,13 @@ static void keeper_start(void) {
 }
 static void finish_open(void) {
   const char *why = load_why;
-  if (load_state != 2) { say(why ? why : "The vault could not be opened"); screen = S_PICK; load_state = 0; return; }
+  if (load_state != 2) { sfx(SFX_ERROR); say(why ? why : "The vault could not be opened"); screen = S_PICK; load_state = 0; find_vaults_soon(0); return; }
   load_state = 0;
+  if (load_new) { load_new = 0; say("Your vault is ready: save things into it from the Browser and Comics"); find_vaults_soon(0); }
   pthread_mutex_lock(&mx);
-  free(tstate);
-  tstate = calloc(vault.n + 1, 1);
-  free(slot_of);
-  slot_of = malloc((vault.n + 1) * sizeof *slot_of);
-  free(tsize_h); free(tfine);
-  tsize_h = calloc(vault.n + 1, sizeof *tsize_h);
-  tfine = calloc(vault.n + 1, 1);
-  if (!tstate || !slot_of || !tsize_h || !tfine) {
-    pthread_mutex_unlock(&mx);
+  item_lists_free();
+  pthread_mutex_unlock(&mx);
+  if (!item_room(vault.n + 1)) {
     say("Not enough memory for this vault");
     pthread_mutex_lock(&vmx);
     lv_vault_free(&vault);
@@ -51,15 +47,11 @@ static void finish_open(void) {
     screen = S_PICK;
     return;
   }
-  for (int i = 0; i <= vault.n; i++) slot_of[i] = -1;
+  pthread_mutex_lock(&mx);
   item_keys(0);
   loaded_vault = 1;
   pthread_mutex_unlock(&mx);
   tray_forget(&lib_tray);
-  snprintf(cache_dir, sizeof cache_dir, DATA "/cache/%08lx", fnv(vault.root));
-  sceIoMkdir(DATA "/cache", 0777);
-  sceIoMkdir(cache_dir, 0777);
-  tint_load(cache_dir);
   keeper_start();
   apply_theme();
   cat = -1;
@@ -69,6 +61,5 @@ static void finish_open(void) {
   // (the Browser's threads start when it's first opened, not with the vault)
   scroll = scroll_v = 0;
   sel = 0;
-  la_update_stats();
   screen = S_LIBRARY;
 }

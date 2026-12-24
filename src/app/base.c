@@ -87,15 +87,43 @@ static void mf_printf(MemF *m, const char *fmt, ...) {
   m->bad = 1;
 }
 static void file_save(const char *path, MemF *m); // (after the writer thread: takes m's text)
+static void kept_put(const char *path, const char *text); // (kept.c: the little files, in memory)
+// App files that are there but couldn't be read (no memory, a card that doesn't answer just then). What the app has of
+// them instead, nothing, isn't written over them: job_write (writer.c).
+static char unread_names[24][48];
+static pthread_mutex_t urmx = PTHREAD_MUTEX_INITIALIZER;
+static int unread(const char *path, int set) { // (1: it's one of them. set: 1 it is from now on, -1 no more, 0 only asked)
+  const char *s = strrchr(path, '/');
+  s = s ? s + 1 : path;
+  int at = -1, room = -1;
+  pthread_mutex_lock(&urmx);
+  for (int k = 0; k < 24; k++) if (!strcmp(unread_names[k], s)) at = k; else if (room < 0 && !unread_names[k][0]) room = k;
+  if (at >= 0 && set < 0) unread_names[at][0] = 0;
+  if (at < 0 && set > 0 && room >= 0) snprintf(unread_names[room], sizeof unread_names[0], "%s", s);
+  pthread_mutex_unlock(&urmx);
+  return at >= 0;
+}
+static FILE *app_open(const char *path, const char *how) { // (one of them to read, or NULL)
+  for (int go = 0; go < 4; go++) {
+    if (go) sceKernelDelayThread(50 * 1000); // (it's there: once more, in a moment)
+    errno = 0;
+    FILE *f = fopen(path, how);
+    if (f) { unread(path, -1); return f; }
+    if (errno == ENOENT) return NULL;
+  }
+  unread(path, 1);
+  return NULL;
+}
 // (a file of the app's own, whole: malloc'd, or NULL)
 static char *file_text(const char *path) {
-  FILE *f = fopen(path, "rb");
+  FILE *f = app_open(path, "rb");
   if (!f) return NULL;
   fseek(f, 0, SEEK_END);
   const long n = ftell(f);
   rewind(f);
   char *b = n >= 0 && n < 8 * 1024 * 1024 ? malloc((size_t)n + 1) : NULL;
-  if (b) b[fread(b, 1, (size_t)n, f)] = 0;
+  if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
+  if (b) b[n] = 0; else unread(path, 1);
   fclose(f);
   return b;
 }
@@ -106,6 +134,18 @@ static char *file_text(const char *path) {
 static void pin_to_core(int core) {
   int mask = core <= 0 ? SCE_KERNEL_CPU_MASK_USER_0 : (SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), mask);
+}
+// The drawing thread's way in to what others hold for a moment, frame after frame: one of them may be off the
+// processor just then (the decoders go first), and the screen would wait along. Not now: the next frame, then.
+static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
+// Something short for a thread of its own, on the other cores, that nobody waits for (kb: its stack). 1: it's begun
+static int aside(void *(*what)(void *), void *arg, int kb) {
+  pthread_t t; pthread_attr_t at;
+  pthread_attr_init(&at); pthread_attr_setstacksize(&at, (size_t)kb * 1024);
+  const int ok = pthread_create(&t, &at, what, arg) == 0;
+  pthread_attr_destroy(&at);
+  if (ok) pthread_detach(t);
+  return ok;
 }
 // Work on the memory card that nobody's waiting for (core/card.h): a rest before each piece of it, and none
 // of it as long as a video's open
@@ -139,32 +179,45 @@ static int mem_free(int *user, int *cdram) {
 }
 // (main memory comes in 4 KiB pages; a texture this small goes there, not into a 256 KiB granule)
 #define SMALL_TEX (128u << 10)
-static vita2d_texture *in_main_memory(unsigned w, unsigned h) {
-  SceKernelMemBlockType was = vita2d_texture_get_alloc_memblock_type();
-  vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
-  vita2d_texture *t = vita2d_create_empty_texture(w, h);
-  vita2d_texture_set_alloc_memblock_type(was);
+// (as vita2d makes one, and vita2d_free_texture lets go of it as of any other, but for the clearing: that's the
+//  processor's, 2 to 3 ms for a picture as big as the screen and more than 6 for a comic's page as wide as it, of
+//  a frame's 16. Only where something's drawn before every pixel is written, `clear`)
+static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h, int clear) {
+  if (!w || !h || w > 4096 || h > 4096) return NULL;
+  const unsigned grain = type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256u << 10 : 4096, stride = (w + 7) & ~7u;
+  const SceSize n = (stride * h * 4 + grain - 1) / grain * grain;
+  vita2d_texture *t = calloc(1, sizeof *t);
+  void *p = NULL;
+  if (!t) return NULL;
+  t->data_UID = sceKernelAllocMemBlock("lv_picture", type, n, NULL);
+  if (t->data_UID < 0) { free(t); return NULL; }
+  if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
+  if (clear) memset(p, 0, n);
+  sceGxmTextureInitLinear(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, 0);
   return t;
 }
 static void make_room(size_t need); // (the parts not on screen let go, if memory is short: below)
 static int (*tex_no_room)(void); // (app/memory.c's release_hidden_now, once there is one; main thread only)
-vita2d_texture *tex_new(unsigned w, unsigned h) {
+static vita2d_texture *tex_get(unsigned w, unsigned h, int clear) {
   // (video memory comes in 256 KiB granules: a small texture still takes a whole one)
   long need = ((long)((w + 7) & ~7u) * h * 4 + 4096 + 0x3FFFF) & ~0x3FFFFL;
   int user = 0, cdram = 0, known = mem_free(&user, &cdram) == 0;
   vita2d_texture *t = NULL;
-  if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = in_main_memory(w, h))) return t;
-  if (!known || cdram - need >= (long)RESERVE_CDRAM) t = vita2d_create_empty_texture(w, h);
+  if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, w, h, clear))) return t;
+  if (!known || cdram - need >= (long)RESERVE_CDRAM) t = tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, w, h, clear);
   if (t) return t;
   if (known && user - need < (long)RESERVE_USER) {
     // (no room: the parts not on screen give theirs back at once, and it's tried once more)
     static int again;
-    if (!again && tex_no_room && tex_no_room()) { again = 1; t = tex_new(w, h); again = 0; return t; }
+    if (!again && tex_no_room && tex_no_room()) { again = 1; t = tex_get(w, h, clear); again = 0; return t; }
     LOG("tex_new %ux%u: no room (user %d, cdram %d)\n", w, h, user, cdram);
     return NULL;
   }
-  return in_main_memory(w, h);
+  return tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, w, h, clear);
 }
+static vita2d_texture *tex_new(unsigned w, unsigned h) { return tex_get(w, h, 1); }
+// (for one that's written whole before it's drawn: whatever was in that memory is still there)
+static vita2d_texture *tex_raw(unsigned w, unsigned h) { return tex_get(w, h, 0); }
 // The C heap the same way: room for `need` more bytes and still under 95% of it.
 // (what it has never grown into yet is enough nearly always, and known at once. Adding up what's free
 //  inside it (mallinfo) goes through every free piece, more of them the longer the app is used, with

@@ -37,14 +37,19 @@ static void *dp_main(void *arg) {
   int n = dp_total, my = vgen;
   for (int i = 0; i < n && my == vgen && worker_run; i++) {
     size_t bn = 0;
+    LvThumbAt th;
+    uint8_t key[32];
     pthread_mutex_lock(&vmx);
-    uint8_t *b = loaded_vault && i < vault.n && vgen == my ? lv_thumb_bytes(&vault, &vault.items[i], &bn) : NULL;
+    const int has = loaded_vault && i < vault.n && vgen == my && lv_thumb_at(&vault, &vault.items[i], &th), keyed = has && lv_key(&vault) != NULL;
+    if (keyed) memcpy(key, lv_key(&vault), sizeof key);
     pthread_mutex_unlock(&vmx);
+    uint8_t *b = has ? lv_thumb_read(&th, keyed ? key : NULL, &bn) : NULL;
+    if (keyed) memset(key, 0, sizeof key);
     dp_hash[i] = b ? dhash_of(b, bn) : 0;
     free(b);
     dp_done = i + 1;
   }
-  dp_state = 2;
+  flag_set(dp_state, 2);
   return NULL;
 }
 static void dp_free(void) {
@@ -105,7 +110,8 @@ static void draw_dupes(void) {
   icon("stack", 44, 36, ACC);
   text(66, 44, TEXT, 26, "Find duplicates");
   if (dp_state == 0 || dp_gen != vgen) dp_start();
-  if (dp_state == 1) {
+  const int st = flag_get(dp_state); // (and with 2 what was worked out)
+  if (st == 1) {
     char m[96];
     snprintf(m, sizeof m, "Looking at each one: %d of %d", dp_done, dp_total);
     text(30, 80, DIM, 16, m);
@@ -113,7 +119,7 @@ static void draw_dupes(void) {
     rrect(30, 100, W - 60, 8, 4, SURF2);
     rrect(30, 100, (W - 60) * f, 8, 4, ACC);
     spinner(W / 2, H / 2, 20);
-  } else if (dp_state == 2) {
+  } else if (st == 2) {
     if (!dp_group) dp_group_up();
     if (!dp_ngroups || dp_at >= dp_ngroups) {
       empty_mark(dp_ngroups ? "big_check" : "big_stack", W / 2, H / 2 - 70, ACC);
@@ -159,18 +165,15 @@ static void draw_dupes(void) {
         // (all but the first out: the list closed up at once, the index and the files by the saving thread)
         unsigned char *drop = calloc(vault.n + 1, 1);
         for (int k = 1; drop && k < len; k++) { int i = dp_order[st + k]; if (i >= 0 && i < vault.n) drop[i] = 1; }
-        int ok = drop != NULL;
-        if (drop) {
-          // (the fingerprints follow the items, closed up the same way: nothing looked at again)
-          int w = 0;
-          for (int i = 0; i < dp_total && i < vault.n; i++) if (!drop[i]) dp_hash[w++] = dp_hash[i];
-          vault_drop(drop, &ok);
-          dp_total = w;
-          free(drop);
-        }
-        int r = ok ? 0 : -1;
-        sfx(r == 0 ? SFX_DELETE : SFX_ERROR);
-        say(r == 0 ? "The rest went to the vault's trash" : "The index couldn't be written");
+        const int n0 = vault.n;
+        if (vault_drop(drop) < 0) { free(drop); return; } // (still to be asked)
+        // (the fingerprints follow the items, closed up the same way: nothing looked at again)
+        int w = 0;
+        for (int i = 0; i < dp_total && i < n0; i++) if (!drop[i]) dp_hash[w++] = dp_hash[i];
+        dp_total = w;
+        free(drop);
+        sfx(SFX_DELETE);
+        say("The rest went to the vault's trash");
         library_shrank();
         // (grouped again from the fingerprints, on from the group after this one)
         int next = dp_at;

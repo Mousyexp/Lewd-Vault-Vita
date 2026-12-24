@@ -48,8 +48,8 @@ static void lhero_build(void) {
   if (nfrow != had_f) frow_x = 0;
   if (cfg.lmode == 0 && cat < 0 && !lsearch.n && !selecting && !book_inside && nshown > 6) {
     for (int k = 0; k < nshown && nlhero < 8; k++) {
-      const LvItem *it = &vault.items[shown[k]];
-      if (is_video(it) && it->path && resume_of(it) > 0 && !is_locked(shown[k])) { lhero_kind[nlhero] = 0; lhero[nlhero++] = shown[k]; }
+      const int i = shown[k];
+      if (vault.hot[i].left && vault.hot[i].kind == LV_VIDEO && vault.items[i].path && !is_locked(i)) { lhero_kind[nlhero] = 0; lhero[nlhero++] = i; }
     }
   } else if (book_shelf && !book_inside && !lsearch.n && !selecting && book_read && book_count) {
     // (the Comics shelf: the books left part way, to carry on with)
@@ -63,17 +63,9 @@ static void lhero_build(void) {
   if (!nlhero) lhero_on = 0;
   if (lhero_sel >= nlhero) lhero_sel = nlhero ? nlhero - 1 : 0;
   if (nlhero != had) lhero_x = 0;
-  lhero_offset();
 }
 static int saved_head(void) { return cfg.lmode == 0 && !book_inside && !book_shelf && (nfrow || nlhero); }
-// (the grid moved down under the row: also after a relayout, which doesn't need the row worked out again)
-static void lhero_offset(void) {
-  float d = (nlhero ? LHERO_H : 0) + (nfrow ? FROW_H + FROW_SAVED : 0) + (saved_head() ? SAVED_H : 0);
-  if (d > 0) {
-    for (int k = 0; k < lgrid.n; k++) lgrid.r[k].y += d;
-    lgrid.height += d;
-  }
-}
+static float lhero_room(void) { return (nlhero ? LHERO_H : 0) + (nfrow ? FROW_H + FROW_SAVED : 0) + (saved_head() ? SAVED_H : 0); }
 // the Favorited row, at the top of the page (y: where the page starts on screen); -1 when one was opened
 static int frow_draw(float y) {
   if (!nfrow) return 0;
@@ -316,6 +308,7 @@ static void draw_library(void) {
   float max_scroll = fmaxf(0, content - view_h);
   // a sheet open: the grid stays drawn but doesn't take the buttons or touch
   if (side_gesture()) { in.tap = 0; in.touching = 0; in.flicked = 0; }
+  if (search_on) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.dbl = 0; } // (these cards are about to be others)
   Input saved_in = in;
   int sheet_up = lsheet != LS_NONE || side_open || side_t > 0;
   if (sheet_up) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.dbl = 0; }
@@ -529,7 +522,7 @@ static void draw_library(void) {
     if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; fr_h = ch + 6; }
     // (in All a comic is a plain card like the rest: the book's look is the Comics shelf's)
     if (book_shelf) { // (the pages' edges behind it, a book's thickness)
-      int bp = book_shelf ? book_count[i] : cover_pages ? cover_pages[i] : 1;
+      int bp = book_count[i];
       int pages = bp > 40 ? 4 : bp > 12 ? 3 : 2;
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
@@ -592,7 +585,7 @@ static void draw_library(void) {
     }
     if (!book_shelf && is_cover_in_all(i)) { // (a comic in All: a plain card, a glass badge saying so, with its pages)
       char bl[32];
-      snprintf(bl, sizeof bl, "Comic \u00b7 %d p", cover_pages ? cover_pages[i] : 0);
+      snprintf(bl, sizeof bl, "Comic \u00b7 %d p", cover_pages[i]);
       int bw = text_w(11, bl) + 34;
       rrect(x + 8, y + 9, bw, 22, 11, RGBA(0, 0, 0, 120));
       rrect(x + 8, y + 8, bw, 22, 11, with_alpha(mix_col(SURF2, ACC, 0.35f), 225));
@@ -737,8 +730,7 @@ static void draw_library(void) {
     if (hb) { sfx(SFX_OPEN); lsheet = LS_SORT; lsheet_sel = cfg.sort; }
     // (△: choosing starts, with the one the cursor is on picked)
     else if (!selecting && (in.pressed & SCE_CTRL_TRIANGLE) && nshown && sel >= 0 && sel < nshown) {
-      if (!picked) picked = calloc(vault.n + 64, 1);
-      if (picked) { selecting = 1; picked[shown[sel]] = 1; npicked = 1; sfx(SFX_SELECT); }
+      if (pick_start(shown[sel])) sfx(SFX_SELECT);
       in.pressed &= ~SCE_CTRL_TRIANGLE;
     }
   }
@@ -869,7 +861,7 @@ static void draw_library(void) {
   if (selecting) {
     if (open_now && nshown) { int i = shown[sel]; picked[i] ^= 1; npicked += picked[i] ? 1 : -1; sfx_toggle(picked[i]); }
     if ((in.pressed & SCE_CTRL_TRIANGLE) && npicked) { sfx(SFX_OPEN); lsheet = LS_BATCH; lsheet_sel = 0; delete_armed = 0; }
-    if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); selecting = 0; if (picked) memset(picked, 0, vault.n + 1); npicked = 0; in.pressed &= ~SCE_CTRL_CIRCLE; }
+    if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); selecting = 0; picks_clear(); in.pressed &= ~SCE_CTRL_CIRCLE; }
   } else {
     if (open_now && nshown) lib_open(sel);
     if ((in.pressed & SCE_CTRL_START) && nshown && !book_shelf) {
@@ -887,7 +879,6 @@ static void draw_library(void) {
   // (a sheet opened this frame doesn't also take the press that opened it: □ would close it again)
   if (!sheet_up) { in.pressed = 0; in.tap = 0; in.dbl = 0; }
   if (lsheet == LS_FILTERS) draw_filters_sheet();
-  else if (lsheet == LS_TAGS) draw_tags_sheet();
   else if (lsheet == LS_QUICK) draw_quick_sheet();
   else if (lsheet == LS_BATCH) draw_batch_sheet();
   else if (lsheet == LS_CATS) draw_cats_sheet();

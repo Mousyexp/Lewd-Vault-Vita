@@ -23,35 +23,32 @@ static LvSearch lsearch;
 static char forgotten_key[16]; // ("forgotten": last seen before this, yyyymmdd...)
 static unsigned edits_at;       // (an edit waiting to be written: when the last one was)
 
-static int comic_n = -1; // (the comics' flags are worked out again: an edit can make a page a comic's)
 static void side_set(int open);
-static void edited(void) { edits_at = frame_no ? frame_no : 1; comic_n = -1; }
-// (stars and levels can't make a page a comic's or not: the comics aren't worked out again for them)
-static void edited_plain(void) { edits_at = frame_no ? frame_no : 1; }
+static void edited(void) { edits_at = frame_no ? frame_no : 1; }
 // Videos without a length (sent from the PC or a phone, or saved from a site that didn't say): read from
 // their headers in the background, a batch at a time, so Clips and Episodes tell them apart.
 #define DUR_BATCH 24
-static struct { char uid[16]; char path[1024]; double secs; } dur_job[DUR_BATCH];
+static struct { char uid[16]; char path[1024]; double secs; int item; } dur_job[DUR_BATCH];
 static volatile int dur_state; // 0 idle, 1 reading, 2 done (results waiting)
 static int dur_n, dur_from, dur_vgen = -1;
 static void *dur_main(void *arg) {
   (void)arg;
   for (int k = 0; k < dur_n; k++) dur_job[k].secs = lv_media_duration(dur_job[k].path);
-  dur_state = 2;
+  flag_set(dur_state, 2);
   return NULL;
 }
 static void dur_fill_tick(void) {
   if (!loaded_vault || vault.has_key) return; // (encrypted files: their length is found when played)
-  if (dur_state == 1) return;
-  if (dur_state == 2) {
+  const int ds_ = flag_get(dur_state);
+  if (ds_ == 1) return;
+  if (ds_ == 2) {
     for (int k = 0; k < dur_n; k++) {
       if (dur_job[k].secs <= 0) continue;
-      for (int i = 0; i < vault.n; i++)
-        if (!strcmp(vault.items[i].uid, dur_job[k].uid) && vault.items[i].duration <= 0) {
-          char ds[32]; lv_num_or_empty(round(dur_job[k].secs * 10) / 10, ds, sizeof ds);
-          if (lv_item_set(&vault, i, "duration", ds) == 0) edited();
-          break;
-        }
+      int i = dur_job[k].item; // (where it was; looked for if the list has moved)
+      if (i >= vault.n || strcmp(vault.items[i].uid, dur_job[k].uid)) for (i = 0; i < vault.n && strcmp(vault.items[i].uid, dur_job[k].uid); i++) {}
+      if (i >= vault.n || vault.items[i].duration > 0) continue;
+      char ds[32]; lv_num_or_empty(round(dur_job[k].secs * 10) / 10, ds, sizeof ds);
+      if (lv_item_set(&vault, i, "duration", ds) == 0) edited();
     }
     dur_state = 0; dur_n = 0;
     return;
@@ -66,7 +63,7 @@ static void dur_fill_tick(void) {
     if (vault.hot[i].kind != LV_VIDEO || it->duration > 0 || !it->path || !it->uid[0]) continue;
     snprintf(dur_job[dur_n].uid, sizeof dur_job[dur_n].uid, "%s", it->uid);
     snprintf(dur_job[dur_n].path, sizeof dur_job[dur_n].path, "%s", it->path);
-    dur_n++;
+    dur_job[dur_n++].item = i;
   }
   dur_from = i;
   if (!dur_n) return;
@@ -76,53 +73,95 @@ static void dur_fill_tick(void) {
 }
 static void save_edits_now(void) {
   if (!vault.index_dirty) { edits_at = 0; return; }
-  if (undo.tr) { edited_plain(); return; } // (a delete that may still be taken back is in it: once that's settled, in a few seconds)
-  if (index_save_async() != 0) { sfx(SFX_ERROR); say("The changes couldn't be written to the card"); }
+  if (undo.tr) { edited(); return; } // (a delete that may still be taken back is in it: once that's settled, in a few seconds)
+  index_save_async();
   edits_at = 0;
+}
+// An item's detail changed (index.csv is written soon): 1, or 0 and said.
+static int item_put(int i, const char *col, const char *to) {
+  if (lv_item_set(&vault, i, col, to) == 0) { edited(); return 1; }
+  sfx(SFX_ERROR);
+  say("Not enough memory to change that");
+  return 0;
 }
 
 // ---------- which items show ----------
+// What the search says of an item stays in its hot record (found: 1 no, 2 yes) until the search or the item's
+// words change: another order, or an item more, while there's a search doesn't read every word again.
+static char found_for[sizeof query];
+static int found_of(int i) {
+  LvHot *h = &vault.hot[i];
+  if (!h->found) h->found = lv_search_match(&lsearch, &vault.items[i]) ? 2 : 1;
+  return h->found == 2;
+}
 static int lib_pass(int i) {
-  const LvHot *h = &vault.hot[i];
+  const LvHot *h = &vault.hot[i]; // (all there is to read for most of them: the item itself only when a filter needs it)
   if (cfg.lmode == 3) {} // (Comics: pages are pictures whatever the type filter says)
   else if (cfg.kind == 1 && h->kind != LV_IMAGE) return 0;
   if (cfg.kind == 2 && h->kind != LV_GIF) return 0;
   if (cfg.kind == 3 && h->kind != LV_VIDEO) return 0;
   const LvItem *it = &vault.items[i];
-  if (lf.nsfw_max && it->nsfw > lf.nsfw_max) return 0;
-  if (lf.stars_min && it->quality < lf.stars_min) return 0;
+  if (lf.nsfw_max && h->nsfw > lf.nsfw_max) return 0;
+  if (lf.stars_min && h->quality < lf.stars_min) return 0;
   if (lf.coll[0] && strcmp(it->collection, lf.coll)) return 0;
   switch (lf.album) {
-    case 1: if (lv_views_of(&vault, it) > 0) return 0; break;
+    case 1: if (views_at(h->view) > 0) return 0; break;
     case 2: {
-      if (lv_views_of(&vault, it) == 0 || it->view < 0) return 0;
-      const char *last = vault.views[it->view].last;
+      if (views_at(h->view) == 0) return 0;
+      const char *last = vault.views[h->view].last;
       if (!last[0] || strncmp(last, forgotten_key, 10) >= 0) return 0;
       break;
     }
     case 3: if (h->kind != LV_VIDEO || it->duration < 300) return 0; break;
-    case 4: if (lv_likes_of(&vault, it) < 2) return 0; break;
-    case 5: if (it->quality != 1) return 0; break;
-    case 6: if (resume_of(it) <= 0) return 0; break;
+    case 4: if (likes_at(h->view) < 2) return 0; break;
+    case 5: if (h->quality != 1) return 0; break;
+    case 6: if (!h->left) return 0; break;
   }
-  if (lsearch.n && !lv_search_match(&lsearch, it)) return 0;
-  return 1;
+  return !lsearch.n || found_of(i);
+}
+static long long smart_since; // (hearted this month, new this week: since then)
+static long long days_ago(int days) { // (yyyymmddhhmmss of that many days ago, as hot.added has it)
+  time_t t = time(NULL) - (time_t)days * 86400;
+  struct tm g;
+  gmtime_r(&t, &g);
+  return (long long)(g.tm_year + 1900) * 10000000000LL + (long long)(g.tm_mon + 1) * 100000000LL + g.tm_mday * 1000000LL + g.tm_hour * 10000 + g.tm_min * 100 + g.tm_sec;
 }
 static void lib_prepare(void) {
   lv_search_compile(query, &lsearch);
+  if (strcmp(found_for, query)) { snprintf(found_for, sizeof found_for, "%s", query); for (int i = 0; i < vault.n; i++) vault.hot[i].found = 0; }
   time_t t = time(NULL) - 60 * 86400;
   struct tm g;
   gmtime_r(&t, &g);
   strftime(forgotten_key, sizeof forgotten_key, "%Y-%m-%d", &g);
+  smart_since = days_ago(smart == 2 ? 30 : 7);
   ROW_H = SIZE_H[lf.size < 0 || lf.size > 2 ? 1 : lf.size];
+}
+
+// The search was changed: the list anew, from its top. In a big vault reading every item's words takes longer than a
+// frame, so it's done 3 ms at a time, and the list stands as it was until then (nothing in it is pressed meanwhile).
+static int search_on, search_at;
+static void search_step(void) {
+  if (!search_on) return;
+  const uint64_t till = sceKernelGetProcessTimeWide() + 3000;
+  for (; loaded_vault && lsearch.n && search_at < vault.n; search_at++) {
+    found_of(search_at);
+    if ((search_at & 15) == 15 && sceKernelGetProcessTimeWide() > till) { search_at++; live(); return; }
+  }
+  search_on = 0;
+  if (loaded_vault) refilter();
+  sel = 0; scroll = scroll_v = 0;
+}
+static void search_changed(void) {
+  lib_prepare();
+  search_on = 1; search_at = 0;
+  search_step();
 }
 
 // The cards made a new size: only laid out again, not filtered and sorted again (the same ones)
 static void relayout(void) {
   ROW_H = SIZE_H[lf.size < 0 || lf.size > 2 ? 1 : lf.size];
   if (book_shelf && ROW_H < 220) ROW_H = 220;
-  grid_build(&lgrid, nshown, lib_aspect);
-  lhero_offset(); // (the row's the same: only the grid's place under it)
+  lgrid_build();
 }
 
 // ---------- the modes: everything, pictures, clips, episodes, comics ----------
@@ -140,41 +179,12 @@ static const char *LMODE_ICONS[LMODE_N] = {"all", "image", "clip", "book", "came
 static const int MODE_ORDER[LMODE_N] = {0, 1, 2, 4, 3};
 static int mode_pos(int m) { for (int p = 0; p < LMODE_N; p++) if (MODE_ORDER[p] == m) return p; return 0; }
 static int is_episode_len(double secs) { return secs >= EPISODE_SECS; }
-static const char *COMIC_WORDS[] = {"comic", "comics", "manga", "doujinshi", "doujin", "webtoon", "manhwa", "manhua", NULL};
+// (which items are its pages: vault.c, hot_page, as an item comes or is edited)
 static unsigned char *comic_flag; // per item: 1 a comic's page, 2 its book's cover (its first page)
 static int *cover_pages;          // per item (a cover): its book's pages
-static void comics_covers(void);
-static int comic_vgen;
-static int comic_word(const char *w, size_t n) {
-  for (int k = 0; COMIC_WORDS[k]; k++)
-    if (strlen(COMIC_WORDS[k]) == n && !strncasecmp(w, COMIC_WORDS[k], n)) return 1;
-  return 0;
-}
-// (any word of s, split at anything not a letter or digit)
-static int has_comic_word(const char *s) {
-  if (!s) return 0;
-  while (*s) {
-    while (*s && !isalnum((unsigned char)*s)) s++;
-    const char *b = s;
-    while (*s && isalnum((unsigned char)*s)) s++;
-    if (s > b && comic_word(b, (size_t)(s - b))) return 1;
-  }
-  return 0;
-}
-static void comics_scan(void) {
-  if (comic_n == vault.n && comic_vgen == vgen && comic_flag) return;
-  free(comic_flag);
-  comic_flag = calloc(vault.n + 1, 1);
-  comic_n = vault.n; comic_vgen = vgen;
-  if (!comic_flag) return;
-  for (int i = 0; i < vault.n; i++) {
-    const LvItem *it = &vault.items[i];
-    if (!it->collection || !it->collection[0] || vault.hot[i].kind == LV_VIDEO) continue;
-    comic_flag[i] = has_comic_word(it->category) || has_comic_word(it->tags);
-  }
-  comics_covers(); // (once a change of the vault, not each filter)
-}
-static int is_comic(int i) { return comic_flag && i < comic_n && comic_flag[i]; }
+static int *comic_at, comic_m;    // (every comic's pages, book after book, each book's as they're read)
+static int comic_n = -1, comic_vgen, comic_due; // (the items they were worked out for, as the vault was; 1: a page went, the covers are looked for again)
+static int is_comic(int i) { return i < comic_n && comic_flag[i]; }
 // The slideshow's own list: what the Pictures tab has (pictures and GIFs, no comic pages) and clips of
 // half a minute or less; not longer videos, not books. On while the Slideshow page or a slideshow is up.
 #define SHOW_CLIP_SECS 30
@@ -186,7 +196,7 @@ static int mode_pass(int i) {
     return d > 0 && d <= SHOW_CLIP_SECS;
   }
   switch (cfg.lmode) {
-    case 0: return !is_comic(i) || comic_flag[i] == 2; // (All: a book once, as its cover; its pages in Comics)
+    case 0: return i >= comic_n || comic_flag[i] != 1; // (All: a book once, as its cover; its pages in Comics)
     case 1: return vault.hot[i].kind != LV_VIDEO && !is_comic(i);
     case 2: return vault.hot[i].kind == LV_VIDEO && !is_episode_len(vault.items[i].duration);
     case 3: return is_comic(i);
@@ -223,27 +233,91 @@ static int cmp_pages(const void *x, const void *y) {
   c = natcmp(page_key(a), page_key(b));
   return c ? c : *(const int *)x - *(const int *)y;
 }
-// Each book's cover: the page chosen as its cover (collection_cover, set on the PC), else its first page
-// as the pages are ordered (cmp_pages); marked 2 in comic_flag
-static void comics_covers(void) {
-  free(cover_pages);
-  cover_pages = calloc(vault.n + 1, sizeof *cover_pages);
-  int *idx = malloc((vault.n + 1) * sizeof *idx), m = 0;
-  if (!idx || !cover_pages) { free(idx); return; }
-  for (int i = 0; i < vault.n; i++) if (comic_flag[i]) idx[m++] = i;
-  qsort(idx, m, sizeof *idx, cmp_pages);
-  for (int k = 0; k < m; ) {
-    int e = k + 1;
-    while (e < m && !strcmp(vault.items[idx[e]].collection, vault.items[idx[k]].collection)) e++;
-    int c = idx[k];
-    for (int j = k; j < e; j++) if (vault.items[idx[j]].cover) { c = idx[j]; break; }
-    comic_flag[c] = 2;
-    cover_pages[c] = e - k;
-    k = e;
-  }
-  free(idx);
+// (where a book's pages end, that starts at k: in a list of pages in order)
+static int book_end(const int *at, int m, int k) {
+  const char *c = vault.items[at[k]].collection;
+  int e = k + 1;
+  while (e < m && !strcmp(vault.items[at[e]].collection, c)) e++;
+  return e;
 }
-static int is_cover_in_all(int i) { return cfg.lmode == 0 && comic_flag && i < comic_n && comic_flag[i] == 2; }
+// (its cover: the page chosen (collection_cover, set on the PC), else its first)
+static int cover_of(const int *at, int k, int e) {
+  for (int j = k; j < e; j++) if (vault.items[at[j]].cover) return at[j];
+  return at[k];
+}
+// The comics' pages brought up to date: only what came or was changed since is looked at and put in its place.
+// (All of them were sorted anew at each change: with some thousand pages that held the screen up)
+static void comics_scan(void) {
+  static unsigned seen; // (LvVault.news: nothing new, nothing to look for)
+  const int n = vault.n, all = comic_n < 0 || comic_n > n || comic_vgen != vgen;
+  int ni = 0, out = 0;
+  if (!all && comic_n == n && !comic_due && seen == vault.news) return;
+  seen = vault.news;
+  if (all || comic_n < n) {
+    const int from = all ? 0 : comic_n;
+    unsigned char *f = realloc(comic_flag, n + 1);
+    if (f) comic_flag = f;
+    int *p = realloc(cover_pages, (n + 1) * sizeof *p), *a = realloc(comic_at, (n + 1) * sizeof *a);
+    if (p) cover_pages = p;
+    if (a) comic_at = a;
+    if (!f || !p || !a) { comic_n = -1; return; } // (no room: pages are plain pictures until there is)
+    memset(comic_flag + from, 0, n + 1 - from); memset(cover_pages + from, 0, (n + 1 - from) * sizeof *p);
+    if (all) comic_m = 0;
+    comic_n = n; comic_vgen = vgen;
+  }
+  for (int i = 0; i < n; i++) if ((all || vault.hot[i].news) && comic_flag[i]) { comic_flag[i] = 3; out++; } // (in the list: taken out, and back in where it belongs now)
+  if (out) {
+    int w = 0;
+    for (int k = 0; k < comic_m; k++) if (comic_flag[comic_at[k]] != 3) comic_at[w++] = comic_at[k];
+    comic_m = w;
+  }
+  int *in = comic_at + comic_m;
+  for (int i = 0; i < n; i++) if (all || vault.hot[i].news) {
+    vault.hot[i].news = 0;
+    comic_flag[i] = 0; cover_pages[i] = 0;
+    if (vault.hot[i].page) in[ni++] = i;
+  }
+  if (!out && !ni && !comic_due) return;
+  if (ni) {
+    qsort(in, ni, sizeof *in, cmp_pages);
+    int *t = comic_m ? malloc(ni * sizeof *t) : NULL;
+    if (t) { // (from the last on: each moves what comes after it up)
+      memcpy(t, in, ni * sizeof *t);
+      for (int b = ni - 1, e = comic_m; b >= 0; b--) {
+        int lo = 0, hi = e;
+        while (lo < hi) { const int m = (lo + hi) / 2; if (cmp_pages(&comic_at[m], &t[b]) < 0) lo = m + 1; else hi = m; }
+        memmove(&comic_at[lo + b + 1], &comic_at[lo], (e - lo) * sizeof *t);
+        comic_at[lo + b] = t[b];
+        e = lo;
+      }
+      free(t);
+    } else if (comic_m) qsort(comic_at, comic_m + ni, sizeof *in, cmp_pages);
+    comic_m += ni;
+  }
+  comic_due = 0;
+  for (int k = 0; k < comic_m; k++) { comic_flag[comic_at[k]] = 1; cover_pages[comic_at[k]] = 0; }
+  for (int k = 0, e; k < comic_m; k = e) {
+    e = book_end(comic_at, comic_m, k);
+    const int c = cover_of(comic_at, k, e);
+    comic_flag[c] = 2; cover_pages[c] = e - k;
+  }
+}
+// (the vault's items moved: to[] says where each of n0 is now, -1 gone; NULL: not known, all of it anew at the next look)
+static void comics_moved(const int *to, int n0) {
+  const int n = vault.n;
+  unsigned char *f = to && comic_n >= 0 && comic_n <= n0 && comic_vgen == vgen - 1 ? calloc(n + 1, 1) : NULL;
+  int *p = f ? calloc(n + 1, sizeof *p) : NULL, *a = p ? malloc((n + 1) * sizeof *a) : NULL, w = 0;
+  if (!a) { free(f); free(p); comic_n = -1; return; }
+  for (int k = 0; k < comic_m; k++) {
+    const int j = comic_at[k], i = to[j];
+    if (i < 0) { comic_due = 1; continue; }
+    a[w++] = i; f[i] = comic_flag[j]; p[i] = cover_pages[j];
+  }
+  free(comic_flag); free(cover_pages); free(comic_at);
+  comic_flag = f; cover_pages = p; comic_at = a;
+  comic_m = w; comic_n = n; comic_vgen = vgen;
+}
+static int is_cover_in_all(int i) { return cfg.lmode == 0 && i < comic_n && comic_flag[i] == 2; }
 static int *book_count; // per item (a book's first page): its pages
 static int *book_read;  // per item (a book's first page): the page last looked at, 1.. (0: not opened)
 static int nbook_count;
@@ -254,13 +328,10 @@ static int lib_books(void) {
   book_shelf = book_inside = 0;
   if (cfg.lmode != 3 || show_pool) return 0;
   int m = 0;
-  for (int i = 0; i < vault.n; i++) {
-    if (!is_comic(i)) continue;
-    if (cat >= 0 && vault.hot[i].cat != cat) continue;
-    if (!lib_pass(i)) continue;
-    shown[m++] = i;
+  for (int k = 0; k < (comic_n < 0 ? 0 : comic_m); k++) { // (they're in order already)
+    const int i = comic_at[k];
+    if ((cat < 0 || vault.hot[i].cat == cat) && lib_pass(i)) shown[m++] = i;
   }
-  qsort(shown, m, sizeof *shown, cmp_pages);
   if (lf.coll[0]) { nshown = m; book_inside = 1; return 1; } // (a book: its pages, first to last)
   if (nbook_count < vault.n + 1) {
     int *nb = realloc(book_count, (vault.n + 1) * sizeof *nb);
@@ -274,31 +345,30 @@ static int lib_books(void) {
     book_new = nn; nbook_count = vault.n + 1;
   }
   nshown = 0;
-  for (int k = 0; k < m; ) {
-    int e = k + 1;
-    while (e < m && !strcmp(vault.items[shown[e]].collection, vault.items[shown[k]].collection)) e++;
-    int cv = shown[k]; // (the book on the shelf: its chosen cover, else its first page)
-    for (int j = k; j < e; j++) if (vault.items[shown[j]].cover) { cv = shown[j]; break; }
+  struct tm l;
+  lv_local_tm(time(NULL) - 3 * 86400, &l);
+  const int64_t since = ((l.tm_year + 1900) * 10000LL + (l.tm_mon + 1) * 100 + l.tm_mday) * 1000000LL;
+  for (int k = 0, e; k < m; k = e) {
+    e = book_end(shown, m, k);
+    const int cv = cover_of(shown, k, e);
     book_count[cv] = e - k;
     // (how far it's been read: the page looked at last)
     const char *best = "";
     int at = 0;
     for (int j = k; j < e; j++) {
-      const LvItem *p = &vault.items[shown[j]];
-      if (p->view >= 0 && vault.views[p->view].last && strcmp(vault.views[p->view].last, best) > 0) { best = vault.views[p->view].last; at = j - k + 1; }
+      const int v = vault.hot[shown[j]].view;
+      if (v >= 0 && vault.views[v].last && strcmp(vault.views[v].last, best) > 0) { best = vault.views[v].last; at = j - k + 1; }
     }
     book_read[cv] = at;
     // (a new chapter: a page added in the last three days, past the page read)
-    { char since[24]; time_t t3 = time(NULL) - 3 * 86400; struct tm l; lv_local_tm(t3, &l); strftime(since, sizeof since, "%Y-%m-%d", &l);
-      int nw = 0; for (int j = k + (at > 0 ? at : 0); j < e && !nw; j++) if (strcmp(vault.items[shown[j]].added, since) >= 0) nw = 1;
-      book_new[cv] = (unsigned char)nw; }
+    int nw = 0;
+    for (int j = k + at; j < e && !nw; j++) nw = vault.hot[shown[j]].added >= since;
+    book_new[cv] = (unsigned char)nw;
     shown[nshown++] = cv;
-    k = e;
   }
   book_shelf = 1;
   if (ROW_H < 220) ROW_H = 220; // (covers big enough to tell apart)
-  sort_mode = cfg.sort == 5 || cfg.sort == 6 ? 0 : cfg.sort;
-  qsort(shown, nshown, sizeof *shown, cmp_items);
+  sort_shown(cfg.sort == 5 || cfg.sort == 6 ? 0 : cfg.sort);
   return 1;
 }
 // Opening a book from the shelf: its pages, at the one after the page last looked at (unless that was
@@ -397,37 +467,15 @@ static int draw_modes(int x, int y) {
 // the next mode along, as the control shows them (dir: 1 the one to the right, -1 the left), round
 static int mode_step(int dir) { return MODE_ORDER[(mode_pos(cfg.lmode) + dir + LMODE_N) % LMODE_N]; }
 
-// "For you": what you come back to and like, the stars, a little of what's new, and some chance
-static float *foryou;
-static int cmp_foryou(const void *a, const void *b) {
-  float x = foryou[*(const int *)a], y = foryou[*(const int *)b];
-  return x < y ? 1 : x > y ? -1 : 0;
-}
-static void sort_foryou(void) {
-  free(foryou);
-  foryou = malloc((vault.n + 1) * sizeof *foryou);
-  if (!foryou) return;
-  for (int k = 0; k < nshown; k++) {
-    int i = shown[k];
-    const LvItem *it = &vault.items[i];
-    float score = lv_likes_of(&vault, it) * 3.0f + logf(1 + lv_views_of(&vault, it)) * 2.0f + it->quality * 1.5f;
-    score += (float)(vault.hot[i].added / 1000000 % 100000) * 0.00002f; // (a little for what's newer)
-    score += (rnd() % 1000) / 250.0f;                                  // (and some chance)
-    foryou[i] = score;
-  }
-  qsort(shown, nshown, sizeof *shown, cmp_foryou);
-}
-
 // ---------- saved filters (ux0:data/LWDV00001/filters.txt) ----------
 typedef struct { char name[40], query[128], coll[64]; int kind, nsfw, stars, album; } Saved;
 static Saved saved[16];
 static int nsaved_f, saved_loaded;
 static void saved_load(void) {
   saved_loaded = 1;
-  FILE *f = fopen(DATA "/filters.txt", "r");
-  if (!f) return;
+  Lines f = kept_lines(DATA "/filters.txt");
   char line[400];
-  while (nsaved_f < 16 && fgets(line, sizeof line, f)) {
+  while (nsaved_f < 16 && line_next(&f, line, sizeof line)) {
     line[strcspn(line, "\r\n")] = 0;
     Saved s;
     memset(&s, 0, sizeof s);
@@ -441,7 +489,7 @@ static void saved_load(void) {
     snprintf(s.coll, sizeof s.coll, "%s", p[6]);
     saved[nsaved_f++] = s;
   }
-  fclose(f);
+  lines_end(&f);
 }
 static void saved_write(void) {
   MemF f = {0};
@@ -471,43 +519,24 @@ static void saved_apply(int k) {
 }
 
 // ---------- the sheets ----------
-enum { LS_NONE, LS_FILTERS, LS_TAGS, LS_QUICK, LS_BATCH, LS_CATS, LS_SORT, LS_COLLS };
+enum { LS_NONE, LS_FILTERS, LS_QUICK, LS_BATCH, LS_CATS, LS_SORT, LS_COLLS };
 static int lsheet, lsheet_sel, quick_item = -1, delete_armed;
 static unsigned delete_armed_at;
-static unsigned char *picked; // per item: chosen (selecting many)
-static int npicked, selecting;
 static int shown_custom; // (the list is a chosen few, for a slideshow: refiltered once it's done)
 // Smart collections: lists that keep themselves up to date, first in the categories' list
 static const char *const SMART[] = {"Unseen", "Hearted this month", "Most viewed", "Short clips", "New this week"};
 #define NSMART 5
-static long long smart_days_ago(int days) { // (yyyymmddhhmmss of that many days ago, as hot.added has it)
-  time_t t = time(NULL) - (time_t)days * 86400;
-  struct tm g;
-  gmtime_r(&t, &g);
-  return (long long)(g.tm_year + 1900) * 10000000000LL + (long long)(g.tm_mon + 1) * 100000000LL + g.tm_mday * 1000000LL + g.tm_hour * 10000 + g.tm_min * 100 + g.tm_sec;
-}
 static int smart_pass(int i) {
-  LvItem *it = &vault.items[i];
+  const LvHot *h = &vault.hot[i];
+  const double secs = smart == 4 && h->kind == LV_VIDEO ? vault.items[i].duration : 0;
   switch (smart) {
-    case 1: return lv_views_of(&vault, it) == 0;
-    case 2: {
-      if (it->view < 0 || it->view >= vault.nviews || !vault.views[it->view].last_like || !vault.views[it->view].last_like[0]) return 0;
-      char when[40];
-      time_t t = time(NULL) - 30 * 86400;
-      struct tm g;
-      gmtime_r(&t, &g);
-      strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%S", &g);
-      return strcmp(vault.views[it->view].last_like, when) >= 0;
-    }
-    case 3: return lv_views_of(&vault, it) >= 3;
-    case 4: return vault.hot[i].kind == LV_GIF || (vault.hot[i].kind == LV_VIDEO && it->duration > 0 && it->duration <= 30);
-    case 5: return vault.hot[i].added >= smart_days_ago(7);
+    case 1: return views_at(h->view) == 0;
+    case 2: return h->view >= 0 && h->view < vault.nviews && lv_time_key(vault.views[h->view].last_like, 14) >= smart_since;
+    case 3: return views_at(h->view) >= 3;
+    case 4: return h->kind == LV_GIF || (secs > 0 && secs <= 30);
+    case 5: return h->added >= smart_since;
   }
   return 1;
-}
-static int cmp_views_desc(const void *a, const void *b) {
-  long long x = lv_views_of(&vault, &vault.items[*(const int *)a]), y = lv_views_of(&vault, &vault.items[*(const int *)b]);
-  return x < y ? 1 : x > y ? -1 : 0;
 }
 // The categories: a list opening under their button, big chips that wrap (✕ or a tap picks, ○ closes);
 // the smart collections first
@@ -645,7 +674,7 @@ static void draw_sort_sheet(void) {
   if (nsel != lsheet_sel && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP))) { lsheet_sel = nsel; sfx(SFX_TICK); }
   if ((in.pressed & SCE_CTRL_CROSS) && lsheet_sel >= 0 && lsheet_sel < NSORTS) {
     sfx(SFX_TOGGLE);
-    cfg.sort = lsheet_sel; refilter(); cfg_save(); sel = 0; scroll = 0;
+    cfg.sort = lsheet_sel; chance_seed = rnd(); refilter(); cfg_save(); sel = 0; scroll = 0;
     say(SORTS[cfg.sort]);
     lsheet = LS_NONE;
   } else if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) sheet_close();
@@ -655,21 +684,20 @@ static void draw_sort_sheet(void) {
 // chosen as its cover, else its first) and how many it holds. ✕ or a tap shows it in the Library.
 #define NCOLL_MAX 96
 static struct { const char *name; int cover, n; } colls[NCOLL_MAX];
-static int ncolls, colls_sel, colls_n_at = -1;
+static int ncolls, colls_sel, colls_n_at = -1, colls_reads;
 static float colls_scroll;
 static void colls_list(void) {
   comics_scan();
   ncolls = 0;
-  for (int i = 0; i < vault.n; i++) {
+  for (int i = 0, k = 0; i < vault.n; i++) {
     const LvItem *it = &vault.items[i];
-    if (!it->collection[0] || is_comic(i)) continue;
-    int k = 0;
-    while (k < ncolls && strcmp(colls[k].name, it->collection)) k++;
+    if (is_comic(i) || !it->collection[0]) continue;
+    if (k >= ncolls || strcmp(colls[k].name, it->collection)) for (k = 0; k < ncolls && strcmp(colls[k].name, it->collection); k++) {} // (often the last one's)
     if (k == ncolls) { if (ncolls == NCOLL_MAX) continue; colls[k].name = it->collection; colls[k].cover = i; colls[k].n = 0; ncolls++; }
     colls[k].n++;
     if (it->cover) colls[k].cover = i;
   }
-  colls_n_at = vault.n;
+  colls_n_at = vault.n; colls_reads = vault_reads;
 }
 static void colls_open(void) {
   colls_list();
@@ -679,7 +707,7 @@ static void colls_open(void) {
   sfx(SFX_OPEN);
 }
 static void draw_colls_sheet(void) {
-  if (colls_n_at != vault.n) colls_list();
+  if (colls_n_at != vault.n || colls_reads != vault_reads) colls_list(); // (their names are the vault's own)
   const int cols = 4, cw = 196, chh = 150, gap = 16, top = 86;
   const float x0 = (W - (cols * cw + (cols - 1) * gap)) / 2.0f;
   WINDOW(100 + LS_COLLS, GO_BACK, 0, 0, W, H);
@@ -749,12 +777,11 @@ static int coll_next(int d) {
   // (a small list made each time: collections are few)
   const char *names[64];
   int n = 0;
-  for (int i = 0; i < vault.n && n < 64; i++) {
+  for (int i = 0, k = 0; i < vault.n && n < 64; i++) {
     const char *c = vault.items[i].collection;
-    if (!c[0]) continue;
-    int seen = 0;
-    for (int k = 0; k < n; k++) if (!strcmp(names[k], c)) { seen = 1; break; }
-    if (!seen) names[n++] = c;
+    if (!c[0] || (k < n && !strcmp(names[k], c))) continue; // (often the last one's)
+    for (k = 0; k < n && strcmp(names[k], c); k++) {}
+    if (k == n) names[n++] = c;
   }
   int cur = -1;
   for (int k = 0; k < n; k++) if (!strcmp(names[k], lf.coll)) cur = k;
@@ -830,7 +857,7 @@ static void draw_filters_sheet(void) {
       case F_SAVE: changed = 0; if ((in.pressed & SCE_CTRL_CROSS) && !ime_open) ime_start(5, "A name for these filters", "", 0); break;
       case F_RESET: cfg.kind = 0; lf.nsfw_max = lf.stars_min = lf.album = 0; lf.coll[0] = 0; query[0] = 0; cat = -1; break;
     }
-    if (changed) { sfx(SFX_TOGGLE); lib_after_change(); scroll = 0; sel = 0; cfg_save(); }
+    if (changed) { sfx(SFX_TOGGLE); search_changed(); cfg_save(); }
   }
   // (□ removes the saved filter shown)
   if (lsheet_sel == F_SAVED && (in.pressed & SCE_CTRL_SQUARE) && saved_k >= 0 && saved_k < nsaved_f) {
@@ -850,14 +877,19 @@ static void draw_filters_sheet(void) {
 typedef struct { const char *t; int len, count; } TagCount;
 static TagCount tcounts[48];
 static int ntcounts;
-static void count_tags(void) {
+// (counted 3 ms a frame, in a big vault they're hundreds of thousands of words; the last count stands till it's through.
+//  tab: a count under way, at: how far down what's shown. The words are the vault's own: nothing of it outlives a vault)
+static struct { TagCount *tab; int at, reads; } tags;
+static void tags_step(void) {
   enum { CAP = 4096 };
-  TagCount *tab = calloc(CAP, sizeof *tab);
-  ntcounts = 0;
+  if (tags.reads != vault_reads) { tags.reads = vault_reads; ntcounts = 0; free(tags.tab); tags.tab = NULL; }
+  if (tags.at < 0) { tags.at = 0; free(tags.tab); tags.tab = calloc(CAP, sizeof *tags.tab); }
+  TagCount *const tab = tags.tab;
   if (!tab) return;
-  int lim = nshown < 6000 ? nshown : 6000;
-  for (int k = 0; k < lim; k++) {
-    const char *p = vault.items[shown[k]].tags;
+  const uint64_t till = sceKernelGetProcessTimeWide() + 3000;
+  while (tags.at < nshown) {
+    if ((tags.at & 7) == 7 && sceKernelGetProcessTimeWide() > till) { live(); return; }
+    const char *p = vault.items[shown[tags.at++]].tags;
     while (*p) {
       while (*p == ' ') p++;
       const char *e = p;
@@ -875,6 +907,7 @@ static void count_tags(void) {
       p = e;
     }
   }
+  ntcounts = 0;
   for (int k = 0; k < CAP; k++) {
     if (!tab[k].t) continue;
     int at = ntcounts < 48 ? ntcounts++ : -1;
@@ -884,8 +917,9 @@ static void count_tags(void) {
   for (int a = 0; a < ntcounts; a++)
     for (int b = a + 1; b < ntcounts; b++)
       if (tcounts[b].count > tcounts[a].count) { TagCount t = tcounts[a]; tcounts[a] = tcounts[b]; tcounts[b] = t; }
-  free(tab);
+  free(tab); tags.tab = NULL;
 }
+static void count_tags(void) { tags.at = -1; tags_step(); }
 // ---------- the tags sidebar: the arrow at the right edge, or a swipe in from it ----------
 // The tags of what's shown, most found first, in big rows: a tap adds one to the search, a swipe left
 // on a row (or □) leaves it out; the search's words sit on top, a tap on one takes it away. A swipe
@@ -930,9 +964,8 @@ static int query_word(int k, int *len) {
   return -1;
 }
 static void side_changed(void) {
-  lib_after_change();
-  sel = 0; scroll = 0;
-  count_tags(); side_counted_n = nshown; side_sel = 0; side_scroll = 0;
+  search_changed();
+  side_counted_n = -1; side_sel = 0; side_scroll = 0;
 }
 static void side_add(int k, int out) {
   if (k < 0 || k >= ntcounts) return;
@@ -948,7 +981,8 @@ static void side_add(int k, int out) {
 static void draw_side(void) {
   side_t = spring(&side_sp, side_open, side_open ? 0.27f : 0.34f, 1, 0.002f);
   if (side_t <= 0) { side_sp = (Spring){0}; side_t = 0; return; }
-  if (side_open && side_counted_n != nshown) { count_tags(); side_counted_n = nshown; }
+  if (side_open && !search_on && side_counted_n != nshown) { count_tags(); side_counted_n = nshown; }
+  tags_step();
   const int pw = 340;
   const int x = W - pw;
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(120 * side_t)));
@@ -1037,7 +1071,7 @@ static void draw_side(void) {
     text(x + pw - 24 - text_w(14, cn) + off, ry + 31, FAINT, 14, cn);
     if (in.tap_y >= top && hit(x + 10, ry, pw - 20, rh)) { side_sel = k; side_add(k, 0); break; }
   }
-  if (!ntcounts) text(x + 24, top + 30, DIM, 15, "No tags on what's shown");
+  if (!ntcounts && !tags.tab && !search_on) text(x + 24, top + 30, DIM, 15, "No tags on what's shown");
   // buttons: ↑↓ choose, ✕ add, □ leave out, ○ (or the arrow, or a tap beside) close
   if (in.pressed & SCE_CTRL_DOWN) { if (side_sel + 1 < ntcounts) { side_sel++; sfx(SFX_TICK); } }
   if (in.pressed & SCE_CTRL_UP) { if (side_sel > 0) { side_sel--; sfx(SFX_TICK); } }
@@ -1047,47 +1081,43 @@ static void draw_side(void) {
   in.pressed = 0; in.tap = 0;
 }
 
-static void draw_tags_sheet(void) {
-  static unsigned counted_at;
-  if (counted_at + 1 < drawn_no || !ntcounts) count_tags();
-  counted_at = drawn_no;
-  WINDOW(100 + LS_TAGS, GO_BACK, 12, 12, W - 24, H - 24);
-  sheet_frame(12, 12, W - 24, H - 24);
-  text(32, 44, TEXT, 20, "Tags of what's shown");
-  text(W - 32 - text_w(13, "✕ add   ○ back"), 44, FAINT, 13, "✕ add   ○ back");
-  float x = 32, y = 62;
-  for (int k = 0; k < ntcounts; k++) {
-    char t[96];
-    snprintf(t, sizeof t, "%.*s  %d", tcounts[k].len > 60 ? 60 : tcounts[k].len, tcounts[k].t, tcounts[k].count);
-    int w = text_w(14, t) + 24;
-    if (x + w > W - 32) { x = 32; y += 34; }
-    if (y > H - 50) break;
-    rrect(x, y, w, 28, 14, k == lsheet_sel ? ACC : SURF2);
-    text(x + 12, y + 19, k == lsheet_sel ? RGBA(20, 12, 16, 255) : TEXT, 14, t);
-    if (hit((int)x, (int)y, w, 28)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
-    x += w + 6;
-  }
-  win_done(16);
-  if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) { sfx(SFX_TICK); lsheet_sel = (lsheet_sel + 1) % (ntcounts ? ntcounts : 1); }
-  if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_UP)) { sfx(SFX_TICK); lsheet_sel = (lsheet_sel + (ntcounts ? ntcounts : 1) - 1) % (ntcounts ? ntcounts : 1); }
-  if ((in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_SQUARE)) && lsheet_sel < ntcounts) {
-    char add[100];
-    snprintf(add, sizeof add, "%s%.*s", "", tcounts[lsheet_sel].len > 90 ? 90 : tcounts[lsheet_sel].len, tcounts[lsheet_sel].t);
-    size_t ql = strlen(query);
-    if (ql + strlen(add) + 2 < sizeof query) { if (ql) strcat(query, " "); strcat(query, add); }
-    sfx(SFX_TOGGLE);
-    lib_after_change();
-    sel = 0; scroll = 0;
-    lsheet = LS_NONE;
-  } else if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_CLOSE); lsheet = LS_FILTERS; lsheet_sel = 7; }
-  in.pressed = 0; in.tap = 0;
-}
-
 // ---------- editing one item (quick actions, the full view's details) ----------
+// An item's tags, in the keyboard. It holds 2,048 letters: with more than that, the last of them stay here, and come
+// back behind what was typed. The item by its number: another may have come in before it meanwhile
+static char *tags_past, tags_uid[24];
+static void item_tags_ask(int i) {
+  const LvItem *it = &vault.items[i];
+  size_t k = strlen(it->tags);
+  if (k > 2000) for (k = 2000; k && it->tags[k] != ' ';) k--;
+  char *first = strdup(it->tags), *past = strdup(it->tags + k);
+  if (first && past) {
+    first[k] = 0;
+    free(tags_past);
+    tags_past = past; past = NULL;
+    snprintf(tags_uid, sizeof tags_uid, "%s", it->uid);
+    ime_start(4, "Tags (separated by spaces)", first, 0);
+  } else no_memory();
+  free(first); free(past);
+}
+static int item_tags_put(const char *typed) {
+  char *t = NULL;
+  int ok = 0;
+  for (int i = 0; i < vault.n && tags_past; i++) {
+    if (strcmp(vault.items[i].uid, tags_uid)) continue;
+    if ((t = malloc(strlen(typed) + strlen(tags_past) + 2))) {
+      sprintf(t, "%s%s%s", typed, typed[0] && tags_past[0] && tags_past[0] != ' ' ? " " : "", tags_past);
+      ok = item_put(i, "tags", t);
+    } else no_memory();
+    break;
+  }
+  free(t);
+  free(tags_past); tags_past = NULL;
+  return ok;
+}
 static void set_int(int i, const char *col, int v) {
   char b[16];
   snprintf(b, sizeof b, "%d", v);
-  if (lv_item_set(&vault, i, col, b) == 0) edited_plain(); // (quality and nsfw only, here)
+  item_put(i, col, b); // (quality and nsfw only, here)
 }
 static void set_category(int i, int d) {
   if (vault.ncats < 1) return;
@@ -1096,7 +1126,7 @@ static void set_category(int i, int d) {
     c = (c + d + vault.ncats) % vault.ncats;
     if (vault.cat_counts[c] > 0 || c == vault.hot[i].cat) break;
   }
-  if (c != vault.hot[i].cat && lv_item_set(&vault, i, "category", vault.cats[c]) == 0) edited();
+  if (c != vault.hot[i].cat) item_put(i, "category", vault.cats[c]);
 }
 // (the Settings' delete-everything rows only: the first press arms it (3 s), the second does it.
 //  An item, or the chosen ones, are deleted at once)
@@ -1113,9 +1143,8 @@ static void library_shrank(void);
 static void delete_picked(void) {
   // (the list closed up at once; the index and the files moved by the saving thread: hundreds picked
   //  never hold the screen up)
-  int ok = 1; (void)(picked ? vault_drop_undo(picked, &ok) : 0); // (the pill that comes says how many, with its Undo)
-  sfx(ok ? SFX_DELETE : SFX_ERROR);
-  if (!ok) say("The index couldn't be written");
+  if (picked && vault_drop_undo(picked) < 0) return; // (the pill that comes says how many, with its Undo)
+  sfx(SFX_DELETE);
   selecting = 0;
   lsheet = LS_NONE;
   library_shrank();
@@ -1143,56 +1172,56 @@ static void library_shrank(void) {
   big_pref_item = -1; big_pref_bad = -1;
   int *to = lib_moves();
   const int n0 = tkeys, n1 = vault.n;
-  signed char *ts = calloc(n1 + 1, 1);
-  short *so = malloc((n1 + 1) * sizeof *so);
-  unsigned short *zh = calloc(n1 + 1, sizeof *zh);
-  unsigned char *fi = calloc(n1 + 1, 1);
+  signed char *ts = calloc(tcap + 1, 1); // (each has the room it had: a delete can be taken back)
+  short *so = malloc((tcap + 1) * sizeof *so);
+  volatile unsigned short *zh = calloc(tcap + 1, sizeof *zh);
+  unsigned char *fi = calloc(tcap + 1, 1);
   if (to && ts && so && zh && fi) {
-    for (int i = 0; i <= n1; i++) so[i] = -1;
+    for (int i = 0; i <= tcap; i++) so[i] = -1;
     for (int j = 0; j < n0; j++) if (to[j] >= 0) {
       const int i = to[j];
       ts[i] = tstate[j] == 1 ? (slot_of[j] >= 0 ? 2 : 0) : tstate[j]; // (asked for, and that's dropped: asked again)
       so[i] = slot_of[j]; zh[i] = tsize_h[j]; fi[i] = tfine[j];
     }
-    free(tstate); free(slot_of); free(tsize_h); free(tfine);
+    free(tstate); free(slot_of); free((void *)tsize_h); free(tfine);
     tstate = ts; slot_of = so; tsize_h = zh; tfine = fi;
 #define MOVED(i) ((i) >= 0 && (i) < n0 ? to[i] : -1)
     for (int k = 0; k < TRAY_PICS; k++) lib_tray.p[k].item = MOVED(lib_tray.p[k].item);
     for (int c = 0; c < 2; c++) { bigc_item[c] = MOVED(bigc_item[c]); bigc_near[c] = -1; }
     big_item = MOVED(big_item); lib_pop_item = MOVED(lib_pop_item);
 #undef MOVED
+    int w = 0; // (what's shown too: a search may still be going on over it)
+    for (int k = 0; k < nshown; k++) if (shown[k] < n0 && to[shown[k]] >= 0) shown[w++] = to[shown[k]];
+    nshown = w;
   } else { // (not known, or no memory: all of it from the start)
-    free(ts); free(so); free(zh); free(fi);
-    for (int i = 0; i <= n1 && i <= n0; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
-    if (n1 > n0) { // (never yet: a delete taken back has the room it had)
-      ts = realloc(tstate, n1 + 1); if (ts) { tstate = ts; memset(ts, 0, n1 + 1); }
-      so = realloc(slot_of, (n1 + 1) * sizeof *so); if (so) { slot_of = so; for (int i = 0; i <= n1; i++) so[i] = -1; }
-      zh = realloc(tsize_h, (n1 + 1) * sizeof *zh); if (zh) { tsize_h = zh; memset(zh, 0, (n1 + 1) * sizeof *zh); }
-      fi = realloc(tfine, n1 + 1); if (fi) { tfine = fi; memset(fi, 0, n1 + 1); }
-    }
+    free(ts); free(so); free((void *)zh); free(fi);
+    for (int i = 0; i <= tcap; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
     tray_forget(&lib_tray);
     for (int c = 0; c < 2; c++) bigc_item[c] = -1;
     big_item = -1; lib_pop_item = -1;
+    nshown = 0;
   }
+  comics_moved(to, n0);
+  const int known = to != NULL && comic_n >= 0;
   free(to);
   item_keys(0);
   pthread_mutex_unlock(&mx);
   for (int c = 0; c < 2; c++) if (bigc_item[c] < 0) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; }
   stage_drop(&big_in.s); fine_drop(&vfine);
   if (big_item < 0) { release_tex(big_tex); big_tex = NULL; }
-  if (picked) memset(picked, 0, vault.n + 1);
-  npicked = 0;
-  lib_after_change();
+  picks_clear();
+  // (only gone ones: what's left is in its order as it was. Not when a book may need another cover, or one's back)
+  if (n1 < n0 && known && !comic_due && !book_shelf && !shown_custom) { lhero_build(); lgrid_build(); if (sel >= nshown) sel = nshown ? nshown - 1 : 0; }
+  else lib_after_change();
 }
 static int delete_item(int i) {
   unsigned char *drop = i >= 0 && i < vault.n ? calloc(vault.n + 1, 1) : NULL;
   if (!drop) { sfx(SFX_ERROR); say("It couldn't be deleted"); return -1; }
   drop[i] = 1;
   // (index.csv, then the file into _trash, by the saving thread: the screen goes on)
-  int ok = 1;
-  vault_drop_undo(drop, &ok); // (a few seconds with an Undo, first)
+  const int n = vault_drop_undo(drop); // (a few seconds with an Undo, first)
   free(drop);
-  if (!ok) say("The change couldn't be written to the card");
+  if (n < 0) return -1;
   sfx(SFX_DELETE);
   library_shrank();
   return 0;
@@ -1276,8 +1305,7 @@ static void draw_quick_sheet(void) {
   if (d && lsheet_sel == Q_CAT) { sfx(SFX_TOGGLE); set_category(i, d); }
   if ((in.pressed & SCE_CTRL_CROSS) || act) {
     if (lsheet_sel == Q_SELECT) {
-      if (!picked) picked = calloc(vault.n + 64, 1);
-      if (picked) { selecting = 1; picked[i] = 1; npicked = 1; sfx(SFX_SELECT); }
+      if (pick_start(i)) sfx(SFX_SELECT);
       lsheet = LS_NONE;
       save_edits_now();
     } else if (lsheet_sel == Q_DELETE) {
@@ -1293,6 +1321,23 @@ static void draw_quick_sheet(void) {
   in.pressed = 0; in.tap = 0;
 }
 
+// one value for all the ones chosen, and what became of it
+static void batch_done(int short_of, const char *done) {
+  save_edits_now();
+  sfx(short_of ? SFX_ERROR : SFX_DONE);
+  char m[200];
+  if (short_of) { snprintf(m, sizeof m, "Not enough memory: %d of them stayed as they were", short_of); say(m); }
+  else say(done);
+  lib_after_change();
+}
+static void batch_put(const char *col, const char *to, const char *done) {
+  int short_of = 0;
+  for (int i = 0; i < vault.n; i++) {
+    if (!picked || !picked[i]) continue;
+    if (lv_item_set(&vault, i, col, to) == 0) edited(); else short_of++;
+  }
+  batch_done(short_of, done);
+}
 // what to do with the ones chosen
 static void draw_batch_sheet(void) {
   enum { B_STARS, B_LEVEL, B_CAT, B_TAG, B_HEART, B_COLL, B_SHOW, B_ALL, B_DELETE, B_N };
@@ -1343,19 +1388,18 @@ static void draw_batch_sheet(void) {
     }
     else if (lsheet_sel == B_ALL) {
       int all = npicked < nshown;
-      if (picked) memset(picked, 0, vault.n + 1);
-      npicked = 0;
+      picks_clear();
       if (all && picked) for (int k = 0; k < nshown; k++) { picked[shown[k]] = 1; npicked++; }
       sfx_toggle(all);
     }
     else if (lsheet_sel == B_SHOW) {
       // (the chosen ones, as the list, for the slideshow: the Library's own back when it ends)
       int n = 0;
-      for (int k = 0; k < nshown; k++) if (picked[shown[k]]) shown[n++] = shown[k];
+      for (int k = 0; k < nshown; k++) if (picked && picked[shown[k]]) shown[n++] = shown[k];
       if (n) {
         nshown = n; shown_custom = 1;
-        grid_build(&lgrid, nshown, lib_aspect);
-        selecting = 0; memset(picked, 0, vault.n + 1); npicked = 0;
+        lgrid_build();
+        selecting = 0; picks_clear();
         lsheet = LS_NONE;
         sfx(SFX_SLIDESHOW);
         open_viewer(0, 1);
@@ -1366,16 +1410,10 @@ static void draw_batch_sheet(void) {
     else if (lsheet_sel == B_DELETE) {
       delete_picked();
     } else {
-      for (int i = 0; i < vault.n; i++) {
-        if (!picked || !picked[i]) continue;
-        if (lsheet_sel == B_STARS) set_int(i, "quality", stars_v);
-        if (lsheet_sel == B_LEVEL) set_int(i, "nsfw", level_v);
-        if (lsheet_sel == B_CAT && vault.ncats) { if (lv_item_set(&vault, i, "category", vault.cats[cat_v % vault.ncats]) == 0) edited(); }
-      }
-      save_edits_now();
-      sfx(SFX_DONE);
-      say("Done");
-      lib_after_change();
+      char to[16];
+      snprintf(to, sizeof to, "%d", lsheet_sel == B_STARS ? stars_v : level_v);
+      if (lsheet_sel != B_CAT) batch_put(lsheet_sel == B_STARS ? "quality" : "nsfw", to, "Done");
+      else if (vault.ncats) batch_put("category", vault.cats[cat_v % vault.ncats], "Done");
     }
   }
   if (in.pressed & SCE_CTRL_CIRCLE) sheet_close();
@@ -1384,19 +1422,17 @@ static void draw_batch_sheet(void) {
 // the collection typed for all the chosen ones (an album: Library > the album filter)
 static void batch_collection(const char *name) {
   if (!name || !name[0]) return;
-  int n = 0;
-  for (int i = 0; i < vault.n; i++) if (picked && picked[i] && lv_item_set(&vault, i, "collection", name) == 0) { edited(); n++; }
-  save_edits_now();
-  sfx(SFX_DONE);
-  char m[160]; snprintf(m, sizeof m, "%d put in \u201c%.100s\u201d", n, name); say(m);
-  lib_after_change();
+  char m[500]; snprintf(m, sizeof m, "%d put in \u201c%s\u201d", npicked, name);
+  batch_put("collection", name, m);
 }
 // the tag typed for all the chosen ones
 static void batch_add_tag(const char *tag) {
-  char clean[96];
-  int n = 0;
-  for (const char *p = tag; *p && n < 94; p++) clean[n++] = *p == ' ' ? '_' : *p;
-  clean[n] = 0;
+  char clean[400];
+  snprintf(clean, sizeof clean, "%s", tag);
+  lv_utf8_whole(clean);
+  for (char *p = clean; *p; p++) if (*p == ' ') *p = '_';
+  const size_t n = strlen(clean);
+  int short_of = 0;
   if (!n) return;
   LvSearch one;
   lv_search_compile(clean, &one); // (once, not once an item: a thousand chosen were a thousand compiles)
@@ -1405,14 +1441,11 @@ static void batch_add_tag(const char *tag) {
     const char *t = vault.items[i].tags;
     if (lv_search_match(&one, &vault.items[i]) && strstr(t, clean)) continue; // (has it)
     char *nt = malloc(strlen(t) + n + 2);
-    if (!nt) continue;
-    sprintf(nt, "%s%s%s", t, t[0] ? " " : "", clean);
-    if (lv_item_set(&vault, i, "tags", nt) == 0) edited();
+    if (nt) sprintf(nt, "%s%s%s", t, t[0] ? " " : "", clean);
+    if (nt && lv_item_set(&vault, i, "tags", nt) == 0) edited(); else short_of++;
     free(nt);
   }
-  save_edits_now();
-  sfx(SFX_DONE);
-  say("Tag added");
+  batch_done(short_of, "Tag added");
 }
 
 // ---------- in the grid: holding, selecting ----------

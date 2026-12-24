@@ -50,10 +50,10 @@ static int bk_own, ro_in_book; // (it has its own; the options were opened from 
 static void bk_open(const char *title) {
   snprintf(bk_title, sizeof bk_title, "%s", title ? title : "");
   bk_own = 0;
-  if (bk_title[0]) saver_flush(); // (a setup just changed for another book: written first)
-  FILE *f = bk_title[0] ? fopen(BOOK_MODES, "r") : NULL;
+  Lines f = {0};
+  if (bk_title[0]) f = kept_lines(BOOK_MODES);
   char ln[320];
-  while (f && fgets(ln, sizeof ln, f)) {
+  while (line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *t = strrchr(ln, '\t'); if (!t) continue; *t = 0; int sp = atoi(t + 1);
     char *u = strrchr(ln, '\t'); if (!u) continue; *u = 0; int dir = atoi(u + 1);
@@ -61,21 +61,21 @@ static void bk_open(const char *title) {
     if (strcmp(ln, bk_title)) continue;
     bk.cmode = mode == 1; bk.cdir = dir == 1; bk.cspread = sp >= 0 && sp <= 2 ? sp : 0; bk_own = 1;
   }
-  if (f) fclose(f);
+  lines_end(&f);
 }
 static void bk_save(void) {
   if (!bk_title[0]) return;
   MemF m = {0};
-  FILE *f = fopen(BOOK_MODES, "r");
+  Lines f = kept_lines(BOOK_MODES);
   char ln[320];
-  int kept = 0;
-  while (f && fgets(ln, sizeof ln, f) && kept < 400) { // (the newest 400 books)
+  int had = 0;
+  while (had < 400 && line_next(&f, ln, sizeof ln)) { // (the newest 400 books)
     char key[320]; snprintf(key, sizeof key, "%s", ln);
     char *t = strchr(key, '\t'); if (!t) continue; *t = 0;
     if (!strcmp(key, bk_title)) continue;
-    mf_printf(&m, "%s", ln); kept++;
+    mf_printf(&m, "%s", ln); had++;
   }
-  if (f) fclose(f);
+  lines_end(&f);
   char clean[200]; snprintf(clean, sizeof clean, "%s", bk_title);
   for (char *c = clean; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
   MemF all = {0};

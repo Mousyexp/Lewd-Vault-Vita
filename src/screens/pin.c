@@ -72,13 +72,10 @@ static void pin_forget(void) { // (no digits left in memory)
   else { memset(pin_job.typed, 0, sizeof pin_job.typed); pin_job.state = 0; }
   pthread_mutex_unlock(&pin_job.m);
 }
-static void pin_save(void) {
-  FILE *f = fopen(DATA "/pin.txt.part", "w");
-  if (!f) return;
-  fprintf(f, "%d\n%d\n%s\n%s\n%s\n%s\n%d\n%lld\n%d\n%d\n", pin.on, pin.on_wake, pin.hash, pin.salt, pin.decoy_hash, pin.decoy_vault, pin.wrong, pin.wrong_at, pin.len, pin.decoy_len);
-  fclose(f);
-  sceIoRemove(DATA "/pin.txt");
-  sceIoRename(DATA "/pin.txt.part", DATA "/pin.txt");
+static void pin_save(void) { // (by the writer; no other digits are tried until it's on the card: pin_answer)
+  MemF f = {0};
+  mf_printf(&f, "%d\n%d\n%s\n%s\n%s\n%s\n%d\n%lld\n%d\n%d\n", pin.on, pin.on_wake, pin.hash, pin.salt, pin.decoy_hash, pin.decoy_vault, pin.wrong, pin.wrong_at, pin.len, pin.decoy_len);
+  file_save(DATA "/pin.txt", &f);
 }
 // (a whole line, whatever the room: a hash that fills its buffer mustn't leave its newline for the next)
 static void pin_line(FILE *f, char *o, size_t cap) {
@@ -89,7 +86,8 @@ static void pin_line(FILE *f, char *o, size_t cap) {
   snprintf(o, cap, "%s", b);
 }
 static void pin_load(void) {
-  FILE *f = fopen(DATA "/pin.txt", "r");
+  FILE *f = app_open(DATA "/pin.txt", "r");
+  if (!f) { lv_write_mend(DATA "/pin.txt"); f = app_open(DATA "/pin.txt", "r"); } // (a write of it cut short: the lock as it was)
   if (!f) return;
   char b[600];
   pin_line(f, b, sizeof b); pin.on = atoi(b);
@@ -150,7 +148,7 @@ static void pin_try(void) {
 static void pin_answer(void) {
   char h[65];
   if (!pin_asked[0] || pin_ok_kind) return;
-  if (!pin_hash_of(pin_asked, h)) { live(); return; }
+  if (!pin_hash_of(pin_asked, h) || !saver_idle()) { live(); return; } // (the last wrong one's on the card first: the app closed then doesn't undo it)
   pin_asked[0] = 0;
   const int kind = pin_right(h);
   if (!kind) {
@@ -178,13 +176,12 @@ static void pin_finish(void) {
     decoy_session = 1;
     if (pin.decoy_vault[0] && lv_is_vault(pin.decoy_vault)) { open_vault(pin.decoy_vault); return; }
     screen = S_PICK;
-    find_vaults();
+    find_vaults_soon(0);
     return;
   }
   if (decoy_session) {
     // (the real PIN after a decoy: back to the real vault)
     decoy_session = 0;
-    find_vaults();
     if (cfg.vault[0] && lv_is_vault(cfg.vault)) { open_vault(cfg.vault); return; }
   }
   if (pin.wrong) {
@@ -199,7 +196,6 @@ static void pin_finish(void) {
   }
   if (pin_return < 0 || pin_return == S_PIN) {
     // the app starting: now the vault (the one the LiveArea asked for, if it did)
-    find_vaults();
     open_start_vault();
   } else screen = pin_return;
 }
@@ -484,7 +480,7 @@ static void draw_stats(void) {
   GROUP_AS(flipping, grp_with(dir * 60 * (1 - cv_out3(fu)), 0, 1, 0, 0, cv_out2(fu)));
   if (ach_page) {
     // the achievements (app/achievements.c's list: those it shows here), a badge each, lit once reached, else a bar to it
-    if (anew || opened_at == now_at()) ach_compute();
+    if (loaded_vault && (aw.on || ach_stale())) ach_step(3000); // (a big vault's take a few frames)
     int idx[32], NA = 0;
     for (int k = 0; k < NACH && NA < 32; k++) if (ACH[k].page) idx[NA++] = k;
     const int cols = 5, cw = 172, chh = 122, gx = 30, gy = 70;

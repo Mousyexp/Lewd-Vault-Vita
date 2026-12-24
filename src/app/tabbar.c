@@ -56,8 +56,8 @@ static void draw_onboarding(void);
 static unsigned tab_again_at; // (the tab already chosen pressed again: when)
 static int stats_back = S_SETTINGS; // (where ○ goes from Your stats: the Library's corner, or Settings)
 static int browser_screen = S_WEB; // (the Browser tab: back to whichever of its screens was last open)
-static int tab_of_screen(void) {
-  switch (screen) {
+static int tab_of(int s) {
+  switch (s) {
     case S_LIBRARY: case S_FAVS: return 0;
     case S_WEB: case S_VIDEOS: case S_MANGA: return 1;
     case S_SHOW: return 2;
@@ -81,7 +81,7 @@ static void draw_bar(void) {
   sheen(px, py, pw, ph, ph / 2, 0, 0.6f, 20); // (the light along its top)
   static const char *labels[] = {"Library", "Browser", "Slideshow", "Settings"};
   static const char *icons[][2] = {{"library", "library_fill"}, {"compass", "compass_fill"}, {"play", "play_fill"}, {"gear", "gear_fill"}};
-  const int sel_tab = tab_of_screen();
+  const int sel_tab = tab_of(screen);
   // The chosen tab's capsule goes to it on two springs, its front edge the stronger: it stretches on the way and
   // settles to its size there. (In tabs, not pixels: it shrinks with the pill and never lags outside it.) Gone
   // from the bar's tabs (Your stats), it closes on itself, and opens again where the bar is taken up.

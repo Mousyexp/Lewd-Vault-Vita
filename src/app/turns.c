@@ -2,7 +2,7 @@
 // what the screen showed last.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 #include <psp2/kernel/dmac.h>
-static int tab_of_screen(void); // (tabbar.c)
+static int tab_of(int s); // (tabbar.c)
 
 // ---------- what was on the screen, copied ----------
 // The frame the display was given last (a whole one, the GPU done with it, and not drawn into again before this
@@ -20,7 +20,7 @@ static vita2d_texture *grab_rows(int y0, int y1) {
   for (int k = 0; k < 2 && !g; k++) if (!grabs[k].busy && (!grabs[k].mem || drawn_no - grabs[k].used > 2)) g = &grabs[k];
   if (!g) return NULL;
   if (g->mem && vita2d_texture_get_width(g->mem) != on.pitch) { free_later(g->mem); g->mem = NULL; }
-  if (!g->mem && !(g->mem = tex_new(on.pitch, H))) return NULL;
+  if (!g->mem && !(g->mem = tex_raw(on.pitch, H))) return NULL;
   if (y0 < 0) y0 = 0;
   if (y1 > H) y1 = H;
   const uint32_t *from = on.base;
@@ -53,7 +53,7 @@ static void old_part(vita2d_texture **was, float u, float dx, float x, float y, 
 // thread it was two frames lost just as a window began to open) and comes up under the window a moment after the dim.
 #define BLUR_W 240
 #define BLUR_H 136
-static struct { pthread_mutex_t m; pthread_cond_t c; int th, state; const uint32_t *src; size_t pitch; vita2d_texture *from; uint32_t *out; } blur_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, NULL, 0, NULL, NULL}; // (state: 1 to do, 2 being done, 3 done)
+static struct { pthread_mutex_t m; pthread_cond_t c; int th; volatile int state; const uint32_t *src; size_t pitch; vita2d_texture *from; uint32_t *out; } blur_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, NULL, 0, NULL, NULL}; // (state: 1 to do, 2 being done, 3 done)
 static vita2d_texture *blur_tex, *blur_two[2];
 static unsigned blur_last, blur_at, dim_last; // (the backdrop: when it was last drawn, and when the blur in it came; when a plain dim was)
 // (a quarter each way, four pixels of each 4x4 block averaged; three box passes across and three down come out as a
@@ -108,11 +108,11 @@ static void *blur_main(void *arg) {
     pthread_mutex_unlock(&blur_job.m);
     blur_make(blur_job.src, blur_job.pitch, blur_job.out);
     pthread_mutex_lock(&blur_job.m);
-    blur_job.state = 3;
+    flag_set(blur_job.state, 3);
   }
   return NULL;
 }
-static int blur_state(void) { pthread_mutex_lock(&blur_job.m); int s = blur_job.state; pthread_mutex_unlock(&blur_job.m); return s; }
+static int blur_state(void) { return flag_get(blur_job.state); }
 // (each frame: a blur that's done goes into its picture, 128 KB)
 static void blur_take(void) {
   if (!blur_job.th || blur_state() != 3) return;
@@ -125,7 +125,7 @@ static void blur_take(void) {
     blur_tex = *t; blur_at = now_at();
   }
   grab_of(blur_job.from)->busy = 0;
-  pthread_mutex_lock(&blur_job.m); blur_job.state = 0; pthread_mutex_unlock(&blur_job.m);
+  flag_set(blur_job.state, 0); // (its thread waits for a 1)
 }
 // (the copy it's made from back, when there is a new one)
 static vita2d_texture *blur_snap(void) {
@@ -296,7 +296,6 @@ static int page_depth(int s) {
   }
   return 1;
 }
-static int tab_of(int s) { const int keep = screen; screen = s; const int t = tab_of_screen(); screen = keep; return t; }
 static void turn_start(int from, int to) {
   turn.at = 0; turn.old = NULL; turn.bare = 0;
   const int own = turn_own;

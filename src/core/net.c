@@ -444,7 +444,8 @@ int lv_net_idle(const char *url) {
   return n;
 }
 
-struct LvHttp { int later, passing; char referer[512]; };
+struct LvHttp { int later, passing; char referer[512], why[LV_WHY]; };
+char *lv_http_why(LvHttp *h) { static char none[LV_WHY]; return h ? h->why : none; }
 int lv_http_passing(const LvHttp *h) { return h && h->passing; }
 void lv_http_set_referer(LvHttp *h, const char *url) { if (h) snprintf(h->referer, sizeof h->referer, "%s", url ? url : ""); }
 volatile int lv_net_watching;
@@ -547,7 +548,7 @@ static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   return r;
 }
 // (the bytes behind each progress pointer: a transfer's size and how far, for those who show it)
-static struct { volatile float *p; volatile int64_t now, total; } prog_bytes[4];
+static struct { volatile float *volatile p; volatile int64_t now, total; } prog_bytes[4];
 void lv_http_progress_bytes(volatile float *p, int64_t *now, int64_t *total) {
   *now = *total = 0;
   for (int k = 0; k < 4; k++) if (prog_bytes[k].p == p) { *now = prog_bytes[k].now; *total = prog_bytes[k].total; return; }

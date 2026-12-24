@@ -30,10 +30,9 @@ static int nlooks, looks_read;
 static void looks_load(void) {
   if (looks_read) return;
   looks_read = 1;
-  FILE *fp = fopen(LOOKS_FILE, "r");
-  if (!fp) return;
+  Lines f = kept_lines(LOOKS_FILE);
   char ln[600];
-  while (nlooks < 32 && fgets(ln, sizeof ln, fp)) {
+  while (nlooks < 32 && line_next(&f, ln, sizeof ln)) {
     int d, c, n = 0;
     if (sscanf(ln, "%d\t%d\t%n", &d, &c, &n) != 2 || !n) continue;
     char *p = ln + n;
@@ -44,14 +43,12 @@ static void looks_load(void) {
     looks[nlooks].c = c >= 0 && c < NLC ? c : 0;
     nlooks++;
   }
-  fclose(fp);
+  lines_end(&f);
 }
 static void looks_save(void) {
-  FILE *fp = fopen(LOOKS_FILE ".tmp", "w");
-  if (!fp) return;
-  for (int k = 0; k < nlooks; k++) fprintf(fp, "%d\t%d\t%s\n", looks[k].d, looks[k].c, looks[k].path);
-  int ok = fclose(fp) == 0;
-  if (ok) { sceIoRemove(LOOKS_FILE); sceIoRename(LOOKS_FILE ".tmp", LOOKS_FILE); }
+  MemF f = {0};
+  for (int k = 0; k < nlooks; k++) mf_printf(&f, "%d\t%d\t%s\n", looks[k].d, looks[k].c, looks[k].path);
+  file_save(LOOKS_FILE, &f);
 }
 // (the vault's entry, made when asked to: a vault never given a look has the classic one in the accent)
 static int look_of(const char *path, int make) {
@@ -87,7 +84,7 @@ static unsigned look_born;
 static void look_close(void) { look_open = -1; looks_save(); sfx(SFX_CLOSE); }
 static void look_show(int k) { look_open = k; look_row = 0; look_born = now_at(); sfx(SFX_OPEN); }
 static void draw_look(void) {
-  int k = look_of(found[look_open], 1), untr = lv_is_untraceable(found[look_open]);
+  int k = look_of(found[look_open], 1), untr = found_locked[look_open];
   enum { a = 255 };
   const int pw = 600, ph = 370, px = (W - pw) / 2, py = (H - ph) / 2;
   WINDOW(121, GO_BACK, px, py, pw, ph);
@@ -325,15 +322,12 @@ static void draw_pick(void) {
       pad_badge(40 + dw - 30, fy + 26, 13, PB_SQUARE, a);
     }
     if (go_drive) { sfx(SFX_OPEN); open_drive(S_PICK); return; }
-    if (go_pc) { born = frame_no > 10 ? frame_no - 10 : 1; find_vaults(); if (!nfound) say("Still no vault in ux0:data/LewdVault/"); return; }
+    if (go_pc) { born = frame_no > 10 ? frame_no - 10 : 1; find_vaults_soon(1); return; }
     if (go_new) {
-      const char *why = NULL;
-      static const char NEWV[] = "ux0:data/LewdVault/My Vault";
-      if (lv_vault_create(NEWV, &why) != 0) { sfx(SFX_ERROR); say(why ? why : "It couldn't be made"); find_vaults(); return; }
       sfx(SFX_SELECT);
-      say("Your vault is ready: save things into it from the Browser and Comics");
-      find_vaults();
-      open_vault(NEWV);
+      open_vault("ux0:data/LewdVault/My Vault");
+      load_first = LOAD_MAKE;
+      screen = S_UNLOCKING;
       return;
     }
     return;
@@ -352,7 +346,7 @@ static void draw_pick(void) {
     // (its folder: tapped, the look chooser; before the row's own press takes the tap)
     if (look_open < 0 && hit(40, y, 60, 56)) { pick_sel = k; look_show(k); in.tap = 0; }
     int go = ob_press3d(&b_rows[k], x, y, W - 80, 56, on ? 2 : 0, a, on && age > 16, &fy);
-    int untr = lv_is_untraceable(found[k]);
+    int untr = found_locked[k];
     vault_folder(found[k], x + 34, fy + 28, cv_back(e), 0, untr, a);
     const char *nm = strrchr(found[k], '/');
     text_fit(x + 66, fy + 25, with_alpha(TEXT, a), 20, nm ? nm + 1 : found[k], W - 280);

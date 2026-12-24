@@ -61,7 +61,9 @@ int lv_pc_apply(LvPcSent *s, LvVault *v, int most) {
   for (; most > 0 && s->at < s->nedits; most--, s->at++) {
     const LvPcEdit *e = &s->edit[s->at];
     const int i = lv_ids_find(&s->ids, v, e->id);
-    if (i >= 0 && lv_item_set(v, i, e->col, e->val) == 0) s->edits++;
+    if (i < 0) continue;
+    lv_oom = 0;
+    if (lv_item_set(v, i, e->col, e->val) == 0) s->edits++; else if (lv_oom) s->bad = 1; // (or a detail this vault doesn't have)
   }
   for (; most > 0 && s->at < s->nedits + s->ncounts; most--, s->at++) {
     const LvPcCount *c = &s->count[s->at - s->nedits];
@@ -75,6 +77,7 @@ int lv_pc_apply(LvPcSent *s, LvVault *v, int most) {
 unsigned char *lv_pc_drop(LvPcSent *s, const LvVault *v) {
   unsigned char *d = s->ngone ? calloc(v->n + 1, 1) : NULL;
   int n = 0;
+  s->bad |= s->ngone && !d;
   for (int k = 0; d && k < s->ngone; k++) {
     const int i = lv_ids_find(&s->ids, v, s->gone[k]);
     if (i >= 0) { d[i] = 1; n++; }

@@ -75,7 +75,7 @@ static int tray_put(Tray *t, int item, const LvPixels *px, int ah, int coarse) {
     }
     if (!t->sheet[s]) {
       if (t->nosheet_at && frame_no - t->nosheet_at < 300) { o = SHEET_BYTES; continue; }
-      t->sheet[s] = tex_new(SHEET_PX, SHEET_PX);
+      t->sheet[s] = tex_raw(SHEET_PX, SHEET_PX);
       if (!t->sheet[s]) { t->nosheet_at = frame_no ? frame_no : 1; o = SHEET_BYTES; continue; }
     }
     unsigned past = 0;

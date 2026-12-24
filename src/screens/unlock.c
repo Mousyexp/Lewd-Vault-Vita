@@ -40,7 +40,7 @@ static void draw_locked(void) {
   }
 #endif
   if (!ime_open && ((in.pressed & SCE_CTRL_CROSS) || hit(cx - 140, 330, 280, 52))) ime_start(1, "Vault password", "", 1);
-  if (!ime_open && ((in.pressed & SCE_CTRL_CIRCLE) || hit(cx - 140, 396, 280, 44))) { find_vaults(); screen = S_PICK; }
+  if (!ime_open && ((in.pressed & SCE_CTRL_CIRCLE) || hit(cx - 140, 396, 280, 44))) { find_vaults_soon(0); screen = S_PICK; }
 }
 // ----- the loading screen: at start (while the vault opens behind it) and while a vault unlocks -----
 static vita2d_texture *splash_tex;

@@ -15,16 +15,15 @@ static void lib_locate(const char *page) {
 // is searched first), and to the front of this list.
 static void otag_load(void) {
   otag_n = 0;
-  FILE *f = fopen(DATA "/own_tags.txt", "r");
+  Lines f = kept_lines(DATA "/own_tags.txt");
   char l[64];
-  while (f && otag_n < 40 && fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; if (l[0]) snprintf(otag_list[otag_n++], 48, "%s", l); }
-  if (f) fclose(f);
+  while (otag_n < 40 && line_next(&f, l, sizeof l)) { l[strcspn(l, "\r\n")] = 0; if (l[0]) snprintf(otag_list[otag_n++], 48, "%s", l); }
+  lines_end(&f);
 }
 static void otag_save(void) {
-  FILE *f = fopen(DATA "/own_tags.txt", "w");
-  if (!f) return;
-  for (int k = 0; k < otag_n; k++) fprintf(f, "%s\n", otag_list[k]);
-  fclose(f);
+  MemF f = {0};
+  for (int k = 0; k < otag_n; k++) mf_printf(&f, "%s\n", otag_list[k]);
+  file_save(DATA "/own_tags.txt", &f);
 }
 static void otag_add(const char *t) { // (a new one: picked, at the front)
   char c[48]; size_t j = 0;

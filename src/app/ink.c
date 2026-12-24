@@ -35,8 +35,7 @@ static int ink_make_page(int p) {
   vita2d_texture_set_alloc_memblock_type(was);
   if (!t) return 0;
   vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  ink_page[p].t = t; ink_page[p].px = vita2d_texture_get_datap(t); ink_page[p].stride = vita2d_texture_get_stride(t);
-  memset(ink_page[p].px, 0, (size_t)ink_page[p].stride * INK_PX);
+  ink_page[p].t = t; ink_page[p].px = vita2d_texture_get_datap(t); ink_page[p].stride = vita2d_texture_get_stride(t); // (it comes cleared)
   return 1;
 }
 // (as a frame begins, before anything is drawn: the page in use nearly full, the other one is begun)
@@ -100,12 +99,20 @@ static vita2d_texture_vertex *ink_quad(vita2d_texture_vertex *v, float x0, float
 // sharp in one letter and smeared over two pixels in the next). Whole pixels alone would make small text thin
 // and some sizes bold: what a stroke has lost by it, or gained, is put back or taken off on its right side.
 static FT_Library ink_ft; static int ink_fitted;
-static struct { const char *path; FT_Face face; int size, tried; float weight; } ink_font[2] = {{"app0:font.ttf"}, {"app0:script.ttf"}}; // (DejaVu Sans; Great Vibes, for the titles in script)
+static struct { const char *path; FT_Face face; int size, tried; float weight; uint8_t *mem; size_t n; int st; } ink_font[2] = {{"app0:font.ttf"}, {"app0:script.ttf"}}; // (DejaVu Sans; Great Vibes, for the titles in script. st: 1 its file's being read, 2 it's in mem)
+static void ink_read(int f) { // (kept: the letters are read from there. One thread reads it, another that wants it waits)
+  int none = 0;
+  if (!__atomic_compare_exchange_n(&ink_font[f].st, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { while (flag_get(ink_font[f].st) != 2) sceKernelDelayThread(500); return; }
+  ink_font[f].mem = lv_read_all(ink_font[f].path, NULL, &ink_font[f].n);
+  flag_set(ink_font[f].st, 2);
+}
+static void ink_ahead(void) { ink_read(1); } // (as the app starts, off the drawing thread: the titles')
 static FT_Face ink_face(int f, int size) {
   if (!ink_font[f].tried) {
     ink_font[f].tried = 1;
-    size_t n = 0;
-    uint8_t *mem = lv_read_all(ink_font[f].path, NULL, &n); // (kept: the letters are read from there)
+    ink_read(f);
+    uint8_t *mem = ink_font[f].mem;
+    const size_t n = ink_font[f].n;
     if (!ink_ft && !FT_Init_FreeType(&ink_ft)) { FT_UInt v = 35; ink_fitted = !FT_Property_Set(ink_ft, "truetype", "interpreter-version", &v); }
     if (!mem || !ink_ft || FT_New_Memory_Face(ink_ft, mem, (FT_Long)n, 0, &ink_font[f].face)) { LOG("no font: %s\n", ink_font[f].path); free(mem); ink_font[f].face = NULL; }
   }

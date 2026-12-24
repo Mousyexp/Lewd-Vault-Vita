@@ -7,41 +7,48 @@
 static int ROW_H = 168; // (the card size in Filters changes it)
 #define JMARGIN 8
 typedef struct { float x, y, w, h; } Rect;
-typedef struct { Rect *r; short *row; int n, cap; float height; unsigned built; } Grid; // (built: one more each time it's laid out)
+typedef struct { Rect *r; short *row; float *shape; int n, cap; float height; unsigned built; } Grid; // (built: one more each time it's laid out)
 static float clamp_aspect(float a) { return !(a > 0) ? 0.75f : a < 0.5f ? 0.5f : a > 2.0f ? 2.0f : a; }
-static float grid_lpad; // (room kept at the left: the Library's scroll bar)
+static float grid_lpad, grid_tpad; // (room kept at the left; and at the top, for the Library's rows over it)
 static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
   g->built++;
   if (n + 1 > g->cap) {
     int cap = n + 64;
     Rect *r = realloc(g->r, cap * sizeof *r);
     short *rw = realloc(g->row, cap * sizeof *rw);
+    float *sh = realloc(g->shape, cap * sizeof *sh);
     if (r) g->r = r;
     if (rw) g->row = rw;
-    if (!r || !rw) { g->n = 0; g->height = 0; return; }
+    if (sh) g->shape = sh;
+    if (!r || !rw || !sh) { g->n = 0; g->height = 0; return; }
     g->cap = cap;
   }
   g->n = n;
-  float avail = W - 2 * JMARGIN - grid_lpad;
+  // (a vault of 10,000: each one's shape looked at once, and whole pixels by a cast, everything being positive)
+  float *const sh = g->shape;
+  for (int j = 0; j < n; j++) sh[j] = clamp_aspect(aspect(j));
+  const float avail = W - 2 * JMARGIN - grid_lpad, rh = ROW_H;
   int k = 0, row = 0;
-  float y = 0;
+  float y = grid_tpad;
   while (k < n) {
     int start = k;
     float sum = 0;
     while (k < n) {
-      float a = clamp_aspect(aspect(k));
-      if (k > start && (sum + a) * ROW_H + (k - start) * GAP > avail) break;
+      const float a = sh[k];
+      if (k > start && (sum + a) * rh + (k - start) * GAP > avail) break;
       sum += a;
       k++;
     }
     float h = (avail - (k - start - 1) * GAP) / sum;
-    if (k >= n && h > ROW_H) h = ROW_H; // (the last row isn't stretched)
-    if (h > ROW_H * 1.25f) h = ROW_H * 1.25f;
-    float x = JMARGIN + grid_lpad, hh = floorf(h + 0.5f);
+    if (k >= n && h > rh) h = rh; // (the last row isn't stretched)
+    if (h > rh * 1.25f) h = rh * 1.25f;
+    float x = JMARGIN + grid_lpad + 0.5f;
+    const float hh = (int)(h + 0.5f);
+    const short rw = (short)(row < 32767 ? row : 32767);
     for (int j = start; j < k; j++) {
-      float w = clamp_aspect(aspect(j)) * h, x0 = floorf(x + 0.5f), x1 = floorf(x + w + 0.5f);
+      const float w = sh[j] * h, x0 = (int)x, x1 = (int)(x + w);
       g->r[j] = (Rect){x0, y, x1 - x0, hh};
-      g->row[j] = (short)(row < 32767 ? row : 32767);
+      g->row[j] = rw;
       x += w + GAP;
     }
     y += hh + GAP;

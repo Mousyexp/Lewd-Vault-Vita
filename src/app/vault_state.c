@@ -15,11 +15,9 @@ static const char *SORTS[] = {"Newest", "Oldest", "Most viewed", "Top rated", "M
 #define NSORTS 11
 // ----- storage: what the app takes on the card (the vault's files, and its own data: caches, offline
 // comics, the video being played), measured on a thread; each item's size kept for "Largest files" -----
-static int64_t *item_bytes; static int item_bytes_n;
-static volatile int store_state; // 0 not measured, 1 measuring, 2 done
+static volatile int store_state; // 0 not measured, 1 measuring, 3 measured (store_take), 2 done
 static volatile int64_t store_vault, store_data;
 static volatile int64_t store_kind[3]; // (pictures and GIFs, videos, comic pages: their bytes)
-static unsigned char *store_kinds; static int store_kinds_n; // (each item's kind, taken on the drawing thread for the measurer)
 static int is_comic(int i);
 // (a folder's files and folders under it gone; the folder itself kept when keep_top)
 static void rm_tree(const char *dir, int depth) {
@@ -37,50 +35,89 @@ static void rm_tree(const char *dir, int depth) {
   }
   closedir(d);
 }
-static pthread_mutex_t vmx; // (defined below: the vault's lock)
+static pthread_mutex_t vmx; static volatile int vgen, vault_reads; // (pictures.c: the vault's lock, and which list of items it is)
+static void refilter(void);
+// The vault's items gone through on another thread, some at a time, so that the drawing thread never waits long for the
+// vault: for (Walk w = {.by = 256}; walk(&w);) with items w.from to w.to - 1 the loop's (vmx held). w.anew: from the
+// first one, as it begins or because the list has changed: what the loop has put together so far is for nothing.
+// (No way out of the loop but its end.)
+typedef struct { int by, from, to, anew, on, vg, reads; } Walk;
+static int walk(Walk *w) {
+  if (w->on) { pthread_mutex_unlock(&vmx); sceKernelDelayThread(100); } // (whoever waits for it gets it now)
+  pthread_mutex_lock(&vmx);
+  const int n = loaded_vault ? vault.n : 0;
+  w->anew = !w->on || w->vg != vgen || w->reads != vault_reads;
+  w->from = w->anew ? 0 : w->to;
+  w->to = w->from + w->by < n ? w->from + w->by : n;
+  w->on = 1; w->vg = vgen; w->reads = vault_reads;
+  if (w->anew || w->from < n) return 1;
+  pthread_mutex_unlock(&vmx);
+  w->on = 0;
+  return 0;
+}
+typedef struct { uint64_t id; long long b; } SizeOf;
+static struct { SizeOf *of; int n, vg, reads; } store_new; // (store_main's; the drawing thread's once store_state is 3)
 static void *store_main(void *arg) {
   (void)arg;
-  // (the files' paths copied first, holding the vault: a save on another thread can move its list
-  //  of items in memory meanwhile; read from here it was a crash)
-  pthread_mutex_lock(&vmx);
-  int n = vault.n;
-  char **paths = calloc(n + 1, sizeof *paths);
-  for (int i = 0; paths && i < n; i++) paths[i] = vault.items[i].path ? strdup(vault.items[i].path) : NULL;
-  pthread_mutex_unlock(&vmx);
-  int64_t *b = calloc(n + 1, sizeof *b);
-  int64_t sum = 0;
-  int64_t kb[3] = {0, 0, 0};
-  if (b && paths) lv_card_sizes(paths, n, b, card_rest);
-  for (int i = 0; b && i < n; i++) { sum += b[i]; if (store_kinds && i < store_kinds_n) kb[store_kinds[i] < 3 ? store_kinds[i] : 0] += b[i]; }
+  int n = 0, cap = 0;
+  char **paths = NULL;
+  SizeOf *of = NULL;
+  unsigned char *kind = NULL; // (0 pictures and GIFs, 1 videos, 2 comic pages)
+  int64_t *b = NULL, kb[3] = {0, 0, 0}, sum = 0;
+  for (Walk w = {.by = 128}; walk(&w);) {
+    if (w.anew) { while (n > 0) free(paths[--n]); }
+    if (w.to > cap) {
+      const int c = vault.n + 64;
+      char **p = realloc(paths, c * sizeof *p); if (p) paths = p;
+      SizeOf *o = realloc(of, c * sizeof *o); if (o) of = o;
+      unsigned char *k = realloc(kind, c); if (k) kind = k;
+      if (p && o && k) cap = c;
+    }
+    for (int i = w.from; i < w.to && n < cap; i++, n++) {
+      paths[n] = vault.items[i].path ? strdup(vault.items[i].path) : NULL;
+      of[n] = (SizeOf){lv_hash64(vault.items[i].id), 0};
+      kind[n] = vault.hot[i].kind == LV_VIDEO ? 1 : vault.hot[i].page ? 2 : 0;
+    }
+    store_new.vg = w.vg; store_new.reads = w.reads;
+  }
+  if (n && (b = calloc(n, sizeof *b))) lv_card_sizes(paths, n, b, card_rest);
+  for (int i = 0; b && i < n; i++) { sum += b[i]; kb[kind[i]] += b[i]; of[i].b = b[i]; }
   for (int k = 0; k < 3; k++) store_kind[k] = kb[k];
-  for (int i = 0; paths && i < n; i++) free(paths[i]);
-  free(paths);
+  while (n > 0 && !b) free(paths[--n]);
+  for (int i = 0; i < n; i++) free(paths[i]);
+  free(paths); free(kind); free(b);
   store_data = lv_card_bytes(DATA, card_rest);
-  store_vault = sum + (vault.root[0] ? 0 : 0);
-  static pthread_mutex_t sm = PTHREAD_MUTEX_INITIALIZER;
-  pthread_mutex_lock(&sm);
-  int64_t *old = item_bytes; item_bytes = b; item_bytes_n = b ? n : 0;
-  pthread_mutex_unlock(&sm);
-  (void)old; // (the old table left: a sort may be reading it this moment; small, measured rarely)
-  store_state = 2;
+  store_vault = sum;
+  store_new.of = of; store_new.n = n;
+  flag_set(store_state, 3);
   return NULL;
 }
 static void store_measure(void) {
-  if (store_state == 1) return;
+  if (store_state == 1 || store_state == 3) return;
   store_state = 1;
-  // (each item's kind, for the storage ring: taken here, where the lists are safe to read)
-  free(store_kinds); store_kinds = malloc(vault.n + 1); store_kinds_n = store_kinds ? vault.n : 0;
-  for (int i = 0; store_kinds && i < vault.n; i++) store_kinds[i] = vault.hot[i].kind == LV_VIDEO ? 1 : is_comic(i) ? 2 : 0;
-  pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-  if (pthread_create(&t, &at, store_main, NULL) == 0) pthread_detach(t); else store_state = 0;
+  if (!aside(store_main, NULL, 256)) store_state = 0;
 }
-static int64_t bytes_of(int i) { return item_bytes && i >= 0 && i < item_bytes_n ? item_bytes[i] : 0; }
+// (each frame: each item's size into its record; both lists are in the vault's order, one gone or come since passed over)
+static void store_take(void) {
+  if (store_state != 3 || flag_get(store_state) != 3) return;
+  const int same = loaded_vault && store_new.vg == vgen && store_new.reads == vault_reads; // (nothing gone since: item for item)
+  for (int i = 0; same && i < vault.n && i < store_new.n; i++) vault.items[i].bytes = store_new.of[i].b;
+  for (int i = 0, k = 0; !same && loaded_vault && i < vault.n && k < store_new.n; i++) {
+    const uint64_t id = lv_hash64(vault.items[i].id);
+    int q = k;
+    while (q < store_new.n && store_new.of[q].id != id) q++;
+    if (q < store_new.n) { vault.items[i].bytes = store_new.of[q].b; k = q + 1; }
+  }
+  free(store_new.of);
+  store_new.of = NULL;
+  store_state = 2;
+  if (cfg.sort == 10) refilter();
+}
 static int lib_pass(int i);
 static void lib_prepare(void);
 static int mode_pass(int i);
 static int lib_books(void);
 static int book_shelf, book_inside; // (library_tools.c: the Comics mode's shelf of books, or one book's pages)
-static void sort_foryou(void);
 
 static int is_video(const LvItem *it) { return !strcmp(it->kind, "video"); }
 static int is_gif(const LvItem *it) { return !strcmp(it->kind, "gif"); }
@@ -92,79 +129,136 @@ static int ext_is(const char *path, const char *e1, const char *e2, const char *
 static unsigned rnd_state = 12345;
 static unsigned rnd(void) { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5; return rnd_state; }
 
-// Sorting reads only the compact hot records (vault.h), never the items' strings.
-static int sort_mode;
+// ---------- the Library's order ----------
+// Each item's place in it is one number, the smallest first; those alike stay as they were. Read from the
+// compact hot records (vault.h), never from the items' strings.
+typedef struct { int64_t k; int i; } SortKey;
 static long long views_at(int32_t view) { return view >= 0 ? vault.views[view].views : 0; }
 static long long likes_at(int32_t view) { return view >= 0 ? vault.views[view].likes : 0; }
-static int cmp_items(const void *a, const void *b) {
-  const LvHot *x = &vault.hot[*(const int *)a], *y = &vault.hot[*(const int *)b];
-  long long d = 0;
-  switch (sort_mode) {
-    case 1: d = y->added - x->added; return d < 0 ? 1 : d > 0 ? -1 : 0;
-    case 2: d = views_at(y->view) - views_at(x->view); break;
-    case 3: d = (int)y->quality - (int)x->quality; break;
-    case 4: d = likes_at(y->view) - likes_at(x->view); break;
-    case 7: d = views_at(x->view) - views_at(y->view); break; // (least viewed first)
-    case 8: { // (the one looked at last first; never looked at: last)
-      const char *lx = x->view >= 0 && vault.views[x->view].last ? vault.views[x->view].last : "";
-      const char *ly = y->view >= 0 && vault.views[y->view].last ? vault.views[y->view].last : "";
-      int c = strcmp(ly, lx);
-      if (c) return c;
-      break;
+// (chance: each item's own number, the same until Shuffle or For you is chosen anew. Drawn afresh each time the
+//  list was made, a picture deleted or saved used to shuffle all the others)
+static unsigned chance_seed;
+static unsigned chance_of(int i) {
+  uint32_t h = (uint32_t)(uintptr_t)vault.items[i].id * 2654435761u ^ chance_seed;
+  h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u;
+  return h ^ h >> 16;
+}
+static int64_t sort_key(int mode, int i) {
+  const LvHot *h = &vault.hot[i];
+  switch (mode) {
+    case 2: return -views_at(h->view);
+    case 3: return -(int64_t)h->quality;
+    case 4: return -likes_at(h->view);
+    case 5: return chance_of(i);
+    case 6: { // (For you: what you come back to and like, the stars, a little for what's new, and some chance)
+      const float score = likes_at(h->view) * 3.0f + logf(1 + views_at(h->view)) * 2.0f + h->quality * 1.5f + (float)(h->added / 1000000 % 100000) * 0.00002f + (chance_of(i) % 1000) / 250.0f;
+      return -(int64_t)(score * 65536);
     }
-    case 10: { int64_t bx = bytes_of(*(const int *)a), by = bytes_of(*(const int *)b); d = by > bx ? 1 : by < bx ? -1 : 0; break; } // (largest first)
-    case 9: { double sx = x->view >= 0 ? vault.views[x->view].seconds : 0, sy = y->view >= 0 ? vault.views[y->view].seconds : 0; d = sy > sx ? 1 : sy < sx ? -1 : 0; break; }
+    case 7: return views_at(h->view); // (least viewed first)
+    case 8: return h->view >= 0 ? -lv_time_key(vault.views[h->view].last, 17) : 0; // (the one looked at last first; never looked at: last)
+    case 9: return h->view >= 0 ? -(int64_t)(vault.views[h->view].seconds * 1000) : 0;
+    case 10: return -vault.items[i].bytes; // (largest first)
   }
-  if (d) return d > 0 ? 1 : -1;
-  d = y->added - x->added;
-  return d > 0 ? 1 : d < 0 ? -1 : 0;
+  return 0;
+}
+// a, n of them, in order (b: as much room again; run: n / 16 + 2). Stretches that are in order as they lie are
+// taken whole and only merged: a vault's items lie as they came, so by date there's next to nothing to do.
+static void keys_sort(SortKey *a, SortKey *b, int *run, int n) {
+  int nr = 0;
+  for (int at = 0, e; at < n; at = e) {
+    e = at + 1;
+    if (e < n && a[e].k < a[at].k) {
+      while (e < n && a[e].k < a[e - 1].k) e++;
+      for (int l = at, r = e - 1; l < r; l++, r--) { const SortKey t = a[l]; a[l] = a[r]; a[r] = t; }
+    } else while (e < n && a[e].k >= a[e - 1].k) e++;
+    for (const int to = at + 16 < n ? at + 16 : n; e < to; e++) {
+      const SortKey x = a[e];
+      int j = e;
+      for (; j > at && a[j - 1].k > x.k; j--) a[j] = a[j - 1];
+      a[j] = x;
+    }
+    run[nr++] = at;
+  }
+  run[nr] = n;
+  SortKey *from = a, *to = b;
+  while (nr > 1) {
+    int m = 0;
+    for (int r = 0; r < nr; r += 2) {
+      int i = run[r], o = i;
+      const int ie = run[r + 1], je = r + 1 < nr ? run[r + 2] : ie;
+      int j = ie;
+      while (i < ie && j < je) to[o++] = from[j].k < from[i].k ? from[j++] : from[i++];
+      if (i < ie) memcpy(to + o, from + i, (ie - i) * sizeof *to);
+      if (j < je) memcpy(to + o, from + j, (je - j) * sizeof *to);
+      run[m++] = run[r];
+    }
+    run[nr = m] = n;
+    SortKey *const t = from; from = to; to = t;
+  }
+  if (from != a) memcpy(a, from, n * sizeof *a);
+}
+// What's shown put in the order chosen: by date first (the newest first, or with Oldest the oldest; those of the
+// same moment as the vault has them), then by what's asked for
+static void sort_shown(int mode) {
+  const int n = nshown, old = mode == 1;
+  SortKey *a = n > 1 ? malloc(2 * n * sizeof *a + (n / 16 + 2) * sizeof(int)) : NULL;
+  if (!a) return;
+  SortKey *const b = a + n;
+  int *const run = (int *)(b + n);
+  for (int k = 0; k < n; k++) { const int i = shown[old ? k : n - 1 - k]; a[k] = (SortKey){old ? vault.hot[i].added : -vault.hot[i].added, i}; }
+  keys_sort(a, b, run, n);
+  if (!old) for (int l = 0, e; l < n; l = e) {
+    for (e = l + 1; e < n && a[e].k == a[l].k; e++) {}
+    for (int x = l, y = e - 1; x < y; x++, y--) { const int t = a[x].i; a[x].i = a[y].i; a[y].i = t; }
+  }
+  if (mode > 1) {
+    for (int k = 0; k < n; k++) a[k].k = sort_key(mode, a[k].i);
+    keys_sort(a, b, run, n);
+  }
+  for (int k = 0; k < n; k++) shown[k] = a[k].i;
+  free(a);
 }
 static Grid lgrid;
 static int is_cover_in_all(int i); // (library_tools.c)
 static float lib_aspect(int k) {
   if (book_shelf || is_cover_in_all(shown[k])) return 0.7f; // (a book: a cover's shape)
-  const LvItem *it = &vault.items[shown[k]];
-  float a = it->width > 0 && it->height > 0 ? (float)it->width / it->height : 0.75f;
-  return a < 0.5f ? 0.5f : a; // (a webtoon's strip: a card, not a sliver; the card shows its top)
+  const int a = vault.hot[shown[k]].shape;
+  return !a ? 0.75f : a < 2048 ? 0.5f : a / 4096.0f; // (a webtoon's strip: a card, not a sliver; the card shows its top)
 }
 
 static int cap_shown;
-static void lhero_build(void); // (the hero row over All: after the grid is made, it goes below it)
-static void lhero_offset(void);
+static int tcap; // (how many items the lists beside the vault's have room for (item_room, pools.c): never fewer than it has had since it was opened)
+static void lhero_build(void); // (what goes in the rows over the grid)
+static float lhero_room(void); // (and how much of the page they take)
 static int refilter_wanted; // (items came in: the Library filtered again at the next frame)
 static int smart; // (a smart collection chosen: library_tools.c)
 static int smart_pass(int i);
-static int cmp_views_desc(const void *a, const void *b);
 #define LIB_SB 0 // (the Library has no scroll bar: no room kept for one at the left)
 #define LIB_LX (JMARGIN + LIB_SB)          // (where the Library's page starts across)
 #define LIB_AW (W - 2 * JMARGIN - LIB_SB)  // (and how wide it is)
-static void lgrid_build(int n, float (*aspect)(int k)) { grid_lpad = LIB_SB; grid_build(&lgrid, n, aspect); grid_lpad = 0; }
+static void lgrid_build(void) { grid_lpad = LIB_SB; grid_tpad = lhero_room(); grid_build(&lgrid, nshown, lib_aspect); grid_lpad = grid_tpad = 0; }
 static void refilter(void) {
   // (the list's room kept from one filter to the next: grown only when the vault has grown)
   if (!shown || cap_shown < vault.n + 1) {
-    int *ns = realloc(shown, (vault.n + 1) * sizeof *shown);
-    if (ns) { shown = ns; cap_shown = vault.n + 1; } else { free(shown); shown = NULL; cap_shown = 0; }
+    const int cap = (tcap > vault.n ? tcap : vault.n) + 1;
+    int *ns = realloc(shown, cap * sizeof *shown);
+    if (ns) { shown = ns; cap_shown = cap; } else { free(shown); shown = NULL; cap_shown = 0; }
   }
   nshown = 0;
-  if (!shown) { lgrid_build(0, NULL); return; }
-  lib_prepare();
-  if (lib_books()) { lgrid_build(nshown, lib_aspect); return; } // (the Comics mode: books, or a book's pages in order)
-  for (int i = 0; i < vault.n; i++) {
-    if (cat >= 0 && vault.hot[i].cat != cat) continue;
-    if (!mode_pass(i) || !lib_pass(i)) continue;
-    if (smart && !smart_pass(i)) continue;
-    shown[nshown++] = i;
+  if (shown) {
+    lib_prepare();
+    if (!lib_books()) { // (else the Comics mode: books, or a book's pages in order)
+      for (int i = 0; i < vault.n; i++) {
+        if (cat >= 0 && vault.hot[i].cat != cat) continue;
+        if (!mode_pass(i) || !lib_pass(i)) continue;
+        if (smart && !smart_pass(i)) continue;
+        shown[nshown++] = i;
+      }
+      sort_shown(smart == 3 ? 2 : cfg.sort); // (Most viewed: by its views)
+    }
   }
-  sort_mode = cfg.sort;
-  if (smart == 3) qsort(shown, nshown, sizeof *shown, cmp_views_desc); // (Most viewed: by its views)
-  else if (cfg.sort == 6) sort_foryou();
-  else if (cfg.sort == 5) {
-    for (int k = nshown - 1; k > 0; k--) { int j = rnd() % (k + 1), t = shown[k]; shown[k] = shown[j]; shown[j] = t; }
-  } else {
-    qsort(shown, nshown, sizeof *shown, cmp_items);
-  }
-  lgrid_build(nshown, lib_aspect);
   lhero_build();
+  lgrid_build();
 }
 
 static void now_iso(char *out, size_t cap) {

@@ -95,12 +95,14 @@ static long sent(const char *u) { // (how much of that file the site has sent)
   free(b);
   return r;
 }
-static struct { LvWant w; volatile int cancel; int st, slot, later; int64_t have; } beside; // (what a second thread downloads)
+static struct { LvWant w; volatile int cancel; int st, slot, later; int64_t have; char why[LV_WHY]; } beside; // (what a second thread downloads)
 static int later_next; // (the next one started there is a save's)
 static void *beside_main(void *a) {
   LvHttp *hh = lv_http_new();
   lv_http_set_later(hh, beside.later);
-  beside.st = lv_stream_get(hh, &beside.w, &beside.cancel, NULL, &beside.slot, NULL);
+  const char *why = NULL;
+  beside.st = lv_stream_get(hh, &beside.w, &beside.cancel, NULL, &beside.slot, &why);
+  snprintf(beside.why, sizeof beside.why, "%s", why ? why : "");
   if (beside.st == 200) lv_stream_checked(beside.slot, 1);
   beside.have = lv_stream_have(beside.slot);
   lv_http_free(hh);
@@ -283,7 +285,7 @@ static void player_off(LvGrow *g) { g->held = 0; close(fd_of); }
 static void ends(pthread_t t, int64_t n, const char *what) { // (all of it's here in the end, and right)
   pthread_join(t, NULL);
   slot = beside.slot;
-  CHECK(beside.st == 200 && slot_right(n), "%s: %d, %lld of it, %s", what, beside.st, (long long)beside.have, sl[slot].why);
+  CHECK(beside.st == 200 && slot_right(n), "%s: %d, %lld of it, %s", what, beside.st, (long long)beside.have, beside.why);
 }
 static void s_jumps(void) { // (gone to where nothing's here: that comes first, what was left out after it)
   enum { M = 13000000 }; // (four seconds of it)
@@ -390,8 +392,8 @@ static void s_breaks(void) { // (cut off again and again; sent a little at a tim
     online = 0; back_after = k ? -1 : 600; extra += 2000000;
     pthread_join(t, NULL);
     slot = beside.slot;
-    if (!k) CHECK(beside.st == 200 && slot_right(N), "Wi-Fi back again: %d, %s", beside.st, sl[slot].why);
-    else CHECK(beside.st == -1 && g->failed && !g->done && lv_stream_have(slot) >= 1200000 && strstr(sl[slot].why, "Offline"), "Wi-Fi gone for good: %d, %lld, %s", beside.st, (long long)lv_stream_have(slot), sl[slot].why);
+    if (!k) CHECK(beside.st == 200 && slot_right(N), "Wi-Fi back again: %d, %s", beside.st, beside.why);
+    else CHECK(beside.st == -1 && g->failed && !g->done && lv_stream_have(slot) >= 1200000 && strstr(beside.why, "Offline"), "Wi-Fi gone for good: %d, %lld, %s", beside.st, (long long)lv_stream_have(slot), beside.why);
     online = 1; extra += 2000000;
     player_off(g);
     if (!k) lv_stream_wipe();

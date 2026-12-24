@@ -8,21 +8,21 @@ static char conv_keys[CV_N][2048];
 static int conv_loaded, conv_sel;
 static void conv_keys_load(void) {
   conv_loaded = 1;
-  FILE *f = fopen(DATA "/convert_keys.txt", "r");
+  Lines f = kept_lines(DATA "/convert_keys.txt");
   char ln[300];
-  while (f && fgets(ln, sizeof ln, f)) {
+  while (line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *t = strchr(ln, '\t');
     if (!t) continue;
     int s = atoi(ln);
     if (s >= 0 && s < CV_N) snprintf(conv_keys[s], sizeof conv_keys[s], "%s", t + 1);
   }
-  if (f) fclose(f);
+  lines_end(&f);
 }
 static void conv_keys_save(void) {
-  FILE *f = fopen(DATA "/convert_keys.txt", "w");
-  for (int s = 0; f && s < CV_N; s++) if (conv_keys[s][0]) fprintf(f, "%d\t%s\n", s, conv_keys[s]);
-  if (f) fclose(f);
+  MemF f = {0};
+  for (int s = 0; s < CV_N; s++) if (conv_keys[s][0]) mf_printf(&f, "%d\t%s\n", s, conv_keys[s]);
+  file_save(DATA "/convert_keys.txt", &f);
 }
 static int conv_any_key(void) {
   if (!cfg.conv) return 0; // (off unless turned on in Settings)
@@ -399,7 +399,7 @@ static void draw_settings(void) {
       icon_sc("chev_r", sx + SWW - 18, py + ph / 2, 0.8f, FAINT);
       if (hit((int)sx, (int)py, (int)SWW, (int)ph) && in.tap_y > top && in.tap_y < H - BAR) {
         sfx(SFX_OPEN);
-        views_save_async(); resume_save(); find_vaults(); screen = S_PICK; return;
+        views_save_async(); resume_save(); find_vaults_soon(0); screen = S_PICK; return;
       }
     }
     GROUP(0, 0, sink(key_of(38, 1, 1), under && in.down_x >= px && in.down_x < px + pw), px + pw / 2, py + ph / 2, 1);
@@ -643,7 +643,7 @@ static void draw_settings(void) {
         if (cross && !ime_open) { ime_number = 1; ime_start(13, "The decoy PIN (not the real one)", "", 1); }
         else if (!cross) {
           // which vault it opens: the others on the card, in turn
-          find_vaults();
+          find_vaults_soon(0); // (one copied over since: there at the next press)
           int cur = -1;
           for (int k = 0; k < nfound; k++) if (!strcmp(found[k], pin.decoy_vault)) cur = k;
           for (int t = 0; t < nfound; t++) {
@@ -656,7 +656,7 @@ static void draw_settings(void) {
         break;
       case ST_STATS: if (cross) { sfx(SFX_OPEN); stats_back = S_SETTINGS; screen = S_STATS; return; } break;
       case ST_WIFI: if (cross) { sfx(SFX_OPEN); wf_return = S_SETTINGS; wf_last[0] = 0; screen = S_WIFI; return; } break;
-      case ST_VAULT: if (cross) { views_save_async(); resume_save(); find_vaults(); screen = S_PICK; return; } break;
+      case ST_VAULT: if (cross) { views_save_async(); resume_save(); find_vaults_soon(0); screen = S_PICK; return; } break;
       case ST_THEME:
         if (cross && cfg.theme == NTHEMES + 1) { sfx(SFX_OPEN); wheel_open = 1; break; }
         cfg.theme = (cfg.theme + d + NTHEMES + 2) % (NTHEMES + 2); apply_theme(); cfg_save(); sfx(SFX_TOGGLE); break;
@@ -703,10 +703,11 @@ static void draw_settings(void) {
             int comic = is_comic(i), video = is_video(it) || is_gif(it);
             drop[i] = set_sel == ST_DELALL || (set_sel == ST_DELCOMICS && comic) || (set_sel == ST_DELVIDS && video && !comic) || (set_sel == ST_DELPICS && !video && !comic);
           }
-          int ok = drop != NULL, n = drop ? vault_drop(drop, &ok) : 0, r = ok ? 0 : -1;
+          const int n = vault_drop(drop);
           free(drop);
-          char m[80]; snprintf(m, sizeof m, r == 0 ? "%d deleted" : "The index couldn't be written", n);
-          say(m); sfx(r == 0 ? SFX_DELETE : SFX_ERROR);
+          if (n < 0) break;
+          char m[80]; snprintf(m, sizeof m, "%d deleted", n);
+          say(m); sfx(SFX_DELETE);
           if (n) library_shrank();
         } break;
       case ST_RESET:
@@ -734,7 +735,7 @@ static void draw_settings(void) {
       case ST_COVER: cfg.hide = !cfg.hide; sfx_toggle(cfg.hide); break;
       case ST_TLOCK: cfg.tlock = (cfg.tlock + d + 4) & 3; sfx(SFX_TOGGLE); break;
       case ST_CLEAN: if (cross) { sfx(SFX_OPEN); clean_open(); return; } break;
-      case ST_HEALTH: if (cross) { sfx(SFX_OPEN); hc.done = 0; screen = S_HEALTH; return; } break;
+      case ST_HEALTH: if (cross) { sfx(SFX_OPEN); health_again(); screen = S_HEALTH; return; } break;
     }
     cfg_save();
   }

@@ -100,7 +100,7 @@ static void *gif_main(void *arg) {
     //  screen from answering that long)
     if (now > due && now - due > 500000) due = now; // (far behind, a pause: from now)
     while (due > now && g->run) { uint64_t nap = due - now; sceKernelDelayThread((SceUInt)(nap > 20000 ? 20000 : nap)); now = sceKernelGetProcessTimeWide(); }
-    g->front = back;
+    flag_set(g->front, back);
     g->frames++;
     back = (back + 1) % 3;
     due += (uint64_t)(cs < 2 ? 10 : cs) * 10000;
@@ -133,7 +133,7 @@ static GifPlay *gif_play_open(const uint8_t *bytes, size_t n) {
     if (g->th_ < 1) g->th_ = 1;
   }
   make_room((size_t)g->tw * g->th_ * 4 * 3 + (4u << 20)); // (three frames' room first)
-  for (int k = 0; k < 3; k++) { g->tex[k] = tex_new(g->tw, g->th_); if (!g->tex[k]) { LOG("gif: no room for its frames\n"); goto fail; } }
+  for (int k = 0; k < 3; k++) { g->tex[k] = tex_raw(g->tw, g->th_); if (!g->tex[k]) { LOG("gif: no room for its frames\n"); goto fail; } }
   g->front = -1; g->run = 1;
   pthread_attr_t at;
   pthread_attr_init(&at);
@@ -148,7 +148,7 @@ fail:
   return NULL;
 }
 // (the picture to show now: NULL until the first frame is decoded)
-static vita2d_texture *gif_play_frame(GifPlay *g) { return g && g->front >= 0 ? g->tex[g->front] : NULL; }
+static vita2d_texture *gif_play_frame(GifPlay *g) { const int k = g ? flag_get(g->front) : -1; return k >= 0 ? g->tex[k] : NULL; }
 static void gif_play_close(GifPlay *g) {
   if (!g) return;
   g->run = 0;

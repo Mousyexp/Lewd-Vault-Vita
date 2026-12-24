@@ -646,7 +646,7 @@ static void draw_viewer(void) {
       if (d && efocus == E_LEVEL) { sfx(SFX_TICK); int l = it->nsfw + d; set_int(ii, "nsfw", l < 1 ? 1 : l > 10 ? 10 : l); }
       if (d && efocus == E_CAT) { sfx(SFX_TOGGLE); set_category(ii, d); }
       if ((in.pressed & SCE_CTRL_CROSS) || act) {
-        if (efocus == E_TAGS && !ime_open) ime_start(4, "Tags (separated by spaces)", it->tags, 0);
+        if (efocus == E_TAGS && !ime_open) item_tags_ask(ii);
         else if (efocus == E_SIMILAR) {
           // (the Library searched for what this one's most about)
           char q[160];
@@ -659,8 +659,7 @@ static void draw_viewer(void) {
             char *sp = strchr(q, ' ');
             if (sp) { *sp = 0; snprintf(query, sizeof query, "~%s ~%s", q, sp + 1); *sp = ' '; }
             else snprintf(query, sizeof query, "%s", q);
-            refilter();
-            sel = 0; scroll = 0;
+            search_changed();
             char m[200];
             snprintf(m, sizeof m, "Like this: %s", q);
             say(m);
@@ -711,8 +710,7 @@ static void draw_viewer(void) {
         snprintf(query, sizeof query, "%s", s);
         close_viewer();
         cat = -1;
-        refilter();
-        sel = 0; scroll = 0;
+        search_changed();
         return;
       }
       tx += w + 6;

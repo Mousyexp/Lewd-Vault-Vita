@@ -55,9 +55,10 @@ static void accent_follow(void) {
     if (dr < 4) ACC = want;
   }
 }
-// (the sites' logos, two a frame: pictures, video sources, comics; their slots as the sites window has them)
+// (the sites' logos asked for, two a frame: pictures, video sources, comics; their slots as the sites window has them)
 static void warm_icons(void) {
   static int site = 0;
+  if (!flag_get(kept_all)) return; // (which sources there are is being read)
   for (int n = 0; n < 2; n++) {
     int nv = nvsources();
     int slot, wait; const char *ic;
@@ -65,6 +66,8 @@ static void warm_icons(void) {
     else if (site < LV_NSITES + nv && site - LV_NSITES < 32) { int k = site - LV_NSITES; slot = 32 + k; ic = vsource_icon(k); }
     else if (site < LV_NSITES + nv + MS_N) { int k = site - LV_NSITES - nv; slot = 64 + k; ic = LV_MSRC[k].icon; }
     else return;
-    site_icon_named(slot, ic, LOGO_BIG, &wait); site++;
+    site_icon_named(slot, ic, LOGO_BIG, &wait);
+    if (!site_logo[slot].px[0] && ic) return; // (not asked for this time)
+    site++;
   }
 }

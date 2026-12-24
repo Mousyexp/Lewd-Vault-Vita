@@ -63,9 +63,9 @@ static void clean_next(int gone) {
 // the ones let go, into _trash (from the end, so the numbers of the rest don't move under it)
 static void clean_finish(void) {
   // (the list closed up at once; the index and the files by the saving thread)
-  int ok = 1, n = cl_gone ? vault_drop_undo(cl_gone, &ok) : 0, r = ok ? 0 : -1; // (a pill says how many, with an Undo)
-  if (r != 0) say("The index couldn't be written");
-  sfx(r == 0 ? SFX_DONE : SFX_ERROR);
+  const int n = cl_gone ? vault_drop_undo(cl_gone) : 0; // (a pill says how many, with an Undo)
+  if (n < 0) return; // (still to be let go)
+  sfx(SFX_DONE);
   if (n) library_shrank();
   screen = S_LIBRARY;
 }
@@ -208,62 +208,97 @@ static void draw_clean(void) {
   else if (no) { cl_confirm = 0; screen = S_LIBRARY; say("Nothing deleted"); }
 }
 // ---------- the health check ----------
-static struct { int done, missing, stale_views, dup_ids, orphans, no_size; } hc;
+typedef struct { int missing, stale_views, dup_ids, orphans, no_size; } Health;
+static Health hc;
 static unsigned hc_at; // (when the look round ended: the checks pop in from then)
-static int cmp_strp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+// (on a thread of its own: a big vault's Media folder takes seconds to go through. st: 1 being looked at, 2 there, in
+//  out; void: asked for anew meanwhile, or the vault has changed)
+static struct { volatile int st, stop; int reads, vg; char root[512]; Health out; } hj;
 static const char *base_of(const char *p) { const char *s = p ? strrchr(p, '/') : NULL; return s ? s + 1 : p; }
-static void health_scan(void) {
-  memset(&hc, 0, sizeof hc);
-  // (the ids and the files' names, sorted once: a duplicate is next to its twin, and a file in Media/
-  //  is looked up by halving, not compared with every item)
-  const char **ids = malloc((vault.n + 1) * sizeof *ids), **files = malloc((vault.n + 1) * sizeof *files);
-  int nfiles = 0;
-  for (int i = 0; i < vault.n; i++) {
-    const LvItem *it = &vault.items[i];
-    if (!it->path) hc.missing++;
-    if (!it->width && vault.hot[i].kind == LV_IMAGE) hc.no_size++;
-    if (ids) ids[i] = it->id;
-    if (files && it->path) files[nfiles++] = base_of(it->path);
+static int cmp_h64(const void *a, const void *b) { const uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b; return x < y ? -1 : x > y; }
+static int hc_still(void) { return loaded_vault && vault_reads == hj.reads && vgen == hj.vg && !hj.stop; } // (vmx held)
+static void *health_main(void *arg) {
+  (void)arg;
+  pin_to_core(1);
+  Health h = {0};
+  // (the ids and the files' names, by their hashes, sorted once: a duplicate is next to its twin, and a file in
+  //  Media/ is looked up by halving. Taken from the vault a few hundred at a time, never holding it up for long)
+  int n = 0, nv = 0, nfiles = 0, ok = 1;
+  uint64_t *ids = NULL, *files = NULL;
+  unsigned char *used = NULL;
+  pthread_mutex_lock(&vmx);
+  if (hc_still()) { n = vault.n; nv = vault.nviews; }
+  pthread_mutex_unlock(&vmx);
+  ids = malloc((n + 1) * sizeof *ids); files = malloc((n + 1) * sizeof *files); used = calloc(nv + 1, 1);
+  ok = ids && files && used;
+  for (int i = 0; ok && i < n;) {
+    pthread_mutex_lock(&vmx);
+    if ((ok = hc_still() && vault.n >= n)) for (const int e = i + 256 < n ? i + 256 : n; i < e; i++) {
+      const LvItem *it = &vault.items[i];
+      const LvHot *q = &vault.hot[i];
+      ids[i] = lv_hash64(it->id);
+      if (it->path) files[nfiles++] = lv_hash64(base_of(it->path)); else h.missing++;
+      if (!it->width && q->kind == LV_IMAGE) h.no_size++;
+      if (q->view >= 0 && q->view < nv) used[q->view] = 1;
+    }
+    pthread_mutex_unlock(&vmx);
   }
-  if (ids) {
-    qsort(ids, vault.n, sizeof *ids, cmp_strp);
-    for (int i = 1; i < vault.n; i++) if (!strcmp(ids[i], ids[i - 1])) hc.dup_ids++;
+  if (ok) {
+    qsort(ids, n, sizeof *ids, cmp_h64);
+    for (int i = 1; i < n; i++) h.dup_ids += ids[i] == ids[i - 1];
+    qsort(files, nfiles, sizeof *files, cmp_h64);
+    for (int k = 0; k < nv; k++) h.stale_views += !used[k];
+    // files in Media/ that no row has
+    char dir[700];
+    snprintf(dir, sizeof dir, "%s/Media", hj.root);
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    while (d && !hj.stop && (e = readdir(d))) {
+      if (e->d_name[0] == '.') continue;
+      const uint64_t k = lv_hash64(e->d_name);
+      h.orphans += !bsearch(&k, files, nfiles, sizeof *files, cmp_h64);
+    }
+    if (d) closedir(d);
   }
-  if (files) qsort(files, nfiles, sizeof *files, cmp_strp);
-  unsigned char *used = calloc(vault.nviews + 1, 1);
-  for (int i = 0; used && i < vault.n; i++) if (vault.items[i].view >= 0 && vault.items[i].view < vault.nviews) used[vault.items[i].view] = 1;
-  for (int k = 0; used && k < vault.nviews; k++) if (!used[k]) hc.stale_views++;
-  free(used);
-  // files in Media/ that no row has
-  char dir[700];
-  snprintf(dir, sizeof dir, "%s/Media", vault.root);
-  DIR *d = opendir(dir);
-  struct dirent *e;
-  while (d && (e = readdir(d))) {
-    if (e->d_name[0] == '.') continue;
-    const char *nm = e->d_name;
-    int used = files && bsearch(&nm, files, nfiles, sizeof *files, cmp_strp) != NULL;
-    if (!files) for (int i = 0; i < vault.n && !used; i++) { const char *b = base_of(vault.items[i].path); if (b && !strcmp(b, nm)) used = 1; }
-    if (!used) hc.orphans++;
-  }
-  if (d) closedir(d);
-  free(ids); free(files);
-  hc.done = 1; hc_at = now_at();
+  free(ids); free(files); free(used);
+  hj.out = h;
+  flag_set(hj.st, 2);
+  return NULL;
 }
+// (each frame of its page: 1 once hc is what the vault's like now)
+static int hc_has; // (hc: worked out)
+static int health_look(void) {
+  if (hc_has) return 1;
+  if (hj.st == 2 && flag_get(hj.st) == 2) {
+    const int good = !hj.stop && hj.reads == vault_reads && hj.vg == vgen;
+    hj.st = 0;
+    if (good) { hc = hj.out; hc_has = 1; hc_at = now_at(); return 1; }
+  }
+  if (!hj.st) {
+    hj.stop = 0; hj.reads = vault_reads; hj.vg = vgen; hj.st = 1;
+    snprintf(hj.root, sizeof hj.root, "%s", vault.root);
+    if (!aside(health_main, NULL, 64)) health_main(NULL);
+  }
+  return 0;
+}
+static void health_again(void) { hc_has = 0; if (hj.st) hj.stop = 1; }
 static int hc_sel;
 static void draw_health(void) {
   text(30, 44, TEXT, 26, "Health check");
-  if (!hc.done) {
-    // (one frame of the spinner first: the look round can take a moment on a big vault)
-    static unsigned seen;
-    const int first = fresh(&seen);
+  if (!health_look()) {
+    // (its rings only once it's been a moment: a small vault is through at once)
+    static unsigned seen, from;
+    if (fresh(&seen)) from = now_at() + 8;
+    const float u = run(from, 12);
+    GROUP(0, 0, 0.8f + 0.2f * u, W / 2, H / 2, u);
     spinner(W / 2, H / 2, 22);
     text_center(W / 2, H / 2 + 50, DIM, 16, "Looking through the vault\u2026");
-    if (!first) { health_scan(); seen = 0; }
+    if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); health_again(); screen = S_SETTINGS; }
     return;
   }
   struct { const char *ic, *what; int n; const char *fix; } rows[] = {
-    {"file_x", "Items whose file isn't on the card", hc.missing, "✕ removes their rows (their thumbnails go with them)"},
+    {"file_x", "Items whose file isn't on the card", hc.missing,
+      vault.unlisted ? "A folder couldn't be read: open the vault again before any row's removed" : "✕ removes their rows (their thumbnails go with them)"},
     {"eye_off", "Counts for items that are gone (views.csv)", hc.stale_views, "✕ drops them"},
     {"stack", "Items listed twice", hc.dup_ids, "The PC's health check fixes these"},
     {"orphan", "Files in Media no item points to", hc.orphans, "Left as they are: the PC's health check can add them back"},
@@ -303,17 +338,19 @@ static void draw_health(void) {
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
   if (in.pressed & SCE_CTRL_CROSS) {
     if (hc_sel == 0 && hc.missing) {
-      saver_flush(); // (a queued write mustn't land after this one)
-      pthread_mutex_lock(&vmx);
-      for (int i = vault.n - 1; i >= 0; i--) if (!vault.items[i].path) lv_vault_delete(&vault, i, 0);
-      int r = lv_vault_save_index(&vault);
-      pthread_mutex_unlock(&vmx);
-      sfx(r == 0 ? SFX_DONE : SFX_ERROR);
-      library_shrank();
-      hc.done = 0;
+      if (vault.unlisted) { sfx_nope(); say("A folder of the vault couldn't be read, so their files may be there. Open the vault again first"); }
+      else {
+        undo_commit();
+        unsigned char *gone = calloc(vault.n + 1, 1);
+        for (int i = 0; gone && i < vault.n; i++) gone[i] = !vault.items[i].path;
+        const int n = vault_drop(gone);
+        if (n > 0) library_shrank();
+        free(gone);
+        if (n >= 0) sfx(SFX_DONE);
+        health_again();
+      }
     } else if (hc_sel == 1 && hc.stale_views) {
       // (views.csv written again from the rows still in use)
-      saver_flush(); // (a queued write mustn't land after this one)
       pthread_mutex_lock(&vmx);
       int w = 0;
       int *to = malloc((vault.nviews + 1) * sizeof *to);
@@ -324,12 +361,12 @@ static void draw_health(void) {
       if (to) vault.nviews = w;
       free(to);
       vault.views_dirty = 1;
-      int r = lv_vault_save_views(&vault);
       pthread_mutex_unlock(&vmx);
-      sfx(r == 0 ? SFX_DONE : SFX_ERROR);
-      hc.done = 0;
+      views_save_async();
+      sfx(vault.views_dirty ? SFX_ERROR : SFX_DONE);
+      health_again();
     } else sfx_nope(); // (nothing the Vita can put right there)
   }
-  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); hc.done = 0; screen = S_SETTINGS; }
+  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); health_again(); screen = S_SETTINGS; }
   draw_bar();
 }

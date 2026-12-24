@@ -2,9 +2,10 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ---------- screens ----------
 enum { S_PICK, S_LOCKED, S_UNLOCKING, S_LIBRARY, S_VIEWER, S_SETTINGS, S_COVER, S_WEB, S_WEBVIEW, S_SHOW, S_DRIVE, S_PIN, S_STATS, S_WIFI, S_CALC, S_CLEAN, S_HEALTH, S_VIDEOS, S_MANGA, S_BOOK, S_READER, S_FAVS, S_TEST, S_DUPES };
-static int screen = S_PICK, cover_return = S_LIBRARY;
+static volatile int screen = S_PICK; static int cover_return = S_LIBRARY; // (screen: other threads look at it too)
 static int screen_now(void) { return screen; }
 static char found[16][512];
+static unsigned char found_locked[16]; // (an Untraceable one)
 static int nfound, pick_sel;
 static char message[256];
 static unsigned message_until;
@@ -89,22 +90,53 @@ static void pop_hit(int id);
 static void pop_ring_at(unsigned at, float cx, float cy, float r, unsigned c);
 static void pop_ring(int id, float cx, float cy, float r, unsigned c);
 
-static void find_vaults(void) {
-  nfound = 0;
+typedef struct { char path[16][512]; unsigned char locked[16]; int n; } Vaults;
+static void vaults_look(Vaults *v) {
+  v->n = 0;
   static const char *bases[] = {"ux0:data/LewdVault", "uma0:data/LewdVault", "imc0:data/LewdVault", "ux0:LewdVault", "ux0:data/Image Vault data"};
-  for (size_t b = 0; b < sizeof bases / sizeof *bases && nfound < 16; b++) {
-    if (lv_is_vault(bases[b])) { snprintf(found[nfound++], 512, "%s", bases[b]); continue; }
+  for (size_t b = 0; b < sizeof bases / sizeof *bases && v->n < 16; b++) {
+    if (lv_is_vault(bases[b])) { snprintf(v->path[v->n++], 512, "%s", bases[b]); continue; }
     DIR *d = opendir(bases[b]);
     if (!d) continue;
     struct dirent *e;
-    while ((e = readdir(d)) && nfound < 16) {
+    while ((e = readdir(d)) && v->n < 16) {
       if (e->d_name[0] == '.') continue;
       char p[512];
       snprintf(p, sizeof p, "%s/%s", bases[b], e->d_name);
-      if (lv_is_vault(p)) snprintf(found[nfound++], 512, "%s", p);
+      if (lv_is_vault(p)) snprintf(v->path[v->n++], 512, "%s", p);
     }
     closedir(d);
   }
+  for (int k = 0; k < v->n; k++) v->locked[k] = lv_is_untraceable(v->path[k]) != 0;
+}
+static void vaults_are(const Vaults *v) {
+  memcpy(found, v->path, sizeof found); memcpy(found_locked, v->locked, sizeof found_locked);
+  nfound = v->n;
+  if (pick_sel >= nfound) pick_sel = nfound ? nfound - 1 : 0;
+}
+static int vault_locked(const char *path) { // (as it was found; the card's asked only for one that wasn't)
+  for (int k = 0; k < nfound; k++) if (!strcmp(found[k], path)) return found_locked[k];
+  return lv_is_untraceable(path) != 0;
+}
+static Vaults vaults_new;
+static volatile int vaults_st; // (1 being looked for, 2 there: vaults_new)
+static int vaults_loud, vaults_again;  // (asked for with a button: said when there's still none; asked for while the last look was going on)
+static void find_vaults(void) { static Vaults v; vaults_look(&v); vaults_are(&v); } // (as the app starts: here and now)
+static void *vaults_main(void *arg) { (void)arg; vaults_look(&vaults_new); flag_set(vaults_st, 2); return NULL; }
+// (from then on beside the drawing thread, 50 ms and more: the list there is stays till the new one's there)
+static void find_vaults_soon(int loud) {
+  vaults_loud |= loud;
+  if (vaults_st) { vaults_again = 1; return; }
+  vaults_st = 1;
+  if (!aside(vaults_main, NULL, 32)) { vaults_look(&vaults_new); vaults_st = 2; }
+}
+static void vaults_take(void) { // (each frame)
+  if (vaults_st != 2 || flag_get(vaults_st) != 2) return;
+  vaults_are(&vaults_new);
+  vaults_st = 0;
+  if (vaults_again) { vaults_again = 0; find_vaults_soon(0); return; }
+  if (vaults_loud && !nfound) say("Still no vault in ux0:data/LewdVault/");
+  vaults_loud = 0;
 }
 
 static unsigned acc_theme; // (the theme's accent: where the picture's colour goes back to)

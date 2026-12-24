@@ -34,18 +34,14 @@ static volatile int flavor;
 void sfx_flavor(int f) { flavor = f < 0 || f > 2 ? 0 : f; }
 static SceKernelLwMutexWork mutex_work;
 static SceUID wake = -1; // (the mixer sleeps on it while nothing plays; a sound wakes it)
-static volatile int volume = 70;
+static volatile int volume; // (0 until it's set: main())
 static uint64_t last[SFX_COUNT];
 static int ready;
-static volatile int clips_loaded; // (the WAVs read the first time a sound plays: none while sounds are off)
 
 // A WAV's samples (16-bit PCM, its data chunk found by name).
-static char pack_dir[48] = "app0:sounds"; // (the pack: the Vita's own, or app0:sounds/<pack>)
-static void load_into(Clip *dst, int id);
-static void load(int id) { load_into(clips, id); }
-static void load_into(Clip *dst, int id) {
+static void load(Clip *to, const char *dir, int id) {
   char path[96];
-  snprintf(path, sizeof path, "%s/%s.wav", pack_dir, NAMES[id]);
+  snprintf(path, sizeof path, "%s/%s.wav", dir, NAMES[id]);
   FILE *f = fopen(path, "rb");
   if (!f) return;
   fseek(f, 0, SEEK_END);
@@ -61,11 +57,11 @@ static void load_into(Clip *dst, int id) {
     if (!memcmp(b + at, "fmt ", 4) && at + 12 <= n) channels = b[at + 10];
     if (!memcmp(b + at, "data", 4)) {
       long len = (long)sz > n - at - 8 ? n - at - 8 : (long)sz;
-      dst[id].pcm = malloc(len);
-      if (dst[id].pcm) {
-        memcpy(dst[id].pcm, b + at + 8, len);
-        dst[id].channels = channels == 2 ? 2 : 1;
-        dst[id].frames = (int)(len / 2 / dst[id].channels);
+      to->pcm = malloc(len);
+      if (to->pcm) {
+        memcpy(to->pcm, b + at + 8, len);
+        to->channels = channels == 2 ? 2 : 1;
+        to->frames = (int)(len / 2 / to->channels);
       }
       break;
     }
@@ -129,65 +125,84 @@ static void mixer_start(void) {
   SceUID t = sceKernelCreateThread("lv_sfx", mixer, 0x10000100 - 10, 0x4000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
   if (t >= 0) sceKernelStartThread(t, 0, NULL);
 }
-// Another pack: its sounds read on a thread of their own (reading and decoding a pack took the
-// screen a moment: the Settings page froze), then swapped in (the mixer held off only for the swap).
-// Asked again meanwhile, the latest wins. A pack missing a sound keeps silence for it.
-static char want_pack[64];
-static volatile int want_gen;
+// The pack: read on a thread of its own from the moment there's a sound to be made (its files, read as the first one
+// was asked for, held the screen up a tenth of a second), then swapped in, the mixer held off only for the swap. Asked
+// for again meanwhile, the latest wins. A pack missing a sound keeps silence for it.
+static char want_pack[32]; // ("": the Vita's own)
+static volatile int want_gen = 1, have_gen; // (which one's wanted, which one's here)
+static int asked_gen;
 static SceUID pack_sema = -1;
+static int late = -1; static unsigned late_at; // (a sound asked for before its pack was here, and when, in ms: mutex_work)
+static int start(int id, int pitch, int gain, int wait_ms, int soft, int glide, int attack_ms);
+static void pack_read(void) {
+  Clip fresh[SFX_COUNT], old[SFX_COUNT];
+  int g;
+  for (;;) {
+    char dir[64];
+    sceKernelLockLwMutex(&mutex_work, 1, NULL);
+    g = want_gen;
+    snprintf(dir, sizeof dir, "app0:sounds%s%s", want_pack[0] ? "/" : "", want_pack);
+    sceKernelUnlockLwMutex(&mutex_work, 1);
+    memset(fresh, 0, sizeof fresh);
+    for (int k = 0; k < SFX_COUNT && g == want_gen; k++) load(&fresh[k], dir, k);
+    if (g == want_gen) break;
+    for (int k = 0; k < SFX_COUNT; k++) free(fresh[k].pcm); // (another asked for: that one instead)
+  }
+  sceKernelLockLwMutex(&mutex_work, 1, NULL);
+  memcpy(old, clips, sizeof clips);
+  for (int v = 0; v < VOICES; v++) voices[v].clip = -1;
+  memcpy(clips, fresh, sizeof clips);
+  have_gen = g;
+  const int id = (unsigned)(sceKernelGetProcessTimeWide() / 1000) - late_at < 1000 ? late : -1;
+  late = -1;
+  sceKernelUnlockLwMutex(&mutex_work, 1);
+  for (int k = 0; k < SFX_COUNT; k++) free(old[k].pcm);
+  if (id >= 0 && fresh[id].pcm) start(id, 256, 100, 0, 0, 0, 0);
+}
 static int pack_main(SceSize args, void *argp) {
   (void)args; (void)argp;
-  for (;;) {
-    sceKernelWaitSema(pack_sema, 1, NULL);
-    int g = want_gen;
-    char pk[64];
-    sceKernelLockLwMutex(&mutex_work, 1, NULL);
-    snprintf(pk, sizeof pk, "%s", want_pack);
-    sceKernelUnlockLwMutex(&mutex_work, 1);
-    Clip fresh[SFX_COUNT], old[SFX_COUNT];
-    memset(fresh, 0, sizeof fresh);
-    snprintf(pack_dir, sizeof pack_dir, "%s%s%s", "app0:sounds", pk[0] ? "/" : "", pk);
-    for (int k = 0; k < SFX_COUNT && g == want_gen; k++) load_into(fresh, k);
-    if (g != want_gen) { for (int k = 0; k < SFX_COUNT; k++) free(fresh[k].pcm); continue; } // (another asked for: that one instead)
-    sceKernelLockLwMutex(&mutex_work, 1, NULL);
-    memcpy(old, clips, sizeof clips);
-    for (int v = 0; v < VOICES; v++) voices[v].clip = -1;
-    memcpy(clips, fresh, sizeof clips);
-    sceKernelUnlockLwMutex(&mutex_work, 1);
-    for (int k = 0; k < SFX_COUNT; k++) free(old[k].pcm);
-  }
+  for (;;) { sceKernelWaitSema(pack_sema, 1, NULL); pack_read(); }
   return 0;
 }
-void sfx_pack(const char *pack) {
-  if (!clips_loaded || !ready) { snprintf(pack_dir, sizeof pack_dir, "%s%s%s", "app0:sounds", pack && pack[0] ? "/" : "", pack ? pack : ""); return; } // (nothing read yet: the first sound reads this pack)
-  sceKernelLockLwMutex(&mutex_work, 1, NULL);
-  snprintf(want_pack, sizeof want_pack, "%s", pack ? pack : "");
-  want_gen++;
-  sceKernelUnlockLwMutex(&mutex_work, 1);
+static void pack_ask(void) { // (the one wanted now, unless it's here or being read)
+  if (!ready || asked_gen == want_gen) return;
+  asked_gen = want_gen;
   if (pack_sema < 0) {
     pack_sema = sceKernelCreateSema("lv_sfx_pack", 0, 0, 1, NULL);
-    SceUID t = sceKernelCreateThread("lv_sfx_pack", pack_main, 0x10000100 + 10, 0x8000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
-    if (pack_sema < 0 || t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { // (no thread: here, as before)
-      Clip fresh[SFX_COUNT], old[SFX_COUNT]; memset(fresh, 0, sizeof fresh);
-      snprintf(pack_dir, sizeof pack_dir, "%s%s%s", "app0:sounds", pack && pack[0] ? "/" : "", pack ? pack : "");
-      for (int k = 0; k < SFX_COUNT; k++) load_into(fresh, k);
-      sceKernelLockLwMutex(&mutex_work, 1, NULL);
-      memcpy(old, clips, sizeof clips); for (int v = 0; v < VOICES; v++) voices[v].clip = -1; memcpy(clips, fresh, sizeof clips);
-      sceKernelUnlockLwMutex(&mutex_work, 1);
-      for (int k = 0; k < SFX_COUNT; k++) free(old[k].pcm);
+    SceUID t = pack_sema < 0 ? -1 : sceKernelCreateThread("lv_sfx_pack", pack_main, 0x10000100 + 10, 0x8000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) { // (no thread to be had: here, then)
+      if (pack_sema >= 0) sceKernelDeleteSema(pack_sema);
+      pack_sema = -1;
+      pack_read();
       return;
     }
   }
   sceKernelSignalSema(pack_sema, 1);
 }
-void sfx_volume(int percent) { volume = percent < 0 ? 0 : percent > 100 ? 100 : percent; }
+void sfx_pack(const char *pack) {
+  sceKernelLockLwMutex(&mutex_work, 1, NULL);
+  snprintf(want_pack, sizeof want_pack, "%s", pack ? pack : "");
+  want_gen++;
+  sceKernelUnlockLwMutex(&mutex_work, 1);
+  if (volume > 0) pack_ask(); // (sounds off: nothing's read until they're turned on)
+}
+void sfx_volume(int percent) {
+  volume = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+  if (volume > 0) pack_ask();
+}
 
 // A semitone's pitch (256 as made; 12 up is 512)
 static int semi(int k) { return (int)(256.0f * powf(2.0f, k / 12.0f) + 0.5f); }
 static int prep(int id) {
   if (!ready || id < 0 || id >= SFX_COUNT || volume == 0) return 0;
-  if (!clips_loaded) { for (int k = 0; k < SFX_COUNT; k++) load(k); clips_loaded = 1; } // (the first sound: the pack read now)
   mixer_start();
+  if (have_gen != want_gen) { // (its pack is on its way: it plays then)
+    sceKernelLockLwMutex(&mutex_work, 1, NULL);
+    const int here = have_gen == want_gen;
+    if (!here) { late = id; late_at = (unsigned)(sceKernelGetProcessTimeWide() / 1000); }
+    sceKernelUnlockLwMutex(&mutex_work, 1);
+    if (!here) { pack_ask(); return 0; }
+  }
   return clips[id].pcm != NULL;
 }
 static int serial;

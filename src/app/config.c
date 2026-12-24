@@ -5,7 +5,7 @@ static struct {
   char vault[512];
   int sort, kind, interval, shuffle, volume;
   int site, ratings, wsort; // the Browser's site, ratings (LV_R_* bits) and order
-  char wquery[128], save_cat[64];
+  char wquery[128], save_cat[192];
   int wpages, wsel; // where the Browser was: pages loaded, the post picked (it picks up there)
   int sounds;       // the interface sounds' volume, 0-100 (0: off)
   int dbltap, glow; // double tap in the full view: 0 zoom, 1 heart; the picture's colours behind it
@@ -47,7 +47,8 @@ static int glow_v2; // (the config had glowv: its glow is the new one's)
 static int site_v2; // (the config had sitev: its site is counted with the sites added 2026-12 (custom_sites_load))
 static void cfg_load(void) {
   cfg.sndpack = 3; // (Bubbly, from the start)
-  FILE *f = fopen(DATA "/config.txt", "r");
+  FILE *f = app_open(DATA "/config.txt", "r");
+  if (!f) { lv_write_mend(DATA "/config.txt"); f = app_open(DATA "/config.txt", "r"); } // (a write of it cut short)
   if (!f) return;
   int snd_chosen = 0; // (a sound pack picked since Bubbly became the default: kept; one from before: Bubbly)
   cfg.onboarded = 1; // (it was used before: unless it says otherwise, nothing to show)

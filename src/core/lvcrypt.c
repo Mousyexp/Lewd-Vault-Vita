@@ -1,12 +1,12 @@
 #include "lvcrypt.h"
+#include <errno.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#ifdef __vita__
-#include <psp2/io/stat.h>
-#include <psp2/kernel/rng.h>
-#else
 #include <unistd.h>
+#ifdef __vita__
+#include <psp2/kernel/rng.h>
 #endif
 
 static const char MAGIC[4] = {'L', 'V', 'X', '1'};
@@ -159,6 +159,7 @@ FILE *lv_fopen_big(const char *path, const char *mode) {
   if (f) setvbuf(f, NULL, _IONBF, 0);
   return f;
 }
+// (0, -1: no such file, or it can't be opened, -2: encrypted, and no password given, -3: opened, but it can't be read)
 static int open_file(LvFile *lf, const char *path, const uint8_t *key, int direct) {
   memset(lf, 0, sizeof *lf);
   lf->f = fopen(path, "rb");
@@ -169,10 +170,11 @@ static int open_file(LvFile *lf, const char *path, const uint8_t *key, int direc
   fseek(lf->f, 0, SEEK_END);
   long size = ftell(lf->f);
   fseek(lf->f, 0, SEEK_SET);
-  if (size < 0) { fclose(lf->f); lf->f = NULL; return -1; }
   uint8_t h[16];
-  if (size >= 16 && fread(h, 1, 16, lf->f) == 16 && memcmp(h, MAGIC, 4) == 0) {
-    if (!key) { fclose(lf->f); lf->f = NULL; return -2; } // encrypted, and no password given
+  // (a card that won't give those 16 bytes: not a file that isn't encrypted)
+  if (size < 0 || (size >= 16 && fread(h, 1, 16, lf->f) != 16)) { fclose(lf->f); lf->f = NULL; return -3; }
+  if (size >= 16 && memcmp(h, MAGIC, 4) == 0) {
+    if (!key) { fclose(lf->f); lf->f = NULL; return -2; }
     lf->enc = 1;
     memcpy(lf->nonce, h + 4, 12);
     memcpy(lf->key, key, 32);
@@ -194,14 +196,24 @@ size_t lv_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
 }
 void lv_close(LvFile *lf) { if (lf->f) fclose(lf->f); lf->f = NULL; }
 
-uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n) {
+uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n) { int lost; return lv_read_there(path, key, n, &lost); }
+uint8_t *lv_read_there(const char *path, const uint8_t *key, size_t *n, int *lost) {
   LvFile lf;
-  if (lv_open_direct(&lf, path, key) != 0) return NULL; // (one read, the whole file)
+  *lost = 0;
+  errno = 0;
+  const int r = lv_open_direct(&lf, path, key); // (one read, the whole file)
+  if (r == -1) { // (not there, or is it?)
+    struct stat st;
+    *lost = (errno != ENOENT && errno != ENOTDIR && errno != 0) || stat(path, &st) == 0;
+  }
+  if (r) { *lost |= r == -3; return NULL; }
+  *lost = 1;
   uint8_t *b = malloc((size_t)lf.len + 1);
   if (!b) { lv_close(&lf); return NULL; }
   size_t got = lv_read_at(&lf, 0, b, (size_t)lf.len);
   lv_close(&lf);
   if (got != lf.len) { free(b); return NULL; }
+  *lost = 0;
   b[got] = 0;
   if (n) *n = got;
   return b;
@@ -228,6 +240,9 @@ int lv_write_all(const char *path, const uint8_t *key, const void *data, size_t 
   } else {
     ok &= fwrite(data, 1, n, f) == n;
   }
+  // (on the card for good before the one it takes the place of goes)
+  struct stat st;
+  if (ok && stat(path, &st) == 0 && (ok = fflush(f) == 0)) fsync(fileno(f));
   ok &= fclose(f) == 0;
   if (!ok) { remove(tmp); return -1; }
   // (the Vita's rename won't replace a file: the old one steps aside first, and comes back if the
@@ -241,42 +256,48 @@ int lv_write_all(const char *path, const uint8_t *key, const void *data, size_t 
   return 0;
 }
 
+void lv_write_mend(const char *path) {
+  static const char *const ASIDE[2] = {"old", "drive.old"}; // (lv_write_all's, and a Drive sync's: core/drive.c)
+  char p[1040];
+  struct stat st;
+  for (int k = 0; k < 2; k++) {
+    snprintf(p, sizeof p, "%s.%s", path, ASIDE[k]);
+    if (stat(p, &st) != 0) continue;
+    if (stat(path, &st) != 0) rename(p, path); else remove(p);
+  }
+  snprintf(p, sizeof p, "%s.part", path);
+  remove(p);
+}
+
 int lv_append(const char *path, const uint8_t *key, const void *data, size_t n) {
-  FILE *f = fopen(path, "r+b");
+  FILE *f = lv_fopen_big(path, "r+b");
   if (!f) return -1;
-  uint8_t h[16];
-  int enc = fread(h, 1, 16, f) == 16 && memcmp(h, MAGIC, 4) == 0;
-  if (enc && !key) { fclose(f); return -1; }
+  uint8_t h[16], last = '\n';
   fseek(f, 0, SEEK_END);
-  long end = ftell(f);
-  int ok = 1;
-  if (enc) {
-    uint8_t buf[4096];
-    for (size_t at = 0; ok && at < n; at += sizeof buf) {
-      size_t t = n - at < sizeof buf ? n - at : sizeof buf;
-      memcpy(buf, (const uint8_t *)data + at, t);
-      lv_chacha20_xor(key, h + 4, (uint64_t)(end - 16) + at, buf, t);
-      ok &= fwrite(buf, 1, t, f) == t;
-    }
-  } else {
-    ok &= fwrite(data, 1, n, f) == n;
-  }
-  if (!ok) {
-    // (a row cut short would spoil the file: it goes back to how it was)
-    fflush(f);
-#ifdef __vita__
-    SceIoStat st;
-    memset(&st, 0, sizeof st);
-    st.st_size = end;
-    fclose(f);
-    sceIoChstat(path, &st, SCE_CST_SIZE);
-#else
-    if (ftruncate(fileno(f), end) != 0) { /* (nothing more to do) */ }
-    fclose(f);
-#endif
-    return -1;
-  }
-  return fclose(f) == 0 ? 0 : -1;
+  const long end = ftell(f);
+  int ok = end >= 0 && fseek(f, 0, SEEK_SET) == 0 && (end < 16 || fread(h, 1, 16, f) == 16);
+  const int enc = ok && end >= 16 && memcmp(h, MAGIC, 4) == 0;
+  const long from = enc ? 16 : 0;
+  if (enc && !key) ok = 0;
+  if (ok && end > from) ok = fseek(f, end - 1, SEEK_SET) == 0 && fread(&last, 1, 1, f) == 1;
+  const uint64_t at = ok ? (uint64_t)(end - from) : 0;
+  if (enc && at) lv_chacha20_xor(key, h + 4, at - 1, &last, 1);
+  // (its last row has no line end, cut short by who knows what: the new one doesn't become part of it)
+  const size_t more = last != '\n' ? 2 : 0;
+  // (in one write: with the power gone in the middle of it, the file ends where it did. In pieces it could end with half
+  //  a row, an item with half its words)
+  uint8_t *all = ok ? malloc(more + n + 1) : NULL;
+  if (!all) { fclose(f); return -1; }
+  memcpy(all, "\r\n", more);
+  memcpy(all + more, data, n);
+  if (enc) lv_chacha20_xor(key, h + 4, at, all, more + n);
+  ok = fseek(f, 0, SEEK_END) == 0 && fwrite(all, 1, more + n, f) == more + n;
+  free(all);
+  ok &= fflush(f) == 0; // (a full card says so here at the latest)
+  ok &= fclose(f) == 0;
+  // (a row cut short would spoil the file: it goes back to how it was)
+  if (!ok && truncate(path, end) != 0) { /* (nothing more to do) */ }
+  return ok ? 0 : -1;
 }
 
 static long file_tell(void *f, uint64_t at, uint8_t *b, size_t n) {
@@ -321,5 +342,6 @@ int lv_copy_told(LvTell tell, void *u, const char *to, const uint8_t *key) {
   ok &= fclose(b) == 0;
   if (!ok) { remove(tmp); return -1; }
   remove(to);
-  return rename(tmp, to) == 0 ? 0 : -1;
+  if (rename(tmp, to) != 0) { remove(tmp); return -1; }
+  return 0;
 }

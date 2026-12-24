@@ -55,7 +55,7 @@ static volatile int dec_busy;
 static int dec_job_k;
 static unsigned dec_job_acc;
 static LvPixels dec_done_px;
-static int dec_done_k = -1, dec_done_fail;
+static volatile int dec_done_k = -1; static int dec_done_fail;
 static unsigned dec_done_acc;
 static void *dec_main(void *arg) {
   (void)arg;
@@ -81,8 +81,7 @@ static vita2d_texture *dec_get(int k) {
   const unsigned acc = acc_goal ? acc_goal : ACC;
   if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
   // (one finished: uploaded)
-  pthread_mutex_lock(&dec_mx);
-  if (dec_done_k >= 0) {
+  if (dec_done_k >= 0 && lock_now(&dec_mx)) {
     int dk = dec_done_k; dec_done_k = -1;
     if (dec_done_fail) dec_failed[dk] = 1;
     else {
@@ -91,10 +90,10 @@ static vita2d_texture *dec_get(int k) {
       dec_was[dk] = dec_tex[dk]; dec_tex[dk] = t; dec_acc[dk] = dec_done_acc; dec_came[dk] = now_at();
     }
     free(dec_done_px.rgba); dec_done_px.rgba = NULL;
+    pthread_mutex_unlock(&dec_mx);
   }
-  pthread_mutex_unlock(&dec_mx);
   if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
-  if (!dec_busy) {
+  if (!dec_busy && dec_done_k < 0) {
     dec_busy = 1; dec_job_k = k; dec_job_acc = acc;
     pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 128 * 1024);
     if (pthread_create(&th, &at, dec_main, NULL) == 0) pthread_detach(th); else dec_busy = 0;

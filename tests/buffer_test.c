@@ -111,6 +111,7 @@ static struct {
 volatile int lv_net_watching;
 int lv_net_online(void) { return 1; }
 int lv_http_later(const LvHttp *h) { return 0; }
+char *lv_http_why(LvHttp *h) { static char w[LV_WHY]; return w; }
 void lv_http_progress_say(volatile float *p, int64_t now, int64_t total) {}
 LvMany *lv_many_new(int most) { LvMany *m = malloc(sizeof *m); m->most = most; return m; }
 void lv_many_free(LvMany *m) { memset(net.p, 0, sizeof net.p); free(m); }

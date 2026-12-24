@@ -261,10 +261,16 @@ class H(BaseHTTPRequestHandler):
                 stats.clear()
                 going["most"] = going["bytes"] = 0
                 return self.send(200, o.encode(), ctype="text/plain")
+            if u.path == "/debug/empty":  # (all of the vault deleted there)
+                for f in files.values():
+                    f["trashed"] |= f["name"] != "Lewd Vault"
+                return self.send(200, {})
             if u.path == "/debug/trash":  # (a file deleted on another device)
                 for fid, f in files.items():
                     if f["name"] == q["name"] and not f["trashed"]:
                         f["trashed"] = True
+                        for x in files.values():  # (a folder's with what's in it)
+                            x["trashed"] |= fid in x["parents"]
                         return self.send(200, {})
                 return self.send(404, {})
         self.get()

@@ -25,26 +25,38 @@ static int power_main(SceSize args, void *argp) {
   return 0;
 }
 
-// The vault got an item (a save from the Browser): the Library's per-item arrays grow with it.
+// The vault got an item (a save from the Browser): the Library's lists have room for it already (item_room)
 static void library_grew(int before) {
   if (screen != S_LIBRARY && vault.n > before) lib_new += vault.n - before;
   pthread_mutex_lock(&mx);
-  signed char *t = realloc(tstate, vault.n + 1);
-  short *so = realloc(slot_of, (vault.n + 1) * sizeof *so);
-  unsigned short *zh = realloc(tsize_h, (vault.n + 1) * sizeof *zh);
-  unsigned char *fi = realloc(tfine, vault.n + 1);
-  if (t) tstate = t;
-  if (so) slot_of = so;
-  if (zh) tsize_h = zh;
-  if (fi) tfine = fi;
-  if (t && so) for (int i = before; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; }
-  if (zh && fi) for (int i = before; i <= vault.n; i++) tsize_h[i] = tfine[i] = 0;
+  for (int i = before; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
   item_keys(before);
   pthread_mutex_unlock(&mx);
-  if (picked) { unsigned char *pk = realloc(picked, vault.n + 64); if (pk) { picked = pk; memset(picked + before, 0, vault.n + 64 - before); } }
+  if (picked) memset(picked + before, 0, vault.n + 1 - before);
   // (filtered and sorted again once at the next frame, not for each item: a chapter or a Wi-Fi
   //  batch adds dozens in a row)
   refilter_wanted = 1;
-  if (vault.index_dirty && !edits_at) edited_plain(); // (index.csv was written over its new rows meanwhile: again, soon)
+  if (vault.index_dirty && !edits_at) edited(); // (something not on the card yet that nobody has asked for: soon)
   if (vault.n > before) { lib_pop_item = vault.n - 1; lib_pop_at = 0; } // (the newest: a bounce when it's next seen in the grid)
+}
+// Each frame: what couldn't be written said, once in a while, and tried again: after 2 seconds, 4, 8 ... a minute.
+static void saver_watch(void) {
+  static int goes; static unsigned again, told; // (tries one after another; when the next is; when it was last said)
+  const int m = misses ? __atomic_exchange_n(&misses, 0, __ATOMIC_ACQ_REL) : 0;
+  if (m & MISS_UNREAD) { sfx(SFX_ERROR); say("Not saved: that file couldn't be read as the app started. Close the app and open it again"); }
+  if (m & ~MISS_UNREAD) {
+    if (loaded_vault && missed_in == vault_no) { // (its lists: made anew)
+      if (m & MISS_INDEX) vault.index_dirty = 1;
+      if (m & MISS_VIEWS) vault.views_dirty = 1;
+    }
+    if (!goes || frame_no - told > 60 * 60 * 5) { told = frame_no; sfx(SFX_ERROR); say("The changes couldn't be written to the card. They're tried again"); }
+    again = frame_no + 60u * (goes < 5 ? 2u << goes : 60u);
+    goes++;
+  } else if (goes && (int)(frame_no - again) >= 0 && saver_idle()) {
+    if (!unwritten) { goes = 0; return; } // (all there)
+    again = frame_no + 60 * 60;
+    if (unwritten & MISS_FILE) { SaveJob j = {.name = {JOB_AGAIN}}; job_put(&j); }
+    if (!loaded_vault || missed_in != vault_no) __atomic_fetch_and(&unwritten, MISS_FILE, __ATOMIC_ACQ_REL); // (that vault's closed: its lists went with it)
+    else { save_edits_now(); views_save_async(); }
+  }
 }

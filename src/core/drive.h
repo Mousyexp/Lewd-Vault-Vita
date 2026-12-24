@@ -35,6 +35,7 @@ void drive_cancel(void);
 // "Lewd Vault (encrypted)" for an Untraceable vault; Drive's must then have the same password).
 // make: the folder is made in Drive if it isn't there (0: fetching a vault: it must be)
 void drive_sync(const char *root, const char *folder, int make);
+extern int (*drive_before)(void); // (the app's: called on the thread that syncs before the card's looked at, for what was still being written. 0: it couldn't be, and there's no sync)
 // What's in Drive: 1 if the folder exists (signed in; asks Drive, so on a thread or once).
 int drive_folder_exists(const char *folder);
 const char *drive_last_sync(void);
@@ -46,13 +47,14 @@ void drive_reap(void);
 // The Vita's own files in Drive, in "Lewd Vault (Vita)" beside the vault's folder (signed in; a
 // thread each; -1 when busy or signed out). Two-way Favourites: drive_favs_sync (also done after
 // every vault sync) merges this Vita's favorites.tsv with Drive's; drive_favs_state goes 1 (busy),
-// then 2 (DRIVE_FAV_MERGED ready: the drawing thread folds it in with lv_favs_merge, mine = the
-// favourites now, base = DRIVE_FAV_START, and keeps DRIVE_FAV_MERGED as DRIVE_FAV_BASE) or 3
+// then 2 (DRIVE_FAV_MERGED ready: the app folds it in with lv_favs_merge, mine = the favourites now,
+// base = DRIVE_FAV_START, keeps DRIVE_FAV_MERGED as DRIVE_FAV_BASE, and sets it back to 0) or 3
 // (drive_favs_msg says why).
 #define DRIVE_FAV_LOCAL "ux0:data/LWDV00001/favorites.tsv"
 #define DRIVE_FAV_START "ux0:data/LWDV00001/drive/fav_start.tsv"
 #define DRIVE_FAV_BASE "ux0:data/LWDV00001/drive/fav_base.tsv"
 #define DRIVE_FAV_MERGED "ux0:data/LWDV00001/drive/fav_merged.tsv"
+#define DRIVE_FAV_NOW "ux0:data/LWDV00001/drive/fav_now.tsv"
 int drive_favs_sync(void);
 extern volatile int drive_favs_state, drive_favs_added, drive_favs_removed, drive_favs_runs, drive_favs_fails;
 extern char drive_favs_msg[160];

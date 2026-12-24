@@ -91,13 +91,14 @@ static void reopen_after_sync(void) {
   char root[512];
   snprintf(root, sizeof root, "%s", vault.root);
   vault.views_dirty = 0; // (written before the sync; Drive's may be newer now)
+  const int untraceable = vault.untraceable;
   close_vault();
   pthread_mutex_lock(&vmx);
-  lv_vault_init(&vault, root);
+  lv_vault_name(&vault, root, untraceable);
   if (has) { memcpy(vault.key, key, 32); vault.has_key = 1; }
-  lv_vault_merge_conflicts(&vault, NULL, NULL);
   pthread_mutex_unlock(&vmx);
   memset(key, 0, sizeof key);
+  load_first = LOAD_FOLD;
   load_state = 0;
   screen = S_UNLOCKING;
 }
@@ -137,7 +138,7 @@ static void draw_drive(void) {
     if (drive_fetching) {
       drive_fetching = 0;
       sfx(drive.state == DRV_DONE ? SFX_DONE : SFX_ERROR);
-      if (lv_is_vault(drive_fetch_root)) { find_vaults(); say(drive.message); open_vault(drive_fetch_root); drive_was = drive.state; return; }
+      if (lv_is_vault(drive_fetch_root)) { find_vaults_soon(0); say(drive.message); open_vault(drive_fetch_root); drive_was = drive.state; return; }
     } else if (loaded_vault) {
       sfx(drive.state == DRV_DONE ? SFX_DONE : SFX_ERROR);
       if (drive.down || drive.conflicts || drive.here) { say(drive.message); drive_was = drive.state; reopen_after_sync(); return; }
@@ -259,13 +260,11 @@ static void draw_drive(void) {
       undo_commit();
       save_edits_now();
       views_save_async();
-      resume_save(); // (queued too: on the card before the sync, below)
-      saver_flush();
-      sfx(SFX_START);
+      resume_save();
+      sfx(SFX_START); // (all of it on the card before the sync looks: drive_before)
       drive_sync(vault.root, drive_folder_of_vault(), 1);
     } else if (go >= 0) {
       const char *folder = go == 0 ? "Lewd Vault" : "Lewd Vault (encrypted)";
-      sceIoMkdir("ux0:data/LewdVault", 0777);
       snprintf(drive_fetch_root, sizeof drive_fetch_root, "ux0:data/LewdVault/%s (Drive)", go == 0 ? "Lewd Vault" : "Encrypted vault");
       drive_fetching = 1;
       sfx(SFX_START);
@@ -278,7 +277,7 @@ static void draw_drive(void) {
     text(W - 40 - bw, H - 30, DIM, 15, "Back");
     pad_badge(W - 40 - bw - 18, H - 35, 11, PB_CIRCLE, 255);
   }
-  if (!busy && (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); screen = drive_return; if (screen == S_PICK) find_vaults(); }
+  if (!busy && (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); screen = drive_return; if (screen == S_PICK) find_vaults_soon(0); }
   if (loaded_vault && drive_return != S_PICK) draw_bar();
   #undef DR_IN
   #undef DR_PART

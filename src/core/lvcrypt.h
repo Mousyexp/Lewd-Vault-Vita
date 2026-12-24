@@ -31,8 +31,11 @@ size_t lv_read_at(LvFile *lf, uint64_t off, void *buf, size_t n);
 void lv_close(LvFile *lf);
 // The whole file, decrypted (malloc'd, NUL-terminated; *n without the NUL). NULL if it can't.
 uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n);
+// The same, told why it can't: *lost is 1 for a file that's there and couldn't be read, or not whole (the card failing, no memory
+// for it), 0 for one that isn't there. The first must never be taken for the second, and written anew without what's in it.
+uint8_t *lv_read_there(const char *path, const uint8_t *key, size_t *n, int *lost);
 // Adds to the end of a file (one of ours stays encrypted: the keystream goes on from where it
-// ended). 0 on success.
+// ended). 0 on success; else the file's as it was.
 int lv_append(const char *path, const uint8_t *key, const void *data, size_t n);
 // A file copied (encrypted when key is set), in pieces, next to `to` then moved over it. 0 on success.
 int lv_copy_file(const char *from, const char *to, const uint8_t *key);
@@ -47,4 +50,7 @@ FILE *lv_fopen_big(const char *path, const char *mode);
 // rest there while a video plays from the same card. NULL: it goes straight on.
 extern void (*lv_file_rest)(size_t n);
 // Written next to it, then moved over it; encrypted with a fresh nonce when key is set. 0 on success.
+// A write of lv_write_all's that was cut short (the battery, a crash), or a Drive sync's: undone, so that the file is
+// there as it was
+void lv_write_mend(const char *path);
 int lv_write_all(const char *path, const uint8_t *key, const void *data, size_t n);

@@ -62,7 +62,7 @@ enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_PAGE, 
 typedef struct { int kind, a, b, gen, src, moved, seq, w, h, fine; char url[600]; } MJob;
 enum { PG_AHEAD = 4 }; // (its file only, kept in memory for when it's turned to)
 static MJob mjobs[32], mcov[32]; // (mcov: the covers, app/netpics.c's to fetch)
-static int nmjobs, nmcov;
+static volatile int nmjobs, nmcov; // (looked at without the lock: whether there's anything)
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
@@ -70,7 +70,7 @@ static int mg_thread_on;
 typedef struct { int kind, a, b, gen, moved, seq, fine; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
 enum { MDONE = 24 };
 static MDone mdone[MDONE];
-static int nmdone;
+static volatile int nmdone;
 static const NetPics mg_pics;
 static int mg_on = -1, mg_on_b, mg_on_seq, mg_on_kind; // (the page being fetched now, and what kind of job is; under mgmx, as the two lists)
 static volatile int mg_off; // (that one isn't wanted any more: it stops at once, and the next begins)
@@ -182,13 +182,14 @@ static void mg_here(PicAsk *a, LvPixels *px) {
   free(px->rgba);
 }
 static int mg_wanted(const PicAsk *a) { return a->gen == mg_gen; }
-// (a source's first list on its way. Its number in pics_from: after the Browser's)
+// (a source's first list on its way: mg_first, whose; -1, none. Its number in pics_from: after the Browser's)
+static volatile int mg_first = -1;
 static int mg_warm(int me, char *url, size_t cap) {
   static int last[2];
-  const int gen = mg_gen;
-  if (!mg.loading || mg.nbooks || last[me & 1] == gen) return 0;
+  const int gen = mg_gen, src = mg_first;
+  if (src < 0 || last[me & 1] == gen) return 0;
   last[me & 1] = gen;
-  return pics_from(1000 + mg.src, url, cap);
+  return pics_from(1000 + src, url, cap);
 }
 static const LvReq MG_ASK = {.headers = MG_UA};
 static const NetPics mg_pics = {.next = mg_next, .here = mg_here, .wanted = mg_wanted, .warm = mg_warm, .rq = &MG_ASK};
@@ -474,6 +475,7 @@ typedef struct { LvNew nw; LvAdded added; char name[240], when[40], kind[8], col
 static volatile int msave_series_at, msave_series_n; // (a series: the chapter being saved, of how many)
 // (no characters a file name can't have, no doubled or trailing spaces)
 static void coll_clean(char *s) {
+  lv_utf8_whole(s); // (a long title, cut to fit)
   char *o = s;
   for (const char *c = s; *c; c++) {
     char ch = strchr("/\\:\"*?<>|", *c) ? ' ' : *c;
@@ -486,7 +488,7 @@ static void coll_clean(char *s) {
 static volatile int msave_on, msave_done, msave_total, msave_failed;
 static char msave_title[200];
 static MSaved *msaved; // (pages written, waiting for the drawing thread)
-static int nmsaved, capmsaved;
+static volatile int nmsaved; static int capmsaved;
 static pthread_mutex_t msmx = PTHREAD_MUTEX_INITIALIZER;
 static char msave_tags[1400], msave_coll[200]; // (the job's, for the loaded vault's copies)
 
@@ -659,16 +661,17 @@ static void *msave_main(void *arg) {
   lv_strings_free(j->urls, j->n);
   free(j->chaps);
   free(j);
-  msave_on = 0;
+  flag_set(msave_on, 0);
   return NULL;
 }
 // (the drawing thread: the pages written, into the loaded vault; then a word when it's all done)
 static void msave_take(void) {
   static int was_on;
-  if (!was_on && !msave_on) return;
+  if (msave_on == was_on && !nmsaved) return;
   // (the vault taken by the thread writing the next page: these wait for the next frame, the screen
   //  not held up meanwhile)
-  if (pthread_mutex_trylock(&vmx) != 0) return;
+  if (!lock_now(&vmx)) return;
+  const int on = flag_get(msave_on); // (before the pages: once it's over, none come after these)
   pthread_mutex_lock(&msmx);
   int n = nmsaved;
   MSaved *got = n ? malloc(n * sizeof *got) : NULL;
@@ -677,7 +680,7 @@ static void msave_take(void) {
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     MSaved *d = &got[k];
-    if (d->reads != vault_reads || !loaded_vault) continue;
+    if (d->reads != index_reads || !loaded_vault) continue;
     d->nw.name = d->name; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.category = "Comics";
     d->nw.tags = msave_tags; d->nw.source = ""; d->nw.collection = d->coll;
     vault_join(&d->nw, &d->added);
@@ -685,7 +688,7 @@ static void msave_take(void) {
   pthread_mutex_unlock(&vmx);
   if (vault.n > before) library_grew(before);
   free(got);
-  if (was_on && !msave_on) {
+  if (was_on && !on) {
     char m[300];
     int okn = msave_done - msave_failed;
     if (msave_series_n) { sfx(SFX_SAVED); snprintf(m, sizeof m, "%d chapters saved: Library \u203a Comics%s", msave_series_at, msave_title[0] ? " (it stopped: no room)" : ""); msave_series_n = 0; }
@@ -693,7 +696,7 @@ static void msave_take(void) {
     else { sfx(SFX_SAVED); snprintf(m, sizeof m, "%d pages saved: Library \u203a Comics%s", okn, msave_failed ? " (some pages didn't come)" : ""); }
     say(m);
   }
-  was_on = msave_on;
+  was_on = on;
 }
 // The vault's tags from the book's ("Big Breasts|female:sole female" → big_breasts female:sole_female)
 static void book_tags(const char *in, char *out, size_t cap) {
@@ -816,7 +819,7 @@ static void mg_list_more(void) {
   else if (mg.src == MS_EHENTAI) lv_eh_list_url(mg.query, mg.total, url, sizeof url); // (E-Hentai: total counts the pages read)
   else lv_ms_list_url(mg.src, mg.query, mg.total + 1, url, sizeof url); // (the others too: pages from 1)
   snprintf(mg.query, sizeof mg.query, "%s", keep);
-  mg.loading = 1;
+  mg.loading = 1; mg_first = mg.nbooks ? -1 : mg.src;
   mg_push(MJ_LIST, 0, 0, url);
 }
 static int mg_book_back = S_MANGA;   // (where ○ on a book goes: the list, or the Favourites)
@@ -838,7 +841,7 @@ static void mg_search_cancel(void) {
   mg_drop_textures();
   free(mg.books); mg.books = NULL;
   free(mg.cstate); mg.cstate = NULL;
-  mg.nbooks = 0; mg.total = 0; mg.more = 0; mg.loading = 0; mg.lerr[0] = mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
+  mg.nbooks = 0; mg.total = 0; mg.more = 0; mg.loading = 0; mg_first = -1; mg.lerr[0] = mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
 }
 static void mg_search(void) {
   pthread_mutex_lock(&mgmx);
@@ -1031,8 +1034,7 @@ static void mg_take(void) {
     else if (t && (mg_in.fine || k < 0)) release_tex(t); // (turned past meanwhile)
     else if (t) { release_tex(mg.ptex[k]); mg.ptex[k] = t; mg.ptex_page[k] = mg_in.page; mg.ptex_how[k] = mg_in.how; }
   }
-  if (!nmdone) return; // (nothing come: no lock)
-  pthread_mutex_lock(&mgmx);
+  if (!nmdone || !lock_now(&mgmx)) return; // (nothing come: no lock)
   int n = nmdone < 6 ? nmdone : 6;
   for (int k = 0, page = mg_in.s.t != NULL; k < n; k++) if (mdone[k].kind == MJ_PAGE && mdone[k].px.rgba && page++) n = k; // (a page at a time)
   MDone got[16];
@@ -1053,7 +1055,7 @@ static void mg_take(void) {
     if (d->gen != mg_gen) { free(d->px.rgba); free(d->books); free(d->ch); lv_strings_free(d->urls, d->n); continue; }
     switch (d->kind) {
       case MJ_LIST:
-        mg.loading = 0;
+        mg.loading = 0; mg_first = -1;
         if (d->n < 0) { snprintf(mg.lerr, sizeof mg.lerr, "%s", d->err); mg.more = 0; more_failed(&mg_more, d->a); }
         else {
           mg_more = (MoreAgain){0, 0};
@@ -1149,7 +1151,7 @@ static void mg_take(void) {
           int bad = mg_bad_of(d->a), here = d->px.rgba != NULL;
           if (!d->fine && here && bad >= 0) mg_bad[bad].tries = 0;
           if (here && (d->fine || mg_place(d->a) >= 0)) {
-            here = stage_put(&mg_in.s, tex_new(d->px.w, d->px.h), &d->px);
+            here = stage_put(&mg_in.s, tex_raw(d->px.w, d->px.h), &d->px);
             mg_in.page = d->a; mg_in.how = d->b; mg_in.fine = d->fine;
           }
           if (!here && d->fine) fine_take(&vfine, NULL);
@@ -1230,10 +1232,10 @@ static void prog_load(void) {
   if (prog_loaded) return;
   prog_loaded = 1;
   prog = calloc(PROG_MAX, sizeof *prog);
-  FILE *f = fopen(DATA "/comic_progress.tsv", "r");
-  if (!f || !prog) { if (f) fclose(f); return; }
+  if (!prog) return;
+  Lines f = kept_lines(DATA "/comic_progress.tsv");
   char line[1400];
-  while (nprog < PROG_MAX && fgets(line, sizeof line, f)) {
+  while (nprog < PROG_MAX && line_next(&f, line, sizeof line)) {
     line[strcspn(line, "\r\n")] = 0;
     char *c[9] = {0};
     int k = 0;
@@ -1246,7 +1248,7 @@ static void prog_load(void) {
     if (g->page < 0) g->page = 0;
     if (g->total < 0 || g->total > 100000) g->total = 0;
   }
-  fclose(f);
+  lines_end(&f);
 }
 static void prog_write(void) {
   prog_dirty_at = 0;
@@ -1289,8 +1291,12 @@ static void prog_open(int k) {
   for (int i = 0; i < MS_N && src < 0; i++) if (!strcmp(LV_MSRC[i].name, g.src)) src = i;
   if (src < 0) { say("That source isn't here any more"); return; }
   if (src != mg.src || !mg.books) { mg.src = src; mg_search(); }
-  if (!mg.books) { mg.books = calloc(MG_MAX, sizeof *mg.books); mg.cstate = calloc(MG_MAX, 1); }
-  if (!mg.books || !mg.cstate || mg.nbooks >= MG_MAX) return;
+  if (mg.nbooks >= MG_MAX) mg.nbooks = MG_MAX - 1; // (a full list: its last one makes room)
+  LvBook *nb = realloc(mg.books, (mg.nbooks + 1) * sizeof *nb);
+  signed char *nc = realloc(mg.cstate, mg.nbooks + 1);
+  if (nb) mg.books = nb;
+  if (nc) mg.cstate = nc;
+  if (!nb || !nc) { say("Not enough memory to open it"); return; }
   memmove(mg.books + 1, mg.books, mg.nbooks * sizeof *mg.books);
   memmove(mg.cstate + 1, mg.cstate, mg.nbooks);
   memmove(mg_cov + 1, mg_cov, mg.nbooks * sizeof *mg_cov);

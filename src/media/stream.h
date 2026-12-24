@@ -41,6 +41,7 @@ int lv_stream_read(int slot, int fd, int64_t at, void *b, int n); // (up to n of
 // That video's download when any of it is here, its file into path: for lv_video_open_growing. NULL: none
 // (path NULL: only looked at)
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap);
+LvGrow *lv_stream_look(const char *key, char *path, size_t cap); // (the same for the drawing thread: NULL too when it would have to wait)
 int lv_stream_passing(int slot); // (what went wrong with it may be over in a while: not that there's no room for it)
 int lv_stream_busy(void); // one is downloading now
 // Its files deleted, but for those a player is on or that are downloading: 1 when none is left.

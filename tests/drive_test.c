@@ -8,9 +8,31 @@
 #include <unistd.h>
 #undef acct
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+// (the sync's own calls for memory, and for a folder of the card: the one called fail_at-th isn't granted)
+static int fail_at, fail_n, card_at, card_n;
+static int no_memory(void) { return fail_at && __sync_add_and_fetch(&fail_n, 1) == fail_at; }
+static int no_card(void) { return card_at && __sync_add_and_fetch(&card_n, 1) == card_at; }
+static void *t_malloc(size_t n) { return no_memory() ? NULL : malloc(n); }
+static void *t_calloc(size_t a, size_t b) { return no_memory() ? NULL : calloc(a, b); }
+static void *t_realloc(void *p, size_t n) { return no_memory() ? NULL : realloc(p, n); }
+static char *t_strdup(const char *s) { return no_memory() ? NULL : strdup(s); }
+#define malloc t_malloc
+#define calloc t_calloc
+#define realloc t_realloc
+#undef strdup
+#define strdup t_strdup
 #include "../src/core/drive.c"
+#undef malloc
+#undef calloc
+#undef realloc
+#undef strdup
 
 static volatile int64_t extra; // (the waits not waited)
 uint64_t sceKernelGetProcessTimeWide(void) {
@@ -36,10 +58,12 @@ SceOff sceIoLseek(SceUID f, SceOff at, int whence) { return -1; }
 // ---- the card: this folder ("ux0:data" in it) ----
 static struct { DIR *d; char at[900]; } dirs[32];
 SceUID sceIoDopen(const char *path) {
+  if (no_card()) return -5;
   for (int k = 0; k < 32; k++) if (!dirs[k].d) { snprintf(dirs[k].at, sizeof dirs[k].at, "%s", path); return (dirs[k].d = opendir(path)) ? k : -1; }
   return -1;
 }
 int sceIoDread(SceUID k, SceIoDirent *e) {
+  if (no_card()) return -5;
   struct dirent *x = readdir(dirs[k].d);
   if (!x) return 0;
   char full[1400];
@@ -166,6 +190,7 @@ static void some_files(const char *root, const char *pre, int n, unsigned seed) 
   for (int k = 0; k < n; k++) { snprintf(r, sizeof r, "%s%d/a file's no. %d \u2665.jpg", pre, k % 4, k); put_file(root, r, 300 + (size_t)k * 1777 % 90000, seed + (unsigned)k, 100 + k); }
 }
 
+static int never(void) { return 0; }
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   snprintf(base, sizeof base, "%s", argv[1]); snprintf(dir, sizeof dir, "%s", argv[2]);
@@ -323,6 +348,77 @@ int main(int argc, char **argv) {
   same_both();
   s = ask("stats");
   CHECK(stat_of(s, "twice") == 0, "%d files are there twice", stat_of(s, "twice"));
+
+  // no memory for one thing after another, then a folder of the card not read: what's missing from a list then must
+  // not pass for deleted. Nothing goes on either side, nothing's made twice, and the next sync finds it all right.
+  // (LV_ALL=1: each of them. Otherwise one in five, which takes seconds)
+  ask("empty"); ask("page?n=4");
+  gone_dir("ux0:data/vault"); gone_dir(DIRP); mkdir(DIRP, 0777); mkdir(VITA, 0777);
+  some_files(VITA, "Kept/k", 6, 9500);
+  test = "before it runs short";
+  sync_it();
+  did(6, 0, 0, 0, 0);
+  ask("stats");
+  const int step = getenv("LV_ALL") ? 1 : 5;
+  for (int part = 0; part < 3 && !bad; part++) { // (0: with nothing new; 1: with one new here, in a new folder, and one changed there; 2: the card)
+    char t[80], f[60], q[80];
+    int k = 1, over = 0;
+    for (; k < 3000 && !over && !bad; k += part == 2 ? 1 : step) {
+      snprintf(t, sizeof t, "%s no. %d", part == 2 ? "the card's folders not read," : part ? "no memory while it copies," : "no memory for the lists,", k);
+      test = t;
+      if (part == 1) { snprintf(f, sizeof f, "New %d/one.jpg", k); put_file(VITA, f, 900, 9700 + (unsigned)k, 30); ask("touch?pre=a%%20file's%%20no.%%203"); }
+      fail_n = card_n = 0;
+      if (part == 2) card_at = k; else fail_at = k;
+      drive_sync(VITA, "Lewd Vault", 1);
+      while (drive.state == DRV_SYNCING) usleep(200);
+      drive_ended();
+      over = part == 2 ? card_n < k : fail_n < k;
+      fail_at = card_at = 0;
+      CHECK(!drive.here && !drive.there, "%d deleted here, %d in Drive (%s)", drive.here, drive.there, drive.message);
+      if (part != 1) continue;
+      sync_it(); // (and the next one puts right what wasn't done)
+      CHECK(!drive.here && !drive.there, "%d deleted here, %d in Drive by the next one", drive.here, drive.there);
+      remove(VITA "/Kept/k3/a file's no. 3 \u2665 (from Drive).jpg"); // (Drive's beside this one, as what the last sync left was forgotten)
+      if (step > 1 || k % 20 == 1 || over) CHECK(same_both() == 7, "not all of them");
+      snprintf(f, sizeof f, VITA "/New %d", k); gone_dir(f);
+      snprintf(q, sizeof q, "trash?name=New%%20%d", k); ask("%s", q);
+      sync_it();
+    }
+    CHECK(over, "it never ended");
+    if (getenv("LV_SHOW")) printf("drive: %s was the last\n", test);
+    sync_it();
+    CHECK(!drive.here && !drive.there && same_both() == 6, "not all of them in the end");
+    s = ask("stats");
+    CHECK(stat_of(s, "twice") == 0, "%d files are there twice", stat_of(s, "twice"));
+  }
+
+  // the power gone just as Drive's copy of a file took the place of ours, which had stepped aside: ours comes back.
+  // It isn't deleted in Drive, nor sent there under that name
+  test = "cut off as a file was put in place";
+  static const char *const cut[] = {"Kept/k1/a file's no. 1 \u2665.jpg", "Kept/k0/a file's no. 4 \u2665.jpg"};
+  for (int k = 0; k < 2; k++) {
+    char a[700], b[720];
+    snprintf(a, sizeof a, VITA "/%s", cut[k]); snprintf(b, sizeof b, "%s.drive.old", a);
+    CHECK(rename(a, b) == 0, "%s isn't there", a);
+    if (k) put_file(VITA, cut[k], 777, 4242, 5); // (the new one there already: the old one goes)
+  }
+  rename(DIRP "/account.txt", DIRP "/account.txt.part");
+  drive_load();
+  CHECK(drive_signed_in() && !access(DIRP "/account.txt", F_OK), "the account wasn't found again");
+  sync_it();
+  did(1, 0, 0, 0, 0);
+  CHECK(same_both() == 6, "not all of them");
+
+  test = "the last changes not on the card"; // (then what's missing there isn't deleted anywhere either)
+  drive_before = never;
+  remove(VITA "/Kept/k2/a file's no. 2 \u2665.jpg");
+  drive_sync(VITA, "Lewd Vault", 1);
+  while (drive.state == DRV_SYNCING) usleep(200);
+  drive_ended();
+  CHECK(drive.state == DRV_FAILED && !strcmp(drive.message, NOT_WRITTEN) && !drive.there, "%s", drive.message);
+  drive_before = NULL;
+  sync_it();
+  did(0, 0, 0, 1, 0);
 
   test = "signed out";
   drive_sign_out();

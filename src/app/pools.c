@@ -44,7 +44,7 @@ static void release_tex(vita2d_texture *t) { if (t && !is_view(t)) free_later(t)
 static vita2d_texture *screen_tex(int set, int w, int h) {
   if (w <= 0 || h <= 0) return NULL;
   unsigned stride = (((unsigned)w + 7) & ~7u) * 4;
-  if ((size_t)stride * h > (size_t)W * H * 4) return tex_new(w, h);
+  if ((size_t)stride * h > (size_t)W * H * 4) return tex_raw(w, h);
   // (a buffer drawn this frame or the last may still be read by the GPU, and one still shown or fading
   //  is never written; one only kept in a cache is taken back from it; none free: a texture of its own)
   int k = -1, kc = -1;
@@ -56,12 +56,12 @@ static vita2d_texture *screen_tex(int set, int w, int h) {
     if (kc < 0) kc = c;
   }
   if (k < 0) k = kc;
-  if (k < 0) return tex_new(w, h);
+  if (k < 0) return tex_raw(w, h);
   scr_next[set] = (k - set * 3 + 1) % 3;
   if (scr_buf[k]) scr_uncache(&scr_view[k]);
   if (!scr_buf[k]) {
-    scr_buf[k] = tex_new(W, H);
-    if (!scr_buf[k]) return tex_new(w, h);
+    scr_buf[k] = tex_raw(W, H);
+    if (!scr_buf[k]) return tex_raw(w, h);
   }
   vita2d_texture *v = &scr_view[k];
   *v = *scr_buf[k];
@@ -158,6 +158,7 @@ static unsigned fade_at;
 static int xfade_wanted;
 
 static short *slot_of; // per item: its picture in the tray, or -1 (no search through them for every card)
+static unsigned char *tfine; // per item: 1 when its next picture is to be made from the picture itself
 static void lib_gone(int i) {
   if (i >= vault.n || !tstate || !slot_of) return;
   if (tstate[i] == 2) tstate[i] = 0; // (1: asked for again already, a better one)
@@ -176,11 +177,41 @@ static float thumb_in(int i) { return pic_in(tray_pic(&lib_tray, slot_of, i)); }
 // (each item's key: the list of its cells, that goes with it wherever it's moved in the vault's list)
 static uintptr_t item_key(int i) { return (uintptr_t)vault.items[i].cells; }
 static void item_keys(int from) {
-  uintptr_t *k = realloc(tkey, (vault.n + 1) * sizeof *k);
-  if (!k) { tkeys = 0; return; }
-  tkey = k; tkeys = vault.n;
+  tkeys = vault.n;
   for (int i = from; i < vault.n; i++) tkey[i] = item_key(i);
 }
+// Room for n items and some more in every list that has one entry an item: made before one's put in the vault's, never
+// after. They stay that big until another vault's opened, so a delete taken back needs none. (0: no memory for it, and
+// they're as they were. The drawing thread's)
+static int item_room(int n) {
+  if (n <= tcap) return 1;
+  const int cap = n + n / 8 + 64;
+  int ok = 1;
+  pthread_mutex_lock(&mx);
+#define GROW(p, none) do { \
+    void *g = ok ? realloc((void *)(p), (cap + 1) * sizeof *(p)) : NULL; \
+    if (g) { (p) = g; for (int i = tcap ? tcap + 1 : 0; i <= cap; i++) (p)[i] = (none); } else ok = 0; \
+  } while (0)
+  GROW(tstate, 0); GROW(slot_of, -1); GROW(tsize_h, 0); GROW(tfine, 0); GROW(tkey, 0);
+  if (picked) GROW(picked, 0);
+#undef GROW
+  if (ok) tcap = cap;
+  pthread_mutex_unlock(&mx);
+  return ok;
+}
+static void item_lists_free(void) {
+  free(tstate); free(slot_of); free((void *)tsize_h); free(tfine); free(tkey); free(picked);
+  tstate = NULL; slot_of = NULL; tsize_h = NULL; tfine = NULL; tkey = NULL; picked = NULL;
+  tcap = tkeys = npicked = selecting = 0;
+}
+// Choosing many begins, with this one (0: no memory)
+static int pick_start(int i) {
+  if (!picked) picked = calloc(tcap + 1, 1);
+  if (!picked) return 0;
+  selecting = 1; picked[i] = 1; npicked = 1;
+  return 1;
+}
+static void picks_clear(void) { if (picked) memset(picked, 0, tcap + 1); npicked = 0; }
 // The full view's picture: on its way into its texture, and there (t NULL: it couldn't be read)
 static struct { Stage s; int item, gen, vgen; } big_in;
 static Fine *big_fine; static int big_fine_w, big_fine_h; // (whose finer copy ask_big was asked for last, and how big)
@@ -206,8 +237,7 @@ static void take_results(void) {
     if (t && (big_in.vgen != vgen || big_in.item >= vault.n)) release_tex(t); // (that vault is gone)
     else if (t) big_here(big_in.item, big_in.gen, t);
   }
-  if (!ndone) return; // (nothing decoded since: no lock taken)
-  pthread_mutex_lock(&mx);
+  if (!ndone || !lock_now(&mx)) return; // (nothing decoded since: no lock taken)
   // (at most six a frame, two while the grid is flung fast: the rest the next, so a flood of them
   //  never holds a frame up; and none more once this frame has spent 3 ms on them)
   int cap = fabsf(scroll_v) > 30 ? 2 : 6;
@@ -257,7 +287,6 @@ static void want_size(int item, float w, float h) {
   int ph = card_pic_h(w, h, pic_aspect(&vault.items[item]));
   tsize_h[item] = (unsigned short)(ph > 640 ? 640 : ph);
 }
-static unsigned char *tfine; // per item: 1 when its next picture is to be made from the picture itself
 // Whether an item's picture is to be asked for: it has none, or (the one it has shown meanwhile) one made
 // for another size of card, or one from a thumbnail smaller than its card, when the picture itself is wanted
 static int thumb_due(int i) {
@@ -298,7 +327,7 @@ static void ask_thumbs(const int *items, int n) {
   }
   nlast = n;
   memcpy(last, items, nlast * sizeof *items);
-  pthread_mutex_lock(&mx);
+  if (!lock_now(&mx)) { nlast = -1; return; }
   for (int k = 0; k < nwant; k++) if (tstate[want[k]] == 1) tstate[want[k]] = slot_of[want[k]] >= 0 ? 2 : 0;
   nwant = 0;
   int fresh = 0;

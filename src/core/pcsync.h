@@ -19,6 +19,7 @@ typedef struct {
   LvIds ids;
   int at;            // (how far lv_pc_apply is)
   int edits, counts; // (made so far)
+  int bad;           // (1: there was no memory for some of it. Left undone, not said to be done)
 } LvPcSent;
 
 // text (n bytes and a 0, malloc'd) is its from now on. 0, or -1: not JSON, or no memory; free it either way.

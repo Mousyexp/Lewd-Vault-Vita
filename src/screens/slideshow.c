@@ -53,7 +53,14 @@ static int resume_find(const char *id) {
   for (int k = 0; k < nresume; k++) if (!strcmp(resumes[k].id, id)) return k;
   return -1;
 }
-static int resume_of(const LvItem *it) { int k = resume_find(it->id); return k < 0 ? 0 : resumes[k].t; }
+static int resume_of(const LvItem *it) { int k = vault.hot[it - vault.items].left ? resume_find(it->id) : -1; return k < 0 ? 0 : resumes[k].t; }
+// (whose they are, marked in the items' hot records: a filter or the row over the grid asks of thousands)
+static void resume_marks(void) {
+  LvIds ids = {0};
+  for (int i = 0; i < vault.n; i++) vault.hot[i].left = 0;
+  for (int k = 0; k < nresume; k++) { const int i = lv_ids_find(&ids, &vault, resumes[k].id); if (i >= 0) vault.hot[i].left = 1; }
+  lv_ids_free(&ids);
+}
 // secs: where it stopped, and when that was (0: it was watched to the end, or hardly begun: forgotten). 1: that's new
 static int resume_put(const char *id, int secs, double at) {
   if (!id[0] || strlen(id) >= sizeof resumes->id) return 0;
@@ -80,7 +87,10 @@ static int resume_put(const char *id, int secs, double at) {
   resumes[k].at = at;
   return resume_dirty = 1;
 }
-static void resume_set(const LvItem *it, int secs) { resume_put(it->id, secs, (double)time(NULL) * 1000.0); }
+static void resume_set(const LvItem *it, int secs) {
+  resume_put(it->id, secs, (double)time(NULL) * 1000.0);
+  vault.hot[it - vault.items].left = resume_find(it->id) >= 0;
+}
 static void resume_save(void) {
   if (!resume_dirty || !vault.root[0]) return;
   size_t cap = 16 + (size_t)nresume * 160; // (an id of up to 97 characters, escaped, and its numbers)
@@ -204,10 +214,9 @@ static void mypre_write(void) {
 static void mypre_load(void) {
   if (mypre_loaded) return;
   mypre_loaded = 1;
-  FILE *f = fopen(DATA "/slideshow_presets.txt", "r");
-  if (!f) return;
+  Lines f = kept_lines(DATA "/slideshow_presets.txt");
   char line[256];
-  while (nmypre < NMYPRE && fgets(line, sizeof line, f)) {
+  while (nmypre < NMYPRE && line_next(&f, line, sizeof line)) {
     char *t = strchr(line, '\t');
     if (!t) continue;
     *t++ = 0;
@@ -216,7 +225,7 @@ static void mypre_load(void) {
     if (sscanf(t, "%d %d %d %d %d %d %d %d %d %d %d %f %f %f", &m->preset, &m->lo, &m->first, &m->hi, &m->below, &m->motion, &m->fade, &m->sleep,
                &m->lock, &m->interval, &m->shuffle, &m->minutes, &m->s0, &m->s1) == 14) nmypre++;
   }
-  fclose(f);
+  lines_end(&f);
 }
 static void mypre_save(const char *name) {
   mypre_load();
@@ -254,7 +263,7 @@ static void mypre_delete(int k) {
   say("Taken out of yours");
 }
 static void show_load(void) {
-  FILE *f = fopen(DATA "/slideshow.txt", "r");
+  FILE *f = app_open(DATA "/slideshow.txt", "r");
   if (!f) return;
   int on = 0;
   double ms = 0;
@@ -277,7 +286,7 @@ static void show_load(void) {
   if (so.sleep < 0 || so.sleep > 5) so.sleep = 0;
   ss.stage = -1;
 }
-static void show_opened(void) { resume_load(); ss.nst = 0; ss.qn = 0; ss.qstage = -1; }
+static void show_opened(void) { ss.nst = 0; ss.qn = 0; ss.qstage = -1; }
 static void session_end(const char *why) {
   ss.on = 0;
   ss.ms = 0;

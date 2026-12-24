@@ -8,6 +8,7 @@
 static unsigned lib_sel_at, lib_pop_at; static int lib_pop_item = -1; // (when the chosen card was last another; one just saved: its bounce)
 static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in the tray (slot_of, pools.c), 3 failed
 static uintptr_t *tkey; static int tkeys; // per item: a key of its own that stays its own when others go or come back (library_shrank), and how many
+static unsigned char *picked; static int npicked, selecting; // per item: chosen, with others (pick_start: NULL until then); how many; choosing them
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // The vault and the thumbnail thread: the thread holds vmx while it reads an item; whatever changes
 // the loaded vault (opening, closing, a save from the Browser) holds it too. vgen counts the vaults
@@ -15,7 +16,8 @@ static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t vmx = PTHREAD_MUTEX_INITIALIZER;
 static volatile int vgen = 1;
 static volatile unsigned vault_no; // (which vault it is: one more when another's opened, not when the same one is read again, after a sync or a lock)
-static volatile int vault_reads; // (one more each time one's let go of, vmx held: what was written into it before that is in its list once it's read again)
+static volatile int vault_reads; // (one more each time one's let go of, vmx held: pointers into its strings are for nothing then)
+static volatile int index_reads; // (one more each time an index.csv is read, ixmx held: what was written into it before that is in its list)
 
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
 static int want[64], nwant;
@@ -23,7 +25,7 @@ static unsigned char want_fine[64]; // (from the picture itself: its own thumbna
 static struct { int item, gen, max_w, max_h; } big_ask = {-1, 0, 0, 0};
 typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; // (ah: the height it was asked for at; coarse: tray.c)
 static Done done[16];
-static int ndone;
+static volatile int ndone; // (looked at without the lock: none, nothing to take)
 static volatile int worker_run = 1;
 // The copies kept on the card, each in many small folders, its oldest going when it's past its share
 // (core/card.h, thumb_cache.c): the Library's cards made to size, the Browser's pictures
@@ -164,14 +166,14 @@ static int decode_exact(const uint8_t *b, size_t n, int w, int h, LvPixels *out)
 }
 
 // The height each item's card wants its picture at (0: the usual), set as the screen asks for it
-static unsigned short *tsize_h;
+static volatile unsigned short *tsize_h;
 #define THUMB_H 216
 // (its shape: the picture's own, a very long one cut to the card's)
 static float pic_aspect(const LvItem *it) { return clamp_aspect(it->width > 0 && it->height > 0 ? (float)it->width / it->height : 0.75f); }
 static int card_pic_w(int h, float aspect); // (tray.c)
 // (what a picture's decoding needs, copied holding the vault, so the slow part, reading the card and
 //  decoding, runs without it: the drawing thread, which takes it to add a saved picture, never waits)
-typedef struct { char cp[200]; uint64_t kept; char *path; int w, h, kw, kh, moving, has_key; uint8_t key[32]; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept: cp, its name)
+typedef struct { char cp[200]; uint64_t kept; char *path; int w, h, kw, kh, moving, has_key, has_th; uint8_t key[32]; LvThumbAt th; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept: cp, its name; th: its thumbnail in the vault)
 static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   LvItem *it = &vault.items[i];
   float a = pic_aspect(it);
@@ -183,6 +185,7 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   lv_keep_path(&CARDS, t->kept, end, t->cp, sizeof t->cp);
   t->moving = is_video(it) || is_gif(it);
   t->path = it->path ? strdup(it->path) : NULL;
+  t->has_th = lv_thumb_at(&vault, it, &t->th);
   const uint8_t *k = lv_key(&vault);
   t->has_key = k != NULL;
   if (k) memcpy(t->key, k, 32);
@@ -223,9 +226,9 @@ static uint8_t *thumb_file(const ThumbSnap *t, size_t *n) {
   if (b && !lv_jpeg_size(b, *n, &w, &h) && (!lv_image_size(b, *n, &w, &h) || (long long)w * h > 2600000)) { free(b); b = NULL; } // (a JPEG is decoded small; the rest whole)
   return b;
 }
-// (vmx not held; the thumbnail itself read taking it a moment. fine: from the picture itself; *coarse:
-//  made from a thumbnail too small for it, the picture itself would be crisper)
-static int thumb_pixels(int i, int my_vgen, const ThumbSnap *t, int fine, LvPixels *px, int *coarse) {
+// (vmx not held: the card is read, 5 to 20 ms, and the drawing thread would wait. fine: from the picture itself;
+//  *coarse: made from a thumbnail too small for it, the picture itself would be crisper)
+static int thumb_pixels(const ThumbSnap *t, int fine, LvPixels *px, int *coarse) {
   const uint8_t *key = t->has_key ? t->key : NULL;
   *coarse = 0;
   size_t n = 0;
@@ -238,9 +241,7 @@ static int thumb_pixels(int i, int my_vgen, const ThumbSnap *t, int fine, LvPixe
   b = fine ? thumb_file(t, &n) : NULL;
   int own = b != NULL; // (from the picture itself)
   if (!b) {
-    pthread_mutex_lock(&vmx);
-    if (my_vgen == vgen && loaded_vault && i < vault.n) b = lv_thumb_bytes(&vault, &vault.items[i], &n);
-    pthread_mutex_unlock(&vmx);
+    if (t->has_th) b = lv_thumb_read(&t->th, key, &n);
     if (!b && !fine && t->path && !t->moving) { b = lv_read_all(t->path, key, &n); own = 1; } // (no thumbnail)
   }
   if (!b) return -1;
@@ -306,14 +307,11 @@ static void *worker(void *arg) {
       uint8_t *b = ts.path && !ts.moving ? lv_read_all(ts.path, key, &n) : NULL;
       if (b) { r = lv_decode(b, n, mw, mh, &px); free(b); }
       if (r != 0) {
-        b = NULL;
-        pthread_mutex_lock(&vmx);
-        if (my_vgen == vgen && loaded_vault && item < vault.n) b = lv_thumb_bytes(&vault, &vault.items[item], &n);
-        pthread_mutex_unlock(&vmx);
+        b = ts.has_th ? lv_thumb_read(&ts.th, key, &n) : NULL;
         if (b) { r = lv_decode(b, n, mw, mh, &px); free(b); }
       }
     } else {
-      r = thumb_pixels(item, my_vgen, &ts, fine, &px, &coarse);
+      r = thumb_pixels(&ts, fine, &px, &coarse);
     }
     free(ts.path);
     memset(ts.key, 0, sizeof ts.key);
@@ -361,7 +359,7 @@ static void free_due(void) {
   pthread_mutex_unlock(&fmx);
 }
 static vita2d_texture *upload(const LvPixels *px) {
-  vita2d_texture *t = tex_new(px->w, px->h);
+  vita2d_texture *t = tex_raw(px->w, px->h);
   if (!t) return NULL;
   uint8_t *d = vita2d_texture_get_datap(t);
   unsigned stride = vita2d_texture_get_stride(t);

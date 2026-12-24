@@ -143,7 +143,12 @@ static void to16(const char *s, uint16_t *out, int cap) {
   int k = 0;
   for (const unsigned char *p = (const unsigned char *)s; *p && k < cap - 1;) {
     unsigned c = *p++;
-    if (c >= 0xE0 && p[0] && p[1]) { c = (c & 0x0F) << 12 | (p[0] & 0x3F) << 6 | (p[1] & 0x3F); p += 2; }
+    if (c >= 0xF0 && p[0] && p[1] && p[2]) { // (past the first 65,536: two halves of it)
+      c = ((c & 0x07) << 18 | (p[0] & 0x3F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F)) - 0x10000; p += 3;
+      if (k >= cap - 2) break;
+      out[k++] = (uint16_t)(0xD800 | (c >> 10 & 0x3FF)); c = 0xDC00 | (c & 0x3FF);
+    }
+    else if (c >= 0xE0 && p[0] && p[1]) { c = (c & 0x0F) << 12 | (p[0] & 0x3F) << 6 | (p[1] & 0x3F); p += 2; }
     else if (c >= 0xC0 && p[0]) { c = (c & 0x1F) << 6 | (p[0] & 0x3F); p += 1; }
     out[k++] = (uint16_t)c;
   }
@@ -153,7 +158,12 @@ static void to8(const uint16_t *s, char *out, int cap) {
   int k = 0;
   for (; *s && k < cap - 4; s++) {
     unsigned c = *s;
-    if (c < 0x80) out[k++] = (char)c;
+    if (c >= 0xD800 && c < 0xE000) { // (two halves: one letter)
+      if (c >= 0xDC00 || s[1] < 0xDC00 || s[1] >= 0xE000) continue;
+      c = 0x10000 + ((c & 0x3FF) << 10 | (*++s & 0x3FF));
+      out[k++] = 0xF0 | c >> 18; out[k++] = 0x80 | ((c >> 12) & 0x3F); out[k++] = 0x80 | ((c >> 6) & 0x3F); out[k++] = 0x80 | (c & 0x3F);
+    }
+    else if (c < 0x80) out[k++] = (char)c;
     else if (c < 0x800) { out[k++] = 0xC0 | c >> 6; out[k++] = 0x80 | (c & 0x3F); }
     else { out[k++] = 0xE0 | c >> 12; out[k++] = 0x80 | ((c >> 6) & 0x3F); out[k++] = 0x80 | (c & 0x3F); }
   }
@@ -172,7 +182,9 @@ static void ime_start(int what, const char *title, const char *initial, int pass
   p.option = password ? SCE_IME_OPTION_NO_AUTO_CAPITALIZATION | SCE_IME_OPTION_NO_ASSISTANCE : 0;
   p.textBoxMode = password ? SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD : SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
   p.title = ime_title;
-  p.maxTextLength = 120;
+  // (an item's tags, hidden ones, keys and addresses as long as they are; names and searches needn't be)
+  const unsigned lengthy = 1u << 4 | 1u << 7 | 1u << 8 | 1u << 9 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 17 | 1u << 24;
+  p.maxTextLength = lengthy >> what & 1 ? SCE_IME_DIALOG_MAX_TEXT_LENGTH : 120;
   p.initialText = ime_init;
   p.inputTextBuffer = ime_text;
   if (sceImeDialogInit(&p) >= 0) { ime_open = 1; ime_for = what; }

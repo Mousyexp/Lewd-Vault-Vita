@@ -52,6 +52,7 @@ static LvGrow *vopen_on; // (the one being opened now: it can be waiting for its
 static volatile int vopen_want, vopen_gen, vopen_ready_gen = -1, vopen_ready_clip, vopen_ready_web, vopen_ready_post = -1, vopen_fail_gen = -1, vopen_fail_web;
 static LvVideo *volatile vopen_ready;
 static void vid_trail(const char *fmt, ...); // (web.c: the video trail on the card)
+static int on_card(const char *path) { SceIoStat st; return path[0] && sceIoGetstat(path, &st) >= 0; } // (never on the drawing thread: 1 to 10 ms)
 static void *closer_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
@@ -84,13 +85,13 @@ static void *closer_main(void *arg) {
     if (j.grow) j.grow->stop = 0;
     pthread_mutex_unlock(&cmx);
     int clip = 0;
-    LvVideo *v = j.grow ? lv_video_open_growing(j.path, j.grow, j.loop, j.sys) : j.path[0] ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
-    if (!v && j.clip[0]) { v = lv_video_open(j.clip, j.has_key ? j.key : NULL, 1); clip = 1; }
+    LvVideo *v = j.grow ? lv_video_open_growing(j.path, j.grow, j.loop, j.sys) : on_card(j.path) ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
+    if (!v && on_card(j.clip)) { v = lv_video_open(j.clip, j.has_key ? j.key : NULL, 1); clip = 1; }
     if (j.web) vid_trail("open %s (%s): %s %dx%d", j.path, j.sys ? "system player" : "ours", v ? "ok" : "FAILED", v ? lv_video_width(v) : 0, v ? lv_video_height(v) : 0);
     memset(j.key, 0, sizeof j.key);
     pthread_mutex_lock(&cmx);
     vopen_on = NULL;
-    if (!v && j.gen == vopen_gen) { vopen_fail_gen = j.gen; vopen_fail_web = j.web; } // (nothing to play: the spinner stops)
+    if (!v && j.gen == vopen_gen) { vopen_fail_web = j.web; flag_set(vopen_fail_gen, j.gen); } // (nothing to play: the spinner stops)
     if (v && j.gen == vopen_gen && !vopen_ready) { vopen_ready = v; vopen_ready_gen = j.gen; vopen_ready_clip = clip; vopen_ready_web = j.web; vopen_ready_post = j.post; v = NULL; }
     pthread_mutex_unlock(&cmx);
     if (v) lv_video_close(v); // (too late: another picture by now)
@@ -178,18 +179,18 @@ static void lib_preview_tick(int item) {
   if (lp_item >= 0 && lp_gen == -1 && !lp_vid && !lp_old && frame_no - lp_since >= 30) {
     LvItem *it = &vault.items[lp_item];
     char clip[800];
-    int has_clip = lv_clip_path(&vault, it, clip, sizeof clip);
-    int can = it->path && ext_is(it->path, "mp4", "m4v", "mov");
-    if (has_clip || can) {
+    const char *own = it->path && ext_is(it->path, "mp4", "m4v", "mov") ? it->path : NULL;
+    lp_clip = lv_clip_name(&vault, it, clip, sizeof clip); // (the clip first; if it isn't there after all, the video itself)
+    if (lp_clip || own) {
       lp_opening = 1;
-      video_open_async_ex(has_clip ? NULL : it->path, has_clip ? clip : NULL, 1, 0, -1, 0, NULL);
+      video_open_async_ex(lp_clip ? clip : own, lp_clip ? own : NULL, 1, 0, -1, 0, NULL);
       lp_opening = 0;
-      lp_gen = vopen_gen; lp_clip = has_clip; lp_start = -1;
+      lp_gen = vopen_gen; lp_start = -1;
     } else lp_gen = -2;
   }
   if (lp_gen >= 0) { // (ready: taken, muted)
     pthread_mutex_lock(&cmx);
-    if (vopen_ready && vopen_ready_gen == lp_gen) { lp_vid = vopen_ready; vopen_ready = NULL; }
+    if (vopen_ready && vopen_ready_gen == lp_gen) { lp_vid = vopen_ready; vopen_ready = NULL; if (vopen_ready_clip) lp_clip = 0; }
     int failed = vopen_fail_gen == lp_gen;
     pthread_mutex_unlock(&cmx);
     if (lp_vid) { lp_gen = -1; lv_video_set_volume(lp_vid, 0); }
@@ -297,9 +298,9 @@ static void show_item(int k) {
   if (is_video(it) || is_gif(it)) {
     char clip[800];
     int can = is_video(it) && it->path && (ext_is(it->path, "mp4", "m4v", "mov") || ext_is(it->path, "webm", "mkv", NULL));
-    int has_clip = lv_clip_path(&vault, it, clip, sizeof clip);
+    int has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
-    else if (is_video(it)) vopen_fail_gen = vopen_gen; // (nothing here plays it)
+    else vopen_fail_gen = vopen_gen; // (nothing here plays it)
   }
   if (!lib_reading_comic() || !lc_coming(shown[vk])) ask_big(shown[vk]);
 }

@@ -43,26 +43,30 @@ static int sync_out_step(void *u) { // (on the drawing thread: what's only in me
   o->rows[0] = lv_log_rows(1); o->rows[1] = lv_log_rows(0);
   o->views = malloc((vault.nviews + 1) * sizeof *o->views);
   o->places = malloc((nresume + 1) * sizeof *o->places);
-  if (!o->views || !o->places) return 1;
+  if (!o->rows[0] || !o->rows[1] || !o->views || !o->places) return 1;
   if ((o->nviews = vault.nviews)) memcpy(o->views, vault.views, vault.nviews * sizeof *o->views);
   if ((o->nplaces = nresume)) memcpy(o->places, resumes, nresume * sizeof *o->places);
   o->ok = 1;
   return 1;
 }
+// (one of the lists in the answer. One that can't be had whole (no memory, the card not to be read) is no empty one: the
+//  PC would take everything in it for gone here. No answer at all then)
+static void sync_list(WfBuf *b, const char *key, char *t) {
+  if (!t) b->bad = 1;
+  wf_bstr(b, key); wf_json(b, t); free(t);
+}
 static void sync_state(WfBuf *b) {
   SyncOut o = {0};
   if (wf_there(sync_out_step, &o) && o.ok) {
-    saver_flush(); // (then what was on its way to the card is there: a log's rows are in these or in its file)
+    // (then what was on its way to the card is there: a log's rows are in these or in its file)
+    if (!saver_through()) b->bad = 1;
     const uint8_t *key = o.has_key ? o.key : NULL;
-    char *t = lv_log_text(o.root, key, 0, o.rows[1]);
-    wf_bstr(b, "{\"edits\":"); wf_json(b, t); free(t);
-    t = lv_log_text(o.root, key, 1, o.rows[0]);
-    wf_bstr(b, ",\"deleted\":"); wf_json(b, t); free(t);
-    t = lv_views_text(o.views, o.nviews); // (their strings are the vault's: it isn't closed before this thread's through, wf_stop)
-    if (!t) b->bad = 1;
-    wf_bstr(b, ",\"views\":"); wf_json(b, t); free(t);
-    t = file_text(DATA "/favorites.tsv");
-    wf_bstr(b, ",\"favs\":"); wf_json(b, t); free(t);
+    sync_list(b, "{\"edits\":", lv_log_text(o.root, key, 0, o.rows[1]));
+    sync_list(b, ",\"deleted\":", lv_log_text(o.root, key, 1, o.rows[0]));
+    sync_list(b, ",\"views\":", lv_views_text(o.views, o.nviews)); // (their strings are the vault's: it isn't closed before this thread's through, wf_stop)
+    char *favs = kept_text(DATA "/favorites.tsv");
+    if (!favs && !unread(DATA "/favorites.tsv", 0) && !nfavs) favs = strdup(""); // (never had any)
+    sync_list(b, ",\"favs\":", favs);
     char num[160];
     wf_bstr(b, ",\"resume\":[");
     for (int k = 0; k < o.nplaces; k++) {
@@ -95,16 +99,16 @@ static int sync_in_step(void *u) { // (on the drawing thread: a few of the chang
     a->dropped = 1;
     unsigned char *d = lv_pc_drop(&a->s, &vault);
     if (d) {
-      a->gone = vault_drop(d, NULL);
+      const int n = vault_drop(d);
       free(d);
-      library_shrank();
+      if (n < 0) a->s.bad = 1; else { a->gone = n; library_shrank(); }
       return 0;
     }
   }
   if (a->s.edits) { edited(); refilter_wanted = 1; }
   if (a->s.edits || a->s.counts) save_edits_now();
   if (a->s.counts) views_save_async();
-  if (a->places) resume_save();
+  if (a->places) { resume_marks(); resume_save(); }
   a->ok = 1;
   return 1;
 }
@@ -115,7 +119,7 @@ static int sync_favs_step(void *u) { // (which list it is; then, made one with t
   if (f->ver != favs_ver) return 1;
   MemF m = {.s = strdup(f->text)};
   if (!m.s) return 1;
-  favs_read(f->text);
+  if (!favs_read(f->text)) { free(m.s); return 1; }
   fav_drop_textures();
   file_save(DATA "/favorites.tsv", &m);
   f->took = 1;
@@ -126,8 +130,7 @@ static char *sync_favs(const char *theirs, int *add, int *rm) {
   char *r = NULL;
   for (int go = 0; go < 4 && !r; go++) { // (one taken in or out here meanwhile: again, with that)
     SyncFavs f = {0};
-    if (!wf_there(sync_favs_step, &f)) break;
-    saver_flush();
+    if (!wf_there(sync_favs_step, &f) || !saver_through() || unread(DATA "/favorites.tsv", 0)) break;
     if (wf_file_put(DATA "/fav_pc_theirs.tsv", theirs) != 0 ||
         lv_favs_merge(DATA "/favorites.tsv", DATA "/fav_pc_theirs.tsv", FAV_PC_BASE, DATA "/fav_pc_merged.tsv", add, rm) != 0) break;
     char *merged = file_text(DATA "/fav_pc_merged.tsv");
@@ -137,7 +140,7 @@ static char *sync_favs(const char *theirs, int *add, int *rm) {
   }
   sceIoRemove(DATA "/fav_pc_theirs.tsv");
   sceIoRemove(DATA "/fav_pc_merged.tsv");
-  if (r) wf_file_put(FAV_PC_BASE, r);
+  if (r && saver_through()) wf_file_put(FAV_PC_BASE, r); // (the list itself on the card first: with only this one there, what's new from the PC would count as taken out here)
   return r;
 }
 static int sync_said_step(void *u) { (void)u; say("Synced with the desktop app"); return 1; }
@@ -146,7 +149,7 @@ static void sync_apply(char *in, size_t n, WfBuf *b) {
   int add = 0, rm = 0;
   if (lv_pc_read(&a.s, in, n) == 0 && wf_there(sync_in_step, &a) && a.ok) {
     char *merged = a.s.favs ? sync_favs(a.s.favs, &add, &rm) : NULL;
-    saver_flush(); // (told it's done once it's on the card)
+    if (!saver_through() || a.s.bad || (a.s.favs && !merged)) b->bad = 1; // (told it's done once it's on the card, all of it. If not, the next sync finds what's missing)
     if (a.s.edits || a.gone || a.s.counts || a.places || add || rm) wf_there(sync_said_step, NULL);
     char num[200];
     snprintf(num, sizeof num, "{\"edits\":%d,\"deleted\":%d,\"counts\":%d,\"places\":%d,\"favsAdded\":%d,\"favsRemoved\":%d,\"favs\":", a.s.edits, a.gone, a.s.counts, a.places, add, rm);
@@ -168,27 +171,26 @@ static int cmp_dupe(const void *x, const void *y) {
   return c ? c : a->i - b->i;
 }
 static void sync_health(WfBuf *b) {
-  int missing = 0, nothumb = 0, dups = 0, m = 0, items;
-  WfBuf names = {0};
-  // (names and paths copied, holding the vault: sorted and looked for on the card without it)
-  pthread_mutex_lock(&vmx);
-  if (!loaded_vault) { pthread_mutex_unlock(&vmx); return; }
-  items = vault.n;
-  size_t len = 0, o = 0;
-  for (int i = 0; i < items; i++) { const LvItem *it = &vault.items[i]; if (it->path && it->name[0]) len += strlen(it->name) + strlen(it->path) + 2; }
-  SyncItem *l = malloc((items + 1) * sizeof *l);
-  char *s = malloc(len + 1);
-  for (int i = 0; i < items; i++) {
-    const LvItem *it = &vault.items[i];
-    if (!it->path) missing++;
-    if (!it->thumb[0]) nothumb++;
-    if (!l || !s || !it->path || !it->name[0]) continue;
-    const size_t nn = strlen(it->name) + 1, np = strlen(it->path) + 1;
-    l[m++] = (SyncItem){memcpy(s + o, it->name, nn), memcpy(s + o + nn, it->path, np), i};
-    o += nn + np;
+  int missing = 0, nothumb = 0, dups = 0, m = 0, items = 0, room = 0;
+  WfBuf names = {0}, s = {0};
+  SyncItem *l = NULL;
+  if (!loaded_vault) return;
+  // (names and paths copied, holding the vault a little at a time: sorted and looked for on the card without it)
+  for (Walk w = {.by = 128}; walk(&w);) {
+    if (w.anew) missing = nothumb = m = items = 0, s.n = 0;
+    if (w.to > room) { SyncItem *t = realloc(l, (vault.n + 64) * sizeof *t); if (t) { l = t; room = vault.n + 64; } else s.bad = 1; }
+    for (int i = w.from; i < w.to; i++, items++) {
+      const LvItem *it = &vault.items[i];
+      if (!it->path) missing++;
+      if (!it->thumb[0]) nothumb++;
+      if (s.bad || !it->path || !it->name[0]) continue;
+      l[m++] = (SyncItem){(char *)s.n, NULL, i}; // (where they are in s: it moves as it grows)
+      wf_bput(&s, it->name, strlen(it->name) + 1);
+      wf_bput(&s, it->path, strlen(it->path) + 1);
+    }
   }
-  pthread_mutex_unlock(&vmx);
-  if (!l || !s) { free(l); free(s); b->bad = 1; return; }
+  if (s.bad) { free(l); free(s.s); b->bad = 1; return; }
+  for (int k = 0; k < m; k++) { l[k].name = s.s + (size_t)l[k].name; l[k].path = l[k].name + strlen(l[k].name) + 1; }
   qsort(l, m, sizeof *l, cmp_dupe);
   for (int k = 1, listed = 0; k < m; k++) {
     SceIoStat sa, sb;
@@ -196,7 +198,7 @@ static void sync_health(WfBuf *b) {
     dups++;
     if (listed++ < 10) { if (names.n) wf_bstr(&names, ","); wf_json(&names, l[k].name); }
   }
-  free(l); free(s);
+  free(l); free(s.s);
   char num[200];
   snprintf(num, sizeof num, "{\"items\":%d,\"missing\":%d,\"noThumb\":%d,\"twice\":%d,\"twiceNames\":[", items, missing, nothumb, dups);
   wf_bstr(b, num);

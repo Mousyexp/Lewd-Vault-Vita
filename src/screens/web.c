@@ -43,11 +43,11 @@ static uint8_t *pb_raw; static size_t pb_n; static int pb_post = -1, pb_gen; // 
 static volatile int pf_cancel; // (a new search: the one being fetched is dropped at once)
 static int wpage, wend, wloading, list_want;
 static char werr[160];
-static int wwant[48], nwwant;
-static int wv; // (the post shown in the full view)
+static int wwant[48]; static volatile int nwwant;
+static volatile int wv; // (the post shown in the full view; netpics.c's threads look at it too)
 static short wwant_h[48]; // (the height its card wants each at: card_pic_h)
 // a page of results from the list thread, waiting to be added to the grid
-static struct { int ready, page, count, may; LvPost *posts; char err[160]; } page_ready; // (may: couldn't be had, but might be a little later)
+static struct { volatile int ready; int page, count, may; LvPost *posts; char err[160]; } page_ready; // (may: couldn't be had, but might be a little later)
 static MoreAgain wmore;
 
 enum { WD_PREVIEW, WD_SAMPLE, WD_SAVE };
@@ -56,7 +56,7 @@ typedef struct {
   LvPixels px;
   LvAdded added; // (a save: what was written, for the loaded vault)
   LvNew nw;
-  char name[96], cat[64], when[40];
+  char name[96], cat[192], when[40];
   uint8_t *a, *b; // sample: its raw bytes; save: the file and its thumbnail
   size_t an, bn;
   int w, h, tw, th;
@@ -69,7 +69,7 @@ typedef struct {
   int fine; // (a sample: made again for wfine, its ask; 0: the one to show)
 } WDone;
 static WDone wdone[24];
-static int nwdone;
+static volatile int nwdone; // (looked at without the lock: whether there's anything)
 // (each step of a save written to the card as it happens, in the Test build only: ux0:data/LWDV00001/save_trail.txt.
 //  After a crash its last line says how far the save got. Started afresh with each save)
 static int trail_frames;
@@ -169,7 +169,7 @@ static volatile int save_inflight;
 // (a save's own job, on a thread of its own (save_main): the post copied when asked, so moving on, swiping
 //  or a new search neither replaces it nor cancels it, nor waits for it; only the Saves pane's ✕ stops it.
 //  Those asked for while one goes wait their turn)
-typedef struct { int pending, seq, post, gen, full, site, nsfw, stars, notags; unsigned which; LvPost p; uint8_t *raw; size_t rawn; char cat[64], own[512]; vita2d_texture *thumb; } WSave;
+typedef struct { int pending, seq, post, gen, full, site, nsfw, stars, notags; unsigned which; LvPost p; uint8_t *raw; size_t rawn; char cat[192], own[512]; vita2d_texture *thumb; } WSave;
 static WSave save_job, saveq[16];
 static int nsaveq, save_seq; // (save_seq: the one going, or the last that did)
 static char save_key[600]; // (which post is being saved: wres_key's)
@@ -191,9 +191,9 @@ static char wkey_user[80];
 static int wkey_ask;
 static void wlist_load(const char *path, WSearch *a, int cap, int *n) {
   *n = 0;
-  FILE *f = fopen(path, "r");
+  Lines f = kept_lines(path);
   char ln[200];
-  while (f && *n < cap && fgets(ln, sizeof ln, f)) {
+  while (*n < cap && line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *t = strchr(ln, '\t');
     if (!t) continue;
@@ -204,7 +204,7 @@ static void wlist_load(const char *path, WSearch *a, int cap, int *n) {
     snprintf(a[*n].q, sizeof a[*n].q, "%s", t + 1);
     (*n)++;
   }
-  if (f) fclose(f);
+  lines_end(&f);
 }
 static void wlist_save(const char *path, const WSearch *a, int n) { // (each search: written by the saver thread)
   MemF f = {0};
@@ -212,32 +212,33 @@ static void wlist_save(const char *path, const WSearch *a, int n) { // (each sea
   file_save(path, &f);
 }
 static void hidden_save(void) {
-  FILE *f = fopen(DATA "/web_hidden.txt", "w");
-  if (f) { fprintf(f, "%s\n", whidden); fclose(f); }
+  MemF f = {0};
+  mf_printf(&f, "%s\n", whidden);
+  file_save(DATA "/web_hidden.txt", &f);
 }
 static void wkeys_save(void) {
-  FILE *f = fopen(DATA "/web_keys.txt", "w");
-  if (!f) return;
-  for (int k = 0; k < LV_NSITES; k++) if (wkeys[k][0]) fprintf(f, "%s\t%s\n", LV_SITES[k].name, wkeys[k]);
-  fclose(f);
+  MemF f = {0};
+  for (int k = 0; k < LV_NSITES; k++) if (wkeys[k][0]) mf_printf(&f, "%s\t%s\n", LV_SITES[k].name, wkeys[k]);
+  file_save(DATA "/web_keys.txt", &f);
 }
 static void wlists_load(void) {
   if (wlists_loaded) return;
   wlists_loaded = 1;
   wlist_load(DATA "/web_recent.txt", wrecent, 10, &nwrecent);
   wlist_load(DATA "/web_marks.txt", wmarks, 30, &nwmarks);
-  FILE *f = fopen(DATA "/web_hidden.txt", "r");
-  if (f) { if (fgets(whidden, sizeof whidden, f)) whidden[strcspn(whidden, "\r\n")] = 0; fclose(f); }
-  f = fopen(DATA "/web_keys.txt", "r");
+  Lines f = kept_lines(DATA "/web_hidden.txt");
+  if (line_next(&f, whidden, sizeof whidden)) whidden[strcspn(whidden, "\r\n")] = 0;
+  lines_end(&f);
+  f = kept_lines(DATA "/web_keys.txt");
   char ln[300];
-  while (f && fgets(ln, sizeof ln, f)) {
+  while (line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *t = strchr(ln, '\t');
     if (!t) continue;
     *t = 0;
     for (int k = 0; k < LV_NSITES; k++) if (!strcmp(LV_SITES[k].name, ln)) snprintf(wkeys[k], sizeof wkeys[k], "%s", t + 1);
   }
-  if (f) fclose(f);
+  lines_end(&f);
 }
 static int wsearch_find(const WSearch *a, int n, int site, const char *q) {
   for (int k = 0; k < n; k++) if (a[k].site == site && !strcmp(a[k].q, q)) return k;
@@ -282,63 +283,38 @@ static volatile float big_progress;
 static volatile int big_cancel;
 static volatile int web_started;
 
-static unsigned long long fnv64(const char *s) {
-  unsigned long long h = 1469598103934665603ULL;
-  while (*s) { h ^= (unsigned char)*s++; h *= 1099511628211ULL; }
-  return h;
+// the vault's sources, to show what's saved already (and not save it twice): a table of their hashes, found with a look or
+// two (asked for every card on the screen, every frame)
+static uint64_t *saved_tab;
+static unsigned saved_mask, nsaved;
+static int saved_vgen, saved_reads; // (the vault it was filled from, as it was)
+static int saved_at(uint64_t h, unsigned *at) { // (1: it's there; at: where, or where it would go)
+  unsigned k = (unsigned)(h ^ h >> 32) & saved_mask;
+  while (saved_tab[k] && saved_tab[k] != h) k = (k + 1) & saved_mask;
+  *at = k;
+  return saved_tab[k] != 0;
 }
-// the vault's sources, to show what's saved already (and not save it twice)
-static unsigned long long *saved_src;
-static int nsaved, capsaved;
-static int cmp_u64(const void *a, const void *b) {
-  unsigned long long x = *(const unsigned long long *)a, y = *(const unsigned long long *)b;
-  return x < y ? -1 : x > y;
+static void saved_put(uint64_t h) {
+  unsigned at;
+  if (h && saved_tab && nsaved * 2 <= saved_mask && !saved_at(h, &at)) { saved_tab[at] = h; nsaved++; }
 }
-static unsigned saved_ver; // (one more with each save: is_saved's answers kept until then)
-static int saved_vgen;     // (the vault they were read from, as it was)
 static void saved_build(void) {
-  free(saved_src);
-  saved_vgen = vgen;
-  capsaved = vault.n + 64;
-  saved_src = malloc(capsaved * sizeof *saved_src);
-  nsaved = 0;
-  if (!saved_src) { capsaved = 0; return; } // (no ✓ marks then, rather than a crash)
-  saved_ver++;
-  for (int i = 0; i < vault.n; i++) if (vault.items[i].source[0]) saved_src[nsaved++] = fnv64(vault.items[i].source);
-  qsort(saved_src, nsaved, sizeof *saved_src, cmp_u64);
+  unsigned cap = 1024;
+  while (cap < (unsigned)(vault.n + 512) * 2) cap *= 2;
+  free(saved_tab);
+  saved_tab = calloc(cap, sizeof *saved_tab); // (no room for it: no ✓ marks then, rather than a crash)
+  saved_mask = cap - 1; nsaved = 0;
+  saved_vgen = vgen; saved_reads = vault_reads;
+  for (int i = 0; i < vault.n; i++) saved_put(vault.hot[i].src);
 }
-// (read again once another vault was opened or something was deleted: what's gone can be saved again)
-static void saved_look(void) { if (loaded_vault && (!saved_src || saved_vgen != vgen)) saved_build(); }
+// (again once another vault was opened or something was deleted: what's gone can be saved again)
+static void saved_look(void) { if (loaded_vault && (!saved_tab || saved_vgen != vgen || saved_reads != vault_reads || nsaved * 2 > saved_mask)) saved_build(); }
 static int is_saved(const LvPost *p) {
+  unsigned at;
   saved_look();
-  if (!saved_src) return 0;
-  // (asked for every card on screen every frame: what the search found kept until the next save. By what
-  //  the page's address says, not by where it lies in memory: the next search's posts come to lie in the
-  //  same places, and one of them was then "already in your vault" because the one before it was)
-  static struct { unsigned long long h; unsigned ver; signed char ans; } memo[256];
-  unsigned long long h = fnv64(p->page);
-  unsigned slot = (unsigned)h & 255;
-  if (memo[slot].h == h && memo[slot].ver == saved_ver) return memo[slot].ans;
-  int ans = bsearch(&h, saved_src, nsaved, sizeof h, cmp_u64) != NULL;
-  memo[slot].h = h; memo[slot].ver = saved_ver; memo[slot].ans = (signed char)ans;
-  return ans;
+  return saved_tab && p->page[0] && saved_at(lv_hash64(p->page), &at);
 }
-static void saved_add(const char *src) {
-  if (!src || !src[0]) return;
-  if (nsaved == capsaved) {
-    unsigned long long *ns = realloc(saved_src, (capsaved * 2 + 16) * sizeof *ns);
-    if (!ns) return;
-    saved_src = ns; capsaved = capsaved * 2 + 16;
-  }
-  // (put in its place: the list stays in order with one move, not a sort of all of it per save)
-  unsigned long long h = fnv64(src);
-  int lo = 0, hi = nsaved;
-  while (lo < hi) { int m = (lo + hi) / 2; if (saved_src[m] < h) lo = m + 1; else hi = m; }
-  memmove(saved_src + lo + 1, saved_src + lo, (nsaved - lo) * sizeof *saved_src);
-  saved_src[lo] = h;
-  nsaved++;
-  saved_ver++;
-}
+static void saved_add(const char *src) { if (src && src[0]) saved_put(lv_hash64(src)); }
 
 // ---------- the threads ----------
 
@@ -736,9 +712,10 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   int ri = post->rating == LV_R_EXPLICIT ? 3 : post->rating == LV_R_QUESTIONABLE ? 2 : post->rating == LV_R_SENSITIVE ? 1 : 0;
   const char *ptags0 = (notags || !post->tags) ? "" : post->tags;
   // (your own tags first: they're what shows and is searched first)
-  static char tagbuf[8192];
-  if (own && own[0]) { snprintf(tagbuf, sizeof tagbuf, "%s%s%s", own, ptags0[0] ? " " : "", ptags0); }
-  const char *ptags = own && own[0] ? tagbuf : ptags0;
+  char *both = own && own[0] ? malloc(strlen(own) + strlen(ptags0) + 2) : NULL;
+  if (both) sprintf(both, "%s%s%s", own, ptags0[0] ? " " : "", ptags0);
+  else if (own && own[0]) { snprintf(d->err, sizeof d->err, "Not enough memory to save it"); return; }
+  const char *ptags = both ? both : ptags0;
   const char *ppage = post->page ? post->page : "";
   LvNew nw = {.name = d->name, .category = d->cat, .kind = video ? "video" : gif ? "gif" : "image", .tags = ptags,
               .source = ppage, .added = d->when, .nsfw = nsfw >= 0 ? nsfw : RATING_NSFW[ri], .quality = stars, .width = d->w, .height = d->h,
@@ -748,11 +725,11 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   save_trail(0, "worker: writing %s (%u bytes) to '%s'", d->name, (unsigned)d->an, d->cat);
   int r = vault_bring_in(&nw, which, d->a, d->an, d->ext, d->b, d->bn, d->tw, d->th, &d->added, &d->reads, &why);
   save_trail(0, "worker: written r=%d uid %s", r, r == 0 ? d->added.uid : "-");
-  if (r != 0) { snprintf(d->err, sizeof d->err, "%s", why ? why : "It couldn't be saved"); return; }
+  if (r != 0) { snprintf(d->err, sizeof d->err, "%s", why ? why : "It couldn't be saved"); free(both); return; }
   // what the loaded vault needs, kept on the result without pointing at this frame's stack
   d->nw = nw;
   d->nw.name = NULL; d->nw.category = NULL; d->nw.added = NULL; d->nw.tell = NULL; d->nw.collection = NULL;
-  d->nw.tags = sdup0(ptags); d->nw.source = sdup0(ppage);
+  d->nw.tags = both ? both : sdup0(ptags); d->nw.source = sdup0(ppage);
 }
 
 // One save: what it needs fetched, made ready and written into the vault
@@ -1028,10 +1005,9 @@ static int sprefs_find(const char *nm) {
 static void sprefs_load(void) {
   if (sprefs_read) return;
   sprefs_read = 1;
-  FILE *fp = fopen(SITE_PREFS, "r");
-  if (!fp) return;
+  Lines f = kept_lines(SITE_PREFS);
   char ln[128];
-  while (nsprefs < 64 && fgets(ln, sizeof ln, fp)) {
+  while (nsprefs < 64 && line_next(&f, ln, sizeof ln)) {
     char *tab = strchr(ln, '\t');
     if (!tab || tab == ln || tab - ln >= (int)sizeof sprefs[0].name) continue;
     int so, sp, ra;
@@ -1043,13 +1019,12 @@ static void sprefs_load(void) {
     sprefs[nsprefs].sort = so; sprefs[nsprefs].span = sp; sprefs[nsprefs].ratings = ra & LV_R_ALL;
     nsprefs++;
   }
-  fclose(fp);
+  lines_end(&f);
 }
 static void sprefs_save(void) {
-  FILE *fp = fopen(SITE_PREFS ".tmp", "w");
-  if (!fp) return;
-  for (int k = 0; k < nsprefs; k++) fprintf(fp, "%s\t%d %d %d\n", sprefs[k].name, sprefs[k].sort, sprefs[k].span, sprefs[k].ratings);
-  if (fclose(fp) == 0) { sceIoRemove(SITE_PREFS); sceIoRename(SITE_PREFS ".tmp", SITE_PREFS); }
+  MemF f = {0};
+  for (int k = 0; k < nsprefs; k++) mf_printf(&f, "%s\t%d %d %d\n", sprefs[k].name, sprefs[k].sort, sprefs[k].span, sprefs[k].ratings);
+  file_save(SITE_PREFS, &f);
 }
 // (on every search: a site just come to gets its own back; then what it's searched with is kept for it)
 static void sprefs_sync(void) {
@@ -1127,7 +1102,7 @@ static void web_search(void) {
 }
 static void web_more(void) {
   if (wend && werr[0] && nposts && more_due(&wmore)) { wend = 0; werr[0] = 0; wmore.at = 0; } // (it couldn't be had a while ago)
-  pthread_mutex_lock(&wmx);
+  if (wloading || wend || !nposts || !lock_now(&wmx)) return;
   if (!wloading && !wend && nposts) { wloading = 1; list_want = wpage + 1; pthread_cond_broadcast(&wcv); }
   pthread_mutex_unlock(&wmx);
 }
@@ -1178,10 +1153,10 @@ static void wres_load(void) {
   if (wres_loaded) return;
   wres_loaded = 1;
   wres = calloc(WRES_MAX, sizeof *wres);
-  FILE *f = fopen(DATA "/web_resume.tsv", "r");
-  if (!f || !wres) { if (f) fclose(f); return; }
+  if (!wres) return;
+  Lines f = kept_lines(DATA "/web_resume.tsv");
   char line[360];
-  while (nwres < WRES_MAX && fgets(line, sizeof line, f)) {
+  while (nwres < WRES_MAX && line_next(&f, line, sizeof line)) {
     line[strcspn(line, "\r\n")] = 0;
     char *tab = strchr(line, '\t');
     if (!tab || !tab[1]) continue;
@@ -1191,7 +1166,7 @@ static void wres_load(void) {
     snprintf(wres[nwres].key, sizeof wres[nwres].key, "%s", tab + 1);
     nwres++;
   }
-  fclose(f);
+  lines_end(&f);
 }
 static int wres_find(const char *key) {
   wres_load();
@@ -1627,7 +1602,7 @@ static void draw_dlp(void) {
   if (has_in) in_none(); else in = keep;
 }
 static int sw_nsfw = 5, sw_stars = 1, sw_notags; // (a save's level and stars, unless chosen: 5 and one star)
-static char sw_cat[64];
+static char sw_cat[192];
 static const char *save_category(void);
 // ---------- the grid's quick menu: △ on a card, or a finger held on it ----------
 // The card lifts out, a third bigger, over the others (dimmed), with a menu beside it: Save (straight
@@ -1781,8 +1756,7 @@ static void web_take_results(void) {
   }
   dl_tick();
   if (trail_frames) { trail_frames--; save_trail(0, "main: a frame on, screen %d, %d items", screen, vault.n); } // (after a save: the frames after it)
-  if (!page_ready.ready && !nwdone) return; // (nothing come: no lock taken, a look at two numbers)
-  pthread_mutex_lock(&wmx);
+  if ((!page_ready.ready && !nwdone) || !lock_now(&wmx)) return; // (nothing come: no lock taken, a look at two numbers)
   if (page_ready.ready) {
     LvPost *got = page_ready.posts;
     int count = page_ready.count;
@@ -1849,7 +1823,7 @@ static void web_take_results(void) {
     // (a save going into the loaded vault, the vault taken by a thread writing a file with it: it and
     //  the rest back at the front for the next frame, the screen not held up waiting)
     int vlock = 0;
-    if (d->kind == WD_SAVE && !d->err[0] && d->added.uid[0] && d->reads == vault_reads && loaded_vault) {
+    if (d->kind == WD_SAVE && !d->err[0] && d->added.uid[0] && d->reads == index_reads && loaded_vault) {
       vlock = pthread_mutex_trylock(&vmx) == 0;
       if (!vlock) {
         pthread_mutex_lock(&wmx);
@@ -1896,10 +1870,10 @@ static void web_take_results(void) {
       save_trail(0, "main: result, err '%s', screen %d", d->err, screen);
       int mine = d->seq == save_seq; // (else: one stopped by hand, and the next has begun)
       if (mine) saving = 0;
-      if (mine && ndl && dls[0].have <= 0 && d->added.path[0]) { SceIoStat st; if (sceIoGetstat(d->added.path, &st) >= 0) dls[0].have = st.st_size; } // (too quick for the progress: the file's own size)
+      if (mine && ndl && dls[0].have <= 0 && d->added.path[0]) dls[0].have = d->added.size; // (too quick for the progress: the file's own size)
       if (mine) dl_end(!d->err[0] && d->added.uid[0], d->err[0] ? d->err : NULL);
       if (d->err[0] || !d->added.uid[0]) { if (mine) { sfx(SFX_ERROR); say(d->err[0] ? d->err : "It couldn't be saved"); } }
-      else if (d->reads == vault_reads && loaded_vault) {
+      else if (d->reads == index_reads && loaded_vault) {
         // Re-point LvNew's fixed buffers at d (the save thread's copy is gone by now).
         d->nw.name = d->name;
         d->nw.category = d->cat;
@@ -1985,7 +1959,7 @@ static void ask_previews(const int *list, int n) {
     dist[j] = dd; ord[j] = list[k];
   }
   list = ord; n = m;
-  pthread_mutex_lock(&wmx);
+  if (!lock_now(&wmx)) { nlast = -1; return; }
   for (int k = 0; k < nwwant; k++) if (wwant[k] < nposts && wstate[wwant[k]] == 1) wstate[wwant[k]] = wslot_of[wwant[k]] >= 0 ? 2 : 0;
   nwwant = 0;
   for (int k = 0; k < n && nwwant < 48; k++)
@@ -2142,25 +2116,25 @@ static int site_tile_of(int site) {
   return 0;
 }
 static void custom_sites_load(void) {
-  FILE *f = fopen(DATA "/web_sites.txt", "r");
+  Lines f = kept_lines(DATA "/web_sites.txt");
   char ln[300];
-  while (f && fgets(ln, sizeof ln, f)) {
+  while (line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *a = strchr(ln, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
     if (!a || !b) continue;
     *a = 0; *b = 0;
     lv_booru_add_site(ln, atoi(a + 1), b + 1);
   }
-  if (f) fclose(f);
+  lines_end(&f);
   // (a site added by hand, chosen before the built-in ones grew from 21: its place moved along with them)
   if (!site_v2 && cfg.site >= 21) cfg.site += LV_NBUILTIN - 21;
   site_v2 = 1;
   if (cfg.site >= LV_NSITES || LV_SITES[cfg.site].hidden) cfg.site = 1; // (Yande.re: the default)
 }
 static void custom_sites_save(void) {
-  FILE *f = fopen(DATA "/web_sites.txt", "w");
-  for (int k = LV_NBUILTIN; f && k < LV_NSITES; k++) fprintf(f, "%s\t%d\t%s\n", LV_SITES[k].name, LV_SITES[k].kind, LV_SITES[k].base);
-  if (f) fclose(f);
+  MemF f = {0};
+  for (int k = LV_NBUILTIN; k < LV_NSITES; k++) mf_printf(&f, "%s\t%d\t%s\n", LV_SITES[k].name, LV_SITES[k].kind, LV_SITES[k].base);
+  file_save(DATA "/web_sites.txt", &f);
 }
 // Adding one: which of the four kinds answers at the address (on a thread of its own)
 static char add_base[160];
@@ -2192,7 +2166,7 @@ static void *add_main(void *arg) {
   }
   lv_many_free(m);
   add_kind = found;
-  add_state = found >= 0 ? 2 : 3;
+  flag_set(add_state, found >= 0 ? 2 : 3);
   return NULL;
 }
 static void add_site_start(const char *typed) {
@@ -2213,8 +2187,9 @@ static void add_site_start(const char *typed) {
 }
 // (once a frame from the Browser: a site found is added and opened)
 static void add_site_poll(void) {
-  if (add_state < 2) return;
-  if (add_state == 2) {
+  const int st = flag_get(add_state);
+  if (st < 2) return;
+  if (st == 2) {
     // its name: the address without https:// and www.
     const char *h = strstr(add_base, "://");
     h = h ? h + 3 : add_base;
@@ -2324,25 +2299,26 @@ static void *find_main(void *arg) {
   }
   // the rows: the sites found that aren't here; then the ones here, for their videos (from the copy
   // of the sites made when the finder opened: the list can change on the drawing thread meanwhile)
-  pthread_mutex_lock(&fdmx);
-  nfrows = 0;
-  for (int k = 0; k < n && nfrows < FROWS; k++) {
+  static FRow made[FROWS];
+  int nm = 0;
+  memset(made, 0, sizeof made);
+  for (int k = 0; k < n && nm < FROWS; k++) {
     int here = 0;
     for (int s = 0; s < find_nsites && !here; s++) here = lv_disc_same_site(find_sites[s].base, c[k].base) && !find_sites[s].preset;
     if (here) continue;
-    FRow *r = &frows[nfrows++];
-    memset(r, 0, sizeof *r);
+    FRow *r = &made[nm++];
     r->c = c[k]; r->site = -1;
   }
-  for (int s = 0; s < find_nsites && nfrows < FROWS; s++) {
+  for (int s = 0; s < find_nsites && nm < FROWS; s++) {
     const LvSite *st = &find_sites[s];
     if (st->hidden || st->preset || st->kind == BK_E621 || vsrc_has_site(st->name)) continue;
-    FRow *r = &frows[nfrows++];
-    memset(r, 0, sizeof *r);
+    FRow *r = &made[nm++];
     snprintf(r->c.name, sizeof r->c.name, "%s", st->name);
     snprintf(r->c.base, sizeof r->c.base, "%s", st->base);
     r->c.kind = st->kind; r->site = s;
   }
+  pthread_mutex_lock(&fdmx);
+  memcpy(frows, made, sizeof made[0] * (size_t)nm); nfrows = nm;
   find_state = 2;
   pthread_mutex_unlock(&fdmx);
   // each asked, as the Browser would: the latest 40, and how many are videos. Four at a time
@@ -2386,7 +2362,7 @@ static void *find_main(void *arg) {
     o->k = -1;
   }
   lv_many_free(m);
-  find_state = 3;
+  flag_set(find_state, 3);
   return NULL;
 }
 static void find_open(int tab) {
@@ -2627,48 +2603,94 @@ static float sites_scroll;
 // The logos (app0:sites/, 112 px), each made at the very size it's shown: LOGO_BIG in the sites window, about
 // half that on a chip or a pill. (In main memory: 20 KB, not a 256 KB granule of video memory, each.)
 #define LOGO_BIG 70
-static struct { vita2d_texture *t[2]; short px[2]; } site_logo[96 + LV_MAX_SITES]; // (big, small; px 0: not tried yet)
-static vita2d_texture *load_logo(const char *name, int px) {
+// Read and made on a thread of their own, there while there are some to make: 10 to 20 ms each on the Vita.
+typedef struct { short slot, k, px; unsigned no; char name[40]; LvPixels o; } LogoJob;
+static struct { vita2d_texture *t[2]; short px[2]; unsigned char st[2]; unsigned no, at[2]; } site_logo[96 + LV_MAX_SITES]; // (big, small. st: 1 being made, 2 there: t, or NULL, it has none; no: one more each time another source has its place; at: when it came)
+static pthread_mutex_t lomx = PTHREAD_MUTEX_INITIALIZER;
+static LogoJob lo_ask[2 * (96 + LV_MAX_SITES)], lo_got[8]; // (asked for: a ring; made)
+static int lo_from, lo_n, lo_on; static volatile int lo_made; // (lomx held. lo_on: its thread's there)
+static pthread_cond_t lo_room = PTHREAD_COND_INITIALIZER; // (one of lo_got taken)
+static LvPixels logo_pixels(const char *name, int px) { // (rgba NULL: there's none)
   char path[96];
   snprintf(path, sizeof path, "app0:sites/%s.png", name);
   size_t n = 0;
   uint8_t *b = lv_read_all(path, NULL, &n);
-  LvPixels p = {0};
-  int bad = !b || lv_decode(b, n, 4096, 4096, &p) != 0 || !p.rgba;
+  LvPixels p = {0}, o = {.w = px, .h = px};
+  const int bad = !b || lv_decode(b, n, 4096, 4096, &p) != 0 || !p.rgba;
   free(b);
-  if (bad) return NULL;
-  LvPixels o = {.rgba = malloc((size_t)px * px * 4), .w = px, .h = px};
-  vita2d_texture *t = NULL;
-  if (o.rgba && p.w > px && p.h > px) {
-    // (each colour counts for as much as it's seen: what's see-through would show as a dark rim)
-    for (uint8_t *q = p.rgba, *end = q + (size_t)p.w * p.h * 4; q < end; q += 4) for (int c = 0; c < 3; c++) q[c] = (uint8_t)((q[c] * q[3] + 127) / 255);
-    if (!lv_shrink(p.rgba, (size_t)p.w * 4, p.w, p.h, o.rgba, (size_t)px * 4, px, px)) {
-      for (uint8_t *q = o.rgba, *end = q + (size_t)px * px * 4; q < end; q += 4) for (int c = 0; c < 3 && q[3]; c++) { int v = q[c] * 255 / q[3]; q[c] = (uint8_t)(v > 255 ? 255 : v); }
-      t = upload(&o);
+  if (bad) return (LvPixels){0};
+  if (p.w <= px || p.h <= px || !(o.rgba = malloc((size_t)px * px * 4))) return p;
+  // (each colour counts for as much as it's seen: what's see-through would show as a dark rim)
+  for (uint8_t *q = p.rgba, *end = q + (size_t)p.w * p.h * 4; q < end; q += 4) for (int c = 0; c < 3; c++) q[c] = (uint8_t)((q[c] * q[3] + 127) / 255);
+  if (lv_shrink(p.rgba, (size_t)p.w * 4, p.w, p.h, o.rgba, (size_t)px * 4, px, px)) { free(o.rgba); o = (LvPixels){0}; }
+  else for (uint8_t *q = o.rgba, *end = q + (size_t)px * px * 4; q < end; q += 4) for (int c = 0; c < 3 && q[3]; c++) { int v = q[c] * 255 / q[3]; q[c] = (uint8_t)(v > 255 ? 255 : v); }
+  free(p.rgba);
+  return o;
+}
+static void *logo_main(void *arg) {
+  (void)arg;
+  pin_to_core(1);
+  pthread_mutex_lock(&lomx);
+  while (lo_n) {
+    LogoJob j = lo_ask[lo_from];
+    lo_from = (lo_from + 1) % (int)(sizeof lo_ask / sizeof *lo_ask); lo_n--;
+    pthread_mutex_unlock(&lomx);
+    j.o = logo_pixels(j.name, j.px);
+    pthread_mutex_lock(&lomx);
+    while (lo_made >= (int)(sizeof lo_got / sizeof *lo_got)) pthread_cond_wait(&lo_room, &lomx);
+    lo_got[lo_made++] = j;
+  }
+  lo_on = 0;
+  pthread_mutex_unlock(&lomx);
+  return NULL;
+}
+static void logos_take(void) { // (each frame: three of them at most)
+  LogoJob got[3];
+  if (!lo_made || !lock_now(&lomx)) return;
+  const int n = lo_made < 3 ? lo_made : 3;
+  memcpy(got, lo_got, n * sizeof *got);
+  lo_made -= n;
+  memmove(lo_got, lo_got + n, lo_made * sizeof *got);
+  if (n) pthread_cond_signal(&lo_room);
+  pthread_mutex_unlock(&lomx);
+  for (int i = 0; i < n; i++) {
+    LogoJob *j = &got[i];
+    const int k = j->k;
+    if (site_logo[j->slot].no == j->no && site_logo[j->slot].px[k] == j->px) {
+      site_logo[j->slot].t[k] = j->o.rgba ? upload(&j->o) : NULL;
+      site_logo[j->slot].st[k] = 2;
+      site_logo[j->slot].at[k] = now_at();
     }
-  } else t = upload(&p);
-  free(o.rgba); free(p.rgba);
-  return t;
+    free(j->o.rgba);
+  }
 }
 // slot's logo, px across: NULL while it's still to come (*wait 1), or when there's none (0)
 static vita2d_texture *site_icon_named(int slot, const char *name, int px, int *wait) {
   *wait = 0;
   if (slot < 0 || slot >= 96 + LV_MAX_SITES || !name) return NULL;
-  // (three new ones a frame at most: a window of forty fills in over a few frames, none of them late)
-  static unsigned frame; static int loads;
-  if (frame != frame_no) { frame = frame_no; loads = 0; }
   const int k = px < LOGO_BIG * 3 / 4;
-  if (site_logo[slot].px[k] != px) {
-    if (loads >= 3) { *wait = 1; return NULL; }
-    loads++;
-    release_tex(site_logo[slot].t[k]);
-    site_logo[slot].px[k] = (short)px;
-    site_logo[slot].t[k] = load_logo(name, px);
+  if (site_logo[slot].px[k] != px && lock_now(&lomx)) {
+    const int max = sizeof lo_ask / sizeof *lo_ask, room = lo_n < max;
+    if (room) {
+      LogoJob *j = &lo_ask[(lo_from + lo_n) % max];
+      *j = (LogoJob){.slot = (short)slot, .k = (short)k, .px = (short)px, .no = site_logo[slot].no};
+      snprintf(j->name, sizeof j->name, "%s", name);
+      lo_n++;
+      if (!lo_on) { lo_on = aside(logo_main, NULL, 128); if (!lo_on) lo_n--; }
+    }
+    const int asked = room && lo_on;
+    pthread_mutex_unlock(&lomx);
+    if (asked) {
+      release_tex(site_logo[slot].t[k]);
+      site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = (short)px; site_logo[slot].st[k] = 1;
+    }
   }
-  return site_logo[slot].t[k];
+  *wait = site_logo[slot].st[k] != 2 || site_logo[slot].px[k] != px;
+  return *wait ? NULL : site_logo[slot].t[k];
 }
 static void site_logo_forget(int slot) { // (another source has its place)
-  for (int k = 0; k < 2; k++) { release_tex(site_logo[slot].t[k]); site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = 0; }
+  site_logo[slot].no++;
+  for (int k = 0; k < 2; k++) { release_tex(site_logo[slot].t[k]); site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = 0; site_logo[slot].st[k] = 0; }
 }
 // a site of its own, with no picture: a rounded square in a colour from its name, its first letter
 static void draw_letter_icon(int x, int y, int sz, const char *name) {
@@ -2685,6 +2707,7 @@ static void draw_logo(int slot, const char *ic, const char *name, float x, float
   int wait;
   vita2d_texture *t = site_icon_named(slot, ic, px, &wait);
   x = roundf(x); y = roundf(y);
+  if (t) a = (int)(a * cv_out2(run(site_logo[slot].at[px < LOGO_BIG * 3 / 4], 9))); // (come late: in it fades)
   if (t) { const float sc = px / (float)vita2d_texture_get_width(t); vita2d_draw_texture_tint_scale(t, x, y, sc, sc, RGBA(255, 255, 255, a)); }
   else if (!wait) draw_letter_icon((int)x, (int)y, px, name);
 }
@@ -2743,9 +2766,9 @@ static SrcStat *srcstat_of(int tab, const char *name, int make) {
 }
 static void srcstat_load(void) {
   srcstat_loaded = 1;
-  FILE *f = fopen(DATA "/source_status.txt", "r");
+  Lines f = kept_lines(DATA "/source_status.txt");
   char ln[120];
-  while (f && fgets(ln, sizeof ln, f)) {
+  while (line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
     char *a = strchr(ln, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
     if (!a || !b) continue;
@@ -2753,14 +2776,14 @@ static void srcstat_load(void) {
     SrcStat *s = srcstat_of(atoi(ln), a + 1, 1);
     if (s) { int v = atoi(b + 1); s->st = v == 4 ? 4 : v ? 2 : 3; }
   }
-  if (f) fclose(f);
+  lines_end(&f);
 }
 static void srcstat_save(void) {
-  FILE *f = fopen(DATA "/source_status.txt", "w");
+  MemF f = {0};
   pthread_mutex_lock(&ssmx);
-  for (int k = 0; f && k < nsrcstat; k++) if (srcstat[k].st >= 2) fprintf(f, "%d\t%s\t%d\n", srcstat[k].tab, srcstat[k].name, srcstat[k].st == 2 ? 1 : srcstat[k].st == 4 ? 4 : 0);
+  for (int k = 0; k < nsrcstat; k++) if (srcstat[k].st >= 2) mf_printf(&f, "%d\t%s\t%d\n", srcstat[k].tab, srcstat[k].name, srcstat[k].st == 2 ? 1 : srcstat[k].st == 4 ? 4 : 0);
   pthread_mutex_unlock(&ssmx);
-  if (f) fclose(f);
+  file_save(DATA "/source_status.txt", &f);
 }
 // (read on the drawing thread while the checking thread writes: under its lock)
 static int src_state(int tab, const char *name) {
@@ -2770,9 +2793,8 @@ static int src_state(int tab, const char *name) {
   static SrcStat snap[64];
   static int nsnap;
   static unsigned at = ~0u;
-  if (at != frame_no) {
+  if (at != frame_no && lock_now(&ssmx)) {
     at = frame_no;
-    pthread_mutex_lock(&ssmx);
     nsnap = nsrcstat;
     memcpy(snap, srcstat, nsnap * sizeof *snap);
     pthread_mutex_unlock(&ssmx);
@@ -2817,16 +2839,16 @@ static void *check_main(void *arg) {
     //  required" (4), not "no answer": it answered, it wants the key)
     if (s) s->st = ok ? 2 : (j->site.needs_key && (j->nokey || g.st == 401 || g.st == 403 || g.st == 200)) ? 4 : 3;
     pthread_mutex_unlock(&ssmx);
-    check_left--;
+    if (check_left > 1) check_left--; // (the last one's counted once all this is over: another check may start then)
   }
   lv_many_free(m);
   free(check_jobs); check_jobs = NULL; ncheck_jobs = 0;
   srcstat_save();
-  check_left = 0;
+  flag_set(check_left, 0);
   return NULL;
 }
 static void check_sources(int tab) {
-  if (check_left > 0) return;
+  if (flag_get(check_left) > 0) return;
   if (!srcstat_loaded) srcstat_load();
   int vis[LV_MAX_SITES], nvis = sites_visible(vis);
   int n = tab == 2 ? nmsources() : tab ? nvsources() : nvis;
@@ -4242,8 +4264,8 @@ static void wv_btns(int *x1, int *w1, int *x2, int *w2) {
 // ---------- an offline copy made 480p by a conversion service ----------
 // (the Vita can't re-encode video: the original's address goes to one of your services, which makes an
 //  854 x 480 H.264 MP4; the Vita downloads that into the vault. Each service with a key is tried in turn.)
-typedef struct { char src[1500], page[600], preview[600], name[200], cat[64], tags[4000]; int w, h, nsfw; unsigned which; } ConvJob;
-typedef struct { LvNew nw; LvAdded added; char name[200], cat[64], when[40], page[600], tags[4000]; int reads; } ConvDone;
+typedef struct { char src[1500], page[600], preview[600], name[200], cat[192], *tags; int w, h, nsfw; unsigned which; } ConvJob; // (tags: behind it, in its block)
+typedef struct { LvNew nw; LvAdded added; char *words; int reads; } ConvDone; // (words: what nw's point to)
 static volatile int conv_on;
 static char conv_msg[200];
 static volatile unsigned conv_msg_seq;
@@ -4317,12 +4339,9 @@ static void *conv_main(void *arg) {
   double sc = j->w > 0 && j->h > 0 ? fmin(1.0, fmin(854.0 / j->w, 480.0 / j->h)) : 1.0;
   ConvDone c;
   memset(&c, 0, sizeof c);
-  snprintf(c.name, sizeof c.name, "%s", j->name);
-  snprintf(c.cat, sizeof c.cat, "%s", j->cat);
-  snprintf(c.page, sizeof c.page, "%s", j->page);
-  snprintf(c.tags, sizeof c.tags, "%s", j->tags);
-  now_iso(c.when, sizeof c.when);
-  LvNew nw = {.name = c.name, .category = c.cat, .kind = "video", .tags = c.tags, .source = c.page, .added = c.when, .nsfw = j->nsfw,
+  char when[40];
+  now_iso(when, sizeof when);
+  LvNew nw = {.name = j->name, .category = j->cat, .kind = "video", .tags = j->tags, .source = j->page, .added = when, .nsfw = j->nsfw,
               .quality = 3, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path, .spare = 1};
   const char *why = NULL;
   int ok = vault_bring_in(&nw, j->which, NULL, n, "mp4", thumb, tn, tw, th, &c.added, &c.reads, &why) == 0;
@@ -4330,8 +4349,8 @@ static void *conv_main(void *arg) {
   remove(path);
   if (!ok) { conv_say(why ? why : "It couldn't be saved"); free(j); conv_on = 0; return NULL; }
   c.nw = nw;
-  conv_done = c;
-  conv_done_ready = 1;
+  if ((c.words = lv_new_keep(&c.nw))) { conv_done = c; flag_set(conv_done_ready, 1); }
+  else conv_say("Saved at 480p: it shows when the vault is opened again");
   free(j);
   conv_on = 0;
   return NULL;
@@ -4340,31 +4359,33 @@ static void *conv_main(void *arg) {
 static void conv_take(void) {
   static unsigned seen;
   if (seen != conv_msg_seq) { seen = conv_msg_seq; say(conv_msg); }
-  if (!conv_done_ready) return;
+  if (!conv_done_ready || !flag_get(conv_done_ready)) return;
   ConvDone *c = &conv_done;
-  if (c->reads == vault_reads && loaded_vault) {
-    c->nw.name = c->name; c->nw.category = c->cat; c->nw.added = c->when; c->nw.tags = c->tags; c->nw.source = c->page;
+  if (c->reads == index_reads && loaded_vault) {
     int before = vault.n;
     if (pthread_mutex_trylock(&vmx) != 0) return; // (the vault busy with a file being written: next frame)
     int ok = vault_join(&c->nw, &c->added) == 0;
     pthread_mutex_unlock(&vmx);
     if (ok) library_grew(before);
-    saved_add(c->page);
+    saved_add(c->nw.source);
     sfx(SFX_SAVED);
     say("Saved at 480p: available offline");
   }
+  free(c->words); c->words = NULL;
   conv_done_ready = 0;
 }
 static void conv_start(const LvPost *p, int site) {
   if (conv_on) { say("Another video is being made 480p: one at a time"); return; }
-  ConvJob *j = calloc(1, sizeof *j);
-  if (!j) return;
+  const char *tags = p->tags ? p->tags : "";
+  const size_t tags_n = strlen(tags) + 1;
+  ConvJob *j = calloc(1, sizeof *j + tags_n);
+  if (!j) { say("Not enough memory for that right now"); return; }
+  j->tags = memcpy(j + 1, tags, tags_n);
   snprintf(j->src, sizeof j->src, "%s", p->file);
   snprintf(j->page, sizeof j->page, "%s", p->page);
   snprintf(j->preview, sizeof j->preview, "%s", p->preview);
   snprintf(j->name, sizeof j->name, "%s %lld (480p).mp4", LV_SITES[site].name, p->id);
   snprintf(j->cat, sizeof j->cat, "%s", save_category());
-  snprintf(j->tags, sizeof j->tags, "%s", p->tags);
   int ri = p->rating == LV_R_EXPLICIT ? 3 : p->rating == LV_R_QUESTIONABLE ? 2 : p->rating == LV_R_SENSITIVE ? 1 : 0;
   j->nsfw = RATING_NSFW[ri];
   j->w = p->width; j->h = p->height; j->which = vault_no;
@@ -4483,7 +4504,7 @@ static void wv_video_ask(void) {
   if (wv_err[0] || (wv_asked && !failed)) return;
   if (wv_asked >= 2) { snprintf(wv_err, sizeof wv_err, "This video can't be played on the Vita (it can still be saved)"); return; }
   char path[sizeof wv_path];
-  LvGrow *g = lv_stream_of(wres_key(&posts[wv]), path, sizeof path);
+  LvGrow *g = lv_stream_look(wres_key(&posts[wv]), path, sizeof path);
   if (!g) return;
   int all = g->done;
   if (wv_asked && !all) {

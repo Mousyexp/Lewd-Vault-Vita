@@ -34,39 +34,52 @@ static const struct { const char *ic, *name, *what, *kick, *sub; int stat, goal,
 };
 #define NACH ((int)(sizeof ACH / sizeof ACH[0]))
 static double ach_v[AST_COUNT]; static int ach_seen_goal = 50;
-// (the numbers they're measured by: worked out over the whole vault, so only when it changed, and not
-//  more than every second and a half)
-static unsigned ach_set_put(unsigned *set, int cap, unsigned h) { // (1: new to the set)
+// (the numbers they're measured by: over the whole vault, so only when it changed, not more than every second and a
+//  half, and a little of it each frame. Tags, comics and sites are told apart only up to the most any of them asks for)
+static struct { double v[AST_COUNT]; unsigned tag[256], coll[64], host[64]; int on, i, never, n, nviews, vg, reads, owl; unsigned at; } aw;
+static int ach_set_put(unsigned *set, int cap, const char *s, size_t n) { // (1: new to the set)
+  unsigned h = 2166136261u;
+  for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)(s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i])) * 16777619u;
   h = h ? h : 1;
-  for (int i = 0; i < cap; i++) { unsigned *s = &set[(h + i) & (cap - 1)]; if (*s == h) return 0; if (!*s) { *s = h; return 1; } }
+  for (int i = 0; i < cap; i++) { unsigned *at = &set[(h + i) & (cap - 1)]; if (*at == h) return 0; if (!*at) { *at = h; return 1; } }
   return 0;
 }
-static unsigned ach_hash(const char *s, size_t n) { unsigned h = 2166136261u; for (size_t i = 0; i < n; i++) h = (h ^ (unsigned char)tolower((unsigned char)s[i])) * 16777619u; return h; }
-static void ach_compute(void) {
-  memset(ach_v, 0, sizeof ach_v);
-  ach_v[AST_STREAK] = cfg.streak_best; ach_v[AST_OWL] = cfg.owl;
-  ach_seen_goal = 50;
-  if (!loaded_vault) return;
-  static unsigned tagset[4096], colset[1024], hostset[256];
-  memset(tagset, 0, sizeof tagset); memset(colset, 0, sizeof colset); memset(hostset, 0, sizeof hostset);
-  int never = 0;
-  ach_v[AST_N] = vault.n; ach_v[AST_CATS] = vault.ncats;
-  for (int k = 0; k < vault.nviews; k++) { ach_v[AST_VIEWS] += vault.views[k].views; ach_v[AST_HEARTS] += vault.views[k].likes; ach_v[AST_HOURS] += vault.views[k].seconds / 3600.0; }
-  for (int i = 0; i < vault.n; i++) {
+static int ach_most(int stat) { int m = 0; for (int k = 0; k < NACH; k++) if (ACH[k].stat == stat && ACH[k].goal > m) m = ACH[k].goal; return m; }
+static void ach_begin(void) {
+  memset(&aw, 0, sizeof aw);
+  aw.on = 1; aw.at = frame_no; aw.n = vault.n; aw.nviews = vault.nviews; aw.vg = vgen; aw.reads = vault_reads; aw.owl = cfg.owl;
+}
+static int ach_stale(void) { return aw.n != vault.n || aw.nviews != vault.nviews || aw.vg != vgen || aw.reads != vault_reads || aw.owl != cfg.owl; }
+static int ach_step(unsigned us) { // (1: through, and in ach_v)
+  if (ach_stale()) ach_begin();
+  const int tags = ach_most(AST_TAGS), comics = ach_most(AST_COMICS), hosts = ach_most(AST_HOSTS);
+  const uint64_t till = sceKernelGetProcessTimeWide() + us;
+  double *const v = aw.v;
+  while (aw.i < vault.n) {
+    if ((aw.i & 15) == 15 && sceKernelGetProcessTimeWide() > till) return 0;
+    const int i = aw.i++;
+    if (!views_at(vault.hot[i].view)) aw.never++;
+    if (vault.hot[i].kind == LV_VIDEO) v[AST_VIDS]++;
+    if (v[AST_TAGS] >= tags && v[AST_COMICS] >= comics && v[AST_HOSTS] >= hosts) continue;
     const LvItem *it = &vault.items[i];
-    if (!lv_views_of(&vault, it)) never++;
-    if (vault.hot[i].kind == LV_VIDEO) ach_v[AST_VIDS]++;
-    else if (it->collection && it->collection[0]) ach_v[AST_COMICS] += ach_set_put(colset, 1024, ach_hash(it->collection, strlen(it->collection)));
-    for (const char *t = it->tags; t && *t;) {
+    if (v[AST_COMICS] < comics && vault.hot[i].kind != LV_VIDEO && it->collection[0]) v[AST_COMICS] += ach_set_put(aw.coll, 64, it->collection, strlen(it->collection));
+    for (const char *t = it->tags; *t && v[AST_TAGS] < tags;) {
       while (*t == ' ') t++;
-      size_t l = strcspn(t, " ");
-      if (l) ach_v[AST_TAGS] += ach_set_put(tagset, 4096, ach_hash(t, l));
+      const size_t l = strcspn(t, " ");
+      if (l) v[AST_TAGS] += ach_set_put(aw.tag, 256, t, l);
       t += l;
     }
-    const char *u = it->source ? strstr(it->source, "://") : NULL;
-    if (u) { u += 3; if (!strncmp(u, "www.", 4)) u += 4; size_t l = strcspn(u, "/:?#"); if (l) ach_v[AST_HOSTS] += ach_set_put(hostset, 256, ach_hash(u, l)); }
+    const char *u = v[AST_HOSTS] < hosts ? strstr(it->source, "://") : NULL;
+    if (u) { u += 3; if (!strncmp(u, "www.", 4)) u += 4; const size_t l = strcspn(u, "/:?#"); if (l) v[AST_HOSTS] += ach_set_put(aw.host, 64, u, l); }
   }
-  if (vault.n >= 50) { ach_v[AST_SEEN] = vault.n - never; ach_seen_goal = vault.n; }
+  for (int k = 0; k < vault.nviews; k++) { v[AST_VIEWS] += vault.views[k].views; v[AST_HEARTS] += vault.views[k].likes; v[AST_HOURS] += vault.views[k].seconds / 3600.0; }
+  v[AST_STREAK] = cfg.streak_best; v[AST_OWL] = cfg.owl;
+  v[AST_N] = vault.n; v[AST_CATS] = vault.ncats;
+  ach_seen_goal = vault.n >= 50 ? vault.n : 50;
+  v[AST_SEEN] = vault.n >= 50 ? vault.n - aw.never : 0;
+  memcpy(ach_v, v, sizeof ach_v);
+  aw.on = 0;
+  return 1;
 }
 static double ach_have(int k) { return ach_v[ACH[k].stat]; }
 static double ach_goal(int k) { return ACH[k].stat == AST_SEEN ? ach_seen_goal : ACH[k].goal; }
@@ -100,23 +113,15 @@ static void cel_jingle(int fx) {
 }
 static LvVideo *wv_vid; // (web.c: the Browser's)
 static void cel_watch(void) {
-  static int seen_n = -1; // (the vault's count as it was opened: what it already had isn't celebrated)
-  static int c_n = -1, c_nv = -1, c_vg = -1, c_owl = -1; static unsigned c_at;
+  static int seen; // (1: counted since the vault was opened. What it already had then isn't celebrated)
+  if (!loaded_vault) { seen = aw.on = 0; memset(ach_v, 0, sizeof ach_v); }
+  ach_v[AST_STREAK] = cfg.streak_best; ach_v[AST_OWL] = cfg.owl;
   if (!(cfg.cel & CEL_SEEDED)) {
-    ach_compute();
     for (int k = 0; k < NACH; k++) if (ACH[k].stat == AST_STREAK && ach_done(k)) cfg.cel |= 1 << k;
     cfg.cel |= CEL_SEEDED; cfg_save();
   }
   // (opened in the small hours: a night owl)
   if (!cfg.owl && loaded_vault && every(600)) { struct tm l; lv_local_tm(time(NULL), &l); if (l.tm_hour < 5) { cfg.owl = 1; cfg_save(); } }
-  if (!loaded_vault) seen_n = -1;
-  else if (seen_n < 0) {
-    seen_n = vault.n;
-    ach_compute(); c_n = vault.n; c_nv = vault.nviews; c_vg = vgen; c_owl = cfg.owl; c_at = frame_no;
-    int had = cfg.cel;
-    for (int k = 0; k < NACH; k++) if (ACH[k].stat != AST_STREAK && ACH[k].stat != AST_OWL && ach_done(k)) cfg.cel |= 1 << k;
-    if (cfg.cel != had) cfg_save();
-  }
   if (cel_k >= 0) { // (up: a tap or ✕/○ puts it away; five seconds, and it goes by itself)
     int up = frame_no - cel_at < 300 && screen != S_COVER && screen != S_CALC;
     if (up && frame_no - cel_at > 14 && (in.tap || (in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)))) { up = 0; sfx(SFX_CLOSE); }
@@ -130,12 +135,16 @@ static void cel_watch(void) {
   if (!cfg.onboarded || undo.tr || batt_at || frame_no < 120) return;
   if (screen == S_COVER || screen == S_CALC || screen == S_PIN || screen == S_UNLOCKING || screen == S_LOCKED || screen == S_PICK ||
       screen == S_VIEWER || (screen == S_WEBVIEW && wv_vid) || screen == S_READER || screen == S_SHOW || screen == S_TEST) return;
-  if (loaded_vault && (c_n != vault.n || c_nv != vault.nviews || c_vg != vgen || c_owl != cfg.owl) && frame_no - c_at > 90) {
-    ach_compute(); c_n = vault.n; c_nv = vault.nviews; c_vg = vgen; c_owl = cfg.owl; c_at = frame_no;
-  } else if (!loaded_vault) { ach_v[AST_STREAK] = cfg.streak_best; ach_v[AST_OWL] = cfg.owl; }
+  if (loaded_vault && !aw.on && (!seen || (ach_stale() && frame_no - aw.at > 90))) ach_begin();
+  if (aw.on && ach_step(1500) && !seen) {
+    seen = 1;
+    const int had = cfg.cel;
+    for (int k = 0; k < NACH; k++) if (ACH[k].stat != AST_STREAK && ACH[k].stat != AST_OWL && ach_done(k)) cfg.cel |= 1 << k;
+    if (cfg.cel != had) cfg_save();
+  }
   for (int k = 0; k < NACH; k++) {
     if (cfg.cel & (1 << k)) continue;
-    if (ACH[k].stat != AST_STREAK && ACH[k].stat != AST_OWL && !loaded_vault) continue;
+    if (ACH[k].stat != AST_STREAK && ACH[k].stat != AST_OWL && !seen) continue;
     if (!ach_done(k)) continue;
     cfg.cel |= 1 << k; cfg_save();
     cel_k = k; cel_at = frame_no; cel_t = 0; cel_sp = (Spring){0};
@@ -399,7 +408,6 @@ static void cel_draw(void) {
   rrect_round(bx + 40, by + bh - 16, (bw - 80) * left, 3, 1.5f, with_alpha(ACC, a * 3 / 4));
 }
 
-static unsigned char *picked; static int npicked, selecting; // (library_tools.c's: tentative definitions)
 static void wf_stop(void); // (screens/wifi.c)
 static void close_vault(void) {
   if (!loaded_vault) return;
@@ -411,30 +419,43 @@ static void close_vault(void) {
   big_ask.item = -1;
   pthread_mutex_unlock(&mx);
   tint_save(cache_dir, vault.has_key);
-  saver_flush();
+  views_save_async(); // (written by the writer: whoever reads a vault next waits for it, load_main)
   snap_settle();
   pthread_mutex_lock(&vmx);
-  lv_vault_save_views(&vault);
   drop_textures();
   loaded_vault = 0;
   vault_reads++;
   lv_vault_free(&vault);
   pthread_mutex_unlock(&vmx);
   tint_free();
-  free(picked); picked = NULL; npicked = 0; selecting = 0; // (sized for this vault: the next may be bigger)
+  picks_clear(); selecting = 0;
 }
 static int decoy_session; // (opened with the decoy PIN: nothing about the lock, or which vault, changes)
 static int is_drive_vault(const char *root); // (livearea.c)
 static void open_start_vault(void);
 static void la_update_stats(void);
+static void save_edits_now(void); // (library_tools.c)
+static void comics_scan(void);
+static void resume_load(void); static void resume_marks(void); // (slideshow.c)
+enum { LOAD_FOLD = 1, LOAD_MAKE }; // (before it's read: what a sync brought folded in; or it's a new one, to be made)
+static int load_first;
+static volatile int load_state; // 0 idle, 1 working, 2 done, 3 failed, 4 wrong password, 5 no check file
+// (one still being read when another's wanted (a sleep in the middle of it, then the decoy's PIN): to its end, then let go of)
+static void load_drop(void) {
+  while (flag_get(load_state) == 1) sceKernelDelayThread(5000);
+  if (load_state == 2) { pthread_mutex_lock(&vmx); lv_vault_free(&vault); pthread_mutex_unlock(&vmx); }
+  load_first = load_state = 0;
+}
 static void open_vault(const char *path_in) {
   char path[512];
   snprintf(path, sizeof path, "%s", path_in);
+  if (loaded_vault) { undo_commit(); save_edits_now(); }
   close_vault();
+  load_drop();
   static char last[512];
   pthread_mutex_lock(&vmx);
   if (strcmp(last, path)) { vault_no++; snprintf(last, sizeof last, "%s", path); }
-  lv_vault_init(&vault, path);
+  lv_vault_name(&vault, path, vault_locked(path));
   pthread_mutex_unlock(&vmx);
   if (!decoy_session) {
     snprintf(cfg.vault, sizeof cfg.vault, "%s", path);
@@ -445,24 +466,48 @@ static void open_vault(const char *path_in) {
 }
 // Unlocking (two seconds of key making) and reading the vault (a big one takes a while) happen on a
 // thread of their own, so the screen keeps moving: the main loop looks at load_state.
-static volatile int load_state; // 0 idle, 1 working, 2 done, 3 failed, 4 wrong password, 5 no check file
 static const char *load_why;
 static char password[128];
+static int load_new; // (it has just been made)
 static void *load_main(void *arg) {
   pin_to_core(1); // (off the drawing thread's core)
   int unlock = (int)(intptr_t)arg;
+  const int first = load_first;
+  load_first = 0;
+  saver_through(); // (the vault just left written out: it may be this one)
+  pthread_mutex_lock(&ixmx); // (no save puts a row on the index while it's read)
   pthread_mutex_lock(&vmx);
   int st = 2;
-  if (unlock) {
+  load_why = NULL;
+  if (first == LOAD_MAKE && lv_vault_create(vault.root, &load_why) != 0) { if (!load_why) load_why = "It couldn't be made"; st = 3; }
+  lv_vault_mend(vault.root);
+  if (first == LOAD_FOLD) lv_vault_merge_conflicts(&vault, NULL, NULL);
+  if (st == 2 && unlock) {
     int ok = lv_vault_unlock(&vault, password);
     memset(password, 0, sizeof password);
     if (ok != 1) st = ok == 0 ? 4 : 5;
   }
+  index_reads++;
   if (st == 2 && lv_vault_load(&vault, &load_why) != 0) st = 3;
+  pthread_mutex_lock(&smx);
+  rows_drop(fnv(vault.root), 1); // (all in it)
+  pthread_mutex_unlock(&smx);
+  if (st == 2) { // (what goes with it, the card read here too: its cards' colours, where videos were left, its comics)
+    snprintf(cache_dir, sizeof cache_dir, DATA "/cache/%08lx", fnv(vault.root));
+    sceIoMkdir(DATA "/cache", 0777);
+    sceIoMkdir(cache_dir, 0777);
+    tint_load(cache_dir);
+    resume_load();
+    resume_marks();
+    comics_scan();
+    chance_seed = (unsigned)sceKernelGetProcessTimeWide();
+    load_new = first == LOAD_MAKE;
+  }
   char root[sizeof vault.root];
   snprintf(root, sizeof root, "%s", vault.root);
   pthread_mutex_unlock(&vmx);
-  load_state = st;
+  pthread_mutex_unlock(&ixmx);
+  flag_set(load_state, st);
   if (st == 2) lv_vault_bring_clear(root); // (the vault's on screen by now)
   return NULL;
 }

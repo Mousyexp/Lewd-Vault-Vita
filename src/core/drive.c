@@ -25,6 +25,7 @@
 #include "lvcrypt.h"
 #include "vault.h"
 #include "net.h"
+#include "threads.h"
 #include <errno.h>
 #include <psp2/io/devctl.h>
 #include <psp2/io/dirent.h>
@@ -83,15 +84,19 @@ static void say(const char *m) { snprintf(drive.message, sizeof drive.message, "
 static void now_is(int state) { __sync_synchronize(); drive.state = state; }
 static void rest(int ms) { for (; ms > 0 && !cancel; ms -= 50) sceKernelDelayThread(50000); }
 
+// (one written whole beside a file takes its place; and, before it's read, where the power went in between)
+static void put_over(const char *part, const char *to) { sceIoRemove(to); sceIoRename(part, to); }
+static void put_mend(const char *part, const char *to) { struct stat st; if (stat(to, &st) != 0) sceIoRename(part, to); }
+
 // ---------- the account ----------
 static void save_account(void) {
   sceIoMkdir(DIRP, 0777);
   FILE *f = fopen(DIRP "/account.txt.part", "w");
   if (!f) return;
   fprintf(f, "%s\n%s\n%s\n%s\n", acct.id, acct.secret, acct.refresh, acct.last);
-  fclose(f);
-  sceIoRemove(DIRP "/account.txt");
-  sceIoRename(DIRP "/account.txt.part", DIRP "/account.txt");
+  int ok = !ferror(f);
+  ok &= fclose(f) == 0;
+  if (ok) put_over(DIRP "/account.txt.part", DIRP "/account.txt"); else sceIoRemove(DIRP "/account.txt.part");
 }
 static void line(FILE *f, char *out, size_t cap) {
   out[0] = 0;
@@ -114,6 +119,7 @@ void drive_load(void) {
     }
   }
 #endif
+  put_mend(DIRP "/account.txt.part", DIRP "/account.txt");
   FILE *f = fopen(DIRP "/account.txt", "r");
   if (f) {
     line(f, acct.id, sizeof acct.id);
@@ -485,7 +491,10 @@ static int map_init(Map *m, int n) {
   m->k = calloc(m->cap, sizeof *m->k);
   m->v = calloc(m->cap, sizeof *m->v);
   m->n = 0;
-  return m->k && m->v ? 0 : -1;
+  if (m->k && m->v) return 0;
+  free(m->k); free(m->v);
+  memset(m, 0, sizeof *m);
+  return -1;
 }
 static int map_get(const Map *m, const char *k) {
   if (!m->cap) return -1;
@@ -515,14 +524,24 @@ static char sync_root[600], sync_folder[80];
 typedef struct { char *path; int64_t size, mtime; } Local;
 typedef struct { char *path, *id, *md5; int64_t size; } Remote;
 typedef struct { char *path, *id, *md5; int64_t size, mtime; } Synced;
-typedef struct { Local *l; int nl, capl; Remote *r; int nr, capr; Synced *m; int nm, capm; char root_id[80]; int agree; } Plan; // (agree: walk)
+typedef struct { Local *l; int nl, capl; Remote *r; int nr, capr; Synced *m; int nm, capm; char root_id[80]; int agree, lost; } Plan; // (agree, lost: walk)
+// A file missing on one side, and there in the last sync, was deleted there, and is deleted on the other. So one that's
+// only missing from a list here, as the memory was full or a folder couldn't be read, must never pass for that: then
+// the whole sync stops before it has done anything.
+#define NO_MEMORY "Not enough memory to compare the vault with your Drive. Nothing was changed."
+#define NO_LISTING "Drive's list of files came back broken. Nothing was changed."
+#define NO_READING "The vault's folders couldn't all be read from the memory card. Nothing was changed."
 
+#define ASIDE ".drive.old" // (a file's name while the one from Drive takes its place: down_done)
 static int ok_path(const char *rel) {
+  int deep = 0;
+  for (const char *p = rel; *p; p++) deep += *p == '/';
+  if (deep > 11 || strlen(rel) > 800) return 0; // (further down than walk looks, or longer than it keeps: left alone on both sides)
   if (!strcmp(rel, "_app/cache") || !strncmp(rel, "_app/cache/", 11) || !strncmp(rel, "_app/.incoming", 14) || !strncmp(rel, "_app/backups", 12)) return 0;
   if (!strcmp(rel, "_trash") || !strncmp(rel, "_trash/", 7)) return 0; // (deleted files stay on the device that deleted them)
   size_t n = strlen(rel);
   if (n >= 5 && !strcmp(rel + n - 5, ".part")) return 0;
-  if (strstr(rel, CONFLICT) || strstr(rel, ".drive.part")) return 0;
+  if (strstr(rel, CONFLICT) || strstr(rel, ".drive.part") || strstr(rel, ASIDE)) return 0;
   for (const char *p = rel; p; p = strchr(p, '/')) {
     if (*p == '/') p++;
     if (!strncmp(p, ".lewd-vault-probe", 17) || !strncasecmp(p, "desktop.ini", 11)) return 0;
@@ -534,17 +553,45 @@ static int64_t mtime_of(const struct stat *st) { return (int64_t)st->st_mtime * 
 //  through again for each: minutes for thousands of files, and any video played meanwhile stuttered. The
 //  first eight are asked for too: were the two ever to differ, all are asked for, as before)
 static volatile int walk_off; // (not wanted any more)
+static void local_put(Plan *pl, const char *path, int64_t size, int64_t at) {
+  if (pl->nl == pl->capl) {
+    int c = pl->capl ? pl->capl * 2 : 256;
+    Local *nl = realloc(pl->l, c * sizeof *nl);
+    if (!nl) { pl->lost = 1; return; }
+    pl->l = nl;
+    pl->capl = c;
+  }
+  char *p = strdup(path);
+  if (!p) { pl->lost = 1; return; }
+  pl->l[pl->nl++] = (Local){p, size, at};
+}
+// (a sync stopped by the power going, between the old file's leaving and the new one's coming: the old one back in its
+//  place. Else it would be missing, count as deleted here, and go from Drive too)
+static void walk_mend(const char *root, char *rel, Plan *pl) {
+  char was[1320], full[1300];
+  struct stat st;
+  snprintf(was, sizeof was, "%s/%s", root, rel);
+  rel[strlen(rel) - (sizeof ASIDE - 1)] = 0;
+  snprintf(full, sizeof full, "%s/%s", root, rel);
+  if (stat(full, &st) == 0) { remove(was); return; } // (the new one had come: listed already)
+  if (rename(was, full) == 0 && stat(full, &st) == 0) local_put(pl, rel, st.st_size, mtime_of(&st)); else pl->lost = 2;
+}
 static void walk(const char *root, const char *rel, Plan *pl, int depth) {
   if (depth > 12) return;
+  char *aside[4];
+  int na = 0;
   char dir[1100];
   snprintf(dir, sizeof dir, "%s%s%s", root, rel[0] ? "/" : "", rel);
   SceUID d = sceIoDopen(dir);
-  if (d < 0) return;
+  if (d < 0) { pl->lost = 2; return; }
   SceIoDirent e;
-  while (memset(&e, 0, sizeof e), sceIoDread(d, &e) > 0 && !cancel && !walk_off) {
+  int r = 0;
+  while (!pl->lost && !cancel && !walk_off && (memset(&e, 0, sizeof e), r = sceIoDread(d, &e)) > 0) {
     if (!strcmp(e.d_name, ".") || !strcmp(e.d_name, "..")) continue;
     char r2[900], full[1300];
     snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e.d_name);
+    const size_t rn = strlen(r2);
+    if (rn >= sizeof ASIDE && !strcmp(r2 + rn - (sizeof ASIDE - 1), ASIDE)) { if (na < 4 && (aside[na] = strdup(r2))) na++; else pl->lost = 1; continue; }
     if (!ok_path(r2)) continue;
     if (SCE_S_ISDIR(e.d_stat.st_mode)) { walk(root, r2, pl, depth + 1); continue; }
     time_t t = 0;
@@ -553,22 +600,15 @@ static void walk(const char *root, const char *rel, Plan *pl, int depth) {
     if (pl->agree < 8) {
       struct stat st;
       snprintf(full, sizeof full, "%s/%s", root, r2);
-      if (stat(full, &st) != 0) continue;
+      if (stat(full, &st) != 0) { if (errno != ENOENT) pl->lost = 2; continue; } // (gone since: gone)
       pl->agree = pl->agree >= 0 && size == st.st_size && at == mtime_of(&st) ? pl->agree + 1 : -1;
       size = st.st_size; at = mtime_of(&st);
     }
-    if (pl->nl == pl->capl) {
-      int c = pl->capl ? pl->capl * 2 : 256;
-      Local *nl = realloc(pl->l, c * sizeof *nl);
-      if (!nl) continue;
-      pl->l = nl;
-      pl->capl = c;
-    }
-    char *p = strdup(r2);
-    if (!p) continue;
-    pl->l[pl->nl++] = (Local){p, size, at};
+    local_put(pl, r2, size, at);
   }
+  if (r < 0) pl->lost = 2;
   sceIoDclose(d);
+  for (int k = 0; k < na; k++) { if (!pl->lost) walk_mend(root, aside[k], pl); free(aside[k]); }
 }
 
 static void *walk_main(void *arg) { walk(sync_root, "", arg, 0); return NULL; }
@@ -577,12 +617,14 @@ static void manifest_path(const char *root, char *o, size_t cap) {
   unsigned h = hash(root);
   snprintf(o, cap, DIRP "/manifest-%08x.txt", h);
 }
+// (what the last sync left on both sides. One that's missing from it is only taken more care of: it counts as new)
 static void manifest_load(const char *root, Plan *pl) {
-  char p[200];
+  char p[200], ln[1400];
   manifest_path(root, p, sizeof p);
+  snprintf(ln, sizeof ln, "%s.part", p);
+  put_mend(ln, p);
   FILE *f = fopen(p, "r");
   if (!f) return;
-  char ln[1400];
   if (fgets(ln, sizeof ln, f)) { ln[strcspn(ln, "\r\n")] = 0; snprintf(pl->root_id, sizeof pl->root_id, "%s", ln); }
   while (fgets(ln, sizeof ln, f)) {
     ln[strcspn(ln, "\r\n")] = 0;
@@ -598,7 +640,8 @@ static void manifest_load(const char *root, Plan *pl) {
       pl->m = nm;
       pl->capm = cc;
     }
-    pl->m[pl->nm++] = (Synced){strdup(c[0]), strdup(c[1]), strdup(c[4]), atoll(c[2]), atoll(c[3])};
+    Synced s = {strdup(c[0]), strdup(c[1]), strdup(c[4]), atoll(c[2]), atoll(c[3])};
+    if (s.path && s.id && s.md5) pl->m[pl->nm++] = s; else { free(s.path); free(s.id); free(s.md5); }
   }
   fclose(f);
 }
@@ -612,8 +655,9 @@ static void manifest_save(const char *root, const Plan *pl) {
   fprintf(f, "%s\n", pl->root_id);
   for (int k = 0; k < pl->nm; k++)
     if (pl->m[k].path && pl->m[k].id && pl->m[k].md5) fprintf(f, "%s\t%s\t%lld\t%lld\t%s\n", pl->m[k].path, pl->m[k].id, (long long)pl->m[k].size, (long long)pl->m[k].mtime, pl->m[k].md5);
-  int ok = fclose(f) == 0;
-  if (ok) { sceIoRemove(p); sceIoRename(part, p); }
+  int ok = !ferror(f);
+  ok &= fclose(f) == 0;
+  if (ok) put_over(part, p); else sceIoRemove(part);
 }
 static Synced *synced_set(Plan *pl, Map *mm, const char *path, const char *id, int64_t size, int64_t mtime, const char *md5) {
   int k = map_get(mm, path);
@@ -711,39 +755,48 @@ int drive_folder_exists(const char *folder) {
 }
 
 typedef struct { char *id, *name, *parent, *md5; int64_t size; int folder; char *path; int done; } Node;
-static const char *node_path(Node *nd, Map *ids, int k, const char *root, int depth) {
+static const char *node_path(Node *nd, Map *ids, int k, const char *root, int depth, int *lost) {
   if (nd[k].done) return nd[k].path;
   nd[k].done = 1;
   if (depth > 64 || !nd[k].parent) return NULL;
-  if (!strcmp(nd[k].parent, root)) { nd[k].path = strdup(nd[k].name); return nd[k].path; }
+  if (!strcmp(nd[k].parent, root)) { if (!(nd[k].path = strdup(nd[k].name))) *lost = 1; return nd[k].path; }
   int up = map_get(ids, nd[k].parent);
   if (up < 0) return NULL;
-  const char *u = node_path(nd, ids, up, root, depth + 1);
+  const char *u = node_path(nd, ids, up, root, depth + 1, lost);
   if (!u) return NULL;
   size_t n = strlen(u) + strlen(nd[k].name) + 2;
   nd[k].path = malloc(n);
-  if (nd[k].path) snprintf(nd[k].path, n, "%s/%s", u, nd[k].name);
+  if (nd[k].path) snprintf(nd[k].path, n, "%s/%s", u, nd[k].name); else *lost = 1;
   return nd[k].path;
 }
 static const Node *id_nodes;
 static int cmp_ids(const void *a, const void *b) { return strcmp(id_nodes[*(const int *)a].id, id_nodes[*(const int *)b].id); }
-// Everything below the folder: files (by path) into pl->r, folders (by path) into *folders.
+// Everything below the folder: files (by path) into pl->r, folders (by path) into *folders. All of it, or -1 and why
 static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *nfold, const char **why) {
   Node *nd = NULL;
-  int nn = 0, cap = 0;
-  char token_p[300] = "";
-  for (;;) {
-    char url[700], te[600] = "";
-    if (token_p[0]) url_enc(token_p, te, sizeof te);
-    snprintf(url, sizeof url, "%s?q=trashed%%20%%3D%%20false&pageSize=1000&spaces=drive&fields=nextPageToken,files(id,name,mimeType,parents,md5Checksum,size)%s%s",
+  int nn = 0, cap = 0, lost = 0, r = -1; // (lost: 1 no memory for it all, 2 an answer that isn't one)
+  int *order = NULL;
+  Map ids = {0}, seen = {0};
+  char token_p[1200] = "", *url = malloc(4200), *te = malloc(3700);
+  if (!url || !te) lost = 1;
+  while (!lost) {
+    te[0] = 0;
+    if (token_p[0]) url_enc(token_p, te, 3700);
+    snprintf(url, 4200, "%s?q=trashed%%20%%3D%%20false&pageSize=1000&spaces=drive&fields=nextPageToken,files(id,name,mimeType,parents,md5Checksum,size)%s%s",
              FILES, te[0] ? "&pageToken=" : "", te);
     Json j;
     uint8_t *raw = NULL;
-    if (call_json(url, NULL, &j, &raw, why) != 0) { for (int k = 0; k < nn; k++) { free(nd[k].id); free(nd[k].name); free(nd[k].parent); free(nd[k].md5); free(nd[k].path); } free(nd); return -1; }
+    if (call_json(url, NULL, &j, &raw, why) != 0) goto out;
     int files = json_get(&j, 0, "files");
-    for (int f = json_at(&j, files, 0); f >= 0; f = json_next(&j, files, f)) {
-      if (nn == cap) { cap = cap ? cap * 2 : 1024; Node *x = realloc(nd, cap * sizeof *x); if (!x) break; nd = x; }
-      char id[80], name[400], parent[80], mime[80], md5[40], size[24];
+    if (files < 0) lost = 2;
+    for (int f = json_at(&j, files, 0); f >= 0 && !lost; f = json_next(&j, files, f)) {
+      if (nn == cap) {
+        const int c = cap ? cap * 2 : 1024;
+        Node *x = realloc(nd, c * sizeof *x);
+        if (!x) { lost = 1; break; }
+        nd = x; cap = c;
+      }
+      char id[80], name[800], parent[80], mime[80], md5[40], size[24];
       json_gs(&j, f, "id", id, sizeof id);
       json_gs(&j, f, "name", name, sizeof name);
       json_str(&j, json_at(&j, json_get(&j, f, "parents"), 0), parent, sizeof parent);
@@ -752,48 +805,46 @@ static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *
       json_gs(&j, f, "size", size, sizeof size);
       if (!id[0] || strchr(name, '/')) continue;
       Node x = {strdup(id), strdup(name), parent[0] ? strdup(parent) : NULL, strdup(md5), atoll(size), !strcmp(mime, FOLDER_MIME), NULL, 0};
-      if (x.id && x.name) nd[nn++] = x; else { free(x.id); free(x.name); free(x.parent); free(x.md5); }
+      if (!x.id || !x.name || !x.md5 || (parent[0] && !x.parent)) lost = 1;
+      nd[nn++] = x;
     }
     json_gs(&j, 0, "nextPageToken", token_p, sizeof token_p);
+    if (strlen(token_p) >= sizeof token_p - 1) lost = 2; // (cut short: the rest couldn't be asked for)
     json_free(&j);
     free(raw);
     if (!token_p[0] || cancel) break;
   }
-  Map ids;
-  map_init(&ids, nn);
+  if (cancel) goto out;
   // (two with one path: always the same one wins, the smaller id, as the PC sorts them)
-  for (int k = 0; k < nn; k++) if (nd[k].id) map_put(&ids, nd[k].id, k);
-  int *order = malloc((nn + 1) * sizeof *order);
-  for (int k = 0; order && k < nn; k++) order[k] = k;
-  id_nodes = nd;
-  if (order) qsort(order, nn, sizeof *order, cmp_ids);
-  Map seen;
-  map_init(&seen, nn);
-  for (int o = 0; order && o < nn; o++) {
+  if (!lost && (map_init(&ids, nn) != 0 || map_init(&seen, nn) != 0 || !(order = malloc((nn + 1) * sizeof *order)))) lost = 1;
+  for (int k = 0; !lost && k < nn; k++) { order[k] = k; if (map_put(&ids, nd[k].id, k) != 0) lost = 1; }
+  if (!lost) { id_nodes = nd; qsort(order, nn, sizeof *order, cmp_ids); }
+  for (int o = 0; !lost && o < nn; o++) {
     int k = order[o];
-    const char *p = node_path(nd, &ids, k, pl->root_id, 0);
-    if (!p || map_get(&seen, (char *)p) >= 0) continue;
+    const char *p = node_path(nd, &ids, k, pl->root_id, 0, &lost);
+    if (!p || map_get(&seen, p) >= 0) continue;
     if (nd[k].folder) {
-      char **fi = realloc(*folder_ids, (*nfold + 1) * sizeof **folder_ids);
-      if (!fi) continue;
-      *folder_ids = fi;
-      fi[*nfold] = strdup(nd[k].id);
-      map_put(&seen, (char *)p, 0);
-      map_put(folders_by_path, strdup(p), (*nfold)++);
-    } else if (nd[k].md5 && nd[k].md5[0] && ok_path(p)) {
-      if (pl->nr == pl->capr) { int c = pl->capr ? pl->capr * 2 : 256; Remote *x = realloc(pl->r, c * sizeof *x); if (!x) continue; pl->r = x; pl->capr = c; }
-      map_put(&seen, (char *)p, 0);
-      pl->r[pl->nr++] = (Remote){strdup(p), strdup(nd[k].id), strdup(nd[k].md5), nd[k].size};
+      char **fi = realloc(*folder_ids, (*nfold + 1) * sizeof **folder_ids), *fp = strdup(p), *id = strdup(nd[k].id);
+      if (fi) *folder_ids = fi;
+      if (!fi || !fp || !id || map_put(&seen, (char *)p, 0) != 0 || map_put(folders_by_path, fp, *nfold) != 0) { free(fp); free(id); lost = 1; break; }
+      fi[(*nfold)++] = id;
+    } else if (nd[k].md5[0] && ok_path(p)) {
+      if (pl->nr == pl->capr) { int c = pl->capr ? pl->capr * 2 : 256; Remote *x = realloc(pl->r, c * sizeof *x); if (!x) { lost = 1; break; } pl->r = x; pl->capr = c; }
+      Remote x = {strdup(p), strdup(nd[k].id), strdup(nd[k].md5), nd[k].size};
+      pl->r[pl->nr++] = x;
+      if (!x.path || !x.id || !x.md5 || map_put(&seen, (char *)p, 0) != 0) lost = 1;
     }
   }
+  r = lost ? -1 : 0;
+out:
+  if (lost) *why = lost == 1 ? NO_MEMORY : NO_LISTING;
   map_free(&seen);
   map_free(&ids);
-  free(order);
+  free(order); free(url); free(te);
   for (int k = 0; k < nn; k++) { free(nd[k].id); free(nd[k].name); free(nd[k].parent); free(nd[k].md5); free(nd[k].path); }
   free(nd);
-  return cancel ? -1 : 0;
+  return r;
 }
-
 // Ids for what's to be made in Drive, given out by it beforehand (a hundred or so at a time): what's asked
 // for again because no answer came is still made only once. 0, or -1: there are none.
 static char (*fresh_id)[64];
@@ -847,19 +898,22 @@ static int make_folder(const char *name, const char *parent, char *id_out, size_
 static int folder_for(const char *rel_dir, const char *root, Map *by_path, char ***ids, int *nids, char *out, size_t cap, const char **why) {
   if (!rel_dir[0]) { snprintf(out, cap, "%s", root); return 0; }
   int k = map_get(by_path, rel_dir);
-  if (k >= 0) { snprintf(out, cap, "%s", (*ids)[k]); return 0; }
+  if (k >= 0 && (*ids)[k][0]) { snprintf(out, cap, "%s", (*ids)[k]); return 0; }
   char up[900], parent[80];
   snprintf(up, sizeof up, "%s", rel_dir);
   char *sl = strrchr(up, '/');
   const char *name = rel_dir;
   if (sl) { *sl = 0; name = rel_dir + (sl - up) + 1; } else up[0] = 0;
   if (folder_for(up, root, by_path, ids, nids, parent, sizeof parent, why) != 0) return -1;
+  if (k < 0) { // (there's a place for it before it's made: one made and then not remembered would be made again, beside it)
+    char **fi = realloc(*ids, (*nids + 1) * sizeof **ids), *key = strdup(rel_dir), *id = calloc(1, 80);
+    if (fi) *ids = fi;
+    if (!fi || !key || !id || map_put(by_path, key, *nids) != 0) { free(key); free(id); *why = "Not enough memory"; return -1; }
+    k = *nids;
+    fi[(*nids)++] = id;
+  }
   if (make_folder(name, parent, out, cap, why) != 0) return -1;
-  char **fi = realloc(*ids, (*nids + 1) * sizeof **ids);
-  if (!fi) return 0;
-  *ids = fi;
-  fi[*nids] = strdup(out);
-  map_put(by_path, strdup(rel_dir), (*nids)++);
+  snprintf((*ids)[k], 80, "%s", out);
   return 0;
 }
 
@@ -1021,6 +1075,8 @@ static void conflict_name(const char *path, char *o, size_t cap) {
   if (!dot || (slash && dot < slash) || dot == (slash ? slash + 1 : path)) snprintf(o, cap, "%s" CONFLICT, path);
   else snprintf(o, cap, "%.*s" CONFLICT "%s", (int)(dot - path), path, dot);
 }
+int (*drive_before)(void);
+#define NOT_WRITTEN "The last changes couldn't be written to the card. Nothing was synced."
 static void to_trash(const char *full, const char *rel) {
   sceIoMkdir(DIRP, 0777);
   sceIoMkdir(DIRP "/trash", 0777);
@@ -1045,7 +1101,7 @@ static int down_done(Plan *pl, Map *mm, const Step *s, const char *full, const c
     drive.conflicts++;
   } else {
     char old[1320];
-    snprintf(old, sizeof old, "%s.drive.old", full);
+    snprintf(old, sizeof old, "%s" ASIDE, full);
     remove(old);
     if (s->l >= 0) rename(full, old);
     if (rename(tmp, full) == 0) {
@@ -1212,13 +1268,17 @@ static void *sync_main(void *arg) {
   int nf = 0;
   Step *steps = NULL;
   int ns = 0;
-  // (the card's looked through meanwhile: a second or more for thousands of files)
   pthread_t looker;
   pthread_attr_t la;
+  int looking = 0;
+  // (what was still being written first. Without it on the card, what's missing there would count as deleted)
+  if (drive_before && !drive_before()) { why = NOT_WRITTEN; goto fail; }
+  { char in[600]; snprintf(in, sizeof in, "%s/x", sync_root); mkdirs_for(in); }
+  // (the card's looked through meanwhile: a second or more for thousands of files)
   walk_off = 0;
   pthread_attr_init(&la);
   pthread_attr_setstacksize(&la, 256 * 1024);
-  int looking = pthread_create(&looker, &la, walk_main, &pl) == 0;
+  looking = pthread_create(&looker, &la, walk_main, &pl) == 0;
   if (!looking) walk(sync_root, "", &pl, 0);
   manifest_load(sync_root, &pl);
   char old_root[80];
@@ -1234,11 +1294,12 @@ static void *sync_main(void *arg) {
     for (int k = 0; k < pl.nm; k++) { free(pl.m[k].path); free(pl.m[k].id); free(pl.m[k].md5); }
     pl.nm = 0;
   }
-  map_init(&fby, 64);
+  if (map_init(&fby, 64) != 0) { why = NO_MEMORY; goto fail; }
   if (list_remote(&pl, &fby, &fids, &nf, &why) != 0) goto fail;
   say("Looking at the vault on the memory card…");
   if (looking) { pthread_join(looker, NULL); looking = 0; }
   if (cancel) { why = "Sync stopped"; goto fail; }
+  if (pl.lost) { why = pl.lost == 1 ? NO_MEMORY : NO_READING; goto fail; }
   // an encrypted vault in Drive must have been made with the same password as this one
   {
     char kc[700];
@@ -1263,18 +1324,17 @@ static void *sync_main(void *arg) {
       }
     }
   }
-  map_init(&lm, pl.nl);
-  map_init(&rm, pl.nr);
-  map_init(&mm, pl.nm);
+  // (each with room for all of them from the start)
+  if (map_init(&lm, pl.nl) != 0 || map_init(&rm, pl.nr) != 0 || map_init(&mm, pl.nm) != 0) { why = NO_MEMORY; goto fail; }
   for (int k = 0; k < pl.nl; k++) map_put(&lm, pl.l[k].path, k);
   for (int k = 0; k < pl.nr; k++) map_put(&rm, pl.r[k].path, k);
-  for (int k = 0; k < pl.nm; k++) if (pl.m[k].path) map_put(&mm, pl.m[k].path, k);
+  for (int k = 0; k < pl.nm; k++) map_put(&mm, pl.m[k].path, k);
   // the plan: every path on either side, or in the last sync
   {
     int cap = pl.nl + pl.nr + pl.nm + 1;
     steps = malloc(cap * sizeof *steps);
     Map all;
-    if (!steps || map_init(&all, cap) != 0) { why = "Not enough memory"; goto fail; }
+    if (!steps || map_init(&all, cap) != 0) { why = NO_MEMORY; goto fail; }
     for (int side = 0; side < 3; side++) {
       int cnt = side == 0 ? pl.nl : side == 1 ? pl.nr : pl.nm;
       for (int k = 0; k < cnt; k++) {
@@ -1400,7 +1460,7 @@ static void *sync_main(void *arg) {
     if (!ns) say("Already in step with Google Drive");
     else snprintf(drive.message, sizeof drive.message, "Done: %d up, %d down%s", drive.up, drive.down, drive.conflicts ? ", some kept from both sides" : "");
   }
-  if (drive_favs_state != 1) { // (the favourites too, after the vault)
+  if (drive_favs_state != 1 && drive_favs_state != 2) { // (the favourites too, after the vault; not while the last ones are being taken in)
     const char *fw = NULL;
     drive_favs_state = 1;
     favs_after(favs_work(&fw), fw);
@@ -1466,14 +1526,20 @@ static int same_file(const char *a, const char *b) {
   char x[33], y[33];
   return file_md5(a, x) == 0 && file_md5(b, y) == 0 && !strcmp(x, y);
 }
+// (none there makes an empty one; one that's there and can't be read makes none: it isn't an empty list)
 static int copy_plain(const char *from, const char *to) {
-  FILE *a = lv_fopen_big(from, "rb"), *b = lv_fopen_big(to, "wb");
+  SceIoStat st;
+  FILE *a = lv_fopen_big(from, "rb");
+  if (!a && sceIoGetstat(from, &st) >= 0) return -1;
+  FILE *b = lv_fopen_big(to, "wb");
   if (!b) { if (a) fclose(a); return -1; }
   char buf[4096];
   size_t n;
-  while (a && (n = fread(buf, 1, sizeof buf, a)) > 0) fwrite(buf, 1, n, b);
-  if (a) fclose(a);
-  return fclose(b) == 0 ? 0 : -1;
+  int ok = 1;
+  while (a && ok && (n = fread(buf, 1, sizeof buf, a)) > 0) ok = fwrite(buf, 1, n, b) == n;
+  if (a) { ok &= !ferror(a); fclose(a); }
+  ok &= fclose(b) == 0;
+  return ok ? 0 : -1;
 }
 // Favourites: this Vita's list as it is now (fav_start), Drive's (fav_theirs) and the last agreed one
 // (fav_base) made one (fav_merged), which goes up to Drive; the drawing thread then takes it in
@@ -1498,20 +1564,21 @@ static int favs_work(const char **why) {
 static void favs_after(int r, const char *why) {
   drive_favs_runs++;
   if (r != 0) drive_favs_fails++;
-  if (r == 0) drive_favs_state = 2;
-  else { snprintf(drive_favs_msg, sizeof drive_favs_msg, "Favourites with Drive: %s", why && why[0] ? why : "it didn't work"); drive_favs_state = 3; }
+  if (r == 0) flag_set(drive_favs_state, 2);
+  else { snprintf(drive_favs_msg, sizeof drive_favs_msg, "Favourites with Drive: %s", why && why[0] ? why : "it didn't work"); flag_set(drive_favs_state, 3); }
   LOG("drive favs: %d %s\n", r, why ? why : "");
 }
 static void *favs_main(void *arg) {
   (void)arg;
   http_ready();
   const char *why = NULL;
-  favs_after(favs_work(&why), why);
+  if (drive_before && !drive_before()) favs_after(-1, "the last changes couldn't be written to the card"); // (the list on the card first: that's the one sent)
+  else favs_after(favs_work(&why), why);
   __sync_synchronize(); drive_side_busy = 0;
   return NULL;
 }
 int drive_favs_sync(void) {
-  if (!drive_signed_in() || drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy || drive_favs_state == 1) return -1;
+  if (!drive_signed_in() || drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy || drive_favs_state == 1 || drive_favs_state == 2) return -1;
   drive_side_busy = 1; drive_favs_state = 1;
   if (start_worker(favs_main, NULL) != 0) { drive_side_busy = 0; drive_favs_state = 0; return -1; }
   return 0;
@@ -1549,7 +1616,6 @@ void drive_sync(const char *root, const char *folder, int make) {
   snprintf(sync_root, sizeof sync_root, "%s", root);
   snprintf(sync_folder, sizeof sync_folder, "%s", folder);
   sync_make = make;
-  sceIoMkdir(root, 0777);
   now_is(DRV_SYNCING);
   say("Starting…");
   if (start_worker(sync_main, NULL) != 0) { say("The sync couldn't start"); now_is(DRV_FAILED); }

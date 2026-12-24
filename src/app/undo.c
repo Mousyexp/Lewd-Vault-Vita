@@ -24,7 +24,7 @@ static void undo_commit(void) {
   lv_vault_removed(undo.noted);
   undo_forget();
   vault.index_dirty = 1; // (written without them already, maybe, with something else: again, with the log's word of it)
-  if (index_save_async() != 0) say("The index couldn't be written");
+  index_save_async();
   trash_async(tr);
 }
 // (the items back in their places, in order: each one's old place is right once those before it are in)
@@ -38,10 +38,12 @@ static void undo_restore(void) {
     memmove(&vault.hot[i + 1], &vault.hot[i], (size_t)(vault.n - i) * sizeof *vault.hot);
     vault.items[i] = undo.it[k];
     vault.hot[i] = undo.hot[k];
+    vault.hot[i].news = 1; // (a comic's page: back in its comic)
     if (vault.hot[i].cat >= 0 && vault.hot[i].cat < vault.ncats) vault.cat_counts[vault.hot[i].cat]++;
     vault.n++;
   }
   vault.index_dirty = 1;
+  vault.news++;
   lv_vault_moved(&vault);
   pthread_mutex_unlock(&vmx);
   free(undo.tr); free(undo.noted);
@@ -50,23 +52,22 @@ static void undo_restore(void) {
   library_shrank();
 }
 // vault_drop, with an Undo for a few seconds (the Library's deletes and Clean up's)
-static int vault_drop_undo(const unsigned char *drop, int *ok) {
+static int vault_drop_undo(const unsigned char *drop) {
   undo_commit(); // (an earlier one: for good now)
   pthread_mutex_lock(&vmx);
   int cnt = 0;
-  for (int i = 0; i < vault.n; i++) cnt += drop[i] != 0;
-  LvItem *its = cnt ? malloc(cnt * sizeof *its) : NULL;
-  LvHot *hot = cnt ? malloc(cnt * sizeof *hot) : NULL;
-  int *at = cnt ? malloc(cnt * sizeof *at) : NULL;
-  if (!its || !hot || !at) { pthread_mutex_unlock(&vmx); free(its); free(hot); free(at); return vault_drop(drop, ok); }
-  for (int i = 0, k = 0; i < vault.n; i++) if (drop[i]) { its[k] = vault.items[i]; hot[k] = vault.hot[i]; at[k++] = i; }
+  for (int i = 0; drop && i < vault.n; i++) cnt += drop[i] != 0;
+  LvItem *its = malloc((cnt + 1) * sizeof *its);
+  LvHot *hot = malloc((cnt + 1) * sizeof *hot);
+  int *at = malloc((cnt + 1) * sizeof *at);
   char *tr = NULL, *noted = NULL;
-  int n = lv_vault_remove(&vault, drop, &tr, &noted);
+  int n = drop && its && hot && at ? 0 : -1;
+  if (n == 0 && cnt) {
+    for (int i = 0, k = 0; i < vault.n; i++) if (drop[i]) { its[k] = vault.items[i]; hot[k] = vault.hot[i]; at[k++] = i; }
+    n = lv_vault_remove(&vault, drop, &tr, &noted);
+  }
   pthread_mutex_unlock(&vmx);
-  if (ok) *ok = 1;
-  if (!n) { free(its); free(hot); free(at); free(tr); free(noted); return 0; }
-  if (!tr) tr = strdup(lv_delete_for_good ? "1\n" : "0\n");
-  if (!tr) { free(its); free(hot); free(at); lv_vault_removed(noted); index_save_async(); return n; }
+  if (n <= 0) { free(its); free(hot); free(at); free(tr); free(noted); return n ? no_memory() : 0; }
   undo.it = its; undo.hot = hot; undo.at = at; undo.n = n; undo.after = vault.n; undo.tr = tr; undo.noted = noted;
   undo.at0 = frame_no ? frame_no : 1;
   if (n == 1) snprintf(undo_msg, sizeof undo_msg, "%s", lv_delete_for_good ? "Deleted" : "Moved to the trash");

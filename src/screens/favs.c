@@ -9,18 +9,29 @@ typedef struct {
   char site[48], title[200], page[600], preview[600], extra[200];
   int length; // (a video's seconds; a comic's pages)
 } Fav;
-#define FAV_MAX 300
+#define FAV_MAX 2000
 static Fav *favs;
-static int nfavs, favs_loaded;
+static int nfavs, capfavs, favs_loaded;
 static unsigned favs_ver; // (one more each time they change: what's worked out from them is kept till then)
 
-static void fav_clean(char *s) { for (; *s; s++) if (*s == '\t' || *s == '\n' || *s == '\r') *s = ' '; }
-// (the list, out of its file's text: taken apart in place)
-static void favs_read(char *text) {
+static void fav_clean(char *s) {
+  for (char *c = s; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+  lv_utf8_whole(s); // (cut to fit)
+}
+static int favs_room(int n) { // (room for n of them: 1, or 0 and as they were)
+  if (n <= capfavs) return 1;
+  Fav *t = n <= FAV_MAX ? realloc(favs, (size_t)(n + 32) * sizeof *t) : NULL;
+  if (!t) return 0;
+  favs = t; capfavs = n + 32;
+  return 1;
+}
+// (the list, out of its file's text: taken apart in place. 0: too many for this app, or no memory, and the list as it was)
+static int favs_read(char *text) {
+  int lines = 1;
+  for (const char *p = text; p && (p = strchr(p, '\n')); p++) lines++;
+  if (!favs_room(lines)) return 0;
   favs_loaded = 1;
   favs_ver++;
-  if (!favs) favs = calloc(FAV_MAX, sizeof *favs);
-  if (!favs) return;
   nfavs = 0;
   for (char *ln = text, *nl; ln && *ln && nfavs < FAV_MAX; ln = nl) {
     if ((nl = strchr(ln, '\n'))) *nl++ = 0;
@@ -42,10 +53,11 @@ static void favs_read(char *text) {
     //  new ones come from posts already checked)
     if (v->page[0] && !lv_ai_made(v->title)) nfavs++;
   }
+  return 1;
 }
 static void favs_load(void) {
-  char *t = file_text(DATA "/favorites.tsv");
-  favs_read(t);
+  char *t = kept_text(DATA "/favorites.tsv");
+  if (!favs_read(t)) { unread(DATA "/favorites.tsv", 1); favs_loaded = 1; } // (what's there isn't to be written over)
   free(t);
 }
 static void favs_save(void) {
@@ -79,7 +91,7 @@ static void fav_remove(int k) {
 // (newest first)
 static Fav *fav_add(void) {
   if (!favs_loaded) favs_load();
-  if (!favs || nfavs >= FAV_MAX) { sfx_nope(); say("Three hundred favourites at most"); return NULL; }
+  if (!favs_room(nfavs + 1)) { sfx_nope(); say(nfavs >= FAV_MAX ? "Two thousand favourites at most" : "Not enough memory for another"); return NULL; }
   fav_pics_shift(0, 1);
   memmove(&favs[1], &favs[0], nfavs * sizeof *favs);
   nfavs++; favs_ver++;
@@ -155,10 +167,10 @@ static float fav_scroll, fav_v; // (how far down; what's left of a flick)
 #define FAV_BH 200
 typedef struct { char url[600]; int w, h, slot, gen; } FavJob;
 static FavJob fav_jobs[24];
-static int nfav_jobs;
+static volatile int nfav_jobs;
 static volatile int fav_gen = 1;
 static struct { int slot, gen, h; LvPixels px; } fav_done[16];
-static int nfav_done;
+static volatile int nfav_done; // (looked at without the lock: whether there's anything)
 static pthread_mutex_t fvmx = PTHREAD_MUTEX_INITIALIZER;
 static Tray fav_tray = {.fewer = 1};
 static PicRef fav_pic[FAV_MAX];     // (each one's picture, there)
@@ -217,7 +229,7 @@ static vita2d_texture *fav_tex(int k, int w, int h) {
   vita2d_texture *t = tray_tex(&fav_tray, fav_pic[k]);
   if (fav_ts[k] == 2 && (!t || !pic_fits(&fav_tray.p[fav_pic[k].at], h))) fav_ts[k] = 0;
   if (fav_ts[k] || !favs[k].preview[0] || (fav_tray.full_at && frame_no - fav_tray.full_at < 30)) return t;
-  pthread_mutex_lock(&fvmx);
+  if (!lock_now(&fvmx)) return t;
   if (nfav_jobs < 24) {
     FavJob *j = &fav_jobs[nfav_jobs++];
     snprintf(j->url, sizeof j->url, "%s", favs[k].preview);
@@ -236,8 +248,7 @@ static void fav_drop_wants(void) {
   pthread_mutex_unlock(&fvmx);
 }
 static void fav_take(void) {
-  if (!nfav_done) return; // (nothing come: no lock)
-  pthread_mutex_lock(&fvmx);
+  if (!nfav_done || !lock_now(&fvmx)) return; // (nothing come: no lock)
   int n = nfav_done < 3 ? nfav_done : 3; // (three a frame: the scroll never waits)
   typeof(fav_done[0]) got[3];
   memcpy(got, fav_done, n * sizeof *got);
@@ -396,17 +407,38 @@ static void fav_read(int at, int offline) {
 // Two-way Favourites (drive.c): Drive's list folded in once it's here, with what changed here
 // meanwhile (from any screen: the main loop calls it)
 static int favs_sync_loud; // (asked for with the button: says how it went, even when nothing changed)
+// (put together on a thread, four files read. st: 1 being done, 2 there: now, our list with Drive's in it; its: what's in Drive)
+static struct { volatile int st; unsigned ver; char *now, *its; } fav_in;
+static void *fav_in_main(void *arg) {
+  (void)arg;
+  if (lv_favs_merge(DRIVE_FAV_LOCAL, DRIVE_FAV_MERGED, DRIVE_FAV_START, DRIVE_FAV_NOW, NULL, NULL) == 0) { fav_in.now = file_text(DRIVE_FAV_NOW); fav_in.its = file_text(DRIVE_FAV_MERGED); }
+  flag_set(fav_in.st, 2);
+  return NULL;
+}
 static void favs_drive_take(void) {
-  if (drive_favs_state == 3) { if (favs_sync_loud) { sfx(SFX_ERROR); say(drive_favs_msg); } drive_favs_state = 0; favs_sync_loud = 0; return; }
-  if (drive_favs_state != 2) return;
-  if (!saver_idle()) return; // (a newer list still being written: merged next frame, once it's on the card)
+  const int st = flag_get(drive_favs_state);
+  if (st == 3) { if (favs_sync_loud) { sfx(SFX_ERROR); say(drive_favs_msg); } drive_favs_state = 0; favs_sync_loud = 0; return; }
+  if (st != 2) return;
+  if (!fav_in.st) {
+    if (!saver_idle()) return; // (a newer list still being written: once it's on the card)
+    if (!favs_loaded) favs_load();
+    fav_in.ver = favs_ver; fav_in.st = 1;
+    if (!aside(fav_in_main, NULL, 48)) fav_in_main(NULL);
+    return;
+  }
+  if (flag_get(fav_in.st) != 2) return;
+  char *now = fav_in.now, *its = fav_in.its;
+  fav_in.now = fav_in.its = NULL; fav_in.st = 0;
+  if (now && its && fav_in.ver != favs_ver) { free(now); free(its); return; } // (one taken in or out here meanwhile: again, with that)
   drive_favs_state = 0;
-  if (!favs_loaded) favs_load();
-  if (lv_favs_merge(DRIVE_FAV_LOCAL, DRIVE_FAV_MERGED, DRIVE_FAV_START, DRIVE_FAV_LOCAL, NULL, NULL) == 0) {
-    // (what's in Drive now: next time's base)
-    sceIoRemove(DRIVE_FAV_BASE);
-    sceIoRename(DRIVE_FAV_MERGED, DRIVE_FAV_BASE);
-    favs_load();
+  MemF list = {.s = now && its ? strdup(now) : NULL};
+  if (!list.s || !favs_read(now)) { free(list.s); free(now); free(its); if (favs_sync_loud) say("The favourites couldn't be put together"); }
+  else {
+    // (our list first, then what's in Drive, next time's base: with only that one on the card, what's new from Drive
+    //  would count as taken out here)
+    free(now);
+    file_save(DRIVE_FAV_LOCAL, &list);
+    file_save(DRIVE_FAV_BASE, &(MemF){.s = its});
     fav_drop_textures();
     char m[120];
     int ad = drive_favs_added, rm = drive_favs_removed;
@@ -561,7 +593,6 @@ static void draw_favs(void) {
   if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) to_tab = !fav_tab;
   if (to_tab != fav_tab) { fav_tab = to_tab; fav_sel = 0; fav_scroll = fav_v = 0; glide.on = 0; sfx(SFX_TAB); return; }
   if (sync) {
-    saver_flush(); // (the list on the card first: that's the one sent)
     if (drive_favs_sync() == 0) { favs_sync_loud = 1; sfx(SFX_OPEN); say("Favourites: in step with Drive…"); }
     else { sfx_nope(); say("Drive is busy: in a moment"); }
   }

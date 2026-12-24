@@ -36,6 +36,7 @@
 #include <malloc.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -90,6 +91,7 @@
 #include "app/cards.c"
 #include "app/flight.c"
 #include "app/writer.c"
+#include "app/kept.c"
 #include "app/undo.c"
 #include "app/achievements.c"
 #include "app/thumb_cache.c"
@@ -210,7 +212,7 @@ int main(void) {
   ink_start();
   marks_make();
   splash_tex = vita2d_load_PNG_file("app0:splash.png");
-  sfx_init(); // (no sounds read yet: the first one played reads the pack chosen, below)
+  sfx_init(); // (no sounds read yet)
   vita2d_set_clear_color(BG);
   vita2d_set_vblank_wait(0); // (main's loop waits with sceDisplayWaitVblankStartCB)
   pgf = vita2d_load_default_pgf();
@@ -234,10 +236,10 @@ int main(void) {
   text_pct = cfg.tscale ? cfg.tscale : 100;
   apply_theme(); // (the background and accent chosen, from the first screen on)
   vita2d_set_clear_color(BG);
-  sfx_pack(SND_PACKS[cfg.sndpack]); // (just where to read from: nothing's read until a sound plays)
+  sfx_pack(SND_PACKS[cfg.sndpack]);
   show_load();
   drive_load();
-  sfx_volume(cfg.sounds);
+  sfx_volume(cfg.sounds); // (on: the pack's read now, on a thread of its own, and the sound of the start plays once it's here)
   sfx(SFX_START);
 
   pthread_t th;
@@ -248,6 +250,8 @@ int main(void) {
   SceUID pt = sceKernelCreateThread("lv_power", power_main, 0x10000100, 0x10000, 0, 0, NULL);
   if (pt >= 0) sceKernelStartThread(pt, 0, NULL);
   saver_start();
+  drive_before = saver_through;
+  kept_start();
   closer_start();
   fz_start();
   // (no network at start: libcurl and OpenSSL are started by the first thread that fetches, when the
@@ -305,8 +309,9 @@ int main(void) {
       if (warmed < sizeof WARM && frame_no < splash_until && frame_no > 2)
         text_w_raw(WARM[warmed++], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&");
     }
-    // (and the sites' logos, two a frame, read from the card now rather than the first time they're shown)
+    // (and the sites' logos, asked for now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
+    logos_take();
 #ifdef LV_TESTKIT
     if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }
 #endif
@@ -355,13 +360,15 @@ int main(void) {
       plain_wipe_ask(); plain_wipe_try();
     }
     power_watch();
+    card_said();
+    vaults_take();
     if (woke) {
       woke = 0;
       apply_power(eco_on);
       lv_net_reset();
       // (the vault's card looked at once: an SD2Vita can take a moment to come back after a sleep, or not
       //  come back; then it's said, before a change fails to be written unexplained)
-      if (loaded_vault) { SceIoStat st; if (sceIoGetstat(vault.root, &st) < 0) say("The memory card isn't answering after the sleep: changes can't be saved until it's back"); }
+      if (loaded_vault) card_ask(vault.root);
       if (vid) { stop_video(); say("Paused while the Vita slept"); }
       // (a Browser video playing when it slept: opened again on what's there of it, its download going on
       //  from there, and played on from where it was (wv_drop notes the place, wres_arm takes it up))
@@ -413,7 +420,8 @@ int main(void) {
     // (filtered and sorted again: at once where the Library shows; elsewhere, a chapter or a Wi-Fi batch
     //  coming in, at most every 3/4 s: a big vault's sort isn't done frame after frame)
     static unsigned refilter_last;
-    if (refilter_wanted && loaded_vault && (screen == S_LIBRARY || screen == S_VIEWER || frame_no - refilter_last >= 45)) {
+    search_step();
+    if (refilter_wanted && loaded_vault && !search_on && (screen == S_LIBRARY || screen == S_VIEWER || frame_no - refilter_last >= 45)) {
       refilter_wanted = 0;
       refilter_last = frame_no;
       int keep = sel >= 0 && sel < nshown ? shown[sel] : -1; // (the card chosen stays chosen)
@@ -424,7 +432,7 @@ int main(void) {
       if (sel >= nshown) sel = nshown ? nshown - 1 : 0;
     }
     if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;
-    { static int was_store; if (store_state == 2 && was_store != 2 && cfg.sort == 10) refilter(); was_store = store_state; }
+    store_take();
     // (the header and the tab bar: tucked only while the Library or the Browser scrolls down)
     if (screen != S_LIBRARY && screen != S_WEB && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
     { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
@@ -433,11 +441,11 @@ int main(void) {
 
     // the keyboard's answer
     if (ime_open) {
-      static char got[2100]; // (an API key can be long)
+      static char got[6200]; // (an API key can be long, and the keyboard takes 2,048 letters)
       int r = ime_poll(got, sizeof got);
       if (r == 1 && ime_for == 1) { snprintf(password, sizeof password, "%s", got); load_state = 0; screen = S_UNLOCKING; }
       if (r == 1 && ime_for == 3) { char clean[128]; snprintf(cfg.wquery, sizeof cfg.wquery, "%s", lv_booru_clean(got, clean, sizeof clean)); ac_build(cfg.wquery); sheet = SH_NONE; screen = S_WEB; web_search(); }
-      if (r == 1 && ime_for == 4 && screen == S_VIEWER && vk < nshown) { if (lv_item_set(&vault, shown[vk], "tags", got) == 0) { edited(); sfx(SFX_DONE); } }
+      if (r == 1 && ime_for == 4 && item_tags_put(got)) sfx(SFX_DONE);
       if (r == 1 && ime_for == 5 && got[0]) saved_add_current(got);
       if (r == 1 && ime_for == 6) batch_add_tag(got);
       if (r == 1 && ime_for == 18) batch_collection(got);
@@ -450,7 +458,7 @@ int main(void) {
       if (r == 1 && ime_for == 24) snprintf(own_addr, sizeof own_addr, "%s", got); // (and its address)
       if (r == 1 && ime_for == 15) { snprintf(mg.query, sizeof mg.query, "%s", got); mg_search(); }
       if (r == 1 && ime_for == 17 && got[0]) { snprintf(conv_keys[conv_sel], sizeof conv_keys[conv_sel], "%s", got); conv_keys_save(); sfx(SFX_DONE); say("Key saved"); }
-      if (r == 1 && ime_for == 16 && got[0]) { for (char *c = got; *c; c++) if (*c == ',' || *c == '"') *c = ' '; snprintf(sw_cat, sizeof sw_cat, "%.63s", got); int n = sw_ncats(); sw_catsel = n - 2; for (int k = 0; k < n - 1; k++) if (!strcasecmp(sw_cat_name(k), sw_cat)) { sw_catsel = k; break; } if (sw_catsel == 0) sw_cat[0] = 0; }
+      if (r == 1 && ime_for == 16 && got[0]) { for (char *c = got; *c; c++) if (*c == ',' || *c == '"') *c = ' '; snprintf(sw_cat, sizeof sw_cat, "%s", got); lv_utf8_whole(sw_cat); int n = sw_ncats(); sw_catsel = n - 2; for (int k = 0; k < n - 1; k++) if (!strcasecmp(sw_cat_name(k), sw_cat)) { sw_catsel = k; break; } if (sw_catsel == 0) sw_cat[0] = 0; }
       if (r == 1 && ime_for == 9) { snprintf(whidden, sizeof whidden, "%s", got); hidden_save(); web_search(); }
       if (r == 1 && ime_for == 10 && got[0]) { snprintf(wkey_user, sizeof wkey_user, "%s", got); wkey_ask = 1; }
       if (r == 1 && ime_for == 11 && got[0]) { snprintf(wkeys[cfg.site], sizeof wkeys[cfg.site], "%s %s", wkey_user, got); wkeys_save(); sfx(SFX_DONE); if (vb_key_src >= 0) { int k = vb_key_src; vb_key_src = -1; screen = S_VIDEOS; vb_open(k); } else web_search(); }
@@ -462,7 +470,7 @@ int main(void) {
         memset(got, 0, sizeof got);
       }
       if (r == 1 && ime_for == 8 && got[0]) { drive_set_key(drive_new_id, got); sfx(SFX_DONE); say("Key saved: now sign in"); }
-      if (r == 1 && ime_for == 2) { lsheet = LS_NONE; snprintf(query, sizeof query, "%s", got); cat = -1; refilter(); sel = 0; scroll = 0; screen = S_LIBRARY; }
+      if (r == 1 && ime_for == 2) { lsheet = LS_NONE; snprintf(query, sizeof query, "%s", got); cat = -1; search_changed(); screen = S_LIBRARY; }
       if (r != 0) memset(&in, 0, sizeof in);
       else in.pressed = 0, in.tap = 0;
     }
@@ -673,13 +681,14 @@ int main(void) {
 
     // the vault opens on its own thread (start_load); its end is picked up here
     if (screen == S_UNLOCKING) {
-      if (load_state == 0) start_load(vault.untraceable && !vault.has_key);
-      else if (load_state == 4 || load_state == 5) {
-        say(load_state == 4 ? "That password isn't right" : "The vault's password check is missing");
-        if (load_state == 4) locked_bad = now_at();
+      const int ls = flag_get(load_state); // (and with it what was read)
+      if (ls == 0) start_load(vault.untraceable && !vault.has_key);
+      else if (ls == 4 || ls == 5) {
+        say(ls == 4 ? "That password isn't right" : "The vault's password check is missing");
+        if (ls == 4) locked_bad = now_at();
         load_state = 0;
         screen = S_LOCKED;
-      } else if (load_state == 2 || load_state == 3) finish_open();
+      } else if (ls == 2 || ls == 3) finish_open();
     }
     dur_fill_tick();
     if (edits_at && frame_no - edits_at > 150 && lsheet == LS_NONE && (still || frame_no - edits_at > 60 * 60)) save_edits_now();
@@ -697,7 +706,7 @@ int main(void) {
     //  viewer closes, a vault is left or the app is put away)
     if (loaded_vault && vault.views_dirty && ++idle_save > 60 * 120 && (still || idle_save > 60 * 600)) { views_save_async(); idle_save = 0; }
     if (((cfg_dirty_at && frame_no - cfg_dirty_at > 60) || (show_dirty_at && frame_no - show_dirty_at > 60)) && (still || frame_no - (cfg_dirty_at ? cfg_dirty_at : show_dirty_at) > 60 * 20)) flush_settings();
-    if (saver_failed) { saver_failed = 0; sfx(SFX_ERROR); say("The changes couldn't be written to the card"); }
+    saver_watch();
   }
   return 0;
 }

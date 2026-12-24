@@ -39,7 +39,6 @@ typedef struct {
   unsigned used, ver;               // (when it was last wanted; one more with each video put here)
   volatile int busy;                // (a thread's to download)
   int kept;                         // (read by so many)
-  char why[100];                    // (what went wrong with it last)
   // ---- what's here of it (under bx) ----
   // (its file only ever grows at its end: a hole in it would be filled with noughts by the card first, and
   //  that takes as long as the bytes themselves)
@@ -253,14 +252,16 @@ int64_t lv_stream_size(int s) { return s >= 0 && s < SLOTS && sl[s].g.total > 0 
 int lv_stream_read(int s, int fd, int64_t at, void *b, int n) { return s >= 0 && s < SLOTS ? grow_read(&sl[s].g, fd, at, b, n) : -1; }
 void lv_stream_keep(int s, int on) { if (s >= 0 && s < SLOTS) { pthread_mutex_lock(&mx); sl[s].kept += on ? 1 : -1; if (!on) pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mx); } }
 int lv_stream_busy(void) { for (int k = 0; k < SLOTS; k++) if (sl[k].busy) return 1; return 0; }
-LvGrow *lv_stream_of(const char *key, char *path, size_t cap) {
+// (mx held: let go of)
+static LvGrow *stream_of(const char *key, char *path, size_t cap) {
   LvGrow *g = NULL;
-  pthread_mutex_lock(&mx);
   int s = slot_of(key);
   if (s >= 0 && sl[s].g.have > 0) { g = &sl[s].g; sl[s].used = ++turn; if (path) snprintf(path, cap, "%s", sl[s].path); }
   pthread_mutex_unlock(&mx);
   return g;
 }
+LvGrow *lv_stream_of(const char *key, char *path, size_t cap) { pthread_mutex_lock(&mx); return stream_of(key, path, cap); }
+LvGrow *lv_stream_look(const char *key, char *path, size_t cap) { return pthread_mutex_trylock(&mx) == 0 ? stream_of(key, path, cap) : NULL; }
 int lv_stream_passing(int s) { return s >= 0 && s < SLOTS && sl[s].g.failed == 2; }
 int lv_stream_wipe(void) {
   int left = 0;
@@ -336,6 +337,7 @@ typedef struct {
   LvFlow f;
 } Line;
 struct Get {
+  char *why;                        // (the words of the thread that asks: LV_WHY bytes)
   Slot *q;
   const char *url, *page;
   char *went;             // (where that address went on to: asked there from then on)
@@ -736,21 +738,21 @@ static int get_run(Get *t, LvHttp *h, volatile float *progress) {
   t->st = t->other = t->big = t->tries = t->pair = 0;
   t->due = t->off = t->rate_at = 0;
   t->m = lv_many_new(LINES);
-  if (!t->m) { snprintf(q->why, sizeof q->why, "Not enough memory"); return -1; }
+  if (!t->m) { snprintf(t->why, LV_WHY, "Not enough memory"); return -1; }
   lv_many_set_later(t->m, lv_http_later(h));
   while (!t->st) {
-    if (t->cancel && *t->cancel) { snprintf(q->why, sizeof q->why, "Cancelled"); t->st = -1; break; }
+    if (t->cancel && *t->cancel) { snprintf(t->why, LV_WHY, "Cancelled"); t->st = -1; break; }
     if (all_here(q)) { t->st = 200; break; }
-    if (t->full || t->none) { snprintf(q->why, sizeof q->why, "%s", t->full ? "No room on the memory card" : "Not enough memory"); t->st = -1; break; }
+    if (t->full || t->none) { snprintf(t->why, LV_WHY, "%s", t->full ? "No room on the memory card" : "Not enough memory"); t->st = -1; break; }
     // (while there's no Wi-Fi it isn't asked for: waited for, two minutes, if any of it is here)
     if (!lv_net_online()) {
       const uint64_t now = now_us();
       if (!t->off) t->off = now;
-      if (!g->have || now - t->off > 120000000) { snprintf(q->why, sizeof q->why, "Offline: turn on Wi-Fi in the Vita's settings"); t->st = -1; break; }
+      if (!g->have || now - t->off > 120000000) { snprintf(t->why, LV_WHY, "Offline: turn on Wi-Fi in the Vita's settings"); t->st = -1; break; }
     } else { t->off = 0; plan(t); }
     LvGot o;
     if (!lv_many_running(t->m)) sceKernelDelayThread(20000);
-    else if (lv_many_next(t->m, 40, &o)) line_over(t, &o, q->why, sizeof q->why);
+    else if (lv_many_next(t->m, 40, &o)) line_over(t, &o, t->why, LV_WHY);
     rates(t);
     watch(t, t->watched && (!g->held || g->lead < (t->tight ? 20000 : 10000)));
     lv_http_progress_say(progress, g->have, g->total);
@@ -808,13 +810,13 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
   Slot *q = &sl[s];
   LvGrow *g = &q->g;
   if (g->done) return 200;
-  Get t = {.q = q, .cancel = cancel, .watched = !lv_http_later(h)};
-  q->why[0] = 0;
-  if (err) *err = q->why;
+  Get t = {.q = q, .cancel = cancel, .watched = !lv_http_later(h), .why = lv_http_why(h)}; // (the asking thread's own words: a save of the same video says its own)
+  t.why[0] = 0;
+  if (err) *err = t.why;
   watch(&t, t.watched);
   t.most = g->have + room_for(q);
   const int open = get_begin(&t);
-  if (!open) snprintf(q->why, sizeof q->why, "No room on the memory card");
+  if (!open) snprintf(t.why, LV_WHY, "No room on the memory card");
   for (int k = 0; k < 4 && open; k++) {
     if (all_here(q)) { st = 200; break; }
     pthread_mutex_lock(&mx);
@@ -826,9 +828,9 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
       if (!w->find) snprintf(url, sizeof url, "%s", w->file ? w->file : "");
       else {
         const char *why = NULL;
-        if (w->find(h, w->page, url, sizeof url, cancel, &why, w->u) != 0) { snprintf(q->why, sizeof q->why, "%s", why ? why : "The video's page couldn't be read"); st = -1; break; }
+        if (w->find(h, w->page, url, sizeof url, cancel, &why, w->u) != 0) { snprintf(t.why, LV_WHY, "%s", why ? why : "The video's page couldn't be read"); st = -1; break; }
       }
-      if (!url[0]) { snprintf(q->why, sizeof q->why, "The video has no address"); st = -1; break; }
+      if (!url[0]) { snprintf(t.why, LV_WHY, "The video has no address"); st = -1; break; }
       pthread_mutex_lock(&mx);
       set(&q->url, copy(url));
       q->url_at = now_us();
@@ -859,7 +861,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     fseeko(t.f, 0, SEEK_SET);
   }
   if (open) get_end(&t);
-  if (st == 200 && t.full) { st = -1; snprintf(q->why, sizeof q->why, "No room on the memory card"); }
+  if (st == 200 && t.full) { st = -1; snprintf(t.why, LV_WHY, "No room on the memory card"); }
   watch(&t, 0);
   pthread_mutex_lock(&mx);
   // (stopped because nobody wants it now: no more comes for the moment, but it isn't failed. A player

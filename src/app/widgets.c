@@ -139,7 +139,7 @@ static void *speed_main(void *arg) {
   uint64_t dt = sceKernelGetProcessTimeWide() - t0;
   if (h) lv_http_free(h);
   free(b);
-  if (st == 200 && n > 100000 && dt > 0) { speed_mbit = n * 8.0f / (dt / 1e6f) / 1e6f; speed_state = 2; } else speed_state = 3;
+  if (st == 200 && n > 100000 && dt > 0) { speed_mbit = n * 8.0f / (dt / 1e6f) / 1e6f; flag_set(speed_state, 2); } else flag_set(speed_state, 3);
   return NULL;
 }
 static void speed_tap(int on) {
@@ -151,8 +151,9 @@ static void speed_tap(int on) {
   if (pthread_create(&t, &at, speed_main, NULL) == 0) { pthread_detach(t); say("Online \u00b7 measuring the speed\u2026"); } else { speed_state = 0; say("Online"); }
 }
 static void speed_poll(void) { // (each frame: the answer, once)
-  if (speed_state == 2) { speed_state = 0; ev_notice("wifi", RGBA(90, 214, 120, 255), "Connection: %.1f Mbit/s (%.1f MB/s)", speed_mbit, speed_mbit / 8); }
-  else if (speed_state == 3) { speed_state = 0; ev_notice("wifi", ACC2, "The speed couldn't be measured"); }
+  const int st = flag_get(speed_state);
+  if (st == 2) { speed_state = 0; ev_notice("wifi", RGBA(90, 214, 120, 255), "Connection: %.1f Mbit/s (%.1f MB/s)", speed_mbit, speed_mbit / 8); }
+  else if (st == 3) { speed_state = 0; ev_notice("wifi", ACC2, "The speed couldn't be measured"); }
 }
 // The Wi-Fi button's bubble (the Library's and the Browser's): two choices under it, Wi-Fi transfer
 // (its own screen, an address to open from a phone or a PC) and the speed test. It takes the input
