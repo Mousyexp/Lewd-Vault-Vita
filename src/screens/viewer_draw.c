@@ -413,7 +413,7 @@ static void draw_viewer(void) {
       else { ab_a = ab_b = -1; say("Loop off"); }
       chrome_until = frame_no + 360;
     }
-    if (vctl_stick(vid, -1)) chrome_until = frame_no + 240; // (the left stick: along it)
+    if (vctl_stick(vid)) chrome_until = frame_no + 240; // (the left stick: along it)
   } else if (!vid && !details && !tall_fit && zoom < 1.01f && (in.pressed & SCE_CTRL_UP)) {
     view_options_open(0); return; // (↑ on a picture: Viewing)
   } else if (zoom > 1.01f || (!tall_fit && (lv_mx > 1 || lv_my > 1))) {
@@ -525,7 +525,7 @@ static void draw_viewer(void) {
     snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : "");
     vctl_can_save = 0;
     vctl_can_lock = 1;
-    vctl_draw(vid, cu, -1);
+    vctl_draw(vid, cu);
     vctl_can_lock = 0;
     GROUP(0, 34 * (1 - cu), 1, 0, 0, cu);
     uint64_t d = lv_video_duration(vid);

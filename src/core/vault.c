@@ -930,13 +930,14 @@ void lv_vault_bring_to(const LvVault *v, LvBring *b) {
   b->has_key = lv_key(v) != NULL;
   if (b->has_key) memcpy(b->key, lv_key(v), 32);
 }
+static int copy_in(const LvNew *n, const char *to, const uint8_t *key) { return n->tell ? lv_copy_told(n->tell, n->u, to, key) : lv_copy_file(n->from, to, key); }
 int lv_vault_bring(const LvBring *b, const LvNew *n, const uint8_t *data, size_t len) {
-  if (!b->path[0] || (!data && !n->from)) return -1;
+  if (!b->path[0] || (!data && !n->from && !n->tell)) return -1;
   remove(b->path);
   const uint8_t *key = b->has_key ? b->key : NULL;
   if (data) return lv_write_all(b->path, key, data, len);
   if (n->spare && !key && rename(n->from, b->path) == 0) return 0;
-  return lv_copy_file(n->from, b->path, key);
+  return copy_in(n, b->path, key);
 }
 int lv_vault_bring_fits(const LvVault *v, const LvBring *b) {
   const uint8_t *k = lv_key(v);
@@ -987,7 +988,7 @@ int lv_vault_add_files(LvVault *v, const LvNew *n, const uint8_t *data, size_t l
   snprintf(path, sizeof path, "%s/%s/%s", v->root, dir, name);
   // (data NULL: the file is here already, n->brought, or at n->from, copied in pieces: a big video never
   //  has to fit in memory)
-  int put = data ? lv_write_all(path, lv_key(v), data, len) : n->brought ? (remove(path), rename(n->brought, path)) : lv_copy_file(n->from, path, lv_key(v));
+  int put = data ? lv_write_all(path, lv_key(v), data, len) : n->brought ? (remove(path), rename(n->brought, path)) : copy_in(n, path, lv_key(v));
   if (put != 0) { msg = "The file could not be written (is the memory card full?)"; if (why) *why = msg; return -1; }
   // the thumbnail, made card-sized, in _app/thumbs (named the way the PC's are)
   tid[0] = 0;

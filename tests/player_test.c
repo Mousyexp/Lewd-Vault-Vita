@@ -341,7 +341,9 @@ static void screen_goes_by(void) {
 static void play(double secs) { for (int k = (int)(secs * 59.94 + 0.5); k > 0; k--) screen_goes_by(); }
 static double pic_ms(int num) { return num * 1000.0 / fps; }
 static char dir[512], file[600];
-static struct { char from[600], to[600]; double rate, stop_at, stop_for, fail_at, brings, costs; int eased; LvGrow g; uint8_t *all; volatile int quit, over; } dl; // (a download, grow_it)
+// (a download, grow_it: its speed, bytes a second; when it stops for a while, and fails, and is back again; how long it takes to go
+//  elsewhere in the file; whether the site only sends it whole; how much of the processor it takes)
+static struct { char from[600]; double rate, stop_at, stop_for, fail_at, back_at, asks, costs; int whole, eased, jumps; LvGrow g; uint8_t *all; volatile int quit, over, woken; volatile int64_t want, read_to; int64_t ab[LV_PIECES][2]; int n; } dl;
 static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
 static int room_was; // (video memory there was before it)
 static double step;  // (of the file's sound, how many samples a block of it is: fewer where it's played on the screen's beat)
@@ -415,40 +417,92 @@ static void sound_whole(int a, const char *what) {
 }
 static int first_heard(int from) { while (from < nheard && heard[from].media < 0) from++; return from; }
 
-// ---- a download into a file, played as it comes ----
+// ---- a download, played as it comes ----
+// (media/stream.c, in short: the byte that's waited for first, then what comes after where it's read, then
+//  what was left out. The real one is tested by buffer_test.c)
+static pthread_mutex_t dl_mx = PTHREAD_MUTEX_INITIALIZER; // (the pieces)
+static int64_t dl_reach(LvGrow *g, int64_t pos) {
+  int64_t r = pos;
+  pthread_mutex_lock(&dl_mx);
+  for (int k = 0; k < dl.n; k++) if (pos >= dl.ab[k][0] && pos < dl.ab[k][1]) r = dl.ab[k][1];
+  pthread_mutex_unlock(&dl_mx);
+  return r;
+}
+static int dl_here(LvGrow *g, int64_t (*ab)[2], int most) {
+  pthread_mutex_lock(&dl_mx);
+  const int n = dl.n;
+  memcpy(ab, dl.ab, sizeof dl.ab);
+  pthread_mutex_unlock(&dl_mx);
+  return n;
+}
+static void dl_add(int64_t a, int64_t b) {
+  int k = 0;
+  pthread_mutex_lock(&dl_mx);
+  while (k < dl.n && dl.ab[k][0] < a) k++;
+  memmove(dl.ab + k + 1, dl.ab + k, (size_t)(dl.n - k) * sizeof *dl.ab);
+  dl.ab[k][0] = a; dl.ab[k][1] = b; dl.n++;
+  int64_t have = 0;
+  for (k = 0; k + 1 < dl.n;) {
+    if (dl.ab[k][1] < dl.ab[k + 1][0]) { k++; continue; }
+    if (dl.ab[k + 1][1] > dl.ab[k][1]) dl.ab[k][1] = dl.ab[k + 1][1];
+    dl.n--;
+    memmove(dl.ab + k + 1, dl.ab + k + 2, (size_t)(dl.n - k - 1) * sizeof *dl.ab);
+  }
+  for (k = 0; k < dl.n; k++) have += dl.ab[k][1] - dl.ab[k][0];
+  dl.g.have = have;
+  pthread_mutex_unlock(&dl_mx);
+}
+static int dl_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
+  const int64_t r = dl_reach(g, pos) - pos;
+  if (r <= 0) return 0;
+  if (n > r) n = (int)r;
+  memcpy(b, dl.all + pos, (size_t)n);
+  if (!g->look) dl.read_to = pos + n;
+  dl.want = -1;
+  sleep_us(card_us + n / card_rate);
+  return n;
+}
+static void dl_wait(LvGrow *g, int64_t pos, int ms) {
+  if (!g->look && dl_reach(g, pos) == pos) dl.want = dl.read_to = pos;
+  for (int t = 0; t < ms / 5 && dl_reach(g, pos) == pos && !lv_grow_over(g) && !dl.woken; t++) sleep_us(5000);
+  dl.woken = 0;
+}
+static void dl_wake(LvGrow *g) { dl.woken = 1; }
+static void dl_jump(LvGrow *g, int64_t pos) { dl.read_to = pos; dl.want = pos >= 0 && dl_reach(g, pos) == pos ? pos : -1; }
 static void *down_main(void *p) {
-  FILE *o = fopen(dl.to, "wb");
-  double t0 = (double)vtime;
-  for (int64_t at = 0; at < dl.g.total && !dl.quit;) {
-    sleep_us(50000);
+  double t0 = (double)vtime, sent = 0;
+  int64_t at = 0, until = 0; // (where it's fetching; asked for, and nothing yet, till then)
+  dl.want = -1; dl.read_to = 0;
+  while (dl.g.have < dl.g.total && !dl.quit) {
+    sleep_us(20000);
     double t = ((double)vtime - t0) / 1e6;
-    if (dl.stop_for > 0 && t >= dl.stop_at && t < dl.stop_at + dl.stop_for) { t0 += 50000; dl.stop_for -= 0.05; continue; }
-    if (dl.fail_at > 0 && t >= dl.fail_at) { dl.g.failed = 1; break; }
+    if (dl.stop_for > 0 && t >= dl.stop_at && t < dl.stop_at + dl.stop_for) { t0 += 20000; dl.stop_for -= 0.02; continue; }
+    if (dl.fail_at > 0 && t >= dl.fail_at) {
+      if (!dl.back_at) { dl.g.failed = 1; break; }
+      if (t < dl.back_at) { dl.g.speed = 0; dl.g.failed = 2; sent = t * dl.rate; continue; }
+      dl.g.failed = 0; dl.fail_at = 0; // (asked for again, and it goes on)
+    }
     if (dl.costs > 0) { // (it takes the processor from the decoding; asked to, it comes at six tenths of its speed, and takes a third)
-      if (dl.g.ease) { t0 += 20000; dl.eased++; }
+      if (dl.g.ease) { t0 += 8000; dl.eased++; }
       beside = dl.g.ease ? 1 + dl.costs / 3 : 1 + dl.costs;
     }
-    int64_t to = (int64_t)(t * dl.rate);
-    if (to > dl.g.total) to = dl.g.total;
-    fwrite(dl.all + at, 1, (size_t)(to - at), o);
-    fflush(o);
-    at = to;
-    dl.g.have = at;
+    if (!dl.whole) {
+      int64_t to = dl.want >= 0 ? dl.want : dl.read_to >= 0 ? dl_reach(&dl.g, dl.read_to) : at;
+      if (to >= dl.g.total || dl_reach(&dl.g, to) != to) to = dl_reach(&dl.g, 0); // (what was left out)
+      if ((dl.want >= 0 || dl_reach(&dl.g, at) != at || at >= dl.g.total) && (to < at || to > at + (int64_t)(dl.rate * 0.6))) { at = to; until = vtime + (int64_t)(dl.asks * 1e6); dl.jumps++; }
+    }
+    if (vtime < until) { t0 += 20000; continue; }
+    int64_t n = (int64_t)(t * dl.rate - sent);
+    sent += (double)n;
+    if (at + n > dl.g.total) n = dl.g.total - at;
+    if (n > 0) dl_add(at, at + n);
+    at += n;
+    dl.g.speed = (int)dl.rate;
   }
-  fclose(o);
-  if (!dl.g.failed) { dl.g.done = 1; dl.g.hurry = 1; }
+  if (!dl.g.failed) dl.g.done = 1;
   beside = 1;
   dl.over = 1;
   return NULL;
-}
-static int nbrought;
-static void bring_it(LvGrow *g, int64_t from, volatile int *cancel) { // (the part the player waits for, fetched beside it: here that much later, on its own thread)
-  if (dl.brings <= 0) return;
-  for (int t = 0; t < (int)(dl.brings * 100); t++) { if (*cancel) return; sleep_us(10000); }
-  nbrought++;
-  g->tail_from = from; g->tail_n = g->total - from;
-  __sync_synchronize();
-  g->tail = dl.all + from;
 }
 static pthread_t dl_thread;
 static int unwanted; // (it's not to open)
@@ -456,12 +510,9 @@ static int unwanted; // (it's not to open)
 static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
   size_t n;
   snprintf(dl.from, sizeof dl.from, "%s", media(name));
-  snprintf(dl.to, sizeof dl.to, "%s/grow-%s-%d%s", dir, test, (int)getpid(), strrchr(name, '.'));
   dl.all = lv_read_all(dl.from, NULL, &n);
-  memset(&dl.g, 0, sizeof dl.g);
-  dl.g.total = (int64_t)n;
-  dl.g.bring = bring_it;
-  nbrought = 0;
+  dl.g = (LvGrow){.total = (int64_t)n, .whole = dl.whole, .again = dl.g.again, .read = dl_read, .wait = dl_wait, .wake = dl_wake, .jump = dl_jump, .reach = dl_reach, .here = dl_here, .lead = -1};
+  dl.n = dl.jumps = dl.woken = 0;
   dl.rate = (double)n / secs * speed;
   dl.quit = dl.over = 0;
   pthread_create(&dl_thread, NULL, down_main, NULL);
@@ -469,7 +520,7 @@ static int grow_it(const char *name, double f, double secs, double speed, int64_
   fps = f;
   nshot = nheard = 0;
   room_was = room[1];
-  V = lv_video_open_growing(dl.to, &dl.g, loop, 0);
+  V = lv_video_open_growing(dl.from, &dl.g, loop, 0); // (its file's opened, and read by dl_read)
   step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
   CHECK(V != NULL || dl.fail_at > 0 || unwanted, "%s didn't open while it came", name);
   return V != NULL;
@@ -480,7 +531,6 @@ static void grow_end(void) {
   CHECK(!dl.g.held, "%d players still on it", dl.g.held);
   while (!dl.over) sleep_us(10000);
   pthread_join(dl_thread, NULL);
-  remove(dl.to);
   free(dl.all);
   memset(&dl, 0, sizeof dl);
 }

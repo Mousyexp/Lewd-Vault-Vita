@@ -36,6 +36,10 @@ uint8_t *lv_read_all(const char *path, const uint8_t *key, size_t *n);
 int lv_append(const char *path, const uint8_t *key, const void *data, size_t n);
 // A file copied (encrypted when key is set), in pieces, next to `to` then moved over it. 0 on success.
 int lv_copy_file(const char *from, const char *to, const uint8_t *key);
+// (the same of what someone has: the next up to n bytes of it, from `at` on, into b. How many; 0: that was
+//  all; below 0: it can't be had)
+typedef long (*LvTell)(void *u, uint64_t at, uint8_t *b, size_t n);
+int lv_copy_told(LvTell tell, void *u, const char *to, const uint8_t *key);
 // A FILE read or written in big pieces (4 KB and up), each straight between the caller's memory and the
 // card: as lv_open_direct, for what isn't the vault's own.
 FILE *lv_fopen_big(const char *path, const char *mode);

@@ -89,6 +89,8 @@ int lv_vault_save_views(LvVault *v);
 typedef struct {
   const char *name, *category, *kind, *tags, *source, *added; // kind: image, gif or video
   const char *from; // (with no data: a file to copy in, piece by piece)
+  long (*tell)(void *u, uint64_t at, uint8_t *b, size_t n); // (or its bytes as they're asked for: lv_copy_told)
+  void *u;
   int nsfw, quality, width, height;
   double duration;
   const char *collection; // (optional: a comic's pages share one)
@@ -97,7 +99,7 @@ typedef struct {
 } LvNew;
 // An item's file on its way in, ahead of lv_vault_add_files: that needs the vault to itself, and a video's
 // copy takes up to a minute on a memory card. Told where to go (reads the vault), written there (doesn't:
-// data, or a copy of n->from), then, once it's added as n->brought or isn't wanted after all, over: what's
+// data, or a copy of n->from or n->tell's), then, once it's added as n->brought or isn't wanted after all, over: what's
 // left of it goes.
 typedef struct { char path[1100]; uint8_t key[32]; int has_key, place; } LvBring; // (path "": nowhere)
 void lv_vault_bring_to(const LvVault *v, LvBring *b);

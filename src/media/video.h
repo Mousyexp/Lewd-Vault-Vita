@@ -8,23 +8,33 @@ typedef struct LvVideo LvVideo;
 LvVideo *lv_video_open(const char *path, const uint8_t *key, int loop);
 // The same file through the system player (sceAvPlayer) only: when lv_video_failed for an MP4
 LvVideo *lv_video_open_sys(const char *path, const uint8_t *key, int loop);
-// A file still being downloaded into path: played as it comes (reads wait for the bytes; the clock
-// stops until a few seconds are in when it's caught up with, then goes on). g is the download's, kept
-// while a player is on it (held).
+// A video still being downloaded into path: played as it comes. Its bytes come in the order they're wanted
+// in (stream.c); where there are none yet the reader waits, and the clock stands still until there are enough
+// to go on with (ahead.h). All this is the download's, there while a player is on it (held).
 typedef struct LvGrow {
-  volatile int64_t have, total; // (bytes there; 0 or less: how many there'll be isn't known)
-  volatile int done, failed;    // (all there; no more will come)
+  volatile int64_t have, total; // (how many bytes of it are here, all in all; 0 or less: how many there'll be isn't known)
+  volatile int done, failed;    // (all there; it broke off: 1 for good, 2 it may go on when it's asked for again)
+  volatile int again;           // (and it will be, by whoever shows it: waited for as if it still came)
+  volatile int whole;           // (the site only sends it from its start on: what hasn't come yet can't be gone to)
   volatile int stop;            // (whoever asked for the player doesn't want it any more: its reads give up, so it doesn't open)
   volatile int held;            // (the players on it: the file and all this stay as they are while there are any)
-  // A file with its index at its end can't start before that's here: this brings the bytes from there
-  // on ahead of the rest, on the thread that waits for them, and puts them in tail (set last). It
-  // stops when *cancel does. NULL: that end is waited for as the rest
-  void (*bring)(struct LvGrow *g, int64_t from, volatile int *cancel);
-  volatile int hurry;           // (its *cancel: closing, another seek, or all of it here now)
-  volatile int ease;            // (what's here will last, and its player needs the processor for the pictures: the rest may come slower)
-  const uint8_t *volatile tail; // (tail_n bytes from tail_from on)
-  volatile int64_t tail_from, tail_n;
+  // what its player says of itself, for the download to go by
+  volatile int look;            // (it's only looking, the bar being dragged: nothing's fetched for where it reads now)
+  volatile int ease;            // (what's here will last, and it needs the processor for the pictures: the rest may come slower)
+  volatile int lead, need;      // (how long what's here lasts from where it plays, in ms, below 0: not known; and how many bytes of it a second takes, 0: not known)
+  volatile int spare;           // (how long before it's wanted the last of the rest will be here, at the speed it comes, in ms, below 0: too late)
+  volatile int64_t later;       // (its sound is far from its pictures, and one of them will last a good while longer than the other: how far that one's read; -1: no)
+  // and what the download says
+  volatile int speed, gap;      // (bytes a second that can be counted on, 0: not known yet; the longest nothing came lately, ms)
+  // Up to n of its bytes from pos on, through fd (its file, opened by whoever reads): how many, 0: none of them is here, below 0: the card failed
+  int (*read)(struct LvGrow *g, int fd, int64_t pos, uint8_t *b, int n);
+  void (*wait)(struct LvGrow *g, int64_t pos, int ms); // (until the byte at pos is here, ms at most: it's fetched next, unless it's about to come anyway)
+  void (*wake)(struct LvGrow *g);                      // (whoever waits goes on at once: closing, or it reads elsewhere)
+  void (*jump)(struct LvGrow *g, int64_t pos);         // (it reads elsewhere from now on, the places before don't count any more: from pos on, below 0: not known yet)
+  int64_t (*reach)(struct LvGrow *g, int64_t pos);     // (how far it's here from pos on, without a gap: pos itself, nothing)
+  int (*here)(struct LvGrow *g, int64_t (*ab)[2], int most); // (what's here of it: so many pieces, in order, each from byte ab[k][0] up to ab[k][1]. Below 0: just now that can't be said. It never waits)
 } LvGrow;
+static inline int lv_grow_over(const LvGrow *g) { return g->done || (g->failed && !g->again); } // (no more of it will come)
 // sys: by the system player (as lv_video_open_sys)
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys);
 // Any thread may open and close them; the rest is the drawing thread's.
@@ -45,7 +55,13 @@ int lv_video_height(const LvVideo *v);
 uint64_t lv_video_pos(const LvVideo *v);      // ms (during a seek: where it goes)
 int64_t lv_video_shown(const LvVideo *v);     // ms: when the picture on the screen is from (during a seek: still the one before), -1 with none
 uint64_t lv_video_duration(const LvVideo *v); // ms, 0 until known
-uint64_t lv_video_here(const LvVideo *v);     // ms: how far what has downloaded goes (all of it: its length)
+uint64_t lv_video_here(LvVideo *v);            // ms: how far it's here from where it plays on, without a gap (all of it: its length)
+// What's here of it, for the bar: so many pieces, in order, each from ms[k][0] to ms[k][1]. 0: all of it;
+// below 0: just now that can't be said (what it was the last time still goes). LV_PIECES at most, mostly one or two
+enum { LV_PIECES = 64 };
+int lv_video_parts(LvVideo *v, int32_t (*ms)[2], int most);
+int lv_video_anywhere(const LvVideo *v);       // 1: it can go to where nothing of it is here yet, too
+int lv_video_waits(const LvVideo *v);          // how near a wait for its download is to being over, in percent; below 0: it doesn't wait for that
 int lv_video_ended(const LvVideo *v);
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)
 // 1: waiting on its download (the picture still, a spinner over it), or a start or seek taking a moment

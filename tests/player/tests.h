@@ -574,13 +574,13 @@ static void t_grow_fast(void) { // (it comes twice as fast as it plays: never wa
   CHECK(lv_video_ended(V), "hasn't ended");
   grow_end();
 }
-static void t_grow_slow(void) { // (at 6 tenths of its speed: it waits, not often, and plays whole in between)
+static void t_grow_slow(void) { // (at 6 tenths of its speed: it waits, mostly before it starts, and plays whole after)
   if (!grow_it("a.mov", 30, 12, 0.6, 200000, 0)) return;
   play(26);
   int s = first_shot(0), all, n;
   n = waits_from(s + 10, &all);
   if (getenv("LV_SHOW")) printf("%s: started after %d screens, waited %d times, %d screens in all\n", test, s, n, all);
-  CHECK(n >= 1 && n <= 4 && all < 60 * 14, "it waited %d times, %d screens in all", n, all);
+  CHECK(n <= 1 && all + s < 60 * 10, "it waited %d times, %d screens in all", n, all);
   CHECK(lv_video_ended(V) && shot[nshot - 1].num > 355, "ended on picture %d", shot[nshot - 1].num);
   int back = 0, skipped = 0;
   for (int k = s + 1; k < nshot; k++) { back += shot[k].num < shot[k - 1].num; if (shot[k].num > shot[k - 1].num + 1) skipped++; }
@@ -609,79 +609,160 @@ static void t_grow_fails(void) { // (it breaks off for good: what's there is pla
   smooth(s, s + 200, 4, "a download that failed");
   grow_end();
 }
-static void t_grow_seek(void) { // (a seek past what's there waits for it; one back meanwhile is done at once)
+static void t_grow_again(void) { // (it breaks off, and whoever shows it asks for it again: it waits where it ran out, and goes on from there)
+  dl.fail_at = 4; dl.back_at = 12;
+  dl.g.again = 1;
+  if (!grow_it("a.mov", 30, 12, 1.2, 200000, 0)) return;
+  play(9);
+  CHECK(lv_video_buffering(V) && !lv_video_ended(V), "it doesn't wait: at %lld", (long long)lv_video_pos(V));
+  const int64_t at = (int64_t)lv_video_pos(V);
+  play(16);
+  int s = first_shot(0), all, n = waits_from(s + 10, &all), back = 0;
+  if (getenv("LV_SHOW")) printf("%s: waited at %lld ms, %d times, %d screens in all\n", test, (long long)at, n, all);
+  CHECK(at > 3500 && at < 5500, "it waits at %lld", (long long)at);
+  CHECK(n == 1, "it waited %d times (%d screens)", n, all);
+  for (int k = s + 1; k < nshot; k++) back += shot[k].num < shot[k - 1].num;
+  CHECK(!back && lv_video_ended(V) && shot[nshot - 1].num > 355, "%d backward, ended on picture %d", back, shot[nshot - 1].num);
+  in_sync(s + 2, nshot, "a download that broke off and went on");
+  grow_end();
+}
+static int nearest_key(const char *name, int ms) { // (the key frame nearest to there, ms)
+  AVFormatContext *f = NULL;
+  int best = -1;
+  if (avformat_open_input(&f, media(name), NULL, NULL) < 0) return -1;
+  for (unsigned s = 0; s < f->nb_streams; s++) {
+    AVStream *st = f->streams[s];
+    if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO) continue;
+    for (int k = 0; k < avformat_index_get_entries_count(st); k++) {
+      const AVIndexEntry *e = avformat_index_get_entry(st, k);
+      const int at = (int)av_rescale_q(e->timestamp - avformat_index_get_entry(st, 0)->timestamp, st->time_base, (AVRational){1, 1000}); // (the first is shown at 0)
+      if ((e->flags & AVINDEX_KEYFRAME) && (best < 0 || abs(at - ms) < abs(best - ms))) best = at;
+    }
+  }
+  avformat_close_input(&f);
+  return best;
+}
+static void t_grow_seek(void) { // (gone to where nothing's here yet: it's fetched from there, and plays; back again, at once)
+  dl.asks = 0.3;
   if (!grow_it("a.mov", 30, 12, 1.5, 200000, 0)) return;
   play(1);
-  lv_video_seek(V, 9000);
-  play(1);
-  CHECK(lv_video_buffering(V) && lv_video_pos(V) == 9000, "a seek past the download: at %d ms", (int)lv_video_pos(V));
+  CHECK(lv_video_anywhere(V), "it can only go to what's here");
+  const int key = nearest_key("a.mov", 9000);
   int a = nshot;
-  lv_video_seek(V, 500);
-  play(1.5);
+  lv_video_seek(V, 9000);
+  play(0.1);
+  CHECK(lv_video_buffering(V) && abs((int)lv_video_pos(V) - key) < 5, "a seek past the download: at %d ms, the key frame nearest at %d", (int)lv_video_pos(V), key);
+  play(3);
   int k = a;
+  while (k < nshot && !(pic_ms(shot[k].num) >= key - 40 && !shot[k].buf)) k++;
+  if (getenv("LV_SHOW")) printf("%s: there after %d screens, on picture %d\n", test, k - a, k < nshot ? shot[k].num : -1);
+  CHECK(k - a < 90, "a seek past the download came after %d screens", k - a);
+  in_sync(k + 5, nshot, "a seek past the download");
+  smooth(k + 5, nshot, 3, "a seek past the download");
+  // (back to what was here before: at once, and exactly there)
+  a = nshot;
+  lv_video_seek(V, 500);
+  play(1);
+  k = a;
   while (k < nshot && !(shot[k].num >= 13 && shot[k].num < 20)) k++;
   CHECK(k - a < 45, "a seek back came after %d screens", k - a);
   in_sync(nshot - 20, nshot, "a seek back");
-  a = nshot;
+  // (what was left out comes too, and it plays on to its end)
+  play(13);
+  CHECK(dl.g.done && lv_video_ended(V), "not all of it came, or it hasn't ended");
+  int32_t ms[8][2];
+  CHECK(lv_video_parts(V, ms, 8) == 0, "all of it is here, and it says otherwise");
+  grow_end();
+  // (the site only sends it whole: gone to where it isn't, it's waited for; another seek meanwhile is done at once)
+  dl.whole = 1;
+  if (!grow_it("a.mov", 30, 12, 1.5, 200000, 0)) return;
+  play(1);
+  CHECK(!lv_video_anywhere(V), "it can go anywhere");
+  int n = lv_video_parts(V, ms, 8);
+  CHECK(n == 1 && ms[0][0] == 0 && ms[0][1] > 1500 && ms[0][1] < 3500, "%d pieces, the first %d to %d ms", n, (int)ms[0][0], (int)ms[0][1]);
   lv_video_seek(V, 9000);
-  play(8);
-  while (a < nshot && shot[a].num < 269) a++;
-  while (a < nshot && shot[a].buf) a++;
-  in_sync(a + 5, a + 100, "a seek past the download");
-  smooth(a + 5, a + 100, 3, "a seek past the download");
+  play(1);
+  CHECK(lv_video_buffering(V), "a seek past what it sends: at %d ms", (int)lv_video_pos(V));
+  a = nshot;
+  lv_video_seek(V, 500);
+  play(1.5);
+  k = a;
+  while (k < nshot && !(shot[k].num >= 13 && shot[k].num < 20)) k++;
+  CHECK(k - a < 45, "a seek back came after %d screens", k - a);
+  in_sync(nshot - 20, nshot, "a seek back");
   grow_end();
 }
-static void t_grow_index_last(void) { // (its index at its end: brought ahead, it plays while the rest comes)
-  dl.brings = 0.5;
+static void t_grow_scrub(void) { // (the bar dragged over what isn't here yet: nothing's fetched for it, the picture stands; let go there, it is)
+  dl.asks = 0.2;
+  if (!grow_it("a.mov", 30, 12, 1.2, 200000, 0)) return;
+  play(2);
+  const int jumps = dl.jumps;
+  int a = nshot;
+  for (int k = 0; k < 60; k++) { lv_video_scrub(V, 6000 + k * 60); screen_goes_by(); }
+  CHECK(dl.jumps == jumps, "%d parts fetched while the bar was dragged", dl.jumps - jumps);
+  CHECK(shot[nshot - 1].num == shot[a + 10].num, "it played on while the bar was dragged: %d to %d", shot[a + 10].num, shot[nshot - 1].num);
+  a = nshot;
+  for (int k = 0; k < 40; k++) { lv_video_scrub(V, 1500 - k * 20); screen_goes_by(); }
+  CHECK(shot[nshot - 1].num != shot[a].num && pic_ms(shot[nshot - 1].num) < 1600, "over what's here it shows picture %d", shot[nshot - 1].num);
+  a = nshot;
+  lv_video_seek(V, 8000);
+  play(3);
+  CHECK(dl.jumps == jumps + 1 && !lv_video_buffering(V) && lv_video_pos(V) > 7000, "let go: %d fetched, at %d ms", dl.jumps - jumps, (int)lv_video_pos(V));
+  in_sync(nshot - 60, nshot, "let go past the download");
+  grow_end();
+}
+static void t_grow_index_last(void) { // (its index at its end: fetched from there first, it plays while the rest comes)
+  dl.asks = 0.3;
   if (!grow_it("end.mov", 30, 12, 1.5, 200000, 0)) return;
   int64_t t = vtime;
   play(4);
   int s = first_shot(0);
-  CHECK(s < 90, "started after %d screens", s);
-  in_sync(s + 2, nshot, "index brought ahead"); smooth(s, nshot, 4, "index brought ahead");
+  if (getenv("LV_SHOW")) printf("%s: started after %d screens, %d jumps\n", test, s, dl.jumps);
+  CHECK(s < 110, "started after %d screens", s);
+  in_sync(s + 2, nshot, "index fetched first"); smooth(s, nshot, 4, "index fetched first");
   play(10);
   CHECK(lv_video_ended(V), "hasn't ended");
-  CHECK(nbrought == 1, "brought %d times", nbrought);
+  CHECK(dl.jumps == 2, "%d jumps", dl.jumps);
   grow_end();
-  // (nobody brings it: opened once it's all here)
-  if (!grow_it("end.mov", 30, 12, 4, 200000, 0)) return;
-  CHECK(dl.g.done && vtime - t > 3000000, "opened before its index was there");
-  play(2);
-  in_sync(first_shot(0) + 2, nshot, "index with the rest");
-  grow_end();
-  // (all here in a moment: not worth it)
-  dl.brings = 0.5;
-  if (!grow_it("end.mov", 30, 12, 10, 200000, 0)) return;
-  CHECK(!nbrought, "brought, a second before it was all here");
-  grow_end();
-  // (nothing comes of it: the rest was here first, and it goes on at once)
-  dl.brings = 30;
+  // (the site only sends it whole: opened once it's all here)
+  dl.whole = 1;
   t = vtime;
   if (!grow_it("end.mov", 30, 12, 4, 200000, 0)) return;
-  CHECK(!nbrought && vtime - t < 3300000, "opened after %d ms", (int)((vtime - t) / 1000));
+  CHECK(vtime - t > 2800000, "opened before its index was there");
+  play(2);
+  in_sync(first_shot(0) + 2, nshot, "index with the rest");
   grow_end();
 }
 static void t_grow_webm(void) { // (nothing there yet when it's opened; an index only at its end, and its times in no table)
   static const char *const names[] = {"beeps.webm", "vp9.mkv", "vp9.mkv"};
   for (int m = 0; m < 3; m++) {
     double len = m ? 12 : 20;
-    if (!grow_it(names[m], 30, len, 1.1, 0, 0)) return;
+    dl.asks = 0.2; dl.whole = m == 2;
+    if (!grow_it(names[m], 30, len, 1.2, 0, 0)) return;
     play(6);
     int s = first_shot(0);
     CHECK(s < 100, "%s: started after %d screens", names[m], s);
     smooth(s, nshot, 4, names[m]);
     CHECK(!waits_from(s + 10, NULL), "%s: waited %d times", names[m], waits_from(s + 10, NULL));
-    // (back, while it comes: its table of times is brought first. The last time nobody brings it: it
-    //  goes on without)
+    // (back, while it comes: its table of times is fetched first. Where the site only sends it whole
+    //  that's waited for a while, and it goes on without)
     int a = nshot, b = a;
-    dl.brings = m == 2 ? 0 : 0.3;
     lv_video_seek(V, 1500);
-    play(m == 2 ? 5 : 3);
+    play(m == 2 ? 10 : 3);
     while (a < nshot && !(shot[a].num >= 43 && shot[a].num < 60)) a++;
-    CHECK(a - b < (m == 2 ? 210 : 60), "%s: the seek came after %d screens", names[m], a - b);
+    CHECK(a - b < (m == 2 ? 540 : 60), "%s: the seek came after %d screens", names[m], a - b);
     a += a == nshot ? -30 : 0;
     smooth(a + 14, nshot, 4, names[m]);
     if (m) in_sync(a + 14, nshot, names[m]);
+    // (and on, past what's here)
+    if (m < 2) {
+      a = b = nshot;
+      lv_video_seek(V, (int64_t)(len * 1000 * 0.75));
+      play(3);
+      while (a < nshot && !(pic_ms(shot[a].num) > len * 600 && !shot[a].buf)) a++;
+      CHECK(a - b < 110, "%s: a seek past the download came after %d screens", names[m], a - b);
+      smooth(a + 14, nshot, 4, names[m]);
+    }
     grow_end();
   }
 }
@@ -793,7 +874,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
   {"even_motion", t_even_motion}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
-  {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails},
-  {"grow_seek", t_grow_seek}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
+  {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
+  {"grow_seek", t_grow_seek}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
   {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

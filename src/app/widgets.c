@@ -39,17 +39,18 @@ static void grad(float x, float y, float w, float h, unsigned col, int a0, int a
 // A loading circle: eight dots going round (anything that takes a while shows one)
 // Eight dots round a ring, the lit one going round: it's the biggest and the brightest, those behind it
 // smaller and paler, fading out (the video's loading screen; nothing else with it)
-static void dot_ring(float cx, float cy, float R, float dr) {
+static void dot_ring_part(float cx, float cy, float R, float dr, float f) { // (f of it done: those dots stay lit)
   const float ph = turning(50) * 8; // (once round in 50 frames, under a second)
   SOFT(1);
   for (int i = 0; i < 8; i++) {
-    const float d = fmodf(ph - i + 8, 8); // (how far behind the lit one: 0 is it)
-    const float t = d < 7 ? d / 7 : 8 - d, a = 1 - t * 0.92f, sz = dr * (1 - t * 0.38f); // (each lights up over a moment as its turn comes, and fades over the rest)
+    const float d = fmodf(ph - i + 8, 8), lit = cv_01(f * 8 - i); // (how far behind the lit one: 0 is it)
+    const float t = d < 7 ? d / 7 : 8 - d, a = fmaxf(1 - t * 0.92f, 0.62f * lit), sz = dr * fmaxf(1 - t * 0.38f, 0.8f * lit); // (each lights up over a moment as its turn comes, and fades over the rest)
     float ang = i * 0.785398f - 1.5708f;
     unsigned c = mix_col(ACC, RGBA(255, 228, 236, 255), t * 0.7f);
     circle(cx + cosf(ang) * R, cy + sinf(ang) * R, sz, with_alpha(c, (int)(255 * a)));
   }
 }
+static void dot_ring(float cx, float cy, float R, float dr) { dot_ring_part(cx, cy, R, dr, 0); }
 // (f of it there: its dots come one after another)
 static void spinner_part(float cx, float cy, float r, float f) {
   DRAW_GUARD(cx, cy, r, f);

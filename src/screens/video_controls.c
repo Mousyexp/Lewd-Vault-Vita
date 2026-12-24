@@ -327,25 +327,94 @@ static void padlock(float cx, float cy, int open, unsigned c) {
   mark(open ? &M_UNLOCK : &M_LOCK, cx, cy, 1, 1, 0, c);
   circle(cx, cy + 6, 2, RGBA(20, 12, 16, 255));
 }
-// How far along it can go: as far as it has downloaded, less a second and a half to go on with (have:
-// the share that has, or negative for all of it)
-static float vc_most(uint64_t d, float have) { return have < 0 ? 1 : fmaxf(0, fminf(1, have) - 1500.0f / d); }
+// What's here of a video that's still downloading: so many pieces (0: all of it, or it isn't one of those;
+// below 0: not known yet), and how the bar shows them, each growing along to where it has got to; one that
+// reaches the next goes on as one with it
+static struct { unsigned of; int n, ns; int32_t ms[LV_PIECES][2]; struct { float a, b; } s[LV_PIECES + 1]; } vc_here;
+static int vc_pieces(const LvVideo *v) {
+  int32_t ms[LV_PIECES][2];
+  if (vc_here.of != lv_video_id(v)) { memset(&vc_here, 0, sizeof vc_here); vc_here.of = lv_video_id(v); vc_here.n = -1; }
+  const int n = lv_video_parts((LvVideo *)v, ms, LV_PIECES);
+  if (n > 0) memcpy(vc_here.ms, ms, sizeof ms);
+  if (n >= 0) vc_here.n = n; // (else what it was the last time still goes)
+  return vc_here.n;
+}
+// The nearest place to ms it can go to: any, or, when the rest of it only comes in its turn or doesn't come
+// any more, one in what's here, with a second and a half to go on with
+static int64_t vc_can(const LvVideo *v, int64_t ms) {
+  if (lv_video_anywhere(v)) return ms;
+  const int n = vc_pieces(v);
+  const int64_t all = (int64_t)lv_video_duration(v);
+  int64_t best = -1;
+  for (int k = 0; k < n; k++) {
+    const int64_t a = vc_here.ms[k][0], b = vc_here.ms[k][1] >= all ? all : vc_here.ms[k][1] - 1500 > a ? vc_here.ms[k][1] - 1500 : a, c = ms < a ? a : ms > b ? b : ms;
+    if (best < 0 || llabs(c - ms) < llabs(best - ms)) best = c;
+  }
+  return n ? best < 0 ? (int64_t)lv_video_pos(v) : best : ms;
+}
+static float vc_can_f(const LvVideo *v, uint64_t d, float f) { f = cv_01(f); return lv_video_anywhere(v) ? f : (float)((double)vc_can(v, (int64_t)((double)f * d)) / (double)d); }
+// (the lighter parts of the bar: what's here. What isn't, after where it plays, has a shimmer running along it)
+static void vc_here_draw(const LvVideo *v, float at, float bx, float by, float bw, float th, int a) {
+  const uint64_t d = lv_video_duration(v);
+  const int n = d ? vc_pieces(v) : 0;
+  const float lit = follow_from(key_of(30, 20, (int)(vc_of & 511)), n > 0, n > 0, 0.07f); // (all here: it goes over into the bar itself)
+  if (lit < 0.004f) return;
+  float to[LV_PIECES + 1][2];
+  int nt = n > 0 ? n : 1, m = 0;
+  for (int k = 0; k < nt; k++) { to[k][0] = n > 0 ? vc_here.ms[k][0] / (float)d : 0; to[k][1] = n > 0 ? fminf(1, vc_here.ms[k][1] / (float)d) : 1; }
+  // (those there were: each on to the end of the piece it's in now; one no piece holds any more is gone)
+  for (int k = 0; k < vc_here.ns; k++) {
+    float x = vc_here.s[k].a, e = vc_here.s[k].b, end = -1;
+    for (int j = 0; j < nt; j++) if (x >= to[j][0] - 0.0005f && x < to[j][1]) end = to[j][1];
+    if (end < 0) continue;
+    glide(&e, end, 0.12f, 0.0004f);
+    if (m && x <= vc_here.s[m - 1].b) { if (e > vc_here.s[m - 1].b) vc_here.s[m - 1].b = e; }
+    else { vc_here.s[m].a = x; vc_here.s[m++].b = e; }
+  }
+  // (and new ones, in their places among them)
+  for (int j = 0; j < nt; j++) {
+    int k = 0, had = 0;
+    for (int i = 0; i < m; i++) had |= vc_here.s[i].a >= to[j][0] - 0.0005f && vc_here.s[i].a < to[j][1];
+    if (had || m > LV_PIECES) continue;
+    while (k < m && vc_here.s[k].a < to[j][0]) k++;
+    memmove(vc_here.s + k + 1, vc_here.s + k, (size_t)(m - k) * sizeof *vc_here.s);
+    vc_here.s[k].a = vc_here.s[k].b = to[j][0];
+    m++;
+  }
+  vc_here.ns = m;
+  const unsigned c = with_alpha(TEXT, (int)(a * 2 / 5 * lit));
+  float gap = 0, until = 1; // (where what isn't here yet begins, after where it plays, and ends)
+  for (int k = 0; k < m; k++) {
+    const float x = vc_here.s[k].a;
+    float e = vc_here.s[k].b;
+    while (k + 1 < m && (vc_here.s[k + 1].a - e) * bw < 2) e = vc_here.s[++k].b; // (too little between them to be seen)
+    if (x <= at + 0.002f) gap = e; else if (x < until && x > gap) until = x;
+    if ((e - x) * bw >= 1) rrect(bx + bw * x, by, bw * (e - x), th, fminf(th, bw * (e - x)) / 2, c);
+  }
+  if (gap < at) gap = at;
+  const float span = bw * (until - gap);
+  if (n > 0 && span > 4) {
+    const float ph = fmodf(frame_no / 70.0f, 1.0f), sw = fminf(60, span), x = bx + bw * gap + (span - sw) * ph;
+    const int sa = (int)(a / 5 * cv_bump(ph));
+    grad(x, by, sw / 2, th, TEXT, 0, sa, 1); grad(x + sw / 2, by, sw / 2, th, TEXT, sa, 0, 1);
+  }
+}
 // The left stick: on or back along the video, further the harder it's pushed (at most all of it in six
 // seconds, and 80 seconds of it a second), the picture following as it does a finger on the bar; let go,
 // it plays from there. 1 while it's pushed: the controls stay up (they do the moving)
-static int vctl_stick(const LvVideo *v, float have) {
+static int vctl_stick(const LvVideo *v) {
   uint64_t d = lv_video_duration(v);
   float p = (fabsf(in.lx) - 0.4f) / 0.6f;
   if (v) vc_meet(v);
   if (p <= 0 || !d || vc_scrub == 1) return 0;
   if (!vc_scrub) { vc_scrub = 2; vc_scrub_f = fminf(1, lv_video_pos(v) / (float)d); }
   p = (0.08f + 0.92f * p * p) * fminf(1 / 6.0f, 80000.0f / d) * ft / 60;
-  vc_scrub_f = fmaxf(0, fminf(vc_most(d, have), vc_scrub_f + (in.lx > 0 ? p : -p)));
+  vc_scrub_f = vc_can_f(v, d, vc_scrub_f + (in.lx > 0 ? p : -p));
   return 1;
 }
 // (u: how much they're there, 0 to 1. What's at the foot comes up into its place, what's at the top comes down, and
 //  the middle swells into it)
-static void vctl_draw(const LvVideo *v, float u, float have) {
+static void vctl_draw(const LvVideo *v, float u) {
   if (!v || u <= 0.004f) return;
   vc_meet(v);
   const int a = 240;
@@ -438,13 +507,7 @@ static void vctl_draw(const LvVideo *v, float u, float have) {
   const float shown_f = cv_01(at_sp.x);
   SOFT(vc_grow != 0);
   rrect(bx, by, bw, th, th / 2, with_alpha(TEXT, a / 4));
-  if (have >= 0) rrect(bx, by, bw * follow_from(key_of(30, 20, (int)(vc_of & 511)), have, fminf(1, have), 0.12f), th, th / 2, with_alpha(TEXT, a * 2 / 5)); // (it fills smoothly, however it comes)
-  if (have >= 0 && have < 0.995f) { // (still coming: a shimmer runs along the part not here yet)
-    float h0 = bx + bw * fmaxf(0, have), span = bx + bw - h0, ph = fmodf(frame_no / 70.0f, 1.0f), sw = fminf(60, span);
-    float sx0 = h0 + (span - sw) * ph;
-    const int sa = (int)(a / 5 * cv_bump(cv_part(ph, 0, 1)));
-    grad(sx0, by, sw / 2, th, TEXT, 0, sa, 1); grad(sx0 + sw / 2, by, sw / 2, th, TEXT, sa, 0, 1);
-  }
+  vc_here_draw(v, shown_f, bx, by, bw, th, a);
   rrect(bx, by, fmaxf(th, bw * shown_f), th, th / 2, with_alpha(mix_col(ACC, TEXT, 0.25f), a)); // (played: a touch of pink)
   sheen(bx, by, fmaxf(th, bw * shown_f), th, th / 2, 1, 0.6f, a * 2 / 5);
   circle(bx + bw * shown_f, VC_BAR_Y, 14 + vc_grow * 8, ink);
@@ -482,19 +545,24 @@ static void vctl_draw(const LvVideo *v, float u, float have) {
       float sc = fminf(pw / vc_fw, ph / vc_fh);
       vita2d_draw_texture_part_scale(vc_frame, pcx - vc_fw * sc / 2, py + ph / 2 - vc_fh * sc / 2, 0, 0, vc_fw, vc_fh, sc, sc);
     }
+    // (dragged to where nothing of it is here yet: the picture goes dark, and the ring says it comes from there)
+    int here = vc_here.n <= 0;
+    for (int k = 0; k < vc_here.n; k++) here |= d * shown_f >= vc_here.ms[k][0] - 400 && d * shown_f <= vc_here.ms[k][1] + 400;
+    const float away = follow_from(key_of(30, 21, 1), !here, !here, 0.3f);
+    if (away > 0.01f) { rrect_round(pcx - pw / 2, py, pw, ph, 11, RGBA(0, 0, 0, (int)(190 * away))); GROUP(0, 0, 0.7f + 0.3f * away, pcx, py + ph / 2 - 8, away); dot_ring(pcx, py + ph / 2 - 8, 15, 4.5f); }
     char pt[16]; fmt_time((uint64_t)(d * shown_f), pt, sizeof pt);
     int tw = text_w(15, pt) + 22;
     for (int b = 0; b < 3; b++) circle(kx + (pcx - kx) * (0.15f + b * 0.3f) * 0.3f, py + ph + 8 + b * 7, 3 - b * 0.6f, with_alpha(TEXT, a * (3 - b) / 4)); // (a little tail from the picture down to the knob, beads of the accent)
     ob_glass(pcx - tw / 2, py + ph - 32, tw, 28, 14, a); // (its time in a glass capsule)
     text_center((int)pcx, (int)(py + ph - 12), with_alpha(TEXT, a), 15, pt); }
   }
-  // (dragging the bar: the place follows the finger, as far as it has downloaded; let go, it plays from there)
+  // (dragging the bar: the place follows the finger; let go, it plays from there)
   if (in.touching && (int)(in.down_frame - vc_from) >= 0 && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) {
     static int told;
     if (vc_scrub != 1) { vc_scrub = 1; told = 0; }
-    float to = (in.tx - bx) / bw, most = vc_most(d, have);
-    if (to > most + 0.02f && most < 1 && !told) { told = 1; say("Only as far as it has downloaded"); }
-    vc_scrub_f = fmaxf(0, fminf(most, to));
+    const float to = cv_01((in.tx - bx) / bw), can = vc_can_f(v, d, to);
+    if (to > can + 0.02f && !told) { told = 1; say("Only as far as it has downloaded"); }
+    vc_scrub_f = can;
   }
   else if (vc_scrub == 1 || (vc_scrub && fabsf(in.lx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
 }

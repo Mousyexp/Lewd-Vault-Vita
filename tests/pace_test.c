@@ -166,16 +166,6 @@ int main(void) {
     CHECK(p.early > 8 && p.early < 8.7, "a late picture moved the line: %f", p.early);
     CHECK(lv_pace_pick(&p, a, 0, 100) == -1, "none there");
   }
-  // how much of a download is waited for
-  {
-    CHECK(lv_wait_need_ms(0, 0, 0) == 1500 && lv_wait_need_ms(1, 0, 0) == 3000, "speed not known");
-    CHECK(lv_wait_need_ms(0, 400, 600000) == 800 && lv_wait_need_ms(1, 400, 600000) == 1500, "a fast one");
-    CHECK(lv_wait_need_ms(0, 110, 600000) == 1500, "just fast enough");
-    CHECK(lv_wait_need_ms(1, 90, 600000) == 12000, "a little slow, much left: %d", lv_wait_need_ms(1, 90, 600000));
-    CHECK(lv_wait_need_ms(1, 50, 600000) == 7500, "half as fast as it plays: %d", lv_wait_need_ms(1, 50, 600000));
-    CHECK(lv_wait_need_ms(1, 90, 20000) == 3000, "nearly at the end: %d", lv_wait_need_ms(1, 90, 20000));
-    CHECK(lv_wait_need_ms(1, 5, 600000) == 3000, "very slow: %d", lv_wait_need_ms(1, 5, 600000));
-  }
   printf(bad ? "pace: FAILED\n" : "pace: ok\n");
   return bad;
 }

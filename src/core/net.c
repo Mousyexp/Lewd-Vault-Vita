@@ -413,7 +413,7 @@ static void *tidy_main(void *arg) {
     if (s < 0) {
       pthread_mutex_lock(&lane_mx);
       int open = 0;
-      for (int k = 0; k < LANES; k++) open |= lanes[k].m != NULL && !lanes[k].busy;
+      for (int k = 0; k < LANES; k++) open |= !lanes[k].busy && lanes[k].m != NULL; // (a busy one is its thread's)
       if (!open) tidier = 0; // (whoever gives one back next starts another of these)
       pthread_mutex_unlock(&lane_mx);
       if (!open) return NULL;
@@ -444,7 +444,8 @@ int lv_net_idle(const char *url) {
   return n;
 }
 
-struct LvHttp { int later; char referer[512]; };
+struct LvHttp { int later, passing; char referer[512]; };
+int lv_http_passing(const LvHttp *h) { return h && h->passing; }
 void lv_http_set_referer(LvHttp *h, const char *url) { if (h) snprintf(h->referer, sizeof h->referer, "%s", url ? url : ""); }
 volatile int lv_net_watching;
 void lv_http_set_later(LvHttp *h, int on) { if (h) h->later = on; }
@@ -463,11 +464,9 @@ typedef struct {
   volatile int *cancel;
   volatile float *progress;
   int too_big;
-  volatile int64_t *have, *total; // (a file played as it comes: what's on the card, and the whole)
-  volatile int *ease;              // (and whether it's to come slower)
-  size_t flushed;                  // (written through to the card up to here)
+  int64_t *total;                  // (a file that may be picked up part way: how long the whole is)
+  const LvFlow *flow;              // (handed over as it comes, nothing kept here)
   CURL *curl;                      // (its request: the size it said, for the first allocation)
-  uint64_t flushed_at;             // (when it last was)
   int64_t from, to;                // (a part of a file: its first byte, and its last; to 0: on to the end)
   int64_t all, at;                 // (the answer to that: the whole file's size, and where it starts)
   size_t skip;                     // (a server that only sends whole files: this much of it is here already)
@@ -482,21 +481,28 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   size_t n = sz * nm;
   s->came += n;
   if (s->cancel && *s->cancel) return 0;
-  if (!s->begun && (s->total || s->to > 0)) {
+  if (!s->begun && (s->total || s->flow)) {
     s->begun = 1;
     long code = 0;
     curl_off_t len = -1;
     curl_easy_getinfo(s->curl, CURLINFO_RESPONSE_CODE, &code);
     if (curl_easy_getinfo(s->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &len) != CURLE_OK) len = -1;
-    if (!s->total && code != 206) return 0; // (a part asked for, and all of it sent)
-    if (code != 206) { s->all = len > 0 ? (int64_t)len : 0; s->skip = (size_t)s->from; }
+    if (code != 206) { s->all = len > 0 ? (int64_t)len : 0; if (!s->flow) s->skip = (size_t)s->from; }
     else if (s->at != s->from) { s->other = 1; return 0; }
-    if (s->total) { // (how long all of it is, before any of it is said to be here)
-      if (code == 206 && s->all <= 0 && len > 0) s->all = s->from + (int64_t)len;
+    if (code == 206 && s->all <= 0 && !s->to && len > 0) s->all = s->from + (int64_t)len;
+    if (s->flow) {
+      char *went = NULL;
+      if (curl_easy_getinfo(s->curl, CURLINFO_EFFECTIVE_URL, &went) != CURLE_OK) went = NULL;
+      if (!s->flow->begins(s->flow->u, code == 206 ? s->at : 0, s->all, code == 206, went)) return 0;
+    } else { // (how long all of it is, before any of it is said to be here)
       // (picked up part way, and it isn't the length it was: another file by now, not the rest of this one)
       if (s->from > 0 && s->all > 0 && *s->total > 0 && s->all != *s->total) { s->other = 1; return 0; }
       if (s->all > 0) *s->total = s->all;
     }
+  }
+  if (s->flow) {
+    s->n += n;
+    return s->flow->comes(s->flow->u, (const uint8_t *)p, n) ? sz * nm : 0;
   }
   if (s->skip) {
     size_t k = n < s->skip ? n : s->skip;
@@ -507,18 +513,6 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   if (s->f) {
     if (fwrite(p, 1, n, s->f) != n) { s->full = 1; return 0; }
     s->n += n;
-    // (on the card before it's said to be; a quarter of a megabyte at a time: the card is slow at
-    //  many small writes. A slow download is also written through every quarter second, so a player
-    //  waiting on it isn't held up until a whole quarter megabyte has come)
-    if (s->have) {
-      uint64_t t = sceKernelGetProcessTimeWide();
-      if (s->n - s->flushed >= 256 * 1024 || s->n < 256 * 1024 || (s->n > s->flushed && t - s->flushed_at >= 250000)) {
-        fflush(s->f);
-        s->flushed = s->n;
-        s->flushed_at = t;
-        *s->have = (int64_t)s->n;
-      }
-    }
     return sz * nm;
   }
   if (s->n + n + 1 > s->cap) {
@@ -548,7 +542,7 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
 static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   Sink *s = u;
   size_t r = take(p, sz, nm, s);
-  int us = s->later && lv_net_watching ? 4 : s->ease && *s->ease ? 2 : 0;
+  int us = s->later && lv_net_watching ? 4 : s->flow && s->flow->ease && *s->flow->ease ? 2 : 0;
   if (r && us) sceKernelDelayThread((unsigned)(r * us));
   return r;
 }
@@ -563,17 +557,19 @@ void lv_http_progress_reset(volatile float *p) {
   *p = 0.0f;
   for (int k = 0; k < 4; k++) if (prog_bytes[k].p == p) { prog_bytes[k].now = 0; prog_bytes[k].total = 0; prog_bytes[k].p = NULL; }
 }
+void lv_http_progress_say(volatile float *p, int64_t now, int64_t total) {
+  if (!p) return;
+  if (total > 0) *p = (float)now / (float)total;
+  int k = 0;
+  while (k < 4 && prog_bytes[k].p && prog_bytes[k].p != p) k++;
+  if (k == 4) k = 0;
+  prog_bytes[k].p = p; prog_bytes[k].now = now; prog_bytes[k].total = total;
+}
 static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut, curl_off_t un) {
   Sink *s = u;
-  // (a file played as it comes: all of it, whichever part this request is for; never an error page's size)
+  // (a file picked up part way: all of it, whichever part this request is for; never an error page's size)
   if (s->total) { now = (curl_off_t)s->n; total = (curl_off_t)*s->total; }
-  if (s->progress && total > 0) *s->progress = (float)now / (float)total;
-  if (s->progress) {
-    int k = 0;
-    while (k < 4 && prog_bytes[k].p && prog_bytes[k].p != s->progress) k++;
-    if (k == 4) k = 0;
-    prog_bytes[k].p = s->progress; prog_bytes[k].now = now; prog_bytes[k].total = total;
-  }
+  lv_http_progress_say(s->progress, now, total);
   return s->cancel && *s->cancel;
 }
 
@@ -632,45 +628,43 @@ static int resumable(int code) {
   return 0;
 }
 
-// Straight into path (no .part: a player reads it as it grows), *have and *total kept up to date.
-// from: how much of it is there already, the rest added to it. 200: it's all there; else what went
-// wrong, what came kept (-2: this can't be added to it).
+// ---- requests with a method, headers and a body (Google Drive's API) ----
+// Straight into path (no .part). *n: how much of it is there already, the rest added to it, and how much
+// is there after. 200: it's all there; else what went wrong, what came kept (-2: this can't be added to it).
 // A connection that breaks or stalls part way is picked up where it stopped (the rest asked for with a
-// Range request; a server that only sends whole files: from its start again, what's here passed over)
-// instead of leaving the video cut short: up to five times without real progress, a little longer
-// apart each time. While there's no Wi-Fi at all it isn't tried: waited for, two minutes.
-static int into_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, int64_t from, size_t max, volatile int *cancel,
-                     volatile float *progress, volatile int64_t *have, volatile int64_t *total, volatile int *ease, const char **err) {
-  Sink s = {NULL, fopen(path, from > 0 ? "r+b" : "wb"), 0, 0, max, cancel, progress, 0, have, total, ease};
+// Range request; a server that only sends whole files: from its start again, what's here passed over):
+// up to five times without real progress, a little longer apart each time. While there's no Wi-Fi at all
+// it isn't tried: waited for, two minutes.
+int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
+                     volatile float *progress, const char **err) {
+  int64_t from = (int64_t)*n, total = 0;
+  Sink s = {.f = fopen(path, from > 0 ? "r+b" : "wb"), .max = (size_t)-1, .cancel = cancel, .progress = progress, .total = &total};
   if (s.f && from > 0 && (fseeko(s.f, 0, SEEK_END) != 0 || ftello(s.f) < (off_t)from || fseeko(s.f, (off_t)from, SEEK_SET) != 0)) { fclose(s.f); s.f = NULL; }
   if (!s.f) { if (err) *err = from > 0 ? "What was there of it is gone" : "No room on the memory card"; return from > 0 ? -2 : -1; }
   // (written to the card in big pieces: the default buffer is small, and the card is slow at many small
   //  writes; they also held up everything else that read the card meanwhile)
   char *vb = malloc(256 * 1024);
   if (vb) setvbuf(s.f, vb, _IOFBF, 256 * 1024);
-  s.n = s.flushed = (size_t)(from > 0 ? from : 0);
+  s.n = (size_t)(from > 0 ? from : 0);
   int st = -1;
   for (int tries = 0, off = 0;;) {
     size_t before = s.n;
     s.from = (int64_t)s.n;
     st = perform(h, url, &s, err, rq);
-    if (s.n > 0 && *total > 0 && (int64_t)s.n >= *total) { st = 200; break; } // (all of it; if only the goodbye failed, no matter)
+    if (s.n > 0 && total > 0 && (int64_t)s.n >= total) { st = 200; break; } // (all of it; if only the goodbye failed, no matter)
     if (st == 200) break;
     if (st == 206) {
-      if (*total <= 0) { st = 200; break; }
+      if (total <= 0) { st = 200; break; }
       if (s.n == before) { st = -1; break; }
       continue; // (sent less than it was asked for: the rest)
     }
     // (nothing left to send of a file whose length was never said: that was all)
-    if (st == 416) { st = *total > 0 ? -2 : 200; break; }
+    if (st == 416) { st = total > 0 ? -2 : 200; break; }
     if (s.other) { st = -2; if (err) *err = "The site has another file there now"; break; }
     if (s.n == 0 || s.too_big || s.full || (cancel && *cancel) || !(st < 0 ? resumable(s.code) : busy(st))) break;
     if (s.n - before >= 64 * 1024) tries = 0;
     if (tries == 5) break;
     LOG("net: download broke (%d, %d) at %u bytes: picking it up there\n", st, s.code, (unsigned)s.n);
-    fflush(s.f); // (everything so far on the card, for the player, while it waits)
-    s.flushed = s.n;
-    *have = (int64_t)s.n;
     for (int w = 0; w < (10 << tries) && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
     for (; off < 1200 && !lv_net_online() && !(cancel && *cancel); off++) sceKernelDelayThread(100000);
     if (cancel && *cancel) { st = -1; break; }
@@ -679,26 +673,9 @@ static int into_file(LvHttp *h, const char *url, const LvReq *rq, const char *pa
   if (fclose(s.f) != 0) { s.full = 1; if (st == 200) st = -1; }
   free(vb);
   if (s.full && err) *err = "No room on the memory card";
-  *have = (int64_t)s.n;
-  if (st == 200) *total = (int64_t)s.n;
+  *n = st == -2 ? 0 : s.n;
   return st;
 }
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, size_t max, volatile int *cancel,
-                        volatile float *progress, volatile int64_t *have, volatile int64_t *total, volatile int *ease, const char **err) {
-  return into_file(h, url, NULL, path, from, max, cancel, progress, have, total, ease, err);
-}
-// Bytes from-to of a file (both counted in), into memory: 206, or why not (200: the server sends only whole files).
-int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err) {
-  Sink s = {NULL, NULL, 0, 0, (size_t)(to - from + 1), cancel, NULL, 0};
-  s.from = from; s.to = to;
-  *out = NULL; *n = 0;
-  int st = perform(h, url, &s, err, NULL);
-  if (st != 206 || !s.b) { free(s.b); return st == 206 ? -1 : st; }
-  *out = s.b; *n = s.n;
-  return st;
-}
-
-// ---- requests with a method, headers and a body (Google Drive's API) ----
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err) {
   Sink s = {NULL, NULL, 0, 0, max, cancel, NULL, 0};
   *out = NULL;
@@ -709,13 +686,6 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
   s.b[s.n] = 0;
   *out = s.b;
   *n = s.n;
-  return st;
-}
-int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
-                     volatile float *progress, const char **err) {
-  volatile int64_t have = (int64_t)*n, total = 0;
-  int st = into_file(h, url, rq, path, have, (size_t)-1, cancel, progress, &have, &total, NULL, err);
-  *n = st == -2 ? 0 : (size_t)have;
   return st;
 }
 
@@ -731,7 +701,7 @@ typedef struct {
   Piece piece;
   size_t n0;                   // (how much of it there was before)
   int fresh, heard, again;     // (it connected anew for this; the answer's begun; it's been asked for a second time)
-  int done;
+  int done, held;              // (held: nothing more is to come for now, lv_many_hold)
   CURLcode r;
   uint64_t begun, moved, seen; // (when it was asked for; when anything last came or went, and how much had by then)
   uint64_t idle;               // (us: how long the connection it was given hadn't been used, 0: none to there)
@@ -832,15 +802,15 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   // comes plain, as Vita3K's zlib needs. Not a video played as it comes: it's compressed already, the
   // player needs the file's own bytes and sizes, and a download picked up part way asks for a range
   // of those)
-  if (!no_compress && !s->have && !s->to) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
-  if (s->to > 0 || s->from > 0) { // (a part of a file; on_data sees to what comes)
+  if (!no_compress && !s->total && !s->flow) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
+  if (s->flow || s->from > 0) { // (a part of a file; take() sees to what comes. A flow's first too, as browsers ask for a video: it says whether the site sends parts)
     char part[64];
     int n = snprintf(part, sizeof part, "%lld-", (long long)s->from);
     if (s->to > 0) snprintf(part + n, sizeof part - n, "%lld", (long long)s->to);
     curl_easy_setopt(c, CURLOPT_RANGE, part);
   }
   // (a file's bytes only, never an error page's written among them)
-  if (s->have || s->to > 0) curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
+  if (s->total || s->flow) curl_easy_setopt(c, CURLOPT_FAILONERROR, 1L);
   // (TLS: ChaCha20-Poly1305 asked for first, then AES-128-GCM, then OpenSSL's usual list. VitaSDK's
   //  OpenSSL (1.1.1) is built without assembly, so the Vita's CPU decrypts every byte of a video in
   //  plain C while it plays it: ChaCha20-Poly1305 is a few adds, XORs and rotates per byte, around a
@@ -860,13 +830,13 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   curl_easy_setopt(c, CURLOPT_DNS_CACHE_TIMEOUT, 900L); // (a name's address, good for a quarter of an hour; looked up again if there's no getting through to it)
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 12L);
   // (what has all but stopped: ask_watch sees sooner to what has stopped altogether)
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, s->have ? 1024L : 200L);
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->have ? 10L : 20L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, s->total || s->flow ? 1024L : 200L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->total || s->flow ? 10L : 20L);
   // (a page (an answer to read, not a file being downloaded with its progress shown): 45 seconds at
   //  most in all. A server trickling bytes held a thread for minutes: "stuck loading")
-  if (!s->f && !s->progress && !s->have && s->max && s->max <= (8u << 20)) curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
-  // (a video played as it comes: bigger reads from the socket, fewer passes through the write callback)
-  curl_easy_setopt(c, CURLOPT_BUFFERSIZE, s->have ? 256L * 1024 : 64L * 1024);
+  if (!s->f && !s->progress && !s->flow && s->max && s->max <= (8u << 20)) curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
+  // (a big file: bigger reads from the socket, fewer passes through the write callback)
+  curl_easy_setopt(c, CURLOPT_BUFFERSIZE, s->total || s->flow ? 256L * 1024 : 64L * 1024);
   curl_easy_setopt(c, CURLOPT_SOCKOPTFUNCTION, on_sockopt);
   curl_easy_setopt(c, CURLOPT_SOCKOPTDATA, a);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
@@ -919,17 +889,17 @@ static void ask_watch(Ask *a) {
   if (a->done) return;
   if (s->cancel && *s->cancel) { ask_stop(a, CURLE_ABORTED_BY_CALLBACK); return; }
   uint64_t t = sceKernelGetProcessTimeWide(), seen = s->came + a->piece.sent + (uint64_t)a->heard;
-  if (seen != a->seen) { a->seen = seen; a->moved = t; return; }
+  if (seen != a->seen || a->held) { a->seen = seen; a->moved = t; return; }
   uint64_t still = t - a->moved;
   if (still < 2000000) return;
   if (!lv_net_online()) { snprintf(a->why, sizeof a->why, "The Wi-Fi was lost"); ask_stop(a, CURLE_COULDNT_CONNECT); return; }
   // (a connection from before that says nothing: most likely it's been gone for a while, and nobody told
   //  us. Asked for again on a new one, which is there in half a second)
   if (!a->fresh && !a->heard && !a->again && ask_gets(a) && still > (a->idle > 1000000 ? 4000000 : 10000000)) { LOG("net: no word on an old connection: a new one\n"); lv_net_reset(); a->l->gen = net_gen; ask_stop(a, CURLE_GOT_NOTHING); return; }
-  // (a video that came and stopped: a new connection is quicker than waiting for that one to come round.
-  //  lv_http_stream_file goes on from where it was)
-  if (s->have && still > (a->heard ? 4000000 : 10000000)) { ask_stop(a, CURLE_OPERATION_TIMEDOUT); return; }
-  if (!s->have && !s->f && a->heard && !a->again && ask_gets(a) && still > 8000000) { s->n = a->n0; ask_stop(a, CURLE_GOT_NOTHING); }
+  // (a big file that came and stopped: a new connection is quicker than waiting for that one to come
+  //  round. Whoever asked goes on from where it was)
+  if ((s->total || s->flow) && still > (a->heard ? 4000000 : 10000000)) { ask_stop(a, CURLE_OPERATION_TIMEDOUT); return; }
+  if (!s->total && !s->flow && !s->f && a->heard && !a->again && ask_gets(a) && still > 8000000) { s->n = a->n0; ask_stop(a, CURLE_GOT_NOTHING); }
 }
 // (it has ended: 1 for good, 0: asked for once more. A connection that broke before anything came, an old
 //  one the server had closed or one that died in a sleep: once more on a new one, never the same. Only
@@ -1028,6 +998,7 @@ static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const 
   s->code = -1; // (until curl has tried: no network, offline)
   why[0] = 0;
   if (err) *err = why;
+  if (h) h->passing = 1;
   // (the first request: libcurl and OpenSSL started here, on this worker)
   if (lv_net_init() < 0 || !h) { snprintf(why, CURL_ERROR_SIZE, "No network"); return -1; }
   // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
@@ -1039,6 +1010,7 @@ static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const 
   int st = ask_end(&a);
   if (l) lane_give(l);
   snprintf(why, CURL_ERROR_SIZE, "%s", a.why);
+  h->passing = busy(st) || (st < 0 && !s->too_big && resumable(s->code));
   return st;
 }
 
@@ -1088,7 +1060,7 @@ static void many_ask(LvMany *m, int k) {
   a->done = 1; a->r = CURLE_FAILED_INIT; a->s = s;
   snprintf(a->why, sizeof a->why, "%s", no);
 }
-int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag) {
+static int many_put(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, const Sink *how, void *tag) {
   if (!m || !url || !url[0]) return 0;
   for (int k = 0; k < AT_ONCE; k++) {
     if (m->q[k].on) continue;
@@ -1098,21 +1070,27 @@ int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq
     m->q[k].rq = rq;
     m->q[k].ref = referer && referer[0] ? strdup(referer) : NULL;
     m->q[k].path = path ? strdup(path) : NULL;
-    m->q[k].s.max = max;
-    m->q[k].s.cancel = cancel;
+    m->q[k].s = *how;
     m->run++;
     many_ask(m, k);
     return 1;
   }
   return 0;
 }
+int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag) { return many_put(m, url, referer, rq, path, &(Sink){.max = max, .cancel = cancel}, tag); }
 int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag) { return lv_many_req(m, url, referer, NULL, NULL, max, cancel, tag); }
+int lv_many_flow(LvMany *m, const char *url, const char *referer, int64_t from, int64_t to, const LvFlow *f, volatile int *cancel, void *tag) {
+  return many_put(m, url, referer, NULL, NULL, &(Sink){.flow = f, .cancel = cancel, .from = from, .to = to > from ? to - 1 : 0}, tag);
+}
 // (one over: the next free)
 static void many_out(LvMany *m, int k, LvGot *g) {
   Sink *s = &m->q[k].s;
   g->tag = m->q[k].tag;
   g->st = m->q[k].st;
   g->b = NULL; g->n = 0;
+  g->again = busy(g->st) || (g->st < 0 && !s->other && resumable(s->code));
+  g->other = s->other;
+  g->wait = s->wait;
   snprintf(g->err, sizeof g->err, "%s", m->q[k].a.why);
   if (s->f) {
     if (fclose(s->f) != 0 && g->st >= 200 && g->st < 300) g->st = -1;
@@ -1123,7 +1101,7 @@ static void many_out(LvMany *m, int k, LvGot *g) {
       if (f) fclose(f);
       remove(m->q[k].path);
     }
-  } else if (g->st >= 0) {
+  } else if (g->st >= 0 && !s->flow) {
     if (!s->b) { s->b = malloc(1); s->cap = 1; }
     if (s->b) { s->b[s->n] = 0; g->b = s->b; g->n = s->n; s->b = NULL; } else g->st = -1;
   }
@@ -1147,7 +1125,7 @@ int lv_many_next(LvMany *m, int ms, LvGot *g) {
         int st = m->q[k].st = ask_end(a), off = a->s->cancel && *a->s->cancel;
         // (busy, or too many at once: once more in a while, as lv_http_get, and one at a time for now)
         if (st == 429) m->few = t + 30000000;
-        if (busy(st) && !off && !m->q[k].due && a->s->wait <= 5) { m->q[k].on = 2; m->q[k].due = t + (uint64_t)(a->s->wait > 0 ? a->s->wait : 1) * 1000000; a->s->n = 0; continue; }
+        if (busy(st) && !off && !a->s->flow && !m->q[k].due && a->s->wait <= 5) { m->q[k].on = 2; m->q[k].due = t + (uint64_t)(a->s->wait > 0 ? a->s->wait : 1) * 1000000; a->s->n = 0; continue; }
         many_out(m, k, g);
         return 1;
       }
@@ -1163,15 +1141,24 @@ int lv_many_next(LvMany *m, int ms, LvGot *g) {
     if (under) lane_run(m->l, left); else sceKernelDelayThread((unsigned)left * 1000);
   }
 }
+static void many_drop(LvMany *m, int k) {
+  if (m->q[k].on == 1 && !m->q[k].a.done) ask_stop(&m->q[k].a, CURLE_ABORTED_BY_CALLBACK);
+  if (m->q[k].on == 1) ask_end(&m->q[k].a);
+  LvGot g;
+  m->q[k].st = -1;
+  many_out(m, k, &g);
+}
+void lv_many_stop(LvMany *m, const void *tag) { for (int k = 0; m && k < AT_ONCE; k++) if (m->q[k].on && m->q[k].tag == tag) many_drop(m, k); }
+void lv_many_hold(LvMany *m, const void *tag, int on) {
+  for (int k = 0; m && k < AT_ONCE; k++) {
+    Ask *a = &m->q[k].a;
+    if (m->q[k].on != 1 || m->q[k].tag != tag || a->held == on || a->done) continue;
+    a->held = on;
+    curl_easy_pause(a->c, on ? CURLPAUSE_RECV : CURLPAUSE_CONT); // (let go on, some of it may be handed over here and now)
+  }
+}
 void lv_many_free(LvMany *m) {
   if (!m) return;
-  for (int k = 0; k < AT_ONCE; k++) {
-    if (!m->q[k].on) continue;
-    if (m->q[k].on == 1 && !m->q[k].a.done) ask_stop(&m->q[k].a, CURLE_ABORTED_BY_CALLBACK);
-    if (m->q[k].on == 1) ask_end(&m->q[k].a);
-    LvGot g;
-    m->q[k].st = -1;
-    many_out(m, k, &g);
-  }
+  for (int k = 0; k < AT_ONCE; k++) if (m->q[k].on) many_drop(m, k);
   free(m);
 }

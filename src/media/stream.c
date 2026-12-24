@@ -6,7 +6,9 @@
 #include <string.h>
 #include <time.h>
 
+#include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 
 #ifdef LV_DEBUG
 void lv_log_line(const char *b, int n);
@@ -15,16 +17,20 @@ void lv_log_line(const char *b, int n);
 #define LOG(...) do { } while (0)
 #endif
 
-#define SLOTS 4
 #define MB (1ll << 20)
 #define SPARE (96 * MB)         // (left free on the card)
 #define MOST (1536 * MB)        // (of one video)
-#define TAIL_MOST (8 * MB)      // (of a file's end, in memory)
 #define FOUND_FOR 600000000ull  // (an address read from a page is asked again for ten minutes: some run out)
 #ifndef CLOSING
 #define CLOSING 3000            // (ms: how long a player that's closing is waited for)
 #endif
+#define CHUNK (256 * 1024)      // (written to the card at a time: it's slow at many small writes)
+#define EVER INT64_MAX
+enum { SLOTS = 4, LINES = 2, CHUNKS = 6, SPANS = 64 };
 
+typedef struct { int64_t a, b; } Span;      // (here: the video's bytes a up to b)
+typedef struct { int64_t at, n, in; } Run;  // (n of them from `at` on are from `in` on in its file)
+typedef struct { uint8_t *b; int64_t at; int n, state; unsigned turn; } Chunk; // (in memory still. state: 0 free, 1 being filled, 2 to be written)
 typedef struct {
   LvGrow g; // (first: a player's download is its slot)
   char path[160];
@@ -32,29 +38,186 @@ typedef struct {
   uint64_t url_at;
   unsigned used, ver;               // (when it was last wanted; one more with each video put here)
   volatile int busy;                // (a thread's to download)
-  int kept, brought;                // (read by so many; its end was asked for, whatever came of it)
-  uint8_t *tail;                    // (g.tail's memory)
+  int kept;                         // (read by so many)
+  char why[100];                    // (what went wrong with it last)
+  // ---- what's here of it (under bx) ----
+  // (its file only ever grows at its end: a hole in it would be filled with noughts by the card first, and
+  //  that takes as long as the bytes themselves)
+  Span span[SPANS]; int nspans;     // (in order, none touching the next)
+  Run *run; int nruns, cruns;       // (in the video's order)
+  int64_t flen;                     // (how long its file is)
+  Chunk chunk[CHUNKS];
+  struct { int64_t pos; uint64_t t; } rd[2]; // (where it's read, the last place first, and when: two in turn where its sound is far from its pictures)
+  int64_t want;                     // (the byte that's waited for; -1: none)
+  int woken;
+  int64_t index;                    // (an MP4's index comes after everything else: from there on; 0: it doesn't, or that isn't known)
 } Slot;
 static Slot sl[SLOTS];
 static unsigned turn;
 static char dir[120];
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER; // (all but what LvGrow's own notes say)
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;   // (a place was let go of)
+// (what's here of each: held a moment at a time, never while the card or the network is waited for)
+static pthread_mutex_t bx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t news = PTHREAD_COND_INITIALIZER; // (more of one is here)
+static int waiting;                                    // (how many wait for that)
 long long (*lv_stream_room)(void);
 int (*lv_stream_memory)(size_t n);
 
 static char *copy(const char *s) { return s && s[0] ? strdup(s) : NULL; }
 static void set(char **at, char *s) { free(*at); *at = s; }
+static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
+static void soon(pthread_cond_t *c, pthread_mutex_t *m, int ms) { // (waited for, ms at most)
+  struct timespec until;
+  clock_gettime(CLOCK_REALTIME, &until);
+  if ((until.tv_nsec += ms * 1000000L) >= 1000000000L) { until.tv_nsec -= 1000000000L; until.tv_sec++; }
+  pthread_cond_timedwait(c, m, &until);
+}
 
+// ---------- what's here of a video (all of it under bx) ----------
+static int span_of(const Slot *q, int64_t p) { for (int k = 0; k < q->nspans && q->span[k].a <= p; k++) if (p < q->span[k].b) return k; return -1; }
+static int64_t reach_of(const Slot *q, int64_t p) { int k = span_of(q, p); return k < 0 ? p : q->span[k].b; } // (how far it's here from p on: p itself, nothing)
+static int64_t next_of(const Slot *q, int64_t p) { for (int k = 0; k < q->nspans; k++) if (q->span[k].a > p) return q->span[k].a; return EVER; } // (where some of it is here again after p)
+static int span_add(Slot *q, int64_t a, int64_t b) {
+  int k = 0, j;
+  while (k < q->nspans && q->span[k].b < a) k++;
+  if (k == q->nspans || q->span[k].a > b) {
+    if (q->nspans == SPANS) return 0;
+    memmove(q->span + k + 1, q->span + k, (size_t)(q->nspans - k) * sizeof *q->span);
+    q->span[k] = (Span){a, b};
+    q->nspans++;
+    return 1;
+  }
+  if (a < q->span[k].a) q->span[k].a = a;
+  for (j = k; j < q->nspans && q->span[j].a <= b; j++) if (q->span[j].b > b) b = q->span[j].b;
+  q->span[k].b = b;
+  memmove(q->span + k + 1, q->span + j, (size_t)(q->nspans - j) * sizeof *q->span);
+  q->nspans -= j - k - 1;
+  return 1;
+}
+static void span_cut(Slot *q, int64_t a, int64_t b) { // (these aren't here after all)
+  Span was[SPANS];
+  int n = q->nspans;
+  memcpy(was, q->span, (size_t)n * sizeof *was);
+  q->nspans = 0;
+  for (int k = 0; k < n; k++) {
+    if (was[k].a < a) span_add(q, was[k].a, was[k].b < a ? was[k].b : a);
+    if (was[k].b > b) span_add(q, was[k].a > b ? was[k].a : b, was[k].b);
+  }
+}
+static const Run *run_of(const Slot *q, int64_t p) {
+  int lo = 0, hi = q->nruns;
+  while (lo < hi) { int m = (lo + hi) / 2; if (q->run[m].at <= p) lo = m + 1; else hi = m; }
+  return lo > 0 && p < q->run[lo - 1].at + q->run[lo - 1].n ? &q->run[lo - 1] : NULL;
+}
+static int run_add(Slot *q, int64_t at, int64_t n, int64_t in) {
+  int k = q->nruns;
+  while (k > 0 && q->run[k - 1].at > at) k--;
+  if (k > 0 && q->run[k - 1].at + q->run[k - 1].n == at && q->run[k - 1].in + q->run[k - 1].n == in) { q->run[k - 1].n += n; return 1; }
+  if (q->nruns == q->cruns) {
+    Run *r = realloc(q->run, (size_t)(q->cruns + 32) * sizeof *r);
+    if (!r) return 0;
+    q->run = r; q->cruns += 32;
+  }
+  memmove(q->run + k + 1, q->run + k, (size_t)(q->nruns - k) * sizeof *q->run);
+  q->run[k] = (Run){at, n, in};
+  q->nruns++;
+  return 1;
+}
+// (read at p: the same place as before, or the other of the two it's read at in turn, or a new one)
+static void read_at(Slot *q, int64_t p) {
+  if (q->g.look) return;
+  const uint64_t t = now_us();
+  const int64_t d0 = llabs(p - q->rd[0].pos), d1 = llabs(p - q->rd[1].pos);
+  if (q->rd[0].t && d0 > MB && (!q->rd[1].t || d0 > d1 || d1 > MB)) {
+    const int64_t was = q->rd[0].pos;
+    const uint64_t at = q->rd[0].t;
+    q->rd[1].pos = was; q->rd[1].t = at;
+  }
+  q->rd[0].pos = p; q->rd[0].t = t;
+}
+
+// ---- for who reads it (LvGrow's own) ----
+static int grow_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
+  Slot *q = (Slot *)g;
+  int got = 0;
+  while (got < n) {
+    int64_t in = -1;
+    int k = 0;
+    pthread_mutex_lock(&bx);
+    if (!got) read_at(q, pos);
+    for (int c = 0; c < CHUNKS && !k; c++) { // (not on the card yet)
+      const Chunk *m = &q->chunk[c];
+      if (!m->state || pos < m->at || pos >= m->at + m->n) continue;
+      k = m->at + m->n - pos < n - got ? (int)(m->at + m->n - pos) : n - got;
+      memcpy(b + got, m->b + (pos - m->at), (size_t)k);
+    }
+    const Run *r = k ? NULL : run_of(q, pos);
+    if (r) { k = r->at + r->n - pos < n - got ? (int)(r->at + r->n - pos) : n - got; in = r->in + (pos - r->at); }
+    if (k) q->want = -1;
+    pthread_mutex_unlock(&bx);
+    if (!k) break;
+    if (in >= 0 && (k = sceIoPread(fd, b + got, (SceSize)k, (SceOff)in)) <= 0) return got ? got : -1;
+    got += k; pos += k;
+  }
+  return got;
+}
+static void grow_wait(LvGrow *g, int64_t pos, int ms) {
+  Slot *q = (Slot *)g;
+  const uint64_t until = now_us() + (uint64_t)ms * 1000;
+  pthread_mutex_lock(&bx);
+  if (span_of(q, pos) < 0 && !g->look) { read_at(q, pos); q->want = pos; }
+  waiting++;
+  for (uint64_t t; span_of(q, pos) < 0 && !lv_grow_over(g) && !q->woken && (t = now_us()) < until;) soon(&news, &bx, (int)((until - t) / 1000) + 1);
+  waiting--;
+  q->woken = 0;
+  pthread_mutex_unlock(&bx);
+}
+static void grow_wake(LvGrow *g) {
+  pthread_mutex_lock(&bx);
+  ((Slot *)g)->woken = 1;
+  pthread_cond_broadcast(&news);
+  pthread_mutex_unlock(&bx);
+}
+static void grow_jump(LvGrow *g, int64_t pos) {
+  Slot *q = (Slot *)g;
+  pthread_mutex_lock(&bx);
+  q->rd[0].pos = pos; q->rd[0].t = pos >= 0 ? now_us() : 0;
+  q->rd[1].t = 0;
+  q->want = pos >= 0 && span_of(q, pos) < 0 ? pos : -1;
+  if (q->want >= 0) { g->later = -1; g->lead = g->spare = 0; } // (what was said of the place before says nothing here)
+  pthread_mutex_unlock(&bx);
+}
+static int64_t grow_reach(LvGrow *g, int64_t pos) {
+  pthread_mutex_lock(&bx);
+  const int64_t r = reach_of((Slot *)g, pos);
+  pthread_mutex_unlock(&bx);
+  return r;
+}
+static int grow_here(LvGrow *g, int64_t (*ab)[2], int most) {
+  const Slot *q = (Slot *)g;
+  if (pthread_mutex_trylock(&bx) != 0) return -1; // (the drawing thread's: it doesn't wait, and asks again)
+  const int n = q->nspans < most ? q->nspans : most;
+  for (int k = 0; k < n; k++) { ab[k][0] = q->span[k].a; ab[k][1] = q->span[k].b; }
+  pthread_mutex_unlock(&bx);
+  return n;
+}
+
+// ---------- the places ----------
 // (under mx, no player on it: the video that was there forgotten. Its file stays, to be written over)
 static void slot_empty(Slot *q) {
   set(&q->key, NULL); set(&q->url, NULL); set(&q->page, NULL);
-  q->g.tail = NULL;
-  free(q->tail);
-  q->tail = NULL;
-  q->g.have = q->g.total = 0;
-  q->g.done = q->g.failed = q->brought = 0;
-  q->g.tail_from = q->g.tail_n = 0;
+  pthread_mutex_lock(&bx);
+  const LvGrow was = {.read = grow_read, .wait = grow_wait, .wake = grow_wake, .jump = grow_jump, .reach = grow_reach, .here = grow_here, .lead = -1, .later = -1};
+  q->g = was;
+  free(q->run);
+  q->run = NULL;
+  q->nruns = q->cruns = q->nspans = 0;
+  q->flen = q->index = 0;
+  memset(q->rd, 0, sizeof q->rd);
+  q->want = -1;
+  q->woken = 0;
+  pthread_mutex_unlock(&bx);
   q->used = 0;
   q->ver++;
 }
@@ -85,7 +248,9 @@ void lv_stream_start(const char *d) {
   pthread_mutex_unlock(&mx);
 }
 const char *lv_stream_path(int s) { return s >= 0 && s < SLOTS ? sl[s].path : ""; }
-int64_t lv_stream_have(int s) { return s >= 0 && s < SLOTS ? sl[s].g.have : 0; }
+int64_t lv_stream_have(int s) { return s >= 0 && s < SLOTS ? grow_reach(&sl[s].g, 0) : 0; }
+int64_t lv_stream_size(int s) { return s >= 0 && s < SLOTS && sl[s].g.total > 0 ? sl[s].g.total : 0; }
+int lv_stream_read(int s, int fd, int64_t at, void *b, int n) { return s >= 0 && s < SLOTS ? grow_read(&sl[s].g, fd, at, b, n) : -1; }
 void lv_stream_keep(int s, int on) { if (s >= 0 && s < SLOTS) { pthread_mutex_lock(&mx); sl[s].kept += on ? 1 : -1; if (!on) pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mx); } }
 int lv_stream_busy(void) { for (int k = 0; k < SLOTS; k++) if (sl[k].busy) return 1; return 0; }
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap) {
@@ -96,6 +261,7 @@ LvGrow *lv_stream_of(const char *key, char *path, size_t cap) {
   pthread_mutex_unlock(&mx);
   return g;
 }
+int lv_stream_passing(int s) { return s >= 0 && s < SLOTS && sl[s].g.failed == 2; }
 int lv_stream_wipe(void) {
   int left = 0;
   pthread_mutex_lock(&mx);
@@ -106,40 +272,6 @@ int lv_stream_wipe(void) {
   pthread_mutex_unlock(&mx);
   return !left;
 }
-
-// The end of a file whose index is there, ahead of the rest (LvGrow.bring), on the thread of the player
-// that waits for it.
-static void bring(LvGrow *g, int64_t from, volatile int *cancel) {
-  Slot *q = (Slot *)g;
-  char *url = NULL, *page = NULL;
-  pthread_mutex_lock(&mx);
-  unsigned ver = q->ver;
-  int64_t total = q->g.total;
-  int go = !q->brought && !q->g.tail && q->url && from > 0 && total > from && total - from <= TAIL_MOST;
-  if (go) { q->brought = 1; url = copy(q->url); page = copy(q->page); }
-  pthread_mutex_unlock(&mx);
-  if (!go || !url || (lv_stream_memory && !lv_stream_memory((size_t)(total - from) + (size_t)(4 * MB)))) { free(url); free(page); return; }
-  LvHttp *h = lv_http_new();
-  uint8_t *b = NULL;
-  size_t n = 0;
-  int st = -1;
-  if (h) {
-    lv_http_set_referer(h, page);
-    st = lv_http_get_part(h, url, from, total - 1, &b, &n, cancel, NULL);
-  }
-  lv_http_free(h);
-  LOG("stream: its end, %lld bytes from %lld: %d\n", (long long)(total - from), (long long)from, st);
-  pthread_mutex_lock(&mx);
-  if (st == 206 && (int64_t)n == total - from && q->ver == ver && !q->tail) {
-    q->tail = b; b = NULL;
-    q->g.tail_from = from; q->g.tail_n = (int64_t)n;
-    __sync_synchronize();
-    q->g.tail = q->tail;
-  } else if (*cancel && q->ver == ver) q->brought = 0; // (not wanted just now: maybe later)
-  pthread_mutex_unlock(&mx);
-  free(b); free(url); free(page);
-}
-
 // The place for that video: its own (the other thread at it is waited for), else the one longest not
 // wanted, emptied. A player still closing there is waited for a little (it doesn't say when it's done:
 // looked at every 50 ms).
@@ -157,16 +289,10 @@ static int slot_take(const LvWant *w, volatile int *cancel) {
         snprintf(sl[s].path, sizeof sl[s].path, "%s/play%d.%s", dir, s, w->ext && w->ext[0] ? w->ext : "mp4");
         sl[s].key = copy(w->key);
         sl[s].page = copy(w->page);
-        sl[s].g.bring = bring;
       }
     }
     if (s >= 0) { sl[s].used = ++turn; sl[s].busy = 1; sl[s].g.failed = 0; }
-    else {
-      struct timespec until;
-      clock_gettime(CLOCK_REALTIME, &until);
-      if ((until.tv_nsec += 50000000) >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
-      pthread_cond_timedwait(&cv, &mx, &until);
-    }
+    else soon(&cv, &mx, 50);
     pthread_mutex_unlock(&mx);
     if (s >= 0 && was[0] && strcmp(was, sl[s].path)) remove(was); // (of another kind: it isn't written over)
     if (s >= 0) return s;
@@ -191,37 +317,527 @@ static int64_t room_for(const Slot *q) {
   return 16 * MB;
 }
 
+// ---------- one download ----------
+// Up to two lines at once to the site, each bringing one part after another. Mostly there's one: it brings
+// what's played next, on and on. A second one:
+//   - where the player has gone to, or reads as well (an index at its end, sound far from its pictures), as
+//     long as the first is needed where it is;
+//   - at the same place, when the first has gone quiet: whichever brings it first;
+//   - when one is too slow for the video, or for a save: a piece each in turn, if that brings more.
+typedef struct Get Get;
+typedef struct {
+  Get *t;
+  int on, over;           // (under way; it ended because that's enough)
+  int beside;             // (a piece ahead of the other's, only to bring more)
+  int held, moved;        // (told to wait; it was asked for where the address before went on to)
+  int64_t from, pos, stop, to; // (its first byte, the next, where it ends, and where the site ends it by itself)
+  uint64_t asked, heard, needed; // (when it was asked for, when anything last came, when its place was last one that's needed)
+  Chunk *c;
+  LvFlow f;
+} Line;
+struct Get {
+  Slot *q;
+  const char *url, *page;
+  char *went;             // (where that address went on to: asked there from then on)
+  volatile int *cancel;
+  LvMany *m;
+  Line line[LINES];
+  int st;                 // (over: how)
+  int other, full, big, none, alone; // (another file there now; the card's full; it's too big for it; no memory; the site doesn't like two at once)
+  int tries;              // (without anything to show for it)
+  uint64_t due, off;      // (not asked again before; without Wi-Fi since)
+  int64_t most;           // (of its bytes there's room for)
+  // two for more
+  int pair, better, worse; // (1: it's being tried, 2: it does bring more; and what came of it before)
+  uint64_t pair_at, pair_no; // (since when; not again before)
+  double pair_was;
+  // how fast it comes
+  uint64_t came, came_at;  // (bytes, and when the last did)
+  uint64_t rate_came, rate_at;
+  double sum[2], weight[2], gap, up, before;
+  uint64_t before_at; int grows, first; // (it still gets faster: a new connection does for its first moments; from asking to the first of it, ms)
+  int watched, tight;
+  uint64_t warm;           // (until then what comes isn't counted: just asked for elsewhere, its connection gets going)
+  // the card
+  FILE *f;
+  pthread_t writer;
+  pthread_cond_t work, room; // (with bx)
+  int writes, ending;        // (it has a thread of its own; no more will come)
+  unsigned turns;
+};
+
+// ---- onto the card ----
+// (the chunk that has waited longest, under bx: 1 if there was one)
+static int write_one(Get *t) {
+  Slot *q = t->q;
+  Chunk *c = NULL;
+  for (int k = 0; k < CHUNKS; k++) if (q->chunk[k].state == 2 && (!c || q->chunk[k].turn < c->turn)) c = &q->chunk[k];
+  if (!c) return 0;
+  if (!t->full) {
+    pthread_mutex_unlock(&bx);
+    const int ok = fwrite(c->b, 1, (size_t)c->n, t->f) == (size_t)c->n;
+    pthread_mutex_lock(&bx);
+    if (ok && run_add(q, c->at, c->n, q->flen)) q->flen += c->n;
+    else t->full = 1;
+  }
+  if (t->full) { span_cut(q, c->at, c->at + c->n); q->g.have -= c->n; } // (it's nowhere now)
+  c->state = 0;
+  pthread_cond_broadcast(&t->room);
+  return 1;
+}
+static void *write_main(void *arg) {
+  Get *t = arg;
+  pthread_mutex_lock(&bx);
+  while (write_one(t) || !t->ending) {
+    int more = 0;
+    for (int k = 0; k < CHUNKS; k++) more |= t->q->chunk[k].state == 2;
+    if (!more && !t->ending) pthread_cond_wait(&t->work, &bx);
+  }
+  pthread_mutex_unlock(&bx);
+  return NULL;
+}
+// (what a line has got of its chunk: to be written)
+static void line_flush(Line *l) {
+  if (!l->c) return;
+  pthread_mutex_lock(&bx);
+  l->c->state = l->c->n ? 2 : 0;
+  l->c->turn = ++l->t->turns;
+  l->c = NULL;
+  if (l->t->writes) pthread_cond_signal(&l->t->work);
+  else while (write_one(l->t)) {}
+  pthread_mutex_unlock(&bx);
+}
+static void drain(Get *t) { // (under bx: until all of them are on the card)
+  for (;;) {
+    int more = 0;
+    for (int k = 0; k < CHUNKS; k++) more |= t->q->chunk[k].state == 2;
+    if (!more) return;
+    if (t->writes) soon(&t->room, &bx, 50); else write_one(t);
+  }
+}
+static Chunk *chunk_for(Get *t, int64_t at) {
+  Slot *q = t->q;
+  Chunk *c = NULL;
+  pthread_mutex_lock(&bx);
+  for (;;) {
+    int busy = 0;
+    for (int k = 0; k < CHUNKS && !c; k++) { if (q->chunk[k].state) busy++; else if (q->chunk[k].b || (q->chunk[k].b = malloc(CHUNK))) c = &q->chunk[k]; }
+    if (c || t->full || (t->cancel && *t->cancel)) break;
+    if (!busy) { t->none = 1; break; }
+    if (t->writes) soon(&t->room, &bx, 50); else if (!write_one(t)) break;
+  }
+  if (c) { c->at = at; c->n = 0; c->state = 1; }
+  pthread_mutex_unlock(&bx);
+  return c;
+}
+
+// ---- off the network ----
+// (an MP4 whose index comes last can't start without it: told by its first boxes, before its player's even open)
+static void index_look(Slot *q, const uint8_t *b, size_t n) {
+  uint64_t at = 0;
+  while (at + 16 <= n) {
+    const uint8_t *p = b + at;
+    uint64_t size = (uint64_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
+    if (size == 1) for (int k = size = 0; k < 8; k++) size = size << 8 | p[8 + k];
+    if (size < 8 || size > (uint64_t)MOST || memcmp(p + 4, "moov", 4) == 0) return;
+    at += size;
+    if (memcmp(p + 4, "mdat", 4) == 0) { if (q->g.total > (int64_t)at) q->index = (int64_t)at; return; }
+  }
+}
+static int begins(void *u, int64_t at, int64_t all, int part, const char *url) {
+  Line *l = u;
+  Get *t = l->t;
+  LvGrow *g = &t->q->g;
+  // (it isn't the length it was: another file by now, not more of this one)
+  if (g->total > 0 && all > 0 && all != g->total && g->have) { t->other = 1; return 0; }
+  if (all > 0) g->total = all;
+  if (!part) {
+    for (int k = 0; k < LINES; k++) if (t->line[k].on && &t->line[k] != l) { t->alone = l->over = 1; return 0; } // (the other's bringing it)
+    g->whole = 1;
+    l->from = l->pos = 0; l->stop = l->to = EVER;
+  } else if (at == 0) g->whole = 0;
+  if (url && !t->went && strcmp(url, t->url)) t->went = copy(url);
+  return 1;
+}
+static int comes(void *u, const uint8_t *b, size_t n) {
+  Line *l = u;
+  Get *t = l->t;
+  Slot *q = t->q;
+  const uint64_t now = now_us();
+  if (!l->heard) { const int ms = (int)((now - l->asked) / 1000); t->first = t->first ? (t->first * 3 + ms) / 4 : ms; }
+  l->heard = t->came_at = now;
+  t->came += n;
+  if (!l->pos && !q->g.whole && !q->index) index_look(q, b, n);
+  while (n) {
+    pthread_mutex_lock(&bx);
+    const int64_t here = reach_of(q, l->pos), next = next_of(q, l->pos);
+    pthread_mutex_unlock(&bx);
+    if (here > l->pos) { // (here already: passed over, unless it's a lot)
+      line_flush(l);
+      if (!q->g.whole && here - l->pos > CHUNK / 2) { l->over = 1; return 0; }
+      const size_t k = (uint64_t)(here - l->pos) < n ? (size_t)(here - l->pos) : n;
+      l->pos += (int64_t)k; b += k; n -= k;
+      continue;
+    }
+    if (l->pos >= l->stop) { l->over = 1; return 0; }
+    if (q->g.have >= t->most) { t->big = 1; return 0; }
+    if (!l->c && !(l->c = chunk_for(t, l->pos))) return 0;
+    int64_t k = CHUNK - l->c->n;
+    if (k > (int64_t)n) k = (int64_t)n;
+    if (k > next - l->pos) k = next - l->pos;
+    if (k > l->stop - l->pos) k = l->stop - l->pos;
+    memcpy(l->c->b + l->c->n, b, (size_t)k);
+    pthread_mutex_lock(&bx);
+    const int ok = span_add(q, l->pos, l->pos + k);
+    if (ok) { l->c->n += (int)k; q->g.have += k; }
+    if (waiting) pthread_cond_broadcast(&news);
+    pthread_mutex_unlock(&bx);
+    if (!ok) { l->over = 1; return 0; } // (in too many pieces: plan() sees to that)
+    l->pos += k; b += k; n -= (size_t)k;
+    if (l->c->n == CHUNK) line_flush(l);
+  }
+  if (l->pos < l->stop || l->stop == l->to) return 1; // (where it ends by itself its connection stays open)
+  l->over = 1;
+  return 0;
+}
+static void line_stop(Line *l) { if (l->on) { lv_many_stop(l->t->m, l); line_flush(l); l->on = 0; } }
+// A line asks for what's from `from` on, up to what's here or what the other one brings
+static void line_ask(Line *l, int64_t from, int64_t piece) {
+  Get *t = l->t;
+  const LvGrow *g = &t->q->g;
+  line_stop(l);
+  pthread_mutex_lock(&bx);
+  l->stop = next_of(t->q, from);
+  pthread_mutex_unlock(&bx);
+  for (int k = 0; k < LINES; k++) {
+    Line *o = &t->line[k];
+    if (o == l || !o->on || g->whole) continue;
+    if (o->pos > from && o->pos < l->stop) l->stop = o->from > from ? o->from : o->pos;
+    if (o->pos < from && o->stop > from) o->stop = from;
+  }
+  if (piece && from + piece < l->stop && (g->total <= 0 || from + piece < g->total - CHUNK)) l->stop = from + piece;
+  l->to = l->stop = g->total > 0 && l->stop >= g->total ? EVER : l->stop;
+  l->from = l->pos = from;
+  l->asked = l->needed = now_us(); l->heard = 0;
+  l->held = l->beside = l->over = 0;
+  l->moved = t->went != NULL;
+  l->f = (LvFlow){begins, comes, l, &t->q->g.ease};
+  l->on = lv_many_flow(t->m, t->went ? t->went : t->url, t->page, from, l->to == EVER ? 0 : l->to, &l->f, t->cancel, l);
+  if (g->speed > 0 && !t->line[0].heard && !t->line[1].heard) t->warm = l->asked + (uint64_t)(t->first < 150 ? 450 : t->first > 500 ? 1500 : 3 * t->first) * 1000; // (its speed is known: it'll be that again)
+}
+// (over: what came of it)
+static void line_over(Get *t, const LvGot *o, char *why, size_t cap) {
+  Line *l = o->tag;
+  LvGrow *g = &t->q->g;
+  const int64_t got = l->pos - l->from;
+  int more = 0;
+  line_flush(l);
+  l->on = 0;
+  for (int k = 0; k < LINES; k++) more |= t->line[k].on && t->line[k].heard;
+  if (t->cancel && *t->cancel) return;
+  if (t->other || o->other || (o->st == 416 && g->total > 0)) { t->st = -2; snprintf(why, cap, "The site has another file there now"); return; }
+  if (t->full) { t->st = -1; snprintf(why, cap, "No room on the memory card"); return; }
+  if (t->big || t->none) { t->st = -1; snprintf(why, cap, t->big ? "Too big for the Vita" : "Not enough memory"); return; }
+  if ((o->st == 200 || o->st == 206 || o->st == 416) && g->total <= 0) { g->total = o->st == 416 ? g->have : l->pos; return; } // (its length was never said: that was all)
+  if (l->over) return;
+  if (got >= 64 * 1024) t->tries = 0;
+  if (o->st == 200 || o->st == 206) { if (got) return; }
+  else if (o->st >= 400 && !o->again && l->moved) { set(&t->went, NULL); return; } // (what it went on to has run out: asked again as at first)
+  else if ((more || (t->alone && t->tries < 5)) && (!o->again || o->st >= 0)) { // (turned down with the other going: one at a time, then. It may take the site a moment to see that one's gone)
+    t->alone = 1;
+    t->due = now_us() + (300000u << t->tries++);
+    return;
+  }
+  else if (!o->again) {
+    t->st = o->st;
+    snprintf(why, cap, "%s", o->err);
+    return;
+  }
+  if (!t->tries && got >= 64 * 1024) { t->tries = 1; return; } // (it came and broke: at once)
+  if (t->tries >= (g->have ? 6 : 3)) { t->st = o->st < 0 || o->st >= 400 ? o->st : -1; snprintf(why, cap, "%s", o->err[0] ? o->err : "The site sends nothing"); return; }
+  LOG("stream: broke at %lld (%d, %s)\n", (long long)l->pos, o->st, o->err);
+  t->due = now_us() + (uint64_t)(o->wait > 0 && o->wait < 30 ? o->wait * 1000 : 500 << t->tries) * 1000;
+  t->tries++;
+}
+
+// ---- which places are to be fetched now, and by which line ----
+static int quiet(const Get *t, const Line *l, uint64_t now) {
+  const LvGrow *g = &t->q->g;
+  const int ms = !g->held ? 5000 : g->lead < 6000 ? 1500 : g->lead > 24000 ? 6000 : g->lead / 4; // (sooner when there's little left)
+  return !l->held && now - (l->heard ? l->heard : l->asked) > (uint64_t)(l->heard ? ms : 1500 + ms) * 1000;
+}
+static void plan(Get *t) {
+  Slot *q = t->q;
+  LvGrow *g = &q->g;
+  const uint64_t now = now_us();
+  const int64_t all = g->total > 0 ? g->total : EVER;
+  const int two = !g->whole && g->total > 0 && !t->alone;
+  int64_t need[4], gap = 0;
+  int n = 0, urgent = 0, on = 0, first = -1, used[LINES] = {0};
+  for (int k = 0; k < LINES; k++) on += t->line[k].on;
+  pthread_mutex_lock(&bx);
+  if (g->whole) need[n++] = 0; // (as it comes)
+  else {
+    const int few = q->nspans < SPANS - 4; // (else it's in too many pieces: those joined first)
+    const int64_t index = q->index && (t->watched || g->held) ? reach_of(q, q->index) : EVER;
+    if (few && g->held && q->want >= 0 && q->want < all && span_of(q, q->want) < 0) { need[n++] = q->want; urgent = 1; }
+    else if (few && index < all) { need[n++] = index; urgent = 2; }
+    // (where what's here ends, after each place it's read at)
+    for (int i = 0; i < 2 && few; i++) {
+      if (!g->held || !q->rd[i].t || (i && now - q->rd[i].t > 3000000)) continue;
+      const int64_t p = reach_of(q, q->rd[i].pos);
+      if (p < all && (!n || need[n - 1] != p)) need[n++] = p;
+    }
+    if (!n && !on) { while (span_of(q, gap) >= 0) gap = reach_of(q, gap); if (gap < all) need[n++] = gap; }
+  }
+  pthread_mutex_unlock(&bx);
+  int64_t near = g->speed * 6ll / 10;
+  if (near < CHUNK / 2) near = CHUNK / 2;
+  for (int i = 0; i < n && i < (two ? LINES : 1); i++) {
+    int k = -1, by = -1;
+    for (int j = 0; j < LINES; j++) {
+      const Line *l = &t->line[j];
+      if (l->on && (g->whole || (l->pos <= need[i] && need[i] < l->stop && need[i] - l->pos <= near)) && (k < 0 || l->pos > t->line[k].pos || (l->pos == t->line[k].pos && l->heard > t->line[k].heard))) k = j;
+    }
+    if (k >= 0) {
+      used[k] = 1;
+      if (!i) first = k;
+      if (!i && urgent == 1 && t->line[k].heard && !t->line[k].held) urgent = 0; // (the reader has caught up with it: it's coming)
+      t->line[k].needed = now;
+      if (!two || i || !quiet(t, &t->line[k], now)) continue;
+    }
+    // (a free one, else the one longest not needed)
+    for (int j = 0; j < LINES; j++) if (!used[j] && (by < 0 || !t->line[j].on || (t->line[by].on && t->line[j].needed < t->line[by].needed))) by = j;
+    if (by < 0 || now < t->due) continue;
+    if (k >= 0 && t->line[by].on) { // (it's there already as well, or somewhere else: that can wait)
+      const Line *o = &t->line[by];
+      if (o->pos <= need[i] && need[i] < o->stop && need[i] - o->pos <= near) { used[by] = 1; used[k] = 0; continue; }
+    }
+    if (!t->line[by].on && !lv_many_room(t->m)) continue;
+    if (t->alone && on) { // (the one before is over first)
+      for (int j = 0; j < LINES; j++) line_stop(&t->line[j]);
+      t->due = now + 200000;
+      return;
+    }
+    LOG("stream: from %lld on%s\n", (long long)need[i], k >= 0 ? ", the other's gone quiet" : "");
+    if (on && k < 0) for (int j = t->pair = 0; j < LINES; j++) t->line[j].beside = 0; // (gone elsewhere)
+    line_ask(&t->line[by], need[i], 0);
+    used[by] = 1;
+    if (k >= 0) used[k] = 0; // (the quiet one may go elsewhere)
+    if (!i && first < 0) first = by;
+  }
+  // (both at the same place, one having gone quiet, and now they both bring it: the one behind is let go of)
+  if (t->line[0].on && t->line[1].on && !g->whole) {
+    Line *l = t->line[0].pos < t->line[1].pos || (t->line[0].pos == t->line[1].pos && t->line[0].asked < t->line[1].asked) ? &t->line[0] : &t->line[1], *o = l == &t->line[0] ? &t->line[1] : &t->line[0];
+    const uint64_t both = l->asked > o->asked ? l->asked : o->asked;
+    if (l->heard > both && o->heard > both && l->pos >= o->from && o->pos - l->pos < near && l->stop > o->pos) { if (first == (int)(l - t->line)) first = (int)(o - t->line); line_stop(l); }
+  }
+  // (what isn't needed now: held back while something's waited for, or there's little of what is, and let go
+  //  of once it's been so for a while)
+  const int low = g->held && (g->need <= 0 || g->lead < 5000);
+  for (int j = 0; j < LINES; j++) {
+    Line *l = &t->line[j];
+    if (!l->on) continue;
+    pthread_mutex_lock(&bx);
+    const int brought = !g->whole && reach_of(q, l->pos) - l->pos > CHUNK / 2;
+    pthread_mutex_unlock(&bx);
+    if (brought) { line_stop(l); continue; }
+    if (!used[j] && n && !l->beside && low && now - l->needed > 3000000) { line_stop(l); continue; }
+    // (its sound far from its pictures: the one there's more of waits for the other, too)
+    const int64_t later = g->later;
+    const int after = low && later >= 0 && t->line[!j].on && t->line[!j].heard && l->pos >= later && !(t->line[!j].pos >= later && t->line[!j].pos < l->pos);
+    const int hold = (after && !urgent) || (first >= 0 && j != first && l->heard && l->pos - l->from > CHUNK && (urgent || (low && !used[j] && !l->beside)));
+    if (hold != l->held) { l->held = hold; if (!hold) l->heard = now; lv_many_hold(t->m, l, hold); } // (it wasn't silent, it was told to wait)
+  }
+  // two for more: a piece each in turn
+  on = 0;
+  for (int k = 0; k < LINES; k++) on += t->line[k].on;
+  if (urgent) return;
+  if (!two || n > 1) { t->pair = 0; return; }
+  // (slow: at its speed the rest won't be here in time, or only just. Or it's a save nobody waits behind)
+  const int slow = !g->ease && g->speed > 0 && now >= t->due && (g->held && g->need > 0 ? g->spare < -1500 || (g->lead > 4000 && g->spare < 20000 && (g->speed < g->need * 115ll / 100 || (g->spare < 4000 && g->spare + 1500 < g->lead))) : !g->held && !t->watched && !lv_net_watching);
+  Line *a = NULL;
+  for (int k = 0; k < LINES; k++) if (t->line[k].on && !t->line[k].beside && (!a || used[k])) a = &t->line[k];
+  if (slow && !t->pair && low && on == LINES && a && used[a - t->line]) { // (one's still where it was before, for nobody)
+    line_stop(&t->line[a == t->line]);
+    on--;
+  }
+  // (a piece: what one brings in two seconds, more when there's time. And enough that it isn't mostly asking)
+  int ms = !g->held ? 8000 : g->lead < 3000 ? 2000 : g->lead > 24000 ? 16000 : g->lead * 2 / 3;
+  if (ms < 6 * t->first) ms = 6 * t->first;
+  int64_t piece = (int64_t)g->speed * ms / (t->pair ? 2000 : 1000);
+  piece = (piece < 2 * CHUNK ? 2 * CHUNK : piece > 64 * CHUNK ? 64 * CHUNK : piece) / CHUNK * CHUNK;
+  if (!t->pair) {
+    if (!slow || on != 1 || !a || now < t->pair_no || a->pos + 2 * piece > (a->stop < all ? a->stop : all)) return;
+    if (!t->better && (!a->heard || t->grows || t->weight[0] < 0.6 || now - a->heard > 500000)) return;
+    t->pair = 1 + t->better; t->pair_at = now; t->pair_was = g->speed;
+    a->stop = a->pos + piece;
+    LOG("stream: two at once (%d KB/s, %d needed)\n", g->speed >> 10, g->need >> 10);
+  } else if (now < t->due) return;
+  else if (t->pair == 1 && (now - t->pair_at > 5000000 || (now - t->pair_at > 2000000 && t->sum[0] / t->weight[0] > 1.35 * t->pair_was))) {
+    t->better = t->sum[0] / t->weight[0] > 1.15 * t->pair_was; // (does it bring more?)
+    t->pair = t->better * 2;
+    LOG("stream: two at once: %d KB/s, not %d%s\n", (int)(t->sum[0] / t->weight[0]) >> 10, (int)t->pair_was >> 10, t->pair ? "" : ": one again");
+    if (!t->pair) t->pair_no = now + (60000000ull << (t->worse < 3 ? t->worse++ : 3));
+  } else if (g->held && g->lead > 45000 && g->spare > 20000) t->pair = 0;
+  if (!t->pair || on == LINES || !lv_many_room(t->m)) return;
+  // (after what's here and what's on its way)
+  int64_t p = n ? need[0] : 0;
+  pthread_mutex_lock(&bx);
+  for (int64_t was = -1; was != p;) {
+    was = p;
+    p = reach_of(q, p);
+    for (int k = 0; k < LINES; k++) { const Line *l = &t->line[k]; if (l->on && p >= l->pos && p < l->stop) p = l->stop; }
+  }
+  pthread_mutex_unlock(&bx);
+  if (p >= all) return;
+  for (int k = 0; k < LINES; k++) if (!t->line[k].on) { line_ask(&t->line[k], p, piece); t->line[k].beside = on > 0; break; }
+}
+// How fast it comes, by the last second and the last five, whichever is less; and the longest it said nothing
+static void rates(Get *t) {
+  LvGrow *g = &t->q->g;
+  const uint64_t now = now_us();
+  int on = 0;
+  for (int k = 0; k < LINES && now >= t->warm; k++) on |= t->line[k].on && t->line[k].heard && !t->line[k].held;
+  if (!t->rate_at || !on) { t->rate_at = on ? now : 0; t->rate_came = t->came; return; }
+  const double s = (double)(now - t->rate_at) / 1e6;
+  if (s < 0.2) return;
+  const double v = (double)(t->came - t->rate_came) / s, still = (double)(now - t->came_at) / 1000;
+  double least = 0;
+  for (int k = 0; k < 2; k++) {
+    const double half = k ? 5 : 1, a = s / (s + half * 1.4427); // (near enough to 1 - 2^(-s / half))
+    t->sum[k] += (v - t->sum[k]) * a; t->weight[k] += (1 - t->weight[k]) * a;
+    const double e = t->sum[k] / t->weight[k];
+    if (!k || e < least) least = e;
+  }
+  // (faster for a second and a half than it was over the last five: that's how fast it is now)
+  const double last = t->sum[0] / t->weight[0];
+  t->up = last > 1.25 * t->sum[1] / t->weight[1] ? t->up + s : 0;
+  if (t->up > 1.5) { t->sum[1] = t->sum[0]; t->weight[1] = t->weight[0]; t->up = 0; }
+  // (still getting faster: what it was before says nothing)
+  if (t->grows && least < last) least = last;
+  if (now - t->before_at >= 1000000) { t->grows = last > 1.2 * t->before; t->before = last; t->before_at = now; }
+  t->gap *= 1 - s / 20;
+  if (still > t->gap) t->gap = still;
+  g->speed = least < 1 ? 1 : least > 1e9 ? 1000000000 : (int)least;
+  g->gap = (int)t->gap;
+  t->rate_at = now; t->rate_came = t->came;
+}
+static void watch(Get *t, int yes) { // (what's fetched for later gives way: a save's, a sync's)
+  if (yes == t->tight) return;
+  t->tight = yes;
+  if (yes) __sync_fetch_and_add(&lv_net_watching, 1); else __sync_fetch_and_sub(&lv_net_watching, 1);
+}
+static int all_here(const Slot *q) { return q->g.total > 0 && q->nspans == 1 && !q->span[0].a && q->span[0].b >= q->g.total; }
+// Brings what isn't here yet from that address: 200, all of it is here; else what went wrong
+static int get_run(Get *t, LvHttp *h, volatile float *progress) {
+  Slot *q = t->q;
+  LvGrow *g = &q->g;
+  t->st = t->other = t->big = t->tries = t->pair = 0;
+  t->due = t->off = t->rate_at = 0;
+  t->m = lv_many_new(LINES);
+  if (!t->m) { snprintf(q->why, sizeof q->why, "Not enough memory"); return -1; }
+  lv_many_set_later(t->m, lv_http_later(h));
+  while (!t->st) {
+    if (t->cancel && *t->cancel) { snprintf(q->why, sizeof q->why, "Cancelled"); t->st = -1; break; }
+    if (all_here(q)) { t->st = 200; break; }
+    if (t->full || t->none) { snprintf(q->why, sizeof q->why, "%s", t->full ? "No room on the memory card" : "Not enough memory"); t->st = -1; break; }
+    // (while there's no Wi-Fi it isn't asked for: waited for, two minutes, if any of it is here)
+    if (!lv_net_online()) {
+      const uint64_t now = now_us();
+      if (!t->off) t->off = now;
+      if (!g->have || now - t->off > 120000000) { snprintf(q->why, sizeof q->why, "Offline: turn on Wi-Fi in the Vita's settings"); t->st = -1; break; }
+    } else { t->off = 0; plan(t); }
+    LvGot o;
+    if (!lv_many_running(t->m)) sceKernelDelayThread(20000);
+    else if (lv_many_next(t->m, 40, &o)) line_over(t, &o, q->why, sizeof q->why);
+    rates(t);
+    watch(t, t->watched && (!g->held || g->lead < (t->tight ? 20000 : 10000)));
+    lv_http_progress_say(progress, g->have, g->total);
+  }
+  lv_many_free(t->m);
+  t->m = NULL;
+  for (int k = 0; k < LINES; k++) { line_flush(&t->line[k]); t->line[k].on = 0; }
+  set(&t->went, NULL);
+  return t->st;
+}
+static int get_begin(Get *t) {
+  Slot *q = t->q;
+  if (q->flen) t->f = fopen(q->path, "r+b");
+  if (t->f && fseeko(t->f, (off_t)q->flen, SEEK_SET) != 0) { fclose(t->f); t->f = NULL; }
+  if (!t->f && q->flen) { // (what was there of it is gone)
+    if (q->g.held) return 0;
+    pthread_mutex_lock(&bx);
+    q->nruns = q->nspans = 0; q->flen = q->g.have = 0;
+    pthread_mutex_unlock(&bx);
+  }
+  if (!t->f) t->f = fopen(q->path, "wb");
+  if (!t->f) return 0;
+  setvbuf(t->f, NULL, _IONBF, 0); // (a chunk at a time)
+  pthread_cond_init(&t->work, NULL);
+  pthread_cond_init(&t->room, NULL);
+  for (int k = 0; k < LINES; k++) t->line[k].t = t;
+  pthread_attr_t at;
+  pthread_attr_init(&at);
+  pthread_attr_setstacksize(&at, 32 * 1024);
+  t->writes = pthread_create(&t->writer, &at, write_main, t) == 0; // (the network isn't kept waiting while the card writes. No thread: it writes itself)
+  pthread_attr_destroy(&at);
+  return 1;
+}
+static void get_end(Get *t) {
+  Slot *q = t->q;
+  if (t->writes) {
+    pthread_mutex_lock(&bx);
+    t->ending = 1;
+    pthread_cond_signal(&t->work);
+    pthread_mutex_unlock(&bx);
+    pthread_join(t->writer, NULL);
+  }
+  if (fclose(t->f) != 0) t->full = 1;
+  pthread_mutex_lock(&bx);
+  for (int k = 0; k < CHUNKS; k++) { free(q->chunk[k].b); q->chunk[k].b = NULL; q->chunk[k].state = 0; }
+  pthread_mutex_unlock(&bx);
+  pthread_cond_destroy(&t->work);
+  pthread_cond_destroy(&t->room);
+}
+
 int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile float *progress, int *slot, const char **err) {
   char url[2048], alt[2048];
   int s = *slot = slot_take(w, cancel), st = -1, now = 0, gave = 0; // (now: its address was read just now; gave: its other copy is asked for)
   if (s < 0) { if (err) *err = "The video before is still closing"; return -1; }
   Slot *q = &sl[s];
   LvGrow *g = &q->g;
-  int watched = !lv_http_later(h);
-  if (watched) __sync_fetch_and_add(&lv_net_watching, 1); // (what's fetched for later gives way: a save's, a sync's)
-  if (g->done) { st = 200; goto over; }
-  int64_t room = room_for(q);
-  for (int k = 0; k < 4; k++) {
-    if (g->total > 0 && g->have >= g->total) { st = 200; break; }
+  if (g->done) return 200;
+  Get t = {.q = q, .cancel = cancel, .watched = !lv_http_later(h)};
+  q->why[0] = 0;
+  if (err) *err = q->why;
+  watch(&t, t.watched);
+  t.most = g->have + room_for(q);
+  const int open = get_begin(&t);
+  if (!open) snprintf(q->why, sizeof q->why, "No room on the memory card");
+  for (int k = 0; k < 4 && open; k++) {
+    if (all_here(q)) { st = 200; break; }
     pthread_mutex_lock(&mx);
-    if (q->url && w->find && sceKernelGetProcessTimeWide() - q->url_at > FOUND_FOR) set(&q->url, NULL);
+    if (q->url && w->find && now_us() - q->url_at > FOUND_FOR) set(&q->url, NULL);
     snprintf(url, sizeof url, "%s", q->url ? q->url : "");
     pthread_mutex_unlock(&mx);
     if (!url[0]) {
       now = 1;
       if (!w->find) snprintf(url, sizeof url, "%s", w->file ? w->file : "");
-      else if (w->find(h, w->page, url, sizeof url, cancel, err, w->u) != 0) { st = -1; break; }
-      if (!url[0]) { if (err) *err = "The video has no address"; st = -1; break; }
+      else {
+        const char *why = NULL;
+        if (w->find(h, w->page, url, sizeof url, cancel, &why, w->u) != 0) { snprintf(q->why, sizeof q->why, "%s", why ? why : "The video's page couldn't be read"); st = -1; break; }
+      }
+      if (!url[0]) { snprintf(q->why, sizeof q->why, "The video has no address"); st = -1; break; }
       pthread_mutex_lock(&mx);
       set(&q->url, copy(url));
-      q->url_at = sceKernelGetProcessTimeWide();
+      q->url_at = now_us();
       pthread_mutex_unlock(&mx);
     }
-    int64_t from = g->have, most = from + room < MOST ? from + room : MOST;
-    lv_http_set_referer(h, w->page);
-    st = lv_http_stream_file(h, url, q->path, from, (size_t)most, cancel, progress, &g->have, &g->total, &g->ease, err);
-    lv_http_set_referer(h, NULL);
-    LOG("stream: slot %d from %lld: %d, %lld of %lld\n", s, (long long)from, st, (long long)g->have, (long long)g->total);
+    const int64_t from = g->have;
+    t.url = url; t.page = w->page;
+    st = get_run(&t, h, progress);
+    LOG("stream: slot %d from %lld: %d, %lld of %lld, %d pieces\n", s, (long long)from, st, (long long)g->have, (long long)g->total, q->nruns);
     if (st == 200 || (cancel && *cancel)) break;
     int gone = st == 403 || st == 404 || st == 410;
     if (!gone && st != -2) break; // (cut short: not its address's fault)
@@ -230,28 +846,41 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     if (!now) { pthread_mutex_lock(&mx); set(&q->url, NULL); pthread_mutex_unlock(&mx); continue; }
     if (gone && !from && !gave && w->other && w->other(url, alt, sizeof alt) == 0) {
       gave = 1;
-      pthread_mutex_lock(&mx); set(&q->url, copy(alt)); q->url_at = sceKernelGetProcessTimeWide(); pthread_mutex_unlock(&mx);
+      pthread_mutex_lock(&mx); set(&q->url, copy(alt)); q->url_at = now_us(); pthread_mutex_unlock(&mx);
       continue;
     }
     if (st != -2 || g->held) break;
-    g->have = 0; g->total = 0; // (what's there can't be added to: from its start)
+    // (what's there can't be added to: from its start)
+    pthread_mutex_lock(&bx);
+    drain(&t);
+    q->nruns = q->nspans = 0; q->flen = q->index = 0;
+    g->have = g->total = 0;
+    pthread_mutex_unlock(&bx);
+    fseeko(t.f, 0, SEEK_SET);
   }
-over:
-  if (watched) __sync_fetch_and_sub(&lv_net_watching, 1);
+  if (open) get_end(&t);
+  if (st == 200 && t.full) { st = -1; snprintf(q->why, sizeof q->why, "No room on the memory card"); }
+  watch(&t, 0);
   pthread_mutex_lock(&mx);
   // (stopped because nobody wants it now: no more comes for the moment, but it isn't failed. A player
   //  just opened on what's there waits for the rest to go on)
-  if (st != 200 && !(cancel && *cancel)) g->failed = 1;
+  if (st != 200 && !(cancel && *cancel)) { g->speed = g->gap = 0; g->failed = open && !t.full && !t.big && !t.none ? 2 : 1; }
   if (st != 200) { q->busy = 0; pthread_cond_broadcast(&cv); }
   pthread_mutex_unlock(&mx);
+  pthread_mutex_lock(&bx);
+  pthread_cond_broadcast(&news);
+  pthread_mutex_unlock(&bx);
   return st;
 }
 void lv_stream_checked(int s, int ok) {
   if (s < 0 || s >= SLOTS) return;
   pthread_mutex_lock(&mx);
-  if (ok) { __sync_synchronize(); sl[s].g.done = 1; sl[s].g.hurry = 1; }
+  if (ok) { __sync_synchronize(); sl[s].g.done = 1; }
   else { sl[s].g.failed = 1; set(&sl[s].key, NULL); sl[s].used = 0; }
   sl[s].busy = 0;
   pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mx);
+  pthread_mutex_lock(&bx);
+  pthread_cond_broadcast(&news);
+  pthread_mutex_unlock(&bx);
 }

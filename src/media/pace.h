@@ -99,20 +99,3 @@ static inline int lv_pace_samples(int64_t num, int64_t den) {
   int64_t whole = (num + den / 2) / den, off = num - whole * den;
   return whole >= 10 && whole <= 60 && (off < 0 ? -off : off) * 5000 <= num ? 48048 : 48000;
 }
-
-// How much of a download is waited for before playing (on), in ms of the video: just enough when it
-// comes faster than it plays; when it comes slower, enough to play a good while before the next wait
-// (three seconds each time meant stopping every few), but never much over a quarter of a minute of waiting.
-//   again: it ran dry while playing (0: the start, or a seek)
-//   per100: how fast it comes, in percent of how fast it plays (0: not known yet)
-//   left: what's left to play, ms (0: not known)
-static inline int lv_wait_need_ms(int again, int per100, int64_t left) {
-  int need = again ? 3000 : 1500;
-  if (per100 <= 0) return need;
-  if (per100 >= 150) return again ? 1500 : 800;
-  if (per100 >= 100) return need;
-  int64_t all = left > 0 ? left * (100 - per100) / 100 * 11 / 10 : 12000, in15 = 15000LL * per100 / 100;
-  if (all > in15) all = in15;
-  if (all > 12000) all = 12000;
-  return all > need ? (int)all : need;
-}

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # A site for tests/net_test.c on this PC, with the faults real ones have: stand_in.py PORT
 # Every file is /WHAT/N/NAME: N bytes, each worked out from its place, so a wrong or missing one shows.
-# NAME counts the requests for that file (each test has its own). /sent/0/PATH says how many bytes of it went out.
-import socketserver, sys, threading, time
+# NAME counts the requests for that file (each test has its own). /sent/0/PATH says how many bytes of it went out,
+# /opened/0/ how many connections there have been.
+import select, socketserver, sys, threading, time
 
-asked, sent, lock = {}, {}, threading.Lock()
+asked, sent, going, opened, lock = {}, {}, {}, [0], threading.Lock()
 BLOCK = bytes((i * 167 + (i >> 8) * 31 + 7) & 255 for i in range(65536))
 
 
@@ -20,6 +21,9 @@ def piece(a, b):  # (bytes a to b, b not counted in: a block's every byte shifte
 
 class Site(socketserver.StreamRequestHandler):
     def handle(self):
+        with lock:
+            opened[0] += 1
+        self.deaf = False
         try:
             while self.one():
                 pass
@@ -41,8 +45,11 @@ class Site(socketserver.StreamRequestHandler):
             k, v = l.split(":", 1)
             hd[k.lower()] = v.strip()
         path = line[1].decode()
-        if path.startswith("/sent/0/"):
-            s = b"%d" % sent.get(path[7:], 0)
+        if self.deaf:  # (gone, and nobody told whoever's at the other end)
+            self.rfile.read(1)
+            return False
+        if path.startswith("/sent/0/") or path.startswith("/opened/0/"):
+            s = b"%d" % (sent.get(path[7:], 0) if path[1] == "s" else opened[0])
             self.head(200, "Content-Length: %d" % len(s))
             self.wfile.write(s)
             return True
@@ -73,10 +80,19 @@ class Site(socketserver.StreamRequestHandler):
             self.head(302, "Location: /plain/%s/%s" % (size, path.rsplit("/", 1)[1] + "-to"), "Content-Length: 5")
             self.wfile.write(b"moved")
             return True
-        if what == "missing" or (what == "expired" and t > 1):
+        if what == "moves":  # (to somewhere else each time)
+            self.head(302, "Location: /once/%s/%s-to%d" % (size, path.rsplit("/", 1)[1], t), "Content-Length: 5")
+            self.wfile.write(b"moved")
+            return True
+        if what == "missing" or (what in ("expired", "once") and t > 1):
             self.head(404 if what == "missing" else 403, "Content-Length: 900")
             self.wfile.write(b"<html>" * 150)
             return True
+        if what == "wait" and t == 1:
+            self.head(429, "Content-Length: 4", "Retry-After: 2")
+            self.wfile.write(b"wait")
+            return True
+        self.deaf = what == "deaf"
         if what == "busy" and t in (2, 3):
             self.head(503, "Content-Length: 4", "Connection: close")
             self.wfile.write(b"busy")
@@ -90,7 +106,7 @@ class Site(socketserver.StreamRequestHandler):
             return True
         if what == "short" and rng:
             b = min(b, a + 300000)
-        ranged = rng and what != "whole"
+        ranged = rng and what not in ("whole", "nosize", "slowwhole")
         if not ranged:
             a, b = 0, n
         cut = {"cut": 1 if t <= 3 else 0, "expired": 1, "busy": t == 1, "other": t == 1, "whole": t == 1, "nosize": t == 1, "cookie": t == 1, "dead": 1}.get(what, 0)
@@ -102,17 +118,48 @@ class Site(socketserver.StreamRequestHandler):
             lines.append("Connection: close")
         if what == "dead" and t > 1:
             return False
+        if what == "one":  # (one at a time, and no more)
+            with lock:
+                many = going[path] = going.get(path, 0) + 1
+            for _ in range(10):  # (the one before may just have been let go of: a site sees that within a round trip)
+                if many > 1:
+                    time.sleep(0.01)
+                    with lock:
+                        many = going[path]
+            if many > 1:
+                with lock:
+                    going[path] -= 1
+                self.head(403, "Content-Length: 3")
+                self.wfile.write(b"one")
+                return True
+        try:
+            return self.send(what, path, t, ranged, lines, a, b, n, cut, drip)
+        finally:
+            if what == "one":
+                with lock:
+                    going[path] -= 1
+
+    def send(self, what, path, t, ranged, lines, a, b, n, cut, drip):
         self.head(206 if ranged else 200, *lines)
         end = a + (b - a) * 2 // 5 if cut else b
         slow = a + (b - a) * 2 // 5 if drip else end
+        mute = a + (b - a) * 2 // 5 if what == "mute" and t == 1 else n + 1
         while a < end:
-            m = min(end, a + (65536 if a < slow else 50))
-            self.wfile.write(piece(a, m))
+            if a >= mute:  # (nothing more, and nothing said: until it's let go of)
+                self.rfile.read(1)
+                return False
+            m = min(end, mute, a + (65536 if a < slow else 50))
+            out = piece(a, m)
+            if what == "mp4" and a < 24:  # (its index after everything else: the last 100000 bytes)
+                out = ((16).to_bytes(4, "big") + b"ftypisom\0\0\0\0" + (n - 100016).to_bytes(4, "big") + b"mdat")[a:] + out[24 - a:]
+            self.wfile.write(out)
             with lock:
                 sent[path] = sent.get(path, 0) + m - a
             a = m
-            if what == "slow":
+            if what in ("slow", "once", "one", "mp4", "slowwhole"):
                 time.sleep(0.02)
+            if what == "one" and select.select([self.connection], [], [], 0)[0]:  # (let go of)
+                return False
             elif a >= slow and drip:
                 time.sleep(0.005)
         self.wfile.flush()

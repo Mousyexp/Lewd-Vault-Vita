@@ -14,6 +14,7 @@ int lv_net_online(void); // 1 when connected (Wi-Fi)
 const char *lv_net_ca_status(void);
 // The bytes of the transfer that reports through progress: how far, and of how many (0: not known)
 void lv_http_progress_bytes(volatile float *p, int64_t *now, int64_t *total);
+void lv_http_progress_say(volatile float *p, int64_t now, int64_t total); // (by whoever counts them itself)
 // Clear any recorded progress entry for p (both byte counters and *p itself).
 void lv_http_progress_reset(volatile float *p);
 // Connections are shared by all of them: each request is given one that's open to where it goes, if there
@@ -22,6 +23,7 @@ void lv_http_progress_reset(volatile float *p);
 typedef struct LvHttp LvHttp; // (who asks: one for each thread)
 LvHttp *lv_http_new(void);
 void lv_http_set_referer(LvHttp *h, const char *url); // (sent with each request until set again; NULL or "": none)
+int lv_http_passing(const LvHttp *h); // (what went wrong with its last one may be over in a while: no way through to the site, or it's too busy)
 // All it fetches or sends from now on is for later (a save, a sync): it gives way, a quarter of a megabyte
 // a second at most, while a video that's being watched is still coming over the same Wi-Fi.
 void lv_http_set_later(LvHttp *h, int on);
@@ -31,25 +33,16 @@ void lv_http_free(LvHttp *h);
 // (A connection nobody has used for a minute is closed: each is a socket, its TLS state and its buffers.)
 void lv_net_close(void); // every one that's idle, now
 int lv_net_idle(const char *url); // how many threads could ask there this moment on a connection that's open already
+// After the Vita wakes up: no connection from before is used again.
+void lv_net_reset(void);
 // GET into memory (malloc'd, NUL-terminated). Returns the HTTP status (200...), or -1 when nothing
 // came back; *err gets a short reason. Stops at max bytes, or when *cancel turns non-zero;
 // *progress (0..1) follows the download when the size is known.
-// The same into a file (big videos never have to fit in memory); *n gets its size.
-int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, size_t max, volatile int *cancel,
-                     volatile float *progress, const char **err);
-// The same, straight into path while *have (bytes on the card) and *total (the whole, once the answer
-// says) are kept up to date: for a video played while it downloads. from: the bytes of it there already
-// (the rest is added to them). 200: all of it is there, -2: what's there can't be added to (another file
-// by now, or it's gone), else as lv_http_get. Broken off, it's picked up again where it stopped, for up
-// to minutes. As long as *ease (or NULL) it comes at half a megabyte a second at most.
-int lv_http_stream_file(LvHttp *h, const char *url, const char *path, int64_t from, size_t max, volatile int *cancel,
-                        volatile float *progress, volatile int64_t *have, volatile int64_t *total, volatile int *ease, const char **err);
-// Bytes from-to of a file (both counted in), into memory (malloc'd): 206 when they came.
-int lv_http_get_part(LvHttp *h, const char *url, int64_t from, int64_t to, uint8_t **out, size_t *n, volatile int *cancel, const char **err);
-// After the Vita wakes up: no connection from before is used again.
-void lv_net_reset(void);
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,
                 volatile float *progress, const char **err);
+// The same into a file (big ones never have to fit in memory); *n gets its size.
+int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, size_t max, volatile int *cancel,
+                     volatile float *progress, const char **err);
 
 // A request with a method, headers and a body (Google Drive's API). The body is in memory, or a piece
 // of a file (uploads in parts); the answer's Location header can be kept (resumable uploads).
@@ -67,8 +60,8 @@ typedef struct {
 } LvReq;
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err);
 // The answer into a file, all of it (200) or as much as came: *n, in and out, is how much of it is there
-// already. Broken off, it's picked up where it stopped, as lv_http_stream_file does (-2: this can't be
-// added to what's there).
+// already. Broken off, it's picked up where it stopped, for up to minutes (-2: this can't be added to
+// what's there: another file by now, or it's gone).
 int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
                      volatile float *progress, const char **err);
 
@@ -78,7 +71,14 @@ int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *pa
 // A site that says it's too many is asked one at a time for a while. What answers 429 or 5xx is asked for
 // once more after a second, as lv_http_get does.
 typedef struct LvMany LvMany;
-typedef struct { void *tag; int st; uint8_t *b; size_t n; char err[96]; } LvGot; // (st: as lv_http_get; b malloc'd, NUL-terminated, or NULL)
+typedef struct {
+  void *tag;
+  int st;               // (as lv_http_get)
+  uint8_t *b; size_t n; // (malloc'd, NUL-terminated, or NULL)
+  char err[96];
+  int again, wait;      // (it broke, or was too busy: worth asking once more; in how many seconds, when it said)
+  int other;            // (a part of a file: not the one asked for)
+} LvGot;
 LvMany *lv_many_new(int most); // (four at most)
 void lv_many_free(LvMany *m);  // (what's under way is let go of)
 void lv_many_set_later(LvMany *m, int on);
@@ -90,3 +90,20 @@ int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, vol
 int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag);
 // 1 and one of them, over; 0: none yet, after ms at most (sooner when there's room for another).
 int lv_many_next(LvMany *m, int ms, LvGot *g);
+void lv_many_stop(LvMany *m, const void *tag); // (that one's let go of: lv_many_next won't tell of it)
+
+// A big file, its bytes handed over as they come, on the thread that's in lv_many_next: from `from` on, up to
+// `to` (not counted in; 0: to its end).
+//   begins: before the first of them: where they are from, how long the whole file is (0: it isn't said),
+//           whether the site sends parts of files (part 0: it sent all of it, from its start) and the address
+//           it went on to. 0: not wanted after all
+//   comes: the next n of them. 0: that's enough, it's broken off
+// While *ease (or NULL) they come at half a megabyte a second at most. st then: 206 (200: a whole file).
+typedef struct {
+  int (*begins)(void *u, int64_t at, int64_t all, int part, const char *url);
+  int (*comes)(void *u, const uint8_t *b, size_t n);
+  void *u;
+  volatile int *ease;
+} LvFlow;
+int lv_many_flow(LvMany *m, const char *url, const char *referer, int64_t from, int64_t to, const LvFlow *f, volatile int *cancel, void *tag); // (as lv_many_add; f is the caller's, there until it's over)
+void lv_many_hold(LvMany *m, const void *tag, int on); // (nothing more of it for now; its connection stays open. comes may be called in here as it goes on)

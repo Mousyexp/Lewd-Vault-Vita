@@ -279,13 +279,23 @@ int lv_append(const char *path, const uint8_t *key, const void *data, size_t n) 
   return fclose(f) == 0 ? 0 : -1;
 }
 
+static long file_tell(void *f, uint64_t at, uint8_t *b, size_t n) {
+  (void)at;
+  const size_t got = fread(b, 1, n, f);
+  return got || !ferror((FILE *)f) ? (long)got : -1; // (a read that failed part way: not a shorter copy said to be whole)
+}
 int lv_copy_file(const char *from, const char *to, const uint8_t *key) {
   FILE *a = lv_fopen_big(from, "rb");
   if (!a) return -1;
+  const int r = lv_copy_told(file_tell, a, to, key);
+  fclose(a);
+  return r;
+}
+int lv_copy_told(LvTell tell, void *u, const char *to, const uint8_t *key) {
   char tmp[1100];
   snprintf(tmp, sizeof tmp, "%s.part", to);
   FILE *b = lv_fopen_big(tmp, "wb");
-  if (!b) { fclose(a); return -1; }
+  if (!b) return -1;
   int ok = 1;
   uint8_t nonce[12], small_buf[4096];
   size_t bsz = 128 * 1024, head = 0;
@@ -298,8 +308,9 @@ int lv_copy_file(const char *from, const char *to, const uint8_t *key) {
     head = 16;
   }
   uint64_t at = 0;
-  size_t n;
-  while (ok && ((n = fread(buf + head, 1, bsz - head, a)) > 0 || head)) {
+  for (long k; ok && ((k = tell(u, at, buf + head, bsz - head)) != 0 || head);) {
+    if (k < 0) { ok = 0; break; }
+    const size_t n = (size_t)k;
     if (key) lv_chacha20_xor(key, nonce, at, buf + head, n);
     ok &= fwrite(buf, 1, head + n, b) == head + n;
     at += n;
@@ -307,8 +318,6 @@ int lv_copy_file(const char *from, const char *to, const uint8_t *key) {
     if (lv_file_rest) lv_file_rest(n);
   }
   if (buf != small_buf) free(buf);
-  ok &= !ferror(a); // (a read that failed part way: not a shorter copy said to be whole)
-  fclose(a);
   ok &= fclose(b) == 0;
   if (!ok) { remove(tmp); return -1; }
   remove(to);

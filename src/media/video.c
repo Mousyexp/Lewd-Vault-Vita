@@ -23,6 +23,7 @@
 // Either way the file is read through our own reader (lvcrypt.h), so an Untraceable vault's videos
 // are decrypted as they play and never written out plain.
 #include "video.h"
+#include "ahead.h"
 #include "avc_four.h"
 #include "h264_sps.h"
 #include "pace.h"
@@ -121,6 +122,7 @@ struct LvVideo {
   volatile int64_t io_pos;
   int vs, as;
   int64_t t0;                // (the file's own first time, ms: one that doesn't start at 0 plays from there)
+  int64_t pics_ms;           // (how long its pictures go on, 0: not known. Its sound can be longer)
   int64_t loop_at, loop_len; // (a looping video is read round and round without a stop, its times going on: where this round started, how long one is)
   volatile int eof;          // (read to the end)
   volatile int ended;        // (...and all of it played)
@@ -196,21 +198,22 @@ struct LvVideo {
   int sws_w, sws_h, sws_ow, sws_oh, sws_fmt;
   // ---- a file still being downloaded (lv_video_open_growing): reads wait for its bytes ----
   LvGrow *grow;
-  // (where in the file its times are, from its index: how far a number of bytes goes)
-  int64_t place_pos[256];
-  int32_t place_ms[256];
-  int nplace;
   SceUID gfd;
-  int in_seek;               // (the reader's looking for a place asked for)
+  LvPlaces pl[2];            // (where in the file its times are: the whole video's, or (two) the pictures' and the sound's)
+  int placed, two;           // (known from its index; else pl[0] goes by what's been read and how long it all is)
+  int64_t rd_at[2], read_ms; // (up to where the pictures and the sound have been read; the time of what was read last)
+  LvAhead ahead;             // (how long what's here lasts...
+  int64_t ahead_at;          //  ...looked at then)
+  int64_t seek_by;           // (looking for a place in a file whose index has yet to come: until then it isn't broken off, 0: not now)
   volatile int starved;      // (the reader waiting on the download's next bytes; it reads ahead, so mostly with plenty still to play)
-  int64_t spd_at, spd_have;  // (how fast it comes, measured every second and a half...
-  int spd_per100;            //  ...in percent of how fast the video plays; 0 not known yet)
   // ---- the clock held still while there's too little to play (sw_hold_*): at the start and after a
   //      seek, until its first picture is decoded and some sound is in; a download the playing caught
   //      up with, until enough is in again ("Buffering"); and while the bar is dragged. Playing each
   //      scrap as it came made stop-start sound and a stuttering picture ----
   volatile int hold;
-  int hold_again;            // (it had run dry while playing)
+  int hold_again;            // (so many times it has run dry while playing, since it began or was sought)
+  int64_t hold_spare;        // (how it stood as the wait for the download began (LvAhead's), and how near its end is by now, in percent)
+  volatile int hold_pct;
   volatile int buffering;    // (what the screen's told: a hold on the download, or one taking a moment)
   int64_t hold_since, hold_moved, hold_have; // (when it began; when anything last changed, and the download's bytes then)
   int hold_ring, hold_vq, hold_qn;
@@ -429,45 +432,25 @@ static vita2d_texture *av_frame(LvVideo *v) {
 
 static const AVRational MS = {1, 1000};
 // The bytes at `pos` of a file still being downloaded, up to n: waited for until there are some (all:
-// until all n are there, as the system player wants them). 0: past its end; -1: the wait given up
-// (closing, or a seek asked for meanwhile, which is done first).
+// until all n are there, as the system player wants them). 0: past its end, or no more will come; -1: the
+// wait given up (closing, or a seek asked for meanwhile, which is done first).
 static int grow_read(LvVideo *v, uint8_t *buf, int64_t pos, int n, int all) {
   LvGrow *g = v->grow;
-  int64_t have, had = 0;
-  for (int waits = 0;; waits++) {
-    int over = g->done || g->failed;
-    const uint8_t *tail = g->tail;
-    __sync_synchronize(); // (the last bytes are counted before it's said to be done; the tail's place before the tail)
-    have = g->have;
-    int64_t in = pos - g->tail_from;
-    if (have <= pos && tail && in >= 0 && in < g->tail_n) { // (its end, fetched ahead when the MP4's index is there)
-      if (n > g->tail_n - in) n = (int)(g->tail_n - in);
-      memcpy(buf, tail + in, (size_t)n);
-      v->starved = 0;
-      return n;
-    }
-    if (over || have >= pos + (all ? n : 1) || !v->run || g->stop || (v->sw && v->seek_ver != v->seek_seen)) break;
+  int got = 0;
+  for (;;) {
+    const int over = lv_grow_over(g);
+    __sync_synchronize(); // (the last bytes are here before it's said that they are)
+    const int k = g->read(g, v->gfd, pos + got, buf + got, n - got);
+    if (k < 0) { v->starved = 0; return got ? got : -1; }
+    got += k;
+    if (got == n || (got && !all) || over || (g->total > 0 && pos + got >= g->total)) break;
+    if (!v->run || g->stop || (v->sw && v->seek_ver != v->seek_seen && !v->seek_by) || (v->seek_by && now_us() > v->seek_by)) { v->starved = 0; return got ? got : -1; }
+    if (k) continue;
     v->starved = 1;
-    if (!waits) had = have;
-    if (pos > have + 64 * 1024) {
-      // (far past what's there, and at this speed more than a second and a half away: brought first)
-      // (not on the system player's own threads: their stacks are small)
-      if (waits == 20 && v->sw && g->bring && !tail && (pos - have) / 5 > have - had) {
-        g->hurry = 0;
-        __sync_synchronize();
-        if (v->run && !g->stop && !g->done && v->seek_ver == v->seek_seen) g->bring(g, pos, &g->hurry);
-        continue;
-      }
-      if (v->in_seek && waits > 100) { have = 0; break; } // (a WebM's table of times, looked for at the first seek only: nobody brought it, and it goes by the places it has read)
-    }
-    sceKernelDelayThread(15000);
+    g->wait(g, pos + got, 500);
   }
   v->starved = 0;
-  if (!v->run || g->stop) return -1;
-  if (have <= pos) return g->done || g->failed || !have ? 0 : -1;
-  if (n > have - pos) n = (int)(have - pos);
-  int r = sceIoPread(v->gfd, buf, (SceSize)n, (SceOff)pos);
-  return r < 0 ? -1 : r;
+  return got;
 }
 static int io_read(void *p, uint8_t *buf, int n) {
   LvVideo *v = p;
@@ -656,71 +639,97 @@ static void sw_hold_begin(LvVideo *v, int kind) {
   v->hold_since = v->hold_moved = now_us();
   v->hold_ring = v->ring_n; v->hold_vq = v->vq_n; v->hold_qn = v->pic_qn;
   v->hold_have = v->grow ? v->grow->have : 0;
+  v->hold_spare = INT64_MIN;
+  v->hold_pct = 0;
 }
 static void sw_hold_end(LvVideo *v) {
   if (v->hold && !v->paused) v->wall_start = v->played_at = now_us(); // (on from where it stopped)
   v->hold = HOLD_NONE;
   v->buffering = 0;
 }
-// Where the times are in the file (at opening, before the threads: the index is theirs after): up to
-// 256 places along it, each with how far the file must be there to be played up to it, sound and all.
-// None for a file whose index says it of a part only (an MP4 in fragments, a WebM).
-static void grow_places(LvVideo *v) {
-  AVStream *st = v->fmt->streams[v->vs], *as = v->as >= 0 ? v->fmt->streams[v->as] : NULL;
-  int n = avformat_index_get_entries_count(st), m = n < 256 ? n : 256;
-  int64_t far = 0, first = st->start_time != AV_NOPTS_VALUE ? av_rescale_q(st->start_time, st->time_base, MS) : 0;
-  if (n < 16) return;
+// Where the times are in the file, from its index (the reader's): of the whole video, or, where its sound is
+// far from its pictures in the file, of each by itself. An index of a part only (an MP4 in fragments, a WebM
+// whose table of times hasn't been read yet) isn't enough.
+static int64_t entry_ms(const LvVideo *v, const AVStream *st, const AVIndexEntry *e) { return av_rescale_q(e->timestamp, st->time_base, MS) - v->t0; }
+static int places_of(LvVideo *v, AVStream *st, AVStream *with, LvPlaces *p, int64_t *apart) {
+  const int n = avformat_index_get_entries_count(st), m = n < LV_PLACES ? n : LV_PLACES;
+  int64_t far = 0;
+  if (n < 2) return 0;
   for (int k = 0; k < m; k++) {
     const AVIndexEntry *e = avformat_index_get_entry(st, (int)((int64_t)(n - 1) * k / (m - 1)));
-    if (!e) return;
+    if (!e) return 0;
     if (e->pos + e->size > far) far = e->pos + e->size;
-    int a = as ? av_index_search_timestamp(as, av_rescale_q(e->timestamp, st->time_base, as->time_base), AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY) : -1;
-    const AVIndexEntry *ae = a >= 0 ? avformat_index_get_entry(as, a) : NULL;
-    if (ae && ae->pos + ae->size > far) far = ae->pos + ae->size;
-    v->place_pos[k] = far;
-    v->place_ms[k] = (int32_t)(av_rescale_q(e->timestamp, st->time_base, MS) - (first > 500 ? first : 0));
+    const int a = with ? av_index_search_timestamp(with, av_rescale_q(e->timestamp, st->time_base, with->time_base), AVSEEK_FLAG_BACKWARD | AVSEEK_FLAG_ANY) : -1;
+    const AVIndexEntry *w = a >= 0 ? avformat_index_get_entry(with, a) : NULL;
+    if (w && llabs(w->pos - e->pos) > *apart) *apart = llabs(w->pos - e->pos);
+    if (w && w->pos + w->size > far) far = w->pos + w->size;
+    p->pos[k] = far;
+    p->ms[k] = (int32_t)entry_ms(v, st, e);
   }
-  if (v->place_ms[m - 1] >= (int64_t)v->duration * 9 / 10) v->nplace = m;
+  if (p->ms[m - 1] < (int64_t)v->duration * 9 / 10) return 0;
+  p->ms[m - 1] = (int32_t)v->duration; // (with the last of it here, it plays to its end)
+  p->n = m;
+  return 1;
 }
-// (how far the file's first `pos` bytes go, in ms. Without an index, by their share of the whole)
-static int64_t grow_time(const LvVideo *v, int64_t pos) {
-  int64_t total = v->grow->total, dur = (int64_t)v->duration;
-  int lo = 0, hi = v->nplace - 1;
-  if (hi < 1) return total > 0 && dur ? (int64_t)((double)(pos < total ? pos : total) * (double)dur / (double)total) : 0;
-  if (pos < v->place_pos[0]) return 0;
-  if (pos >= v->place_pos[hi]) return dur > v->place_ms[hi] ? dur : v->place_ms[hi];
-  while (lo + 1 < hi) { int m = (lo + hi) / 2; if (v->place_pos[m] <= pos) lo = m; else hi = m; }
-  int64_t a = v->place_pos[lo], b = v->place_pos[hi];
-  return v->place_ms[lo] + (b > a ? (int64_t)((double)(pos - a) * (v->place_ms[hi] - v->place_ms[lo]) / (double)(b - a)) : 0);
+static void grow_places(LvVideo *v) {
+  AVStream *st = v->fmt->streams[v->vs], *as = v->as >= 0 ? v->fmt->streams[v->as] : NULL;
+  LvPlaces *p = calloc(2, sizeof *p);
+  int64_t apart = 0, none = 0;
+  if (!p) return;
+  const int ok = v->duration && places_of(v, st, as, &p[0], &apart);
+  // (more than a few seconds of the file between a picture and its sound: each read, and fetched, by itself)
+  const int two = ok && apart > 2 << 20 && apart > lv_places_pos(&p[0], (int64_t)v->duration) / (int64_t)(v->duration / 4000 + 1) && places_of(v, st, NULL, &p[0], &none) && places_of(v, as, NULL, &p[1], &none);
+  pthread_mutex_lock(&v->mx);
+  if (ok) {
+    memcpy(v->pl, p, sizeof v->pl);
+    v->two = two;
+    v->placed = 1;
+    if (two) for (int k = 0; k < 2; k++) { const AVIndexEntry *e = avformat_index_get_entry(k ? as : st, 0); v->rd_at[k] = e ? e->pos : 0; }
+  }
+  pthread_mutex_unlock(&v->mx);
+  free(p);
+  if (ok) LOG("sw: its index: %d places%s\n", v->pl[0].n, two ? ", the sound far from the pictures" : "");
 }
-// (how fast the download comes, in percent of how fast it plays: over the last few seconds)
-static void grow_speed(LvVideo *v, int64_t t) {
-  int64_t have = v->grow->have;
-  if (!v->spd_at) { v->spd_at = t; v->spd_have = have; return; }
-  if (t - v->spd_at < 1500000 || !v->duration) return;
-  int64_t p = (grow_time(v, have) - grow_time(v, v->spd_have)) * 100000 / (t - v->spd_at);
-  int now = p > 1000 ? 1000 : p < 1 ? 1 : (int)p;
-  v->spd_per100 = v->spd_per100 ? (v->spd_per100 * 2 + now) / 3 : now;
-  v->spd_at = t; v->spd_have = have;
-}
-// (how much of a download there is to play on with, in ms: what's read, and what's on the card past there)
-static int64_t grow_ahead(const LvVideo *v, int audio) {
-  int64_t ms = audio ? v->ring_n / 48 : (int64_t)(v->vq_n + v->pic_qn) * 33, have = v->grow->have, at = v->io_pos;
-  return have > at ? ms + grow_time(v, have) - grow_time(v, at) : ms;
+// (how long what's here of a download lasts from where it plays: the download's told too. Under v->mx)
+static void sw_look(LvVideo *v, int64_t t) {
+  LvGrow *g = v->grow;
+  LvAhead *a = &v->ahead;
+  const int64_t dur = (int64_t)v->duration, all = g->total, at[2] = {v->two ? v->rd_at[0] : v->io_pos, v->rd_at[1]};
+  v->ahead_at = t;
+  if (!dur || all <= 0) *a = (LvAhead){.lead = by_sound(v) ? v->ring_n / 48 : (v->vq_n + v->pic_qn) * 33, .left = INT64_MAX}; // (how long it is isn't known: what's been read of it)
+  else {
+    if (!v->placed) { // (by what's been read of it: from there on evenly)
+      LvPlaces *p = &v->pl[0];
+      p->n = 1; p->pos[0] = p->ms[0] = 0;
+      if (v->read_ms > 0 && v->read_ms < dur && v->io_pos > 0 && v->io_pos < all) { p->pos[1] = v->io_pos; p->ms[1] = (int32_t)v->read_ms; p->n = 2; }
+      p->pos[p->n] = all; p->ms[p->n++] = (int32_t)dur;
+    }
+    lv_ahead_look(a, g, v->pl, v->two, at, sw_clock(v) - v->loop_at, dur, v->speed);
+  }
+  a->again = v->hold_again;
+  a->waited = v->hold ? (int)((t - v->hold_since) / 1000) : 0;
+  g->lead = a->lead > 1000000000 ? 1000000000 : (int)a->lead;
+  g->spare = a->spare > 1000000000 ? 1000000000 : a->spare < -1000000000 ? -1000000000 : (int)a->spare;
+  g->later = a->later;
+  g->need = a->need;
 }
 // The sound thread's, before each block, under v->mx: a hold begun when a download's caught up with,
 // and ended once there's enough to go on with
 static void sw_hold_check(LvVideo *v) {
-  const LvGrow *g = v->grow;
-  int coming = g && !g->done && !g->failed, audio = by_sound(v) && !v->mute;
+  LvGrow *g = v->grow;
+  int coming = g && !lv_grow_over(g) && !(g->total > 0 && g->have >= g->total), audio = by_sound(v) && !v->mute;
   int64_t t = now_us();
-  if (coming) grow_speed(v, t);
+  if (coming && t - v->ahead_at > (v->hold ? 40000 : 250000)) sw_look(v, t);
   if (!v->hold) {
-    // (nothing left to play and the reader waiting on the download)
-    if (coming && v->starved && !v->paused && !v->eof && v->seek_to < 0 && (audio ? v->ring_n < GRAIN : !v->pic_qn && !v->vq_n)) {
-      v->hold_again = 1;
+    // (nothing left to play, of its sound or of its pictures, and the reader waiting on the download: both
+    //  stop together. The pictures stood still while the sound left was played, and were behind it after)
+    const int no_sound = audio && v->ring_n < GRAIN, no_pics = !v->pic_qn && !v->vq_n && !v->vbusy && (!audio || !v->pics_ms || sw_clock(v) - v->loop_at < v->pics_ms - 200);
+    if (coming && v->starved && !v->paused && !v->eof && v->seek_to < 0 && (no_sound || no_pics)) {
+      v->hold_again++;
       v->landed = v->pic_qn;
       sw_hold_begin(v, HOLD_NET);
+      sw_look(v, t);
+      LOG("sw: run dry at %lld ms (%d times), %d KB/s\n", (long long)sw_clock(v), v->hold_again, g->speed >> 10);
     }
     return;
   }
@@ -728,6 +737,7 @@ static void sw_hold_check(LvVideo *v) {
     v->buffering = 0;
     if (t - v->scrub_at < 1500000) return;
     v->hold = coming ? HOLD_NET : HOLD_START;
+    if (g) g->look = 0;
   }
   if (v->starved || v->paused || v->ring_n != v->hold_ring || v->vq_n != v->hold_vq || v->pic_qn != v->hold_qn || (coming && g->have != v->hold_have)) {
     v->hold_moved = t; v->hold_ring = v->ring_n; v->hold_vq = v->vq_n; v->hold_qn = v->pic_qn; v->hold_have = coming ? g->have : 0;
@@ -737,18 +747,24 @@ static void sw_hold_check(LvVideo *v) {
   //  first, a key frame, takes as long as several. And some sound, unless there's none for a good while)
   int full = v->eof || vq_full(v) || (audio && v->ring_n >= v->ring_cap - GRAIN), idle = full && !v->vq_n && !v->vbusy;
   int picture = (v->landed >= (v->hw || v->npic < SHOWN + 3 ? 1 : v->npic < SHOWN + 6 ? 3 : 5) && v->pic_front >= 0 && !v->pos_stale) || idle, pics = v->vq_n + v->pic_qn, enough = full || !audio || v->ring_n >= 200 * 48;
-  if (v->hold == HOLD_NET && coming) {
-    int need = lv_wait_need_ms(v->hold_again, v->spd_per100, v->duration ? (int64_t)v->duration - sw_clock(v) : 0);
-    enough = grow_ahead(v, audio) >= need && (full || (audio ? v->ring_n >= (need < 3000 ? need : 3000) * 48 || pics >= 200 : pics >= 30));
-  }
-  int over = (picture && enough) || v->failed || t - v->hold_moved > 2000000        // (stuck: played as it is)
+  // (and enough of it here to go on with: ahead.h. While there isn't, it waits, however long nothing comes: the
+  //  second or so there is would only be played to stop again)
+  const int far = v->hold == HOLD_NET && coming && !lv_ahead_enough(&v->ahead);
+  int over = (picture && enough && !far) || v->failed || (!far && t - v->hold_moved > (coming ? 3000000 : 2000000)) // (stuck: played as it is)
           || (v->hold == HOLD_START && t - v->hold_since > 4000000);
   if (over) {
     if (audio && v->ring_n < GRAIN && pics) v->mute = 1; // (pictures and no sound for them: in silence)
+    if (g && v->hold == HOLD_NET) LOG("sw: goes on after %d ms, with %d ms here, %d KB/s of %d\n", (int)((t - v->hold_since) / 1000), (int)v->ahead.lead, g->speed >> 10, g->need >> 10);
     sw_hold_end(v);
-  } else v->buffering = (v->hold == HOLD_NET && coming) || t - v->hold_since > 400000;
+    return;
+  }
+  v->buffering = (v->hold == HOLD_NET && coming) || t - v->hold_since > 400000;
+  if (v->hold == HOLD_NET && coming) { // (how near that is, for the ring over the picture: it only ever goes up)
+    if (v->hold_spare == INT64_MIN && v->ahead.speed > 0) v->hold_spare = v->ahead.spare;
+    const int pct = (int)(100 * lv_ahead_share(&v->ahead, v->hold_spare == INT64_MIN ? v->ahead.spare : v->hold_spare));
+    if (pct > v->hold_pct) v->hold_pct = pct > 99 ? 99 : pct;
+  }
 }
-
 static void *sw_sound_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 2); // (off the drawing thread's core)
   sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 24); // (the sound first of all: it's the clock; a late block is a stutter)
@@ -828,18 +844,75 @@ static void *sw_sound_main(void *arg) {
   return NULL;
 }
 
+static int seek_file(LvVideo *v, int64_t to) {
+  return av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, AVSEEK_FLAG_BACKWARD) >= 0 || av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, 0) >= 0;
+}
+// (from the times in its index, when each picture's decoded, to when it's shown: a little later in one with B-frames)
+static int64_t shown_after(const AVStream *st) {
+  const AVIndexEntry *e = avformat_index_get_entries_count(st) > 0 ? avformat_index_get_entry((AVStream *)st, 0) : NULL;
+  const int64_t d = e && st->start_time != AV_NOPTS_VALUE ? st->start_time - e->timestamp : 0;
+  return d > 0 && av_rescale_q(d, st->time_base, MS) < 1000 ? d : 0;
+}
+// Gone to where nothing's here yet, it starts at the key frame nearest to there, not at the very place:
+// everything from the key frame before would have to come first, up to ten seconds of the video. -1: at the
+// place itself (that's soon here, or there's no such key frame on that side of `from`)
+static int64_t key_near(LvVideo *v, int64_t from, int64_t to) {
+  LvGrow *g = v->grow;
+  AVStream *st = v->fmt->streams[v->vs];
+  const int64_t later = shown_after(st), at = av_rescale_q(to + v->t0, MS, st->time_base) - later;
+  int64_t best = -1;
+  if (!v->placed || !g || g->done) return -1;
+  for (int k = 0; k < 2; k++) {
+    const int i = av_index_search_timestamp(st, at, k ? 0 : AVSEEK_FLAG_BACKWARD);
+    const AVIndexEntry *e = i >= 0 ? avformat_index_get_entry(st, i) : NULL;
+    if (!e) continue;
+    const int64_t ms = av_rescale_q(e->timestamp + later, st->time_base, MS) - v->t0;
+    if (!k) { // (from the one before: how long would what's missing take?)
+      const int64_t end = lv_places_pos(&v->pl[0], to), miss = end - g->reach(g, e->pos);
+      if (to - ms < 700 || miss <= 0 || (g->speed > 0 && miss < g->speed / 2)) return -1;
+    }
+    if ((to > from && ms <= from + 1000) || (to < from && ms >= from - 1000)) continue; // (it was to go the other way)
+    if (best < 0 || llabs(ms - to) < llabs(best - to)) best = ms;
+  }
+  return best;
+}
+// (where in the file it reads on from, sought to `ms`: the picture there, or the sound with it, whichever is
+//  first. -1: its index doesn't say)
+static int64_t place_of(LvVideo *v, int64_t ms) {
+  int64_t pos = -1;
+  for (int k = 0; k < (v->two || v->as < 0 ? 1 : 2); k++) {
+    AVStream *st = v->fmt->streams[k ? v->as : v->vs];
+    const int i = av_index_search_timestamp(st, av_rescale_q(ms + v->t0, MS, st->time_base), AVSEEK_FLAG_BACKWARD | (k ? AVSEEK_FLAG_ANY : 0));
+    const AVIndexEntry *e = i >= 0 ? avformat_index_get_entry(st, i) : NULL;
+    if (e && (pos < 0 || e->pos < pos)) pos = e->pos;
+  }
+  return pos;
+}
 // (the seek asked for, on the reader's thread: 1 done. Where the file can't go there it plays on from
 //  where it is: nothing that's waiting has been touched)
 static int sw_seek_now(LvVideo *v) {
+  LvGrow *g = v->grow;
   pthread_mutex_lock(&v->mx);
-  int64_t to = v->seek_to;
+  int64_t to = v->seek_to, from = v->pos_ms;
   int fast = v->seek_fast;
   v->seek_seen = v->seek_ver;
   pthread_mutex_unlock(&v->mx);
   if (to < 0) return 0;
-  v->in_seek = 1;
-  int ok = av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, AVSEEK_FLAG_BACKWARD) >= 0 || av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, 0) >= 0;
-  v->in_seek = 0;
+  if (g) {
+    if (!fast) g->jump(g, -1);
+    // (a file whose table of times is at its end, a WebM's: read at the first seek, or never. So that's
+    //  fetched whatever's asked for meanwhile; where there's none it reads on and on: eight seconds at most)
+    if (!v->placed && !g->done) { g->look = 0; v->seek_by = now_us() + 8000000; }
+  }
+  int ok = seek_file(v, to);
+  v->seek_by = 0;
+  if (g) {
+    if (ok && !v->placed) grow_places(v);
+    const int64_t key = ok && !fast ? key_near(v, from, to) : -1;
+    if (key >= 0) { LOG("sw: to the key frame at %lld, not %lld\n", (long long)key, (long long)to); if (seek_file(v, key + 20)) to = key; else ok = seek_file(v, to); }
+    if (!fast || !v->placed) g->jump(g, ok && v->placed ? place_of(v, to) : -1); // (fetched from there at once: asked for by the picture's place first, its sound's was a second request)
+    g->look = fast;
+  }
   if (ok && v->actx) avcodec_flush_buffers(v->actx);
   pthread_mutex_lock(&v->mx);
   if (ok) {
@@ -857,6 +930,8 @@ static int sw_seek_now(LvVideo *v) {
     v->pic_qn = 0;    // (the pictures decoded from before: none of them shown now)
     v->pos_stale = 2; // (the position: where it went, until a picture from there is shown)
     v->seek_target = to;
+    v->read_ms = 0;
+    if (v->two) for (int k = 0; k < 2; k++) v->rd_at[k] = lv_places_pos(&v->pl[k], to);
     v->vfast = fast;
     v->landed = 0;
     v->vflush++;
@@ -864,7 +939,7 @@ static int sw_seek_now(LvVideo *v) {
     // (held until the first picture from there is decoded and some sound is in: both start together.
     //  Before, the sound went on at once while the picture was still being decoded up from its key frame)
     v->hold_again = 0;
-    sw_hold_begin(v, fast ? HOLD_SCRUB : v->grow && !v->grow->done && !v->grow->failed ? HOLD_NET : HOLD_START);
+    sw_hold_begin(v, fast ? HOLD_SCRUB : v->grow && !lv_grow_over(v->grow) ? HOLD_NET : HOLD_START);
   }
   if (v->seek_ver == v->seek_seen) v->seek_to = -1; // (another asked meanwhile: done next, not lost)
   pthread_cond_broadcast(&v->cv);
@@ -1350,7 +1425,7 @@ static void *soft_decode_main(void *arg) {
     if (at.out >= 0) late = sw_late(v, at.out + at.step);
     // (a download beside it takes the processor too, decrypting, and goes ahead of the decoders: asked to
     //  come slower from when few pictures are ready until all are again, as long as what's there lasts)
-    if (v->grow && (v->grow->ease || v->pic_qn < (v->npic - SHOWN) / 2)) v->grow->ease = !v->grow->done && grow_ahead(v, 0) > 6000;
+    if (v->grow && (v->grow->ease || v->pic_qn < (v->npic - SHOWN) / 2)) v->grow->ease = !v->grow->done && v->ahead.lead > 6000;
     pthread_mutex_unlock(&v->mx);
     at.waited = 0;
     // (pictures nothing else is decoded from (B-frames) left undecoded while it's behind, or before
@@ -1425,6 +1500,7 @@ static void *sw_read_main(void *arg) {
       if (t != AV_NOPTS_VALUE) t = av_rescale_q(t, v->fmt->streams[pkt->stream_index]->time_base, MS);
       if (t != AV_NOPTS_VALUE && t > 500) v->t0 = t;
       first = 0;
+      if (v->grow && !v->grow->done) grow_places(v);
     }
     if (v->seek_to >= 0) { if (r >= 0) av_packet_unref(pkt); continue; } // (what was read, cut short for it perhaps, is from before)
     if (r < 0) {
@@ -1462,6 +1538,13 @@ static void *sw_read_main(void *arg) {
     }
     bad = 0;
     if (!mine) { av_packet_unref(pkt); continue; }
+    if (v->grow && !v->grow->done) {
+      const int64_t t = pkt_time(pkt, AV_NOPTS_VALUE);
+      pthread_mutex_lock(&v->mx);
+      if (pkt->pos >= 0) v->rd_at[pkt->stream_index == v->as] = pkt->pos + pkt->size;
+      if (t != AV_NOPTS_VALUE) v->read_ms = av_rescale_q(t, v->fmt->streams[pkt->stream_index]->time_base, MS) - v->t0;
+      pthread_mutex_unlock(&v->mx);
+    }
     if (pkt->stream_index == v->as) {
       if (v->speed == 100) sw_sound(v, pkt, af, pcm, &tight);
       av_packet_unref(pkt);
@@ -1558,7 +1641,7 @@ static int sw_open(LvVideo *v) {
   }
   LOG("sw: video %d audio %d %dx%d%s\n", v->vs, v->as, v->w, v->h, v->per_s != 48000 ? ", on the screen's beat" : "");
   if (v->vs < 0) return -1; // (no picture we can decode: H.264 the hardware turned down, AV1, ...)
-  if (v->grow) grow_places(v);
+  { const AVStream *st = v->fmt->streams[v->vs]; if (st->duration > 0 && st->duration != AV_NOPTS_VALUE) v->pics_ms = av_rescale_q(st->duration, st->time_base, MS); }
   // (four seconds of sound ahead: an MP4 keeps its sound and picture in chunks of a second or so, and
   //  with one second the reading stopped on a full sound buffer while the pictures after it waited.
   //  A whole number of sound blocks, 188 (4.01 s), so a block is mostly one piece of the ring: one copy)
@@ -1573,7 +1656,7 @@ static int sw_open(LvVideo *v) {
   v->run = 1;
   // (it starts held: its first picture decoded and some sound in before the clock goes, more of it for
   //  a download still coming)
-  sw_hold_begin(v, v->grow && !v->grow->done && !v->grow->failed ? HOLD_NET : HOLD_START);
+  sw_hold_begin(v, v->grow && !lv_grow_over(v->grow) ? HOLD_NET : HOLD_START);
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024);
@@ -1755,11 +1838,59 @@ int64_t lv_video_shown(const LvVideo *v) {
   return v->sw ? v->pos_ms : v->ready ? (int64_t)sceAvPlayerCurrentTime(v->h_av) : -1;
 }
 uint64_t lv_video_duration(const LvVideo *v) { return v ? v->duration : 0; }
-uint64_t lv_video_here(const LvVideo *v) {
+// (a file still downloading: where its byte `pos` is in time, and the other way round. Our own player's under
+//  v->mx; the system player's by its share of the whole)
+static int64_t grow_ms(const LvVideo *v, int64_t pos) {
+  const int64_t all = v->grow->total;
+  if (v->sw && v->pl[0].n > 1) return lv_places_ms(&v->pl[0], pos);
+  return all > 0 ? (int64_t)((double)pos * (double)v->duration / (double)all) : 0;
+}
+static int64_t grow_pos(const LvVideo *v, int64_t ms) {
+  if (v->sw && v->pl[0].n > 1) return lv_places_pos(&v->pl[0], ms);
+  return v->duration ? (int64_t)((double)ms * (double)v->grow->total / (double)v->duration) : 0;
+}
+uint64_t lv_video_here(LvVideo *v) {
   if (!v) return 0;
-  if (!v->grow || v->grow->done || !v->duration) return v->duration;
-  int64_t ms = grow_time(v, v->grow->have);
+  LvGrow *g = v->grow;
+  if (!g || g->done || !v->duration) return v->duration;
+  if (g->total <= 0) return 0;
+  int64_t ms;
+  if (v->sw) {
+    pthread_mutex_lock(&v->mx);
+    sw_look(v, now_us());
+    ms = sw_clock(v) - v->loop_at + v->ahead.lead;
+    pthread_mutex_unlock(&v->mx);
+  } else {
+    const int64_t r = g->reach(g, grow_pos(v, (int64_t)lv_video_pos(v)));
+    ms = r >= g->total ? (int64_t)v->duration : grow_ms(v, r);
+  }
   return ms < (int64_t)v->duration ? (uint64_t)(ms > 0 ? ms : 0) : v->duration;
+}
+int lv_video_parts(LvVideo *v, int32_t (*ms)[2], int most) {
+  LvGrow *g = v ? v->grow : NULL;
+  int64_t ab[LV_PIECES][2];
+  int n = 0;
+  if (!g || g->done) return 0;
+  if (!v->duration || g->total <= 0) return -1;
+  const int pieces = g->here(g, ab, LV_PIECES);
+  if (pieces < 0) return -1;
+  if (v->sw) pthread_mutex_lock(&v->mx);
+  for (int k = 0; k < pieces && n < most; k++) {
+    int64_t a = ab[k][0] ? grow_ms(v, ab[k][0]) : 0, b = ab[k][1] >= g->total ? (int64_t)v->duration : grow_ms(v, ab[k][1]);
+    if (a < 0) a = 0;
+    if (b <= a) continue; // (its index, or where it can't be said)
+    ms[n][0] = (int32_t)a; ms[n++][1] = (int32_t)b;
+  }
+  if (v->sw) pthread_mutex_unlock(&v->mx);
+  return n ? n : -1;
+}
+int lv_video_waits(const LvVideo *v) {
+  const LvGrow *g = v ? v->grow : NULL;
+  return v && v->sw && v->hold == HOLD_NET && v->buffering && !v->paused && g && !lv_grow_over(g) ? v->hold_pct : -1;
+}
+int lv_video_anywhere(const LvVideo *v) {
+  const LvGrow *g = v ? v->grow : NULL;
+  return !g || g->done || (v->sw && !g->whole && !lv_grow_over(g) && g->total > 0);
 }
 int lv_video_ended(const LvVideo *v) {
   if (!v) return 0;
@@ -1791,7 +1922,7 @@ static void sw_ask(LvVideo *v, int64_t ms, int fast) {
   v->seek_fast = fast;
   v->ask_at = now_us();
   v->seek_ver++;
-  if (v->grow) { __sync_synchronize(); v->grow->hurry = 1; }
+  if (v->grow) v->grow->wake(v->grow);
   v->ended = 0;
   pthread_cond_broadcast(&v->cv);
   pthread_cond_broadcast(&v->vcv);
@@ -1806,9 +1937,10 @@ void lv_video_seek(LvVideo *v, int64_t ms) {
   if (v->sw) {
     pthread_mutex_lock(&v->mx);
     int64_t off = ms - v->seek_target;
-    if (v->hold == HOLD_SCRUB && v->seek_to < 0 && off < 20 && off > -20) { // (the bar let go of where it was last: it's on its way there)
-      v->hold = v->grow && !v->grow->done && !v->grow->failed ? HOLD_NET : HOLD_START;
+    if (v->hold == HOLD_SCRUB && v->seek_to < 0 && v->vfast && off < 20 && off > -20) { // (the bar let go of where it was last: it's on its way there)
+      v->hold = v->grow && !lv_grow_over(v->grow) ? HOLD_NET : HOLD_START;
       v->hold_since = v->hold_moved = now_us();
+      if (v->grow) v->grow->look = 0;
     } else sw_ask(v, ms, 0);
     pthread_mutex_unlock(&v->mx);
   }
@@ -1817,7 +1949,8 @@ void lv_video_seek(LvVideo *v, int64_t ms) {
 }
 // (one at a time: the next is asked for once a picture of the last is up, or it's taking too long.
 //  Asked for faster than they could be shown, each cut the one before short, and dragging showed
-//  nothing at all)
+//  nothing at all. Over a part that isn't here yet the picture stays as it is: nothing's fetched only to be
+//  looked at in passing)
 int lv_video_scrub(LvVideo *v, int64_t ms) {
   if (!v || !v->sw) return 0;
   ms = seek_in(v, ms);
@@ -1825,8 +1958,9 @@ int lv_video_scrub(LvVideo *v, int64_t ms) {
   pthread_mutex_lock(&v->mx);
   if (ms != v->scrub_ms || t - v->scrub_at > 500000) { v->scrub_ms = ms; v->rest_at = t; }
   // (a step of 150 ms or more; at rest, the last bit too)
-  int64_t off = ms - v->seek_target, step = t - v->rest_at > 200000 ? 20 : 150;
-  if (((v->seek_to < 0 && v->pos_stale < 2) || t - v->ask_at > 1000000) && (off >= step || off <= -step || v->hold != HOLD_SCRUB)) sw_ask(v, ms, 1);
+  int64_t off = ms - v->seek_target, step = t - v->rest_at > 200000 ? 20 : 150, at = v->grow && !v->grow->done ? grow_pos(v, ms) : -1;
+  if (at >= 0 && v->grow->reach(v->grow, at) <= at) { if (!v->hold || v->hold == HOLD_NET) { sw_hold_begin(v, HOLD_SCRUB); v->vfast = 0; } }
+  else if (((v->seek_to < 0 && v->pos_stale < 2) || t - v->ask_at > 1000000) && (off >= step || off <= -step || v->hold != HOLD_SCRUB || !v->vfast)) sw_ask(v, ms, 1);
   v->scrub_at = t;
   pthread_mutex_unlock(&v->mx);
   return 1;
@@ -1874,7 +2008,7 @@ static int let_go(LvVideo *v, int ms) {
   if (!(v->sw ? sw_close(v, ms) : av_close(v, ms))) return 0;
   free(v);
   __sync_sub_and_fetch(&videos, 1);
-  if (g) { g->ease = 0; __sync_sub_and_fetch(&g->held, 1); }
+  if (g) { g->ease = g->look = g->need = g->spare = 0; g->lead = -1; g->later = -1; __sync_sub_and_fetch(&g->held, 1); }
   return 1;
 }
 int lv_video_reap(void) {
@@ -1888,7 +2022,7 @@ int lv_video_reap(void) {
 void lv_video_close(LvVideo *v) {
   if (!v) return;
   v->run = 0;
-  if (v->grow) { __sync_synchronize(); v->grow->hurry = 1; }
+  if (v->grow) v->grow->wake(v->grow);
   if (!let_go(v, 400)) {
     pthread_mutex_lock(&late_mx);
     if (nlate < (int)(sizeof late / sizeof *late)) late[nlate++] = v;

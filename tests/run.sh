@@ -41,6 +41,9 @@ for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/rtc psp2/sysmodule psp
   psp2/io/stat psp2/net/net psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
   mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
 done
+# (a video played while it comes: the download and the rule for when to play, on made-up lines in made-up time)
+build buffer -std=gnu11 -I"$sdk" -lpthread
+d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 # (what everything on the screen moves by)
@@ -61,12 +64,20 @@ if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
   port=$((20000 + ($$ + 1) % 20000))
   for t in net stream; do
     build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" -lcurl -lssl -lcrypto -lpthread
-    d=$(mktemp -d)
-    python3 tests/net/stand_in.py $port & srv=$!
-    sleep 1
-    r=0; "$out-$t" "http://127.0.0.1:$port" "$d" || r=$?
-    kill $srv; rm -rf "$d"; [ $r = 0 ]
-    port=$((port + 1))
+    d=$(mktemp -d); n=0; r=0; run=
+    # (its tests four at a time, each with a site of its own: they wait a lot)
+    for k in $("$out-$t" list); do
+      ( python3 tests/net/stand_in.py $((port + n)) & srv=$!
+        sleep 1; mkdir "$d/$k"; r=0
+        "$out-$t" "http://127.0.0.1:$((port + n))" "$d/$k" $k >"$d/$k.txt" 2>&1 || r=$?
+        kill $srv; exit $r ) & run="$run $!"
+      n=$((n + 1))
+      [ $((n % 4)) != 0 ] || { for p in $run; do wait $p || r=1; done; run=; }
+    done
+    for p in $run; do wait $p || r=1; done
+    [ $r = 0 ] && echo "$t: ok ($n tests)" || cat "$d"/*.txt
+    rm -rf "$d"; [ $r = 0 ]
+    port=$((port + n))
   done
   # (the Google Drive sync, against a Drive that goes wrong now and then)
   build drive -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" src/core/net.c src/core/json.c src/core/favmerge.c src/core/vault.c src/core/lvcrypt.c -lcurl -lssl -lcrypto -lpthread

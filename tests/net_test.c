@@ -2,6 +2,7 @@
 // expires, is busy or sends only whole files: net_test http://127.0.0.1:PORT DIR
 // net.c's own waits are cut to a four hundredth.
 #include "../src/core/net.c"
+#include <fcntl.h>
 #include <stdarg.h>
 #include <unistd.h>
 
@@ -28,6 +29,7 @@ int sceNetCtlInetGetState(int *st) { *st = online ? SCE_NETCTL_STATE_CONNECTED :
 SceUID sceIoOpen(const char *path, int flags, int mode) { return -1; } // (no certificates: plain HTTP here)
 int sceIoClose(SceUID f) { return 0; }
 int sceIoRead(SceUID f, void *b, SceSize n) { return -1; }
+int sceIoPread(SceUID f, void *b, SceSize n, SceOff at) { return (int)pread(f, b, n, (off_t)at); }
 SceOff sceIoLseek(SceUID f, SceOff at, int whence) { return -1; }
 
 static char base[100], dir_of[200], path[300];
@@ -52,10 +54,17 @@ static const char *err;
 static LvHttp *h;
 static char url[300];
 static const char *at(const char *what, int64_t n) { static int k; snprintf(url, sizeof url, "%s/%s/%lld/%s%d", base, what, (long long)n, test, k++); return url; }
-static int stream(const char *u, int64_t from) {
-  if (!from) have = total = 0;
+static const LvReq plain = {.method = NULL};
+static int stream(const char *u, int64_t from) { // (into the file, from what's there of it on)
+  size_t n = (size_t)from;
+  volatile float frac = 0;
+  int64_t now, all;
   cancel = 0; nwaits = 0;
-  return lv_http_stream_file(h, u, path, from, 100u << 20, &cancel, NULL, &have, &total, &ease, &err);
+  int st = lv_http_req_file(h, u, &plain, path, &n, &cancel, &frac, &err);
+  lv_http_progress_bytes(&frac, &now, &all);
+  lv_http_progress_reset(&frac);
+  have = (int64_t)n; total = all;
+  return st;
 }
 static void here(int64_t n) { // (that much of the file there already, as one let go of leaves it)
   FILE *f = fopen(path, "wb");
@@ -70,13 +79,161 @@ static void t_whole(void) {
   CHECK(nwaits == 0, "%d waits", nwaits);
   CHECK(stream(at("moved", N), 0) == 200 && have == N && total == N && file_right(N), "after a redirect: %lld of %lld, %s", (long long)have, (long long)total, err);
 }
+// (a big file handed over as it comes: what `part` was told and given)
+typedef struct { int64_t from, at, all, stop, n; int part, began, wrong; char went[300]; } Taken;
+static int flow_begins(void *u, int64_t from, int64_t all, int part, const char *went) {
+  Taken *k = u;
+  k->began++; k->at = from; k->all = all; k->part = part;
+  snprintf(k->went, sizeof k->went, "%s", went ? went : "");
+  return 1;
+}
+static int flow_comes(void *u, const uint8_t *b, size_t n) {
+  Taken *k = u;
+  if (!k->wrong && !right(b, k->at + k->n, (int64_t)n)) k->wrong = 1;
+  k->n += (int64_t)n;
+  return !k->stop || k->n < k->stop;
+}
+static volatile int hurry; // (the clock goes a hundred times as fast)
+static void *hurries(void *a) { while (hurry) { usleep(1000); __sync_fetch_and_add(&extra, 100000); } return a; }
+static LvGot flow(const char *u, int64_t from, int64_t to, Taken *k) {
+  LvMany *m = lv_many_new(2);
+  LvGot g = {0};
+  LvFlow f = {flow_begins, flow_comes, k, &ease};
+  CHECK(lv_many_flow(m, u, NULL, from, to, &f, &cancel, k), "not even begun");
+  while (!lv_many_next(m, 100, &g)) {}
+  CHECK(g.tag == k && !lv_many_running(m), "another one's");
+  lv_many_free(m);
+  return g;
+}
+static long opened(void) { // (how many connections the site has seen, the one this is asked on included)
+  char a[200];
+  uint8_t *b = NULL; size_t n = 0;
+  snprintf(a, sizeof a, "%s/opened/0/", base);
+  lv_http_get(h, a, &b, &n, 100, NULL, NULL, NULL);
+  long r = b ? atol((char *)b) : -1;
+  free(b);
+  return r;
+}
+static void t_flow(void) {
+  cancel = 0;
+  Taken k = {0};
+  LvGot g = flow(at("plain", N), 0, 0, &k);
+  CHECK(g.st == 206 && k.began == 1 && k.part && k.at == 0 && k.all == N && k.n == N && !k.wrong && !strcmp(k.went, url), "all of it: %d, %lld of %lld, %s", g.st, (long long)k.n, (long long)k.all, g.err);
+  // (a part that ends by itself: its connection is the next one's)
+  long was = opened();
+  k = (Taken){0};
+  g = flow(at("plain", N), 1000000, 1200000, &k);
+  CHECK(g.st == 206 && k.at == 1000000 && k.all == N && k.n == 200000 && !k.wrong && opened() == was, "a part: %d, %lld from %lld, %ld new connections", g.st, (long long)k.n, (long long)k.at, opened() - was);
+  k = (Taken){.stop = 100000};
+  g = flow(at("plain", N), 1000000, 0, &k);
+  CHECK(g.st == -1 && k.n >= 100000 && k.n < 400000 && !k.wrong && !g.other, "enough of it: %d, %lld", g.st, (long long)k.n);
+  k = (Taken){0};
+  g = flow(at("moved", N), 5, 0, &k);
+  CHECK(g.st == 206 && k.n == N - 5 && !k.wrong && strstr(k.went, "/plain/"), "after a redirect: %d, %lld, went to %s", g.st, (long long)k.n, k.went);
+  k = (Taken){0};
+  g = flow(at("whole", N), 1000000, 0, &k); // (sends all of it, whatever it's asked for: said so; the first time it breaks off, too)
+  CHECK(g.st == -1 && g.again && !k.part && k.at == 0 && k.all == N && k.n == 1200000 && !k.wrong, "a whole file for a part: %d, %lld from %lld", g.st, (long long)k.n, (long long)k.at);
+  k = (Taken){0};
+  g = flow(at("missing", N), 0, 0, &k);
+  CHECK(g.st == 404 && !g.again && !k.began && !k.n, "nothing there: %d, %lld", g.st, (long long)k.n);
+  k = (Taken){0};
+  const char *u = at("busy", N);
+  g = flow(u, 0, 0, &k); // (broken off; then it's busy: never tried again by itself)
+  CHECK(g.st == -1 && g.again && k.n == 1200000, "broken off: %d, %lld", g.st, (long long)k.n);
+  g = flow(u, 1200000, 0, &k);
+  CHECK(g.st == 503 && g.again, "busy: %d", g.st);
+  k = (Taken){0};
+  g = flow(at("wait", N), 0, 0, &k);
+  CHECK(g.st == 429 && g.again && g.wait == 2, "asked to wait: %d, %d s", g.st, g.wait);
+}
 static void t_eased(void) { // (asked to come slower: half a megabyte a second)
+  Taken k = {0};
   ease = 1;
   uint64_t t = sceKernelGetProcessTimeWide();
-  int st = stream(at("plain", N), 0);
+  LvGot g = flow(at("plain", N), 0, 0, &k);
   t = sceKernelGetProcessTimeWide() - t;
   ease = 0;
-  CHECK(st == 200 && have == N && file_right(N) && t > 5900000 && t < 9000000, "%d, %lld in %d ms", st, (long long)have, (int)(t / 1000));
+  CHECK(g.st == 206 && k.n == N && !k.wrong && t > 5900000 && t < 9000000, "%d, %lld in %d ms", g.st, (long long)k.n, (int)(t / 1000));
+}
+static void t_held(void) { // (one held back while another comes: nothing of it, and then the rest of it)
+  LvMany *m = lv_many_new(2);
+  LvGot g;
+  Taken a = {0}, b = {0};
+  LvFlow fa = {flow_begins, flow_comes, &a, NULL}, fb = {flow_begins, flow_comes, &b, NULL};
+  lv_many_flow(m, at("slow", N), NULL, 0, 0, &fa, NULL, &a);
+  while (a.n < 200000) lv_many_next(m, 20, &g);
+  lv_many_hold(m, &a, 1);
+  const int64_t was = a.n;
+  CHECK(lv_many_flow(m, at("slow", N), NULL, 0, 1500000, &fb, NULL, &b), "no room for a second");
+  while (!lv_many_next(m, 100, &g)) {}
+  CHECK(g.tag == &b && g.st == 206 && b.n == 1500000 && !b.wrong, "the other: %d, %lld", g.st, (long long)b.n);
+  CHECK(a.n - was <= 300000, "%lld bytes while it was held", (long long)(a.n - was)); // (what was on its way at most)
+  lv_many_hold(m, &a, 0);
+  while (!lv_many_next(m, 100, &g)) {}
+  CHECK(g.tag == &a && g.st == 206 && a.n == N && !a.wrong, "held, and let go on: %d, %lld", g.st, (long long)a.n);
+  // (let go of, both: nothing's told of them)
+  lv_many_flow(m, at("slow", N), NULL, 0, 0, &fa, NULL, &a);
+  lv_many_stop(m, &a);
+  CHECK(!lv_many_running(m) && !lv_many_next(m, 0, &g), "still there");
+  lv_many_free(m);
+}
+typedef struct { const char *u; int ok; } Asked;
+static void *asks(void *u) { // (another thread's request)
+  Asked *a = u;
+  LvHttp *hh = lv_http_new();
+  uint8_t *b = NULL; size_t n = 0;
+  const char *why;
+  a->ok = lv_http_get(hh, a->u, &b, &n, 1 << 20, NULL, NULL, &why) == 200 && right(b, 0, (int64_t)n);
+  free(b);
+  lv_http_free(hh);
+  return NULL;
+}
+static void t_kept(void) { // (connections: kept open, whichever thread's they were; one that's gone without a word given up soon)
+  uint8_t *b; size_t n;
+  long was = opened();
+  for (int k = 0; k < 5; k++) {
+    CHECK(lv_http_get(h, at("plain", 20000), &b, &n, 1 << 20, NULL, NULL, &err) == 200 && n == 20000, "%s", err);
+    free(b);
+    Asked o = {at("plain", 20000), 0};
+    pthread_t t;
+    pthread_create(&t, NULL, asks, &o);
+    pthread_join(t, NULL);
+    CHECK(o.ok, "another thread's");
+  }
+  CHECK(opened() == was, "%ld new connections for ten requests", opened() - was);
+  CHECK(lv_net_idle(base) == 1 && lv_net_idle("http://elsewhere.test/") == 0, "%d open to it", lv_net_idle(base));
+  CHECK(lv_http_get(h, at("deaf", 100), &b, &n, 1 << 20, NULL, NULL, &err) == 200, "%s", err);
+  free(b);
+  extra += 5000000;
+  pthread_t t;
+  hurry = 1;
+  pthread_create(&t, NULL, hurries, NULL);
+  uint64_t t0 = sceKernelGetProcessTimeWide();
+  int st = lv_http_get(h, at("plain", 20000), &b, &n, 1 << 20, NULL, NULL, &err);
+  t0 = sceKernelGetProcessTimeWide() - t0;
+  hurry = 0;
+  pthread_join(t, NULL);
+  CHECK(st == 200 && right(b, 0, 20000) && t0 < 16000000, "on a connection that's gone: %d after %d ms, %s", st, (int)(t0 / 1000), err);
+  free(b);
+  lv_net_close();
+  CHECK(lv_net_idle(base) == 0, "closed, and still open");
+}
+static void t_many(void) { // (several at once: each its own answer, and one that's told to wait does)
+  LvMany *m = lv_many_new(3);
+  static char u[12][300];
+  int n = 0, over = 0, most = 0;
+  while (over < 12) {
+    while (n < 12 && lv_many_room(m)) { snprintf(u[n], sizeof u[n], "%s", at(n == 7 ? "wait" : n == 9 ? "missing" : "plain", 20000 + n)); CHECK(lv_many_add(m, u[n], NULL, 1 << 20, NULL, u[n]), "not taken"); n++; }
+    if (lv_many_running(m) > most) most = lv_many_running(m);
+    LvGot g;
+    if (!lv_many_next(m, 100, &g)) continue;
+    const int k = (int)((char (*)[300])g.tag - u);
+    CHECK(k == 9 ? g.st == 404 : g.st == 200 && g.n == (size_t)(20000 + k) && right(g.b, 0, 20000 + k), "%d: %d, %u bytes, %s", k, g.st, (unsigned)g.n, g.err);
+    free(g.b);
+    over++;
+  }
+  CHECK(most == 3 && !lv_many_running(m), "%d at once at most", most);
+  lv_many_free(m);
 }
 static void t_later(void) { // (a save's, or a sync's, beside a video being watched: a quarter of a megabyte a second; else at full speed)
   lv_http_set_later(h, 1);
@@ -120,9 +277,9 @@ static void t_answers(void) {
   st = stream(at("busy", N), 0);
   CHECK(st == 200 && have == N && total == N && file_right(N), "busy: %d, %lld of %lld", st, (long long)have, (long long)total);
   st = stream(at("other", N), 0);
-  CHECK(st == -2 && have == 1200000 && total == N && file_right(1200000), "another file: %d, %lld of %lld", st, (long long)have, (long long)total);
+  CHECK(st == -2 && have == 0 && total == N, "another file: %d, %lld of %lld", st, (long long)have, (long long)total);
   st = stream(at("nosize", N), 0); // (its length never said, cut off: nothing to tell by)
-  CHECK(st == 200 && have == total && file_right(have), "no length: %d, %lld of %lld", st, (long long)have, (long long)total);
+  CHECK(st == 200 && have == 1200000 && total == 0 && file_right(have), "no length: %d, %lld of %lld", st, (long long)have, (long long)total);
   st = stream(at("dead", N), 0);
   CHECK(st == -1 && have == 1200000 && total == N && file_right(1200000) && nwaits > 250 && nwaits < 400, "for good: %d, %lld of %lld, %d waits", st, (long long)have, (long long)total, nwaits);
 }
@@ -153,14 +310,6 @@ static void t_cookies(void) { // (a page's cookie goes with its file: on another
   here(100000);
   CHECK(stream(at("cookie", N), have) == 200 && file_right(N), "after a sleep: %s", err);
 }
-static void t_part(void) {
-  uint8_t *b; size_t n;
-  int st = lv_http_get_part(h, at("plain", N), N - 70000, N - 1, &b, &n, NULL, &err);
-  CHECK(st == 206 && n == 70000 && right(b, N - 70000, 70000), "%d, %u bytes, %s", st, (unsigned)n, err);
-  free(b);
-  st = lv_http_get_part(h, at("whole", N), N - 70000, N - 1, &b, &n, NULL, &err);
-  CHECK(st != 206 && !b, "a whole file for a part: %d", st);
-}
 static void *cancel_soon(void *a) { usleep(150000); cancel = 1; return NULL; }
 static void t_cancel(void) {
   pthread_t t;
@@ -171,13 +320,15 @@ static void t_cancel(void) {
   pthread_join(t, NULL);
 }
 #ifndef NET_ONLY_HELP // (stream_test.c has its own)
+// (net_test SITE DIR [its name]: one of them, or all; net_test list: their names)
 int main(int argc, char **argv) {
+  static const struct { const char *name; void (*f)(void); } T[] = {
+    {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
+    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"cancel", t_cancel}};
+  if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
   snprintf(path, sizeof path, "%s/file", dir_of);
-  static const struct { const char *name; void (*f)(void); } T[] = {
-    {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
-    {"offline", t_offline}, {"cookies", t_cookies}, {"part", t_part}, {"cancel", t_cancel}};
   lv_net_base();
   for (unsigned k = 0; k < sizeof T / sizeof *T; k++) {
     if (argc > 3 && strcmp(argv[3], T[k].name)) continue;

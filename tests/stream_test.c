@@ -5,6 +5,7 @@
 #include "net_test.c"
 #define CLOSING 600 // (less than the app waits)
 #include "../src/media/stream.c"
+#include "../src/media/ahead.h"
 
 static char keep[2][300];
 static int nfind; static const char *found; // (how often a page was read for its file's address; which it gave)
@@ -23,7 +24,20 @@ static long long room_now(void) { return room; }
 static LvWant want(const char *key, const char *file) { return (LvWant){key, NULL, file, NULL, NULL, other, "mp4"}; }
 static int slot;
 static int get(LvWant w) { cancel = 0; int st = lv_stream_get(h, &w, &cancel, NULL, &slot, &err); if (st == 200) lv_stream_checked(slot, 1); return st; }
-static int slot_right(int64_t n) { snprintf(path, sizeof path, "%s", lv_stream_path(slot)); int ok = file_right(n); snprintf(path, sizeof path, "%s/file", dir_of); return ok; }
+static int slot_right(int64_t n) { // (its first n bytes are here and right, read the way the app does, and it's no longer than that when it's all of it)
+  const int fd = open(lv_stream_path(slot), O_RDONLY);
+  uint8_t *b = malloc(300001);
+  int ok = fd >= 0 && lv_stream_have(slot) == n && lv_stream_size(slot) >= n;
+  if (!ok) fprintf(stderr, "net: %s: %lld here of %lld, not %lld\n", test, (long long)lv_stream_have(slot), (long long)lv_stream_size(slot), (long long)n);
+  for (int64_t p = 0; ok && p < n;) {
+    const int k = lv_stream_read(slot, fd, p, b, n - p < 300001 ? (int)(n - p) : 300001);
+    ok = k > 0 && right(b, p, k);
+    p += k;
+  }
+  free(b);
+  if (fd >= 0) close(fd);
+  return ok;
+}
 static int there(const char *key) { char p[200]; LvGrow *g = lv_stream_of(key, p, sizeof p); return !g ? 0 : g->done ? 2 : 1; }
 static void *cancel_after(void *key) { LvGrow *g; while (!(g = lv_stream_of(key, NULL, 0)) || g->have < 1000000) usleep(1000); cancel = 1; return NULL; }
 static int left(LvWant w) { // (let go of after a megabyte or so: a file that stops there, "hold" or "swap")
@@ -239,23 +253,197 @@ static void s_room(void) {
   lv_stream_wipe();
   room = -1;
 }
-static void s_end(void) { // (its index at its end: that part ahead of the rest, for its player)
-  char u[300], p[200];
-  volatile int no = 0;
-  snprintf(u, sizeof u, "%s", at("hold", 5000000));
-  CHECK(left(want("a", u)), "%lld bytes, %s", (long long)lv_stream_have(slot), err);
-  LvGrow *g = lv_stream_of("a", p, sizeof p);
-  CHECK(g && !g->tail, "there before it was asked for");
-  g->bring(g, 4900000, &no);
-  CHECK(g->tail && g->tail_from == 4900000 && g->tail_n == 100000 && right(g->tail, 4900000, 100000), "%lld bytes from %lld", (long long)g->tail_n, (long long)g->tail_from);
+// (as a player reads: what's here, and what isn't yet is waited for. How long until the first of it came, in ms)
+static double reads(LvGrow *g, int fd, int64_t from, int64_t n) {
+  uint8_t *b = malloc(65536);
+  const double t0 = real_ms();
+  double first = -1;
+  for (int64_t p = from; p < from + n;) {
+    if (real_ms() - t0 > 20000) { CHECK(0, "nothing at %lld for 20 s", (long long)p); break; }
+    const int k = g->read(g, fd, p, b, from + n - p < 65536 ? (int)(from + n - p) : 65536);
+    if (k < 0) { CHECK(0, "the card failed"); break; }
+    if (!k) { g->wait(g, p, 500); continue; }
+    if (first < 0) first = real_ms() - t0;
+    if (!right(b, p, k)) bad++;
+    p += k;
+  }
+  free(b);
+  return first;
+}
+static int fd_of; // (the one a player's on)
+static LvGrow *player(const char *key) { // (on it from now on)
+  char p[200];
+  LvGrow *g;
+  while (!(g = lv_stream_of(key, p, sizeof p))) usleep(1000);
+  g->held = 1;
+  fd_of = open(p, O_RDONLY);
+  return g;
+}
+static void player_off(LvGrow *g) { g->held = 0; close(fd_of); }
+static void ends(pthread_t t, int64_t n, const char *what) { // (all of it's here in the end, and right)
+  pthread_join(t, NULL);
+  slot = beside.slot;
+  CHECK(beside.st == 200 && slot_right(n), "%s: %d, %lld of it, %s", what, beside.st, (long long)beside.have, sl[slot].why);
+}
+static void s_jumps(void) { // (gone to where nothing's here: that comes first, what was left out after it)
+  enum { M = 13000000 }; // (four seconds of it)
+  for (int k = 0; k < 2; k++) { // (and once at a site whose addresses are good one time only)
+    char u[300];
+    snprintf(u, sizeof u, "%s", at(k ? "moves" : "slow", M));
+    pthread_t t = beside_start("a", u);
+    LvGrow *g = player("a");
+    double a = reads(g, fd_of, 0, 300000);
+    g->jump(g, 10000000);
+    double b = reads(g, fd_of, 10000000, 500000);
+    g->jump(g, -1);
+    double c = reads(g, fd_of, 5000000, 500000);
+    CHECK(a < 400 && b < 700 && c < 700, "%d: %.0f ms to its start, %.0f to a place far on, %.0f back to one", k, a, b, c);
+    int64_t ab[LV_PIECES][2];
+    int n = g->here(g, ab, LV_PIECES);
+    CHECK(n == 3 && ab[0][0] == 0 && ab[1][0] == 5000000 && ab[2][0] == 10000000, "%d pieces here", n);
+    player_off(g);
+    ends(t, M, "jumps");
+    if (!k) CHECK(sent(u) < M + 3000000, "%ld bytes sent for %d", sent(u), M);
+    lv_stream_wipe();
+  }
+}
+static void s_index(void) { // (an MP4 whose index comes after everything else: that's the first thing here)
+  enum { M = 13000000 };
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("mp4", M));
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  usleep(500000); // (its player isn't there yet)
+  CHECK(g->reach(g, M - 100000) == M, "not here after half a second");
+  double a = reads(g, fd_of, M - 100000, 100000);
+  reads(g, fd_of, 24, 300000);
+  CHECK(a < 20, "%.0f ms", a);
+  player_off(g);
+  pthread_join(t, NULL);
+  slot = beside.slot;
+  CHECK(beside.st == 200 && lv_stream_have(slot) == M && sent(u) < M + 1000000, "%d, %lld, %ld bytes sent", beside.st, (long long)lv_stream_have(slot), sent(u));
   lv_stream_wipe();
 }
+static void s_mute(void) { // (it goes quiet, and its connection stays open: another one's asked)
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("mute", N));
+  double t0 = real_ms();
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  g->lead = 0;
+  reads(g, fd_of, 0, N);
+  t0 = real_ms() - t0;
+  player_off(g);
+  ends(t, N, "gone quiet");
+  CHECK(t0 > 1000 && t0 < 3500, "%.0f ms", t0);
+  lv_stream_wipe();
+}
+static void s_alone(void) { // (a site that turns down a second connection: one at a time)
+  enum { M = 9000000 };
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("one", M));
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  reads(g, fd_of, 0, 300000);
+  g->jump(g, 7000000);
+  double a = reads(g, fd_of, 7000000, 300000);
+  CHECK(a < 1500, "%.0f ms to a place far on", a);
+  player_off(g);
+  ends(t, M, "one at a time");
+  lv_stream_wipe();
+}
+static void s_whole(void) { // (a site that sends whole files only: from its start on, and from there again when it was let go of)
+  enum { M = 5000000 };
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("slowwhole", M));
+  CHECK(left(want("a", u)), "%s", err);
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  reads(g, fd_of, 0, 300000);
+  CHECK(g->whole, "not said");
+  g->jump(g, 4000000);
+  reads(g, fd_of, 4000000, 300000); // (it comes in its turn)
+  int64_t ab[LV_PIECES][2];
+  int n = g->here(g, ab, LV_PIECES);
+  CHECK(n == 1, "%d pieces here", n);
+  player_off(g);
+  ends(t, M, "whole files only");
+  lv_stream_wipe();
+  // (its length never said: what came until it was over is all of it)
+  snprintf(u, sizeof u, "%s", at("nosize", N));
+  CHECK(get(want("b", u)) == 200 && lv_stream_have(slot) == 1200000 && lv_stream_size(slot) == 1200000, "no length: %lld, %s", (long long)lv_stream_have(slot), err);
+  lv_stream_wipe();
+}
+static void s_breaks(void) { // (cut off again and again; sent a little at a time; busy; the Wi-Fi gone for a while, and for good)
+  static const char *const what[] = {"cut", "short", "busy"};
+  char u[300];
+  for (int k = 0; k < 3; k++) {
+    snprintf(u, sizeof u, "%s", at(what[k], N));
+    CHECK(get(want(what[k], u)) == 200 && slot_right(N), "%s: %s", what[k], err);
+  }
+  lv_stream_wipe();
+  for (int k = 0; k < 2; k++) {
+    snprintf(u, sizeof u, "%s", at("cut", N));
+    pthread_t t = beside_start("a", u);
+    LvGrow *g = player("a");
+    while (g->have < 100000) usleep(200);
+    online = 0; back_after = k ? -1 : 600; extra += 2000000;
+    pthread_join(t, NULL);
+    slot = beside.slot;
+    if (!k) CHECK(beside.st == 200 && slot_right(N), "Wi-Fi back again: %d, %s", beside.st, sl[slot].why);
+    else CHECK(beside.st == -1 && g->failed && !g->done && lv_stream_have(slot) >= 1200000 && strstr(sl[slot].why, "Offline"), "Wi-Fi gone for good: %d, %lld, %s", beside.st, (long long)lv_stream_have(slot), sl[slot].why);
+    online = 1; extra += 2000000;
+    player_off(g);
+    if (!k) lv_stream_wipe();
+  }
+  CHECK(get(want("a", u)) == 200 && slot_right(N), "asked for again: %s", err);
+  lv_stream_wipe();
+}
+static void s_about(void) { // (a player that goes everywhere, and one that reads at two places in turn: whatever they do, it's all right in the end)
+  enum { M = 9000000 };
+  unsigned r = 12345;
+  char u[300];
+  for (int k = 0; k < 2; k++) {
+    snprintf(u, sizeof u, "%s", at(k ? "plain" : "slow", M));
+    pthread_t t = beside_start("a", u);
+    LvGrow *g = player("a");
+    for (int j = 0; j < 40 && !g->done; j++) {
+      r = r * 1103515245u + 12345u;
+      const int64_t p = (r >> 8) % (M - 200000);
+      if (j & 1) g->jump(g, j & 2 ? p : -1);
+      reads(g, fd_of, p, 1 + (r >> 4) % 150000);
+      if (j % 7 == 3) g->wake(g);
+    }
+    player_off(g);
+    ends(t, M, "everywhere");
+    CHECK(sl[slot].nspans == 1 && sent(u) < 5 * M, "%d pieces, %ld bytes sent", sl[slot].nspans, sent(u));
+    lv_stream_wipe();
+  }
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  double most = 0;
+  for (int64_t p = 0; p < 2000000; p += 60000) {
+    double a = reads(g, fd_of, p, 60000), b = reads(g, fd_of, 5000000 + p / 8, 7500);
+    if (p && a > most) most = a;
+    if (p && b > most) most = b;
+  }
+  pthread_mutex_lock(&bx);
+  const int pieces = sl[beside.slot].nspans;
+  pthread_mutex_unlock(&bx);
+  CHECK(most < 400 && pieces <= 3, "two places in turn: waited %.0f ms, %d pieces", most, pieces);
+  player_off(g);
+  ends(t, M, "two places");
+  lv_stream_wipe();
+}
+// (as net_test's)
 int main(int argc, char **argv) {
-  (void)argc;
+  static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room},
+    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}};
+  if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);
   snprintf(path, sizeof path, "%s/file", dir_of);
-  static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room}, {"end", s_end}};
   lv_net_base();
   snprintf(path, sizeof path, "%s/play1.webm", dir_of);
   fclose(fopen(path, "w"));
@@ -264,6 +452,7 @@ int main(int argc, char **argv) {
   CHECK(fopen(path, "r") == NULL, "what an earlier run left is still there");
   snprintf(path, sizeof path, "%s/file", dir_of);
   for (unsigned k = 0; k < sizeof T / sizeof *T; k++) {
+    if (argc > 3 && strcmp(argv[3], T[k].name)) continue;
     test = T[k].name; nwaits = 0;
     h = lv_http_new(); T[k].f(); lv_http_free(h);
     CHECK(lv_net_watching == 0, "%d still said to be watched", lv_net_watching); // (however it ended)

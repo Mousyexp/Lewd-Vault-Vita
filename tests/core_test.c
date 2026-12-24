@@ -28,6 +28,15 @@ static char *slurp(const char *p, size_t *n) {
 
 static size_t rested;
 static void rest(size_t n) { rested += n; }
+typedef struct { const uint8_t *b; size_t n; int each, fails; } Told; // (bytes handed over some at a time; fails: it breaks half way)
+static long tell(void *u, uint64_t at, uint8_t *b, size_t n) {
+  const Told *t = u;
+  if (t->fails && at > t->n / 2) return -1;
+  size_t k = t->n - at < (uint64_t)t->each ? (size_t)(t->n - at) : (size_t)t->each;
+  if (k > n) k = n;
+  memcpy(b, t->b + at, k);
+  return (long)k;
+}
 
 static void hex(const uint8_t *b, size_t n, char *out) { for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", b[i]); }
 
@@ -273,6 +282,16 @@ int main(int argc, char **argv) {
         CHECK(b1 && bn == SZ[k] && !memcmp(b1, src, bn), "%s, %zu bytes, %s: not the same", mem ? "written" : "copied", SZ[k], enc ? "encrypted" : "plain");
         free(b1);
       }
+      // (the same bytes told piece by piece, a few at a time, as a download has them; and one that goes wrong part way)
+      for (int enc = 0; enc < 2; enc++) {
+        Told tl = {src, SZ[k], 7001, 0};
+        CHECK(lv_copy_told(tell, &tl, to, enc ? key : NULL) == 0, "told %zu", SZ[k]);
+        b1 = lv_read_all(to, enc ? key : NULL, &bn);
+        CHECK(b1 && bn == SZ[k] && !memcmp(b1, src, bn), "told, %zu bytes, %s: not the same", SZ[k], enc ? "encrypted" : "plain");
+        free(b1);
+        tl.fails = 1;
+        CHECK(SZ[k] < 20000 || lv_copy_told(tell, &tl, to, enc ? key : NULL) != 0, "told %zu, and it broke: said to be fine", SZ[k]);
+      }
       free(src);
     }
     lv_file_rest = NULL;
@@ -304,14 +323,15 @@ int main(int argc, char **argv) {
     uint8_t *src = malloc(len);
     for (size_t i = 0; i < len; i++) src[i] = (uint8_t)(i * 13 + (i >> 8));
     snprintf(from, sizeof from, "%s/from.bin", tmp);
-    for (int k = 0; k < 3; k++) { // (a file copied, a file that may be moved, bytes from memory)
+    Told tl = {src, len, 9001, 0};
+    for (int k = 0; k < 4; k++) { // (a file copied, a file that may be moved, bytes from memory, bytes told of as they're asked for)
       CHECK(lv_write_all(from, NULL, src, len) == 0, "write");
       LvNew nw = {.name = "A clip", .category = "Clips", .kind = "video", .tags = "", .source = "", .added = "2026-12-23T10:00:00.000Z", .nsfw = 5, .quality = 2,
-                  .width = 640, .height = 360, .from = k < 2 ? from : NULL, .spare = k == 1};
+                  .width = 640, .height = 360, .from = k < 2 ? from : NULL, .spare = k == 1, .tell = k == 3 ? tell : NULL, .u = &tl};
       LvBring g;
       LvAdded ad;
       lv_vault_bring_to(&b, &g);
-      CHECK(g.path[0] && strstr(g.path, "/_app/coming-0.part") && lv_vault_bring(&g, &nw, k < 2 ? NULL : src, len) == 0 && access(g.path, F_OK) == 0, "on its way to '%s'", g.path);
+      CHECK(g.path[0] && strstr(g.path, "/_app/coming-0.part") && lv_vault_bring(&g, &nw, k != 2 ? NULL : src, len) == 0 && access(g.path, F_OK) == 0, "on its way to '%s'", g.path);
       CHECK((access(from, F_OK) == 0) == (k != 1 || enc), "%d: the file it came from is%s there", k, access(from, F_OK) == 0 ? "" : "n't");
       CHECK(lv_vault_bring_fits(&b, &g), "%d: it doesn't fit", k);
       nw.brought = g.path;

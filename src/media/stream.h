@@ -1,6 +1,11 @@
 // The Browser's videos as they download, onto the card and played from there as they come (video.h,
 // LvGrow). Four files in turn: the one shown, the two before and one being saved. One let go of part way
 // keeps what came of it: shown again, it plays at once and the rest goes on.
+//
+// A video comes in the order its player wants it in: from its start on, or from wherever it's gone to, and
+// then what was left out, so that all of it is here in the end. Its bytes go onto the card in the order they
+// come, one after the other: only read its file through lv_stream_read (or LvGrow's read), which knows where
+// each of them is.
 #pragma once
 #include "../core/net.h"
 #include "video.h"
@@ -28,12 +33,15 @@ extern int (*lv_stream_memory)(size_t n);  // 1 when there's memory for n bytes 
 int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile float *progress, int *slot, const char **err);
 void lv_stream_checked(int slot, int ok); // (ok: its players may go on to its end; else it's forgotten)
 void lv_stream_keep(int slot, int on);    // (being read: its place isn't given to another. Asked for before lv_stream_checked)
-const char *lv_stream_path(int slot);
-int64_t lv_stream_have(int slot);
+const char *lv_stream_path(int slot);     // (its file, to open: lv_stream_read's fd)
+int64_t lv_stream_have(int slot);         // (how much of it is here from its start on, without a gap)
+int64_t lv_stream_size(int slot);         // (how long all of it is, 0: not known)
+int lv_stream_read(int slot, int fd, int64_t at, void *b, int n); // (up to n of its bytes from at on: how many, 0 none, below 0 the card failed)
 
 // That video's download when any of it is here, its file into path: for lv_video_open_growing. NULL: none
 // (path NULL: only looked at)
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap);
+int lv_stream_passing(int slot); // (what went wrong with it may be over in a while: not that there's no room for it)
 int lv_stream_busy(void); // one is downloading now
 // Its files deleted, but for those a player is on or that are downloading: 1 when none is left.
 int lv_stream_wipe(void);
