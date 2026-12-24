@@ -84,8 +84,9 @@ Drive, another vault, clearing the thumbnail cache. While Theme or Background is
 Library at the right shows it in those colours.
 
 Videos, in both full views: a play/pause button in the middle with ten seconds back and on either side,
-the bar at the foot (what has downloaded so far as a lighter part, the time left in a pill); a double
-tap at the left or right third skips ten seconds back or on, with a ripple there. Swipe a picture or
+the bar at the foot (every part that's here lighter, the time left in a pill); a double
+tap at the left or right third skips ten seconds back or on, with a ripple there, and more of them add
+up. Swipe a picture or
 video down to close it: it follows the finger, smaller, and flies back into its card. An episode
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
@@ -112,16 +113,29 @@ Everything on it is sized for a thumb (rows 52 px, the buttons 56 px; a page dot
 its card). The vault list after it has the same glass and drifting colours, its rows coming in one
 after another.
 
-Small touches elsewhere: a screen opened (not a tab, the cover, the PIN, the full view or a comic)
-fades up from the background; a heart given bursts into small hearts and its count rolls up; a
-wrong PIN flashes red and says so, and each digit typed drops into its dot; the calculator's keys
-light as they're pressed; the video's play/pause sends out a ring and the seek preview has its
-time in a glass capsule; Settings' sections each have an icon in a glass bubble; messages have an
-icon in front (done, a problem, something going, a heart, the battery saver); the battery saver
-tints the accent a little greener while it's on.
+**What moves, and how.** Everything goes by the screen's own 60 pictures a second, at fractions of a
+pixel while it moves and on whole pixels at rest.
+- **Pages:** tabs go over sideways; a page opened comes up as the one before grows past it and fades, and
+  going back is the same the other way round; Your stats opens from the Library in a circle; the loading
+  screen is gone through, the cover lifts off, and after the PIN pad or the calculator the page rises out
+  of the dark. Windows spring in over their page, which blurs, what's in them one thing after another, and
+  leave the way they came.
+- **Grids** (Library, Browser, videos, favourites, comics): cards glide to their new places after a delete,
+  an Undo, another order, filter or card size; new ones come in, gone ones shrink away; a pressed one sinks,
+  the chosen one lifts, and the ring stretches from one to the next. A list pulled past its end gives a
+  little and springs back; a card still loading shows its shape with a light passing over it.
+- **The full view:** the picture grows out of its card and flies back into it over the live page; pictures
+  lie side by side under the finger; zoom and flings glide on; the sharp picture comes up over the quick
+  one; the filmstrip and the header follow. The videos' page, Favourites and comics do the same.
+- **The player:** play is drawn out into pause; skips add up in one sign; bar, volume and speed are on
+  springs; buffering is a ring that fills; the seek preview goes dark, with a ring, where nothing's here yet.
+- **Settings:** the chosen row's light glides, switches stretch, values roll, the storage ring is swept
+  round, a row that asks twice turns red with a line running out. Theme and background glide between colours.
+- **And:** a heart bursts into small ones and its count rolls up; PIN digits fly into their dots, and those
+  into the heart; a wrong one flashes red; the calculator's keys light up; messages have an icon in front
+  (done, a problem, something going, a heart); a save's button turns into its check.
 
-On every screen the chosen card or row has the same ring, gliding from one to the next; a card
-still loading shows its shape with a light passing over it and a small loading ring.
+The girls of the Library and the welcome page keep still on purpose; the others breathe and float a little.
 
 **Modes** (the switch beside the title, or L / R): **All** (everything, a comic once: its cover, marked COMIC with its pages, opening the book, ○ back to All), **Pictures** (pictures and GIFs, not
 comics' pages), **Videos**, and **Comics**: a shelf of books, one card each (the page chosen as its
@@ -141,7 +155,7 @@ for its quick actions: stars, the level dial, category, select (then △ for man
 (into the vault's `_trash`, as the PC does for an Untraceable vault). A delete (one card, the ones
 chosen, or Clean up's) is held back for five seconds: a glass pill says "Moved to the trash" with an
 **Undo** (tap it, or △), and the items come back where they were. Only then are the index written and
-the files moved; if the app stops in between, nothing was deleted. Edits go into `index.csv` a
+the files moved, and the PC and Drive told; if the app stops in between, nothing was deleted. Edits go into `index.csv` a
 moment after the last one, after the day's backup in `_app/backups`.
 
 **Milestones.** The first thing saved, the 10th and the 50th, and every achievement Your stats keeps
@@ -188,6 +202,11 @@ turn pages, anywhere turns to the next, or taps only show the controls; **Double
 reader belong to that book ("this book"), kept for it; in Settings they're the default for the rest
 (`DATA/book_modes.tsv`). In the Comics tab, □ saves the chapter.
 
+A page grows out of its card, or out of its book's cover, and goes back into it: with ○, pulled down by the
+finger (landscape, a page that fits the screen) or pinched small. In the Browser the cover stands for the
+page until it's here. A tall page starts at its top; in a strip L and R go from page top to page top; two
+pages are zoomed as one; a tap while zoomed shows the controls; a line at the foot says how far it is.
+
 **Viewing pictures and videos** (`src/screens/viewopt.c`): how the full views (the Library's and the Browser's)
 show what's open, set apart for pictures and for videos. **Size**: fit to the screen, fill it (cropped),
 its original size (each of its pixels a screen pixel; the sharper copy is loaded), or fit the width;
@@ -199,12 +218,13 @@ is moved with a drag or the stick, and a swipe past its edge goes on to the next
 The Filters and Order lists have an icon for each row.
 
 **Order** (△ or its button: a list): newest, oldest, most viewed, least viewed, recently viewed, most
-time spent, top rated (the stars), most appreciated (♥), shuffle, for you.
+time spent, top rated (the stars), most appreciated (♥), shuffle, for you, largest files. Shuffle and
+For you keep the order they made until they're chosen again.
 
 **PIN lock** (Settings, `src/screens/pin.c`): a PIN pad when the app starts, and, if chosen, when the Vita
 wakes. A decoy PIN opens another vault on the card instead, and changes nothing about the lock or which
 vault opens next time. Wrong tries are told after the next right one; after five it waits 30 s between
-tries. It locks the app; an Untraceable vault is what keeps the files themselves safe. **Your stats**
+tries (digits typed meanwhile are tried when it ends; OK with nothing typed is no try). It locks the app; an Untraceable vault is what keeps the files themselves safe. **Your stats**
 shows what's in the vault and how it's been looked at. The **rear touchpad** scrolls the Library and
 the Browser, and a swipe across it moves through the full view.
 
@@ -214,7 +234,8 @@ and R for a second and touch and buttons do nothing (for the time chosen, or unt
 again) while a picture, video or slideshow carries on (`src/screens/privacy.c`). **Clean up** (Settings) shows
 the Library one at a time, the least looked-at first: swipe away (or ←) what you don't want, keep (→),
 undo (△); the ones let go go into the vault's `_trash` at the end, after asking. **Health check** finds
-items whose file is missing and counts for items that are gone, and puts them right (`src/screens/clean.c`).
+items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
+screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
 
 **Continue watching**: a video left part-way starts where it stopped. The places are kept in the
 vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it carries on across the two.
@@ -239,6 +260,8 @@ tests against saved answers (the same four kinds of site as the desktop's Discov
 loads. The grid is the Library's; the site button is the tab bar (L/R step through it), Filter picks
 the ratings (General, Sensitive, Questionable, Explicit), the search and which category saves go into,
 and the sort is Latest, Hot (where the site has it), Top or Random. More results load as you scroll.
+A list that can't be had, here or on the videos' and comics' pages, is asked for again by itself a second
+later, then after two, three and four, and as soon as the Wi-Fi is back; **Try again** stands beside it.
 The site button opens the sites window (`tools/make-site-icons.mjs` draws its icons). It has three
 tabs (L / R), each in pages of eighteen tiles (the arrows and dots at the top, or a swipe sideways): **Comics** (MangaDex, E-Hentai and the sources below: covers, a book's chapters, and a reader that turns
 pages with ←/→, a tap at either side or a swipe, L / R for the chapters, ✕ to zoom; `src/core/manga.c`,
@@ -284,7 +307,7 @@ vault** badge; one watched part way has a bar of how far, and the banner says **
 card still (or △ on it) for its quick actions: Play, Details, Favourite, Save to vault, and **Hide**
 (never shown in the catalogue again: `ux0:data/LWDV00001/vb_hidden.txt`). **Rule34Video** (its hentai, Genshin Impact and Blue Archive tags) is read as a
 KVS site: its list pages as HTML, each video's MP4 (the 360p one, quickest to come) from its own page,
-whose tags are checked again. **Check sources** in the sites window asks every source of the tab and
+whose tags are checked again. **Check sources** in the sites window asks every source of the tab, four at a time, and
 moves the ones that don't answer to the end, greyed (the button sits centred between the tabs' pill
 and the ✕). Each site keeps its own order, time span and ratings (`site_prefs.txt` in the app's data):
 going back to a site brings back how it was last searched. hanime.tv and MissAV are listed but locked: both only answer after a
@@ -330,7 +353,7 @@ Drive, the list is **shared both ways** by every Vita on the same Google account
 opens, with its ↻ button or SELECT, and after each vault sync. It's kept as `favorites.tsv` in a
 **Lewd Vault (Vita)** folder of its own in Drive (not in the vault's folder: the vault's format doesn't
 change), merged with the list both last agreed on (`src/core/favmerge.c`): one added on either side is
-kept, one removed on either side goes.
+kept, one removed on either side goes; up to 2,000 of them.
 
 **Picking up where you left off.** A Browser video closed more than 10 seconds in (and more than 10
 from its end) starts there next time (`ux0:data/LWDV00001/web_resume.tsv`, by the post's address, the
@@ -354,20 +377,29 @@ equally long; 25 and 50 a second too. At 30 and 60 nothing is mixed; there, as w
 video is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60
 one was left out every 17 seconds). Paused, a picture is itself, sharp.
 
-**Videos play as they download.** The file goes straight to the card (`src/media/stream.c`,
-`lv_http_stream_file` in `src/core/net.c`) and its player reads it as it grows (`lv_video_open_growing`
-in `src/media/video.c`): it starts once there's enough to go on with, about a second of it when it
-comes faster than it plays, up to twelve when it comes slower, and waits with "Buffering" if it catches
-up. An MP4 whose index is at its end has that part fetched first, from sites that send parts of
-files; from the others it waits for the end. A lighter part of the bar shows how much has come, and
-seeking (a tap on the bar, a drag, the left stick, ↑ ↓ ten seconds) goes as far as that. No video is
-fetched before it's opened. Four files are kept: the video shown, the two before it and the one being
-saved. So going back plays at once, and a video left part way goes on downloading from where it
-stopped. With no Wi-Fi a download waits up to two minutes for it. The Vita stays awake while one runs;
-last time's files are deleted from the card at the start.
+**Videos play as they download.** The file goes straight to the card (`src/media/stream.c`) and its player
+reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
+- **When it starts:** as soon as what's here and the speed the rest comes at say that it won't run dry, by
+  the video's own table of where each second lies in the file (`src/media/ahead.h`): about a second into a
+  good line, later when it comes slower than it plays or in bursts. When it does run dry, sound and picture
+  stop together under a ring that fills ("Buffering 40%"), and the next start is a little more careful.
+- **Anywhere at once:** a jump asks for what's missing there, from the nearest key frame on; the bar shows
+  every part that's here. An MP4 whose index is at its end has that fetched first.
+- **Connections:** one, and a second only where it's needed and brings more. One that falls silent is
+  replaced after 1.5 to 6 seconds, the sooner the less there's left to play.
+- **Broken off:** it's asked for again by itself, after 5 seconds, 10, 20 … ("Trying again in 4 s"), or as
+  soon as the Wi-Fi is back, and goes on where it stopped. A video's address that has run out is read again
+  from its page.
+
+Only sites that send nothing but whole files, and the system's own player, still end a jump where the
+download is. No video is fetched before it's opened. Four files are kept: the video shown, the two before it
+and the one being saved. So going back plays at once, and a video left part way goes on downloading from
+where it stopped. The Vita stays awake while one runs; last time's files are deleted from the card at the
+start.
 
 **Saves run in the background**, one after another, up to sixteen waiting, and give way to whatever you
 watch meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
+A chapter's pages are fetched while the ones before are written.
 
 AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
 
@@ -396,8 +428,10 @@ what's sent; a dropped or chosen folder becomes a collection. Browse downloads o
 syncs with it: `/sync/state` gives this vault's `edits.csv`, `deleted.csv`, `views.csv`, places in
 videos and `favorites.tsv`; `/sync/apply` takes what the PC worked out (details, deletions, counts,
 places, its favourites, merged with ours against `DATA/fav_pc_base.tsv`); `/sync/health` lists files
-missing from the card, items without a thumbnail and items in twice. They're done on the drawing
-thread (`src/screens/wifi_sync.c`). Videos without a length (sent from the PC) get it from their file's
+missing from the card, items without a thumbnail and items in twice. Each is made on its connection's own
+thread, the changes to the vault a few at a time between two frames (`src/screens/wifi_sync.c`,
+`src/core/pcsync.c`). An answer that would have something missing (no memory, the card not reading) isn't
+given: the PC would take what isn't in it for deleted here. Videos without a length (sent from the PC) get it from their file's
 header in the background (`src/core/mediainfo.c`), so Clips and Episodes tell them apart.
 
 ## The LiveArea
@@ -422,6 +456,13 @@ half of a side stops. When both sides changed a file, the Vita's copy wins and D
 it; for `index.csv` and `views.csv` that copy is folded in straight after (new rows, the larger counts),
 as the PC does. An Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same
 password. On a Vita with no vault yet, □ in the picker gets one from Drive.
+
+What can't be seen isn't gone: with too little memory, a card that doesn't read, an answer cut off or
+changes of ours not on the card yet, the sync stops before it does anything ("Nothing was changed").
+A file it replaces steps aside as `<name>.drive.old` until the new one is in its place, and is put back if the
+power went in between. Small files go in one request each, up to four at a time, each with an id asked for
+beforehand, so that one whose answer got lost isn't there twice; a big download goes on where it broke off.
+Folders more than eleven deep are left alone.
 
 **Signing in** is Google's sign-in for TVs: the Vita shows a QR code and a short code; scan it with a
 phone, type the code, allow it. **The key**: the `drive.file` scope only shows a key the files made by
@@ -507,7 +548,8 @@ Untraceable vault), and the picture fades up from it.
 **Memory, with a margin.** Never right up to a limit: the C heap is 128 MB (measured in use: a few MB,
 ~30 MB while a big picture is decoded) and a big decode that would take it past 95% is made at the
 screen's size instead; textures keep 8 MB of video memory and 16 MB of main memory free, going to main
-memory when video memory is short, and not made at all rather than crash (`tex_new` in `src/app/base.c`).
+memory when video memory is short, and not made at all rather than crash (`tex_new` in `src/app/base.c`;
+a big picture's memory isn't cleared before the picture goes in: `tex_raw`).
 
 The highlight ring that follows the buttons hides once the screen is touched, and comes back with the
 next button press or push of the stick.
@@ -538,8 +580,8 @@ memory is still short with every other part let go, the part on screen drops wha
 case (the full view's neighbours, the Browser's picture fetched ahead and the one behind, the spare
 video frames) and nothing is fetched ahead for ten seconds (`shed_here`, `lean`). Their
 lists stay, so coming back only fetches what's on screen. A debug build's `debug_lowmem.txt` in the
-data folder makes memory always short, to test it. Each
-worker closes its connection after 20 s with nothing to do (`wait_work`), Google Drive after each job,
+data folder makes memory always short, to test it. A
+connection nobody has used for a minute is closed (`src/core/net.c`),
 and the Wi-Fi server stops with its page. The sites' tiles and other small textures live in main memory,
 in 4 KiB pages, not a 256 KiB granule of video memory each (fifty icons and forty site tiles were ~22 MB
 of it; the icons share one sheet now). Debug builds log what's held at every change of screen (`res`
@@ -574,14 +616,18 @@ library's 1 KB, and at most 4 MB a second while a video is open (`lv_file_rest`)
 a sync takes a quarter of a megabyte a second at most while the video you watch is still coming
 (`lv_http_set_later`), and the grid's previews wait until it's all here.
 
-**Smooth, frame after frame.** Motion goes by the clock, not by frames: each frame knows how long the
-last one took (`ft`), and the eases, the flings' slowing and the scrolls use it (`ease`, `decay`), so a
-slow frame moves things as far as two quick ones would instead of the animation stalling. Nothing slow
-is done on the drawing thread: the network's base starts on a thread of its own at launch (the online
-light shows offline until it's up, never a wait), the Browser's four workers are made by a helper, the
-font's letters at the sizes used most and the app's and sites' icons are read under the loading screen
-(and the sites window makes at most three new icons a frame after that), and pictures that come in are
-put in a few at a time, none once a frame has spent 5 ms (`frame_busy`), the rest the next frame.
+**Smooth, frame after frame.** Motion counts the screen's own frames, 60 a second, whether the app drew each
+of them or not (`src/app/motion.c`, its curves and springs in `src/app/curves.h`): a frame that took two moves
+things twice as far, nothing stalls or runs slow. A part of a page is moved, grown or faded as one (`GROUP`):
+the matrix every vita2d draw goes through anyway is changed, so it costs nothing and can move by fractions of
+a pixel. The page before, a window's blurred page and what a full view leaves behind are a copy of the frame
+on show, made by the DMA (`src/app/turns.c`). Nothing slow is done on the drawing thread: once the app is up
+it opens no file (what it needs from the card comes through `src/app/kept.c`, what it changes goes to the
+writer), starts no connection and waits for no job. The network's base starts on a thread of its own at launch (the online light
+shows offline until it's up), the Browser's workers are made by a helper, sounds and the sites' icons are read
+beside the screen, the font's letters at the sizes used most and the app's icons under the loading screen, and
+pictures that come in are put in a few at a time, none once a frame has spent 5 ms (`frame_busy`), the rest the
+next frame.
 
 **Webtoon strips in a small budget.** A strip (700 x 23,000 pixels) is cut into page-sized bands
 without ever being decoded whole: a JPEG a row at a time (a progressive one's coefficients, which
@@ -590,13 +636,13 @@ instead of ~50), a WebP a few bands per pass, a PNG in one pass (`lv_decode_band
 
 The drawing thread has the first CPU core to itself (every worker is pinned to the other two), the
 clocks are set at launch to the highest a game is given (CPU 444, bus 222, GPU 222, GPU crossbar
-166 MHz; not overclocked; the battery saver keeps them at the system's usual), and the network starts on a thread of its
-own at launch. Anything that takes a while shows a loading circle. Nothing slow happens on the
-drawing thread: `index.csv` and `views.csv` are written by a writer
+166 MHz; not overclocked; the battery saver keeps them at the system's usual). Anything that takes a while
+shows a loading circle. `index.csv`, `views.csv` and the app's own files are written by a writer
 thread (for `index.csv` the drawing thread only takes a pointer to each row, the writer makes the
 text: the vault's strings never change or go while it's open), videos are opened and closed on a thread of their
 own, textures are freed three frames after they're let go instead of waiting for the GPU, and at
-most six thumbnails a frame become textures. Gradients are one stretched ramp, not a rectangle per
+most six thumbnails a frame become textures. What a big vault takes long to go through (a search, the PC's
+changes, the achievements) is gone through a few milliseconds a frame. Gradients are one stretched ramp, not a rectangle per
 line. Debug builds log each screen's frame times (`perf ...` in `log.txt`); they were checked in Vita3K
 pinned to one core and throttled to a quarter of it with a cgroup.
 
@@ -613,8 +659,8 @@ pinned to one core and throttled to a quarter of it with a cgroup.
 
 Tuned for the Cortex-A9 (and checked against the optimisation guide the port was given):
 `-O3 -mcpu=cortex-a9 -mfpu=neon`, unused code dropped at link time; sorting and filtering read a
-16-byte record per item instead of its strings; the index's strings live in a few large blocks, not
-thousands of small allocations; thumbnails decode on a worker thread at card size and are cached
+32-byte record per item (one line of the cache) instead of its strings; the index's strings stay in the file's
+own text, read once and cut up where it lies (`lv_csv_take`), not in thousands of small allocations; thumbnails decode on a worker thread at card size and are cached
 as small JPEGs; circles and round corners are one textured quad each instead of 100-triangle fans; no
 per-frame work grows with the size of the vault; `app/` and `screens/` are compiled inside `main.c` (one unit, so
 the compiler inlines across them); textures are only freed after the frame that may still draw them.
@@ -667,6 +713,18 @@ makes each at exactly the size it draws.
   too. The app's jobs run on the second and third cores, after everything else; FFmpeg's decoders on all
   three, after the drawing; a video's sound first of all, then its pictures. VitaSDK's pthreads start each
   one ahead of the drawing, on any core.
+- **What threads share:** the vault is only changed on the drawing thread, with its lock (`vmx`) held; the
+  others hold it to read, a few dozen items at a time (`Walk` in `app/vault_state.c`). The drawing thread
+  doesn't wait for a job's lock frame after frame: held just then, it's the next frame's (`lock_now`). Taken
+  in this order: `ixmx` (index.csv), `vmx`, then `smx` (the writer's) or `mx` (the pictures'). A flag that says
+  something else is ready is set and read with `flag_set` and `flag_get` (`core/threads.h`): the Vita's cores
+  see each other's writes in any order. No `__thread`: VitaSDK gives all threads the same copy.
+- **When memory, the card or the power fails:** nothing's left out silently or taken for gone. A list is
+  written whole beside the old one (`.part`), which steps aside (`.old`) and comes back if the power went in
+  between (`lv_write_mend`). What the card refuses is kept and tried again, after 2 seconds up to a minute; a
+  deleted item's file waits until the list without it is there. A file of the app's that can't be read isn't
+  written over (kept as `<name>.unread` when it stays so), and a vault whose lists can't be read isn't opened.
+  `tests/scarce_test.c` makes every single allocation and card access fail in turn.
 - **The video player:** the sound is the clock. Pictures are decoded ahead on threads of their own
   and each is shown on the screen its time falls on (`media/pace.h`). Before it falls behind, VP8 and VP9
   are decoded without smoothing the blocks' edges, and a download beside them comes slower as long as what's
@@ -678,13 +736,17 @@ makes each at exactly the size it draws.
   worker thread that fetches, never on the drawing thread. No SceSsl/SceHttp module is loaded. Each request first
   checks `sceNetCtlInetGetState`: with no Wi-Fi it fails at once ("Offline"). TLS is libcurl with
   OpenSSL and the bundled Mozilla certificates (`certs.bin`), with verification always on. A certificate
-  that looks expired or not yet valid gets a message to set the Vita's date and time. Connect times
-  out at 15 s and a stalled transfer after 20 s. A connection that breaks before anything arrives is
-  tried once more on a new connection (never the same socket). Downloads go to `.part` files, which
-  are removed on failure. A video that breaks off, or hardly comes for 10 s, is gone on with from where
-  it was, up to five tries in a row that bring nothing.
+  that looks expired or not yet valid gets a message to set the Vita's date and time. Connections belong to
+  nobody: a request takes one that's open to its site already, whichever thread made it, up to eight are kept
+  for a minute, and a site's address for a quarter of an hour. Previews come up to six at a time, a list's
+  connection is made while the list is still being read, and what's no longer wanted is let go of at once.
+  Connect times out at 12 s. A connection from before that stays silent is given up after 4 to 10 s, or when it
+  breaks before anything arrives, and the request, if it only reads, made once more on a new one. Downloads go
+  to `.part` files, which are removed on failure; one that breaks off part way is gone on with from where it
+  was, up to five times in a row that bring nothing.
 - **Sleep:** the power callback, or the wall clock jumping more than 5 s between frames, starts every
-  connection afresh, stops the videos and restarts Wi-Fi transfer.
+  connection afresh, stops the videos and restarts Wi-Fi transfer. As the app's put away, its main loop writes
+  what's changed and the callback waits for that, 0.6 s at most.
 - **Power:** `sceKernelPowerTick` keeps the Vita awake while a video plays, a slideshow runs or anything
   downloads. While an offline copy, a chapter or a conversion is being saved, the PS button is held
   (`sceShellUtilLock`) and comes back the moment it's done.
@@ -767,22 +829,26 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/net.c` | libcurl over the Vita's network |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
-| `core/cond.c`, `core/threads.c` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first |
+| `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
 | `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
+| `core/pcsync.c` | What the desktop app sends in a sync, read and made a few changes at a time |
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/vmem.c`, `media/avc_four.h` | The memory videos play in; the two pictures the H.264 hardware is tried with |
-| `media/stream.c` | The Browser's videos as they download: the four files kept |
+| `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
 | `media/sfx.c` | The sound engine and its packs |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
 | `app/base.c` | The debug log, memory and textures (`tex_new`), worker threads, the layout constants |
+| `app/motion.c`, `app/curves.h` | The clock everything moves by, springs and curves, parts moved as one |
+| `app/turns.c`, `app/cards.c`, `app/flight.c` | One page giving way to another, windows and their blur; the grids' cards gliding; a picture's way out of its card and back |
 | `app/ink.c`, `app/icon_table.h`, `app/light.c` | Letters, icons, discs and round corners, each made once at the size it's drawn; shades, glows and rings |
 | `app/theme.c`, `app/text.c`, `app/grid.c` | Colours; text; the justified grid |
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
 | `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
 | `app/input.c`, `app/screens.c` | Buttons, stick, touch, the keyboard; the screens and notices |
-| `app/writer.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; a delete held back for Undo |
+| `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
+| `app/netpics.c` | The pages' pictures from the network: two threads, up to six at once, their copies on the card |
 | `app/achievements.c` | Milestones and achievements |
 | `app/icons.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
@@ -804,9 +870,12 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
+| `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
+| `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too) |
+| `tests/scarce_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn |
+| `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
-| `tests/drive_mock.py` | A stand-in for Google's sign-in and Drive, for trying the sync in Vita3K |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
 | `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |

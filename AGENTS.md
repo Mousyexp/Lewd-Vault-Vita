@@ -18,17 +18,22 @@ so order matters there.
   there, copy them here again. The main repository's `docs/VAULT_FORMAT.md` is the contract; the
   sync logs (`_app/deleted.csv`, `_app/edits.csv`) and the fold of a Drive sync's copies follow its
   `vaultsync.rs` (here: `lv_vault_merge_conflicts` in `src/core/vault.c`).
+- **The drawing thread opens no file, starts no connection and waits for no job**; it alone changes the
+  loaded vault, holding `vmx`. How threads tell each other things: `docs/GUIDE.md`, "On a real Vita".
 - No secrets in the repository. The Google Drive key is a build-time secret
   (`LEWD_VAULT_GOOGLE_TV_CLIENT_ID` / `_SECRET`, repository secrets for CI).
 
 ## Checking your work
 
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, the GIF
-  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), the app's
-  condition variables, the memory card's upkeep, the video player on a made-up Vita
+  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), what the
+  interface moves by, the app's condition variables, the memory card's upkeep, the vault and the syncs with
+  memory and card failing at every place (`tests/scarce_test.c`), when a streamed video starts and stops
+  (`tests/buffer_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), the downloads against
-  `tests/net/stand_in.py` (needs libcurl), and the Wi-Fi page in Chromium against
-  `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped, and said.
+  `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the Wi-Fi
+  page in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped,
+  and said.
 - `.github/workflows/screenshots.yml` (run by hand, on any branch with a build) runs that branch's latest
   VPKs in Vita3K: screenshots with the golden vault and a video playing, and the test kit's own video and
   save tests.
