@@ -399,7 +399,9 @@ start.
 
 **Saves run in the background**, one after another, up to sixteen waiting, and give way to whatever you
 watch meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
-A chapter's pages are fetched while the ones before are written.
+A chapter's pages are fetched while the ones before are written. A page that doesn't come is asked for up to
+four times, a few seconds apart, and lost Wi-Fi waited for (two minutes at most); it says when some never
+came, and the same comic saved again fetches just those.
 
 AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
 
@@ -724,7 +726,8 @@ makes each at exactly the size it draws.
   between (`lv_write_mend`). What the card refuses is kept and tried again, after 2 seconds up to a minute; a
   deleted item's file waits until the list without it is there. A file of the app's that can't be read isn't
   written over (kept as `<name>.unread` when it stays so), and a vault whose lists can't be read isn't opened.
-  `tests/scarce_test.c` makes every single allocation and card access fail in turn.
+  `tests/scarce_test.c` makes every single allocation and card access fail in turn, `tests/scarce_read_test.c`
+  every allocation of the sites' readers: a post, or a chapter's pages, come whole or not at all.
 - **The video player:** the sound is the clock. Pictures are decoded ahead on threads of their own
   and each is shown on the screen its time falls on (`media/pace.h`). Before it falls behind, VP8 and VP9
   are decoded without smoothing the blocks' edges, and a download beside them comes slower as long as what's
@@ -872,7 +875,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
 | `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too) |
-| `tests/scarce_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn |
+| `tests/scarce_test.c`, `tests/scarce_read_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn; the site readers with every allocation |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |

@@ -158,7 +158,7 @@ static void message_draw(void) {
   else if (strstr(message, "can't") || strstr(message, "couldn't") || strstr(message, "isn't") || strstr(message, "ailed") || strstr(message, "Still no") || strstr(message, "No ") == message || strstr(message, "rror")) mi = "info";
   else if (strstr(message, "Favourites") && !strstr(message, "out of")) mi = "heart_fill";
   else if (strstr(message, "Saved") || strstr(message, "Deleted") || strstr(message, "Moved") || strstr(message, "ready") || strstr(message, "Unlocked") || strstr(message, "Done") || strstr(message, "done")) mi = "check";
-  const float want = text_w(16, message) + 44 + (mi ? 28 : 0);
+  const float room = W - 100 - (mi ? 28 : 0), wide = text_w(16, message), want = fminf(wide, room) + 44 + (mi ? 28 : 0); // (a long title in it: cut to fit)
   // (from two thirds of its width as it comes up; from the last one's, when that's still there)
   const float w = roundf(follow_from(key_of(16, 1, 1), want * 0.66f, want, 0.36f)), x = floorf(W / 2 - w / 2), y = H - BAR - 58 - roundf(follow(key_of(16, 2, 1), foot_no == drawn_no ? foot_h : 0));
   const unsigned said = was_at && was_at != message_at ? message_at : 0; // (another one, while this one's up: its words come in alone)
@@ -172,7 +172,7 @@ static void message_draw(void) {
   rrect_round(x + 8, y + 2, w - 16, 15, 7.5f, with_alpha(TEXT, 15));
   CLIP(x + 6, y - 10, x + w - 6, y + 50);
   if (mi) icon_pop(mi, x + 26, y + 20, cv_back(run(message_at, 20)), with_alpha(errk == 2 ? RGBA(255, 110, 110, 255) : mi[0] == 'i' ? ACC2 : ACC, 240));
-  { GROUP(0, (1 - words) * 12, 1, 0, 0, words); text_center(W / 2 + (mi ? 14 : 0), y + 26, with_alpha(TEXT, 240), 16, message); }
+  { GROUP(0, (1 - words) * 12, 1, 0, 0, words); text_fit(floorf(W / 2 + (mi ? 14 : 0) - fminf(wide, room) / 2), y + 26, with_alpha(TEXT, 240), 16, message, (int)room); }
 }
 static void janitor(void);
 static void warm_icons(void);

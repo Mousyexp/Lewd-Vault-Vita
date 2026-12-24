@@ -28,6 +28,25 @@ int lv_manga_never(const char *tags) {
   return strcasestr(tags, "aged down") != NULL;
 }
 
+// A chapter's pages put together: all of them, or with memory short none (-1), never a list with one missing unsaid
+typedef struct { char **u; int n, cap, lost; } Urls;
+static void urls_add(Urls *l, const char *s) {
+  if (l->lost) return;
+  if (l->n == l->cap) {
+    const int c = l->cap ? l->cap * 2 : 64;
+    char **t = realloc(l->u, (size_t)c * sizeof *t);
+    if (!t) { l->lost = 1; return; }
+    l->u = t; l->cap = c;
+  }
+  if ((l->u[l->n] = strdup(s))) l->n++; else l->lost = 1;
+}
+static int urls_give(Urls *l, char ***out, int none) { // (how many; none: what to answer when there aren't any)
+  if (!l->lost && l->n) { *out = l->u; return l->n; }
+  lv_strings_free(l->u, l->n);
+  *out = NULL;
+  return l->lost ? -1 : none;
+}
+
 static void enc(const char *s, char *out, size_t cap) {
   size_t o = 0;
   for (const unsigned char *p = (const unsigned char *)s; *p && o + 4 < cap; p++) {
@@ -162,19 +181,16 @@ int lv_md_parse_pages(const char *json, size_t n, char ***urls) {
   int ch = json_get(&j, 0, "chapter");
   json_gs(&j, ch, "hash", hash, sizeof hash);
   int list = json_get(&j, ch, "dataSaver");
-  int cnt = list >= 0 ? j.t[list].size : 0, got = 0;
-  char **u = cnt ? calloc(cnt, sizeof *u) : NULL;
-  for (int k = 0; u && base[0] && hash[0] && k < cnt; k++) {
+  int cnt = list >= 0 ? j.t[list].size : 0;
+  Urls l = {0};
+  for (int k = 0; base[0] && hash[0] && k < cnt; k++) {
     char f[200], url[520];
     json_str(&j, json_at(&j, list, k), f, sizeof f);
     snprintf(url, sizeof url, "%s/data-saver/%s/%s", base, hash, f);
-    u[got] = strdup(url);
-    if (u[got]) got++;
+    urls_add(&l, url);
   }
   json_free(&j);
-  if (!got) { free(u); return -1; }
-  *urls = u;
-  return got;
+  return urls_give(&l, urls, -1);
 }
 
 // ---------- E-Hentai ----------
@@ -246,8 +262,7 @@ int lv_eh_parse_gallery(const char *html, const char *gid, char ***urls) {
   *urls = NULL;
   char key[40];
   snprintf(key, sizeof key, "/%s-", gid);
-  int n = 0, cap = 0;
-  char **u = NULL;
+  Urls u = {0};
   for (const char *p = strstr(html, "https://e-hentai.org/s/"); p; p = strstr(p + 1, "https://e-hentai.org/s/")) {
     size_t l = strcspn(p, "\"' >");
     if (l > 200) continue;
@@ -256,13 +271,10 @@ int lv_eh_parse_gallery(const char *html, const char *gid, char ***urls) {
     url[l] = 0;
     if (!strstr(url, key)) continue;
     int dup = 0;
-    for (int k = 0; k < n && !dup; k++) if (!strcmp(u[k], url)) dup = 1;
-    if (dup) continue;
-    if (n == cap) { int c = cap ? cap * 2 : 64; char **x = realloc(u, c * sizeof *x); if (!x) break; u = x; cap = c; }
-    if ((u[n] = strdup(url))) n++;
+    for (int k = 0; k < u.n && !dup; k++) if (!strcmp(u.u[k], url)) dup = 1;
+    if (!dup) urls_add(&u, url);
   }
-  *urls = u;
-  return n;
+  return urls_give(&u, urls, 0);
 }
 int lv_eh_parse_page(const char *html, char *out, size_t cap) {
   out[0] = 0;
@@ -595,7 +607,6 @@ static int num_at(const char *p) {
   for (; isdigit((unsigned char)*p) || (*p == ',' && isdigit((unsigned char)p[1])); p++) if (*p != ',') n = n * 10 + (*p - '0');
   return n;
 }
-static char **urls_new(int n) { return calloc(n > 0 ? n : 1, sizeof(char *)); }
 int lv_ms_parse_gallery(int src, const char *html, char ***urls) {
   (void)src;
   *urls = NULL;
@@ -628,8 +639,7 @@ int lv_ms_parse_gallery(int src, const char *html, char ***urls) {
   // each page's kind: the g_th list ("1":"w,1280,1810": j jpg, p png, w webp, g gif), else the
   // thumbnail's (the reader tries the others when it isn't)
   const char *gth = strstr(html, "g_th");
-  char **u = urls_new(n);
-  if (!u) return -1;
+  Urls u = {0};
   for (int k = 1; k <= n; k++) {
     const char *ext = text_ext;
     if (gth) {
@@ -640,10 +650,9 @@ int lv_ms_parse_gallery(int src, const char *html, char ***urls) {
     }
     char a[460];
     snprintf(a, sizeof a, "%s%d.%s", base, k, ext);
-    u[k - 1] = strdup(a);
+    urls_add(&u, a);
   }
-  *urls = u;
-  return n;
+  return urls_give(&u, urls, -1);
 }
 
 // "chapter-12-5" -> "Chapter 12.5"
@@ -725,9 +734,7 @@ int lv_ms_parse_pages(int src, const char *html, char ***urls) {
   char tags[3000];
   page_tags(html, tags, sizeof tags);
   if (s->single && lv_manga_never(tags)) return -2; // (a single gallery: its own tags are checked here)
-  int cap = 64, n = 0;
-  char **u = urls_new(cap);
-  if (!u) return -1;
+  Urls u = {0};
   if (src == MS_JUSTMANGA) { // (its pages are listed in the page's data, not as <img>s: every /storage/ picture, in order)
     for (const char *p = strstr(html, "/storage/"); p; p = strstr(p + 9, "/storage/")) {
       const char *b = p;
@@ -739,15 +746,10 @@ int lv_ms_parse_pages(int src, const char *html, char ***urls) {
       snprintf(full, sizeof full, "%.*s", (int)(e - b), b);
       if (!strstr(full, ".jpg") && !strstr(full, ".webp") && !strstr(full, ".png") && !strstr(full, ".jpeg")) continue;
       int dup = 0;
-      for (int k = 0; k < n && !dup; k++) dup = !strcmp(u[k], full);
-      if (dup) continue;
-      if (n == cap) { char **g = realloc(u, sizeof *u * cap * 2); if (!g) break; u = g; cap *= 2; }
-      u[n] = strdup(full);
-      if (!u[n]) break;
-      n++;
+      for (int k = 0; k < u.n && !dup; k++) dup = !strcmp(u.u[k], full);
+      if (!dup) urls_add(&u, full);
     }
-    *urls = u;
-    return n;
+    return urls_give(&u, urls, 0);
   }
   for (const char *p = strstr(html, "<img"); p; p = strstr(p + 4, "<img")) {
     char a[600];
@@ -761,7 +763,7 @@ int lv_ms_parse_pages(int src, const char *html, char ***urls) {
     lv_ms_url(src, a, full, sizeof full);
     int dup = 0;
     size_t fl = strlen(full);
-    for (int k = 0; k < n && !dup; k++) dup = !strncmp(u[k], full, fl) && (!u[k][fl] || u[k][fl] == '#');
+    for (int k = 0; k < u.n && !dup; k++) dup = !strncmp(u.u[k], full, fl) && (!u.u[k][fl] || u.u[k][fl] == '#');
     if (dup) continue;
     // (a webtoon's strip, many screens tall, with its size given: bands of about a page's shape,
     //  as even as they can be, each read as a page of its own)
@@ -769,18 +771,15 @@ int lv_ms_parse_pages(int src, const char *html, char ***urls) {
     attr(p, "width", ws, sizeof ws);
     attr(p, "height", hs, sizeof hs);
     int iw = atoi(ws), ih = atoi(hs), nb = 1, rows = 0;
-    if (iw > 0 && ih > iw * 2.5f) { nb = (int)((ih + iw * 1.5f - 1) / (iw * 1.5f)); rows = (ih + nb - 1) / nb; }
+    if (iw > 0 && ih > iw * 2.5f && ih < 1000000) { nb = (int)((ih + iw * 1.5f - 1) / (iw * 1.5f)); if (nb > 400) nb = 400; rows = (ih + nb - 1) / nb; }
     for (int k = 0; k < nb; k++) {
-      if (n == cap) { char **nu = realloc(u, (cap *= 2) * sizeof *u); if (!nu) break; u = nu; }
       char one[760];
       if (rows) snprintf(one, sizeof one, "%s#lvband=%d,%d,%d", full, k, rows, ih);
       else snprintf(one, sizeof one, "%s", full);
-      u[n++] = strdup(one);
+      urls_add(&u, one);
     }
   }
-  if (!n) { free(u); return -1; }
-  *urls = u;
-  return n;
+  return urls_give(&u, urls, -1);
 }
 
 int lv_hh_parse_list(const char *json, size_t n, LvBook *out, int cap) {
@@ -815,17 +814,15 @@ int lv_hh_parse_images(const char *json, size_t n, char ***urls) {
   *urls = NULL;
   Json j;
   if (json_parse(&j, json, n) != 0) return -1;
-  int im = json_get(&j, 0, "images"), cnt = im >= 0 && j.t[im].type == J_ARR ? j.t[im].size : 0, got = 0;
-  char **u = cnt ? urls_new(cnt) : NULL;
-  for (int k = 0, c = im + 1; u && k < cnt; k++, c = j.t[c].next) {
+  int im = json_get(&j, 0, "images"), cnt = im >= 0 && j.t[im].type == J_ARR ? j.t[im].size : 0;
+  Urls u = {0};
+  for (int k = 0, c = im + 1; k < cnt; k++, c = j.t[c].next) {
     char a[600] = "";
     json_gs(&j, c, "source_url", a, sizeof a);
-    if (a[0]) u[got++] = strdup(a);
+    if (a[0]) urls_add(&u, a);
   }
   json_free(&j);
-  if (!got) { free(u); return -1; }
-  *urls = u;
-  return got;
+  return urls_give(&u, urls, -1);
 }
 
 int lv_band_of(const char *url, char *base, size_t cap, int *k, int *rows, int *total) {

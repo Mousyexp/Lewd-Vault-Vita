@@ -717,9 +717,8 @@ static void vb_play_list(int r, int card, const LvPost *list, int n, int k) {
   if (site < 0 || k >= n || !list) return;
   pthread_mutex_lock(&wmx);
   wgen++;
-  for (int i = 0; i < nwdone; i++) { free(wdone[i].px.rgba); free(wdone[i].a); free(wdone[i].b); }
-  nwdone = 0;
-  nwwant = 0;
+  list_cancel = 1; // (a search still on its way isn't wanted: the Wi-Fi's the video's)
+  wdone_drop();
   if (page_ready.ready) { lv_posts_free(page_ready.posts, page_ready.count); page_ready.ready = 0; page_ready.posts = NULL; }
   lv_posts_free(posts, nposts);
   posts = calloc(n + 1, sizeof *posts);
@@ -729,8 +728,10 @@ static void vb_play_list(int r, int card, const LvPost *list, int n, int k) {
   if (nso) wslot_of = nso;
   nposts = 0;
   if (posts && ns && nso) {
-    for (int i = 0; i < n; i++) { post_copy(&list[i], &posts[i]); wstate[i] = 0; wslot_of[i] = -1; }
-    nposts = n;
+    int i = 0;
+    for (; i < n && post_copy(&list[i], &posts[i]); i++) { wstate[i] = 0; wslot_of[i] = -1; }
+    if (i == n) nposts = n;
+    else while (i) lv_posts_free_one(&posts[--i]);
   }
   grid_build(&wgrid, nposts, post_aspect);
   // (more of the same come as the grid scrolls, like any search)
@@ -750,7 +751,7 @@ static void vb_play_list(int r, int card, const LvPost *list, int n, int k) {
   web_start();
   web_clear_textures();
   wscroll = wscroll_v = 0;
-  if (!nposts) return;
+  if (!nposts) { sfx_nope(); say(NO_MEMORY); return; }
   vb_list_row = r; vb_list_card = card; vb_list_gen = (unsigned)wgen;
   wsel = k;
   web_view(k, S_VIDEOS);
@@ -940,8 +941,9 @@ static void vb_detail_open(int r, int k) {
   // the show's episodes here: this card's, and those kept aside with the same name
   int cap = 1 + row->nex; LvPost *l = calloc(cap + 1, sizeof *l); int n = 0;
   if (!l) return;
-  post_copy(&row->p[k], &l[n]); vbd_epn[n] = is_show ? ep : 0; n++;
-  for (int i = 0; is_show && i < row->nex && n < 64; i++) { int e2; if (vb_series(&row->ex[i], es, k2, sizeof k2, &e2) && !strcmp(key, k2)) { post_copy(&row->ex[i], &l[n]); vbd_epn[n] = e2; n++; } }
+  if (!post_copy(&row->p[k], &l[n])) { free(l); sfx_nope(); say(NO_MEMORY); return; }
+  vbd_epn[n] = is_show ? ep : 0; n++;
+  for (int i = 0; is_show && i < row->nex && n < 64; i++) { int e2; if (vb_series(&row->ex[i], es, k2, sizeof k2, &e2) && !strcmp(key, k2) && post_copy(&row->ex[i], &l[n])) { vbd_epn[n] = e2; n++; } }
   for (int a = 1; a < n; a++) for (int b = a; b > 0 && vbd_epn[b - 1] > vbd_epn[b]; b--) { // (in episode order)
     LvPost t = l[b]; l[b] = l[b - 1]; l[b - 1] = t; int te = vbd_epn[b]; vbd_epn[b] = vbd_epn[b - 1]; vbd_epn[b - 1] = te; }
   vbd_eps = l; vbd_n = n; vbd_row = r; vbd_card = k; vbd_sel = 0; vbd_focus = 0; vbd_btn = 0;
@@ -1202,19 +1204,19 @@ static void vb_row_remove(int r, int k) {
   row->pv = 0;
   vb_big_drop();
 }
-static void vb_hide(int r, int k) {
-  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
-  LvPost key; memset(&key, 0, sizeof key);
-  post_copy(&vrows[r].p[k], &key);
+static int vb_hide(int r, int k) {
+  if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return 0;
+  LvPost key;
+  if (!post_copy(&vrows[r].p[k], &key)) return 0;
   vbh_add(&key);
   pthread_mutex_lock(&vbmx);
   for (int q = 0; q < VB_ROWS; q++) // (the same video in other rows too)
     for (int i = vrows[q].n - 1; i >= 0; i--) if (vb_same_post(&vrows[q].p[i], &key)) vb_row_remove(q, i);
   pthread_cond_broadcast(&vbcv);
   pthread_mutex_unlock(&vbmx);
-  free(key.preview); free(key.sample); free(key.file); free(key.page); free(key.source); free(key.tags); // (a copy on the stack: its strings only)
-
+  lv_posts_free_one(&key);
   if (vb_col[r] > 0 && vb_col[r] >= vrows[r].n) vb_col[r] = vrows[r].n ? vrows[r].n - 1 : 0;
+  return 1;
 }
 // ---- quick actions: a card held still (or △ on it): a sheet comes up with what can be done with it ----
 static int vbq_on, vbq_row, vbq_card, vbq_sel; static Rect vbq_from; static unsigned vbq_from_no; // (vbq_from: its card, where the page has it)
@@ -1237,7 +1239,7 @@ static void vb_quick_act(int a) {
             sfx(SFX_SELECT); vb_play(r, k);
             if (screen == S_WEBVIEW) { if (wv_is_long()) wv_offline(); else sw_open(); }
             break;
-    case 4: sfx(SFX_DELETE); vb_hide(r, k); say("Hidden: it won't be shown in the catalogue again"); break;
+    case 4: if (vb_hide(r, k)) { sfx(SFX_DELETE); say("Hidden: it won't be shown in the catalogue again"); } else { sfx_nope(); say(NO_MEMORY); } break;
   }
 }
 static void draw_vb_quick(void) {
@@ -1372,7 +1374,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
     GROUP(0, 0, 0.95f + 0.05f * in_, X + CW / 2, Y + CH / 2, in_);
     draw_cover(t, X, Y, CW, CH, RGBA(255, 255, 255, 255));
   } else if (up ? upnext_state(k) != 3 : k < VB_PER && row->ts[k] == 1) { skeleton(X, Y, CW, CH, 10); spinner(X + CW / 2, Y + CH / 2, 10); }
-  else rrect(X, Y, CW, CH, 10, SURF);
+  else blank_card(X, Y, CW, CH, 10, up || (k < VB_PER && row->ts[k] == 3) ? "No preview" : NULL);
   if (r == vb_row && k == vb_col[r] && !in.touching && L > 0.3f) { vb_ring.x = X + by; vb_ring.y = Y; vb_ring.w = CW; vb_ring.h = CH; vb_ring.on = 1; }
   if (up) {
     grad(X, Y + CH - 50, CW, 50, RGBA(0, 0, 0, 255), 0, 200, 0);
@@ -1675,7 +1677,7 @@ static void draw_videos(void) {
     sfx(SFX_SELECT);
     if (r != VB_ROWS) { const int from = vb_from; vb_play(r, k); vb_from = from; }
     else { upnext_play(k); vb_from = 0; vb_list_row = VB_ROWS; vb_list_card = -1; vb_list_gen = (unsigned)wgen; }
-  } else if (open_sites) sites_open(vb_src >= 0 && vsource_short(vb_src) ? 1 : 3, 0, S_VIDEOS);
+  } else if (open_sites) sites_open(vb_src >= 0 && vsource_short(vb_src) ? 1 : 3, S_VIDEOS);
   if (what != VB_DO_PLAY) vb_from = 0;
 }
 
@@ -1745,7 +1747,7 @@ static void draw_vb_all(void) {
       GROUP(0, 26 * (1 - e), (0.92f + 0.08f * e) * sink(key_of(11, k, 5), touch_on(x, y, cw, ch) && in.down_y > top), x + cw / 2.0f, y + ch / 2.0f, e);
       vita2d_texture *t = vb_tex(row, k);
       const float in_ = t ? pic_in(vb_card_pic(r, k)) : 0;
-      if (in_ < 1) skeleton(x, y, cw, ch, 10);
+      if (in_ < 1) { if (k < VB_PER && row->ts[k] == 3) blank_card(x, y, cw, ch, 10, "No preview"); else skeleton(x, y, cw, ch, 10); }
       if (t) draw_cover_round(t, x, y, cw, ch, 10, RGBA(255, 255, 255, (int)(255 * in_)));
       char tt[120];
       vb_title_of(&row->p[k], tt, sizeof tt);

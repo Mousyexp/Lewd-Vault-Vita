@@ -1000,6 +1000,7 @@ static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const 
   why[0] = 0;
   if (err) *err = why;
   if (h) h->passing = 1;
+  if (!url || !url[0]) { if (h) h->passing = 0; snprintf(why, CURL_ERROR_SIZE, "No address to fetch"); return -1; }
   // (the first request: libcurl and OpenSSL started here, on this worker)
   if (lv_net_init() < 0 || !h) { snprintf(why, CURL_ERROR_SIZE, "No network"); return -1; }
   // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)

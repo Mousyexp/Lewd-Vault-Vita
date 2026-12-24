@@ -13,6 +13,7 @@ static Tray mg_tray = {.fewer = 1};
 static PicRef mg_cov[MG_MAX + 1]; // (each book's cover, there)
 static int mg_moved;              // (how many books were put in at the front of the list since it began)
 static unsigned mg_book_at, mg_big_at, mg_ch_at; // (a book opened, its big cover come, its chapters come: when)
+static int mg_big_none; // (its big cover couldn't be had)
 
 static const char *MD_ORDER[3] = {"Popular", "Latest", "New"};
 
@@ -98,8 +99,9 @@ enum { PC_N = 8 };
 static struct { char url[400]; vita2d_texture *t; int state, gen; unsigned used, asked, at; } pcov[PC_N]; // (state: 0, 1 asked, 2 here (at: since when), 3 failed)
 static int pc_hash(const char *s) { unsigned h = 2166136261u; while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; } return (int)(h & 0x7FFFFFFF); }
 static void mg_push(int kind, int a, int b, const char *url);
-static vita2d_texture *pcov_get(const char *url, unsigned *at) {
-  if (!url || !url[0]) return NULL;
+static vita2d_texture *pcov_get(const char *url, unsigned *at, int *none) { // (none: there's none to be had)
+  *none = !url || !url[0];
+  if (*none) return NULL;
   int k = -1;
   for (int s = 0; s < PC_N && k < 0; s++) if (pcov[s].state && !strcmp(pcov[s].url, url)) k = s;
   if (k < 0) { // (the one used longest ago, not one being fetched)
@@ -113,7 +115,7 @@ static vita2d_texture *pcov_get(const char *url, unsigned *at) {
   // (its fetch dropped with a new list, or lost from a full queue: asked again)
   if (pcov[k].state == 1 && (pcov[k].gen != mg_gen || frame_no - pcov[k].asked > 900)) pcov[k].state = 0;
   if (pcov[k].state == 0) { pcov[k].state = 1; pcov[k].gen = mg_gen; pcov[k].asked = frame_no; mg_push(MJ_PCOVER, k, pc_hash(url), url); }
-  *at = pcov[k].at;
+  *at = pcov[k].at; *none = pcov[k].state == 3;
   return pcov[k].state == 2 ? pcov[k].t : NULL;
 }
 static void pcov_done(int k, int hash, const LvPixels *px) {
@@ -462,7 +464,7 @@ static void *mg_main(void *arg) {
 // Its pages as pictures, as they come (not made smaller: they're pages to read), in the category
 // Comics, tagged comic and with the book's tags, one collection for the chapter: the Library's Comics
 // mode shows it as a book. On a thread of its own, so reading goes on meanwhile.
-typedef struct { char id[200], label[80]; } SChap; // (a whole series: its chapters, each saved in turn)
+typedef struct { char id[200], label[80]; int part; } SChap; // (a whole series: its chapters, each saved in turn. part: some of it is in the vault)
 typedef struct {
   int src, total;
   unsigned which;
@@ -470,9 +472,11 @@ typedef struct {
   LvBook book;
   char coll[200], tags[1400];
   SChap *chaps; int nchaps; // (a series: chapter after chapter; else the pages above, one chapter)
+  unsigned char *there; int nthere; // (saved in part before: a byte for each of its pages, 1 for those in the vault; or NULL)
 } MSave;
-typedef struct { LvNew nw; LvAdded added; char name[240], when[40], kind[8], coll[200]; int reads; } MSaved;
-static volatile int msave_series_at, msave_series_n; // (a series: the chapter being saved, of how many)
+typedef struct { LvNew nw; LvAdded added; char name[240], when[40], kind[8], coll[200], *src; int reads; } MSaved;
+static volatile int msave_series_at, msave_series_n, msave_series_ok; // (a series: the chapter being saved, of how many; how many were)
+static volatile int msave_short; // (some of its pages never came)
 // (no characters a file name can't have, no doubled or trailing spaces)
 static void coll_clean(char *s) {
   lv_utf8_whole(s); // (a long title, cut to fit)
@@ -513,11 +517,33 @@ typedef struct {
   uint8_t *b;
   size_t len;
 } MsFeed;
+// (before a save's request: without Wi-Fi it's waited for, two minutes at most, as a video's save does; after that long
+//  without, not again for each page left. And what may be over in a moment is tried again 1, 2 and 4 seconds later)
+static int ms_gone; // (the saving thread's, and its feed's while that runs: one of them asks at a time)
+static int ms_again(int soon, int t, volatile int *off) { // (soon: what went wrong may be over in a moment; t: tried so far. 1: try, or try again)
+  if (t && (t > 3 || (!soon && t > 1))) return 0; // (not a passing thing: once more)
+  for (int w = t && soon ? 5 << t : 0; w > 0 && !*off && worker_run; w--) sceKernelDelayThread(100000);
+  for (int w = 0; !lv_net_online() && !*off && worker_run; w++) { if (ms_gone || w == 1200) { ms_gone = 1; return 0; } sceKernelDelayThread(100000); }
+  return !*off && worker_run;
+}
 static int ms_fetch(const MsFeed *f, int k, volatile int *off, uint8_t **b, size_t *n) {
+  const char *err = NULL;
+  int ok = 0, soon = 0, w = 0, h = 0;
+  *b = NULL; *n = 0;
+  for (int t = 0; !ok && ms_again(soon, t, off); t++) {
+    free(*b);
+    ok = mg_fetch_page(f->h, f->src, f->urls[k], off, b, n, &err);
+    soon = ok || lv_http_passing(f->h);
+    ok = ok && pic_ext(*b, *n) && lv_image_size(*b, *n, &w, &h); // (a page of the site's in its place: it has a moment, too)
+  }
+  return ok;
+}
+static int ms_get(LvHttp *h, const char *url, uint8_t **b, size_t *n) { // (a list of pages: 1, or 0)
+  static volatile int off; // (never)
   const char *err = NULL;
   int ok = 0;
   *b = NULL; *n = 0;
-  for (int t = 0; t < 2 && !ok && !*off; t++) { free(*b); ok = mg_fetch_page(f->h, f->src, f->urls[k], off, b, n, &err); } // (once more)
+  for (int t = 0; !ok && ms_again(lv_http_passing(h), t, &off); t++) { free(*b); ok = mg_get(h, url, b, n, 8u << 20, NULL, &err) == 200; }
   return ok;
 }
 static void *ms_feed_main(void *arg) {
@@ -569,12 +595,44 @@ static void ms_feed_end(MsFeed *f) {
   pthread_mutex_destroy(&f->mx);
   pthread_cond_destroy(&f->cv);
 }
+// A comic that's in the vault in part (pages that never came): its other pages only, each under its own number.
+// Which page an item is, by its name ("<comic> 007.jpg"): 0 it isn't one of this comic's, -1 it is, under a name of its own
+static int ms_page_of(const LvItem *it, const char *coll) {
+  if (!it->collection || strcmp(it->collection, coll)) return 0;
+  const size_t l = strlen(coll);
+  const int no = it->name && !strncmp(it->name, coll, l) && it->name[l] == ' ' ? atoi(it->name + l + 1) : 0;
+  return no > 0 ? no : -1;
+}
+// (there: a byte a page. How many it has, or -1: some can't be told, or are past the end, so it's left as it is)
+static int ms_mark(const char *coll, unsigned char *there, int n, int from, int to, int has) {
+  for (int i = from; i < to && has >= 0; i++) {
+    const int no = ms_page_of(&vault.items[i], coll);
+    if (no < 0 || no > n) return -1;
+    if (no) { has += !there[no - 1]; there[no - 1] = 1; }
+  }
+  return has;
+}
+static void ms_only_new(MSave *j) {
+  int m = 0;
+  for (int k = 0; k < j->n; k++) if (k < j->nthere && j->there[k]) free(j->urls[k]); else j->urls[m++] = j->urls[k];
+  j->n = m;
+}
+// (the chapters some pages of which never came, since the app was started: a series saved again gets those too. The
+//  saving thread's; the drawing thread's while there's none)
+static unsigned ms_lack[64];
+static int ms_lacks(const char *coll) { const unsigned key = addr_key(coll); for (int k = 0; k < 64; k++) if (ms_lack[k] == key) return k; return -1; }
+static void ms_lack_set(const char *coll, int on) {
+  static int next;
+  const int k = ms_lacks(coll);
+  if (on && k < 0) { ms_lack[next] = addr_key(coll); next = (next + 1) % 64; }
+  else if (!on && k >= 0) ms_lack[k] = 0;
+}
 static void *msave_main(void *arg) {
   MSave *j = arg;
   pin_to_core(1);
   LvHttp *h = lv_http_new();
   lv_http_set_later(h, 1);
-  const char *err = NULL;
+  ms_gone = 0;
   // E-Hentai: every picture page of the gallery (the reader may have seen only the first few)
   if (j->src == MS_EHENTAI && h) {
     lv_strings_free(j->urls, j->n);
@@ -586,16 +644,17 @@ static void *msave_main(void *arg) {
       lv_eh_gallery_url(&j->book, p, url, sizeof url);
       uint8_t *b = NULL; size_t n = 0;
       char **got = NULL;
-      int m = mg_get(h, url, &b, &n, 8u << 20, NULL, &err) == 200 ? lv_eh_parse_gallery((char *)b, gid, &got) : -1;
+      int m = ms_get(h, url, &b, &n) ? lv_eh_parse_gallery((char *)b, gid, &got) : -1;
       free(b);
-      if (m <= 0) { lv_strings_free(got, m); break; }
-      char **nu = realloc(j->urls, (j->n + m) * sizeof *nu);
-      if (!nu) { lv_strings_free(got, m); break; }
+      char **nu = m > 0 ? realloc(j->urls, (j->n + m) * sizeof *nu) : NULL;
+      if (!nu) { if (m) msave_short = 1; lv_strings_free(got, m); break; } // (0: past its last page)
       j->urls = nu;
       memcpy(j->urls + j->n, got, m * sizeof *got);
       j->n += m;
       free(got);
     }
+    if (j->total > j->n) msave_short = 1;
+    if (j->there) ms_only_new(j);
     msave_total = j->n;
   }
   int nch = j->nchaps ? j->nchaps : 1, stop = 0;
@@ -607,18 +666,29 @@ static void *msave_main(void *arg) {
     char url[600];
     if (j->src == MS_MANGADEX) lv_md_pages_url(j->chaps[c].id, url, sizeof url); else lv_ms_url(j->src, j->chaps[c].id, url, sizeof url);
     uint8_t *b = NULL; size_t n = 0;
-    if (mg_get(h, url, &b, &n, 8u << 20, NULL, &err) == 200)
+    if (ms_get(h, url, &b, &n))
       j->n = j->src == MS_MANGADEX ? lv_md_parse_pages((char *)b, n, &j->urls) : LV_MSRC[j->src].family == MF_HHAND ? lv_hh_parse_images((char *)b, n, &j->urls) : lv_ms_parse_pages(j->src, (char *)b, &j->urls);
     free(b);
     msave_series_at = c + 1;
     if (j->n <= 0) { j->n = 0; j->urls = NULL; continue; }
     snprintf(j->coll, sizeof j->coll, "%.150s \u2013 %.40s", j->book.title, j->chaps[c].label);
     coll_clean(j->coll);
+    free(j->there); j->there = NULL; j->nthere = 0;
+    if (j->chaps[c].part) {
+      if (!(j->there = calloc(j->n, 1))) { msave_short = 1; continue; }
+      int has = 0;
+      for (Walk w = {.by = 256}; walk(&w);) { if (w.anew) { memset(j->there, 0, j->n); has = 0; } has = ms_mark(j->coll, j->there, j->n, w.from, w.to, has); }
+      if (has < 0) continue;
+      j->nthere = j->n;
+      ms_only_new(j);
+      if (!j->n) { ms_lack_set(j->coll, 0); msave_series_ok++; continue; }
+    }
     msave_done = msave_failed = 0; msave_total = j->n;
   }
   MsFeed feed;
   ms_feed_begin(&feed, h, j->src, j->urls, j->n);
-  for (int k = 0; k < j->n; k++) {
+  for (int k = 0, no = 0; k < j->n; k++, no++) { // (no: the page's number, from 0; k, its place among those to be saved)
+    while (no < j->nthere && j->there[no]) no++;
     uint8_t *b; size_t n;
     int ok = ms_feed_next(&feed, k, &b, &n);
     const char *ext = ok ? pic_ext(b, n) : NULL;
@@ -632,7 +702,7 @@ static void *msave_main(void *arg) {
     } else th = saved_thumb(b, n, &tn, &tw, &tht);
     MSaved d;
     memset(&d, 0, sizeof d);
-    snprintf(d.name, sizeof d.name, "%.200s %03d.%s", j->coll, k + 1, ext);
+    snprintf(d.name, sizeof d.name, "%.200s %03d.%s", j->coll, no + 1, ext);
     snprintf(d.kind, sizeof d.kind, "%s", strcmp(ext, "gif") ? "image" : "gif");
     now_iso(d.when, sizeof d.when);
     LvNew nw = {.name = d.name, .category = "Comics", .kind = d.kind, .tags = j->tags, .source = j->urls[k], .added = d.when,
@@ -648,18 +718,24 @@ static void *msave_main(void *arg) {
     }
     d.nw = nw;
     snprintf(d.coll, sizeof d.coll, "%s", j->coll);
+    d.src = strdup(j->urls[k]); // (without it, it isn't joined to the loaded vault: it's on the card, and there once that's opened again)
     pthread_mutex_lock(&msmx);
     if (nmsaved == capmsaved) { MSaved *nm = realloc(msaved, (capmsaved + 16) * sizeof *nm); if (nm) { msaved = nm; capmsaved += 16; } }
-    if (nmsaved < capmsaved) msaved[nmsaved++] = d;
+    if (nmsaved < capmsaved) msaved[nmsaved++] = d; else free(d.src);
     pthread_mutex_unlock(&msmx);
     msave_done++;
   }
   ms_feed_end(&feed);
+  if (msave_done > msave_failed) {
+    if (j->nchaps) msave_series_ok++;
+    if (msave_failed) msave_short = 1;
+    ms_lack_set(j->coll, msave_failed || (!j->nchaps && msave_short));
+  }
   } // (the chapters)
-  if (!h) msave_failed = msave_total;
+  if (!h) { msave_failed = msave_total; snprintf(msave_title, sizeof msave_title, "there isn't enough memory just now"); }
   lv_http_free(h);
   lv_strings_free(j->urls, j->n);
-  free(j->chaps);
+  free(j->chaps); free(j->there);
   free(j);
   flag_set(msave_on, 0);
   return NULL;
@@ -680,20 +756,27 @@ static void msave_take(void) {
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     MSaved *d = &got[k];
-    if (d->reads != index_reads || !loaded_vault) continue;
-    d->nw.name = d->name; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.category = "Comics";
-    d->nw.tags = msave_tags; d->nw.source = ""; d->nw.collection = d->coll;
-    vault_join(&d->nw, &d->added);
+    if (d->src && d->reads == index_reads && loaded_vault) {
+      d->nw.name = d->name; d->nw.kind = d->kind; d->nw.added = d->when; d->nw.category = "Comics";
+      d->nw.tags = msave_tags; d->nw.source = d->src; d->nw.collection = d->coll;
+      vault_join(&d->nw, &d->added);
+    }
+    free(d->src);
   }
   pthread_mutex_unlock(&vmx);
   if (vault.n > before) library_grew(before);
   free(got);
   if (was_on && !on) {
     char m[300];
-    int okn = msave_done - msave_failed;
-    if (msave_series_n) { sfx(SFX_SAVED); snprintf(m, sizeof m, "%d chapters saved: Library \u203a Comics%s", msave_series_at, msave_title[0] ? " (it stopped: no room)" : ""); msave_series_n = 0; }
-    else if (okn <= 0) { sfx(SFX_ERROR); snprintf(m, sizeof m, "Not saved: %s", msave_title[0] ? msave_title : "the pages didn't come"); }
-    else { sfx(SFX_SAVED); snprintf(m, sizeof m, "%d pages saved: Library \u203a Comics%s", okn, msave_failed ? " (some pages didn't come)" : ""); }
+    const int all = msave_series_n, okn = all ? msave_series_ok : msave_done - msave_failed;
+    const char *what = all ? okn == 1 ? "chapter" : "chapters" : okn == 1 ? "page" : "pages";
+    msave_series_n = 0;
+    sfx(okn > 0 ? SFX_SAVED : SFX_ERROR);
+    if (okn <= 0) snprintf(m, sizeof m, "Not saved: %s", msave_title[0] ? msave_title : all ? "the chapters didn't come" : "the pages didn't come");
+    else if (msave_title[0]) snprintf(m, sizeof m, "%d %s saved, then it stopped: %s", okn, what, msave_title);
+    else if (all > okn) snprintf(m, sizeof m, "%d of %d chapters saved: the others%s didn't come", okn, all, msave_short ? ", and some pages," : "");
+    else if (msave_short) snprintf(m, sizeof m, "%d %s saved, but some pages didn't come: save it again to get those", okn, what);
+    else snprintf(m, sizeof m, "%d %s saved: Library \u203a Comics", okn, what);
     say(m);
   }
   was_on = on;
@@ -710,78 +793,106 @@ static void book_tags(const char *in, char *out, size_t cap) {
   snprintf(out + o, cap - o, "%scomic", o ? " " : "");
 }
 static void msave_start(void) {
-  if (msave_on) { say("A chapter is being saved already"); return; }
+  if (flag_get(msave_on) || nmsaved) { say("A chapter is being saved already"); return; }
   if (!loaded_vault) { sfx_nope(); say("Open a vault first: the pages go into it"); return; }
   if (!mg.npages || mg.book < 0) { sfx_nope(); say("The pages are still coming"); return; }
   MSave *j = calloc(1, sizeof *j);
-  if (!j) return;
+  if (j) j->urls = calloc(mg.npages, sizeof *j->urls);
+  if (!j || !j->urls) { free(j); sfx_nope(); say(NO_MEMORY); return; }
   j->src = mg.src; j->which = vault_no; j->book = mg.books[mg.book];
   j->total = mg.pages_total;
-  j->urls = calloc(mg.npages, sizeof *j->urls);
-  if (!j->urls) { free(j); return; }
   for (int k = 0; k < mg.npages; k++) { j->urls[k] = strdup(mg.pages[k]); if (j->urls[k]) j->n++; else break; }
+  if (j->n < mg.npages) { lv_strings_free(j->urls, j->n); free(j); sfx_nope(); say(NO_MEMORY); return; } // (never a comic with pages missing, unsaid)
   if (mg_chapters(mg.src) && mg.ch && mg.chapter < mg.nch) snprintf(j->coll, sizeof j->coll, "%.150s \u2013 %.40s", j->book.title, mg.ch[mg.chapter].label);
   else snprintf(j->coll, sizeof j->coll, "%.190s", j->book.title);
   coll_clean(j->coll);
-  for (int i = 0; i < vault.n; i++)
-    if (vault.items[i].collection && !strcmp(vault.items[i].collection, j->coll)) {
-      lv_strings_free(j->urls, j->n); free(j);
-      sfx_nope(); say("It's in the vault already (Library \u203a Comics)");
-      return;
-    }
+  j->nthere = j->src == MS_EHENTAI && j->total > j->n ? j->total : j->n;
+  j->there = calloc(j->nthere, 1);
+  const int has = j->there ? ms_mark(j->coll, j->there, j->nthere, 0, vault.n, 0) : 0, lack = j->nthere - has;
+  if (!j->there || has < 0 || has >= j->nthere) {
+    const int none = !j->there;
+    lv_strings_free(j->urls, j->n); free(j->there); free(j);
+    sfx_nope(); say(none ? NO_MEMORY : "It's in the vault already (Library \u203a Comics)");
+    return;
+  }
+  if (!has) { free(j->there); j->there = NULL; j->nthere = 0; }
+  else if (j->src != MS_EHENTAI) ms_only_new(j); // (its list is put together by the thread first)
   book_tags(j->book.tags, j->tags, sizeof j->tags);
   snprintf(msave_tags, sizeof msave_tags, "%s", j->tags);
   snprintf(msave_coll, sizeof msave_coll, "%s", j->coll);
-  msave_done = msave_failed = 0; msave_total = j->src == MS_EHENTAI && j->total ? j->total : j->n;
-  msave_title[0] = 0;
+  msave_done = msave_failed = 0; msave_total = has ? lack : j->src == MS_EHENTAI && j->total ? j->total : j->n;
+  msave_title[0] = 0; msave_short = 0;
   pthread_t t;
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes the thumbnails)
   msave_on = 1;
-  if (pthread_create(&t, &at, msave_main, j) != 0) { msave_on = 0; lv_strings_free(j->urls, j->n); free(j); sfx(SFX_ERROR); say("It couldn't start"); return; }
+  char m[300];
+  if (has) snprintf(m, sizeof m, "Saving the %d missing page%s of \u201c%.200s\u201d", lack, lack == 1 ? "" : "s", j->coll);
+  else snprintf(m, sizeof m, "Saving \u201c%.200s\u201d into the vault", j->coll);
+  if (pthread_create(&t, &at, msave_main, j) != 0) { msave_on = 0; lv_strings_free(j->urls, j->n); free(j->there); free(j); sfx(SFX_ERROR); say("It couldn't start"); return; }
   pthread_detach(t);
   sfx(SFX_OPEN);
-  char m[260];
-  snprintf(m, sizeof m, "Saving \u201c%.200s\u201d into the vault", j->coll);
   say(m);
 }
 
 // A whole series: every chapter of the book open that isn't in the vault yet, one after another, each a
 // comic of its own ("Title – Chapter 3"), on the same thread as a chapter's save
 static void msave_series_start(void) {
-  if (msave_on) { say("Something's being saved already"); return; }
+  if (flag_get(msave_on) || nmsaved) { say("Something's being saved already"); return; } // (over: ms_lack is as that left it, its pages are in the vault)
   if (!loaded_vault) { sfx_nope(); say("Open a vault first: the pages go into it"); return; }
   if (mg.book < 0 || !mg.nch || !mg.ch) { sfx_nope(); say("The chapters are still coming"); return; }
   MSave *j = calloc(1, sizeof *j);
-  if (!j || !(j->chaps = calloc(mg.nch, sizeof *j->chaps))) { if (j) free(j); return; }
+  if (!j || !(j->chaps = calloc(mg.nch, sizeof *j->chaps))) { free(j); sfx_nope(); say(NO_MEMORY); return; }
   j->src = mg.src; j->which = vault_no; j->book = mg.books[mg.book];
+  // (the vault's comics whose names begin as this book's do: the whole vault gone through once, not once a chapter)
+  char pre[200];
+  snprintf(pre, sizeof pre, "%.150s", j->book.title);
+  coll_clean(pre);
+  const size_t np = strlen(pre);
+  struct { unsigned key; int i; } *there = NULL;
+  int nthere = 0, cthere = 0;
+  for (int i = 0; i < vault.n; i++) {
+    const char *c = vault.items[i].collection;
+    if (!c || strncmp(c, pre, np)) continue;
+    const unsigned key = addr_key(c);
+    if (nthere && there[nthere - 1].key == key) continue; // (its next page)
+    if (nthere == cthere) {
+      void *t = realloc(there, (cthere + 256) * sizeof *there);
+      if (!t) { free(there); free(j->chaps); free(j); sfx_nope(); say(NO_MEMORY); return; }
+      there = t; cthere += 256;
+    }
+    there[nthere].key = key; there[nthere++].i = i;
+  }
   for (int c = 0; c < mg.nch; c++) {
     char coll[200];
     snprintf(coll, sizeof coll, "%.150s \u2013 %.40s", j->book.title, mg.ch[c].label);
     coll_clean(coll);
+    const unsigned key = addr_key(coll);
     int have = 0;
-    for (int i = 0; i < vault.n && !have; i++) have = vault.items[i].collection && !strcmp(vault.items[i].collection, coll);
-    if (have) continue;
+    for (int i = 0; i < nthere && !have; i++) have = there[i].key == key && !strcmp(vault.items[there[i].i].collection, coll);
+    if (have && ms_lacks(coll) < 0) continue;
+    j->chaps[j->nchaps].part = have;
     snprintf(j->chaps[j->nchaps].id, sizeof j->chaps[0].id, "%s", mg.ch[c].id);
     snprintf(j->chaps[j->nchaps].label, sizeof j->chaps[0].label, "%s", mg.ch[c].label);
     j->nchaps++;
   }
+  free(there);
   if (!j->nchaps) { free(j->chaps); free(j); sfx_nope(); say("Every chapter is in the vault already"); return; }
   book_tags(j->book.tags, j->tags, sizeof j->tags);
   snprintf(msave_tags, sizeof msave_tags, "%s", j->tags);
   msave_done = msave_failed = 0; msave_total = 0; msave_title[0] = 0;
-  msave_series_n = j->nchaps; msave_series_at = 0;
+  msave_series_n = j->nchaps; msave_series_at = msave_series_ok = msave_short = 0;
   pthread_t t;
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024);
   msave_on = 1;
+  char m[260];
+  snprintf(m, sizeof m, "Saving %d chapter%s of \u201c%.150s\u201d into the vault", j->nchaps, j->nchaps == 1 ? "" : "s", j->book.title);
   if (pthread_create(&t, &at, msave_main, j) != 0) { msave_on = 0; msave_series_n = 0; free(j->chaps); free(j); sfx(SFX_ERROR); say("It couldn't start"); return; }
   pthread_detach(t);
   sfx(SFX_OPEN);
-  char m[260];
-  snprintf(m, sizeof m, "Saving %d chapters of \u201c%.150s\u201d into the vault", j->nchaps, j->book.title);
   say(m);
 }
 static void mg_start_thread(void) {
@@ -905,7 +1016,7 @@ static void mg_open_book(int k) {
   fly_end(&bfly); fly_end(&rfly);
   free(mg.ch); mg.ch = NULL;
   mg.nch = 0; mg.ch_sel = 0; mg.ch_scroll = 0;
-  release_tex(mg.big_cover); mg.big_cover = NULL;
+  release_tex(mg.big_cover); mg.big_cover = NULL; mg_big_none = 0;
   mg_push(MJ_BIGCOVER, k, 0, mg.books[k].cover);
   mg_ask_chapters(k);
   screen = S_BOOK;
@@ -1108,6 +1219,7 @@ static void mg_take(void) {
       }
       case MJ_BIGCOVER:
         if (d->a == mg.book && d->px.rgba) { release_tex(mg.big_cover); mg.big_cover = upload(&d->px); mg_big_at = now_at(); }
+        if (d->a == mg.book) mg_big_none = !mg.big_cover;
         free(d->px.rgba);
         break;
       case MJ_PCOVER: pcov_done(d->a, d->b, &d->px); free(d->px.rgba); break;
@@ -1138,10 +1250,10 @@ static void mg_take(void) {
           if (ni) {
             mg.pinfo = ni; memset(mg.pinfo + mg.npages, 0, d->n * sizeof *mg.pinfo);
             memcpy(mg.pages + mg.npages, d->urls, d->n * sizeof *np); mg.npages += d->n; free(d->urls);
-          } else lv_strings_free(d->urls, d->n);
+            mg.gallery_p++;
+          } else { lv_strings_free(d->urls, d->n); snprintf(mg.err, sizeof mg.err, NO_MEMORY); }
           if (!mg_look) mg_look = 1;
         }
-        mg.gallery_p++;
         // (opened to be made available offline: saved now there's a list of pages)
         if (mg_offline_pending && mg.npages) { mg_offline_pending = 0; msave_from_book = 1; msave_start(); }
         break;
@@ -1196,7 +1308,7 @@ static void book_cover(Group g) {
   if (in_ < 1) {
     vita2d_texture *s = book_small();
     if (s) draw_cover_round(s, BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, 0xFFFFFFFFu);
-    else { rrect(BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, SURF); if (!mg.big_cover) spinner(BK_X + MG_BIG_W / 2, BK_Y + MG_BIG_H / 2, 16); }
+    else { blank_card(BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, mg_big_none ? "No cover" : NULL); if (!mg.big_cover && !mg_big_none) spinner(BK_X + MG_BIG_W / 2, BK_Y + MG_BIG_H / 2, 16); }
   }
   if (mg.big_cover) draw_cover_round(mg.big_cover, BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 13, RGBA(255, 255, 255, (int)(255 * in_)));
 }
@@ -1434,10 +1546,10 @@ static void draw_manga(void) {
           const float lu = on_off(key_of(52, k, 1), on);
           GROUP(0, -4 * lu, sink(key_of(52, k, 2), touch_on(x, y, PC_W, PC_H + 40) && in.down_y > TOP), x + PC_W / 2, y + PC_H / 2, 1);
           rrect_round(x + 2, y + 4 + 3 * lu, PC_W - 4, PC_H, 10, RGBA(0, 0, 0, (int)(70 + 40 * lu)));
-          unsigned came = 0;
-          vita2d_texture *t = pcov_get(prog[k].cover, &came);
+          unsigned came = 0; int none;
+          vita2d_texture *t = pcov_get(prog[k].cover, &came, &none);
           const float in_ = t ? cv_soft(run(came, 16)) : 0;
-          if (in_ < 1) { skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
+          if (in_ < 1) { if (none) blank_card(x, y, PC_W, PC_H, 10, NULL); else skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
           if (t) draw_cover_round(t, x, y, PC_W, PC_H, 10, RGBA(255, 255, 255, (int)(255 * in_)));
           cont_mark(&prog[k], x, y);
           text_fit((int)x, (int)(y + PC_H + 18), mix_col(DIM, TEXT, lu), 13, prog[k].title, PC_W);
@@ -1539,7 +1651,7 @@ static void draw_manga(void) {
   vita2d_draw_rectangle(0, 0, W, TOP, with_alpha(BG, 250));
   // (no back button: this is the Browser while a comics source is chosen; the source chip switches)
   int sw = source_chip(16, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, 230, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
-  if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, mg.src, S_MANGA); return; }
+  if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, S_MANGA); return; }
   int kbw = kind_buttons(16 + sw + 10, 10, 3);
   if (screen != S_MANGA) return;
   int rx = W - 16, hb;

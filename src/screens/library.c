@@ -95,7 +95,8 @@ static int frow_draw(float y) {
       vita2d_texture *t = frow_tex(k, (int)cw, FROW_CH);
       rrect_round(x + 2, cy + 4, cw, FROW_CH, 9, RGBA(0, 0, 0, 90));
       if (t) draw_cover_round(t, x, cy, cw, FROW_CH, 9, RGBA(255, 255, 255, 255));
-      else { skeleton(x, cy, cw, FROW_CH, 9); if (frow_state(k) == 3) text_center((int)(x + cw / 2), (int)cy + FROW_CH / 2 + 5, FAINT, 12, frow_is_video(k) ? "Video" : "Comic"); }
+      else if (frow_state(k) == 3) blank_card(x, cy, cw, FROW_CH, 9, frow_is_video(k) ? "Video" : "Comic");
+      else skeleton(x, cy, cw, FROW_CH, 9);
       // (a video's length, a comic's pages: no heart (they all are), no title (the row kept tight))
       if (frow_on && j == frow_sel) { ring_x = x; ring_w = cw; }
       int len = frow_len(k);
@@ -219,9 +220,11 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     if (lhero_kind[k] == 2) { // (a book: its cover, rounded, with a shadow and its spine)
       rrect_round(x + 2, cy + 4, LHERO_CW, LHERO_CH, 9, RGBA(0, 0, 0, 90));
       if (t) draw_cover_round(t, x, cy, LHERO_CW, LHERO_CH, 9, RGBA(255, 255, 255, 255));
+      else if (tstate[i] == 3) blank_card(x, cy, LHERO_CW, LHERO_CH, 9, "No picture");
       else skeleton(x, cy, LHERO_CW, LHERO_CH, 9);
       if (t) grad(x, cy + 4, 12, LHERO_CH - 8, RGBA(0, 0, 0, 255), 130, 0, 1);
     } else if (t) draw_cover(t, x, cy, LHERO_CW, LHERO_CH, RGBA(255, 255, 255, 255));
+    else if (tstate[i] == 3) blank_card(x, cy, LHERO_CW, LHERO_CH, 8, "No picture");
     else skeleton(x, cy, LHERO_CW, LHERO_CH, 8);
     thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max);
     const LvItem *it = &vault.items[i];

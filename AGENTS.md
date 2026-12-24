@@ -28,7 +28,8 @@ so order matters there.
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, the GIF
   and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), what the
   interface moves by, the app's condition variables, the memory card's upkeep, the vault and the syncs with
-  memory and card failing at every place (`tests/scarce_test.c`), when a streamed video starts and stops
+  memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
+  (`tests/scarce_read_test.c`), when a streamed video starts and stops
   (`tests/buffer_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), the downloads against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the Wi-Fi

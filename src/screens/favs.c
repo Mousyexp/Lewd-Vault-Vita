@@ -343,9 +343,8 @@ static void fav_play(int at, int offline) {
   web_start();
   pthread_mutex_lock(&wmx);
   wgen++;
-  for (int i = 0; i < nwdone; i++) { free(wdone[i].px.rgba); free(wdone[i].a); free(wdone[i].b); }
-  nwdone = 0;
-  nwwant = 0;
+  list_cancel = 1; // (a search still on its way isn't wanted: the Wi-Fi's the video's)
+  wdone_drop();
   if (page_ready.ready) { lv_posts_free(page_ready.posts, page_ready.count); page_ready.ready = 0; page_ready.posts = NULL; }
   lv_posts_free(posts, nposts);
   posts = calloc(m + 1, sizeof *posts);
@@ -376,7 +375,7 @@ static void fav_play(int at, int offline) {
   big_cancel = 1;
   pthread_mutex_unlock(&wmx);
   web_clear_textures();
-  if (!nposts) return;
+  if (!nposts) { sfx_nope(); say(NO_MEMORY); return; }
   wsel = open_at;
   web_view(open_at, screen == S_LIBRARY || screen == S_VIDEOS ? screen : S_FAVS);
   if (offline) wv_offline();
@@ -392,7 +391,7 @@ static void fav_read(int at, int offline) {
   mg_search_cancel();
   LvBook *b = calloc(1, sizeof *b);
   signed char *c = calloc(1, 1);
-  if (!b || !c) { free(b); free(c); return; }
+  if (!b || !c) { free(b); free(c); sfx_nope(); say(NO_MEMORY); return; }
   snprintf(b->id, sizeof b->id, "%s", v->page);
   snprintf(b->token, sizeof b->token, "%s", v->extra);
   snprintf(b->title, sizeof b->title, "%s", v->title);
@@ -627,7 +626,7 @@ static vita2d_texture *frow_tex(int k, int w, int h) {
   fav_thread_start();
   return fav_tex(k, w, h);
 }
-static int frow_state(int k) { return k >= 0 && k < nfavs ? fav_ts[k] : 3; }
+static int frow_state(int k) { return k >= 0 && k < nfavs && favs[k].preview[0] ? fav_ts[k] : 3; }
 static int frow_is_video(int k) { return k >= 0 && k < nfavs && favs[k].kind == FAV_VIDEO; }
 static int frow_len(int k) { return k >= 0 && k < nfavs ? favs[k].length : 0; }
 static void frow_take(void) { fav_take(); }

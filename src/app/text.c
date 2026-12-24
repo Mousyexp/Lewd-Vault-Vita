@@ -179,6 +179,8 @@ static void skeleton_c(float x, float y, float w, float h, float r, unsigned bas
   if (b1 > mid && mid > x) grad(fmaxf(mid, x), y + 2, b1 - fmaxf(mid, x), h - 4, TEXT, 26, 0, 1);
 }
 static void skeleton(float x, float y, float w, float h, float r) { skeleton_c(x, y, w, h, r, SURF); }
+// (one there's no picture for: its shape, still, and what it is)
+static void blank_card(float x, float y, float w, float h, float r, const char *what) { rrect(x, y, w, h, r, SURF); if (what) text_center(x + w / 2, floorf(y + h / 2) + 4, FAINT, w < 200 ? 12 : 14, what); }
 static void heart(float cx, float cy, float s, unsigned c) {
   DRAW_GUARD(cx, cy, s);
   static int big = -2, small;

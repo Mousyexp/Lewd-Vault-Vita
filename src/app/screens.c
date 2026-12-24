@@ -12,7 +12,7 @@ static unsigned message_until;
 static unsigned message_at, err_at; static int err_kind; // (when it was said; the last error or refusal heard, and which)
 static float foot_h; static unsigned foot_no; // (a page with something of its own over the tab bar, this frame: what's said goes above it)
 static void foot_is(float h) { foot_h = h; foot_no = drawn_no; }
-static void say(const char *m) { snprintf(message, sizeof message, "%s", m); message_until = frame_no + 150; message_at = now_at(); }
+static void say(const char *m) { snprintf(message, sizeof message, "%s", m); lv_utf8_whole(message); message_until = frame_no + 150; message_at = now_at(); }
 // (an error or a refusal heard: the message said with it, in the same frame or the next, gets its mark)
 static void err_watch(void) {
   static unsigned e0, n0;

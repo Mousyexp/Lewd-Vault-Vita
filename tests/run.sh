@@ -22,6 +22,8 @@ build conv src/core/conv.c src/core/json.c && "$out-conv"
 build favmerge src/core/favmerge.c && "$out-favmerge"
 # (memory running out and the card failing, at every place where the vault's core asks for either)
 build scarce -D_GNU_SOURCE -include tests/scarce.h src/core/vault.c src/core/lvcrypt.c src/core/pcsync.c src/core/json.c src/core/favmerge.c && "$out-scarce" "$fixtures"
+# (memory running out while a site's answer is read)
+build scarce_read -D_GNU_SOURCE -include tests/scarce.h src/core/booru.c src/core/manga.c src/core/json.c && "$out-scarce_read"
 build fuzz src/core/booru.c src/core/manga.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-fuzz" "$fixtures"
 build mediainfo src/core/mediainfo.c && "$out-mediainfo" tests/media
 build gif && "$out-gif" tests/gif

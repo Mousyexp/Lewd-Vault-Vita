@@ -755,6 +755,7 @@ static void draw_colls_sheet(void) {
     rrect_round(cx - grow + 2, cy - grow + 5, cw + 2 * grow, chh + 2 * grow, 12, RGBA(0, 0, 0, (int)(90 * e)));
     vita2d_texture *t = i >= 0 && i < vault.n ? thumb_of(i) : NULL;
     if (t) draw_cover_round(t, cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12, RGBA(255, 255, 255, (int)(255 * e)));
+    else if (i < 0 || i >= vault.n || tstate[i] == 3) blank_card(cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12, "No picture");
     else skeleton(cx - grow, cy - grow, cw + 2 * grow, chh + 2 * grow, 12);
     thumb_ask(i, cw, chh, wanted, &nw, 24);
     char cnt[24]; snprintf(cnt, sizeof cnt, "%d", colls[k].n);

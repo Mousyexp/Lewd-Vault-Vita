@@ -122,6 +122,7 @@ static void draw_clean(void) {
     {
       const float up = spring(&cl_up, 1, 0.3f, 0.8f, 0.002f);
       if (t) cl_card(t, CX + sx, CY + sy + fabsf(sx) * 0.1f + (1 - up) * 24, 0.86f + 0.14f * up, sx / 300.0f * 0.25f, (int)(40 + 215 * cv_01(up)));
+      else if (tstate[i] == 3) blank_card(roundf(CX + sx) - 150, roundf(CY + sy) - 110, 300, 220, 14, "No picture");
       else spinner(CX + sx, H / 2, 22);
     }
     { // (what letting go of it now would do)

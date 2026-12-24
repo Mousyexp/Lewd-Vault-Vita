@@ -596,10 +596,27 @@ static void push_wdone_locked(WDone *d) {
   if (d->kind == WD_SAVE) { free((char *)d->nw.tags); free((char *)d->nw.source); }
 }
 
-static void post_copy(const LvPost *s, LvPost *d) {
+// (another list's coming, wmx held: the pictures come for the last one let go. Never a save that's just been made: it's
+//  on the card, and thrown away the app would think it still going, every save after it waiting for ever)
+static void wdone_drop(void) {
+  int keep = 0;
+  for (int k = 0; k < nwdone; k++) {
+    if (wdone[k].kind == WD_SAVE) wdone[keep++] = wdone[k];
+    else { free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b); }
+  }
+  nwdone = keep;
+  nwwant = 0;
+}
+
+// (all of it, or 0 and nothing, memory being short: one half copied would be fetched from nowhere, or saved without its tags)
+#define NO_MEMORY "There isn't enough memory just now"
+static int post_copy(const LvPost *s, LvPost *d) {
   *d = *s;
   d->preview = sdup0(s->preview); d->sample = sdup0(s->sample); d->file = sdup0(s->file);
   d->page = sdup0(s->page); d->source = sdup0(s->source); d->tags = sdup0(s->tags);
+  if (d->preview && d->sample && d->file && d->page && d->source && d->tags) return 1;
+  lv_posts_free_one(d);
+  return 0;
 }
 
 // A save: the file as the Vita wants it, and a card-sized thumbnail.
@@ -853,8 +870,7 @@ static void *sample_main(void *arg) {
     uint8_t *raw = big_job.raw; size_t rawn = big_job.rawn;
     LvPost post;
     big_job.post = -1; big_job.fine = 0; big_job.raw = NULL;
-    int have = p >= 0 && p < nposts;
-    if (have) post_copy(&posts[p], &post);
+    const int have = p >= 0 && p < nposts, whole = have && post_copy(&posts[p], &post);
     int site_kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1;
     volatile int *cancelp = &big_cancel;
     big_cancel = 0;
@@ -866,8 +882,9 @@ static void *sample_main(void *arg) {
     d.post = p;
     d.gen = gen;
     d.fine = fine;
-    {
-      d.kind = WD_SAMPLE;
+    d.kind = WD_SAMPLE;
+    if (!whole) { free(raw); d.may = 1; snprintf(d.err, sizeof d.err, NO_MEMORY); }
+    else {
       int video = lv_post_is_video(&post);
       const char *err = NULL;
       uint8_t *b = NULL;
@@ -928,7 +945,7 @@ static void *sample_main(void *arg) {
         }
       }
     }
-    lv_posts_free_one(&post);
+    if (whole) lv_posts_free_one(&post);
     if (d.err[0] && big_cancel) { free(d.px.rgba); free(d.a); continue; } // (let go of part way: nothing to tell)
     pthread_mutex_lock(&wmx);
     push_wdone_locked(&d);
@@ -1055,16 +1072,7 @@ static void web_search(void) {
   list_cancel = 1;
   free(pf_raw); pf_raw = NULL; pf_post = -1; pf_want = -1; pf_cancel = 1; // (and a picture fetched ahead)
   free(pb_raw); pb_raw = NULL; pb_post = -1; // (and the one kept behind)
-  int keep = 0;
-  for (int k = 0; k < nwdone; k++) {
-    if (wdone[k].kind == WD_SAVE) {
-      wdone[keep++] = wdone[k];
-    } else {
-      free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b);
-    }
-  }
-  nwdone = keep;
-  nwwant = 0;
+  wdone_drop();
   if (page_ready.ready) { lv_posts_free(page_ready.posts, page_ready.count); page_ready.ready = 0; page_ready.posts = NULL; }
   lv_posts_free(posts, nposts);
   posts = NULL;
@@ -1626,7 +1634,7 @@ static int save_ask(int k, uint8_t *raw, size_t rawn) {
   if (wait && nsaveq == (int)(sizeof saveq / sizeof *saveq)) { sfx_nope(); say("Enough are waiting to be saved: try again in a moment"); return 0; }
   WSave j;
   memset(&j, 0, sizeof j);
-  post_copy(p, &j.p);
+  if (!post_copy(p, &j.p)) { sfx_nope(); say("It couldn't be saved: memory is short"); return 0; }
   j.post = k; j.gen = wgen; j.which = vault_no; j.full = cfg.wfull;
   j.site = p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site;
   snprintf(j.cat, sizeof j.cat, "%s", sw_cat[0] ? sw_cat : save_category_for(j.site));
@@ -1672,6 +1680,7 @@ static void draw_qm(float scroll) {
     SOFT(t != 1);
     glow_box(px, py + 6, pw, ph, 14, 22, RGBA(0, 0, 0, (int)(150 * tt)));
     if (pv) { round_exp = 2; draw_cover_round(pv, px, py, pw, ph, 11.2f, RGBA(255, 255, 255, 255)); round_exp = 3.5f; }
+    else if (qm_post < 0 || qm_post >= nposts || wstate[qm_post] == 3) blank_card(px, py, pw, ph, 12, "No preview");
     else skeleton(px, py, pw, ph, 12);
     ring9(px - 3, py - 3, pw + 6, ph + 6, with_alpha(ACC, (int)(255 * tt)));
   }
@@ -1784,7 +1793,7 @@ static void web_take_results(void) {
         got = NULL;
         wpage = page_ready.page;
         if (nposts >= MAX_POSTS) { wend = 1; say("The first 2,000 are shown: a narrower search finds the rest"); }
-      } else wend = 1;
+      } else { wend = 1; snprintf(werr, sizeof werr, NO_MEMORY); more_failed(&wmore, 1); }
     }
     if (got) lv_posts_free(got, page_ready.count);
     page_ready.ready = 0;
@@ -1880,13 +1889,11 @@ static void web_take_results(void) {
         d->nw.category = d->cat;
         d->nw.added = d->when;
         d->nw.collection = NULL;
-        if (!d->nw.tags) d->nw.tags = sdup0("");
-        if (!d->nw.source) d->nw.source = sdup0("");
         // on the card already (the save thread wrote it): now into the loaded vault
         int before = vault.n;
         if (!vlock) pthread_mutex_lock(&vmx); // (taken above)
         vlock = 0;
-        int ok = vault_join(&d->nw, &d->added) == 0;
+        int ok = d->nw.tags && d->nw.source && vault_join(&d->nw, &d->added) == 0; // (no memory for its tags: on the card with them, and not here without)
         pthread_mutex_unlock(&vmx);
         save_trail(0, "main: into the Library ok=%d (%d items)", ok, vault.n);
         if (ok) library_grew(before);
@@ -2110,11 +2117,6 @@ static int sites_visible(int *vis) {
   for (int pass = 0; pass < 2; pass++)
     for (int k = 0; k < LV_NSITES; k++) if (!LV_SITES[k].hidden && lv_site_is_booru(&LV_SITES[k]) == !pass && strcmp(LV_SITES[k].name, "Yande.re") && strcmp(LV_SITES[k].name, "Konachan")) vis[n++] = k;
   return n;
-}
-static int site_tile_of(int site) {
-  int vis[LV_MAX_SITES], n = sites_visible(vis);
-  for (int k = 0; k < n; k++) if (vis[k] == site) return k;
-  return 0;
 }
 static void custom_sites_load(void) {
   Lines f = kept_lines(DATA "/web_sites.txt");
@@ -2744,9 +2746,9 @@ static int source_chip(int x, int y, int h, int slot, const char *ic, const char
   }
   return w;
 }
-static void sites_open(int tab, int tile, int from) { // (from: the videos' or the comics' page: it stays, behind the window)
+static void sites_open(int tab, int from) { // (on the source that's up; from: the videos' or the comics' page: it stays, behind the window)
   sfx(SFX_OPEN);
-  sheet = SH_SITES; sites_tab = tab; sheet_sel = tile; sites_scroll = 0; sites_return = from;
+  sheet = SH_SITES; sites_tab = tab; sheet_sel = -1; sites_scroll = 0; sites_return = from;
   if (from) { screen = S_WEB; turn_own = 1; }
 }
 // ---------- Check sources: each source of a tab asked once; the ones that don't answer go grey, last ----------
@@ -2925,6 +2927,9 @@ static void sites_close(void) {
 }
 // What a tile's edge says of its source: a small label, its middle or its end at x
 static void tile_label(float x, float y, const char *s, unsigned bg, unsigned fg) { const int w = text_w(11, s) + 14; rrect(x, y, w, 20, 10, bg); text_center((int)(x + w / 2), (int)y + 15, fg, 11, s); }
+static int src_is_up(int vt, int k, const int *vis) { // (the source that's up now: the k-th of the pictures' (0), videos' or comics')
+  return vt == 2 ? (screen == S_MANGA || sites_return == S_MANGA) && k == mg_src_now() : vt ? k == vb_cur : vis[k] == cfg.site;
+}
 static void draw_sites_sheet(void) {
   // (a new tab: its tiles come in from the side it lies on)
   static int seen_tab = -1, dir; static unsigned tab_at;
@@ -3007,6 +3012,7 @@ static void draw_sites_sheet(void) {
       }
     n = m + 1;
     ord[m] = n - 1;
+    if (sheet_sel < 0) { sheet_sel = 0; for (int k = 0; k < m; k++) if (src_is_up(vt, ord[k], vis)) sheet_sel = k; }
   }
   // Check sources, top right
   {
@@ -3039,13 +3045,14 @@ static void draw_sites_sheet(void) {
     int x = wx + 18 + (k % cols) * (tw + gap), y = top + r * (th + gap);
     int on = k == sheet_sel;
     const char *name, *about, *ic;
-    int cur, blocked = 0, add = k == n - 1, slot;
+    int blocked = 0, add = k == n - 1, slot;
     const int src = ord[k]; // (the k-th tile shows this source)
     int site = !vt && src < nvis ? vis[src] : -1;
-    if (add) { name = vt == 2 ? "More comics" : vt ? "Add a source" : "Add a site"; about = vt == 2 ? "Found for you, one press" : "Type its address"; ic = "add"; cur = 0; slot = 31; }
-    else if (vt == 2) { name = msource_name(src); about = msource_about(src); ic = msource_icon(src); cur = (screen == S_MANGA || sites_return == S_MANGA) && src == mg_src_now(); slot = 64 + src; }
-    else if (vt) { name = vsource_name(src); about = vsource_about(src); ic = vsource_icon(src); cur = src == vb_cur; blocked = vsource_blocked(src); slot = 32 + src; }
-    else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; cur = site == cfg.site; slot = SITE_SLOT(site); }
+    if (add) { name = vt == 2 ? "More comics" : vt ? "Add a source" : "Add a site"; about = vt == 2 ? "Found for you, one press" : "Type its address"; ic = "add"; slot = 31; }
+    else if (vt == 2) { name = msource_name(src); about = msource_about(src); ic = msource_icon(src); slot = 64 + src; }
+    else if (vt) { name = vsource_name(src); about = vsource_about(src); ic = vsource_icon(src); blocked = vsource_blocked(src); slot = 32 + src; }
+    else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; slot = SITE_SLOT(site); }
+    const int cur = !add && src_is_up(vt, src, vis);
     // (they come in one after another as it opens; from a side, the nearest to it first, as the tab or the page turns)
     const int c = k % cols;
     const float e = tab_at && tab_at > win_in.at ? cv_out3(run(tab_at + (unsigned)(dir >= 0 ? c : cols - 1 - c), 16)) : win_item(c + r * 2);
@@ -3814,7 +3821,7 @@ static void draw_web(void) {
   int ws;
   ws = 6 + 36 + 10 + text_w(17, site) + 30; if (ws > 236) ws = 236; // (logo, name, chevron; a long name fades)
   ws = source_chip(10, hy + 9, 46, chip_slot, chip_ic, site, ws, ACC, RGBA(20, 12, 16, 255));
-  if (!sheet_open && hit(10, hy + 8, ws, 48)) sites_open(wvgrid >= 0 ? 1 : 0, wvgrid >= 0 ? 0 : site_tile_of(cfg.site), 0);
+  if (!sheet_open && hit(10, hy + 8, ws, 48)) sites_open(wvgrid >= 0, 0);
   // filter, sort and the light on the right
   char filt[40];
   int nr = 0;
@@ -3881,7 +3888,7 @@ static void draw_web(void) {
     }
     if ((in.pressed & SCE_CTRL_CROSS) && nposts) { sfx(SFX_SELECT); web_view(wsel, S_WEB); return; }
     if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_TAB); screen = S_SHOW; plan_sel = 0; }
-    if (in.pressed & SCE_CTRL_START) sites_open(wvgrid >= 0 ? 1 : 0, wvgrid >= 0 ? 0 : site_tile_of(cfg.site), 0);
+    if (in.pressed & SCE_CTRL_START) sites_open(wvgrid >= 0, 0);
   }
   { // (the sources window open: a tap anywhere is the window's first (outside it closes it), never the bar's)
     int keep_tap = in.tap; if (sheet == SH_SITES) in.tap = 0;
@@ -4010,7 +4017,8 @@ static void draw_save_wizard(void) {
     if (up == 1) { at.x = roundf(at.x); at.y = roundf(at.y); }
     else if (wv_at.w > 0) at = place_mix(&wv_at, &at, up);
     draw_place(t, tw, th, &at, 0, RGBA(255, 255, 255, 255));
-  } else spinner(PW / 2, H / 2, 20);
+  } else if (wv_err[0]) blank_card(12, H / 2 - 120, PW - 24, 240, 14, "No preview");
+  else spinner(PW / 2, H / 2, 20);
   GROUP((1 - up) * (W - PW), 0, 1, 0, 0, 1);
   vita2d_draw_rectangle(PW, 0, W - PW, H, BG);
   // the step's place: a stripe each, filled as far as it's come, and its name
