@@ -5,26 +5,72 @@
 // writes it (slow on a memory card, and more so encrypted). The same file asked for twice before it's
 // written is written once, the newer text. saver_flush() waits for all of it (a vault closing, a sync
 // starting, the vault read again).
-// (rows: index.csv's rows as they were when it was asked for, to be made into its text on the writer
-//  thread, not the drawing one: their strings are the vault's, which never change or go while it's
-//  open, an edit puts a new one in its place; close_vault has every such text made before it goes)
-typedef struct { char root[512], name[32]; uint8_t key[32]; int has_key; char *data; size_t n; char ***rows; int *nc, nrows; } SaveJob;
-static SaveJob sjobs[8]; // (an empty name: root is an app file's whole path, written as it is)
-static int nsjobs;
+// (rows: index.csv's rows as they were when it was asked for; views: a copy of the vault's. Made into their
+//  text on the writer thread, not the drawing one: their strings are the vault's, which never change or go
+//  while it's open, an edit puts a new one in its place; close_vault has every such text made before it goes.
+//  logs: what's to go into the sync's logs before the index that belongs to it)
+typedef struct {
+  char root[512], name[32]; // (an empty name: root is an app file's whole path, written as it is)
+  uint8_t key[32]; int has_key;
+  char *data; size_t n;
+  char ***rows; int *nc, nrows;
+  LvView *views; int nviews;
+  char *logs[2];
+} SaveJob;
+static SaveJob *sjobs;
+static int nsjobs, capsjobs;
 static volatile int saver_busy, saver_failed;
 static pthread_mutex_t smx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t ixmx = PTHREAD_MUTEX_INITIALIZER; // (index.csv on the card: written whole, or a row added)
 static pthread_cond_t scv = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t scv_done = PTHREAD_COND_INITIALIZER; // (the saver: a job finished, room or all written)
+static pthread_cond_t scv_done = PTHREAD_COND_INITIALIZER; // (the saver: a job finished, or all written)
 static int saver_started;
-static int saver_snap; // (1: the writer is making an index's text from the vault's strings)
+static int saver_snap; // (1: the writer is making a text from the vault's strings)
 static int saver_index; // (1: it's at an index.csv)
 static void snap_text(SaveJob *j) {
-  if (!j->rows) return;
-  j->data = lv_csv_text(j->rows, j->nc, j->nrows);
+  if (j->rows) j->data = lv_csv_text(j->rows, j->nc, j->nrows);
+  else if (j->views) j->data = lv_views_text(j->views, j->nviews);
+  else return;
   j->n = j->data ? strlen(j->data) : 0;
-  free(j->rows); free(j->nc);
-  j->rows = NULL; j->nc = NULL;
+  free(j->rows); free(j->nc); free(j->views);
+  j->rows = NULL; j->nc = NULL; j->views = NULL;
+}
+// (b's rows after a's, b's gone; without the memory for that, the newer ones alone)
+static char *logs_join(char *a, char *b) {
+  if (!a || !b) return a ? a : b;
+  const size_t n = strlen(a), m = strlen(b);
+  char *t = realloc(a, n + m + 1);
+  if (!t) { free(a); return b; }
+  memcpy(t + n, b, m + 1);
+  free(b);
+  return t;
+}
+static void job_write(SaveJob *j) {
+  static struct { char root[512], *rows[2]; } left; // (rows the card had no room for: with that vault's next)
+  const uint8_t *key = j->has_key ? j->key : NULL;
+  char p[600];
+  if (j->logs[0] || j->logs[1]) {
+    if (!strcmp(left.root, j->root)) for (int k = 0; k < 2; k++) { j->logs[k] = logs_join(left.rows[k], j->logs[k]); left.rows[k] = NULL; }
+    if (lv_logs_put(j->root, key, j->logs) != 0) {
+      saver_failed = 1;
+      for (int k = 0; k < 2; k++) { free(left.rows[k]); left.rows[k] = j->logs[k]; }
+      snprintf(left.root, sizeof left.root, "%s", j->root);
+    }
+  }
+  if (!j->data) saver_failed = 1; // (no memory for it: the card's copy as it was)
+  else if (j->name[0] == '\x01') lv_trash_lines(j->root, j->data); // (deleted items' files, moved after the index that left them out)
+  else {
+    if (j->name[0]) { lv_backup_today_root(j->root); snprintf(p, sizeof p, "%s/%s", j->root, j->name); }
+    else snprintf(p, sizeof p, "%s", j->root);
+    // (index.csv: never at the same moment as a save's row going on its end; counted, so that row,
+    //  written over here by this older copy, is noticed and written again)
+    int ix = !strcmp(j->name, "index.csv");
+    if (ix) pthread_mutex_lock(&ixmx);
+    if (lv_write_all(p, key, j->data, j->n) != 0) saver_failed = 1;
+    if (ix) { lv_index_writes++; pthread_mutex_unlock(&ixmx); }
+  }
+  free(j->data);
+  memset(j->key, 0, sizeof j->key);
 }
 static void *saver_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
@@ -35,39 +81,24 @@ static void *saver_main(void *arg) {
     SaveJob j = sjobs[0];
     memmove(sjobs, sjobs + 1, --nsjobs * sizeof *sjobs);
     saver_busy = 1;
-    saver_snap = j.rows != NULL;
+    saver_snap = j.rows || j.views;
     saver_index = !strcmp(j.name, "index.csv");
     pthread_mutex_unlock(&smx);
-    if (j.rows) { // (the index's text, made here)
+    if (j.rows || j.views) { // (the text, made here)
       snap_text(&j);
       pthread_mutex_lock(&smx);
       saver_snap = 0;
       pthread_cond_broadcast(&scv_done);
       pthread_mutex_unlock(&smx);
     }
-    char p[600];
-    if (!j.data) saver_failed = 1; // (no memory for it: the card's copy as it was)
-    else if (j.name[0] == '\x01') lv_trash_lines(j.root, j.data); // (deleted items' files, moved after the index that left them out)
-    else {
-      if (j.name[0]) { lv_backup_today_root(j.root); snprintf(p, sizeof p, "%s/%s", j.root, j.name); }
-      else snprintf(p, sizeof p, "%s", j.root);
-      // (index.csv: never at the same moment as a save's row going on its end; counted, so that row,
-      //  written over here by this older copy, is noticed and written again)
-      int ix = !strcmp(j.name, "index.csv");
-      if (ix) pthread_mutex_lock(&ixmx);
-      if (lv_write_all(p, j.has_key ? j.key : NULL, j.data, j.n) != 0) saver_failed = 1;
-      if (ix) { lv_index_writes++; pthread_mutex_unlock(&ixmx); }
-    }
-    free(j.data);
-    memset(j.key, 0, sizeof j.key);
+    job_write(&j);
     pthread_mutex_lock(&smx);
     saver_busy = 0;
-    pthread_cond_broadcast(&scv_done); // (whoever waits for room, or for everything to be written)
+    pthread_cond_broadcast(&scv_done); // (whoever waits for everything to be written)
     pthread_mutex_unlock(&smx);
   }
   return NULL;
 }
-// data: malloc'd, the writer's from now on
 static void saver_start(void) {
   if (saver_started) return;
   pthread_t t;
@@ -76,86 +107,59 @@ static void saver_start(void) {
   pthread_attr_setstacksize(&at, 128 * 1024);
   saver_started = pthread_create(&t, &at, saver_main, NULL) == 0;
 }
-static void vault_job(const char *name, char *data, char ***rows, int *nc, int nrows) {
-  if (!data && !rows) return;
+// One more for the writer, everything in it the writer's from now on. The same file asked for twice before it's
+// written is written once, the newer (the logs' rows of both). As many may wait as there are: the drawing
+// thread doesn't stand still for the card.
+static void job_put(SaveJob *j) {
+  if (j->data) j->n = strlen(j->data);
   saver_start();
-  if (!saver_started) {
-    { // (no thread: written here, as before)
-      if (rows) { SaveJob sj = {.rows = rows, .nc = nc, .nrows = nrows}; snap_text(&sj); if (!(data = sj.data)) { saver_failed = 1; return; } }
-      lv_backup_today_root(vault.root);
-      char p[600];
-      snprintf(p, sizeof p, "%s/%s", vault.root, name);
-      if (lv_write_all(p, lv_key(&vault), data, strlen(data)) != 0) saver_failed = 1;
-      free(data);
-      return;
-    }
-  }
+  if (!saver_started) { snap_text(j); job_write(j); return; } // (no thread: written here)
   pthread_mutex_lock(&smx);
   int k = 0;
-  for (; k < nsjobs; k++) if (!strcmp(sjobs[k].name, name) && !strcmp(sjobs[k].root, vault.root)) { free(sjobs[k].data); free(sjobs[k].rows); free(sjobs[k].nc); break; }
-  if (k == nsjobs) {
-    if (nsjobs == 8) { while (nsjobs == 8) pthread_cond_wait(&scv_done, &smx); k = nsjobs; } // (waits for room, asleep)
-    nsjobs++;
+  while (k < nsjobs && (strcmp(sjobs[k].name, j->name) || strcmp(sjobs[k].root, j->root))) k++;
+  if (k < nsjobs) {
+    SaveJob *o = &sjobs[k];
+    for (int l = 0; l < 2; l++) j->logs[l] = logs_join(o->logs[l], j->logs[l]);
+    free(o->data); free(o->rows); free(o->nc); free(o->views);
+  } else {
+    if (nsjobs == capsjobs) {
+      SaveJob *t = realloc(sjobs, (capsjobs + 16) * sizeof *t);
+      if (t) { sjobs = t; capsjobs += 16; } else while (nsjobs == capsjobs && capsjobs) pthread_cond_wait(&scv_done, &smx);
+    }
+    if (nsjobs == capsjobs) { pthread_mutex_unlock(&smx); snap_text(j); job_write(j); return; } // (not even room to ask: written here)
+    k = nsjobs++;
   }
-  SaveJob *j = &sjobs[k];
+  sjobs[k] = *j;
+  pthread_cond_signal(&scv);
+  pthread_mutex_unlock(&smx);
+}
+// (a file of the vault's; data: malloc'd)
+static void vault_job(const char *name, SaveJob *j) {
   snprintf(j->root, sizeof j->root, "%s", vault.root);
   snprintf(j->name, sizeof j->name, "%s", name);
   j->has_key = vault.has_key;
   if (vault.has_key) memcpy(j->key, vault.key, 32);
-  j->data = data;
-  j->n = data ? strlen(data) : 0;
-  j->rows = rows; j->nc = nc; j->nrows = nrows;
-  pthread_cond_signal(&scv);
-  pthread_mutex_unlock(&smx);
+  job_put(j);
 }
-static void save_async(const char *name, char *data) { vault_job(name, data, NULL, NULL, 0); }
-// An app file (not the vault's): its text queued for the writer, the same file asked for again
-// before it's written written once, the newer text
+// An app file (not the vault's): its text queued for the writer
 static void file_save(const char *path, MemF *m) {
-  char *data = m->s;
+  SaveJob j = {.data = m->s};
   int bad = m->bad;
   memset(m, 0, sizeof *m);
-  if (bad) { free(data); return; } // (out of memory making it: the file as it was)
-  if (!data && !(data = strdup(""))) return; // (nothing in it: written empty)
-  saver_start();
-  if (!saver_started) { lv_write_all(path, NULL, data, strlen(data)); free(data); return; } // (no thread: written here)
-  pthread_mutex_lock(&smx);
-  int k = 0;
-  for (; k < nsjobs; k++) if (!sjobs[k].name[0] && !strcmp(sjobs[k].root, path)) { free(sjobs[k].data); break; }
-  if (k == nsjobs) {
-    while (nsjobs == 8) pthread_cond_wait(&scv_done, &smx);
-    k = nsjobs++;
-  }
-  SaveJob *j = &sjobs[k];
-  snprintf(j->root, sizeof j->root, "%s", path);
-  j->name[0] = 0;
-  j->has_key = 0;
-  j->data = data;
-  j->rows = NULL; j->nc = NULL; j->nrows = 0;
-  j->n = strlen(data);
-  pthread_cond_signal(&scv);
-  pthread_mutex_unlock(&smx);
+  if (bad) { free(j.data); return; } // (out of memory making it: the file as it was)
+  if (!j.data && !(j.data = strdup(""))) return; // (nothing in it: written empty)
+  snprintf(j.root, sizeof j.root, "%s", path);
+  job_put(&j);
 }
 // Deleted items' files (lv_vault_remove's list), moved to _trash by the writer, after whatever was
 // queued before (the index without them): many deleted at once never hold the screen up
 static void trash_async(char *lines) {
   if (!lines) return;
   static unsigned seq;
-  char nm[32];
-  snprintf(nm, sizeof nm, "\x01trash%u", ++seq); // (never merged with another: each list is its own)
-  saver_start();
-  if (!saver_started) { lv_trash_lines(vault.root, lines); free(lines); return; }
-  pthread_mutex_lock(&smx);
-  while (nsjobs == 8) pthread_cond_wait(&scv_done, &smx);
-  SaveJob *j = &sjobs[nsjobs++];
-  snprintf(j->root, sizeof j->root, "%s", vault.root);
-  snprintf(j->name, sizeof j->name, "%s", nm);
-  j->has_key = 0;
-  j->data = lines;
-  j->rows = NULL; j->nc = NULL; j->nrows = 0;
-  j->n = strlen(lines);
-  pthread_cond_signal(&scv);
-  pthread_mutex_unlock(&smx);
+  SaveJob j = {.data = lines};
+  snprintf(j.root, sizeof j.root, "%s", vault.root);
+  snprintf(j.name, sizeof j.name, "\x01trash%u", ++seq); // (never merged with another: each list is its own)
+  job_put(&j);
 }
 // 1: nothing waiting to be written (a file about to be read by another part: the newest is on the card)
 static int saver_idle(void) {
@@ -176,10 +180,12 @@ static void saver_flush(void) {
 // views.csv, when it has changed
 static void views_save_async(void) {
   if (!loaded_vault || !vault.views_dirty) return;
-  char *t = lv_views_csv(&vault);
-  if (!t) return;
+  // (a copy of them: the text, 100 ms for a big vault, made by the writer)
+  SaveJob j = {.views = malloc((vault.nviews + 1) * sizeof *j.views), .nviews = vault.nviews};
+  if (!j.views) return;
+  if (vault.nviews) memcpy(j.views, vault.views, vault.nviews * sizeof *j.views);
   vault.views_dirty = 0;
-  save_async("views.csv", t);
+  vault_job("views.csv", &j);
 }
 // index.csv, when it has changed (never without its columns)
 static int index_save_async(void) {
@@ -187,18 +193,18 @@ static int index_save_async(void) {
   if (!vault.nhead) return -1;
   // (its rows, a pointer each: the text, ~100 ms for a big vault, made by the writer)
   pthread_mutex_lock(&vmx);
-  int nrows = vault.n + 1;
-  char ***rows = malloc(nrows * sizeof *rows);
-  int *nc = malloc(nrows * sizeof *nc);
-  if (rows && nc) {
-    rows[0] = vault.head; nc[0] = vault.nhead;
-    for (int i = 0; i < vault.n; i++) { rows[i + 1] = vault.items[i].cells; nc[i + 1] = vault.items[i].ncells; }
+  SaveJob j = {.nrows = vault.n + 1};
+  j.rows = malloc(j.nrows * sizeof *j.rows);
+  j.nc = malloc(j.nrows * sizeof *j.nc);
+  if (j.rows && j.nc) {
+    j.rows[0] = vault.head; j.nc[0] = vault.nhead;
+    for (int i = 0; i < vault.n; i++) { j.rows[i + 1] = vault.items[i].cells; j.nc[i + 1] = vault.items[i].ncells; }
   }
   pthread_mutex_unlock(&vmx);
-  if (!rows || !nc) { free(rows); free(nc); return -1; }
+  if (!j.rows || !j.nc) { free(j.rows); free(j.nc); return -1; }
   vault.index_dirty = 0;
-  lv_vault_flush_logs(&vault); // (the deletions and edits it holds, noted for a sync: small, written now)
-  vault_job("index.csv", NULL, rows, nc, nrows);
+  lv_logs_take(j.logs); // (the deletions and edits it holds, noted for a sync)
+  vault_job("index.csv", &j);
   return 0;
 }
 // (the vault's strings about to go: any index text still to be made from them made now)
@@ -281,7 +287,7 @@ static int vault_join(const LvNew *n, const LvAdded *a) {
 static int vault_drop(const unsigned char *drop, int *ok) {
   char *tr = NULL;
   pthread_mutex_lock(&vmx);
-  int n = lv_vault_remove(&vault, drop, &tr);
+  int n = lv_vault_remove(&vault, drop, &tr, NULL);
   pthread_mutex_unlock(&vmx);
   int r = n ? index_save_async() : 0;
   if (n) trash_async(tr); else free(tr);

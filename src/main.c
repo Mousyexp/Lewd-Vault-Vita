@@ -61,6 +61,7 @@
 #include "core/booru.h"
 #include "core/drive.h"
 #include "core/favmerge.h"
+#include "core/pcsync.h"
 #include "core/net.h"
 #include "media/stream.h"
 #include "core/discover.h"

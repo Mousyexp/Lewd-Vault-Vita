@@ -741,8 +741,7 @@ static int list_remote(Plan *pl, Map *folders_by_path, char ***folder_ids, int *
     uint8_t *raw = NULL;
     if (call_json(url, NULL, &j, &raw, why) != 0) { for (int k = 0; k < nn; k++) { free(nd[k].id); free(nd[k].name); free(nd[k].parent); free(nd[k].md5); free(nd[k].path); } free(nd); return -1; }
     int files = json_get(&j, 0, "files");
-    for (int k = 0; files >= 0 && k < j.t[files].size; k++) {
-      int f = json_at(&j, files, k);
+    for (int f = json_at(&j, files, 0); f >= 0; f = json_next(&j, files, f)) {
       if (nn == cap) { cap = cap ? cap * 2 : 1024; Node *x = realloc(nd, cap * sizeof *x); if (!x) break; nd = x; }
       char id[80], name[400], parent[80], mime[80], md5[40], size[24];
       json_gs(&j, f, "id", id, sizeof id);

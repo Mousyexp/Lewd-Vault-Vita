@@ -47,7 +47,8 @@ static int wwant[48], nwwant;
 static int wv; // (the post shown in the full view)
 static short wwant_h[48]; // (the height its card wants each at: card_pic_h)
 // a page of results from the list thread, waiting to be added to the grid
-static struct { int ready, page, count; LvPost *posts; char err[160]; } page_ready;
+static struct { int ready, page, count, may; LvPost *posts; char err[160]; } page_ready; // (may: couldn't be had, but might be a little later)
+static MoreAgain wmore;
 
 enum { WD_PREVIEW, WD_SAMPLE, WD_SAVE };
 typedef struct {
@@ -450,6 +451,34 @@ static int check_items(LvMany *m, const LvSite *s, LvPost *p, int n, volatile in
   return kept;
 }
 
+// A list asked for, and again by itself when what went wrong may be over in a moment: the site busy (429, 5xx), no
+// answer, the line dropped; without Wi-Fi, once that's back. 1, 2, 3 and 4 s later, none of it more than 20 s in.
+// (on: it's still wanted. again: how many times so far, for the page to say so. rq: more than a plain GET, or NULL)
+static int list_ask(LvHttp *h, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, volatile int *cancel, int (*on)(int g), int g, volatile int *again, const char **err) {
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  *again = 0;
+  for (int k = 1;; k++) {
+    while (!lv_net_online() && on(g) && worker_run) sceKernelDelayThread(250000);
+    *b = NULL; *n = 0;
+    const int st = rq ? lv_http_req(h, url, rq, b, n, max, cancel, err) : lv_http_get(h, url, b, n, max, cancel, NULL, err);
+    if (st == 200 || !lv_http_passing(h) || k > 4 || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000 || (*b && strstr((const char *)*b, "Just a moment"))) return st;
+    LOG("list: %d, again (%d): %s\n", st, k, url);
+    *again = k;
+    for (int w = 0; w < k * 10 && on(g) && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
+    if (!on(g)) return st;
+    free(*b);
+  }
+}
+static volatile int list_again; // (the search's: said under its ring)
+static int list_on(int g) { return wgen == g; }
+static void again_note(int k, float x, float y, int times) { // (k: whose; x < 0: in the middle)
+  const float e = follow_from(key_of(9, k, 1), 0, times > 0, 0.2f);
+  if (e < 0.01f) return;
+  static const char m[] = "No answer yet: trying again\u2026";
+  GROUP(0, 8 * (1 - e), 1, 0, 0, e);
+  if (x < 0) text_center(W / 2, y, DIM, 14, m); else text((int)x, (int)y, DIM, 14, m);
+}
+
 static void *list_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   LvHttp *h = lv_http_new();
@@ -485,20 +514,15 @@ static void *list_main(void *arg) {
     }
     char url[2048];
     lv_booru_url_ex(s, q, ratings, sort, span, key[0] ? key : NULL, page, url, sizeof url);
-    // (no address: the site has no more pages)
-    int st = url[0] ? lv_http_get(h, url, &b, &n, 8 * 1024 * 1024, &list_cancel, NULL, &err) : 200;
-    // (a site that's busy or hiccuping, 5xx or 429: asked again by itself, after a moment, a few
-    //  times, unless the search changed meanwhile)
-    for (int tries = 0; url[0] && (st == 429 || (st >= 500 && st <= 599)) && tries < 4 && gen == wgen; tries++) {
-      LOG("list: %d from the site, again (%d)\n", st, tries + 1);
-      free(b); b = NULL; n = 0; err = NULL;
-      for (int w8 = 0; w8 < (tries + 1) * 15 && gen == wgen; w8++) sceKernelDelayThread(100000); // (1.5 s, 3 s, 4.5 s, 6 s)
-      if (gen != wgen) break;
-      st = lv_http_get(h, url, &b, &n, 8 * 1024 * 1024, &list_cancel, NULL, &err);
+    // (no address: the site has no more pages. An answer that can't be read, cut short on its way: once more)
+    int st = 200, count = 0;
+    LvPost *got = NULL;
+    for (int k = 0; k < 2 && !got && st == 200 && gen == wgen; k++) {
+      free(b); b = NULL; n = 0;
+      if (url[0]) st = list_ask(h, url, NULL, &b, &n, 8 * 1024 * 1024, &list_cancel, list_on, gen, &list_again, &err);
+      else { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
+      if (st == 200) got = lv_booru_parse(s, (const char *)b, n, ratings, &count);
     }
-    if (!url[0]) { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
-    int count = 0;
-    LvPost *got = st == 200 ? lv_booru_parse(s, (const char *)b, n, ratings, &count) : NULL;
     if (got && lv_site_checks_items(s)) count = check_items(m, s, got, count, &wgen, gen);
     // (the hidden tags: those posts never reach the grid)
     if (got && hidden[0]) {
@@ -518,6 +542,7 @@ static void *list_main(void *arg) {
       page_ready.page = page;
       page_ready.posts = got;
       page_ready.count = count;
+      page_ready.may = st != 200 && lv_http_passing(h);
       page_ready.err[0] = 0;
       if (st != 200 || !got) {
         snprintf(page_ready.err, sizeof page_ready.err, "%s", st == 200 ? "The site's answer couldn't be read" : err && err[0] ? err : "No answer from the site");
@@ -1072,9 +1097,9 @@ static void web_search(void) {
   wgrid.height = 0;
   wpage = 0;
   wend = 0;
-  werr[0] = 0;
+  werr[0] = 0; wmore = (MoreAgain){0, 0};
   wloading = 1;
-  list_want = 1;
+  list_want = 1; list_again = 0;
   big_cancel = 1;
   sprefs_sync();
   job_q.site = cfg.site;
@@ -1101,6 +1126,7 @@ static void web_search(void) {
   cfg_save();
 }
 static void web_more(void) {
+  if (wend && werr[0] && nposts && more_due(&wmore)) { wend = 0; werr[0] = 0; wmore.at = 0; } // (it couldn't be had a while ago)
   pthread_mutex_lock(&wmx);
   if (!wloading && !wend && nposts) { wloading = 1; list_want = wpage + 1; pthread_cond_broadcast(&wcv); }
   pthread_mutex_unlock(&wmx);
@@ -1760,8 +1786,9 @@ static void web_take_results(void) {
   if (page_ready.ready) {
     LvPost *got = page_ready.posts;
     int count = page_ready.count;
-    if (page_ready.err[0] || !got) { snprintf(werr, sizeof werr, "%s", page_ready.err); wend = 1; }
+    if (page_ready.err[0] || !got) { snprintf(werr, sizeof werr, "%s", page_ready.err[0] ? page_ready.err : "No answer from the site"); wend = 1; more_failed(&wmore, page_ready.may); }
     else {
+      wmore = (MoreAgain){0, 0};
       if (count == 0) wend = 1;
       if (count > MAX_POSTS - nposts) count = MAX_POSTS - nposts;
       LvPost *np = realloc(posts, (nposts + count + 1) * sizeof *np);
@@ -3717,9 +3744,10 @@ static void draw_web(void) {
     }
   }
   if (!nposts) {
-    if (!lv_net_online()) { empty_mark("big_wifi", W / 2, TOP + 92, DIM); text_center(W / 2, TOP + 166, TEXT, 20, "Not connected"); text_center(W / 2, TOP + 192, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
+    if (!lv_net_online()) { empty_mark("wifi", W / 2, TOP + 92, DIM); text_center(W / 2, TOP + 166, TEXT, 20, "Not connected"); text_center(W / 2, TOP + 192, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
     else if (wloading) {
       spinner(W / 2, pull_ring_y(TOP + 150), 22);
+      again_note(1, -1, TOP + 206, list_again);
       // (still nothing after 15 s: the next source offered)
       static unsigned load_at; static int load_gen = -1;
       if (load_gen != (int)wgen) { load_gen = (int)wgen; load_at = frame_no; }
@@ -3731,28 +3759,15 @@ static void draw_web(void) {
         text_center(W / 2, TOP + 160, TEXT, 20, "No results");
         text_center(W / 2, TOP + 186, DIM, 14, "Try other tags or ratings");
       } else text_center(W / 2, TOP + 150, DIM, 18, werr);
-      // (the site answered with an error: a button to ask again)
-      if (werr[0] && strstr(werr, "answered")) {
-        int bw = text_w(16, "Try again") + 64, bx = W / 2 - bw / 2, by = TOP + 176;
-        GROUP(0, 0, sink(key_of(1, bx, by), in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + bw && in.down_y >= by && in.down_y < by + 44), W / 2, by + 22, 1);
-        rrect_round(bx, by, bw, 44, 22, ACC);
-        icon("refresh", bx + 26, by + 22, RGBA(20, 12, 16, 255));
-        text(bx + 44, by + 28, RGBA(20, 12, 16, 255), 16, "Try again");
-        int again = hit(bx, by, bw, 44) || (in.pressed & SCE_CTRL_SQUARE);
-        if (again) { sfx(SFX_OPEN); web_search(); in.pressed = 0; }
-      }
+      // (a button to ask again, but where it's the key that's missing; \u25a1 too when it's the site that said no)
+      if (werr[0] && !page_behind && !(LV_SITES[cfg.site].needs_key && !wkeys[cfg.site][0]) && again_button(W / 2, TOP + 176, strstr(werr, "answered") != NULL)) { web_search(); return; }
       // (an error of any kind: the next source of pictures offered, and taken by itself after 5 s)
       if (werr[0] && !page_behind) src_next_offer(TOP + 236);
     }
   } else { // (at the end: more coming, or why there's none)
-    const float mu = follow_from(key_of(24, 6, 6), 0, wloading && last >= nposts, 0.3f);
-    if (mu > 0.01f) {
-      const int tw = text_w(14, "Loading more\u2026"), bw = tw + 58, bx = W / 2 - bw / 2, by = H - BAR - 40;
-      GROUP(0, 24 * (1 - mu), 1, 0, 0, mu);
-      rrect_round(bx, by, bw, 32, 16, with_alpha(SURF2, 235));
-      spinner(bx + 20, by + 16, 8);
-      text(bx + 38, by + 21, DIM, 14, "Loading more\u2026");
-    } else if (wend && werr[0] && last >= nposts) text_center(W / 2, H - BAR - 14, FAINT, 14, werr);
+    const int failed = wend && werr[0];
+    const float mu = follow_from(key_of(24, 6, 6), 0, (wloading || failed) && last >= nposts, 0.3f);
+    if (mu > 0.01f && more_pill(mu, failed, werr) && failed) { wmore.at = now_at(); web_more(); }
   }
   if (max_scroll > 0) { // (how far down the page: brighter while it moves)
     const float bh = fmaxf(30, view_h * view_h / content), by = TOP + (view_h - bh) * cv_01(wscroll / max_scroll);

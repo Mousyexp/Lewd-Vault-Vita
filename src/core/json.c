@@ -129,41 +129,64 @@ int json_at(const Json *j, int arr, int idx) {
   return j->t[arr].type == J_OBJ ? k + 1 : k;
 }
 
+int json_next(const Json *j, int arr, int x) {
+  if (x < 0) return -1;
+  const int n = j->t[x].next;
+  return n >= j->t[arr].next ? -1 : j->t[arr].type == J_OBJ ? n + 1 : n;
+}
+
 static int hexv(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
 
+// (as it is up to the next escape, in one go; out may be the text itself, from the string's own start on: it only
+//  ever gets shorter, and end - start + 1 bytes always do for the whole of it)
 const char *json_str(const Json *j, int tok, char *out, size_t cap) {
   if (!cap) return out;
-  out[0] = 0;
-  if (tok < 0 || tok >= j->n) return out;
-  const JTok *t = &j->t[tok];
-  if (t->type == J_OBJ || t->type == J_ARR || t->type == J_NULL) return out;
+  const JTok *t = tok < 0 || tok >= j->n ? NULL : &j->t[tok];
+  if (!t || t->type == J_OBJ || t->type == J_ARR || t->type == J_NULL) { out[0] = 0; return out; }
   size_t o = 0;
-  for (int i = t->start; i < t->end && o + 4 < cap; i++) {
-    char c = j->text[i];
-    if (c != '\\' || t->type != J_STR) { out[o++] = c; continue; }
-    c = j->text[++i];
-    switch (c) {
-      case 'n': out[o++] = '\n'; break;
-      case 't': out[o++] = '\t'; break;
-      case 'r': out[o++] = '\r'; break;
-      case 'b': case 'f': break;
+  int cut = 0;
+  for (int i = t->start; i < t->end && !cut;) {
+    const char *s = j->text + i, *e = t->type == J_STR ? memchr(s, '\\', (size_t)(t->end - i)) : NULL;
+    size_t n = e ? (size_t)(e - s) : (size_t)(t->end - i);
+    const size_t room = cap - 1 - o;
+    if (n) {
+      if (n > room) { n = room; cut = 1; }
+      memmove(out + o, s, n);
+      o += n; i += (int)n;
+      continue;
+    }
+    char c[4];
+    n = 1;
+    i++; // (the backslash)
+    c[0] = i < t->end ? j->text[i++] : '\\';
+    switch (c[0]) {
+      case 'n': c[0] = '\n'; break;
+      case 't': c[0] = '\t'; break;
+      case 'r': c[0] = '\r'; break;
+      case 'b': case 'f': n = 0; break;
       case 'u': {
         unsigned u = 0;
-        for (int h = 0; h < 4 && i + 1 < t->end; h++) { int v = hexv(j->text[++i]); u = u * 16 + (v < 0 ? 0 : v); }
+        for (int h = 0; h < 4 && i < t->end; h++) { int v = hexv(j->text[i++]); u = u * 16 + (v < 0 ? 0 : v); }
         // (a surrogate pair: the low half follows)
-        if (u >= 0xD800 && u < 0xDC00 && i + 6 < t->end && j->text[i + 1] == '\\' && j->text[i + 2] == 'u') {
+        if (u >= 0xD800 && u < 0xDC00 && i + 5 < t->end && j->text[i] == '\\' && j->text[i + 1] == 'u') {
           unsigned lo = 0;
-          for (int h = 0; h < 4; h++) { int v = hexv(j->text[i + 3 + h]); lo = lo * 16 + (v < 0 ? 0 : v); }
+          for (int h = 0; h < 4; h++) { int v = hexv(j->text[i + 2 + h]); lo = lo * 16 + (v < 0 ? 0 : v); }
           if (lo >= 0xDC00 && lo < 0xE000) { u = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00); i += 6; }
         }
-        if (u < 0x80) out[o++] = (char)u;
-        else if (u < 0x800) { out[o++] = 0xC0 | u >> 6; out[o++] = 0x80 | (u & 0x3F); }
-        else if (u < 0x10000) { out[o++] = 0xE0 | u >> 12; out[o++] = 0x80 | ((u >> 6) & 0x3F); out[o++] = 0x80 | (u & 0x3F); }
-        else { out[o++] = 0xF0 | u >> 18; out[o++] = 0x80 | ((u >> 12) & 0x3F); out[o++] = 0x80 | ((u >> 6) & 0x3F); out[o++] = 0x80 | (u & 0x3F); }
+        if (u < 0x80) c[0] = (char)u;
+        else if (u < 0x800) { c[0] = 0xC0 | u >> 6; c[1] = 0x80 | (u & 0x3F); n = 2; }
+        else if (u < 0x10000) { c[0] = 0xE0 | u >> 12; c[1] = 0x80 | ((u >> 6) & 0x3F); c[2] = 0x80 | (u & 0x3F); n = 3; }
+        else { c[0] = 0xF0 | u >> 18; c[1] = 0x80 | ((u >> 12) & 0x3F); c[2] = 0x80 | ((u >> 6) & 0x3F); c[3] = 0x80 | (u & 0x3F); n = 4; }
         break;
       }
-      default: out[o++] = c;
     }
+    if (n > room) cut = 1; else { memcpy(out + o, c, n); o += n; }
+  }
+  if (cut && o) { // (never half a character at its end)
+    size_t k = o - 1;
+    while (k && ((unsigned char)out[k] & 0xC0) == 0x80) k--;
+    const unsigned char l = (unsigned char)out[k];
+    if (o - k < (l >= 0xF0 ? 4u : l >= 0xE0 ? 3u : l >= 0xC0 ? 2u : 1u)) o = k;
   }
   out[o] = 0;
   return out;

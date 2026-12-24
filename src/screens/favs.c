@@ -15,16 +15,16 @@ static int nfavs, favs_loaded;
 static unsigned favs_ver; // (one more each time they change: what's worked out from them is kept till then)
 
 static void fav_clean(char *s) { for (; *s; s++) if (*s == '\t' || *s == '\n' || *s == '\r') *s = ' '; }
-static void favs_load(void) {
+// (the list, out of its file's text: taken apart in place)
+static void favs_read(char *text) {
   favs_loaded = 1;
   favs_ver++;
   if (!favs) favs = calloc(FAV_MAX, sizeof *favs);
   if (!favs) return;
   nfavs = 0;
-  FILE *f = fopen(DATA "/favorites.tsv", "r");
-  static char ln[2400];
-  while (f && nfavs < FAV_MAX && fgets(ln, sizeof ln, f)) {
-    ln[strcspn(ln, "\r\n")] = 0;
+  for (char *ln = text, *nl; ln && *ln && nfavs < FAV_MAX; ln = nl) {
+    if ((nl = strchr(ln, '\n'))) *nl++ = 0;
+    ln[strcspn(ln, "\r")] = 0;
     char *p[7] = {0};
     int n = 0;
     for (char *t = ln; n < 7; ) { p[n++] = t; char *tab = strchr(t, '\t'); if (!tab) break; *tab = 0; t = tab + 1; }
@@ -42,7 +42,11 @@ static void favs_load(void) {
     //  new ones come from posts already checked)
     if (v->page[0] && !lv_ai_made(v->title)) nfavs++;
   }
-  if (f) fclose(f);
+}
+static void favs_load(void) {
+  char *t = file_text(DATA "/favorites.tsv");
+  favs_read(t);
+  free(t);
 }
 static void favs_save(void) {
   favs_ver++;

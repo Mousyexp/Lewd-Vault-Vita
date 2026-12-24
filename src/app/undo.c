@@ -4,23 +4,26 @@
 // (vault_drop_undo: the items leave the list at once, as ever, but nothing is written yet. For five
 //  seconds a glass pill says so, with an Undo: a tap on it, or △, puts them back where they were. Gone by
 //  itself, or another delete, an item saved into the vault, the vault closed: the index and the files go
-//  then. The items' strings stay in the vault's arena meanwhile, so a copy of each item is all it keeps.
+//  then, and only then are the PC and Drive told of it (the sync's log: an item taken back was deleted by the
+//  next sync). The items' strings stay in the vault's arena meanwhile, so a copy of each item is all it keeps.
 //  If the app stops in between nothing was deleted: the safe way round)
 #define UNDO_FR 300
-static struct { LvItem *it; LvHot *hot; int *at; int n, after; char *tr; unsigned at0; } undo;
+static struct { LvItem *it; LvHot *hot; int *at; int n, after; char *tr, *noted; unsigned at0; } undo;
 static Spring undo_sp; static float undo_t; // (the pill: 0 away, 1 up; on a spring)
 static char undo_msg[64];
 static void icon(const char *name, float cx, float cy, unsigned col);
 static void library_shrank(void);
 static void undo_forget(void) {
   free(undo.it); free(undo.hot); free(undo.at);
-  undo.it = NULL; undo.hot = NULL; undo.at = NULL; undo.n = 0; undo.tr = NULL;
+  undo.it = NULL; undo.hot = NULL; undo.at = NULL; undo.n = 0; undo.tr = undo.noted = NULL;
 }
 // (the delete made for good: the index without them, then the files to _trash)
 static void undo_commit(void) {
   if (!undo.tr) return;
   char *tr = undo.tr;
+  lv_vault_removed(undo.noted);
   undo_forget();
+  vault.index_dirty = 1; // (written without them already, maybe, with something else: again, with the log's word of it)
   if (index_save_async() != 0) say("The index couldn't be written");
   trash_async(tr);
 }
@@ -39,8 +42,9 @@ static void undo_restore(void) {
     vault.n++;
   }
   vault.index_dirty = 1;
+  lv_vault_moved(&vault);
   pthread_mutex_unlock(&vmx);
-  free(undo.tr);
+  free(undo.tr); free(undo.noted);
   undo_forget();
   index_save_async(); // (written already if something else saved it meanwhile: again, with them)
   library_shrank();
@@ -56,14 +60,14 @@ static int vault_drop_undo(const unsigned char *drop, int *ok) {
   int *at = cnt ? malloc(cnt * sizeof *at) : NULL;
   if (!its || !hot || !at) { pthread_mutex_unlock(&vmx); free(its); free(hot); free(at); return vault_drop(drop, ok); }
   for (int i = 0, k = 0; i < vault.n; i++) if (drop[i]) { its[k] = vault.items[i]; hot[k] = vault.hot[i]; at[k++] = i; }
-  char *tr = NULL;
-  int n = lv_vault_remove(&vault, drop, &tr);
+  char *tr = NULL, *noted = NULL;
+  int n = lv_vault_remove(&vault, drop, &tr, &noted);
   pthread_mutex_unlock(&vmx);
   if (ok) *ok = 1;
-  if (!n) { free(its); free(hot); free(at); free(tr); return 0; }
+  if (!n) { free(its); free(hot); free(at); free(tr); free(noted); return 0; }
   if (!tr) tr = strdup(lv_delete_for_good ? "1\n" : "0\n");
-  if (!tr) { free(its); free(hot); free(at); index_save_async(); return n; }
-  undo.it = its; undo.hot = hot; undo.at = at; undo.n = n; undo.after = vault.n; undo.tr = tr;
+  if (!tr) { free(its); free(hot); free(at); lv_vault_removed(noted); index_save_async(); return n; }
+  undo.it = its; undo.hot = hot; undo.at = at; undo.n = n; undo.after = vault.n; undo.tr = tr; undo.noted = noted;
   undo.at0 = frame_no ? frame_no : 1;
   if (n == 1) snprintf(undo_msg, sizeof undo_msg, "%s", lv_delete_for_good ? "Deleted" : "Moved to the trash");
   else snprintf(undo_msg, sizeof undo_msg, lv_delete_for_good ? "%d deleted" : "%d moved to the trash", n);

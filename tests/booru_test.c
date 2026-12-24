@@ -471,7 +471,26 @@ int main(void) {
   CHECK(!strcmp(json_gs(&j, json_at(&j, a, 2), "b", b, sizeof b), "x\xc3\xa9\"y"), "escapes: %s", b);
   CHECK(!strcmp(json_gs(&j, 0, "f", b, sizeof b), "\xf0\x9f\x98\x80"), "surrogates");
   CHECK(json_get(&j, 0, "zz") < 0 && !json_gs(&j, 0, "e", b, sizeof b)[0], "missing and null");
+  // (a buffer as long as the text holds all of it; one that's too short never ends in half a character)
+  char x[8];
+  CHECK(!strcmp(json_str(&j, json_get(&j, 0, "c"), x, 5), "-3.5"), "an exact fit: %s", x);
+  CHECK(!strcmp(json_gs(&j, json_at(&j, a, 2), "b", x, 6), "x\xc3\xa9\"y"), "an exact fit, unescaped: %s", x);
+  CHECK(!strcmp(json_gs(&j, json_at(&j, a, 2), "b", x, 3), "x"), "cut before a character that doesn't fit: %s", x);
+  CHECK(!strcmp(json_gs(&j, 0, "f", x, 5), "\xf0\x9f\x98\x80") && !json_gs(&j, 0, "f", x, 4)[0], "four bytes, or none");
+  { // (one after another: an array's, an object's values)
+    int n = 0, sum = 0;
+    for (int k = json_at(&j, a, 0); k >= 0; k = json_next(&j, a, k)) { n++; sum += j.t[k].type; }
+    CHECK(n == 3 && sum == J_NUM * 2 + J_OBJ, "a list, one after another: %d", n);
+    n = 0;
+    for (int k = json_at(&j, 0, 0); k >= 0; k = json_next(&j, 0, k), n++) CHECK(k == json_at(&j, 0, n), "the %d-th value", n);
+    CHECK(n == 5, "an object's values: %d", n);
+  }
   json_free(&j);
+  { // (a text cut in the middle of a character)
+    static const char *cut = "[\"ab\xe2\x82\xac\"]";
+    CHECK(json_parse(&j, cut, strlen(cut)) == 0 && !strcmp(json_str(&j, 1, x, 5), "ab") && !strcmp(json_str(&j, 1, x, 6), "ab\xe2\x82\xac"), "plain text cut: '%s'", x);
+    json_free(&j);
+  }
   CHECK(json_parse(&j, "[1,2", 4) != 0, "truncated is an error");
   CHECK(json_parse(&j, "<!DOCTYPE html>", 15) != 0, "a web page is an error");
 

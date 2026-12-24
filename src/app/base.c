@@ -87,6 +87,18 @@ static void mf_printf(MemF *m, const char *fmt, ...) {
   m->bad = 1;
 }
 static void file_save(const char *path, MemF *m); // (after the writer thread: takes m's text)
+// (a file of the app's own, whole: malloc'd, or NULL)
+static char *file_text(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  const long n = ftell(f);
+  rewind(f);
+  char *b = n >= 0 && n < 8 * 1024 * 1024 ? malloc((size_t)n + 1) : NULL;
+  if (b) b[fread(b, 1, (size_t)n, f)] = 0;
+  fclose(f);
+  return b;
+}
 // A worker thread onto one of the user cores (0: the drawing thread's; 1 and 2 for the work), as
 // the Vita wants it: the drawing thread is never pre-empted by decoding or the network.
 // The drawing thread has core 0 to itself; every worker may run on core 1 or 2, the system putting it

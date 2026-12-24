@@ -21,7 +21,7 @@ static struct {
   char query[128];
   LvBook *books;
   int nbooks, total, more, loading;
-  char err[120];
+  char lerr[120], err[120]; // (the list's trouble; the book's, or its pages')
   int sel;
   float scroll;
   signed char *cstate; // per book, its cover: 0, 1 asked, 2 here, 3 failed
@@ -145,6 +145,14 @@ static const char *const MG_UA[] = {"User-Agent: LewdVaultVita/1.0 (PS Vita)", N
 static int mg_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max, volatile int *off, const char **err) {
   LvReq rq = {.headers = MG_UA};
   return lv_http_req(h, url, &rq, b, n, max, off, err);
+}
+// (a list of books, of chapters or of pages: asked for again by itself, web.c's list_ask, as long as nothing else waits
+//  for this thread. rq: more than a plain GET, or NULL)
+static volatile int mg_again;
+static int mg_list_on(int g) { return mg_gen == g && !nmjobs && !mg_off; }
+static int mg_ask(LvHttp *h, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, int gen, const char **err) {
+  const LvReq get = {.headers = MG_UA};
+  return list_ask(h, url, rq ? rq : &get, b, n, max, &mg_off, mg_list_on, gen, &mg_again, err);
 }
 // ----- the covers: app/netpics.c fetches them, the last asked for first (none while eight things wait to be taken) -----
 static int mg_next(PicAsk *a) {
@@ -331,12 +339,12 @@ static void *mg_main(void *arg) {
     switch (j.kind) {
       case MJ_LIST:
         if (j.src == MS_MANGADEX) {
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
+          st = mg_ask(h, j.url, NULL, &b, &n, 4u << 20, j.gen, &err);
           d.books = calloc(40, sizeof *d.books);
           d.n = st == 200 && d.books ? lv_md_parse_list((char *)b, n, d.books, 40, &d.total) : -1;
         } else if (j.src != MS_EHENTAI) {
           // the other sites: a page of their list, as HTML (or HentaiHand's JSON)
-          st = mg_get(h, j.url, &b, &n, 6u << 20, &mg_off, &err);
+          st = mg_ask(h, j.url, NULL, &b, &n, 6u << 20, j.gen, &err);
           d.books = calloc(60, sizeof *d.books);
           if (st == 200 && d.books) d.n = LV_MSRC[j.src].family == MF_HHAND ? lv_hh_parse_list((char *)b, n, d.books, 60) : lv_ms_parse_list(j.src, (char *)b, d.books, 60);
           else d.n = -1;
@@ -349,7 +357,7 @@ static void *mg_main(void *arg) {
           d.total = 1 << 30;
         } else {
           // E-Hentai: the list's galleries, then their details from its API
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
+          st = mg_ask(h, j.url, NULL, &b, &n, 4u << 20, j.gen, &err);
           long long gids[25];
           char toks[25][16];
           int ng = st == 200 ? lv_eh_parse_list((char *)b, gids, toks, 25) : 0;
@@ -360,18 +368,18 @@ static void *mg_main(void *arg) {
             lv_eh_gdata_body(gids, toks, ng, body, sizeof body);
             static const char *const hs[] = {"Content-Type: application/json", NULL};
             LvReq rq = {.method = "POST", .headers = hs, .body = body, .body_len = strlen(body)};
-            st = lv_http_req(h, LV_EH_API, &rq, &b, &n, 2u << 20, &mg_off, &err);
+            st = mg_ask(h, LV_EH_API, &rq, &b, &n, 2u << 20, j.gen, &err);
             d.books = calloc(25, sizeof *d.books);
             d.n = st == 200 && d.books ? lv_eh_parse_gdata((char *)b, n, d.books, 25) : -1;
             d.total = 1 << 30; // (more pages until one is empty)
           } else if (st == 200) d.n = 0;
         }
-        if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The site's answer couldn't be read");
+        if (d.n < 0) { snprintf(d.err, sizeof d.err, "%s", st != 200 && err && err[0] ? err : "The site's answer couldn't be read"); d.a = st != 200 && lv_http_passing(h); } // (a: it may work a little later)
         else if (d.n > 0) pics_seen(1000 + j.src, d.books[0].cover);
         break;
       case MJ_CHAPTERS:
         if (j.src == MS_MANGADEX) {
-          st = mg_get(h, j.url, &b, &n, 4u << 20, &mg_off, &err);
+          st = mg_ask(h, j.url, NULL, &b, &n, 4u << 20, j.gen, &err);
           d.ch = calloc(100, sizeof *d.ch);
           d.n = st == 200 && d.ch ? lv_md_parse_feed((char *)b, n, d.ch, 100, &d.total) : -1;
         } else {
@@ -383,8 +391,8 @@ static void *mg_main(void *arg) {
             char ajax[760];
             snprintf(ajax, sizeof ajax, "%s%sajax/chapters/", url, url[strlen(url) - 1] == '/' ? "" : "/");
             LvReq rq = {.method = "POST", .headers = MG_UA, .body = "", .body_len = 0};
-            st = lv_http_req(h, ajax, &rq, &b, &n, 4u << 20, &mg_off, &err);
-          } else st = mg_get(h, url, &b, &n, 6u << 20, &mg_off, &err);
+            st = mg_ask(h, ajax, &rq, &b, &n, 4u << 20, j.gen, &err);
+          } else st = mg_ask(h, url, NULL, &b, &n, 6u << 20, j.gen, &err);
           d.ch = calloc(300, sizeof *d.ch);
           d.n = st == 200 && d.ch ? lv_ms_parse_chapters(j.src, (char *)b, book, d.ch, 300) : -1;
           if (d.n == -2) { d.n = -1; err = "Not shown here: tagged as something never shown"; }
@@ -392,7 +400,7 @@ static void *mg_main(void *arg) {
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The chapters couldn't be read");
         break;
       case MJ_PAGES:
-        st = mg_get(h, j.url, &b, &n, 8u << 20, &mg_off, &err);
+        st = mg_ask(h, j.url, NULL, &b, &n, 8u << 20, j.gen, &err);
         if (st == 200 && j.src == MS_MANGADEX) d.n = lv_md_parse_pages((char *)b, n, &d.urls);
         else if (st == 200 && LV_MSRC[j.src].family == MF_GALLERY) d.n = lv_ms_parse_gallery(j.src, (char *)b, &d.urls);
         else if (st == 200 && LV_MSRC[j.src].family == MF_HHAND) d.n = lv_hh_parse_images((char *)b, n, &d.urls);
@@ -797,7 +805,9 @@ static void mg_drop_textures(void) {
   mg.big_cover = NULL;
 }
 static int mg_english = 1; // (the Filter: English only, the word added to what's searched; on to begin with)
+static MoreAgain mg_more;
 static void mg_list_more(void) {
+  if (!mg.more && mg.lerr[0] && mg.nbooks && more_due(&mg_more)) { mg.more = 1; mg.lerr[0] = 0; mg_more.at = 0; } // (it couldn't be had a while ago)
   if (mg.loading || !mg.more) return;
   char url[1600];
   char keep[128]; snprintf(keep, sizeof keep, "%s", mg.query);
@@ -828,7 +838,7 @@ static void mg_search_cancel(void) {
   mg_drop_textures();
   free(mg.books); mg.books = NULL;
   free(mg.cstate); mg.cstate = NULL;
-  mg.nbooks = 0; mg.total = 0; mg.more = 0; mg.loading = 0; mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
+  mg.nbooks = 0; mg.total = 0; mg.more = 0; mg.loading = 0; mg.lerr[0] = mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
 }
 static void mg_search(void) {
   pthread_mutex_lock(&mgmx);
@@ -841,7 +851,8 @@ static void mg_search(void) {
   mg_drop_textures();
   free(mg.books); mg.books = NULL;
   free(mg.cstate); mg.cstate = NULL;
-  mg.nbooks = 0; mg.total = 0; mg.more = 1; mg.loading = 0; mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
+  mg.nbooks = 0; mg.total = 0; mg.more = 1; mg.loading = 0; mg.lerr[0] = mg.err[0] = 0; mg.sel = 0; mg.scroll = 0;
+  mg_more = (MoreAgain){0, 0}; mg_again = 0;
   mg_list_more();
 }
 static void manga_open(int src) {
@@ -872,13 +883,8 @@ static void mg_free_pages(void) {
   mg_drop_pages();
   mg_look = 2;
 }
-static void mg_open_book(int k) {
-  mg.book = k; mg_book_at = now_at(); mg_from_cont = 0;
-  fly_end(&bfly);
-  free(mg.ch); mg.ch = NULL;
-  mg.nch = 0; mg.ch_sel = 0; mg.ch_scroll = 0;
-  release_tex(mg.big_cover); mg.big_cover = NULL;
-  mg_push(MJ_BIGCOVER, k, 0, mg.books[k].cover);
+static void mg_ask_chapters(int k) { // (the open book's)
+  mg.err[0] = 0;
   if (mg.src == MS_MANGADEX) {
     char url[600];
     lv_md_feed_url(mg.books[k].id, 1 /* (always 18+) */, 0, url, sizeof url);
@@ -888,6 +894,15 @@ static void mg_open_book(int k) {
     mg.ch_loading = 1;
     mg_push(MJ_CHAPTERS, k, 0, mg.books[k].id); // (the book's path: the worker makes the address)
   } else mg.ch_loading = 0;
+}
+static void mg_open_book(int k) {
+  mg.book = k; mg_book_at = now_at(); mg_from_cont = 0;
+  fly_end(&bfly);
+  free(mg.ch); mg.ch = NULL;
+  mg.nch = 0; mg.ch_sel = 0; mg.ch_scroll = 0;
+  release_tex(mg.big_cover); mg.big_cover = NULL;
+  mg_push(MJ_BIGCOVER, k, 0, mg.books[k].cover);
+  mg_ask_chapters(k);
   screen = S_BOOK;
 }
 static void mg_read(int chapter) {
@@ -1039,8 +1054,9 @@ static void mg_take(void) {
     switch (d->kind) {
       case MJ_LIST:
         mg.loading = 0;
-        if (d->n < 0) { snprintf(mg.err, sizeof mg.err, "%s", d->err); mg.more = 0; }
+        if (d->n < 0) { snprintf(mg.lerr, sizeof mg.lerr, "%s", d->err); mg.more = 0; more_failed(&mg_more, d->a); }
         else {
+          mg_more = (MoreAgain){0, 0};
           LvBook *nb = realloc(mg.books, (mg.nbooks + d->n + 1) * sizeof *nb);
           signed char *nc = realloc(mg.cstate, mg.nbooks + d->n + 1);
           if (nb) mg.books = nb;
@@ -1486,18 +1502,18 @@ static void draw_manga(void) {
   {
     static unsigned load_at; static int load_gen;
     if (load_gen != mg_gen) { load_gen = mg_gen; load_at = now_at(); }
-    const int waits = !mg.nbooks && mg.loading;
-    const float a = follow_from(key_of(52, 1, 5), 0, waits && frame_no - load_at > 8, 0.2f), more = follow_from(key_of(52, 2, 5), 0, mg.nbooks && mg.loading && last + cols >= mg.nbooks, 0.3f);
+    const int waits = !mg.nbooks && mg.loading, off = waits && !online_now();
+    const int failed = mg.nbooks && !mg.loading && mg.lerr[0];
+    const float a = follow_from(key_of(52, 1, 5), 0, waits && !off && frame_no - load_at > 8, 0.2f), more = follow_from(key_of(52, 2, 5), 0, mg.nbooks && (mg.loading || failed) && last + cols >= mg.nbooks, 0.3f);
     if (a > 0.01f && (waits || !mg.nbooks)) mg_ghosts(a, TOP + 10 + cont_h);
-    if (waits) spinner(W / 2, pull_ring_y(TOP + 150), 22);
-    else if (!mg.nbooks) { if (!mg.err[0]) empty_mark("big_search", W / 2, TOP + 80 + cont_h / 2, ACC); text_center(W / 2, TOP + 150 + cont_h / 2, DIM, 17, mg.err[0] ? mg.err : "Nothing found"); }
-    if (more > 0.01f) {
-      const int tw = text_w(14, "Loading more\u2026"), bw = tw + 58, bx = W / 2 - bw / 2, by = H - BAR - 40;
-      GROUP(0, 24 * (1 - more), 1, 0, 0, more);
-      rrect_round(bx, by, bw, 32, 16, with_alpha(SURF2, 235));
-      spinner(bx + 20, by + 16, 8);
-      text(bx + 38, by + 21, DIM, 14, "Loading more\u2026");
+    if (off) { empty_mark("wifi", W / 2, TOP + 92 + cont_h / 2, DIM); text_center(W / 2, TOP + 166 + cont_h / 2, TEXT, 20, "Not connected"); text_center(W / 2, TOP + 192 + cont_h / 2, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
+    else if (waits) { spinner(W / 2, pull_ring_y(TOP + 150), 22); again_note(3, -1, TOP + 206, mg_again); }
+    else if (!mg.nbooks) {
+      if (!mg.lerr[0]) empty_mark("big_search", W / 2, TOP + 80 + cont_h / 2, ACC);
+      text_center(W / 2, TOP + 150 + cont_h / 2, DIM, 17, mg.lerr[0] ? mg.lerr : "Nothing found");
+      if (mg.lerr[0] && again_button(W / 2, TOP + 176 + cont_h / 2, 0)) { mg_search(); return; }
     }
+    if (more > 0.01f && more_pill(more, failed, mg.lerr) && failed) { mg_more.at = now_at(); mg_list_more(); }
   }
   if (max_scroll > 0) { // (how far down the page: brighter while it moves)
     const float bh = fmaxf(30, view_h * view_h / (max_scroll + view_h)), by = TOP + (view_h - bh) * cv_01(mg.scroll / max_scroll);
@@ -1622,7 +1638,7 @@ static void draw_book(void) {
   } else if (mg.ch_loading) {
     for (int k = 0; k < 7 && listy + k * 48 < H - 40; k++) { GROUP(0, 0, 1, 0, 0, 1 - k * 0.13f); skeleton(276, listy + k * 48, W - 306, 42, 12); }
     spinner(560, 260, 20);
-  } else if (!mg.nch && mg.err[0]) text(276, listy + 30, ACC2, 16, mg.err);
+  } else if (!mg.nch && mg.err[0]) { text(276, listy + 30, ACC2, 16, mg.err); if (again_button(276 + again_w() / 2.0f, listy + 48, 1)) { mg_ask_chapters(mg.book); return; } }
   else if (!mg.nch) {
     // (nothing with its pages here, in any language: said, with the way on)
     rrect(276, listy + 6, W - 306, 170, 18, SURF);
@@ -1801,7 +1817,10 @@ static void draw_reader(void) {
     prog_flush(0);
   }
   // (E-Hentai: the next gallery page of picture pages, before they run out)
-  if (mg.src == MS_EHENTAI && !mg.pages_loading && mg.npages && mg.npages < mg.pages_total && mg.page + 6 >= mg.npages) {
+  static unsigned gal_no; // (it couldn't be had: not asked for again at once)
+  if (mg.npages && mg.err[0]) { gal_no = now_at(); mg.err[0] = 0; }
+  if (gal_no && frame_no - gal_no > 600) gal_no = 0;
+  if (mg.src == MS_EHENTAI && !gal_no && !mg.pages_loading && mg.npages && mg.npages < mg.pages_total && mg.page + 6 >= mg.npages) {
     char url[600];
     lv_eh_gallery_url(&mg.books[mg.book], mg.gallery_p, url, sizeof url);
     mg.pages_loading = 1;
@@ -1830,7 +1849,12 @@ static void draw_reader(void) {
   else snprintf(sl, sizeof sl, "Save %s  □", mg_chapters(mg.src) ? "chapter" : "gallery");
   int sbw = text_w(15, sl) + 48;
   src.room = sbw + 12;
-  if (!mg.npages && mg.err[0]) { text_center(W / 2, H / 2, ACC2, 16, mg.err); if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); mg_rd_close(); } return; }
+  if (!mg.npages && mg.err[0]) {
+    text_center(W / 2, H / 2 - 20, ACC2, 16, mg.err);
+    if (again_button(W / 2, H / 2 + 4, 1)) mg_read(mg.chapter);
+    else if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); mg_rd_close(); }
+    return;
+  }
   src.busy = msave_from_book || mg_offline_pending; // (it's here to be saved, not read yet)
   const Input all = in;
   if (msave_from_book) in_none();

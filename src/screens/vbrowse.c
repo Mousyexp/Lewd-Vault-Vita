@@ -338,6 +338,15 @@ static int vb_warm(int me, char *url, size_t cap) {
 }
 static const NetPics vb_pics = {.next = vb_next, .here = vb_here, .wanted = vb_wanted, .warm = vb_warm};
 // (two of these: a row's list each, two rows at once)
+static volatile int vb_again[2]; // (the rows' lists asked for again: list_ask, by which of the two)
+static volatile int vb_off[2];   // (another source chosen: what each of the two is fetching stops at once)
+static void vb_retry(int r) { // (a row whose list couldn't be had, or with r < 0 each of them: asked for anew)
+  pthread_mutex_lock(&vbmx);
+  for (int q = 0; q < VB_ROWS; q++) if ((r < 0 || q == r) && vrows[q].state == 3) { vrows[q].state = 0; vrows[q].err[0] = 0; }
+  pthread_cond_broadcast(&vbcv);
+  pthread_mutex_unlock(&vbmx);
+}
+static int vb_list_on(int g) { return vb_gen == g; }
 static void *vb_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   pin_to_core(1 + me); // (off the drawing thread's core)
@@ -358,7 +367,7 @@ static void *vb_main(void *arg) {
         if (r >= vb_nrows) r -= vb_nrows;
         if (vrows[r].state == 0) job = r;
       }
-      if (job >= 0) { vrows[job].state = 1; break; }
+      if (job >= 0) { vrows[job].state = 1; vb_off[me] = 0; break; }
       pthread_cond_wait(&vbcv, &vbmx);
     }
     int site = src >= 0 ? vsource_site(src) : -1;
@@ -376,9 +385,15 @@ static void *vb_main(void *arg) {
     size_t n = 0;
     const char *err = NULL;
     int st = vb_cache_get(me, u, &b, &n) ? 200 : -1;
-    if (st != 200) { st = lv_http_get(h, u, &b, &n, 8u << 20, NULL, NULL, &err); vb_cache_put(me, u, st == 200 ? b : NULL, n); }
+    const int mine = st != 200;
     int count = 0;
     LvPost *got = st == 200 ? lv_booru_parse(&sc, (const char *)b, n, ratings, &count) : NULL;
+    for (int k = 0; u[0] && k < 2 && !got && gen == vb_gen && (!k || st == 200); k++) { // (one that can't be read, cut short on its way: once more)
+      free(b); b = NULL; n = 0;
+      st = list_ask(h, u, NULL, &b, &n, 8u << 20, &vb_off[me], vb_list_on, gen, &vb_again[me], &err);
+      if (st == 200) got = lv_booru_parse(&sc, (const char *)b, n, ratings, &count);
+    }
+    if (mine) vb_cache_put(me, u, got ? b : NULL, n); // (whatever came of it: the other one may be waiting for this)
     LOG("vb row %d: %s -> %d, %u bytes, %d posts\n", job, u, st, (unsigned)n, count);
     if (got && lv_site_checks_items(&sc)) {
       // (an episode site: each one's page is read first, a few at a time, and those that pass are shown as
@@ -508,7 +523,7 @@ static void vb_open(int k) {
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
   wlists_load();
   pthread_mutex_lock(&vbmx);
-  vb_gen++;
+  vb_gen++; vb_again[0] = vb_again[1] = 0; vb_off[0] = vb_off[1] = 1;
   for (int i = 0; i < nvb_done; i++) free(vb_done[i].px.rgba);
   nvb_done = 0;
   nvb_want = 0;
@@ -942,7 +957,6 @@ static void play_disc(float cx, float cy, float r, float sc, unsigned at) {
   gloss(cx, cy, r, RGBA(255, 255, 255, 80));
   vc_tri(cx - 3 + (pu < 1 ? 7 * sinf(pu * 3.14159f) : 0), cy, r * 0.5f, RGBA(20, 12, 16, 255));
 }
-static int touch_on(float x, float y, float w, float h) { return in.touching && !in.moved && in.down_x >= x && in.down_x < x + w && in.down_y >= y && in.down_y < y + h; } // (a finger resting on it)
 // (what's asked of it: 0 play, 1 favourite, 2 save)
 static void vbd_act(int b) {
   const int site = vsource_site(vb_src);
@@ -1399,7 +1413,12 @@ static void vb_draw_row(int r, float y, float hh, int lock) {
     const float g = follow_from(key_of(28, 60 + r, 1), row->state < 2, row->state < 2, 0.2f);
     if (g > 0.01f) { GROUP(0, 0, 1, 0, 0, g); for (int k = 0; k < 4; k++) skeleton(30 + k * VB_STEP, y + 32, VB_CW, VB_CH, 10); if (row->state < 2) spinner(30 + VB_CW / 2, y + 32 + VB_CH / 2, 12); }
     if (row->state < 2) { if (r == vb_row && !in.touching) { vb_ring.x = 30; vb_ring.y = y + 32; vb_ring.w = VB_CW; vb_ring.h = VB_CH; vb_ring.on = 1; } return; } // (the ring on its first while it loads)
-    if (row->state == 3 || !row->n) { GROUP(0, 0, 1, 0, 0, 1 - g); text(30, y + 60, FAINT, 14, row->state != 3 ? "No videos here" : row->err[0] ? row->err : "Nothing here"); return; }
+    if (row->state == 3 || !row->n) {
+      GROUP(0, 0, 1, 0, 0, 1 - g);
+      text(30, y + 60, FAINT, 14, row->state != 3 ? "No videos here" : row->err[0] ? row->err : "Nothing here");
+      if (row->state == 3 && r > 0 && again_button(30 + again_w() / 2.0f, y + 76, 0) && in.tap_y < H - BAR) vb_retry(r); // (the first row's is in the banner)
+      return;
+    }
   }
   const int n = vb_cards_in(r), places = vb_places(r);
   if (vb_col[r] > places - 1) vb_col[r] = places > 0 ? places - 1 : 0; // (a remembered place past a shorter list)
@@ -1482,9 +1501,10 @@ static void vb_draw_banner(float foot) {
   grad(0, hh - 60, W, 60, VB_BG, 0, 255, 0);     // (and its foot)
   if (!hr->n) {
     const int site = vsource_site(vb_src);
-    if (r0->state == 3) text_fit(30, 134, ACC2, 16, r0->err, 600);
+    if (r0->state == 3) { text_fit(30, 134, ACC2, 16, r0->err, 600); if (again_button(30 + again_w() / 2.0f, 156, 0)) vb_retry(-1); }
     else if (site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0]) text_fit(30, 134, ACC2, 16, "Needs your account's API key: the Browser's Filter → API key", 600);
-    else spinner(60, 140, 16);
+    else if (!online_now()) text_fit(30, 134, ACC2, 16, "Offline: turn on Wi-Fi in the Vita's settings", 600);
+    else { spinner(60, 140, 16); again_note(2, 90, 146, vb_again[0] + vb_again[1]); }
     return;
   }
   // (no source name over it: the source button says it already)

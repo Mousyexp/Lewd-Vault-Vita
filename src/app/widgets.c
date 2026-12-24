@@ -341,6 +341,37 @@ static int pull_down(float pos, float top, int may) {
   } else if (!in.touching && pull.armed) { pull.armed = 0; pull.let_at = now_at(); return 1; }
   return 0;
 }
+static int touch_on(float x, float y, float w, float h) { return in.touching && !in.moved && in.down_x >= x && in.down_x < x + w && in.down_y >= y && in.down_y < y + h; } // (a finger resting on it)
+// (what couldn't be had, asked for again: "Try again", its middle at cx; square: \u25a1 presses it too)
+static int again_w(void) { return text_w(16, "Try again") + 64; }
+static int again_button(float cx, float y, int square) {
+  const int bw = again_w(), bx = (int)(cx - bw / 2.0f), by = (int)y;
+  GROUP(0, 0, sink(key_of(9, bx, by), touch_on(bx, by, bw, 44)), cx, by + 22, 1);
+  rrect_round(bx, by, bw, 44, 22, ACC);
+  icon("refresh", bx + 26, by + 22, RGBA(20, 12, 16, 255));
+  text(bx + 44, by + 28, RGBA(20, 12, 16, 255), 16, "Try again");
+  if (!hit(bx, by, bw, 44) && !(square && (in.pressed & SCE_CTRL_SQUARE))) return 0;
+  sfx(SFX_OPEN); in.tap = 0; in.pressed = 0;
+  return 1;
+}
+// (more of a list that couldn't be had: asked for again by itself 10, 20, 40, 80 s later, while its end is on screen)
+typedef struct { unsigned at; int tries; } MoreAgain;
+static void more_failed(MoreAgain *m, int may) { m->at = may ? now_at() + (600u << (m->tries < 3 ? m->tries : 3)) : 0; m->tries++; }
+static int more_due(const MoreAgain *m) { return m->at && (int)(frame_no - m->at) >= 0; }
+// (more of a list, at its foot: on its way, or, couldn't be had, tapped to ask again; 1 then. a: how far in it is)
+static int more_pill(float a, int failed, const char *why) {
+  char l[200];
+  if (failed) snprintf(l, sizeof l, "%.120s \u00b7 Try again", why && why[0] ? why : "No answer");
+  else snprintf(l, sizeof l, "%s", online_now() ? "Loading more\u2026" : "Waiting for Wi-Fi\u2026");
+  const int tw = text_w(14, l), bw = tw + 58 > W - 40 ? W - 40 : tw + 58, bx = W / 2 - bw / 2, by = H - BAR - 40;
+  GROUP(0, 24 * (1 - a), failed ? sink(key_of(9, bx, by), touch_on(bx, by - 6, bw, 44)) : 1, W / 2, by + 16, a);
+  rrect_round(bx, by, bw, 32, 16, with_alpha(SURF2, 235));
+  if (failed) icon_at(icon_find("refresh"), 0, bx + 21, by + 16, 18, ACC); else spinner(bx + 20, by + 16, 8);
+  text_fit(bx + 38, by + 21, failed ? TEXT : DIM, 14, l, bw - 50);
+  if (!failed || !hit(bx, by - 6, bw, 44)) return 0;
+  sfx(SFX_OPEN); in.tap = 0;
+  return 1;
+}
 // (where the page's loading ring is now, on its way to `to`)
 static float pull_ring_y(float to) { return follow_from(key_of(24, 1, 1), pull.let_at && frame_no - pull.let_at < 8 ? pull.y : to, to, 0.17f); }
 static float pop_sc(int id) { return pop_sc_at(pop_at[id]); }

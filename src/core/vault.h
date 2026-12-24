@@ -54,7 +54,9 @@ typedef struct {
   char **cats; // the categories, most items first
   int *cat_counts;
   int ncats;
+  unsigned listed; // (another number each time an item comes, goes or moves: lv_vault_moved)
 } LvVault;
+void lv_vault_moved(LvVault *v); // (said by whoever moves its items; no two vaults' numbers are the same)
 
 int lv_is_vault(const char *dir);
 // A new, empty vault at dir (see vault.c). 0, or -1 (*why says).
@@ -79,7 +81,6 @@ void lv_liked(LvVault *v, LvItem *it, const char *now);
 void lv_add_seconds(LvVault *v, LvItem *it, double secs);
 long long lv_views_of(const LvVault *v, const LvItem *it);
 void lv_view_merge(LvVault *v, LvItem *it, long long views, const char *last, long long likes, const char *last_like, double secs);
-char *lv_log_text(LvVault *v, int deleted); // (_app/deleted.csv or edits.csv with the rows not written yet; malloc'd)
 long long lv_likes_of(const LvVault *v, const LvItem *it);
 int lv_vault_save_views(LvVault *v);
 
@@ -130,7 +131,9 @@ void lv_backup_today_root(const char *root);
 // for an Untraceable vault, and its row out of index.csv (saved). 0 on success.
 extern int lv_delete_for_good; // (1: lv_vault_delete removes the files instead of moving them to _trash)
 int lv_vault_delete(LvVault *v, int i, int save); // (save 0: several in a row, then lv_vault_save_index)
-int lv_vault_remove(LvVault *v, const unsigned char *drop, char **trash); // (drop[i]: out; files left for lv_trash_lines)
+int lv_vault_remove(LvVault *v, const unsigned char *drop, char **trash, char **noted); // (drop[i]: out; files left for lv_trash_lines)
+// (noted: the sync's log isn't told yet, for a delete that may still be taken back; told with this, once it can't be: noted's let go of)
+void lv_vault_removed(char *noted);
 void lv_trash_lines(const char *root, char *lines); // (lv_vault_remove's list: each file moved to _trash, or deleted)
 extern volatile int lv_trash_left, lv_trash_good; // (lv_trash_lines at work: the files still to go; 1: deleted, not moved)
 char *lv_index_csv(const LvVault *v); // (malloc'd)
@@ -144,6 +147,20 @@ int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts);
 // Deletions and edits noted since the last write, into _app/deleted.csv and _app/edits.csv (the sync
 // logs: docs/VAULT_FORMAT.md in the main repository). Called with each index write. 0, or -1.
 int lv_vault_flush_logs(LvVault *v);
+// The same for a thread that writes: the rows noted since taken out on the vault's own thread ([0] deletions, [1]
+// edits; malloc'd, NULL none), then put into the logs of the vault at root, each let go of once it's there. 0, or -1.
+void lv_logs_take(char *rows[2]);
+int lv_logs_put(const char *root, const uint8_t *key, char *rows[2]);
+// A log as it stands, malloc'd without its byte-order mark: the file, and the rows it hasn't yet (lv_log_rows: a copy
+// of those, the vault's own thread's; NULL none).
+char *lv_log_rows(int deleted);
+char *lv_log_text(const char *root, const uint8_t *key, int deleted, const char *rows);
+
+// Where each item is, by its id: for a lot of them at once (looking through the list for every one of ten thousand
+// took seconds). Made when it's first asked, and again once the list has changed; {0} to begin with.
+typedef struct { int *at; unsigned mask, listed; int n; } LvIds;
+int lv_ids_find(LvIds *t, const LvVault *v, const char *id); // (or -1)
+void lv_ids_free(LvIds *t);
 
 // Searching, as the PC does: blue_hair (has it), -sketch (hasn't), ~cat ~dog (any of them),
 // artist:* or blue* (a wildcard at the end). A word matches a tag exactly, or (with no * and no
@@ -158,6 +175,8 @@ void lv_csv_parse(const char *text, LvCsv *out);
 void lv_csv_free(LvCsv *c);
 char *lv_csv_text(char ***rows, const int *ncells, int nrows); // malloc'd
 char *lv_views_csv(const LvVault *v);
+// (views.csv's text from a copy of v->views made earlier: its strings stay till the vault's closed)
+char *lv_views_text(const LvView *w, int n);
 #include <time.h>
 void lv_local_tm(time_t t, struct tm *out); // (localtime_r, or UTC where the library can't tell)
 extern int lv_oom; // set when an allocation failed (a load then fails cleanly)

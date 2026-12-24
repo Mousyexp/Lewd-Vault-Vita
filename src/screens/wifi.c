@@ -110,13 +110,14 @@ static int wf_paired(const char *path) {
   if (wf_bad >= 10 || !wf_code[0] || strcmp(code, wf_code)) { if (wf_bad < 10) wf_bad++; return 0; }
   return 1;
 }
-typedef struct { char *s; size_t n, cap; } WfBuf;
+typedef struct { char *s; size_t n, cap; int bad; } WfBuf; // (bad: there was no memory for all of it)
 static void wf_bput(WfBuf *b, const char *s, size_t n) {
+  if (b->bad) return;
   if (b->n + n + 1 > b->cap) {
     size_t cap = b->cap ? b->cap * 2 : 4096;
     while (cap < b->n + n + 1) cap *= 2;
     char *x = realloc(b->s, cap);
-    if (!x) return;
+    if (!x) { b->bad = 1; return; }
     b->s = x; b->cap = cap;
   }
   memcpy(b->s + b->n, s, n);
@@ -125,14 +126,26 @@ static void wf_bput(WfBuf *b, const char *s, size_t n) {
 }
 static void wf_bstr(WfBuf *b, const char *s) { wf_bput(b, s, strlen(s)); }
 static void wf_json(WfBuf *b, const char *s) {
-  wf_bstr(b, "\"");
-  for (const unsigned char *p = (const unsigned char *)(s ? s : ""); *p; p++) {
+  wf_bput(b, "\"", 1);
+  for (const unsigned char *p = (const unsigned char *)(s ? s : ""), *q = p;; q++) {
+    if (*q >= 32 && *q != '"' && *q != '\\') continue;
+    if (q > p) wf_bput(b, (const char *)p, (size_t)(q - p)); // (as it is up to here, in one go)
+    if (!*q) break;
     char t[8];
-    if (*p == '"' || *p == '\\') { t[0] = '\\'; t[1] = (char)*p; wf_bput(b, t, 2); }
-    else if (*p < 32) { snprintf(t, sizeof t, "\\u%04x", *p); wf_bstr(b, t); }
-    else wf_bput(b, (const char *)p, 1);
+    if (*q >= 32) snprintf(t, sizeof t, "\\%c", *q);
+    else if (*q == '\n' || *q == '\r' || *q == '\t') snprintf(t, sizeof t, "\\%c", *q == '\n' ? 'n' : *q == '\r' ? 'r' : 't');
+    else snprintf(t, sizeof t, "\\u%04x", *q);
+    wf_bstr(b, t);
+    p = q + 1;
   }
-  wf_bstr(b, "\"");
+  wf_bput(b, "\"", 1);
+}
+// (all of it, or that there was no memory for it; gone after)
+static void wf_reply_json(int c, WfBuf *b) {
+  if (b->bad || !b->s) wf_text(c, 500, "The Vita is out of memory");
+  else wf_reply(c, 200, "application/json; charset=utf-8", b->s, b->n);
+  free(b->s);
+  memset(b, 0, sizeof *b);
 }
 // GET /vault: the items and their details, for the desktop app to see what it hasn't
 static void wf_list(int c) {
@@ -160,8 +173,7 @@ static void wf_list(int c) {
   }
   pthread_mutex_unlock(&vmx);
   wf_bstr(&b, "]}");
-  wf_reply(c, 200, "application/json; charset=utf-8", b.s ? b.s : "{}", b.s ? b.n : 2);
-  free(b.s);
+  wf_reply_json(c, &b);
 }
 // GET /file?id= (its bytes, decrypted, sent piece by piece) and /thumb?id=
 static void wf_send_item(int c, const char *path, int thumb) {
@@ -174,12 +186,12 @@ static void wf_send_item(int c, const char *path, int thumb) {
   uint8_t *tb = NULL;
   size_t tn = 0;
   pthread_mutex_lock(&vmx);
-  for (int i = 0; i < vault.n; i++) {
+  static LvIds ids; // (vmx held)
+  const int i = lv_ids_find(&ids, &vault, id);
+  if (i >= 0) {
     LvItem *it = &vault.items[i];
-    if (strcmp(it->id, id)) continue;
     if (thumb) tb = lv_thumb_bytes(&vault, it, &tn);
     else if (it->path) snprintf(p, sizeof p, "%s", it->path);
-    break;
   }
   if (vault.has_key) { memcpy(key, vault.key, 32); has_key = 1; }
   pthread_mutex_unlock(&vmx);
@@ -383,6 +395,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   d.nw = nw;
   // (the loaded vault gets it on the drawing thread: wf_take)
   pthread_mutex_lock(&wfmx);
+  for (int t = 0; t < 500 && nwf_done == 8 && wf_run; t++) { pthread_mutex_unlock(&wfmx); sceKernelDelayThread(10000); pthread_mutex_lock(&wfmx); } // (the screen hasn't taken the ones before)
   if (nwf_done < 8) wf_done[nwf_done++] = d;
   pthread_mutex_unlock(&wfmx);
   wf_got++;
@@ -390,12 +403,31 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
 }
 
 // ---------- syncing with the desktop app: /sync/state, /sync/apply, /sync/health ----------
-// The vault is the drawing thread's: a request is handed to it (wf_sync_tick, in wifi_sync.c) and
-// its answer waited for here, one at a time.
-static pthread_mutex_t wf_smx = PTHREAD_MUTEX_INITIALIZER, wf_jmx = PTHREAD_MUTEX_INITIALIZER;
-static int wf_job, wf_job_gen;     // (1 state, 2 apply, 3 health; under wf_jmx)
-static char *wf_job_in, *wf_job_out; // (malloc'd; under wf_jmx)
-static void wf_sync_call(int c, int job, const char *body, long long len, const char *already, size_t already_n) {
+// Done on the connection's own thread (wifi_sync.c), but what only the drawing thread may do with the vault and the
+// favourites: a step at a time there (wf_sync_tick), until it says that's all (1), a few milliseconds of a frame at
+// most. Waited for here, asleep, up to twenty seconds. 0: it didn't come to it.
+typedef int (*WfStep)(void *u);
+static WfStep wf_step; static void *wf_step_u; // (under wf_jmx, held while a step's made)
+static pthread_mutex_t wf_jmx = PTHREAD_MUTEX_INITIALIZER, wf_smx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t wf_jcv = PTHREAD_COND_INITIALIZER;
+static int wf_there(WfStep step, void *u) {
+  pthread_mutex_lock(&wf_jmx);
+  wf_step = step; wf_step_u = u;
+  for (int t = 0; t < 100 && wf_step && wf_run; t++) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += 200000000;
+    if (until.tv_nsec >= 1000000000) { until.tv_nsec -= 1000000000; until.tv_sec++; }
+    pthread_cond_timedwait(&wf_jcv, &wf_jmx, &until);
+  }
+  const int ok = !wf_step;
+  wf_step = NULL;
+  pthread_mutex_unlock(&wf_jmx);
+  return ok;
+}
+static void sync_state(WfBuf *b), sync_health(WfBuf *b);
+static void sync_apply(char *in, size_t n, WfBuf *b); // (wifi_sync.c: b left empty, it couldn't be done)
+static void wf_sync_call(int c, int job, long long len, const char *already, size_t already_n) {
   char *in = NULL;
   if (job == 2) { // (the body, whole: up to 16 MB)
     if (len < 0 || len > 16 * 1024 * 1024) { wf_drop_body(c, len > 0 ? len - (long long)already_n : 0); wf_text(c, 413, "Too much at once"); return; }
@@ -407,26 +439,11 @@ static void wf_sync_call(int c, int job, const char *body, long long len, const 
     if ((long long)have < len) { free(in); return; }
     in[have] = 0;
   }
-  (void)body;
-  pthread_mutex_lock(&wf_smx);
-  pthread_mutex_lock(&wf_jmx);
-  wf_job = job; wf_job_in = in; wf_job_out = NULL;
-  int gen = ++wf_job_gen;
-  pthread_mutex_unlock(&wf_jmx);
-  char *out = NULL;
-  for (int t = 0; t < 2000 && wf_run; t++) { // (20 s at most)
-    pthread_mutex_lock(&wf_jmx);
-    if (wf_job_gen == gen && !wf_job && wf_job_out) { out = wf_job_out; wf_job_out = NULL; }
-    pthread_mutex_unlock(&wf_jmx);
-    if (out) break;
-    sceKernelDelayThread(10000);
-  }
-  pthread_mutex_lock(&wf_jmx);
-  if (wf_job_gen == gen) { wf_job = 0; free(wf_job_in); wf_job_in = NULL; free(wf_job_out); wf_job_out = NULL; wf_job_gen++; }
-  pthread_mutex_unlock(&wf_jmx);
+  WfBuf b = {0};
+  pthread_mutex_lock(&wf_smx); // (one at a time)
+  if (job == 1) sync_state(&b); else if (job == 2) sync_apply(in, (size_t)len, &b); else sync_health(&b);
   pthread_mutex_unlock(&wf_smx);
-  if (out) { wf_reply(c, 200, "application/json; charset=utf-8", out, strlen(out)); free(out); }
-  else wf_text(c, 503, "The Vita is busy: try again");
+  if (b.s || b.bad) wf_reply_json(c, &b); else wf_text(c, 503, "The Vita is busy: try again");
 }
 // One request on a connection, answered. 1: another may follow.
 static int wf_serve_one(int c, char *req, size_t reqcap);
@@ -524,26 +541,24 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     wf_json(&b, cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
     snprintf(n, sizeof n, ",\"items\":%d,\"untraceable\":%d,\"cats\":[", loaded_vault ? vault.n : 0, loaded_vault && vault.untraceable ? 1 : 0);
     wf_bstr(&b, n);
-    // (the vault's categories, for the page's category field to suggest)
+    // (the vault's categories, for the page's category field to suggest: the first forty that come up. Told
+    //  apart by their numbers, not by comparing names: ten thousand items every 2.5 s)
     if (loaded_vault) {
-      const char *seen[40];
+      unsigned char seen[1024] = {0};
       int ns = 0;
       pthread_mutex_lock(&vmx);
       for (int i = 0; i < vault.n && ns < 40; i++) {
-        const char *k = vault.items[i].category;
-        if (!k || !*k) continue;
-        int dup = 0;
-        for (int j = 0; j < ns && !dup; j++) dup = !strcmp(seen[j], k);
-        if (dup) continue;
-        if (ns) wf_bstr(&b, ",");
-        wf_json(&b, k);
-        seen[ns++] = k;
+        const int k = vault.hot[i].cat;
+        if (k < 0 || k >= (int)sizeof seen || seen[k]) continue;
+        seen[k] = 1;
+        if (!vault.items[i].category[0]) continue;
+        if (ns++) wf_bstr(&b, ",");
+        wf_json(&b, vault.items[i].category);
       }
       pthread_mutex_unlock(&vmx);
     }
     wf_bstr(&b, "]}");
-    wf_reply(c, 200, "application/json; charset=utf-8", b.s ? b.s : "{}", b.s ? b.n : 2);
-    free(b.s);
+    wf_reply_json(c, &b);
   }
   else if (!strcmp(method, "GET") && !strcmp(path, "/manifest.json")) { // (so a phone can put the page on its home screen)
     static const char M[] = "{\"name\":\"Lewd Vault · PS Vita\",\"short_name\":\"Lewd Vault\",\"start_url\":\"/\",\"display\":\"standalone\","
@@ -582,7 +597,7 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     if (!job) wf_text(c, 404, "Nothing here");
     else if (!wf_paired(path)) { if (job == 2) wf_drop_body(c, len - (long long)body_n); wf_text(c, 403, wf_bad >= 10 ? "Too many wrong codes: open Wi-Fi Transfer again" : "Wrong pair code"); }
     else if (!loaded_vault) { if (job == 2) wf_drop_body(c, len - (long long)body_n); wf_text(c, 409, "No vault is open on the Vita"); }
-    else { wf_paired_n++; wf_sync_call(c, job, path, len, body, body_n); }
+    else { wf_paired_n++; wf_sync_call(c, job, len, body, body_n); }
   }
   else if (!strcmp(method, "POST") && !strncmp(path, "/key?svc=", 9)) {
     // a conversion service's key, pasted on the page: handed to the drawing thread (wf_take)
@@ -719,6 +734,7 @@ static void *wf_main(void *arg) {
 static void wf_start(void) {
   if (wf_run || (wf_started && !wf_ended)) return; // (left and opened again at once: when the last one's done, a moment)
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
+  undo_commit(); // (a delete held for its Undo: made now. The PC would see the items gone, not told they're deleted, and send them again)
   lv_net_base(); // (the rest on the worker that fetches)
   SceNetCtlInfo info;
   memset(&info, 0, sizeof info);

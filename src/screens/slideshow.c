@@ -35,9 +35,8 @@ static void resume_load(void) {
     if (j.n && j.t[0].type == J_OBJ && j.t[0].size > 0) {
       capresume = j.t[0].size;
       resumes = calloc(capresume, sizeof *resumes);
-      for (int k = 0; resumes && k < capresume; k++) {
-        int v = json_at(&j, 0, k);
-        if (v < 1 || j.t[v].type != J_OBJ) continue;
+      for (int v = json_at(&j, 0, 0); resumes && v > 0; v = json_next(&j, 0, v)) {
+        if (j.t[v].type != J_OBJ) continue;
         Resume *r = &resumes[nresume];
         json_str(&j, v - 1, r->id, sizeof r->id);
         r->t = (int)json_gn(&j, v, "t");
@@ -55,32 +54,33 @@ static int resume_find(const char *id) {
   return -1;
 }
 static int resume_of(const LvItem *it) { int k = resume_find(it->id); return k < 0 ? 0 : resumes[k].t; }
-// secs: where it stopped (0: it was watched to the end, or hardly begun: forgotten)
-static void resume_set(const LvItem *it, int secs) {
-  if (!it->id[0] || strlen(it->id) >= sizeof resumes->id) return;
-  int k = resume_find(it->id);
+// secs: where it stopped, and when that was (0: it was watched to the end, or hardly begun: forgotten). 1: that's new
+static int resume_put(const char *id, int secs, double at) {
+  if (!id[0] || strlen(id) >= sizeof resumes->id) return 0;
+  int k = resume_find(id);
   if (secs <= 0) {
-    if (k < 0) return;
+    if (k < 0) return 0;
     resumes[k] = resumes[--nresume];
-    resume_dirty = 1;
-    return;
+    return resume_dirty = 1;
   }
   if (k < 0) {
     if (nresume == capresume) {
       int c = capresume ? capresume * 2 : 32;
       Resume *nr = realloc(resumes, c * sizeof *nr);
-      if (!nr) return;
+      if (!nr) return 0;
       resumes = nr;
       capresume = c;
     }
     k = nresume++;
-    snprintf(resumes[k].id, sizeof resumes[k].id, "%s", it->id);
+    snprintf(resumes[k].id, sizeof resumes[k].id, "%s", id);
+    resumes[k].t = 0;
   }
-  if (resumes[k].t == secs) return;
+  if (resumes[k].t == secs) return 0;
   resumes[k].t = secs;
-  resumes[k].at = (double)time(NULL) * 1000.0;
-  resume_dirty = 1;
+  resumes[k].at = at;
+  return resume_dirty = 1;
 }
+static void resume_set(const LvItem *it, int secs) { resume_put(it->id, secs, (double)time(NULL) * 1000.0); }
 static void resume_save(void) {
   if (!resume_dirty || !vault.root[0]) return;
   size_t cap = 16 + (size_t)nresume * 160; // (an id of up to 97 characters, escaped, and its numbers)
@@ -111,7 +111,7 @@ static void resume_save(void) {
     snprintf(made_for, sizeof made_for, "%s", vault.root);
   }
   // (written by the saving thread: closing the full view doesn't wait for the card)
-  save_async("_app/kv/resume.json", s);
+  vault_job("_app/kv/resume.json", &(SaveJob){.data = s});
   resume_dirty = 0;
 }
 

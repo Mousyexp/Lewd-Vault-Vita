@@ -75,7 +75,8 @@ static void dur_fill_tick(void) {
   if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; }
 }
 static void save_edits_now(void) {
-  if (!vault.index_dirty) return;
+  if (!vault.index_dirty) { edits_at = 0; return; }
+  if (undo.tr) { edited_plain(); return; } // (a delete that may still be taken back is in it: once that's settled, in a few seconds)
   if (index_save_async() != 0) { sfx(SFX_ERROR); say("The changes couldn't be written to the card"); }
   edits_at = 0;
 }

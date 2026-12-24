@@ -23,7 +23,9 @@ void json_free(Json *j);
 int json_get(const Json *j, int obj, const char *key);
 // The k-th item of the array (or k-th value of the object) at token `arr`, or -1.
 int json_at(const Json *j, int arr, int k);
-// A string's text, unescaped into out (cap bytes); numbers and booleans as written. "" if missing.
+// The one after x, or -1: for all of a long list (json_at counts from its start every time).
+int json_next(const Json *j, int arr, int x);
+// A string's text, unescaped into out (cap bytes, the 0 at its end one of them); numbers and booleans as written. "" if missing.
 const char *json_str(const Json *j, int tok, char *out, size_t cap);
 double json_num(const Json *j, int tok);
 // Shortcuts: json_str / json_num of json_get.

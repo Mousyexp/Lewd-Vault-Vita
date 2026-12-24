@@ -256,6 +256,7 @@ static void draw_drive(void) {
     if (go == sign_out) { sfx(SFX_CLOSE); drive_sign_out(); drive_sel = 0; }
     else if (go >= 0 && !fetch) {
       // everything written first, then nothing more until it's done
+      undo_commit();
       save_edits_now();
       views_save_async();
       resume_save(); // (queued too: on the card before the sync, below)

@@ -14,7 +14,7 @@ build() {
   ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
     -o "$out-$name" "tests/${name}_test.c" "$@" -lm
 }
-build core src/core/vault.c src/core/lvcrypt.c && "$out-core" "$fixtures"
+build core -D_GNU_SOURCE src/core/vault.c src/core/lvcrypt.c src/core/pcsync.c src/core/json.c && "$out-core" "$fixtures"
 build booru src/core/booru.c src/core/json.c && "$out-booru"
 build manga src/core/manga.c src/core/json.c && "$out-manga"
 build discover src/core/discover.c src/core/json.c && "$out-discover"

@@ -2,6 +2,7 @@
 // (tests/fixtures: the main repository's src-tauri/tests/fixtures, copied): run by tests/run.sh with the PC's C compiler.
 #include "../src/media/h264_sps.h"
 #include "../src/core/lvcrypt.h"
+#include "../src/core/pcsync.h"
 #include "../src/core/vault.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -574,9 +575,35 @@ int main(int argc, char **argv) {
       snprintf(path0, sizeof path0, "%s", e.items[0].path ? e.items[0].path : "");
       unsigned char *drop = calloc(e.n + 1, 1);
       drop[0] = 1;
-      char *tr = NULL;
-      CHECK(lv_vault_remove(&e, drop, &tr) == 1 && e.n == n0 - 1 && !strcmp(e.items[0].uid, keep) && e.index_dirty, "removed: the list closed up");
+      char *tr = NULL, *noted = NULL;
+      LvIds ids = {0};
+      char id0[64], id1[64];
+      snprintf(id0, sizeof id0, "%s", e.items[0].id); snprintf(id1, sizeof id1, "%s", e.items[1].id);
+      CHECK(lv_ids_find(&ids, &e, id0) == 0 && lv_ids_find(&ids, &e, id1) == 1 && lv_ids_find(&ids, &e, "nobody") < 0 && lv_ids_find(&ids, &e, "") < 0, "found by their ids");
+      char *was = lv_log_text(tmp, NULL, 1, NULL);
+      CHECK(lv_vault_remove(&e, drop, &tr, &noted) == 1 && e.n == n0 - 1 && !strcmp(e.items[0].uid, keep) && e.index_dirty, "removed: the list closed up");
       CHECK(tr && tr[0] == '0', "its files noted, to _trash");
+      CHECK(lv_ids_find(&ids, &e, id0) < 0 && lv_ids_find(&ids, &e, id1) == 0, "the ids after one's gone");
+      lv_ids_free(&ids);
+      // (one that may still be taken back isn't the sync's to know of, until it's told)
+      char *r = lv_log_rows(1);
+      CHECK(!r && noted && strstr(noted, id0), "held back: '%s', '%s'", r ? r : "", noted ? noted : "");
+      free(r);
+      lv_vault_removed(noted);
+      r = lv_log_rows(1);
+      CHECK(r && strstr(r, id0), "then told: %s", r ? r : "nothing");
+      char *now = lv_log_text(tmp, NULL, 1, r);
+      CHECK(strlen(now) == strlen(was) + strlen(r) && strstr(now, id0), "the log with it");
+      free(r); free(was); free(now);
+      { // (written by a thread of its own: taken out here, put in there)
+        char *rows[2];
+        lv_logs_take(rows);
+        CHECK(rows[0] && !lv_log_rows(1), "taken");
+        CHECK(lv_logs_put(tmp, NULL, rows) == 0 && !rows[0] && !rows[1], "put");
+        now = lv_log_text(tmp, NULL, 1, NULL);
+        CHECK(strstr(now, id0) != NULL, "in the log on the card");
+        free(now);
+      }
       CHECK(!path0[0] || access(path0, F_OK) == 0, "its file not touched yet");
       lv_trash_lines(tmp, tr);
       free(tr); free(drop);
@@ -588,6 +615,62 @@ int main(int argc, char **argv) {
       lv_vault_free(&e);
     }
     snprintf(cmd, sizeof cmd, "rm -rf %s", tmp);
+    CHECK(system(cmd) == 0, "clean up");
+  }
+
+  // ---- what the desktop app sends when it syncs: read, and put into the vault a few at a time ----
+  {
+    char tmp[300], cmd[800];
+    snprintf(tmp, sizeof tmp, "%s/lv-pc-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+    snprintf(cmd, sizeof cmd, "cp -r '%s/golden-vault' '%s'", fx, tmp);
+    CHECK(system(cmd) == 0, "a copy");
+    LvVault e;
+    lv_vault_init(&e, tmp);
+    CHECK(lv_vault_load(&e, &why) == 0 && e.n >= 3, "load");
+    char *in;
+    const int n = asprintf(&in, "{\"edits\":[[\"%s\",\"tags\",\"a_tag b\\u00e9 \\\"c\\\"\"],[\"%s\",\"quality\",\"4\"],[\"%s\",\"quality\",5],[\"nobody\",\"tags\",\"x\"],[\"%s\",\"nope\",\"x\"],[\"%s\",\"tags\"]],"
+                           "\"views\":[[\"%s\",977,\"2031-01-02T03:04:05.678Z\",55,\"2031-02-02T03:04:05.678Z\",1234.5],[\"nobody\",1,\"\",0,\"\",0]],"
+                           "\"resume\":[[\"%s\",42,1790000000000]],\"delete\":[\"%s\",\"nobody\"],\"favs\":\"0\\tsite\\ttitle\\tpage\\tpre\\tex\\t123\\n\"}",
+                           e.items[0].id, e.items[1].id, e.items[0].id, e.items[1].id, e.items[1].id, e.items[0].id, e.items[1].id, e.items[2].id);
+    LvPcSent s;
+    CHECK(n > 0 && lv_pc_read(&s, in, (size_t)n) == 0, "read");
+    CHECK(s.nedits == 5 && s.ncounts == 2 && s.nplaces == 1 && s.ngone == 2, "%d details, %d counts, %d places, %d gone", s.nedits, s.ncounts, s.nplaces, s.ngone);
+    // (nothing cut short: every value used to lose its last three characters, "5" all of itself)
+    CHECK(s.favs && !strcmp(s.favs, "0\tsite\ttitle\tpage\tpre\tex\t123\n"), "the favourites whole: %s", s.favs ? s.favs : "none");
+    CHECK(!strcmp(s.place[0].id, e.items[1].id) && s.place[0].t == 42 && s.place[0].at == 1790000000000.0, "a place");
+    int goes = 1;
+    while (lv_pc_apply(&s, &e, 1)) goes++;
+    CHECK(goes == 7 && s.edits == 3 && s.counts == 1, "in %d goes: %d details, %d counts", goes, s.edits, s.counts);
+    CHECK(!strcmp(e.items[0].tags, "a_tag b\xc3\xa9 \"c\""), "its tags whole: %s", e.items[0].tags);
+    CHECK(e.items[1].quality == 4 && e.items[0].quality == 5, "stars: %d, %d", e.items[1].quality, e.items[0].quality);
+    CHECK(lv_views_of(&e, &e.items[0]) == 977 && lv_likes_of(&e, &e.items[0]) == 55, "counts");
+    char *r = lv_log_rows(0);
+    CHECK(r && strstr(r, "\"a_tag b\xc3\xa9 \"\"c\"\"\"") && !strstr(r, "nobody"), "noted in the edits: %s", r ? r : "nothing");
+    free(r);
+    unsigned char *d = lv_pc_drop(&s, &e);
+    CHECK(d && !d[0] && !d[1] && d[2], "which to delete");
+    free(d);
+    lv_pc_free(&s);
+    // (views.csv from a copy made before a change is as it was then)
+    LvView *w = malloc((e.nviews + 1) * sizeof *w);
+    memcpy(w, e.views, e.nviews * sizeof *w);
+    const int nw = e.nviews;
+    char *t0 = lv_views_csv(&e);
+    lv_viewed(&e, &e.items[0], "2032-01-01T00:00:00.000Z");
+    char *t1 = lv_views_text(w, nw), *t2 = lv_views_csv(&e);
+    CHECK(!strcmp(t0, t1) && strcmp(t0, t2) && strstr(t2, "978,2032-01-01"), "the views' text from a copy");
+    free(t0); free(t1); free(t2); free(w);
+    char *rows[2];
+    lv_logs_take(rows);
+    free(rows[0]); free(rows[1]);
+    lv_vault_free(&e);
+    char *bad = strdup("[1,2");
+    CHECK(lv_pc_read(&s, bad, 4) != 0, "not JSON");
+    lv_pc_free(&s);
+    char *none = strdup("{}");
+    CHECK(lv_pc_read(&s, none, 2) == 0 && !s.nedits && !s.favs && !lv_pc_apply(&s, &e, 5), "nothing in it");
+    lv_pc_free(&s);
+    snprintf(cmd, sizeof cmd, "rm -rf '%s'", tmp);
     CHECK(system(cmd) == 0, "clean up");
   }
 
