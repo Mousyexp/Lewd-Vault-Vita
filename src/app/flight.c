@@ -14,8 +14,9 @@ typedef struct {
   int pulled;                    // (by the finger that's down now)
   Spring u, px, py;              // (on its way out or home, 0 to 1; how far the finger has pulled it)
   float x0, y0, dim;             // (where that finger began to; how dark the page behind was when it was let go)
-  Place was;                     // (where it was drawn last)
+  Place was, now;                // (where it was drawn last; on its way home, where it's now)
   vita2d_texture *tex; LvVideo *vid; // (home: its picture, its own now that the full view has let go of it)
+  int ghost; float veil;         // (home from a comic: other pages were on the screen beside it, which thins away as it was; how dim it was read, 0 to 1)
 } Flight;
 static Flight lfly, wfly; // (the Library's, the Browser's)
 static int page_behind;   // (a page is being drawn under a full view: it answers nothing, and starts nothing)
@@ -129,16 +130,18 @@ static void fly_home_draw(Flight *f, vita2d_texture *t, float tw, float th) {
   if (f->vid) { vita2d_texture *vt = lv_video_frame(f->vid); if (vt) { t = vt; tw = lv_video_width(f->vid); th = lv_video_height(f->vid); } }
   else if (f->tex) { t = f->tex; tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t); }
   if (g >= 1 || !t) { fly_end(f); return; }
+  if (f->ghost && turn.kind == TURN_OWN && turn.old && g < 0.5f) { vita2d_draw_texture_tint(turn.old, 0, 0, RGBA(255, 255, 255, (int)(255 * (1 - cv_out2(g * 2))))); grab_drawn(turn.old); }
   if (!has) {
     GROUP(0, 26 * cv_in2(g), 1 - 0.14f * cv_out2(g), f->was.x + f->was.w / 2, f->was.y + f->was.h / 2, 1 - cv_out2(g));
     draw_place(t, tw, th, &f->was, 0, 0xFFFFFFFFu);
     return;
   }
   const float u = spring(&f->u, 1, 0.36f, 1, 0.001f), a = 1 - cv_soft(cv_part(g, 0.72f, 1));
-  const Place c = {f->card.x, f->card.y, f->card.w, f->card.h, 0, 1}, p = place_mix(&f->was, &c, u);
+  const Place c = {f->card.x, f->card.y, f->card.w, f->card.h, 0, 1}, p = f->now = place_mix(&f->was, &c, u);
+  const int lit = (int)(255 * (1 - f->veil * (1 - cv_01(u))));
   SOFT(1);
   if (p.turn < 0.02f) glow_box(p.x, p.y + 4, p.w, p.h, 6, 20, RGBA(0, 0, 0, (int)(120 * a * (1 - cv_01(u)))));
-  draw_place(t, tw, th, &p, cv_01(u), RGBA(255, 255, 255, (int)(255 * a)));
+  draw_place(t, tw, th, &p, cv_01(u), RGBA(lit, lit, lit, (int)(255 * a)));
 }
 
 // ---------- from one picture to the next ----------

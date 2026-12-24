@@ -824,6 +824,8 @@ static void mg_list_more(void) {
 }
 static int mg_book_back = S_MANGA;   // (where ○ on a book goes: the list, or the Favourites)
 static Flight bfly;                  // (a book's cover, between its card and its page)
+static Flight rfly;                  // (the page read, out of that cover and back into it: reader.c)
+static int mg_front;                 // (just opened from the book's page: its cover stands for the page until that's here)
 static int mg_from_cont;             // (its card is the one in the Continue row)
 static int mg_offline_pending;       // (opened to be made available offline: its pages saved once here)
 static int msave_from_book;          // (that save: shown as its own screen over the reader, closed when done)
@@ -900,7 +902,7 @@ static void mg_ask_chapters(int k) { // (the open book's)
 }
 static void mg_open_book(int k) {
   mg.book = k; mg_book_at = now_at(); mg_from_cont = 0;
-  fly_end(&bfly);
+  fly_end(&bfly); fly_end(&rfly);
   free(mg.ch); mg.ch = NULL;
   mg.nch = 0; mg.ch_sel = 0; mg.ch_scroll = 0;
   release_tex(mg.big_cover); mg.big_cover = NULL;
@@ -909,6 +911,11 @@ static void mg_open_book(int k) {
   screen = S_BOOK;
 }
 static void mg_read(int chapter) {
+  if (screen == S_BOOK && cfg.cintro && !mg_offline_pending && !msave_from_book && mg.book >= 0 && mg.book < mg.nbooks) { // (out of its cover)
+    fly_end(&bfly);
+    fly_out(&rfly, addr_key(mg.books[mg.book].id));
+    turn_own = mg_front = 1;
+  } else if (screen == S_BOOK || chapter != mg.chapter) mg_front = 0;
   mg_free_pages();
   mg.chapter = chapter;
   mg.page = 0;
@@ -1589,9 +1596,9 @@ static void draw_book(void) {
   // the cover on the left: rounded, lifted on a shadow, a glass rim (on its way from its card: over everything, below)
   Place cp = {BK_X, BK_Y, MG_BIG_W, MG_BIG_H, 0, 1};
   if (bfly.phase == FLY_OUT) bfly.seen = drawn_no;
-  const int flying = bfly.phase == FLY_OUT;
+  const int flying = bfly.phase == FLY_OUT, away = fly_card(&rfly, addr_key(b->id), BK_X, BK_Y, MG_BIG_W, MG_BIG_H); // (away: in the reader, or on its way back from there)
   fly_place(&bfly, &cp);
-  if (!flying) book_cover(grp);
+  if (!flying && !away) book_cover(grp);
   {
     GROUP((1 - BK_IN(2)) * 30, 0, 1, 0, 0, BK_IN(2));
     { // the source and its kind, as a small glass pill, over the title
@@ -1752,7 +1759,7 @@ static void draw_book(void) {
       else { sfx_nope(); say(mg.ch_loading ? "The chapters are still coming" : "Nothing here to save"); }
     }
     // (opened from Favourites to be made available offline: as soon as there's something to save)
-    if (mg_offline_pending && screen == S_BOOK && (!mg_chapters(mg.src) || (mg.nch && !mg.ch_loading))) { mg_read(!mg_chapters(mg.src) ? 0 : mg.ch_sel); return; }
+    if (mg_offline_pending && !page_behind && screen == S_BOOK && (!mg_chapters(mg.src) || (mg.nch && !mg.ch_loading))) { mg_read(!mg_chapters(mg.src) ? 0 : mg.ch_sel); return; }
     if (mg_offline_pending && mg_chapters(mg.src) && !mg.ch_loading && !mg.nch) mg_offline_pending = 0;
   }
   { GROUP(0, 0, sink(key_of(1, 16, 7), touch_on(16, 12, 44, 36)), 38, 30, 1); rrect(16, 12, 44, 36, 18, SURF2); icon("back", 38, 30, TEXT); }
@@ -1762,8 +1769,14 @@ static void draw_book(void) {
     SOFT(1);
     book_cover(book_at(&cp, 1));
   }
+  if (!page_behind && rfly.phase == FLY_HOME) { // (the page read, into the cover)
+    vita2d_texture *t = mg.big_cover ? mg.big_cover : book_small();
+    fly_home_draw(&rfly, t, t ? vita2d_texture_get_width(t) : 0, t ? vita2d_texture_get_height(t) : 0);
+  }
   if (back) {
     sfx(SFX_BACK);
+    if (rfly.phase == FLY_HOME && rfly.now.w > 1) bfly.was = rfly.now; // (not there yet: on from where it is)
+    fly_end(&rfly);
     const int to = mg_book_back;
     if (to == S_MANGA || to == S_FAVS) { fly_home(&bfly, addr_key(b->id), NULL, NULL); bfly.dim = 0; } // (its cover goes back to its card)
     screen = to; mg_book_back = S_MANGA; mg_offline_pending = 0;
@@ -1781,7 +1794,7 @@ static void mg_turn(int d) {
   }
   if (np >= mg.npages) return; // (still coming)
   sfx(SFX_TICK);
-  mg.page = np;
+  mg.page = np; mg_front = 0;
   mg_replace();
   fine_drop(&vfine);
 }
@@ -1803,15 +1816,39 @@ static void mg_rd_finer(int k, int w, int h) {
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
 static int mg_rd_part(void) { return mg.chapter; }
+static vita2d_texture *mg_rd_front(int k) { return !mg_front || k != mg.page ? NULL : mg.big_cover ? mg.big_cover : book_small(); }
+// (the book's page, drawn behind the one read: as it is, but nothing on it answers)
+static float mg_behind(void) {
+  const float u = fly_behind(&rfly);
+  if (u <= 0 || mg.book < 0 || mg.book >= mg.nbooks) return 0;
+  if (!rfly.id) rfly.id = addr_key(mg.books[mg.book].id);
+  const Input keep = in;
+  memset(&in, 0, sizeof in);
+  screen = S_BOOK; page_behind = 1;
+  draw_book();
+  page_behind = 0; screen = S_READER;
+  in = keep;
+  return u;
+}
 static void mg_rd_close(void) {
   if (mg.chapter < mg.nch) mg.ch_sel = mg.chapter;
+  if (rfly.was.w > 1 && rfly.was.h > 1 && !msave_from_book && !mg_offline_pending && mg.book >= 0 && mg.book < mg.nbooks) { // (back into the cover)
+    const int p = mg_place(mg.page);
+    vita2d_texture *t = p >= 0 && mg.ptex_page[p] == mg.page ? mg.ptex[p] : NULL;
+    if (t) { mg.ptex[p] = NULL; mg.ptex_page[p] = -1; rfly.was.q = rfly.was.w / vita2d_texture_get_width(t) * vita2d_texture_get_height(t) / rfly.was.h; }
+    fly_home(&rfly, addr_key(mg.books[mg.book].id), t, NULL);
+    rfly.ghost = bk.cmode == 1 || LV_MSRC[mg.src].kind == MK_HWEBTOON || rd_two(0);
+    rfly.veil = t ? cfg.rdim * 0.1f : fminf(1, RD_DIM * rd.dim);
+    turn_own = 1;
+  } else fly_end(&rfly);
   mg_offline_pending = msave_from_book = 0; // (its pages wouldn't come: ○ goes back to the book, not round to them again)
   mg_free_pages(); screen = S_BOOK;
 }
 static void draw_reader(void) {
+  if (rfly.phase == FLY_NONE && turn.kind == TURN_OWN) turn_stop();
   mg_take();
   // (picked up where it was left: its page, once the pages are in)
-  if (mg_resume_page >= 0 && mg.npages > mg_resume_page) { if (mg_resume_page > 0) mg_rd_go(mg_resume_page); mg_resume_page = -1; }
+  if (mg_resume_page >= 0 && mg.npages > mg_resume_page) { const int f = mg_front; if (mg_resume_page > 0) mg_rd_go(mg_resume_page); mg_resume_page = -1; mg_front = f; }
   else if (mg_resume_page >= 0 && !mg.pages_loading && mg.npages && mg.npages >= mg.pages_total) mg_resume_page = -1; // (fewer pages now)
   // (where it is, noted for the book: on each turn of a page)
   {
@@ -1846,8 +1883,10 @@ static void draw_reader(void) {
   // the pages, read as the reading options say (reader.c): this chapter's, as they come
   static ComicSrc src;
   src.n = mg.pages_total > mg.npages ? mg.pages_total : mg.npages;
-  if (src.n < 1) src.n = 1;
+  src.guess = src.n < 1;
+  if (src.guess) src.n = 1;
   src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.part = mg_rd_part; src.again = 1;
+  src.fly = &rfly; src.behind = mg_behind; src.front = mg_rd_front;
   src.title = mg.book >= 0 && mg.book < mg.nbooks ? mg.books[mg.book].title : "";
   src.strip = LV_MSRC[mg.src].kind == MK_HWEBTOON; // (webtoons: one long strip, as they're made)
   char sl[64]; // (the save button's words)
@@ -1856,9 +1895,20 @@ static void draw_reader(void) {
   int sbw = text_w(15, sl) + 48;
   src.room = sbw + 12;
   if (!mg.npages && mg.err[0]) {
+    vita2d_texture *c = mg_rd_front(mg.page);
+    rfly.phase = FLY_NONE;
+    vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
+    if (c) { // (its cover's there still, dimmer)
+      const Rect r = rd_place(&src, mg.page, 0, 1);
+      Place p = rd_there(r.x, r.y, r.w, r.h);
+      fly_place(&rfly, &p);
+      glide(&rd.dim, 1.25f, 0.1f, 0.004f);
+      rd_front(c, &p);
+    }
     text_center(W / 2, H / 2 - 20, ACC2, 16, mg.err);
+    { GROUP(0, 0, sink(key_of(35, 0, 0), touch_on(8, 4, 56, 52)), 34, 30, 1); rrect(12, 10, 44, 40, 20, RGBA(255, 255, 255, 26)); icon("back", 34, 30, TEXT); }
     if (again_button(W / 2, H / 2 + 4, 1)) mg_read(mg.chapter);
-    else if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); mg_rd_close(); }
+    else if (hit(8, 4, 56, 52) || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); mg_rd_close(); }
     return;
   }
   src.busy = msave_from_book || mg_offline_pending; // (it's here to be saved, not read yet)
@@ -1905,7 +1955,7 @@ static void draw_reader(void) {
     return;
   }
   // the save button, with the controls (or □)
-  const float su = ro_open || !cfg.cintro ? 0 : follow_from(key_of(36, 0, 0), 0, msave_on || frame_no < rd.chrome_until, 0.3f);
+  const float su = ro_open || !cfg.cintro ? 0 : follow_from(key_of(36, 0, 0), 0, (msave_on && rfly.phase == FLY_NONE) || rd_controls(&rfly), 0.3f);
   if (su > 0) {
     const int bx = W - 124 - sbw;
     GROUP(0, -40 * (1 - su), sink(key_of(36, 1, 0), in.touching && in.tx >= bx && in.tx < bx + sbw && in.ty < 54), bx + sbw / 2.0f, 30, su);

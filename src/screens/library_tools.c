@@ -1,5 +1,6 @@
 // ----- the library -----
 static void open_viewer(int k, int slideshow);
+static uintptr_t row_key; // (viewer_nav.c)
 static int show_pool; // (the slideshow's own list is the one shown: library_tools.c, mode_pass)
 // The slideshow's list made the one shown; returns where item (an item number) is in it, else 0
 static int show_pool_on(int item) {
@@ -415,12 +416,20 @@ static void book_back_to_all(void) {
   for (int k = 0; k < nshown; k++) if (shown[k] == from_all_item) { sel = k; break; }
   scroll = from_all_scroll;
 }
+// The cover a book's being opened from, and where that lay on the screen: its page comes out of it (reader.c)
+static Rect lib_card_of(int i, int row); // (library.c)
+static struct { int item; Rect at; } from_cover = {-1, {0, 0, 0, 0}};
 // A card opened: a book on the shelf or in All, else the full view
 static void lib_open(int k) {
   if (k < 0 || k >= nshown) return;
-  if (book_shelf) { sfx(SFX_OPEN); open_book(k); }
-  else if (is_cover_in_all(shown[k])) { sfx(SFX_OPEN); open_book_from_all(shown[k]); }
-  else { sfx(SFX_SELECT); open_viewer(k, 0); }
+  const int i = shown[k];
+  if (book_shelf || is_cover_in_all(i)) {
+    from_cover.item = i; from_cover.at = lib_card_of(i, row_key == item_key(i));
+    row_key = 0;
+    sfx(SFX_OPEN);
+    if (book_shelf) open_book(k); else open_book_from_all(i);
+    from_cover.item = -1;
+  } else { sfx(SFX_SELECT); open_viewer(k, 0); }
 }
 static void close_book(void) {
   lf.coll[0] = 0;

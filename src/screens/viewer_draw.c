@@ -53,7 +53,7 @@ static void view_gone(void) {
 static void draw_viewer(void) {
   if (nshown == 0) { fly_end(&lfly); screen = S_LIBRARY; return; }
   if (view_to.on) view_gone();
-  if (lib_reading_comic()) { lfly.phase = FLY_NONE; draw_lib_comic(); return; } // (a comic's page: the comic reader)
+  if (lib_reading_comic()) { if (lfly.phase == FLY_NONE && turn.kind == TURN_OWN) turn_stop(); draw_lib_comic(); return; } // (a comic's page: the comic reader)
   lc_forget(); // (on to a picture from there: its pages let go)
   if (big_lost) ask_big(shown[vk]);
   tall_fit = 0;

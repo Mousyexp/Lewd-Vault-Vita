@@ -274,7 +274,7 @@ static void account_time(void) {
   }
   view_started = 0;
 }
-static int lib_reading_comic(void), lc_coming(int item); // (reader.c)
+static int lib_reading_comic(void), lc_coming(int item), lc_comes(void); // (reader.c)
 static void show_item(int k) {
   account_time();
   stop_video();

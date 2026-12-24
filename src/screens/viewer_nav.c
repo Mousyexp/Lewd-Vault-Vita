@@ -42,7 +42,8 @@ static void open_viewer(int k, int show) {
   fly_end(&lfly);
   view_chrome = (Spring){0, 0};
   if (!nshown || (row_key && row_key != item_key(shown[vk]))) row_key = 0;
-  if (from_page && !show && nshown && !lib_reading_comic()) { fly_out(&lfly, item_key(shown[vk]) + (row_key != 0)); turn_own = 1; }
+  // (a comic's page too, out of its own card or its book's cover; not while the first one's guide is still to come)
+  if (from_page && !show && nshown && (!lib_reading_comic() || (cfg.cintro && lc_comes()))) { fly_out(&lfly, item_key(shown[vk]) + (row_key != 0)); turn_own = 1; }
 }
 static int close_quiet; // (its sound already played: the picture flew home first)
 static void close_viewer(void) {

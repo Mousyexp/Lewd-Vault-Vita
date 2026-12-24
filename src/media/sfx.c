@@ -1,4 +1,5 @@
 #include "sfx.h"
+#include "../core/threads.h"
 #include <psp2/audioout.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
@@ -129,7 +130,7 @@ static void mixer_start(void) {
 // was asked for, held the screen up a tenth of a second), then swapped in, the mixer held off only for the swap. Asked
 // for again meanwhile, the latest wins. A pack missing a sound keeps silence for it.
 static char want_pack[32]; // ("": the Vita's own)
-static volatile int want_gen = 1, have_gen; // (which one's wanted, which one's here)
+static volatile int want_gen = 1, have_gen; // (which one's wanted; which one's here: a flag, set last)
 static int asked_gen;
 static SceUID pack_sema = -1;
 static int late = -1; static unsigned late_at; // (a sound asked for before its pack was here, and when, in ms: mutex_work)
@@ -152,7 +153,7 @@ static void pack_read(void) {
   memcpy(old, clips, sizeof clips);
   for (int v = 0; v < VOICES; v++) voices[v].clip = -1;
   memcpy(clips, fresh, sizeof clips);
-  have_gen = g;
+  flag_set(have_gen, g);
   const int id = (unsigned)(sceKernelGetProcessTimeWide() / 1000) - late_at < 1000 ? late : -1;
   late = -1;
   sceKernelUnlockLwMutex(&mutex_work, 1);
@@ -196,7 +197,7 @@ static int semi(int k) { return (int)(256.0f * powf(2.0f, k / 12.0f) + 0.5f); }
 static int prep(int id) {
   if (!ready || id < 0 || id >= SFX_COUNT || volume == 0) return 0;
   mixer_start();
-  if (have_gen != want_gen) { // (its pack is on its way: it plays then)
+  if (flag_get(have_gen) != want_gen) { // (its pack is on its way: it plays then)
     sceKernelLockLwMutex(&mutex_work, 1, NULL);
     const int here = have_gen == want_gen;
     if (!here) { late = id; late_at = (unsigned)(sceKernelGetProcessTimeWide() / 1000); }

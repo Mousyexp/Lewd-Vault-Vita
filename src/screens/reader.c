@@ -25,9 +25,13 @@ typedef struct {
   const char *title;
   int strip;                       // (a webtoon's: read as a continuous strip, whatever the setting)
   int room;                        // (how wide its own button is, left of Options: the page's number goes beside it)
+  int guess;                       // (how many pages there are isn't known yet: no number, no line at the foot)
   int again;                       // (a page that can't be shown is tried again by itself)
   int busy;                        // (a window of its owner's is over it, or about to be: no guide now)
   int (*part)(void);               // (which of its chapters it is: going past an end may go on to another; NULL: it's all one)
+  Flight *fly;                     // (its page comes out of a card, and goes back into one; NULL: there's none)
+  float (*behind)(void);           // (then: the page with the card, drawn under this one; how much of it shows)
+  vita2d_texture *(*front)(int k); // (its book's cover, which it comes out of, and which stands for it until it's here; NULL: there's none)
 } ComicSrc;
 
 static const char *const RD_MODE[] = {"Pages", "Continuous strip"};
@@ -154,6 +158,8 @@ static struct {
   float push;                    // (and how fast the stick has it going)
   unsigned chrome_until; Spring chrome; // (the controls: until when they're shown, and how far they're in)
   float back_sw; int back_done;  // (the rear touchpad's swipe so far; it has turned its page)
+  int leave;                     // (pulled down, or pinched right down: it closes once this frame's drawn)
+  float dim;                     // (how far what stands for the page has gone dim, under the ring)
 } rd;
 #define RD_GAP (s->strip ? 0 : 8) // (between pages in a strip; a webtoon's bands meet)
 static int rd_portrait(void) { return cfg.corient == 1; }
@@ -199,30 +205,84 @@ static float rd_len(ComicSrc *s, int k) {
   if (a < 0.2f || a > 30) a = 1.45f;
   return roundf(rd_rw() * a);
 }
-// a page not here yet: its place, turned as the pages are, and why if it can't be had
-static void rd_wait(ComicSrc *s, int k, float rx, float ry, float rw, float rh, int alpha) {
+// a page not here yet: its place, turned as the pages are, and why if it can't be had (bare: something's there already)
+static void rd_wait(ComicSrc *s, int k, float rx, float ry, float rw, float rh, int bare) {
   float y0 = fmaxf(0, ry), y1 = fminf(rd_rh(), ry + rh), cx = rx + rw / 2, cy = (y0 + y1) / 2; // (the middle of what shows of it)
   if (y1 - y0 < 1) return;
-  if (rd_portrait()) { float x = W - (ry + rh), y = rx, sx = W - cy; rrect(x, y, rh, rw, 12, RGBA(30, 26, 32, alpha)); cy = cx; cx = sx; }
-  else rrect(rx, ry, rw, rh, 12, RGBA(30, 26, 32, alpha));
+  if (rd_portrait()) { float x = W - (ry + rh), y = rx, sx = W - cy; if (!bare) rrect(x, y, rh, rw, 12, RGBA(30, 26, 32, 255)); cy = cx; cx = sx; }
+  else if (!bare) rrect(rx, ry, rw, rh, 12, RGBA(30, 26, 32, 255));
   const char *no = s->why(k);
   if (!no) { spinner((int)cx, (int)cy, 16); return; }
-  text_center((int)cx, (int)cy - 4, with_alpha(ACC2, alpha), 15, no);
-  if (s->again) text_center((int)cx, (int)cy + 20, with_alpha(DIM, alpha), 13, "Tried again in a moment");
+  text_center((int)cx, (int)cy - 4, ACC2, 15, no);
+  if (s->again) text_center((int)cx, (int)cy + 20, DIM, 13, "Tried again in a moment");
 }
+// (a box of the reading space, as it lies on the screen)
+static Place rd_there(float x, float y, float w, float h) {
+  const int por = rd_portrait();
+  const float cx = por ? W - (y + h / 2) : x + w / 2, cy = por ? x + w / 2 : y + h / 2;
+  const Rect r = on_screen(cx - w / 2, cy - h / 2, w, h);
+  return (Place){r.x, r.y, r.w, r.h, por, 1};
+}
+// (what stands for a page: as much of it as fits the page's box)
+#define RD_DIM 0.6f
+static void rd_front(vita2d_texture *t, const Place *at) {
+  const int lit = (int)(255 * (1 - RD_DIM * rd.dim));
+  Place p = *at; p.q = 1;
+  GROUP_NONE();
+  SOFT(1);
+  draw_place(t, vita2d_texture_get_width(t), vita2d_texture_get_height(t), &p, 1, RGBA(lit, lit, lit, 255));
+}
+// The page read, its box in the reading space: where that lies on the screen is kept for its way home. While it's on
+// its way out of its card, or pulled down, it's drawn where it is meanwhile (1: it was)
+static int rd_flies(ComicSrc *s, vita2d_texture *t, vita2d_texture *low, vita2d_texture *front, float here, float full, float x, float y, float w, float h) {
+  Flight *f = s->fly;
+  const float tw = t ? vita2d_texture_get_width(t) : 0, th = t ? vita2d_texture_get_height(t) : 0, q = tw > 0 && th > 0 && h > 0 ? w / tw * th / h : 1;
+  Place p = rd_there(x, y, w, h);
+  p.q = q;
+  if (own_size(tw, th, w, h)) { p.x = roundf(p.x); p.y = roundf(p.y); }
+  const float cover = fly_place(f, &p);
+  if (!f->phase) return 0;
+  GROUP_NONE();
+  SOFT(1);
+  if (p.turn < 0.02f && f->py.x > 0) glow_box(p.x, p.y + 4, p.w, p.h, 6, 20, RGBA(0, 0, 0, 110));
+  const float in_ = front ? here * cv_soft(cv_part(f->u.x, 0.1f, 0.8f)) : here; // (out of its book's cover: that, going over into the page)
+  if (in_ < 1) { if (front) rd_front(front, &p); else rrect(p.x, p.y, p.w, p.h, 12, RGBA(30, 26, 32, 255)); }
+  if (!t) return 1;
+  if (low && low != t && full < 1) {
+    const float lw = vita2d_texture_get_width(low), lh = vita2d_texture_get_height(low);
+    Place l = p; l.q = p.q / q * (lw > 0 && lh > 0 && h > 0 ? w / lw * lh / h : 1);
+    draw_place(low, lw, lh, &l, cover, RGBA(255, 255, 255, (int)(255 * in_)));
+  } else full = 1;
+  draw_place(t, tw, th, &p, cover, RGBA(255, 255, 255, (int)(255 * in_ * full)));
+  return 1;
+}
+// (the others on the screen with it, meanwhile: they come up as it lands, and go as it's pulled away)
+static float rd_with(const Flight *f) { return f->phase == FLY_OUT ? cv_soft(cv_part(f->u.x, 0.55f, 1)) : f->phase == FLY_HELD ? 1 - cv_01(f->py.x / 90) : 1; }
 // A page into its box: its picture, coming up over what there was of it until now (its small one, or its empty
 // place with a ring turning in it)
 static void rd_page(ComicSrc *s, int k, vita2d_texture *t, float x, float y, float w, float h) {
   const float here = on_off(key_of(33, k, 0), t != NULL);
-  if (here < 1) { GROUP(0, 0, 1, 0, 0, 1 - here); rd_wait(s, k, x, y, w, h, 255); }
-  if (!t) return;
-  vita2d_texture *low = s->low ? s->low(k) : NULL;
+  vita2d_texture *low = s->low ? s->low(k) : NULL, *front = s->front ? s->front(k) : NULL;
+  if (front == t || front == low) front = NULL;
   const float full = on_off(key_of(33, k, 1), t != low);
+  if (k == s->cur) { if (front && here < 1) glide(&rd.dim, s->fly && s->fly->phase == FLY_OUT ? 0 : s->why(k) ? 1.25f : 1, 0.1f, 0.004f); else rd.dim = 0; }
+  if (s->fly && k == s->cur && rd_flies(s, t, low, front, here, full, x, y, w, h)) return;
+  GROUP(0, 0, 1, 0, 0, s->fly && k != s->cur ? rd_with(s->fly) : 1);
+  if (here < 1) {
+    if (front) { const Place p = rd_there(x, y, w, h); rd_front(front, &p); } // (whole, under the page as that comes up)
+    GROUP(0, 0, 1, 0, 0, (1 - here) * (front ? fminf(1, rd.dim) : 1));
+    rd_wait(s, k, x, y, w, h, front != NULL);
+  }
+  if (!t) return;
   GROUP(0, 0, 1, 0, 0, here);
   if (low && low != t && full < 1) { rd_draw(low, x, y, w, h, 255); rd_draw(t, x, y, w, h, (int)(255 * full)); }
   else rd_draw(t, x, y, w, h, 255);
 }
-static void rd_go(ComicSrc *s, int k) { s->go(k); s->cur = s->now(); }
+static void rd_go(ComicSrc *s, int k) {
+  const int was = s->cur;
+  s->go(k); s->cur = s->now();
+  if (s->fly && s->cur != was) s->fly->phase = FLY_NONE; // (turned before it had landed: it's there)
+}
 // ----- two pages side by side (landscape, pages one at a time) -----
 static int rd_two(int strip) { return bk.cspread && !rd_portrait() && bk.cmode == 0 && !strip; }
 static int rd_spread_on(ComicSrc *s) { return rd_two(s->strip) && s->n > 1; }
@@ -319,6 +379,10 @@ static RdIn rd_input(void) {
 static void rd_chrome_flip(void) { rd.chrome_until = frame_no < rd.chrome_until ? frame_no : frame_no + 240; }
 
 // ----- a continuous strip -----
+static void rd_band(ComicSrc *s, int k, vita2d_texture *t, float y, float len) { // (as wide as the screen; an empty place a little narrower)
+  const float in_ = t || (s->front && s->front(k)) ? 0 : 20;
+  rd_page(s, k, t, in_, y, rd_rw() - 2 * in_, len);
+}
 static void rd_strip(ComicSrc *s, const RdIn *i) {
   const float RW = rd_rw(), RH = rd_rh();
   const int por = rd_portrait();
@@ -368,7 +432,7 @@ static void rd_strip(ComicSrc *s, const RdIn *i) {
   for (int k = s->cur; k < s->n && y < RH + 1; k++) {
     const float len = rd_len(s, k);
     vita2d_texture *t = s->tex(k);
-    if (y + len > -1) { if (t) rd_page(s, k, t, 0, y, RW, len); else rd_page(s, k, NULL, 20, y, RW - 40, len); }
+    if (y + len > -1) rd_band(s, k, t, y, len);
     y += len + RD_GAP;
   }
   y = at;
@@ -376,7 +440,7 @@ static void rd_strip(ComicSrc *s, const RdIn *i) {
     const float len = rd_len(s, k);
     y -= len + RD_GAP;
     vita2d_texture *t = s->tex(k);
-    if (t) rd_page(s, k, t, 0, y, RW, len); else rd_page(s, k, NULL, 20, y, RW - 40, len);
+    rd_band(s, k, t, y, len);
   }
   if (in.tap && !i->top_band) rd_chrome_flip();
 }
@@ -445,9 +509,10 @@ static void rd_pages(ComicSrc *s, const RdIn *i) {
       m->go = (Spring){m->go.x + i->dx * (k >= 0 && k < s->n ? 1 : 0.35f), 0};
       rd.paging = 1;
       live();
-    }
+    } else if (s->fly && !por) fly_pull(s->fly, !rd.paging && !in.multi && !tall && rd.zoom <= 1.01f && m->go.x == 0 && !rd.soft_at, 0); // (down: back to its card)
   } else {
     rd.d0 = 0;
+    if (s->fly && (fly_let_go(s->fly) || rd.zoom < 0.74f)) rd.leave = 1; // (or pinched right down)
     if (rd.paging) {
       rd.paging = 0;
       const int way = page_let_go(m, vel);
@@ -592,6 +657,8 @@ static void comic_intro(void) {
   if (go) { sfx(SFX_DONE); cfg.cintro = 1; cfg_save(); ci_on = 0; }
   in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0;
 }
+// (the controls are to be seen: not while its page is on its way, or in hand)
+static int rd_controls(const Flight *f) { return frame_no < rd.chrome_until && !(f && (f->phase == FLY_HELD || (f->phase == FLY_OUT && f->u.x < 0.8f))); }
 static int comic_reader(ComicSrc *s) {
   static unsigned seen;
   const int came = fresh(&seen), other = !rd.open || strncmp(bk_title, s->title ? s->title : "", sizeof bk_title - 1);
@@ -603,11 +670,12 @@ static int comic_reader(ComicSrc *s) {
   }
   if (!bk_own) { bk.cmode = cfg.cmode; bk.cdir = cfg.cdir; bk.cspread = cfg.cspread; } // (no setup of its own: the settings', as they change)
   if (!cfg.cintro && !s->busy) { comic_intro(); rd.chrome_until = frame_no + 180; return 0; }
-  if (ro_open) { draw_reading_options(); return 0; }
+  if (ro_open) { if (s->fly) s->fly->phase = FLY_NONE; draw_reading_options(); return 0; }
   const int por = rd_portrait(), rtl = bk.cdir == 1, strip = bk.cmode == 1 || s->strip;
   const RdIn i = rd_input();
   rd.m.turn = (Spring){por, 0};
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
+  const float behind = s->fly ? s->behind() : 0;
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(255 * (1 - behind) + 0.5f)));
   if (strip) rd_strip(s, &i); else rd_pages(s, &i);
   // the rear touchpad: a swipe along it turns the page (or scrolls the strip)
   if (cfg.cback == 0) {
@@ -620,14 +688,17 @@ static int comic_reader(ComicSrc *s) {
     }
   }
   // (dimmer and warmer, for reading at night: a dark veil and an amber one over the pages)
-  if (cfg.rdim > 0) vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, cfg.rdim * 10 * 255 / 100));
-  if (cfg.rwarm > 0) vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 140, 40, cfg.rwarm * 16));
+  if (cfg.rdim > 0) vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(cfg.rdim * 25.5f * (1 - behind))));
+  if (cfg.rwarm > 0) vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 140, 40, (int)(cfg.rwarm * 16 * (1 - behind))));
   if (rd.m.scr) page_screen(&rd.m); // (the chapter before's last page, going: as the screen was, its veils in it)
   // the controls, in from the top for a while after a tap (not turned: read in either hold); without them, just the page, faint, at the foot
-  const int show = frame_no < rd.chrome_until;
+  const int show = rd_controls(s->fly);
   const float u = cv_01(spring(&rd.chrome, show, show ? 0.34f : 0.25f, 1, 0.003f)), k = s->cur + 1.0f;
   char pn[64];
-  if (rd_pair(s, s->cur) == 2 && !strip) snprintf(pn, sizeof pn, "%d-%d / %d", s->cur + 1, s->cur + 2, s->n); else snprintf(pn, sizeof pn, "%d / %d", s->cur + 1, s->n);
+  const float sure = on_off(key_of(35, 6, 0), !s->guess);
+  if (s->guess) pn[0] = 0;
+  else if (rd_pair(s, s->cur) == 2 && !strip) snprintf(pn, sizeof pn, "%d-%d / %d", s->cur + 1, s->cur + 2, s->n);
+  else snprintf(pn, sizeof pn, "%d / %d", s->cur + 1, s->n);
   if (u > 0) {
     GROUP(0, -40 * (1 - u), 1, 0, 0, u);
     grad(0, 0, W, 76, RGBA(0, 0, 0, 255), 170, 0, 0); // (dark enough for its words over a white page)
@@ -646,13 +717,13 @@ static int comic_reader(ComicSrc *s) {
     }
   }
   if (u > 0) { // (how far through it is, along the foot)
-    const float w = W * cv_01(follow(key_of(35, 3, 0), s->n > 1 ? k / s->n : 1));
+    const float w = W * cv_01(follow(key_of(35, 3, 0), s->guess ? 0 : s->n > 1 ? k / s->n : 1));
     GROUP(0, 4 * (1 - u), 1, 0, 0, u);
     vita2d_draw_rectangle(0, H - 4, W, 4, RGBA(0, 0, 0, 120));
     vita2d_draw_rectangle(rtl && !strip ? W - w : 0, H - 3, w, 3, ACC);
   }
-  if (u < 1) {
-    GROUP(0, 12 * u, 1, 0, 0, 1 - u);
+  if (u < 1 && sure > 0) {
+    GROUP(0, 12 * u, 1, 0, 0, (1 - u) * (1 - cv_01(behind * 5)) * sure);
     const float pw = follow(key_of(35, 4, 0), text_w(13, pn) + 20);
     SOFT(pw != floorf(pw));
     rrect(W / 2 - pw / 2, H - 28, pw, 22, 11, RGBA(0, 0, 0, 140));
@@ -663,7 +734,7 @@ static int comic_reader(ComicSrc *s) {
     if (hit(W - 116, 4, 108, 52)) { sfx(SFX_OPEN); ro_open = 1; ro_in_book = 1; in.tap = 0; }
   }
   if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(SFX_OPEN); ro_open = 1; ro_in_book = 1; ro_sel = 0; }
-  if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); s->close(); return 1; }
+  if ((in.pressed & SCE_CTRL_CIRCLE) || rd.leave) { rd.leave = 0; sfx(SFX_BACK); s->close(); return 1; }
   return 0;
 }
 // ===== the Library's books =====
@@ -725,7 +796,43 @@ static void lc_go(int k) {
   show_item(k); // (counted as looked at, as any page; it asks for its picture)
   if (asks) { lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no; }
 }
-static void lc_close(void) { lc_forget(); fine_drop(&vfine); close_viewer(); }
+// The page read comes out of its card in the book's pages, or out of the book's cover, on the shelf or in All; and goes
+// back into its own, or, a book opened from All, into its cover there.
+static struct { vita2d_texture *t; int item; Rect at; } lc_out = {NULL, -1, {0, 0, 0, 0}}; // (the cover it's coming out of, item -1: none; where that was)
+static int lc_comes(void) { // (a page's about to be opened: 1, there's a card for it to come out of)
+  lc_out.item = from_cover.item; lc_out.at = from_cover.at;
+  return from_cover.item < 0 || from_cover.at.w > 1;
+}
+static vita2d_texture *lc_front(int k) { (void)k; return lfly.phase == FLY_OUT && lc_out.item >= 0 && lc_out.item < vault.n ? thumb_of(lc_out.item) : NULL; }
+static float lc_behind(void) {
+  const float u = fly_behind(&lfly);
+  if (u <= 0) return 0;
+  if (lfly.phase == FLY_OUT && lc_out.item >= 0) { // (the shelf, or All, is another list by now: that page as it was, the cover's place in it empty)
+    lfly.card = lc_out.at; lfly.seen = drawn_no;
+    if (turn.kind != TURN_OWN || !turn.old) return 0;
+    const Rect c = lc_out.at;
+    vita2d_draw_texture(turn.old, 0, 0); grab_drawn(turn.old);
+    const float b = book_from_all ? 6 : 9, e = book_from_all ? 6 : 19; // (its ring's gone from it too, and on the shelf the pages' edges behind it)
+    rrect(c.x - b, c.y - b, c.w + b + e, c.h + b + e, 10, BG);
+    return u;
+  }
+  if (book_from_all) return 0; // (All is there again only once the book's closed)
+  if (!lfly.id) lfly.id = view_home(); // (pulled down: its card brought into sight behind it, as it's first seen)
+  library_behind();
+  return u;
+}
+static void lc_close(void) {
+  const int all = book_from_all ? from_all_item : -1;
+  if (nshown && vk < nshown && lfly.was.w > 1) {
+    vita2d_texture *t = NULL; // (its picture goes with it)
+    for (int k = 0; k < LC_KEPT && !t; k++) if (lc_cache[k].t && lc_cache[k].item == shown[vk]) { t = lc_cache[k].t; lc_cache[k].t = NULL; lc_cache[k].item = -1; }
+    if (t && lfly.was.w > 0 && lfly.was.h > 0) lfly.was.q = lfly.was.w / vita2d_texture_get_width(t) * vita2d_texture_get_height(t) / lfly.was.h;
+    fly_home(&lfly, all < 0 ? view_home() : item_key(all), t, NULL);
+    lfly.ghost = bk.cmode == 1 || rd_two(0); lfly.veil = cfg.rdim * 0.1f;
+    turn_own = close_quiet = 1;
+  }
+  lc_forget(); fine_drop(&vfine); close_viewer();
+}
 static int lc_now(void) { return vk; }
 static vita2d_texture *lc_low(int k) { return k >= 0 && k < nshown ? thumb_of(shown[k]) : NULL; }
 static int lc_own(int k) { return k >= 0 && k < nshown ? vault.items[shown[k]].width : 0; }
@@ -755,8 +862,9 @@ static void draw_lib_comic(void) {
   // (and the thumbnails of those around, to show meanwhile)
   int want[6], nw = 0;
   for (int d = -1; d <= 3 && nw < 6; d++) { int k = vk + d; if (k >= 0 && k < nshown && !thumb_of(shown[k]) && tstate[shown[k]] != 3) want[nw++] = shown[k]; }
-  if (nw) ask_thumbs(want, nw);
+  if (nw && fly_behind(&lfly) <= 0) ask_thumbs(want, nw); // (the page behind asks for its own)
   static ComicSrc src;
+  src.fly = &lfly; src.behind = lc_behind; src.front = lc_front;
   src.n = nshown; src.cur = vk; src.tex = lc_tex; src.low = lc_low; src.aspect = lc_aspect; src.go = lc_go; src.now = lc_now; src.close = lc_close; src.finer = lc_finer; src.own = lc_own; src.why = lc_why;
   src.title = lf.coll[0] ? lf.coll : vault.items[shown[vk]].collection;
   comic_reader(&src);

@@ -38,6 +38,7 @@ static float frow_cw(int k) { return frow_is_video(k) ? 176 : FROW_BIG ? 107 : 7
 static uintptr_t row_key; // (viewer_nav.c: a card of this row opened)
 static int lhero[16], lhero_kind[16], nlhero, lhero_on, lhero_sel;
 static float lhero_done[16]; // (how far each was watched: found when the row's made, not each frame)
+static Rect lhero_at[16];    // (where each lay on the screen, drawn last)
 static float lhero_x, lhero_v;
 static void lhero_build(void) {
   int had = nlhero, had_f = nfrow;
@@ -213,6 +214,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     GROUP(0, 0, sink(key_of(11, k, 2), in.touching && !in.moved && !sheet_over && in.down_x >= x && in.down_x < x + LHERO_CW && in.down_y >= cy && in.down_y < cy + LHERO_CH), x + LHERO_CW / 2.0f, cy + LHERO_CH / 2.0f, 1);
     int i = lhero[k];
     vita2d_texture *t = thumb_of(i);
+    lhero_at[k] = on_screen(x, cy, LHERO_CW, LHERO_CH);
     if (fly_card(&lfly, item_key(i) + 1, x, cy, LHERO_CW, LHERO_CH)) { thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max); continue; } // (its picture's in the full view)
     if (lhero_kind[k] == 2) { // (a book: its cover, rounded, with a shadow and its spine)
       rrect_round(x + 2, cy + 4, LHERO_CW, LHERO_CH, 9, RGBA(0, 0, 0, 90));
@@ -301,6 +303,16 @@ static int lib_card_at(int px, int py) {
     if (px >= r.x && px < r.x + r.w && py >= ry && py < ry + r.h) return k;
   }
   return -1;
+}
+static Cards lib_cards; // (the grid's)
+// Where a book's card lies on the screen, as it was drawn last: in the row over the grid (row), or in the grid; w 0: it isn't there
+static Rect lib_card_of(int i, int row) {
+  for (int k = 0; row && k < nlhero; k++) if (lhero[k] == i) return lhero_at[k];
+  for (int k = 0; !row && k < CARDS_MAX; k++) {
+    const Card *c = &lib_cards.c[k];
+    if (c->id == item_key(i) && c->seen && drawn_no - c->seen <= 2) return (Rect){c->cx - c->w / 2, c->cy - c->h / 2, c->w, c->h};
+  }
+  return (Rect){0, 0, 0, 0};
 }
 static void draw_library(void) {
   float content = lgrid.height + LIB_PAD + 6;
@@ -437,7 +449,6 @@ static void draw_library(void) {
   //  ones where it'll stop are asked for instead, below)
   int flinging = fabsf(scroll_v) > 30;
   float fr_x = -9, fr_y = 0, fr_w = 0, fr_h = 0;
-  static Cards cards;
   int anew = 0;
   { // (the grid filled anew: another mode, order, category or search, or another vault: its cards come in in turn)
     static int s_mode = -9, s_sort = -9, s_cat = -9, s_smart = -9, s_vault = -9, s_book = -9; static char s_q[64];
@@ -481,7 +492,7 @@ static void draw_library(void) {
   int better[64], nb = 0, finer = -1; // (cards whose picture isn't their size, after those with none; one to be made finer when all's still)
   static Spring choosing; // (0 to 1: many are being chosen, each with its circle)
   const float ch_t = spring(&choosing, selecting, 0.3f, 1, 0.004f);
-  cards_begin(&cards, lgrid.built, anew);
+  cards_begin(&lib_cards, lgrid.built, anew);
   for (int k = first; k < nshown && k < lgrid.n; k++) {
     int i = shown[k];
     Rect rc = lgrid.r[k];
@@ -500,7 +511,7 @@ static void draw_library(void) {
     int on = k == sel && !in.touching && !lhero_on && !frow_on && !sheet_up; // (a sheet open: the ring is the sheet's)
     const int chosen = selecting && picked && picked[i];
     CardAt go;
-    Card *card = card_here(&cards, item_key(i), x, y, cw, ch, t ? tray_pic(&lib_tray, slot_of, i) : NULL, chosen, &go);
+    Card *card = card_here(&lib_cards, item_key(i), x, y, cw, ch, t ? tray_pic(&lib_tray, slot_of, i) : NULL, chosen, &go);
     // (its picture's in the full view, or on its way there or back: its place is empty)
     if (fly_card(&lfly, item_key(i), x + go.dx, y + go.dy, cw, ch)) { card->lift = (Spring){0, 0}; if (!t && !flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; } continue; }
     // (the chosen one lifts a little, a soft shadow under it, and the one it was before settles back)
@@ -642,7 +653,7 @@ static void draw_library(void) {
       else { lib_open(k); in = saved_in; return; }
     }
   }
-  cards_end(&cards);
+  cards_end(&lib_cards);
   if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)
