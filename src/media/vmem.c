@@ -31,6 +31,7 @@ typedef struct { SceUID uid; uint8_t *p; uint32_t size; int place, mapped; } Blo
 static Block dec, slab[SLABS];
 static int nslab;
 static volatile int taken;
+static volatile uint32_t held; // (all of the blocks' bytes, for whoever hasn't taken the lock: lv_vmem_lacks)
 static volatile int64_t given_at; // (when it was last given back: the GPU may be drawing its last frame for a moment yet)
 
 static int64_t now_us(void) { return (int64_t)sceKernelGetProcessTimeWide(); }
@@ -52,6 +53,7 @@ static int block_new(Block *b, int place, uint32_t size, int draw) {
   void *p = NULL;
   if (sceKernelGetMemBlockBase(uid, &p) < 0 || !p || (draw && sceGxmMapMemory(p, size, SCE_GXM_MEMORY_ATTRIB_READ) < 0)) { sceKernelFreeMemBlock(uid); return 0; }
   *b = (Block){uid, p, size, place, draw};
+  __sync_add_and_fetch(&held, size);
   LOG("video memory: %u KB %s for %s\n", (unsigned)(size / 1024), place == LV_VM_PIECE ? "in one piece" : place == LV_VM_VIDEO ? "of video memory" : "of main memory", draw ? "pictures" : "the decoder");
   return 1;
 }
@@ -63,6 +65,7 @@ static void block_free(Block *b) {
     sceGxmUnmapMemory(b->p);
   }
   sceKernelFreeMemBlock(b->uid);
+  __sync_sub_and_fetch(&held, b->size);
   *b = (Block){0};
 }
 static void slab_drop(int k) { block_free(&slab[k]); slab[k] = slab[--nslab]; slab[nslab] = (Block){0}; }
@@ -127,7 +130,6 @@ int lv_vmem_trim(void) {
   return n > 0;
 }
 uint32_t lv_vmem_lacks(uint32_t size) {
-  uint32_t have = dec.size + (uint32_t)left().size_phycont;
-  for (int k = 0; k < SLABS; k++) have += slab[k].size; // (read without its lock: a guess is all that's asked)
+  const uint32_t have = held + (uint32_t)left().size_phycont;
   return size > have ? size - have : 0;
 }

@@ -349,7 +349,7 @@ static void fav_play(int at, int offline) {
   if (page_ready.ready) { lv_posts_free(page_ready.posts, page_ready.count); page_ready.ready = 0; page_ready.posts = NULL; }
   lv_posts_free(posts, nposts);
   posts = calloc(m + 1, sizeof *posts);
-  signed char *ns = realloc(wstate, m + 1);
+  signed char *ns = realloc((void *)wstate, m + 1);
   short *nso = realloc(wslot_of, (m + 1) * sizeof *nso);
   if (ns) wstate = ns;
   if (nso) wslot_of = nso;

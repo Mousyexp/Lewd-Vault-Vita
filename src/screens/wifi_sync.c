@@ -87,7 +87,10 @@ static int sync_in_step(void *u) { // (on the drawing thread: a few of the chang
   SyncIn *a = u;
   if (!a->began) { a->began = 1; a->which = vault_no; undo_commit(); }
   if (!loaded_vault || vault_no != a->which) return 1;
-  if (lv_pc_apply(&a->s, &vault, 16)) return 0; // (details, each noted in edits.csv here too, and counts: each the larger)
+  if (!lock_now(&vmx)) return -1;
+  const int more = lv_pc_apply(&a->s, &vault, 16); // (details, each noted in edits.csv here too, and counts: each the larger)
+  pthread_mutex_unlock(&vmx);
+  if (more) return 0;
   for (int n = 0; n < 8 && a->at < a->s.nplaces; n++, a->at++) { // (where videos were left: the later wins)
     const LvPcPlace *p = &a->s.place[a->at];
     if (lv_ids_find(&a->s.ids, &vault, p->id) < 0) continue;
@@ -212,8 +215,11 @@ static void wf_sync_tick(void) {
   if (!wf_step) return;
   pthread_mutex_lock(&wf_jmx);
   const uint64_t t0 = sceKernelGetProcessTimeWide();
-  while (wf_step && sceKernelGetProcessTimeWide() - t0 < 3000)
-    if (wf_step(wf_step_u)) { wf_step = NULL; pthread_cond_signal(&wf_jcv); }
+  while (wf_step && sceKernelGetProcessTimeWide() - t0 < 3000) {
+    const int r = wf_step(wf_step_u);
+    if (r < 0) sceKernelDelayThread(200); // (the vault's held by another: in a moment, or the next frame)
+    if (r > 0) { wf_step = NULL; pthread_cond_signal(&wf_jcv); }
+  }
   if (wf_step) live(); // (more of them: the next frame soon)
   pthread_mutex_unlock(&wf_jmx);
 }

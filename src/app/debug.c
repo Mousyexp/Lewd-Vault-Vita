@@ -44,7 +44,7 @@ static void *fz_main(void *a) {
     FILE *f = fopen(DATA "/freezes.txt", "r");
     if (f) { size_t n = fread(fz_text, 1, sizeof fz_text - 1, f); fz_text[n] = 0; fclose(f); }
   }
-  unsigned last = frame_no;
+  unsigned last = *(volatile unsigned *)&frame_no;
   uint64_t since = sceKernelGetProcessTimeWide();
   int stuck = 0, scr = 0;
   const char *where = NULL;

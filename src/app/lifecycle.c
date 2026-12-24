@@ -9,12 +9,14 @@ static void flush_settings(void) {
 }
 static int power_cb(int notify_id, int count, int arg, void *user) {
   if (arg & (SCE_POWER_CB_SYSTEM_RESUME | SCE_POWER_CB_APP_RESUME)) woke = 1;
-  // the PS button, or the app or the system about to be suspended: what's unsaved written at once,
-  // and the main loop pauses the videos and saves the rest (it may still run a few frames)
+  // the PS button, or the app or the system about to be suspended: the main loop writes what's unsaved at once and
+  // pauses the videos. One that hangs, or no longer runs: the settings at least, from here
   if (arg & (SCE_POWER_CB_BUTTON_PS_PRESS | SCE_POWER_CB_APP_SUSPEND | SCE_POWER_CB_SYSTEM_SUSPEND)) {
-    flush_settings();
-    saver_flush(); // (the queued files on the card before the app can be closed)
+    const int before = put_away;
     going_away = 1;
+    for (int k = 0; k < 60 && put_away == before; k++) sceKernelDelayThread(10 * 1000);
+    if (put_away == before) flush_settings();
+    saver_flush(); // (the queued files on the card before the app can be closed)
   }
   return 0;
 }

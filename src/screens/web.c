@@ -23,7 +23,7 @@ static const char *RATING_NAMES[4] = {"General", "Sensitive", "Questionable", "E
 
 static LvPost *posts;
 static int nposts;
-static signed char *wstate; // per post: 0 nothing, 1 asked, 2 in the tray, 3 failed
+static volatile signed char *wstate; // per post: 0 nothing, 1 asked, 2 in the tray, 3 failed (the pictures' threads say so too, under wmx: a mere look elsewhere)
 static short *wslot_of;     // per post: its picture in the tray (app/tray.c), or -1
 static void web_gone(int p) {
   if (p >= nposts || !wstate || !wslot_of) return;
@@ -122,7 +122,7 @@ static void save_trail(int fresh, const char *fmt, ...) {
 #endif
   char b[240];
   struct tm l; lv_local_tm(time(NULL), &l);
-  int n = snprintf(b, sizeof b, "%02d:%02d:%02d f%u ", l.tm_hour, l.tm_min, l.tm_sec, frame_no);
+  int n = snprintf(b, sizeof b, "%02d:%02d:%02d f%u ", l.tm_hour, l.tm_min, l.tm_sec, *(volatile unsigned *)&frame_no);
   va_list ap; va_start(ap, fmt); n += vsnprintf(b + n, sizeof b - n - 1, fmt, ap); va_end(ap);
   if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
   b[n++] = '\n';
@@ -136,7 +136,7 @@ static void vid_trail(const char *fmt, ...) {
 #endif
   char b[400];
   struct tm l; lv_local_tm(time(NULL), &l);
-  int n = snprintf(b, sizeof b, "%02d:%02d:%02d f%u ", l.tm_hour, l.tm_min, l.tm_sec, frame_no);
+  int n = snprintf(b, sizeof b, "%02d:%02d:%02d f%u ", l.tm_hour, l.tm_min, l.tm_sec, *(volatile unsigned *)&frame_no);
   va_list ap; va_start(ap, fmt); n += vsnprintf(b + n, sizeof b - n - 1, fmt, ap); va_end(ap);
   if (n > (int)sizeof b - 2) n = (int)sizeof b - 2;
   b[n++] = '\n';
@@ -463,10 +463,11 @@ static void *list_main(void *arg) {
     pthread_mutex_lock(&wmx);
     while (worker_run && !list_want) pthread_cond_wait(&wcv, &wmx);
     int page = list_want, gen = wgen, ratings = job_q.ratings;
+    const int site = job_q.site;
     list_want = 0;
     list_cancel = 0;
     // (the site copied while held: the list of sites can change on the drawing thread)
-    LvSite site_copy = LV_SITES[job_q.site < LV_NSITES ? job_q.site : 0];
+    LvSite site_copy = LV_SITES[site < LV_NSITES ? site : 0];
     const LvSite *s = &site_copy;
     char q[128], key[200];
     snprintf(q, sizeof q, "%s", job_q.q);
@@ -510,7 +511,7 @@ static void *list_main(void *arg) {
       // (a page all hidden still counts as a page: more come)
       count = kept;
     }
-    if (got && count) pics_seen(job_q.site, got[0].preview);
+    if (got && count) pics_seen(site, got[0].preview);
     // handed over: only the drawing thread changes the list it draws (see web_take_results)
     pthread_mutex_lock(&wmx);
     if (gen == wgen && !page_ready.ready) {
@@ -1766,7 +1767,7 @@ static void web_take_results(void) {
       if (count == 0) wend = 1;
       if (count > MAX_POSTS - nposts) count = MAX_POSTS - nposts;
       LvPost *np = realloc(posts, (nposts + count + 1) * sizeof *np);
-      signed char *ns = realloc(wstate, nposts + count + 1);
+      signed char *ns = realloc((void *)wstate, nposts + count + 1);
       short *nso = realloc(wslot_of, (nposts + count + 1) * sizeof *nso);
       if (np) posts = np;
       if (ns) wstate = ns;

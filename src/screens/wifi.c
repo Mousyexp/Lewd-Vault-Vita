@@ -341,7 +341,12 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   }
   const char *tmp = pieces ? part : WF_TMP;
   if (at == 0) {
-    long long room = free_room(vault.root), need = total * (vault.untraceable ? 2 : 1) + 16 * 1024 * 1024; // (Untraceable: an encrypted copy of it is made)
+    char root[sizeof vault.root];
+    pthread_mutex_lock(&vmx);
+    memcpy(root, vault.root, sizeof root);
+    const int twice = vault.untraceable; // (an encrypted copy of it is made)
+    pthread_mutex_unlock(&vmx);
+    long long room = free_room(root), need = total * (twice ? 2 : 1) + 16 * 1024 * 1024;
     if (room >= 0 && room < need) { wf_drop_body(c, len - (long long)already_n); wf_text(c, 507, "Not enough room on the memory card"); return; }
   } else if (wf_file_size(tmp) != at) { // (a piece out of step: the page asks where to carry on from)
     wf_drop_body(c, len - (long long)already_n);
@@ -416,7 +421,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
 
 // ---------- syncing with the desktop app: /sync/state, /sync/apply, /sync/health ----------
 // Done on the connection's own thread (wifi_sync.c), but what only the drawing thread may do with the vault and the
-// favourites: a step at a time there (wf_sync_tick), until it says that's all (1), a few milliseconds of a frame at
+// favourites: a step at a time there (wf_sync_tick), until it says that's all (1; -1: not just now), a few milliseconds of a frame at
 // most. Waited for here, asleep, up to twenty seconds. 0: it didn't come to it.
 typedef int (*WfStep)(void *u);
 static volatile WfStep wf_step; static void *wf_step_u; // (under wf_jmx, held while a step's made)
@@ -560,6 +565,7 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     char n[48];
     wf_bstr(&b, "{\"into\":");
     wf_json(&b, cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi");
+    pthread_mutex_lock(&vmx);
     snprintf(n, sizeof n, ",\"items\":%d,\"untraceable\":%d,\"cats\":[", loaded_vault ? vault.n : 0, loaded_vault && vault.untraceable ? 1 : 0);
     wf_bstr(&b, n);
     // (the vault's categories, for the page's category field to suggest: the first forty that come up. Told
@@ -567,7 +573,6 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     if (loaded_vault) {
       unsigned char seen[1024] = {0};
       int ns = 0;
-      pthread_mutex_lock(&vmx);
       for (int i = 0; i < vault.n && ns < 40; i++) {
         const int k = vault.hot[i].cat;
         if (k < 0 || k >= (int)sizeof seen || seen[k]) continue;
@@ -576,8 +581,8 @@ static void wf_answer(int c, const char *method, const char *path, long long len
         if (ns++) wf_bstr(&b, ",");
         wf_json(&b, vault.items[i].category);
       }
-      pthread_mutex_unlock(&vmx);
     }
+    pthread_mutex_unlock(&vmx);
     wf_bstr(&b, "]}");
     wf_reply_json(c, &b);
   }

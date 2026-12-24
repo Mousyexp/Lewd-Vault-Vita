@@ -839,7 +839,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     const int64_t from = g->have;
     t.url = url; t.page = w->page;
     st = get_run(&t, h, progress);
-    LOG("stream: slot %d from %lld: %d, %lld of %lld, %d pieces\n", s, (long long)from, st, (long long)g->have, (long long)g->total, q->nruns);
+    LOG("stream: slot %d from %lld: %d, %lld of %lld\n", s, (long long)from, st, (long long)g->have, (long long)g->total);
     if (st == 200 || (cancel && *cancel)) break;
     int gone = st == 403 || st == 404 || st == 410;
     if (!gone && st != -2) break; // (cut short: not its address's fault)

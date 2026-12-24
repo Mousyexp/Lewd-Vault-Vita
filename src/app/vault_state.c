@@ -3,6 +3,7 @@
 // ---------- the vault, and what the library shows ----------
 static LvVault vault;
 static int loaded_vault;
+static volatile int no_traces; // (that vault, or the last one that was open, is Untraceable: nothing browsed is left on the card, nor what's still on its way as it's locked)
 static int *shown, nshown;     // indices into vault.items
 static float scroll, scroll_v; // (the Library's)
 static int locate_item = -1; static unsigned locate_at; // (a saved item asked for from the Browser; when it was found)

@@ -230,9 +230,10 @@ static void draw_viewer(void) {
   }
   // (a video saved without its length (the site didn't say): written once the player knows it, so its
   //  card shows it, not 0:00)
-  if (vid && !vid_clip && vid_item >= 0 && vid_item < vault.n && vault.items[vid_item].duration <= 0 && lv_video_duration(vid) > 0) {
+  if (vid && !vid_clip && vid_item >= 0 && vid_item < vault.n && vault.items[vid_item].duration <= 0 && lv_video_duration(vid) > 0 && lock_now(&vmx)) {
     char ds[32]; lv_num_or_empty(round(lv_video_duration(vid) / 100.0) / 10.0, ds, sizeof ds);
     if (lv_item_set(&vault, vid_item, "duration", ds) == 0) edited();
+    pthread_mutex_unlock(&vmx);
   }
   if (vid && !vid_clip && resume_to >= 0 && lv_video_duration(vid) > 0) {
     lv_video_seek(vid, resume_to);

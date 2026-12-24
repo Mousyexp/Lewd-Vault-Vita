@@ -26,7 +26,7 @@ struct NetPics {
 //       Untraceable vault: nothing of what was browsed is left on the card plain -----
 static void pv_path(const char *url, char *out, size_t cap) { lv_keep_path(&PREVIEWS, lv_keep_name(url, NULL, NULL), NULL, out, cap); }
 static int pv_cache_get(const char *url, uint8_t **b, size_t *n) {
-  if (vault.untraceable || !url[0]) return 0;
+  if (no_traces || !url[0]) return 0;
   char p[200]; pv_path(url, p, sizeof p);
   SceUID fd = sceIoOpen(p, SCE_O_RDONLY, 0);
   if (fd < 0) return 0;
@@ -40,7 +40,7 @@ static int pv_cache_get(const char *url, uint8_t **b, size_t *n) {
   return 1;
 }
 static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
-  if (vault.untraceable || !url[0] || n < 64 || n > (1 << 20)) return;
+  if (no_traces || !url[0] || n < 64 || n > (1 << 20)) return;
   char p[200], t[210]; pv_path(url, p, sizeof p);
   snprintf(t, sizeof t, "%s.%u", p, (unsigned)sceKernelGetThreadId());
   SceUID fd = sceIoOpen(t, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
@@ -143,8 +143,9 @@ static int np_again(PicAsk *p, int *in) {
 }
 // The next to be fetched: what the pages want, the one on screen first, else one to be asked for again
 static int np_next(PicAsk *p, int *in) {
-  for (int k = 0; k < np_pages; k++) {
-    const NetPics *of = np_page[(np_front + k) % np_pages];
+  const int pages = flag_get(np_pages), front = np_front;
+  for (int k = 0; k < pages; k++) {
+    const NetPics *of = np_page[(front + k) % pages];
     memset(p, 0, sizeof *p);
     if (of->next(p)) { p->of = of; return 1; }
   }
@@ -180,7 +181,7 @@ static void *np_main(void *arg) {
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
       char url[600];
-      for (int k = 0; k < np_pages && !took; k++) if (np_page[k]->warm && np_page[k]->warm(me, url, sizeof url) && lv_net_idle(url) <= me) took = lv_many_req(m, url, NULL, &HEAD, NULL, 4096, NULL, NULL);
+      for (int k = 0, pages = flag_get(np_pages); k < pages && !took; k++) if (np_page[k]->warm && np_page[k]->warm(me, url, sizeof url) && lv_net_idle(url) <= me) took = lv_many_req(m, url, NULL, &HEAD, NULL, 4096, NULL, NULL);
     }
     if (lv_many_running(m)) {
       LvGot g;
@@ -212,7 +213,7 @@ static void np_start(const NetPics *page) {
   pthread_mutex_lock(&np_mx);
   int there = 0;
   for (int k = 0; k < np_pages; k++) there |= np_page[k] == page;
-  if (!there && np_pages < NP_PAGES) { np_page[np_pages] = page; __sync_synchronize(); np_pages++; }
+  if (!there && np_pages < NP_PAGES) { np_page[np_pages] = page; flag_set(np_pages, np_pages + 1); }
   if (np_on < NP_THREADS) {
     pthread_t t;
     pthread_attr_t at;

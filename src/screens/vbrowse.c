@@ -231,7 +231,8 @@ static vita2d_texture *vb_tex(VRow *w, int k) {
   return t;
 }
 static struct { int r, k, rg; volatile int state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
-static int vb_row, vb_col[VB_ROWS + 1];
+static volatile int vb_row; // (its threads look at it: that row's list goes first)
+static int vb_col[VB_ROWS + 1];
 static float vb_y, vb_x[VB_ROWS + 1]; // (the view: how far down; each row: how far along; [VB_ROWS]: Up next)
 // (where each source was left: its row and each row's card, put back when it's opened again)
 static struct { int set, row, col[VB_ROWS + 1]; } vb_mem[VSRC_MAX];
@@ -363,8 +364,9 @@ static void *vb_main(void *arg) {
       // is on screen: not fetched and checked in the background while something else is looked at, or a video from
       // it streams
       if (src >= 0 && vrows[0].state == 0) job = 0;
+      const int at = vb_row;
       for (int d = 0; job < 0 && d < vb_nrows && src >= 0 && screen == S_VIDEOS; d++) {
-        int r = (vb_row < vb_nrows ? vb_row : 0) + d;
+        int r = (at < vb_nrows ? at : 0) + d;
         if (r >= vb_nrows) r -= vb_nrows;
         if (vrows[r].state == 0) job = r;
       }
@@ -503,7 +505,10 @@ static void vb_open_grid(int k) {
   wq_stash_now(); // (the photo Browser's own search kept aside)
   wq_hidden = 1;
   wvgrid = k;
-  vb_src = k; vb_cur = k;
+  pthread_mutex_lock(&vbmx); // (its threads look at it)
+  vb_src = k;
+  pthread_mutex_unlock(&vbmx);
+  vb_cur = k;
   cfg.site = site;
   snprintf(cfg.wquery, sizeof cfg.wquery, "%s", vsource_tags(k));
   if (!LV_SITES[site].hot && cfg.wsort == LV_SORT_HOT) cfg.wsort = LV_SORT_LATEST;
@@ -718,7 +723,7 @@ static void vb_play_list(int r, int card, const LvPost *list, int n, int k) {
   if (page_ready.ready) { lv_posts_free(page_ready.posts, page_ready.count); page_ready.ready = 0; page_ready.posts = NULL; }
   lv_posts_free(posts, nposts);
   posts = calloc(n + 1, sizeof *posts);
-  signed char *ns = realloc(wstate, n + 1);
+  signed char *ns = realloc((void *)wstate, n + 1);
   short *nso = realloc(wslot_of, (n + 1) * sizeof *nso);
   if (ns) wstate = ns;
   if (nso) wslot_of = nso;

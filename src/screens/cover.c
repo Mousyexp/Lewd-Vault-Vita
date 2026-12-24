@@ -110,6 +110,7 @@ static void draw_cover_screen(void) {
 // The Vita going to sleep and waking: afterwards the network's connections and the video player's
 // open file may be dead, so the videos close and the connections start afresh.
 static volatile int woke, going_away;
+static volatile int put_away; // (one more each time the main loop has put everything on the card for it)
 static pthread_mutex_t settings_mx = PTHREAD_MUTEX_INITIALIZER;
 // (the settings and the slideshow's plan written now if they're waiting: the app may be frozen, or
 //  closed from the LiveArea, any moment after the PS button)

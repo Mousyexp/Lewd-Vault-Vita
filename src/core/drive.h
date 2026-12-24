@@ -16,10 +16,11 @@ typedef struct {
   // the big file on its way: frac of n bytes, after the at that are there already, of all in all (0: none)
   volatile float frac;
   volatile int64_t at, n, all;
-  char message[300];
-  char file[200]; // (the one now)
+  char message[300], file[200]; // (the file now. Another thread's while it works: the screen has them from drive_said)
 } DriveStatus;
 extern DriveStatus drive;
+// Those two, copied (NULL: not that one). 0: one's being written this very moment, and nothing's copied
+int drive_said(char message[300], char file[200]);
 
 int drive_has_key(void);
 int drive_signed_in(void);

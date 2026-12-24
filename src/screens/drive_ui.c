@@ -132,20 +132,22 @@ static void draw_drive(void) {
   #define DR_IN(d) cv_out3(run(came + (d), 18))
   #define DR_PART(d) GROUP((1 - DR_IN(d)) * 36, 0, 1, 0, 0, DR_IN(d))
   drv_nb = 0; drv_cross = (in.pressed & SCE_CTRL_CROSS) && !ime_open; in.pressed &= ~SCE_CTRL_CROSS;
-  int busy = drive.state == DRV_SYNCING || drive.state == DRV_CODE;
+  static char message[sizeof drive.message], file[sizeof drive.file];
+  const int now = flag_get(drive.state), busy = now == DRV_SYNCING || now == DRV_CODE;
+  const int told = drive_said(message, file); // (after its state: what was said before that is in it)
   // a sync that just ended: the vault is read again (or, fetched from the picker, opened)
-  if (drive_was == DRV_SYNCING && !drive.signing && (drive.state == DRV_DONE || drive.state == DRV_FAILED)) {
+  if (told && drive_was == DRV_SYNCING && !drive.signing && (now == DRV_DONE || now == DRV_FAILED)) {
     if (drive_fetching) {
       drive_fetching = 0;
-      sfx(drive.state == DRV_DONE ? SFX_DONE : SFX_ERROR);
-      if (lv_is_vault(drive_fetch_root)) { find_vaults_soon(0); say(drive.message); open_vault(drive_fetch_root); drive_was = drive.state; return; }
+      sfx(now == DRV_DONE ? SFX_DONE : SFX_ERROR);
+      if (lv_is_vault(drive_fetch_root)) { find_vaults_soon(0); say(message); open_vault(drive_fetch_root); drive_was = now; return; }
     } else if (loaded_vault) {
-      sfx(drive.state == DRV_DONE ? SFX_DONE : SFX_ERROR);
-      if (drive.down || drive.conflicts || drive.here) { say(drive.message); drive_was = drive.state; reopen_after_sync(); return; }
+      sfx(now == DRV_DONE ? SFX_DONE : SFX_ERROR);
+      if (drive.down || drive.conflicts || drive.here) { say(message); drive_was = now; reopen_after_sync(); return; }
     }
   }
-  if (drive_was == DRV_CODE && drive.state == DRV_DONE) sfx(SFX_DONE);
-  drive_was = drive.state;
+  if (drive_was == DRV_CODE && now == DRV_DONE) sfx(SFX_DONE);
+  if (told) drive_was = now;
   if (drive_ask_secret && !ime_open) { drive_ask_secret = 0; ime_start(8, "Client secret", "", 0); }
 
   int y = 134; // (under the title)
@@ -190,7 +192,7 @@ static void draw_drive(void) {
     DR_PART(0);
     ob_glass(20, y - 22, W - 40, drive.signing ? 60 : 220, 20, 255);
     spinner(44, y + 4, 12);
-    text(66, y + 10, TEXT, 20, drive.message);
+    text(66, y + 10, TEXT, 20, message);
     if (!drive.signing) {
       const int64_t big = drive.all;
       const float part = big > 0 ? cv_01((drive.at + drive.frac * drive.n) / (float)big) : 0; // (of the big file on its way)
@@ -202,8 +204,8 @@ static void draw_drive(void) {
       roll_text(key_of(50, 2, 1), 30, y + 80, DIM, 16, b, 0);
       if (drive.bytes_left > 0) { snprintf(b, sizeof b, "%lld MB still to come", (long long)(drive.bytes_left >> 20)); roll_text(key_of(50, 3, 1), 30, y + 104, FAINT, 15, b, 0); }
       const int fw = big > 0 ? W - 130 : W - 60;
-      text_fit(30, y + 128, FAINT, 14, drive.file, fw);
-      if (big > 0) { snprintf(b, sizeof b, "%d%%", (int)(part * 100)); roll_text(key_of(50, 4, 1), 30 + fminf(text_w(14, drive.file), fw) + 14, y + 128, DIM, 14, b, 0); }
+      text_fit(30, y + 128, FAINT, 14, file, fw);
+      if (big > 0) { snprintf(b, sizeof b, "%d%%", (int)(part * 100)); roll_text(key_of(50, 4, 1), 30 + fminf(text_w(14, file), fw) + 14, y + 128, DIM, 14, b, 0); }
       text(30, y + 170, FAINT, 15, "Keep the Vita awake and on Wi-Fi. ○ stops (what's done stays done).");
     }
     if (in.pressed & SCE_CTRL_CIRCLE) { drive_cancel(); say("Stopping…"); }
@@ -213,7 +215,7 @@ static void draw_drive(void) {
     DR_PART(0);
     ob_glass(20, y - 26, W - 40, 68, 20, 255);
     text(36, y, TEXT, 17, "Sign in once: the Vita shows a QR code and a short code for your phone.");
-    if (drive.message[0]) text_fit(36, y + 28, drive.state == DRV_FAILED ? ACC2 : FAINT, 15, drive.message, W - 72);
+    if (message[0]) text_fit(36, y + 28, drive.state == DRV_FAILED ? ACC2 : FAINT, 15, message, W - 72);
     y += 70;
     int n = 2;
     if (drive_button(30, y, 300, "Sign in with your phone", drive_sel == 0, 1, "phone")) { sfx(SFX_OPEN); drive_sign_in(); }
@@ -227,7 +229,7 @@ static void draw_drive(void) {
     if (drive_last_sync()[0]) snprintf(b, sizeof b, "Signed in  ·  last sync %s", drive_last_sync()); else snprintf(b, sizeof b, "Signed in");
     ob_glass(20, y - 26, W - 40, 66, 20, 255);
     text(36, y, TEXT, 17, b);
-    if (drive.message[0]) text_fit(36, y + 26, drive.state == DRV_FAILED ? ACC2 : FAINT, 15, drive.message, W - 72);
+    if (message[0]) text_fit(36, y + 26, drive.state == DRV_FAILED ? ACC2 : FAINT, 15, message, W - 72);
     y += 66;
     const char *opts[4];
     int n = 0;

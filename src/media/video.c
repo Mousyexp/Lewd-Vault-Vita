@@ -91,7 +91,7 @@ struct LvVideo {
   uint8_t key[32];
   int has_key;
   volatile int loop;
-  int volume;
+  volatile int volume;
   volatile int run;
   volatile int paused;
   volatile int speed; // percent: 100, 200, 400 (faster plays without sound)
@@ -1112,14 +1112,14 @@ static void avc_check(void) {
   if (avc_check_in(LV_VM_PIECE)) avc_as.places = LV_VM_PIECE | LV_VM_VIDEO;
   else if (avc_check_in(LV_VM_VIDEO)) avc_as.places = LV_VM_VIDEO;
   else { avc_as.nv12 = 0; avc_as.places = LV_VM_VIDEO; }
-  avc_as.known = 1;
+  flag_set(avc_as.known, 1);
   LOG("avc: pictures as %s, in %s\n", avc_as.nv12 ? "NV12" : "RGBA", avc_as.places & LV_VM_PIECE ? "main memory in one piece" : "video memory");
 }
 #define AVC_MOST (1280 * 736) // (720p at most, either way round. Bigger ones aren't offered by the Browser; a Library file that big goes to the system player)
 // What a video may need of video memory: nothing, mostly
 uint32_t lv_video_room(int sys) {
   if (sys) return 32u << 20; // (the system player's frames and decoder: always there)
-  return lv_vmem_lacks(avc_as.known && !avc_as.nv12 ? 42u << 20 : 26u << 20);
+  return lv_vmem_lacks(flag_get(avc_as.known) && !avc_as.nv12 ? 42u << 20 : 26u << 20);
 }
 static int avc_open(LvVideo *v, const AVCodecParameters *cp) {
   LvH264Sps sps;

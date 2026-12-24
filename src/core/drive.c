@@ -35,6 +35,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/rtc.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -79,9 +80,28 @@ static void http_ready(void) { if (!http && (http = lv_http_new())) lv_http_set_
 #define AGENT "User-Agent: LewdVault/1.0 (PS Vita; gzip)" // (Google compresses its lists only for an app that says so in its name)
 
 static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
-static void say(const char *m) { snprintf(drive.message, sizeof drive.message, "%s", m); }
+static pthread_mutex_t txmx = PTHREAD_MUTEX_INITIALIZER; // (drive.message and drive.file: the screen's thread shows them as they change)
+static void text_is(char *to, size_t cap, const char *f, ...) {
+  va_list a;
+  va_start(a, f);
+  pthread_mutex_lock(&txmx);
+  vsnprintf(to, cap, f, a);
+  pthread_mutex_unlock(&txmx);
+  va_end(a);
+}
+#define sayf(...) text_is(drive.message, sizeof drive.message, __VA_ARGS__)
+static void say(const char *m) { sayf("%s", m); }
+static void file_is(const char *path) { text_is(drive.file, sizeof drive.file, "%s", path); }
+int drive_said(char message[300], char file[200]) {
+  if (pthread_mutex_trylock(&txmx) != 0) return 0; // (never waited for: the next frame has it)
+  if (message) memcpy(message, drive.message, sizeof drive.message);
+  if (file) memcpy(file, drive.file, sizeof drive.file);
+  pthread_mutex_unlock(&txmx);
+  return 1;
+}
 // (what's said last: whoever sees it so sees all that was written before)
-static void now_is(int state) { __sync_synchronize(); drive.state = state; }
+static void now_is(int state) { flag_set(drive.state, state); }
+static void all_new(void) { memset((void *)&drive, 0, sizeof drive); }
 static void rest(int ms) { for (; ms > 0 && !cancel; ms -= 50) sceKernelDelayThread(50000); }
 
 // (one written whole beside a file takes its place; and, before it's read, where the power went in between)
@@ -364,7 +384,7 @@ static void *sign_in_main(void *arg) {
   if (st != 200) {
     char e[80] = "";
     if (raw) { json_gs(&j, 0, "error", e, sizeof e); json_free(&j); free(raw); }
-    snprintf(drive.message, sizeof drive.message, "%s", !strcmp(e, "invalid_client") ? "Google doesn't know this key: check the Client ID"
+    sayf("%s", !strcmp(e, "invalid_client") ? "Google doesn't know this key: check the Client ID"
              : !strcmp(e, "unauthorized_client") || !strcmp(e, "invalid_scope") ? "This key isn't for TVs and limited input devices (docs/GUIDE.md)"
              : why && *why ? why : "No answer from Google");
     now_is(DRV_FAILED);
@@ -414,7 +434,7 @@ static void *sign_in_main(void *arg) {
     if (!strcmp(e, "slow_down")) every += 5;
     else if (!strcmp(e, "access_denied")) { say("It wasn't allowed on the phone"); now_is(DRV_FAILED); return NULL; }
     else if (!strcmp(e, "expired_token")) break;
-    else if (e[0] && strcmp(e, "authorization_pending")) { snprintf(drive.message, sizeof drive.message, "Google said: %s", e); now_is(DRV_FAILED); return NULL; }
+    else if (e[0] && strcmp(e, "authorization_pending")) { sayf("Google said: %s", e); now_is(DRV_FAILED); return NULL; }
   }
   say(cancel ? "Sign-in stopped" : "The code ran out: try again");
   now_is(DRV_FAILED);
@@ -445,7 +465,7 @@ void drive_reap(void) {
 }
 void drive_sign_in(void) {
   if (drive.state == DRV_CODE || drive.state == DRV_SYNCING) return;
-  memset((void *)&drive, 0, sizeof drive);
+  all_new();
   drive.signing = 1;
   now_is(DRV_SYNCING); // (busy: until the code is there)
   say("Asking Google for a code…");
@@ -1286,7 +1306,7 @@ static void *sync_main(void *arg) {
   say("Looking in your Google Drive…");
   {
     int r = ensure_root(&pl, sync_folder, sync_make, &why);
-    if (r == 1) { snprintf(drive.message, sizeof drive.message, "There's no \u201c%s\u201d folder in your Drive yet: sync it from the PC first.", sync_folder); why = drive.message; goto fail; }
+    if (r == 1) { sayf("There's no \u201c%s\u201d folder in your Drive yet: sync it from the PC first.", sync_folder); why = drive.message; goto fail; }
     if (r != 0) goto fail;
   }
   if (strcmp(old_root, pl.root_id)) {
@@ -1367,18 +1387,18 @@ static void *sync_main(void *arg) {
       if (steps[k].act == A_DOWN || steps[k].act == A_CONFLICT) down += pl.r[steps[k].r].size;
     }
     if (here > 20 && here * 2 > pl.nl) {
-      snprintf(drive.message, sizeof drive.message, "Stopped: this would delete %d of the %d files on the Vita because they're gone from Drive.", here, pl.nl);
+      sayf("Stopped: this would delete %d of the %d files on the Vita because they're gone from Drive.", here, pl.nl);
       why = drive.message;
       goto fail;
     }
     if (there > 20 && there * 2 > pl.nr) {
-      snprintf(drive.message, sizeof drive.message, "Stopped: this would delete %d of the %d files in Drive because they're gone from the Vita.", there, pl.nr);
+      sayf("Stopped: this would delete %d of the %d files in Drive because they're gone from the Vita.", there, pl.nr);
       why = drive.message;
       goto fail;
     }
     int64_t room = free_room(sync_root);
     if (room >= 0 && down > room - 32 * 1024 * 1024) {
-      snprintf(drive.message, sizeof drive.message, "Not enough room on the memory card: %lld MB to come, %lld MB free.", (long long)(down >> 20), (long long)(room >> 20));
+      sayf("Not enough room on the memory card: %lld MB to come, %lld MB free.", (long long)(down >> 20), (long long)(room >> 20));
       why = drive.message;
       goto fail;
     }
@@ -1411,7 +1431,7 @@ static void *sync_main(void *arg) {
       char parent[80] = "", dir[900];
       const char *slash = strrchr(t->path, '/');
       snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - t->path) : 0, t->path);
-      snprintf(drive.file, sizeof drive.file, "%s", t->path);
+      file_is(t->path);
       if (t->act == A_UP && t->r < 0 && folder_for(dir, pl.root_id, &fby, &fids, &nf, parent, sizeof parent, &e) != 0) s = t;
       else f = fly_start(&pl, t, parent);
     }
@@ -1421,7 +1441,7 @@ static void *sync_main(void *arg) {
       s = f->s; e = said; f->s = NULL;
     } else if (!s && next < ns && !fly_can(&pl, &steps[next]) && (steps[next].act == A_DEL_HERE || !fly_on())) {
       s = &steps[next++]; // (one by itself)
-      snprintf(drive.file, sizeof drive.file, "%s", s->path);
+      file_is(s->path);
       ok = step_alone(&pl, &mm, &fby, &fids, &nf, s, &e);
     } else if (!s) {
       LvGot g;
@@ -1436,7 +1456,7 @@ static void *sync_main(void *arg) {
     if (!ok) {
       if (cancel) break; // (stopped, not gone wrong)
       drive.failed++;
-      snprintf(drive.message, sizeof drive.message, "%s: %s", s->path, e && *e ? e : "failed");
+      sayf("%s: %s", s->path, e && *e ? e : "failed");
       LOG("drive: %s: %s\n", s->path, e ? e : "failed");
       if (e && (strstr(e, "is full") || strstr(e, "signed you out"))) { why = strstr(e, "is full") ? FULL : SIGNED_OUT; manifest_save(sync_root, &pl); goto fail; }
     }
@@ -1458,7 +1478,7 @@ static void *sync_main(void *arg) {
   }
   if (!drive.failed) {
     if (!ns) say("Already in step with Google Drive");
-    else snprintf(drive.message, sizeof drive.message, "Done: %d up, %d down%s", drive.up, drive.down, drive.conflicts ? ", some kept from both sides" : "");
+    else sayf("Done: %d up, %d down%s", drive.up, drive.down, drive.conflicts ? ", some kept from both sides" : "");
   }
   if (drive_favs_state != 1 && drive_favs_state != 2) { // (the favourites too, after the vault; not while the last ones are being taken in)
     const char *fw = NULL;
@@ -1468,7 +1488,7 @@ static void *sync_main(void *arg) {
   now_is(DRV_DONE);
   goto out;
 fail:
-  if (why && why != drive.message) snprintf(drive.message, sizeof drive.message, "%s", why);
+  if (why && why != drive.message) sayf("%s", why);
   else if (!why) say("The sync didn't finish");
   now_is(DRV_FAILED);
 out:
@@ -1612,7 +1632,7 @@ int drive_send_report(const char *path, const char *name) {
 
 void drive_sync(const char *root, const char *folder, int make) {
   if (drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy) return;
-  memset((void *)&drive, 0, sizeof drive);
+  all_new();
   snprintf(sync_root, sizeof sync_root, "%s", root);
   snprintf(sync_folder, sizeof sync_folder, "%s", folder);
   sync_make = make;

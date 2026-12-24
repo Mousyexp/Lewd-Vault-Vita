@@ -23,7 +23,7 @@ static void clock_on(uint64_t now) {
   frame_len_ms = gone / 1000.0 - (idle_beat ? 16.667 : 0); // (as it was: the test kit's measures)
   last = frame_t0 = now;
   beats = (unsigned)k; ft = (float)k;
-  frame_no += beats; drawn_no++;
+  *(volatile unsigned *)&frame_no = frame_no + beats; drawn_no++; // (in one go: the debug build's other threads look at it)
 }
 // Whether this frame has done enough: pictures that came in wait for the next one, so a batch of
 // them never makes one frame late (the first each frame always goes in: they keep coming)

@@ -356,6 +356,7 @@ int main(void) {
       slideshow = 0;
       if (loaded_vault) { undo_commit(); save_edits_now(); views_save_async(); resume_save(); tint_save(cache_dir, vault.has_key); saver_flush(); } // (on the card before the app can be closed from the LiveArea: queued wasn't enough)
       flush_settings();
+      put_away++;
       saver_flush();
       plain_wipe_ask(); plain_wipe_try();
     }

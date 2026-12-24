@@ -43,6 +43,7 @@ static void dur_fill_tick(void) {
   const int ds_ = flag_get(dur_state);
   if (ds_ == 1) return;
   if (ds_ == 2) {
+    if (!lock_now(&vmx)) return;
     for (int k = 0; k < dur_n; k++) {
       if (dur_job[k].secs <= 0) continue;
       int i = dur_job[k].item; // (where it was; looked for if the list has moved)
@@ -51,6 +52,7 @@ static void dur_fill_tick(void) {
       char ds[32]; lv_num_or_empty(round(dur_job[k].secs * 10) / 10, ds, sizeof ds);
       if (lv_item_set(&vault, i, "duration", ds) == 0) edited();
     }
+    pthread_mutex_unlock(&vmx);
     dur_state = 0; dur_n = 0;
     return;
   }
@@ -80,7 +82,10 @@ static void save_edits_now(void) {
 }
 // An item's detail changed (index.csv is written soon): 1, or 0 and said.
 static int item_put(int i, const char *col, const char *to) {
-  if (lv_item_set(&vault, i, col, to) == 0) { edited(); return 1; }
+  pthread_mutex_lock(&vmx);
+  const int r = lv_item_set(&vault, i, col, to);
+  pthread_mutex_unlock(&vmx);
+  if (r == 0) { edited(); return 1; }
   sfx(SFX_ERROR);
   say("Not enough memory to change that");
   return 0;
@@ -1341,10 +1346,12 @@ static void batch_done(int short_of, const char *done) {
 }
 static void batch_put(const char *col, const char *to, const char *done) {
   int short_of = 0;
+  pthread_mutex_lock(&vmx);
   for (int i = 0; i < vault.n; i++) {
     if (!picked || !picked[i]) continue;
     if (lv_item_set(&vault, i, col, to) == 0) edited(); else short_of++;
   }
+  pthread_mutex_unlock(&vmx);
   batch_done(short_of, done);
 }
 // what to do with the ones chosen
@@ -1445,6 +1452,7 @@ static void batch_add_tag(const char *tag) {
   if (!n) return;
   LvSearch one;
   lv_search_compile(clean, &one); // (once, not once an item: a thousand chosen were a thousand compiles)
+  pthread_mutex_lock(&vmx);
   for (int i = 0; i < vault.n; i++) {
     if (!picked || !picked[i]) continue;
     const char *t = vault.items[i].tags;
@@ -1454,6 +1462,7 @@ static void batch_add_tag(const char *tag) {
     if (nt && lv_item_set(&vault, i, "tags", nt) == 0) edited(); else short_of++;
     free(nt);
   }
+  pthread_mutex_unlock(&vmx);
   batch_done(short_of, "Tag added");
 }
 

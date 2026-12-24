@@ -453,7 +453,7 @@ static void tk_step(void) {
     case TK_SAVE: {
       static LvPost *sv_old_posts;
       static int sv_old_n, sv_old_wv, sv_old_site, sv_before, sv_passes, sv_old_wend, sv_old_wloading;
-      static signed char *sv_old_wstate;
+      static volatile signed char *sv_old_wstate;
       static short *sv_old_wslot;
       static LvPost sv_posts[3];
       static signed char sv_state[3];
