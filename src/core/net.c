@@ -476,6 +476,7 @@ typedef struct {
   int later;                       // (its asker's: lv_http_set_later)
   uint64_t came;                   // (all that came this time, passed over or not)
   int wait;                        // (busy: in how many seconds it said to ask again, 0: it didn't)
+  const LvReq *rq;                 // (what was asked for, if it was more than an address)
 } Sink;
 
 static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
@@ -513,6 +514,7 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   if (s->n + n > s->max) { s->too_big = 1; return 0; }
   if (s->f) {
     if (fwrite(p, 1, n, s->f) != n) { s->full = 1; return 0; }
+    if (s->rq && s->rq->tap) s->rq->tap(s->rq->tap_u, s->n, (const uint8_t *)p, n);
     s->n += n;
     return sz * nm;
   }
@@ -691,7 +693,7 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
 }
 
 // ---- one request under way ----
-typedef struct { FILE *f; const uint8_t *pre, *post; size_t npre, npost; uint64_t left, sent; volatile int *cancel; int later; } Piece; // (what's to be sent: before the file's piece, the file's, after it)
+typedef struct { FILE *f; const uint8_t *pre, *post; size_t npre, npost; uint64_t left, sent, at; volatile int *cancel; int later; const LvReq *rq; } Piece; // (what's to be sent: before the file's piece, the file's, after it; at: where in the file)
 typedef struct {
   CURL *c;
   Lane *l;
@@ -718,7 +720,8 @@ static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
   if (n < room && pc->left) {
     size_t k = room - n < pc->left ? room - n : (size_t)pc->left, got = fread(p + n, 1, k, pc->f);
     if (!got) return CURL_READFUNC_ABORT; // (it's shorter than it was)
-    pc->left -= got; n += got;
+    if (pc->rq && pc->rq->tap) pc->rq->tap(pc->rq->tap_u, pc->at, (const uint8_t *)p + n, got);
+    pc->left -= got; pc->at += got; n += got;
   }
   if (n < room && !pc->left && pc->npost) {
     size_t k = room - n < pc->npost ? room - n : pc->npost;
@@ -732,7 +735,8 @@ static size_t on_read(char *p, size_t sz, size_t nm, void *u) {
 static int piece_begin(Piece *pc, const LvReq *rq) {
   pc->pre = rq->body; pc->npre = rq->body ? rq->body_len : 0;
   pc->post = rq->tail; pc->npost = rq->tail ? rq->tail_len : 0;
-  pc->left = rq->body_n; pc->sent = 0;
+  pc->left = rq->body_n; pc->sent = 0; pc->at = rq->body_off;
+  pc->rq = rq;
   return pc->f && fseeko(pc->f, (off_t)rq->body_off, SEEK_SET) == 0;
 }
 static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
@@ -747,6 +751,12 @@ static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
     const char *from = v + strcspn(v, "0123456789/"), *sl = strchr(v, '/');
     s->at = *from && *from != '/' ? strtoll(from, NULL, 10) : -1;
     s->all = sl && sl[1] >= '0' && sl[1] <= '9' ? strtoll(sl + 1, NULL, 10) : 0;
+  }
+  if (a->rq && a->rq->took && n > 6 && !strncasecmp(p, "range:", 6)) { // ("bytes=0-1048575": it has that much of it)
+    char v[80];
+    snprintf(v, sizeof v, "%.*s", (int)(n - 6 < sizeof v - 1 ? n - 6 : sizeof v - 1), p + 6);
+    const char *to = strchr(v, '-');
+    if (to && to[1] >= '0' && to[1] <= '9') *a->rq->took = strtoll(to + 1, NULL, 10) + 1;
   }
   if (a->rq && a->rq->location && a->rq->location_cap && n > 9 && !strncasecmp(p, "location:", 9)) {
     const char *v = p + 9;
@@ -783,7 +793,8 @@ static int ask_gets(const Ask *a) { const LvReq *rq = a->rq; return !rq || (!rq-
 // -1: it couldn't be (a->why). Either way ask_end is next, once it's done.
 static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, Sink *s, const LvReq *rq) {
   memset(a, 0, sizeof *a);
-  a->l = l; a->s = s; a->rq = rq; a->url = url; a->n0 = s->n;
+  a->l = l; a->s = s; a->rq = s->rq = rq; a->url = url; a->n0 = s->n;
+  if (rq && rq->took) *rq->took = 0;
   a->r = CURLE_FAILED_INIT; a->done = 1;
   s->code = -1; // (until curl has tried)
   s->later = h && h->later;

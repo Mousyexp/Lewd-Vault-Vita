@@ -209,5 +209,7 @@ char *lv_views_text(const LvView *w, int n);
 void lv_local_tm(time_t t, struct tm *out); // (localtime_r, or UTC where the library can't tell)
 extern int lv_oom; // set when an allocation failed (a load then fails cleanly)
 int lv_b64url_decode(const char *in, char *out, size_t cap);
+void lv_safe_name(const char *category, char *out, size_t cap); // (the folder its files go in)
+long lv_name_number(const char *file); // (the number in the name of an item's file, "000123_261016_i007_Cat.webp"; 0: it's no such name)
 void lv_b64url_encode(const char *in, char *out, size_t cap);
 void lv_num_or_empty(double f, char *out, size_t cap);

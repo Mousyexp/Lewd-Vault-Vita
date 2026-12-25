@@ -359,6 +359,8 @@ static void safe_name(const char *s, char *out, size_t cap) {
   out[o] = 0;
 }
 
+void lv_safe_name(const char *s, char *out, size_t cap) { safe_name(s, out, cap); }
+
 static int exists(const char *p) {
   struct stat st;
   return stat(p, &st) == 0;
@@ -572,6 +574,15 @@ static struct dirent *next_in(DIR *d, int *lost) {
 static int is_folder(const char *p) {
   struct stat st;
   return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+}
+long lv_name_number(const char *s) {
+  int n = 0, k = 0;
+  while (s[n] >= '0' && s[n] <= '9') n++;
+  if (n < 6 || n > 9 || s[n] != '_') return 0;
+  const char *p = s + n + 1;
+  while (k < 6 && p[k] >= '0' && p[k] <= '9') k++;
+  if (strncmp(p, "file.", 5) && !(k == 6 && p[6] == '_' && (p[7] == 'i' || p[7] == 'v' || p[7] == 'g'))) return 0;
+  return strtol(s, NULL, 10);
 }
 // (0, 1: not all of it could be read, -1: none)
 static int list_files(const char *root, Map *by_path, Map *by_uid) {

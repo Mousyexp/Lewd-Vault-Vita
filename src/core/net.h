@@ -59,6 +59,9 @@ typedef struct {
   size_t tail_len;
   char *location;             // (the Location header goes here, if any)
   size_t location_cap;
+  int64_t *took;              // (308, an upload in parts: how much of the file the server has by now, from its Range header; 0: nothing, or it didn't say)
+  void (*tap)(void *u, uint64_t at, const uint8_t *b, size_t n); // (each piece of the file as it goes by, on its way up or into the file at path: from where in it)
+  void *tap_u;
 } LvReq;
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err);
 // The answer into a file, all of it (200) or as much as came: *n, in and out, is how much of it is there
