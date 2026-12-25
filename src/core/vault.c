@@ -119,6 +119,7 @@ static void hot_shape(LvVault *v, int i) {
   const int64_t shape = it->width > 0 && it->height > 0 ? it->width * (int64_t)4096 / it->height : 0;
   v->hot[i].shape = (uint16_t)(shape > 65535 ? 65535 : shape);
 }
+static uint8_t kind_of(const char *kind) { return !strcmp(kind, "video") ? LV_VIDEO : !strcmp(kind, "gif") ? LV_GIF : LV_IMAGE; }
 static void hot_of(LvVault *v, int i, int cat) {
   const LvItem *it = &v->items[i];
   LvHot *h = &v->hot[i];
@@ -127,7 +128,7 @@ static void hot_of(LvVault *v, int i, int cat) {
   h->src = it->source && it->source[0] ? lv_hash64(it->source) : 0;
   h->view = it->view;
   hot_shape(v, i);
-  h->kind = !strcmp(it->kind, "video") ? LV_VIDEO : !strcmp(it->kind, "gif") ? LV_GIF : LV_IMAGE;
+  h->kind = kind_of(it->kind);
   h->quality = in_byte(it->quality); h->nsfw = in_byte(it->nsfw);
   hot_page(v, i);
 }
@@ -1223,6 +1224,17 @@ char *lv_new_keep(LvNew *n) {
   }
   return b;
 }
+static int items_room(LvVault *v) { // (for one more. An eighth more each time: one more each time moved the whole list, a megabyte and a half for a big vault)
+  if (v->n < v->room) return 1;
+  const int room = v->n + v->n / 8 + 32;
+  LvItem *items = realloc(v->items, room * sizeof *items);
+  LvHot *hot = realloc(v->hot, (room + 1) * sizeof *hot);
+  if (items) v->items = items;
+  if (hot) v->hot = hot;
+  if (!items || !hot) return 0;
+  v->room = room;
+  return 1;
+}
 // The new item into the loaded vault, without reading it all again.
 int lv_vault_add_memory(LvVault *v, const LvNew *n, const LvAdded *a) {
   if (!v || !n || !a) return -1;
@@ -1241,15 +1253,7 @@ int lv_vault_add_memory(LvVault *v, const LvNew *n, const LvAdded *a) {
   size_t need = (size_t)(nh + 2) * sizeof(char *) + 512;
   for (size_t k = 0; k < sizeof all / sizeof *all; k++) need += 2 * (strlen(all[k]) + 1);
   if (!arena_room(&v->arena, need)) return -1;
-  if (v->n >= v->room) { // (an eighth more each time: one more each time moved the whole list, a megabyte and a half for a big vault)
-    const int room = v->n + v->n / 8 + 32;
-    LvItem *items = realloc(v->items, room * sizeof *items);
-    LvHot *hot = realloc(v->hot, (room + 1) * sizeof *hot);
-    if (items) v->items = items;
-    if (hot) v->hot = hot;
-    if (!items || !hot) return -1;
-    v->room = room;
-  }
+  if (!items_room(v)) return -1;
   LvItem *it = &v->items[v->n];
   memset(it, 0, sizeof *it);
   it->id = arena_dup(&v->arena, id); it->uid = arena_dup(&v->arena, uid); it->file = arena_dup(&v->arena, fname);
@@ -1303,6 +1307,43 @@ static void now_at(char *out, size_t cap);
 static int log_row(Buf *b, const char *const *cells, int n);
 static int log_deleted_item(Buf *b, const LvItem *it);
 static Buf pend_deleted, pend_edits; // (rows, each "\r\n"-led)
+static int cat_for(LvVault *v, const char *name) { // (its place in cats, made if it's a new one. -1: no memory for that)
+  int c = 0;
+  while (c < v->ncats && strcmp(v->cats[c], name)) c++;
+  return c < v->ncats || grow_cats(v, name) ? c : -1;
+}
+// Cell k of an item says x from here on (the vault's own string), and so do the fields that are this cell. cat: a category's place
+static void cell_is(LvVault *v, int i, int k, char *x, int cat) {
+  LvItem *it = &v->items[i];
+  LvHot *h = &v->hot[i];
+  const char *const column = v->head[k];
+  __atomic_store_n(&it->cells[k], x, __ATOMIC_RELEASE); // (another thread may be at lv_csv_text: the old text or the new, whole)
+  if (!strcmp(column, "category")) {
+    it->category = x;
+    if (h->cat >= 0 && h->cat < v->ncats) v->cat_counts[h->cat]--;
+    v->cat_counts[cat]++;
+    h->cat = (int16_t)cat;
+  } else if (!strcmp(column, "tags")) it->tags = x;
+  else if (!strcmp(column, "collection")) it->collection = x;
+  else if (!strcmp(column, "collection_cover")) it->cover = !strcmp(x, "1");
+  else if (!strcmp(column, "original_name")) it->name = x;
+  else if (!strcmp(column, "nsfw")) { it->nsfw = (int)int_of(x); h->nsfw = in_byte(it->nsfw); }
+  else if (!strcmp(column, "duration")) it->duration = strtod(x, NULL);
+  else if (!strcmp(column, "width")) { it->width = (int)int_of(x); hot_shape(v, i); }
+  else if (!strcmp(column, "height")) { it->height = (int)int_of(x); hot_shape(v, i); }
+  else if (!strcmp(column, "quality")) { it->quality = (int)int_of(x); h->quality = in_byte(it->quality); }
+  // (these change by a sync only)
+  else if (!strcmp(column, "id")) it->id = x;
+  else if (!strcmp(column, "uid")) it->uid = x;
+  else if (!strcmp(column, "file")) it->file = x;
+  else if (!strcmp(column, "preview_id")) it->preview_id = x;
+  else if (!strcmp(column, "thumb")) it->thumb = x;
+  else if (!strcmp(column, "source")) { it->source = x; h->src = *x ? lv_hash64(x) : 0; }
+  else if (!strcmp(column, "added")) { it->added = x; h->added = lv_time_key(x, 14); }
+  else if (!strcmp(column, "kind")) { it->kind = x; h->kind = kind_of(x); }
+  if (!strcmp(column, "category") || !strcmp(column, "tags") || !strncmp(column, "collection", 10) || !strcmp(column, "original_name") || !strcmp(column, "kind")) hot_page(v, i);
+  v->index_dirty = 1;
+}
 int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
   if (i < 0 || i >= v->n) return -1;
   int k = head_col(v, column);
@@ -1311,10 +1352,7 @@ int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
   if (!value) value = "";
   // (room for all of it first, or nothing's changed)
   int cat = -1;
-  if (!strcmp(column, "category")) {
-    for (cat = 0; cat < v->ncats; cat++) if (!strcmp(v->cats[cat], value)) break;
-    if (cat == v->ncats && !grow_cats(v, value)) return -1;
-  }
+  if (!strcmp(column, "category") && (cat = cat_for(v, value)) < 0) return -1;
   if (!arena_room(&v->arena, strlen(value) + 1)) return -1;
   if (is_editable(column) && strcmp(it->cells[k] ? it->cells[k] : "", value) && it->id && it->id[0]) {
     char at[40];
@@ -1322,25 +1360,158 @@ int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
     const char *const c[4] = {it->id, column, value, at};
     if (log_row(&pend_edits, c, 4) != 0) return -1;
   }
-  char *x = arena_dup(&v->arena, value);
-  __atomic_store_n(&it->cells[k], x, __ATOMIC_RELEASE); // (another thread may be at lv_csv_text: the old text or the new, whole)
-  // the fields that are this cell
-  if (cat >= 0) {
-    it->category = x;
-    if (v->hot[i].cat >= 0 && v->hot[i].cat < v->ncats) v->cat_counts[v->hot[i].cat]--;
-    v->cat_counts[cat]++;
-    v->hot[i].cat = (int16_t)cat;
-  } else if (!strcmp(column, "tags")) it->tags = x;
-  else if (!strcmp(column, "collection")) it->collection = x;
-  else if (!strcmp(column, "collection_cover")) it->cover = !strcmp(x, "1");
-  else if (!strcmp(column, "original_name")) it->name = x;
-  else if (!strcmp(column, "nsfw")) { it->nsfw = (int)int_of(x); v->hot[i].nsfw = in_byte(it->nsfw); }
-  else if (!strcmp(column, "duration")) it->duration = strtod(x, NULL);
-  else if (!strcmp(column, "width")) { it->width = (int)int_of(x); hot_shape(v, i); }
-  else if (!strcmp(column, "height")) { it->height = (int)int_of(x); hot_shape(v, i); }
-  else if (!strcmp(column, "quality")) { it->quality = (int)int_of(x); v->hot[i].quality = in_byte(it->quality); }
-  if (!strcmp(column, "category") || !strcmp(column, "tags") || !strncmp(column, "collection", 10) || !strcmp(column, "original_name")) hot_page(v, i);
+  cell_is(v, i, k, arena_dup(&v->arena, value), cat);
+  return 0;
+}
+
+// ---------- what a sync with Google Drive brings into a vault that's open ----------
+// (fold.h's steps, done by lists_card.c. None of it goes into the sync logs: both sides know of it)
+
+// An item's row as long as the columns are (a line that ended early in the file has fewer cells). 0: no memory for it
+static int row_whole(LvVault *v, int i, int n) {
+  LvItem *it = &v->items[i];
+  if (it->ncells >= n) return 1;
+  char **c = arena_cells(&v->arena, n);
+  if (!c) return 0;
+  for (int k = 0; k < n; k++) c[k] = k < it->ncells ? it->cells[k] : empty_;
+  it->cells = c; // (the row before is the arena's still: the writer may be at it)
+  it->ncells = n;
+  return 1;
+}
+int lv_sync_columns(LvVault *v, char **head, int n) {
+  int more = 0;
+  size_t words = 0;
+  for (int k = 0; k < n; k++) if (head_col(v, head[k]) < 0) { more++; words += strlen(head[k]) + 1; }
+  if (!more) return 0;
+  const int all = v->nhead + more;
+  if (!arena_room(&v->arena, (size_t)(all + 2) * sizeof(char *) + words)) return -1;
+  for (int i = 0; i < v->n; i++) if (!row_whole(v, i, all)) return -1; // (longer rows than there are columns do no harm)
+  char **h = arena_cells(&v->arena, all);
+  if (!h) return -1;
+  memcpy(h, v->head, (size_t)v->nhead * sizeof *h);
+  int at = v->nhead;
+  for (int k = 0; k < n; k++) if (head_col(v, head[k]) < 0) h[at++] = arena_dup(&v->arena, head[k]);
+  v->head = h;
+  v->nhead = at;
   v->index_dirty = 1;
+  return 1;
+}
+int lv_sync_cell(LvVault *v, int i, const char *column, const char *was, const char *now) {
+  const int k = i >= 0 && i < v->n ? head_col(v, column) : -1;
+  if (k < 0) return 0;
+  const LvItem *it = &v->items[i];
+  if (strcmp(k < it->ncells ? it->cells[k] : "", was)) return 0; // (it's been changed here meanwhile: that stays, and goes with the next sync)
+  int cat = -1;
+  if (!row_whole(v, i, v->nhead) || (!strcmp(column, "category") && (cat = cat_for(v, now)) < 0) || !arena_room(&v->arena, strlen(now) + 1)) return -1;
+  cell_is(v, i, k, arena_dup(&v->arena, now), cat);
+  return 1;
+}
+// (an item's fields from its cells)
+static void fields_of(const LvVault *v, LvItem *it) {
+  static const char *const names[18] = {"id", "uid", "file", "original_name", "category", "kind", "added", "preview_id", "thumb", "collection", "tags", "source",
+                                        "nsfw", "quality", "width", "height", "duration", "collection_cover"};
+  char *f[18];
+  for (int k = 0; k < 18; k++) { const int c = head_col(v, names[k]); f[k] = c >= 0 && c < it->ncells ? it->cells[c] : empty_; }
+  it->id = f[0]; it->uid = f[1]; it->file = f[2]; it->name = f[3]; it->category = f[4]; it->kind = f[5]; it->added = f[6]; it->preview_id = f[7];
+  it->thumb = f[8]; it->collection = f[9]; it->tags = f[10]; it->source = f[11];
+  it->nsfw = (int)int_of(f[12]); it->quality = (int)int_of(f[13]); it->width = (int)int_of(f[14]); it->height = (int)int_of(f[15]);
+  const char *end;
+  it->duration = number(f[16], &end);
+  it->cover = !strcmp(f[17], "1");
+}
+int lv_sync_item(LvVault *v, char **head, int nhead, char **row, int ncells, const char *path, long long bytes) {
+  if (!v->nhead || !items_room(v)) return -1;
+  size_t need = (size_t)(v->nhead + 2) * sizeof(char *) + (path ? strlen(path) + 1 : 0);
+  for (int k = 0; k < v->nhead; k++) need += strlen(cell(row, ncells, col(head, nhead, v->head[k]))) + 1;
+  if (!arena_room(&v->arena, need)) return -1;
+  const int cat = cat_for(v, cell(row, ncells, col(head, nhead, "category")));
+  if (cat < 0) return -1;
+  LvItem *it = &v->items[v->n];
+  memset(it, 0, sizeof *it);
+  it->cells = arena_cells(&v->arena, v->nhead);
+  it->ncells = v->nhead;
+  for (int k = 0; k < v->nhead; k++) it->cells[k] = arena_dup(&v->arena, cell(row, ncells, col(head, nhead, v->head[k])));
+  fields_of(v, it);
+  it->path = path ? arena_dup(&v->arena, path) : NULL;
+  it->bytes = bytes;
+  it->view = -1;
+  const long no = strtol(it->uid, NULL, 10);
+  if (no > v->top) v->top = no;
+  v->cat_counts[cat]++;
+  hot_of(v, v->n, cat);
+  v->index_dirty = 1;
+  lv_vault_moved(v);
+  return v->n++;
+}
+int lv_sync_path(LvVault *v, int i, const char *path, long long bytes) {
+  LvItem *it = &v->items[i];
+  if (path && (!it->path || strcmp(path, it->path))) {
+    if (!arena_room(&v->arena, strlen(path) + 1)) return -1;
+    it->path = arena_dup(&v->arena, path);
+  } else if (!path) it->path = NULL;
+  it->bytes = bytes;
+  return 0;
+}
+void lv_sync_count(LvVault *v, int i, long long views, const char *last, long long likes, const char *last_like, double secs) {
+  LvView *w = row_for(v, &v->items[i]);
+  w->views = w->views + views < 0 ? 0 : w->views + views;
+  w->likes = w->likes + likes < 0 ? 0 : w->likes + likes;
+  if (isfinite(secs)) w->seconds = w->seconds + secs < 0 ? 0 : w->seconds + secs;
+  if (last) later(v, &w->last, last);
+  if (last_like) later(v, &w->last_like, last_like);
+  v->views_dirty = 1;
+}
+int lv_sync_uncount(LvVault *v, const char *const *ids, int n) {
+  if (!n || !v->nviews) return 0;
+  Map gone = map_new(n);
+  int *to = malloc((size_t)v->nviews * sizeof *to), w = 0;
+  if (!to || !gone.cap) { free(to); map_free(&gone); return -1; }
+  for (int k = 0; k < n; k++) map_put(&gone, ids[k], "");
+  for (int k = 0; k < v->nviews; k++) {
+    if (map_get(&gone, v->views[k].id)) { to[k] = -1; continue; }
+    to[k] = w;
+    v->views[w++] = v->views[k];
+  }
+  const int out = v->nviews - w;
+  for (int i = 0; out && i < v->n; i++) if (v->items[i].view >= 0) v->hot[i].view = v->items[i].view = to[v->items[i].view];
+  v->nviews = w;
+  if (out) v->views_dirty = 1;
+  map_free(&gone);
+  free(to);
+  return out;
+}
+// (rows of the edits' log that aren't on the card yet: with the item's new id. 0: no memory for it, they're as they were)
+static int pending_renamed(const char *id, const char *nid) {
+  if (!pend_edits.s || !strstr(pend_edits.s, id)) return 1;
+  Buf b = {0};
+  const size_t l = strlen(id);
+  for (const char *p = pend_edits.s, *e; *p; p = e) { // ("\r\nid,column,value,at" each; a value may have line ends in it, in quotes)
+    int quoted = 0;
+    for (e = p + 2; *e && (quoted || *e != '\r'); e++) if (*e == '"') quoted ^= 1;
+    if (!strncmp(p + 2, id, l) && p[2 + l] == ',') { bput(&b, p, 2); bstr(&b, nid); bput(&b, p + 2 + l, (size_t)(e - p) - 2 - l); }
+    else bput(&b, p, (size_t)(e - p));
+  }
+  if (b.bad || !b.s) { free(b.s); return 0; }
+  free(pend_edits.s);
+  pend_edits = b;
+  return 1;
+}
+int lv_vault_renumber(LvVault *v, int i, const LvNumber *to, const char *path) {
+  LvItem *it = &v->items[i];
+  const char *const names[6] = {"id", "uid", "file", "thumb", "preview_id", "stream_id"}, *const val[6] = {to->id, to->uid, to->file, to->thumb, to->clip, to->stream};
+  size_t need = path ? strlen(path) + 1 : 0;
+  for (int k = 0; k < 6; k++) need += val[k] ? strlen(val[k]) + 1 : 0;
+  if (!row_whole(v, i, v->nhead) || !arena_room(&v->arena, need) || !pending_renamed(it->id, to->id)) return -1;
+  for (int k = 0; k < 6; k++) {
+    const int c = val[k] ? head_col(v, names[k]) : -1;
+    if (c >= 0) cell_is(v, i, c, arena_dup(&v->arena, val[k]), -1);
+  }
+  if (path) it->path = arena_dup(&v->arena, path);
+  if (it->view >= 0) { v->views[it->view].id = it->id; v->views[it->view].uid = it->uid; v->views_dirty = 1; }
+  const long no = strtol(it->uid, NULL, 10);
+  if (no > v->top) v->top = no;
+  v->index_dirty = 1;
+  lv_vault_moved(v);
   return 0;
 }
 

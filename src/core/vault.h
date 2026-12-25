@@ -164,6 +164,18 @@ void lv_trash_lines(const char *root, char *lines); // (lv_vault_remove's list: 
 extern volatile int lv_trash_left, lv_trash_good; // (lv_trash_lines at work: the files still to go; 1: deleted, not moved)
 char *lv_index_csv(const LvVault *v); // (malloc'd)
 
+// What a sync with Google Drive brings into a vault that's open (lists_card.h). Nothing of it is noted in the sync logs:
+// both sides know of it. -1: no memory for it, and nothing's changed.
+int lv_sync_columns(LvVault *v, char **head, int n); // (columns this one hasn't had, on its end: 1, 0 none)
+int lv_sync_cell(LvVault *v, int i, const char *column, const char *was, const char *now); // (1; 0: it isn't as it was any more, or there's no such column)
+int lv_sync_item(LvVault *v, char **head, int nhead, char **row, int ncells, const char *path, long long bytes); // (a row of another list: the item's place. path NULL: its file isn't here yet)
+int lv_sync_path(LvVault *v, int i, const char *path, long long bytes); // (its file is here now, or is called this now)
+void lv_sync_count(LvVault *v, int i, long long views, const char *last, long long likes, const char *last_like, double secs); // (so many more, or fewer)
+int lv_sync_uncount(LvVault *v, const char *const *ids, int n); // (rows of counts that are nobody's any more, out: how many)
+// Another number for an item: its id, its uid and the cells with it in them (NULL: as they are); path: its file, as it's called then
+typedef struct { const char *id, *uid, *file, *thumb, *clip, *stream; } LvNumber;
+int lv_vault_renumber(LvVault *v, int i, const LvNumber *to, const char *path);
+
 // After a sync with Google Drive: "index (from Drive).csv", "views (from Drive).csv" and the logs' copies
 // folded in, as the PC's merge_conflicts (vaultsync.rs) does: deleted items stay out, each detail takes
 // the change made last, an item numbered like a different one of ours gets a new number, counts take

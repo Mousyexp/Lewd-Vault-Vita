@@ -45,6 +45,7 @@ void lv_fold_free(LvFolded *f);
 // The new numbers into the lists themselves, each malloc'd: for a vault that isn't open. 0, or -1 (as they were)
 int lv_fold_renumber(char *text[LV_LISTS], const LvRenum *r, int n);
 long lv_fold_next(const char *state); // (state.json's number for the next item; 0: it has none)
+char *lv_fold_with_next(const char *state, long next); // (state.json with that one, all else in it as it was; malloc'd. state NULL: a new one)
 // The highest number these lists name, of an item there is or was; 0 none. (Any may be NULL)
 long lv_fold_top(const char *const text[LV_LISTS]);
 // 0: each of them is a vault's list, or NULL. -2: one isn't; -1: no memory to look
@@ -69,7 +70,7 @@ typedef struct {
   char **path;                // (each one's file, malloc'd; NULL: it isn't here (yet). Whoever asked for this puts them in)
   long long *bytes;           // (and its size)
   const char **gone; int ngone;
-  const char **uncount; int nuncount; // (rows of counts that go: they're nobody's any more)
+  const char **uncount; int nuncount; // (rows of counts that go, before items and counts come: they're nobody's any more)
 } LvTake;
 int lv_take_make(LvTake *t, const char *from, const char *to, const char *vfrom, const char *vto); // (0, or -1. to NULL: nothing)
 void lv_take_free(LvTake *t);

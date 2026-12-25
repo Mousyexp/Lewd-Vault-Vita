@@ -692,7 +692,7 @@ static void fold_edits(Fold *f, LvFolded *out) {
   if (!f->oom) out->text[LV_EDITS] = !*here && a->c.nrows ? again(f, o) : !*there && b->c.nrows ? again(f, t) : text_of(f);
   heads_free(&f->H);
 }
-static char *with_next(const char *s, long next) { // (state.json with this number for the next item; whatever else is in it stays. NULL: no memory)
+char *lv_fold_with_next(const char *s, long next) { // (state.json with this number for the next item; whatever else is in it stays. NULL: no memory)
   const char *k = s ? strstr(s, "\"nextUid\"") : NULL, *e = k ? strchr(k, ':') : NULL;
   const size_t l = (s ? strlen(s) : 0) + 48;
   char *n = malloc(l);
@@ -712,7 +712,7 @@ static void fold_state(Fold *f, LvFolded *out) {
   out->here[LV_STATE] = no != need;
   out->there[LV_STATE] = nt != need;
   if (next_of(s) == need) { out->text[LV_STATE] = again(f, s); return; }
-  if (!(out->text[LV_STATE] = with_next(s, need))) f->oom = 1;
+  if (!(out->text[LV_STATE] = lv_fold_with_next(s, need))) f->oom = 1;
 }
 
 // ---------- all of it ----------
@@ -797,7 +797,7 @@ int lv_fold_renumber(char *text[LV_LISTS], const LvRenum *m, int n) {
   // (and none of them is given to a new item)
   long top = 0;
   for (int k = 0; k < n; k++) if (number_of(m[k].nuid) > top) top = number_of(m[k].nuid);
-  char *state = !bad && top >= next_of(text[LV_STATE]) ? with_next(text[LV_STATE], top + 1) : NULL;
+  char *state = !bad && top >= next_of(text[LV_STATE]) ? lv_fold_with_next(text[LV_STATE], top + 1) : NULL;
   bad |= !state && top >= next_of(text[LV_STATE]);
   for (int l = 0; l < 3; l++) {
     if (bad) free(done[l]); else if (done[l]) { free(text[LISTS[l]]); text[LISTS[l]] = done[l]; }
@@ -917,7 +917,12 @@ int lv_take_make(LvTake *t, const char *from, const char *to, const char *vfrom,
   for (int r = 1; !bad && r < vb.c.nrows; r++) {
     const char *id = vget(&vb, r, V_ID);
     if (!*id || smap_get(&vb.ids, id) != r) continue;
-    const int q = smap_get(&va.ids, id);
+    int q = smap_get(&va.ids, id);
+    if (q >= 0 && row_of(&a, id) < 0) { // (what's left of another item's that had this number and was deleted)
+      const char **p = PUSH(uncount, nuncount);
+      if (p) *p = id;
+      q = -1;
+    }
     if (q >= 0 && vsame(&va, q, &vb, r)) continue;
     LvTakeCount *c = PUSH(count, ncount);
     if (c) *c = (LvTakeCount){id, vget(&vb, r, V_UID), vget(&vb, r, V_LAST), vget(&vb, r, V_LASTLIKE), (long long)(vnum(&vb, r, V_VIEWS) - vnum(&va, q, V_VIEWS)),

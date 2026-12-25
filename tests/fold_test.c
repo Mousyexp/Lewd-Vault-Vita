@@ -14,6 +14,13 @@ static void *t_calloc(size_t n, size_t s) { if (fail_at && ++asked == fail_at) r
 static void *t_realloc(void *o, size_t n) { if (fail_at && ++asked == fail_at) return NULL; void *p = realloc(o, n); live += p && !o; return p; }
 static char *t_strdup(const char *s) { char *p = t_malloc(strlen(s) + 1); return p ? strcpy(p, s) : NULL; }
 static void t_free(void *p) { live -= p != NULL; free(p); }
+#include "../src/core/lvcrypt.h"
+static int card_at, card_n, card_off; // (the change of the card that fails, 0: none; and all after it: its power's gone)
+static int card_no(void) { return card_at && (++card_n == card_at || (card_off && card_n > card_at)); }
+static int t_rename(const char *a, const char *b) { return card_no() ? -1 : rename(a, b); }
+static int t_write_all(const char *p, const uint8_t *key, const void *d, size_t n) { return card_no() ? -1 : lv_write_all(p, key, d, n); }
+#define rename t_rename
+#define lv_write_all t_write_all
 #define malloc t_malloc
 #define calloc t_calloc
 #define realloc t_realloc
@@ -25,6 +32,17 @@ static void t_free(void *p) { live -= p != NULL; free(p); }
 #define cell cell_in // (each has one of its own)
 #include "../src/core/vault.c"
 #undef cell
+#define put_text card_put
+#define col_of card_col
+#define is_there card_there
+#define text_of card_text
+#include "../src/core/lists_card.c"
+#undef put_text
+#undef col_of
+#undef is_there
+#undef text_of
+#undef rename
+#undef lv_write_all
 #undef malloc
 #undef calloc
 #undef realloc
@@ -381,7 +399,7 @@ static void sync_(Dev *d, int cut) {
   LvFolded o;
   char *was[2] = {d->was[0], d->was[1]};
   // (first of all: no new item gets a number that a file has there, whose row may come later)
-  if (top_file(&drive_f) >= next_of(d->t[LV_STATE])) put_text(&d->t[LV_STATE], with_next(d->t[LV_STATE], top_file(&drive_f) + 1));
+  if (top_file(&drive_f) >= next_of(d->t[LV_STATE])) put_text(&d->t[LV_STATE], lv_fold_with_next(d->t[LV_STATE], top_file(&drive_f) + 1));
   TELL("sync, cut %d%s", cut, d->half ? ", after one cut short" : "");
   tell_views("our views", d->t[1]); tell_views("Drive's", drive_t[1]); tell_views("as they were", d->half ? d->half_ours[1] : d->was[1]);
   tell_list("ours", d->t[0]); tell_list("Drive's", drive_t[0]); tell_list("as it was", d->half ? d->half_ours[0] : d->was[0]);
@@ -534,7 +552,7 @@ static int r_file(void *u, const char *rel, const char *uid) {
 static int r_raise(void *u, long next) {
   Run *r = u;
   if (ends(r)) return -1;
-  if (next > next_of(r->d->t[LV_STATE])) put_text(&r->d->t[LV_STATE], with_next(r->d->t[LV_STATE], next));
+  if (next > next_of(r->d->t[LV_STATE])) put_text(&r->d->t[LV_STATE], lv_fold_with_next(r->d->t[LV_STATE], next));
   return 0;
 }
 // (a renaming that was cut short: back with those whose items don't have their new numbers. "new id\x01from\x01to\n" each)
@@ -610,10 +628,15 @@ static int r_ours(void *u, char *t[LV_LISTS]) {
   for (int k = 0; k < LV_LISTS; k++) t[k] = r->d->t[k] ? t_strdup(r->d->t[k]) : NULL;
   return ends(r) ? -1 : 0;
 }
+static void box_renumber(const Dev *before, char *const t[LV_LISTS], const LvRenum *r, int n, const Dev *after);
 static int r_renumber(void *u, const LvRenum *m, int n) {
   Run *r = u;
   Dev *d = r->d;
   if (ends(r)) return -1;
+  static Dev before;
+  for (int k = 0; k < LV_LISTS; k++) free(before.t[k]); // (not counted with what's made up here)
+  before = *d;
+  for (int k = 0; k < LV_LISTS; k++) before.t[k] = d->t[k] ? strdup(d->t[k]) : NULL;
   // (those that are as they were)
   static LvRenum now[MOST];
   static char all[MOST * 300];
@@ -633,7 +656,7 @@ static int r_renumber(void *u, const LvRenum *m, int n) {
     own_move(d, &m[k], mv, sizeof mv);
     for (const char *q = mv; *q; q = strchr(q, '\n') + 1) sprintf(all + strlen(all), "%s\x01%.*s", m[k].nid, (int)(strchr(q, '\n') + 1 - q), q);
   }
-  put_text(&d->t[LV_STATE], with_next(d->t[LV_STATE], next)); // (they're taken)
+  put_text(&d->t[LV_STATE], lv_fold_with_next(d->t[LV_STATE], next)); // (they're taken)
   put_text(&d->moving, t_strdup(all));
   if (r->left && --r->left == 0) return r->over = 1, -1;
   int left = 1;
@@ -676,6 +699,7 @@ static int r_renumber(void *u, const LvRenum *m, int n) {
   }
   if (r->over) return -1;
   put_text(&d->moving, NULL);
+  if (!within) box_renumber(&before, before.t, m, n, d);
   return 0;
 }
 static int says_the_same(int k, const char *a, const char *b) { // (whatever the order)
@@ -710,6 +734,13 @@ static char *index_with(const char *cur, const LvTake *t) {
 static char *views_with(const char *cur, const LvTake *t, const char *index) {
   LvCsv c;
   char *s = t_strdup(cur ? cur : VH);
+  for (int k = 0; k < t->nuncount; k++) { // (a deleted one's go with it)
+    lv_csv_parse(s, &c);
+    int w = 0;
+    for (int r = 0; r < c.nrows; r++) if (!r || strcmp(c.rows[r][0], t->uncount[k])) { c.rows[w] = c.rows[r]; c.ncells[w++] = c.ncells[r]; }
+    put_text(&s, lv_csv_text(c.rows, c.ncells, w));
+    lv_csv_free(&c);
+  }
   for (int k = 0; k < t->ncount; k++) {
     const LvTakeCount *m = &t->count[k];
     char id[60];
@@ -729,13 +760,6 @@ static char *views_with(const char *cur, const LvTake *t, const char *index) {
     }
     lv_csv_free(&c);
   }
-  for (int k = 0; k < t->nuncount; k++) { // (a deleted one's go with it)
-    lv_csv_parse(s, &c);
-    int w = 0;
-    for (int r = 0; r < c.nrows; r++) if (!r || strcmp(c.rows[r][0], t->uncount[k])) { c.rows[w] = c.rows[r]; c.ncells[w++] = c.ncells[r]; }
-    put_text(&s, lv_csv_text(c.rows, c.ncells, w));
-    lv_csv_free(&c);
-  }
   return s;
 }
 static void put_log(Dev *d, int k, const char *ours, char *merged) { // (and what was added to ours since)
@@ -747,6 +771,270 @@ static void put_log(Dev *d, int k, const char *ours, char *merged) { // (and wha
   t_free(merged);
   put_text(&d->t[k], s);
 }
+// ---- the same by the app's own code (src/core/lists_card.c), on a real folder, with the vault closed or open in an app ----
+static char box[200]; // (the folder. Empty: not wanted)
+static long boxed;
+static void box_empty(const char *dir, int depth) {
+  DIR *d = opendir(dir);
+  for (struct dirent *e; d && (e = readdir(d));) {
+    char p[700];
+    if (e->d_name[0] == '.' && (!e->d_name[1] || e->d_name[1] == '.')) continue;
+    snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+    if (remove(p) != 0) box_empty(p, depth + 1);
+  }
+  if (d) closedir(d);
+  if (depth) remove(dir);
+}
+static void box_put(const char *rel, const char *text) {
+  char p[700];
+  snprintf(p, sizeof p, "%s/%s", box, rel);
+  for (char *s = p + strlen(box) + 1; (s = strchr(s, '/')); *s++ = '/') { *s = 0; mkdir(p, 0777); }
+  FILE *f = fopen(p, "wb");
+  if (f) { fputs(text, f); fclose(f); }
+}
+static char *box_get(const char *rel) { char p[700]; snprintf(p, sizeof p, "%s/%s", box, rel); return (char *)lv_read_all(p, NULL, NULL); }
+static void box_is(const Dev *d, char *const t[LV_LISTS]) {
+  box_empty(box, 0);
+  char g[16];
+  for (int k = 0; k < d->files.n; k++) { sprintf(g, "%d", d->files.f[k].g); box_put(d->files.f[k].path, g); }
+  for (int k = 0; k < LV_LISTS; k++) if (t[k]) box_put(LV_LIST[k], t[k]);
+}
+typedef struct { LvVault v; int open, busy; char edited[40]; int saved; } App; // (busy: something's done in it meanwhile)
+static int app_hold(void *u, int on) { (void)on; return ((App *)u)->open; }
+static int app_flush(void *u) {
+  App *a = u;
+  if (!a->open) return 0;
+  int r = lv_vault_flush_logs(&a->v) | lv_vault_save_index(&a->v);
+  if (a->v.views_dirty) r |= lv_vault_save_views(&a->v);
+  if (!r) a->v.views_dirty = 0;
+  return r;
+}
+static int app_step(void *u, int (*f)(void *a, LvVault *v), void *x) {
+  App *a = u;
+  if (!a->open) return 1;
+  while (!f(x, &a->v)) {
+    if (!a->busy || rnd(4) || !a->v.n) continue;
+    const LvItem *it = &a->v.items[rnd((unsigned)a->v.n)];
+    if (!a->edited[0]) { snprintf(a->edited, sizeof a->edited, "%s", it->id); lv_item_set(&a->v, (int)(it - a->v.items), "original_name", "Meanwhile"); }
+    else if (!a->saved && a->v.nhead == 21) {
+      char id[40], *row[21]; for (int k = 0; k < 21; k++) row[k] = (char *)"";
+      sprintf(id, "item-%06ld", a->v.top + 500); row[0] = id; row[1] = id + 5; row[2] = (char *)"later.jpg"; row[4] = (char *)"Other"; row[5] = (char *)"image"; row[20] = (char *)"/9999";
+      a->saved = lv_sync_item(&a->v, a->v.head, 21, row, 21, NULL, 0) >= 0;
+    }
+  }
+  return 0;
+}
+static int app_room(void *u, int n) { (void)u; (void)n; return 1; }
+static void app_news(void *u, int what, int i, const char *was) {
+  const App *a = u;
+  CHECK(what >= LV_GREW && what <= LV_CHANGED && i >= -1 && i < a->v.n && (what == LV_NUMBERED) == (was != NULL), "what the app's told (%d, %d)", what, i);
+}
+static const char *box_where(void *u, const char *rel, const char *uid, long long *bytes) {
+  const Dev *d = u;
+  int f = find_file(&d->files, rel);
+  if (f < 0) f = find_uid(&d->files, uid);
+  if (f >= 0 && bytes) *bytes = d->files.f[f].g + 7;
+  return f >= 0 ? d->files.f[f].path : NULL;
+}
+static const char *said(const char *s) { return s ? s : "(none)"; }
+// (the vault in memory is what it'd be if it were read from the card now)
+static void same_vault(const LvVault *a) {
+  LvVault b;
+  const char *why;
+  lv_vault_init(&b, box);
+  CHECK(lv_vault_load(&b, &why) == 0, "the vault opens");
+  CHECK(a->n == b.n && a->ncats >= b.ncats && a->top >= b.top, "as many items (%d, read anew %d)", a->n, b.n);
+  LvIds ids = {0};
+  for (int i = 0; i < a->n; i++) {
+    const LvItem *x = &a->items[i];
+    const int j = lv_ids_find(&ids, &b, x->id);
+    CHECK(j >= 0, "%s is on the card too", x->id);
+    if (j < 0) continue;
+    const LvItem *y = &b.items[j];
+    const char *const f[14][2] = {{x->uid, y->uid}, {x->file, y->file}, {x->name, y->name}, {x->category, y->category}, {x->kind, y->kind}, {x->added, y->added}, {x->preview_id, y->preview_id},
+                                  {x->thumb, y->thumb}, {x->collection, y->collection}, {x->tags, y->tags}, {x->source, y->source}, {said(x->path), said(y->path)}, {a->cats[a->hot[i].cat], b.cats[b.hot[j].cat]}, {x->id, y->id}};
+    for (int k = 0; k < 14; k++) CHECK(!strcmp(f[k][0], f[k][1]), "%s: field %d is \"%s\", read anew \"%s\"", x->id, k, f[k][0], f[k][1]);
+    LvHot h = a->hot[i], g = b.hot[j];
+    h.view = g.view = 0; h.cat = g.cat = 0; h.news = g.news = 0; h.found = g.found = 0; h.left = g.left = 0;
+    CHECK(h.added == g.added && h.src == g.src && h.shape == g.shape && h.kind == g.kind && h.quality == g.quality && h.nsfw == g.nsfw && h.page == g.page, "%s: what's kept of it apart", x->id);
+    CHECK(x->nsfw == y->nsfw && x->quality == y->quality && x->width == y->width && x->height == y->height && x->duration == y->duration && x->cover == y->cover, "%s: its numbers", x->id);
+    CHECK(x->view == a->hot[i].view && (x->view < 0 || !strcmp(a->views[x->view].id, x->id)), "%s has its own counts", x->id);
+    CHECK(lv_views_of(a, x) == lv_views_of(&b, y) && lv_likes_of(a, x) == lv_likes_of(&b, y), "%s: %lld views, read anew %lld", x->id, lv_views_of(a, x), lv_views_of(&b, y));
+  }
+  for (int c = 0; c < a->ncats; c++) { int n = 0; for (int i = 0; i < a->n; i++) n += a->hot[i].cat == c; CHECK(n == a->cat_counts[c], "%s: %d items, counted %d", a->cats[c], n, a->cat_counts[c]); }
+  lv_ids_free(&ids);
+  lv_vault_free(&b);
+}
+static int says_the_same(int k, const char *a, const char *b);
+static int box_open(App *a, int how) { // (how: 0 closed, 1 open, 2 open and used)
+  const char *why = NULL;
+  memset(a, 0, sizeof *a);
+  lv_vault_init(&a->v, box);
+  a->busy = how == 2;
+  return a->open = how && lv_vault_load(&a->v, &why) == 0;
+}
+static void box_over(App *a, const Dev *d, char *const want[LV_LISTS], const char *what) {
+  if (a->open) CHECK(app_flush(a) == 0, "written");
+  char *got[LV_LISTS];
+  for (int k = 0; k < LV_LISTS; k++) got[k] = box_get(LV_LIST[k]);
+  if (!a->edited[0] && !a->saved)
+    for (int k = 0; k < LV_LISTS; k++) CHECK(k == LV_STATE ? next_of(got[k]) >= next_of(want[k]) : says_the_same(k, want[k], got[k]), "%s: %s by the app's own code%s: %s\n%s", what, LV_LIST[k], a->open ? ", open" : "", said(got[k]), said(want[k]));
+  if (a->open) same_vault(&a->v);
+  if (a->edited[0] && got[LV_INDEX]) { // (what was done meanwhile is there still, unless it was deleted)
+    char id[48];
+    sprintf(id, "%s,", a->edited);
+    CHECK(!strstr(got[LV_INDEX], id) || !strcmp(at(got[LV_INDEX], a->edited, "original_name"), "Meanwhile"), "%s: an edit meanwhile stays (%s)", what, a->edited);
+    CHECK(!strstr(got[LV_INDEX], id) || (got[LV_EDITS] && strstr(got[LV_EDITS], "Meanwhile")), "%s: and it's in the log", what);
+  }
+  if (a->saved) CHECK(got[LV_INDEX] && strstr(got[LV_INDEX], "later.jpg"), "%s: one saved meanwhile stays", what);
+  for (int k = 0; k < d->files.n; k++) { // (each file's where the made-up device has it, and whose it was)
+    char *g = box_get(d->files.f[k].path);
+    CHECK(g && atoi(g) == d->files.f[k].g, "%s: %s is %s, not %d", what, d->files.f[k].path, said(g), d->files.f[k].g);
+    t_free(g);
+  }
+  for (int k = 0; k < LV_LISTS; k++) t_free(got[k]);
+  if (a->open) lv_vault_free(&a->v);
+  boxed++;
+}
+static void box_take(const Dev *before, char *const ours[LV_LISTS], const LvFolded *to, char *const want[LV_LISTS]) {
+  if (!box[0]) return;
+  const long live0 = live; // (some of it's asked for elsewhere: the memory checker looks after that)
+  box_is(before, ours);
+  App a;
+  box_open(&a, boxed % 3);
+  const LvHost h = {&a, app_hold, app_flush, app_step, app_room, app_news};
+  LvCard c = {.host = &h};
+  strcpy(c.root, box);
+  CHECK(lv_card_take(&c, ours, to, box_where, (void *)before) == 0, "taken in by the app's own code");
+  box_over(&a, before, want, "taken");
+  live = live0;
+}
+static void box_renumber(const Dev *before, char *const t[LV_LISTS], const LvRenum *r, int n, const Dev *after) {
+  if (!box[0]) return;
+  const long live0 = live;
+  box_is(before, t);
+  App a;
+  box_open(&a, boxed % 3 == 1 ? 1 : 0);
+  const LvHost h = {&a, app_hold, app_flush, app_step, app_room, app_news};
+  LvCard c = {.host = &h};
+  strcpy(c.root, box);
+  CHECK(lv_card_renumber(&c, r, n, box_where, NULL, (void *)before) == 0, "new numbers by the app's own code");
+  char *left = box_get(NUMBERS);
+  CHECK(!left, "nothing's left to be done");
+  t_free(left);
+  box_over(&a, after, after->t, "renumbered");
+  live = live0;
+}
+// (what's on the card as the app's opened again: every item has its own file, whatever was cut short)
+static void box_whole(const char *what, int k, int items) {
+  LvVault v;
+  const char *why;
+  CHECK(lv_card_mend(box, NULL) == 0, "%s %d: mended", what, k);
+  lv_vault_init(&v, box);
+  CHECK(lv_vault_load(&v, &why) == 0 && v.n >= items, "%s %d: it opens (%d items)", what, k, v.n);
+  for (int i = 0; i < v.n; i++) {
+    const LvItem *it = &v.items[i];
+    char *g = it->path ? (char *)lv_read_all(it->path, NULL, NULL) : NULL;
+    CHECK((!g && !strcmp(it->tags, "theirs")) || (g && atoi(g) == atoi(it->source + 1)), "%s %d: %s has its own file (%s, %s: %s)", what, k, it->id, it->file, said(it->path), said(g));
+    t_free(g);
+  }
+  lv_vault_free(&v);
+}
+// New numbers and what's new from Drive, broken off at every change of the card and every bit of memory
+static void box_breaks(void) {
+  if (!box[0]) return;
+  static char a[6000], b[6000], r[8][500];
+  static Dev d;
+  memset(&d, 0, sizeof d);
+  const char *cats[5] = {"Photos", "Clips", "Photos", "Photos", "Clips"};
+  strcpy(a, IH); strcpy(b, IH);
+  for (int k = 0; k < 5; k++) { // (five of ours, numbers 1 to 5; three of theirs with 1 to 3)
+    row(r[0], k + 1, "ours", cats[k], 1, "2026-12-01", "ours");
+    char *s = strstr(r[0], "\r\n"); sprintf(s, "\r\n");
+    strcat(a, r[0]);
+    if (k < 3) { row(r[0], k + 1, "theirs", cats[k], 2, "2026-12-02", "theirs"); strcat(b, r[0]); }
+  }
+  LvCsv c;
+  lv_csv_parse(a, &c);
+  for (int k = 1; k <= 5; k++) { char *g = malloc(8); sprintf(g, "/%d", k); c.rows[k][20] = g; }
+  char *ours[LV_LISTS] = {0}, *theirs[LV_LISTS] = {0};
+  ours[LV_INDEX] = lv_csv_text(c.rows, c.ncells, c.nrows);
+  for (int k = 1; k <= 5; k++) {
+    char p[200];
+    sprintf(p, "%s/%s", k == 2 ? "Elsewhere" : c.rows[k][4], c.rows[k][2]); // (one's in another folder than its category's)
+    add_file(&d.files, p, k);
+    free(c.rows[k][20]);
+  }
+  lv_csv_free(&c);
+  theirs[LV_INDEX] = t_strdup(b);
+  ours[LV_STATE] = t_strdup("{\"nextUid\":6}"); theirs[LV_STATE] = t_strdup("{\"nextUid\":4}");
+  ours[LV_VIEWS] = t_strdup(VH "item-000001,000001,3,2026-12-03T00:00:00.000Z,0,,\r\n"); theirs[LV_VIEWS] = t_strdup(VH "item-000001,000001,2,2026-12-02T00:00:00.000Z,0,,\r\n");
+  ours[LV_EDITS] = t_strdup(EH "item-000001,tags,ours,2026-12-03T00:00:00.000Z\r\n"); theirs[LV_DELETED] = t_strdup(DH "item-000044,000044,2026-12-02T00:00:00.000Z\r\n");
+  int both = FOLD_HERE | FOLD_THERE;
+  LvFoldIn in = {.synced = 1, .file = all_known, .u = &both, .top = 5};
+  for (int k = 0; k < LV_LISTS; k++) { in.ours[k] = ours[k]; in.theirs[k] = theirs[k]; }
+  LvFolded f, g;
+  CHECK(lv_fold(&in, &f) == 0 && f.nnum == 3, "three get new numbers (%d)", f.nnum);
+  int points = 0;
+  for (int how = 0; how < 6; how++) { // (the vault closed, open; a change of the card fails, all from there on do, there's no memory)
+    const int open = how & 1;
+    for (int k = 1; k < 4000; k++) {
+      App app;
+      box_is(&d, ours);
+      box_open(&app, open);
+      const LvHost h = {&app, app_hold, app_flush, app_step, app_room, app_news};
+      LvCard card = {.host = &h};
+      strcpy(card.root, box);
+      card_n = 0; asked = 0;
+      if (how < 4) { card_at = k; card_off = how >= 2; } else fail_at = k;
+      const int q = lv_card_renumber(&card, f.num, f.nnum, box_where, NULL, &d);
+      const int over = how < 4 ? card_n < card_at : asked < fail_at;
+      fail_at = 0;
+      if (!card_off) card_at = 0;
+      if (app.open) { if (!card_off) CHECK(app_flush(&app) == 0, "written"); if (!card_off && (q == 0 || how < 4)) same_vault(&app.v); lv_vault_free(&app.v); }
+      card_at = 0;
+      CHECK(q == 0 || !over, "%d, %d: done", how, k);
+      box_whole("new numbers", how * 10000 + k, 5);
+      points++;
+      if (over) break;
+    }
+  }
+  // (then theirs come: from there on, with those numbers)
+  for (int k = 0; k < LV_LISTS; k++) in.ours[k] = ours[k];
+  char *now[LV_LISTS];
+  for (int k = 0; k < LV_LISTS; k++) now[k] = ours[k] ? t_strdup(ours[k]) : NULL;
+  CHECK(lv_fold_renumber(now, f.num, f.nnum) == 0, "renumbered");
+  Dev e = d;
+  for (int k = 0; k < f.nnum; k++) { char mv[900], from[200], to[200]; own_move(&d, &f.num[k], mv, sizeof mv); sscanf(mv, "%199[^\x01]\x01%199[^\n]", from, to); strcpy(e.files.f[find_file(&d.files, from)].path, to); }
+  for (int k = 0; k < LV_LISTS; k++) in.ours[k] = now[k];
+  CHECK(lv_fold(&in, &g) == 0 && !g.nnum && g.added == 3, "three come (%d)", g.added);
+  for (int how = 0; how < 6; how++) {
+    const int open = how & 1;
+    for (int k = 1; k < 4000; k++) {
+      App app;
+      box_is(&e, now);
+      box_open(&app, open);
+      const LvHost h = {&app, app_hold, app_flush, app_step, app_room, app_news};
+      LvCard card = {.host = &h};
+      strcpy(card.root, box);
+      card_n = 0; asked = 0;
+      if (how < 4) { card_at = k; card_off = how >= 2; } else fail_at = k;
+      const int q = lv_card_take(&card, now, &g, box_where, &e);
+      const int over = how < 4 ? card_n < card_at : asked < fail_at;
+      fail_at = 0;
+      if (!card_off) card_at = 0;
+      if (app.open) { if (!card_off) { CHECK(app_flush(&app) == 0, "written"); same_vault(&app.v); } lv_vault_free(&app.v); }
+      card_at = 0;
+      CHECK(q == 0 || !over, "%d, %d: done", how, k);
+      box_whole("taken", how * 10000 + k, 5);
+      points++;
+      if (over) break;
+    }
+  }
+  CHECK(points > 100, "broken off %d times", points);
+  lv_fold_free(&f); lv_fold_free(&g);
+  for (int k = 0; k < LV_LISTS; k++) { t_free(ours[k]); t_free(theirs[k]); t_free(now[k]); }
+}
 static int r_take(void *u, char *const ours[LV_LISTS], const LvFolded *to) {
   Run *r = u;
   Dev *d = r->d;
@@ -754,6 +1042,8 @@ static int r_take(void *u, char *const ours[LV_LISTS], const LvFolded *to) {
   LvTake t;
   char *s = NULL;
   const int as_it_was = d->t[LV_INDEX] && ours[LV_INDEX] && !strcmp(d->t[LV_INDEX], ours[LV_INDEX]);
+  int all_as_was = !within;
+  for (int k = 0; k < LV_LISTS; k++) all_as_was &= d->t[k] && ours[k] ? !strcmp(d->t[k], ours[k]) : !d->t[k] && !ours[k];
 #define CUT if (r->over || (r->left && --r->left == 0)) { r->over = 1; lv_take_free(&t); return -1; }
   CHECK(lv_take_make(&t, ours[LV_INDEX], to->text[LV_INDEX], ours[LV_VIEWS], to->text[LV_VIEWS]) == 0, "steps");
   CHECK(t.nadd == to->added && t.ngone == to->gone, "steps: %d rows to add (%d), %d gone (%d)", t.nadd, to->added, t.ngone, to->gone);
@@ -774,10 +1064,11 @@ static int r_take(void *u, char *const ours[LV_LISTS], const LvFolded *to) {
   CUT
   if (to->here[LV_VIEWS]) put_text(&d->t[LV_VIEWS], views_with(d->t[LV_VIEWS], &t, d->t[LV_INDEX]));
   CUT
-  if (to->here[LV_STATE] && next_of(to->text[LV_STATE]) > next_of(d->t[LV_STATE])) put_text(&d->t[LV_STATE], with_next(d->t[LV_STATE] ? d->t[LV_STATE] : to->text[LV_STATE], next_of(to->text[LV_STATE])));
+  if (to->here[LV_STATE] && next_of(to->text[LV_STATE]) > next_of(d->t[LV_STATE])) put_text(&d->t[LV_STATE], lv_fold_with_next(d->t[LV_STATE] ? d->t[LV_STATE] : to->text[LV_STATE], next_of(to->text[LV_STATE])));
   CUT
 #undef CUT
   lv_take_free(&t);
+  if (all_as_was) box_take(d, ours, to, d->t);
   return ends(r) ? -1 : 0;
 }
 static int r_theirs(void *u, char md5[LV_LISTS][33]) {
@@ -1139,8 +1430,14 @@ static void real_ones(const char *fixtures) {
   }
 }
 
+static void box_away(void) { box_empty(box, 0); remove(box); }
 int main(int argc, char **argv) {
   talk = getenv("LV_TALK") != NULL;
+  if (!getenv("LV_NO_BOX")) {
+    snprintf(box, sizeof box, "%s/lv-fold-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
+    mkdir(box, 0777);
+    atexit(box_away);
+  }
   if (argc == 3) { // (from this seed to that one; LV_DAYS: "days devices cuts", all of them so)
     int n = 0, devs = 0, cuts = 0;
     if (getenv("LV_DAYS")) sscanf(getenv("LV_DAYS"), "%d %d %d", &n, &devs, &cuts);
@@ -1151,9 +1448,10 @@ int main(int argc, char **argv) {
   if (argc > 3) { days(atoi(argv[1]), atoi(argv[2]), atoi(argv[3]), argc > 4 ? (unsigned)atoi(argv[4]) : 1); printf("%d failed\n", bad); return bad != 0; }
   rules();
   no_memory();
+  box_breaks();
   if (argc > 1) real_ones(argv[1]);
   for (unsigned k = 1; k <= (getenv("LV_ALL") ? 20000 : 72) && !bad; k++) days(4 + (int)(k % (getenv("LV_ALL") ? 40 : 9)), 1 + (int)(k % 4), k % 3 == 0, k);
   if (bad) { printf("fold: %d of %d FAILED\n", bad, tests); return 1; }
-  printf("fold: ok (%d checks)\n", tests);
+  printf("fold: ok (%d checks, %ld of them on a real folder)\n", tests, boxed);
   return 0;
 }
