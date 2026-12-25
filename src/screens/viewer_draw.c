@@ -631,7 +631,7 @@ static void draw_viewer(void) {
 #undef LIT
     if (ready) {
       static const Rect at[E_N] = {{W - 400, H - 300 + 16, 110, 40}, {W - 190, H - 300 + 14, 170, 104}, {W - 400, H - 300 + 62, 0, 28}, {W - 400, H - 300 + 128, 100, 28}, {W - 292, H - 300 + 128, 90, 28}, {W - 194, H - 300 + 128, 104, 28}};
-      focus_ring(at[efocus].x, at[efocus].y, efocus == E_CAT ? cw2 : at[efocus].w, at[efocus].h);
+      focus_ring_box(at[efocus].x, at[efocus].y, efocus == E_CAT ? cw2 : at[efocus].w, at[efocus].h, efocus == E_STARS || efocus == E_LEVEL ? 10 : 14);
     }
     if (ready && hit(W - 400, (int)top + 62, cw2 / 2, 28)) { sfx(SFX_TOGGLE); set_category(ii, -1); }
     else if (ready && hit(W - 400 + cw2 / 2, (int)top + 62, cw2 / 2, 28)) { sfx(SFX_TOGGLE); set_category(ii, 1); }

@@ -946,7 +946,7 @@ static void draw_test_menu(void) {
     if (k == TK_ALL || k == TK_NORMAL) rrect(x, y, 6, th, 3, ACC);
     text_fit(x + 16, y + 30, TEXT, 17, TK_NAME[k], tw - 28);
     text_fit(x + 16, y + 54, FAINT, 13, TK_ABOUT[k], tw - 28);
-    if (on) focus_ring(x, y, tw, th);
+    if (on) focus_ring_box(x, y, tw, th, 16);
     if (hit(x, y, tw, th)) { T.menu_sel = k; sfx(SFX_SELECT); tk_start(k); return; }
   }
   if (T.status[0]) text_fit(30, H - 16, T.last_crash ? ACC2 : ACC, 15, T.status, W - 60);

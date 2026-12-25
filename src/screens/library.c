@@ -118,7 +118,7 @@ static int frow_draw(float y) {
     }
     x += cw + 12;
   }
-  if (ring_x > -1 && lsheet == LS_NONE) focus_ring(ring_x, cy, ring_w, FROW_CH);
+  if (ring_x > -1 && lsheet == LS_NONE) focus_ring_box(ring_x, cy, ring_w, FROW_CH, 9);
   return 0;
 }
 // its buttons (before the hero row's): 1 if it took them, 2 if one was opened
@@ -251,7 +251,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
       for (int j = 0; j < nshown; j++) if (shown[j] == i) { lhero_on = 0; row_key = item_key(i); lib_open(j); return -1; }
     }
   }
-  if (ring_x > -1 && lsheet == LS_NONE) focus_ring(ring_x, ring_y, LHERO_CW, LHERO_CH);
+  if (ring_x > -1 && lsheet == LS_NONE) focus_ring_box(ring_x, ring_y, LHERO_CW, LHERO_CH, 9);
   return nw;
 }
 

@@ -176,7 +176,7 @@ static void draw_rear_window(void) {
     SOFT(slide_to(&half, hx, tw / 2 - 1));
     const float lx_ = half.l.x, lw_ = half.r.x - half.l.x;
     rrect(lx_, ty, lw_, th, 16, with_alpha(ACC, 70));
-    ring9(lx_ - 3, ty - 3, lw_ + 6, th + 6, ACC);
+    ring_r(lx_ - 3, ty - 3, lw_ + 6, th + 6, rrect_r(lw_, th, 16) + 3, 1, ACC);
   }
   for (int h = 0; h < 2; h++) {
     float hx = tx + h * tw / 2;
@@ -214,7 +214,7 @@ static void draw_rear_window(void) {
     icon(REAR_ICON[v], lx + 24, ry + 20, mix_col(DIM, ACC, is));
     text_fit(lx + 44, ry + 26, mix_col(DIM, TEXT, is), 15, REAR_NAME[v], lw - 80);
     if (is > 0) { GROUP(0, 0, 0.5f + 0.5f * cv_back(is), lx + lw - 24, ry + 20, is); text(lx + lw - 30, ry + 27, ACC, 18, "\u2713"); }
-    if (on) focus_ring(lx, ry, lw, 40);
+    if (on) focus_ring_box(lx, ry, lw, 40, 14);
     if (hit(lx, ry, lw, 40)) { rw_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
   text_fit(bx, by + bh + 34, FAINT, 13, REAR_ABOUT[rw_sel + 1], bw + 20);

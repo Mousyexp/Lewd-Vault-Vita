@@ -498,6 +498,7 @@ static void unent(char *s) {
   }
   *o = 0;
 }
+void lv_unent(char *s) { unent(s); }
 static LvPost *kvs_parse(const char *text, size_t len, int *n) {
   (void)len;
   int cap = 0;

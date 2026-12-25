@@ -150,14 +150,16 @@ static int vsource_site(int k) {
 
 #define VB_ROWS 8 // (at most: the source's own, five orders or a New row and its genres)
 #define VB_PER 24
-#define VB_CW 236
-#define VB_CH 133 // (bigger cards: fewer at a time, easier to see)
-#define VB_NARROW 100 // (a portrait video's card is narrower: this at least, its badges want the room)
+#define VB_CW 268
+#define VB_CH 150 // (big enough for a poster to be read)
+#define VB_ROW_H (VB_CH + 50) // (from a row to the next)
+#define VB_AW 116 // (the All tile)
+#define VB_NARROW 100 // (a poster's; (a portrait video's card is narrower: this at least, its badges want the room)
 #define HERO_H 270
 // A card's picture: as big as the card gets when it's the chosen one. At rest the card shows all of it
 // but ten pixels at each side, so growing uncovers those: it's drawn pixel for pixel either way.
-#define VB_PW 256
-#define VB_PH 144
+#define VB_PW 288
+#define VB_PH 162
 static Tray vb_tray;
 // The banner's and the overview's: a card's looked at for a moment, made from the same file. Till it's
 // here the card's own stands in, stretched, showing the same part.
@@ -213,10 +215,12 @@ typedef struct {
   int rg;                 // (its cards' order changed (one hidden): pictures asked before are for other cards)
   int pv;                 // (pr worked out for this wres_ver)
   unsigned char pr[VB_PER]; // (per card: how far it was watched, 1-255; 0 not started)
+  short show[VB_PER];     // (per card: its show, in shows.c, and one more; 0 not looked for, -1 none)
+  unsigned char poster[VB_PER], pg[VB_PER]; // (per card: its picture is the show's poster; one more when it's become another)
 } VRow;
 
 // The All window's grid
-#define VBA_CH 117 // (its rows about as high: four landscape cards in one)
+#define VBA_CH 150 // (its rows about as high: posters, or three landscape cards, in one)
 #define VBA_H (H - 36 - 76)
 static unsigned vb_built = 1; // (one more as cards come or go: those that stay glide to their new places)
 #define VB_SHOW 14 // (cards in a row; the next place is its All tile: the whole of it in the Browser)
@@ -228,7 +232,8 @@ static vita2d_texture *vb_tex(VRow *w, int k) {
   if (!t && w->ts[k] == 2) w->ts[k] = 0;
   return t;
 }
-static struct { int r, k, rg; volatile int state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
+static struct { int r, k, rg, stale, banner; volatile int state; vita2d_texture *t; unsigned at, used; } vb_big[3]; // (stale: there's a better one to be had, this one stands in) (state: 0 free, 1 asked, 2 here, 3 failed, 4 being made)
+static int vb_shows_seen = -1; // (shows_ver, as it was when the cards' shows were last looked for)
 static volatile int vb_row; // (its threads look at it: that row's list goes first)
 static int vb_col[VB_ROWS + 1];
 static float vb_y, vb_x[VB_ROWS + 1]; // (the view: how far down; each row: how far along; [VB_ROWS]: Up next)
@@ -242,7 +247,7 @@ static pthread_cond_t vbcv = PTHREAD_COND_INITIALIZER;
 static volatile int vb_gen;
 static int vb_thread_on;
 // (the thread's work and results)
-typedef struct { int row, card, gen, rg, big, iw, ih; LvPixels px; } VbDone; // (big: the banner's, not the card's)
+typedef struct { int row, card, gen, rg, big, iw, ih; LvPixels px; } VbDone; // (big: the banner's, not the card's: its place in vb_big and one more)
 static VbDone vb_done[16];
 static volatile int nvb_done; // (looked at without the lock: whether there's anything)
 static struct { int row, card; } vb_want[24];
@@ -291,33 +296,50 @@ static void vb_cache_put(int me, const char *u, const uint8_t *b, size_t n) {
   pthread_mutex_unlock(&vbc_mx);
 }
 // ----- its pictures: app/netpics.c fetches them. The banner's first, then the cards', the last asked for first -----
-static int vb_card_w(const LvPost *p) { return p->guess == 1 || p->width <= 0 || p->height <= 0 ? VB_CW : card_w(VB_CH, (float)p->width / p->height, VB_NARROW, VB_CW); }
+// (a card's show, if it's known. Its poster and its banner stand in for the site's own pictures, stills mostly)
+static int vb_show_no(const VRow *row, int k) { return k >= 0 && k < VB_PER ? row->show[k] - 1 : -1; }
+static const char *vb_url(const VRow *row, int k, int big) {
+  const char *s = big ? show_banner(vb_show_no(row, k)) : k < VB_PER && row->poster[k] ? show_poster(vb_show_no(row, k)) : NULL;
+  return s ? s : row->p[k].preview ? row->p[k].preview : ""; // (none: said to have failed, not a loading card for ever)
+}
+// (which picture was asked for: the row's cards may have moved since, or this one has another now)
+static int vb_which(const VRow *row, int k, int big) { return row->rg << 8 | (big || k >= VB_PER ? 0 : row->pg[k]); }
+static int vb_card_w(const VRow *row, int k) {
+  const LvPost *p = &row->p[k];
+  if (k < VB_PER && row->poster[k]) return VB_NARROW;
+  return p->guess == 1 || p->width <= 0 || p->height <= 0 ? VB_CW : card_w(VB_CH, (float)p->width / p->height, VB_NARROW, VB_CW);
+}
 static int vb_pic_w(int w) { return w == VB_CW ? VB_PW : (w * VB_PH + VB_CH / 2) / VB_CH; } // (a card's picture: as big as it is lifted)
 static int vb_next(PicAsk *a) {
   int got = 0;
   pthread_mutex_lock(&vbmx);
   if (nvb_done < 8) { // (none while eight wait to be taken)
     int r = -1, c = 0, big = 0;
-    for (int b = 0; b < 3 && !big; b++) if (vb_big[b].state == 1) { vb_big[b].state = 4; big = 1; r = vb_big[b].r; c = vb_big[b].k; }
+    for (int b = 0; b < 3 && !big; b++) if (vb_big[b].state == 1) { vb_big[b].state = 4; big = b + 1; r = vb_big[b].r; c = vb_big[b].k; }
     if (!big && nvb_want) { r = vb_want[nvb_want - 1].row; c = vb_want[nvb_want - 1].card; nvb_want--; }
     if (r >= 0 && r < VB_ROWS) {
-      const LvPost *q = vrows[r].p && c >= 0 && c < vrows[r].n ? &vrows[r].p[c] : NULL;
-      a->url = strdup(q && q->preview ? q->preview : ""); // (none: said to have failed, not a loading card for ever)
-      a->kind = big; a->a = r; a->b = c; a->c = vrows[r].rg; a->gen = vb_gen;
-      a->w = big ? VB_BW : vb_pic_w(q ? vb_card_w(q) : VB_CW); a->h = big ? VB_BH : VB_PH;
-      if (!big && q && (q->guess || q->width <= 0 || q->height <= 0)) { a->shape = 1; a->w = VB_PW; a->least = vb_pic_w(VB_NARROW); a->most = VB_PW; }
+      const VRow *row = &vrows[r];
+      const LvPost *q = row->p && c >= 0 && c < row->n ? &row->p[c] : NULL;
+      const int poster = q && c < VB_PER && row->poster[c];
+      pthread_mutex_lock(&shmx);
+      a->url = strdup(q ? vb_url(row, c, big) : "");
+      pthread_mutex_unlock(&shmx);
+      a->kind = big; a->a = r; a->b = c; a->c = vb_which(row, c, big); a->gen = vb_gen;
+      a->w = big ? VB_BW : vb_pic_w(q ? vb_card_w(row, c) : VB_CW); a->h = big ? VB_BH : VB_PH;
+      if (!big && q && !poster && (q->guess || q->width <= 0 || q->height <= 0)) { a->shape = 1; a->w = VB_PW; a->least = vb_pic_w(VB_NARROW); a->most = VB_PW; }
       got = 1;
     }
   }
   pthread_mutex_unlock(&vbmx);
   return got;
 }
+static int vb_same(const PicAsk *a) { return a->gen == vb_gen && a->b >= 0 && vb_which(&vrows[a->a], a->b, a->kind) == a->c; }
 static void vb_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&vbmx);
-  const int same = a->gen == vb_gen && vrows[a->a].rg == a->c;
+  const int same = vb_same(a);
   if (same && nvb_done < 16) { vb_done[nvb_done++] = (VbDone){a->a, a->b, a->gen, a->c, a->kind, a->shape ? a->iw : 0, a->ih, *px}; px->rgba = NULL; }
   else {
-    if (a->kind) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == a->a && vb_big[b].k == a->b) vb_big[b].state = 0;
+    if (a->kind && vb_big[a->kind - 1].state == 4 && vb_big[a->kind - 1].r == a->a && vb_big[a->kind - 1].k == a->b) vb_big[a->kind - 1].state = 0;
     // (no room to hand it over: asked again later, not left loading for ever)
     if (same && !a->kind && a->b < VB_PER && vrows[a->a].ts[a->b] == 1) vrows[a->a].ts[a->b] = 0;
   }
@@ -326,7 +348,7 @@ static void vb_here(PicAsk *a, LvPixels *px) {
 }
 static int vb_wanted(const PicAsk *a) {
   pthread_mutex_lock(&vbmx);
-  const int same = a->gen == vb_gen && vrows[a->a].rg == a->c;
+  const int same = vb_same(a);
   pthread_mutex_unlock(&vbmx);
   return same;
 }
@@ -475,6 +497,7 @@ static void vb_clear(void) {
     lv_posts_free(vrows[r].p, vrows[r].n);
     lv_posts_free(vrows[r].ex, vrows[r].nex); vrows[r].ex = NULL; vrows[r].nex = 0;
     vrows[r].p = NULL; vrows[r].n = 0; vrows[r].state = 0; vrows[r].err[0] = 0;
+    memset(vrows[r].show, 0, sizeof vrows[r].show); memset(vrows[r].poster, 0, sizeof vrows[r].poster);
     vb_col[r] = 0; vb_x[r] = 0;
   }
   vb_big_drop();
@@ -555,6 +578,7 @@ static void vb_open(int k) {
   vrows_for(k);
   vb_cur = k;
   if (have_back) memcpy(vrows, back, sizeof vrows);
+  vb_shows_seen = -1;
   if (k >= 0 && k < VSRC_MAX && vb_mem[k].set) { vb_row = vb_mem[k].row; memcpy(vb_col, vb_mem[k].col, sizeof vb_col); }
   pthread_cond_broadcast(&vbcv);
   pthread_mutex_unlock(&vbmx);
@@ -609,26 +633,7 @@ static void vb_title_of(const LvPost *p, char *out, size_t cap);
 static int vb_series(const LvPost *p, int episode_site, char *key, size_t cap, int *ep) {
   char t[200];
   vb_title_of(p, t, sizeof t);
-  for (char *c = t; *c; c++) *c = (char)tolower((unsigned char)*c);
-  size_t n = strlen(t);
-  while (n && (t[n - 1] == ' ' || t[n - 1] == '-')) n--;
-  size_t e = n;
-  while (e && isdigit((unsigned char)t[e - 1])) e--;
-  if (e == n || n - e > 3) return 0;
-  int num = atoi(t + e);
-  size_t k = e;
-  while (k && (t[k - 1] == ' ' || t[k - 1] == '-')) k--;
-  static const char *const WORD[] = {"episode", "ep.", "ep", "part", "#", NULL};
-  int had = 0;
-  for (int w = 0; WORD[w] && !had; w++) {
-    size_t l = strlen(WORD[w]);
-    if (k >= l && !strncmp(t + k - l, WORD[w], l) && (k == l || t[k - l - 1] == ' ')) { k -= l; had = 1; }
-  }
-  while (k && (t[k - 1] == ' ' || t[k - 1] == '-')) k--;
-  if ((!had && !episode_site) || k < 3) return 0;
-  snprintf(key, cap, "%.*s", (int)k, t);
-  *ep = num;
-  return 1;
+  return lv_show_key(t, episode_site, key, cap, ep) && *ep > 0;
 }
 static int vb_episode_site(void) { int st = vsource_site(vb_src); return st >= 0 && (lv_site_checks_items(&LV_SITES[st]) || LV_SITES[st].kind == BK_XV || LV_SITES[st].kind == BK_HMOON); }
 // An episode site's row: one card a show, the others of it kept aside (from `from` on: what's new)
@@ -671,9 +676,51 @@ static void vb_shapes(VRow *row) { // (a list just come: those seen before)
     if (a > 0) { p->width = (int)(a * 1000); p->height = 1000; p->guess = 2; }
   }
 }
+// The cards' shows looked for, and those known now given their posters (vbmx held)
+static int vb_series(const LvPost *p, int episode_site, char *key, size_t cap, int *ep);
+static void vb_row_remove(int r, int k);
+static int vb_in_window(void);
+static void vb_shows_look(void) {
+  const int es = vb_episode_site();
+  int later = 0;
+  vb_shows_seen = shows_ver;
+  if (!es) return;
+  for (int r = 0; r < VB_ROWS; r++) {
+    VRow *row = &vrows[r];
+    for (int k = 0; row->p && k < row->n && k < VB_PER; k++) {
+      if (!row->show[k] && !cfg.noshows) {
+        char t[200], key[128]; int ep;
+        vb_title_of(&row->p[k], t, sizeof t);
+        const int no = lv_show_key(t, 1, key, sizeof key, &ep) ? show_of(key) : -1;
+        if (no == -2) later = 1; else row->show[k] = (short)(no < 0 ? -1 : no + 1);
+      }
+      if (show_never(vb_show_no(row, k)) && vb_in_window()) later = 1; // (a window over the page is about a card by its place: once it's shut)
+      else if (show_never(vb_show_no(row, k))) { // (what it's about says it's never to be shown: gone, and its other episodes)
+        char key[128], k2[128]; int ep;
+        const int many = vb_series(&row->p[k], es, key, sizeof key, &ep);
+        for (int i = row->nex - 1; many && i >= 0; i--) if (vb_series(&row->ex[i], es, k2, sizeof k2, &ep) && !strcmp(key, k2)) { post_drop(&row->ex[i]); memmove(row->ex + i, row->ex + i + 1, (size_t)(row->nex - 1 - i) * sizeof *row->ex); row->nex--; }
+        vb_row_remove(r, k--);
+        if (vb_col[r] > k + 1) vb_col[r]--;
+        continue;
+      }
+      const int poster = show_poster(vb_show_no(row, k)) != NULL, banner = show_banner(vb_show_no(row, k)) != NULL;
+      for (int b = 0; b < 3; b++) if (vb_big[b].state && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == row->rg && vb_big[b].state != 1 && vb_big[b].banner != banner) { if (vb_big[b].state == 3) vb_big[b].state = 0; else vb_big[b].stale = 1; }
+      if (poster == row->poster[k]) continue;
+      // (its picture from now on: the one it has is drawn, cut to the new shape, until that's here)
+      int j = 0;
+      for (int i = 0; i < nvb_want; i++) if (vb_want[i].row != r || vb_want[i].card != k) vb_want[j++] = vb_want[i];
+      nvb_want = j;
+      const int was = vb_w(r, k);
+      row->poster[k] = (unsigned char)poster; row->pg[k]++; row->ts[k] = 0;
+      if (k < VB_SHOW && 30 + vb_at(r, k) + was < vb_x[r]) vb_x[r] = fmaxf(0, vb_x[r] + vb_w(r, k) - was); // (those in sight stay)
+      vb_built++;
+    }
+  }
+  if (later) vb_shows_seen = shows_ver - 1;
+}
 static void vbh_filter(LvPost *p, int *n);
 static void vb_take(void) {
-  if ((!vb_list.ready && !nvb_done) || !lock_now(&vbmx)) return; // (nothing come: no lock)
+  if ((!vb_list.ready && !nvb_done && vb_shows_seen == shows_ver) || !lock_now(&vbmx)) return; // (nothing come: no lock)
   if (vb_list.ready) {
     if (vb_list.gen == vb_gen) vb_built++;
     if (vb_list.gen == vb_gen) vbh_filter(vb_list.p, &vb_list.n); // (those you've hidden: not shown)
@@ -694,8 +741,10 @@ static void vb_take(void) {
       for (int q = vb_list.row + 1; q < VB_ROWS; q++) if (vrows[q].state == 2) vb_dup_check(q); // (those below, again)
     } else lv_posts_free(vb_list.p, vb_list.n);
     vb_list.ready = 0;
+    vb_shows_seen = -1;
     pthread_cond_broadcast(&vbcv);
   }
+  if (vb_shows_seen != shows_ver) vb_shows_look();
   // (four previews a frame at most: a row arriving at once is spread over a few frames, never one long one)
   int n = nvb_done < 4 ? nvb_done : 4;
   VbDone got[16];
@@ -707,18 +756,22 @@ static void vb_take(void) {
   for (int k = 0; k < n; k++) {
     VbDone *d = &got[k];
     VRow *w = &vrows[d->row];
-    int mine = d->gen == vb_gen && d->rg == w->rg; // (not for a card since hidden)
+    int mine = d->gen == vb_gen && d->card >= 0 && d->rg == vb_which(w, d->card, d->big); // (not for a card since hidden, nor one that has its poster now)
     if (d->big) {
       vita2d_texture *t = mine && d->px.rgba ? upload(&d->px) : NULL;
       pthread_mutex_lock(&vbmx);
-      for (int b = 0; b < 3 && mine; b++) if (vb_big[b].state == 4 && vb_big[b].r == d->row && vb_big[b].k == d->card && vb_big[b].rg == d->rg) {
+      const int b = d->big - 1;
+      if (mine && vb_big[b].state == 4 && vb_big[b].r == d->row && vb_big[b].k == d->card && vb_big[b].rg == w->rg) {
+        const int sh = vb_show_no(w, d->card);
         vb_big[b].t = t; vb_big[b].state = t ? 2 : 3; vb_big[b].at = now_at();
+        if (!t && !d->px.rgba && show_banner(sh)) { shows[sh]->nobanner = 1; vb_big[b].state = 0; } // (no such picture: the video's own)
         t = NULL;
-        break;
       }
       pthread_mutex_unlock(&vbmx);
       release_tex(t); // (nobody's any more)
     } else if (mine && d->card < VB_PER) {
+      const int sh = vb_show_no(w, d->card);
+      if (!d->px.rgba && w->poster[d->card] && show_poster(sh)) { shows[sh]->noposter = 1; vb_shows_seen = -1; w->ts[d->card] = 0; continue; } // (no such picture: the video's own)
       PicRef p = d->px.rgba ? tray_keep(&vb_tray, &d->px, VB_PH) : (PicRef){0};
       tray_let(&vb_tray, w->pic[d->card]);
       w->pic[d->card] = p; w->at[d->card] = frame_no;
@@ -830,7 +883,7 @@ static void vb_ask_around(int r, int lo, int hi, int c) {
 // rows on screen, from the middle of the screen out; then the chosen row's cards on screen, from the
 // chosen card out. hh: the banner's height, the rows under it unseen.
 static int upnext_w(int j); static float upnext_at_x(int j); // (favs.c)
-static int vb_w(int r, int k) { return r == VB_ROWS ? upnext_w(k) : k < vrows[r].n && k < VB_SHOW ? vb_card_w(&vrows[r].p[k]) : VB_CW; } // (past its cards: All)
+static int vb_w(int r, int k) { return r == VB_ROWS ? upnext_w(k) : k < vrows[r].n && k < VB_SHOW ? vb_card_w(&vrows[r], k) : VB_AW; } // (past its cards: All)
 static float vb_at(int r, int k) { // (its left edge, from the first's)
   if (r == VB_ROWS) return upnext_at_x(k);
   float x = 0;
@@ -859,7 +912,7 @@ static void vb_plan(float hh) {
   for (int pass = 0; pass < 2; pass++)
     for (int r = 0; r < VB_ROWS; r++) {
       if (idx[r] < 0 || vrows[r].state != 2 || (pass == 0) == (r == vb_row)) continue;
-      float ry = HERO_H - 4 + idx[r] * (VB_CH + 52) - vb_y;
+      float ry = HERO_H - 4 + idx[r] * VB_ROW_H - vb_y;
       if (ry > H || ry + VB_CH + 40 < hh) continue;
       int c = r == vb_row ? vb_col[r] : vb_near(r, vb_x[r] + W / 2.0f - 30);
       vb_ask_around(r, VB_FIRST(r), VB_LAST(r), c);
@@ -876,12 +929,12 @@ static void vb_big_ask(int r, int k) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
   int to = -1;
   for (int b = 0; b < 3; b++) {
-    if (vb_big[b].state && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg) return;
+    if (vb_big[b].state && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg && !vb_big[b].stale) return;
     if (vb_big[b].state != 4 && (to < 0 || vb_big[b].used < vb_big[to].used)) to = b;
   }
   if (to < 0 || (vb_big[to].t && drawn_no - vb_big[to].used < 2) || !lock_now(&vbmx)) return;
   release_tex(vb_big[to].t);
-  vb_big[to].t = NULL; vb_big[to].r = r; vb_big[to].k = k; vb_big[to].rg = vrows[r].rg; vb_big[to].used = drawn_no; vb_big[to].state = 1;
+  vb_big[to].t = NULL; vb_big[to].stale = 0; vb_big[to].banner = show_banner(vb_show_no(&vrows[r], k)) != NULL; vb_big[to].r = r; vb_big[to].k = k; vb_big[to].rg = vrows[r].rg; vb_big[to].used = drawn_no; vb_big[to].state = 1;
   np_wake(&vb_pics);
   pthread_mutex_unlock(&vbmx);
 }
@@ -890,9 +943,11 @@ static void vb_big_ask(int r, int k) {
 // picture, stretched to the same place. 0: neither's here.
 static int vb_big_draw(int r, int k, float x, float y, float w, float h, float a, float z, float pan) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return 0;
-  int b = 0;
-  while (b < 3 && !(vb_big[b].state == 2 && vb_big[b].r == r && vb_big[b].k == k && vb_big[b].rg == vrows[r].rg)) b++;
-  vita2d_texture *t[2] = {vb_tex(&vrows[r], k), b < 3 ? vb_big[b].t : NULL};
+  int b = 3, was = 3;
+  for (int j = 0; j < 3; j++) if (vb_big[j].state == 2 && vb_big[j].r == r && vb_big[j].k == k && vb_big[j].rg == vrows[r].rg) { if (vb_big[j].stale) was = j; else b = j; }
+  if (was < 3) vb_big[was].used = drawn_no;
+  vita2d_texture *t[2] = {was < 3 ? vb_big[was].t : vb_tex(&vrows[r], k), b < 3 ? vb_big[b].t : NULL};
+  const float under = was == 3 && k < VB_PER && vrows[r].poster[k] ? 0.4f : 1; // (a poster, that much bigger: only a hint of it till the banner's here)
   float in_ = b < 3 ? run(vb_big[b].at, 14) : 0;
   if (b < 3) vb_big[b].used = drawn_no;
   if (!t[0]) in_ = 1;
@@ -904,7 +959,7 @@ static int vb_big_draw(int r, int k, float x, float y, float w, float h, float a
     float tw = vita2d_texture_get_width(t[j]), th = vita2d_texture_get_height(t[j]);
     float s = fmaxf(fmaxf(VB_BW / tw, VB_BH / th), fmaxf(w / tw, h / th)) * z, sx = (tw - w / s) / 2 * (1 + pan), sy = (th - h / s) * 0.3f;
     if (s == 1) { sx = floorf(sx); sy = floorf(sy); }
-    vita2d_draw_texture_tint_part_scale(t[j], x, y, sx, sy, w / s, h / s, s, s, RGBA(255, 255, 255, (int)(255 * a * (j ? in_ : 1))));
+    vita2d_draw_texture_tint_part_scale(t[j], x, y, sx, sy, w / s, h / s, s, s, RGBA(255, 255, 255, (int)(255 * a * (j ? in_ : under))));
   }
   return t[0] || t[1];
 }
@@ -942,10 +997,38 @@ static void vb_title_of(const LvPost *p, char *out, size_t cap) {
   }
   if (out[0]) out[0] = (char)toupper((unsigned char)out[0]);
 }
+// What a video's called where there's room to say it: its show's name, which episode it is and what's known of it,
+// what it's about (p: the row's k-th, or another episode of its show; many: how many there are here)
+static void vb_names(const VRow *row, int k, const LvPost *p, int many, char *name, size_t nc, char *sub, size_t sc, char *about, size_t ac) {
+  const LvShow *s = show_at(vb_show_no(row, k));
+  char t[200], key[128]; int ep = 0;
+  vb_title_of(p, t, sizeof t);
+  const int es = vb_episode_site(), has = vb_series(p, es, key, sizeof key, &ep);
+  if (has && !s) key[0] = (char)toupper((unsigned char)key[0]);
+  snprintf(name, nc, "%s", s ? s->title : has ? key : t);
+  size_t n = 0;
+  sub[0] = about[0] = 0;
+#define SAY(...) do { if (n && n < sc) n += (size_t)snprintf(sub + n, sc - n, "  \u00b7  "); if (n < sc) n += (size_t)snprintf(sub + n, sc - n, __VA_ARGS__); } while (0)
+  if (many > 1) SAY("%d episodes", many); else if (has) SAY("Episode %d", ep);
+  if (p->duration > 0) { if (p->duration >= 60) SAY("%d min", (p->duration + 30) / 60); else SAY("%d s", p->duration); }
+  if (s && s->year) SAY("%d", s->year);
+  if (s && s->score) SAY("\u2605 %d%%", s->score);
+#undef SAY
+  if (s && s->genres[0]) { snprintf(about, ac, "%s", s->genres); return; }
+  if (ac < 8) return;
+  // (no show: its first tags, but for the words of its name)
+  char tg[600]; snprintf(tg, sizeof tg, "%s", p->tags ? p->tags : "");
+  size_t a = 0; int c = 0;
+  for (char *w = strtok(tg, " "); w && c < 4 && a < ac; w = strtok(NULL, " ")) {
+    for (char *q = w; *q; q++) if (*q == '_') *q = ' ';
+    if (strlen(w) < 3 || strlen(w) > 24 || strcasestr(name, w)) continue;
+    a += (size_t)snprintf(about + a, ac - a, "%s%s", c++ ? " \u00b7 " : "", w);
+  }
+}
+static int vb_name_px(const char *s, int w) { return text_w(27, s) <= w ? 27 : text_w(22, s) <= w ? 22 : 20; }
 // ---------- the page's own: what's over its rows, and how they move ----------
 #define VB_BG RGBA(8, 6, 10, 255)
 #define HERO_MIN 196          // (the banner, once the rows have gone up: as small as it gets)
-#define VB_ROW_H (VB_CH + 52) // (from a row to the next)
 static int vb_all_row = -1; static float vb_all_scroll, vb_all_v; static int vb_all_sel, vb_all_pad; // (All: the row's window, over the page; how far down, what's left of a flick; its chosen card, by the D-pad)
 static int vb_lock, vb_held = -1; // (a touch: locked to across, 1, or down, 2; the row it's moving)
 static int vb_free; static float vb_vy; static Spring vb_go; // (the page moved by a finger; how fast it still goes; on its way to the chosen row)
@@ -1012,16 +1095,22 @@ static void vbd_act(int b) {
 // little by little all of what the other does
 static void vb_big_between(int r, int k, const Rect *a, const Rect *b, float u, float al) {
   if (r < 0 || r >= VB_ROWS || k < 0 || k >= vrows[r].n) return;
-  vita2d_texture *t = vb_tex(&vrows[r], k);
-  if (!t) for (int j = 0; j < 3; j++) if (vb_big[j].state == 2 && vb_big[j].r == r && vb_big[j].k == k && vb_big[j].rg == vrows[r].rg) { t = vb_big[j].t; vb_big[j].used = drawn_no; }
-  if (!t) return;
-  const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-  const float s0 = fmaxf(a->w / tw, a->h / th), s1 = fmaxf(fmaxf(VB_BW / tw, VB_BH / th), fmaxf(b->w / tw, b->h / th));
-  const float w0 = a->w / s0, h0 = a->h / s0, w1 = b->w / s1, h1 = b->h / s1, sw = cv_mix(w0, w1, u), sh = cv_mix(h0, h1, u);
-  const float w = cv_mix(a->w, b->w, u), h = cv_mix(a->h, b->h, u);
-  DRAW_GUARD(w, h, sw, sh);
-  if (w < 1 || h < 1 || sw < 1 || sh < 1) return;
-  vita2d_draw_texture_tint_part_scale(t, cv_mix(a->x, b->x, u), cv_mix(a->y, b->y, u), cv_mix((tw - w0) / 2, (tw - w1) / 2, u), cv_mix((th - h0) / 2, (th - h1) * 0.3f, u), sw, sh, w / sw, h / sh, RGBA(255, 255, 255, (int)(255 * al)));
+  vita2d_texture *card = vb_tex(&vrows[r], k), *big = NULL;
+  for (int j = 0; j < 3; j++) if (vb_big[j].state == 2 && vb_big[j].r == r && vb_big[j].k == k && vb_big[j].rg == vrows[r].rg && (!big || !vb_big[j].stale)) { big = vb_big[j].t; vb_big[j].used = drawn_no; }
+  // (a poster isn't a part of the banner, as a card's still is: the banner grows under it as it fades)
+  const int poster = k < VB_PER && vrows[r].poster[k] && big;
+  for (int j = poster ? 0 : 1; j < 2; j++) {
+    vita2d_texture *t = j ? card ? card : big : big;
+    const float a1 = !poster || !j ? al : al * (1 - cv_part(u, 0.1f, 0.7f));
+    if (!t || (poster && j && !card) || a1 <= 0) continue;
+    const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+    const float s0 = fmaxf(a->w / tw, a->h / th), s1 = fmaxf(fmaxf(VB_BW / tw, VB_BH / th), fmaxf(b->w / tw, b->h / th));
+    const float w0 = a->w / s0, h0 = a->h / s0, w1 = b->w / s1, h1 = b->h / s1, sw = cv_mix(w0, w1, u), sh = cv_mix(h0, h1, u);
+    const float w = cv_mix(a->w, b->w, u), h = cv_mix(a->h, b->h, u);
+    DRAW_GUARD(w, h, sw, sh);
+    if (w < 1 || h < 1 || sw < 1 || sh < 1) return;
+    vita2d_draw_texture_tint_part_scale(t, cv_mix(a->x, b->x, u), cv_mix(a->y, b->y, u), cv_mix((tw - w0) / 2, (tw - w1) / 2, u), cv_mix((th - h0) / 2, (th - h1) * 0.3f, u), sw, sh, w / sw, h / sh, RGBA(255, 255, 255, (int)(255 * a1)));
+  }
 }
 static float vbd_in(int k, float u) { return vbd_on == 1 ? cv_out3(run(vbd_at + 5 + k * 3, 18)) : vbd_on ? 1 : cv_part(u, 0.45f, 0.95f); } // (the k-th line of it, coming in; all of them together as it goes)
 #define VBD_LINE(k) const float NAMED(e_, __LINE__) = vbd_in(k, u); GROUP(0, 22 * (1 - NAMED(e_, __LINE__)), 1, 0, 0, NAMED(e_, __LINE__))
@@ -1057,11 +1146,11 @@ static void draw_vb_detail(float u) {
     back = hit(10, 8, 56, 56);
   }
   { // its name (two lines), what it is; another episode's coming in as it's chosen
-    static char tt[200], l1[200]; static const char *rest; static unsigned of_at; static int of_sel = -1; // (cut in two once, not each frame)
+    static char tt[200], l1[200], sub[120], about[120]; static const char *rest; static unsigned of_at; static int of_sel = -1, of_ver; // (cut in two once, not each frame)
     const int maxw = (int)to.x - 20;
-    if (of_at != vbd_at || of_sel != vbd_sel) {
-      of_at = vbd_at; of_sel = vbd_sel; rest = NULL;
-      vb_title_of(p, tt, sizeof tt); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
+    if (of_at != vbd_at || of_sel != vbd_sel || of_ver != shows_ver) {
+      of_at = vbd_at; of_sel = vbd_sel; of_ver = shows_ver; rest = NULL;
+      vb_names(&vrows[vbd_row], vbd_card, p, 1, tt, sizeof tt, sub, sizeof sub, about, sizeof about); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
       if (text_w(26, tt) <= maxw) snprintf(l1, sizeof l1, "%s", tt);
       else { size_t cut = 0; for (size_t i = 0; tt[i]; i++) if (tt[i] == ' ') { char tr[200]; snprintf(tr, sizeof tr, "%.*s", (int)i, tt); if (text_w(26, tr) > maxw) break; cut = i; }
              if (!cut) cut = strlen(tt);
@@ -1069,14 +1158,13 @@ static void draw_vb_detail(float u) {
     }
     const float se = cv_out3(run(vbd_sel_at, 14));
     GROUP(16 * (1 - se), 0, 1, 0, 0, se);
-    { VBD_LINE(0); for (int o = 0; o < 2; o++) text_fit(30 + o, 100, TEXT, 26, l1, maxw); }
+    const int y = rest ? 132 : 108; // (its last line)
+    { VBD_LINE(0); for (int o = 0; o < 2; o++) text_fit(30 + o, rest ? 100 : 108, TEXT, 26, l1, maxw); }
     if (rest) { VBD_LINE(1); for (int o = 0; o < 2; o++) text_fit(30 + o, 132, TEXT, 26, rest, maxw); }
-    char meta[160], len[24] = ""; int site = vsource_site(vb_src);
-    if (p->duration > 0) { int d = p->duration; snprintf(len, sizeof len, d >= 3600 ? "%d:%02d:%02d" : "%d:%02d", d >= 3600 ? d / 3600 : d / 60, d >= 3600 ? d / 60 % 60 : d % 60, d % 60); }
-    snprintf(meta, sizeof meta, "%s%s%s", len, len[0] ? "  ·  " : "", site >= 0 ? LV_SITES[site].name : "");
-    VBD_LINE(2);
-    if (vbd_n > 1) textf(30, 162, DIM, 15, "%d episodes  ·  %s", vbd_n, meta);
-    else text(30, 162, DIM, 15, meta);
+    const int site = vsource_site(vb_src);
+    char meta[200]; snprintf(meta, sizeof meta, "%s%s%s", sub, sub[0] ? "  \u00b7  " : "", site >= 0 ? LV_SITES[site].name : "");
+    { VBD_LINE(2); text_fit(30, y + 26, DIM, 15, meta, maxw + 30); }
+    if (about[0]) { VBD_LINE(3); text_fit(30, y + 49, FAINT, 14, about, maxw); }
   }
   // the buttons: Play, Favourite, Save (Offline for a long one)
   int fav = fav_find(0, p->page) >= 0; // (0: a video)
@@ -1096,14 +1184,19 @@ static void draw_vb_detail(float u) {
     sheen(bx - out, by - out, bw + 2 * out, 44 + 2 * out, 22 + out, 0, 0.6f, 44);
     if (b == 0) vc_tri(bx + 26 + (pu < 1 ? 8 * sinf(pu * 3.14159f) : 0), by + 22, 10, RGBA(20, 12, 16, 255));
     text(bx + (b == 0 ? 44 : 18), by + 29, b == 0 ? RGBA(20, 12, 16, 255) : TEXT, 16, bl[b]);
-    if (vbd_focus == 0 && vbd_btn == b && vbd_on == 1) focus_ring(bx, by, bw, 44);
+    if (vbd_focus == 0 && vbd_btn == b && vbd_on == 1) focus_ring_round(bx, by, bw, 44, 22);
     if (hit((int)bx, (int)by, bw, 44)) { vbd_focus = 0; vbd_btn = b; act = b; }
     bx += bw + 12;
   }
   // the episodes: numbered pills, the chosen one lit
   const int was = vbd_sel;
   if (vbd_n > 1) {
-    { VBD_LINE(6); text(30, 290, TEXT, 18, "Episodes"); }
+    { VBD_LINE(6); text(30, 290, TEXT, 18, "Episodes"); textf(38 + text_w(18, "Episodes"), 290, FAINT, 14, "%d", vbd_n); }
+    static unsigned char seen[64]; static unsigned seen_at; static int seen_ver = -1; // (how far each was watched)
+    if (seen_at != vbd_at || seen_ver != wres_ver) {
+      seen_at = vbd_at; seen_ver = wres_ver;
+      for (int i = 0; i < vbd_n && i < 64; i++) { const int w = wres_find(wres_key(&vbd_eps[i])); seen[i] = w >= 0 && wres[w].dur > 0 && wres[w].secs > 0 ? (unsigned char)fmaxf(1, fminf(255, 255.0f * wres[w].secs / wres[w].dur)) : 0; }
+    }
     const int cols = 8, pw = 100, phh = 40, gx = 30, gy = 306;
     for (int i = 0; i < vbd_n; i++) {
       const float x = gx + (i % cols) * (pw + 10), y = gy + (i / cols) * (phh + 10), lit = on_off(key_of(28, 100 + i, 2), i == vbd_sel);
@@ -1113,7 +1206,8 @@ static void draw_vb_detail(float u) {
       rrect_round(x, y, pw, phh, 14, mix_col4(SURF2, with_alpha(ACC, 230), lit));
       char el[24]; if (vbd_epn[i] > 0) snprintf(el, sizeof el, "Ep %d", vbd_epn[i]); else snprintf(el, sizeof el, "%d", i + 1);
       text_center((int)(x + pw / 2), (int)y + 26, mix_col(TEXT, RGBA(20, 12, 16, 255), lit), 15, el);
-      if (i == vbd_sel && vbd_focus == 1 && vbd_on == 1) focus_ring(x, y, pw, phh);
+      if (i < 64 && seen[i]) { rrect(x + 16, y + phh - 7, pw - 32, 3, 1.5f, mix_col4(RGBA(255, 255, 255, 50), RGBA(20, 12, 16, 70), lit)); rrect(x + 16, y + phh - 7, fmaxf(3, (pw - 32) * seen[i] / 255.0f), 3, 1.5f, mix_col(ACC, RGBA(20, 12, 16, 255), lit)); }
+      if (i == vbd_sel && vbd_focus == 1 && vbd_on == 1) focus_ring_round(x, y, pw, phh, 14);
       if (hit((int)x, (int)y, pw, phh)) { if (vbd_sel == i) act = 0; else { vbd_sel = i; vbd_focus = 1; sfx(SFX_TICK); } }
     }
   }
@@ -1145,23 +1239,12 @@ static int vb_prog(VRow *row, int k) {
   }
   return k >= 0 && k < VB_PER && k < row->n ? row->pr[k] : 0;
 }
-// (a row's icon, by what it is: a genre, the newest, at random, the most liked this week, month, ever)
-static const char *vb_row_icon(int r) {
-  const VRowDef *d = &VROWS[r];
-  if (d->tag && d->tag[0]) return "tag";
-  if (d->sort == LV_SORT_LATEST) return "sparkle";
-  if (d->sort == LV_SORT_RANDOM) return "shuffle";
-  if (d->span == LV_SPAN_WEEK) return "flame";
-  if (d->span == LV_SPAN_MONTH) return "calendar";
-  return "crown";
-}
-// A row's heading: its icon, its name; the chosen row's lit, with "See all ›" at the right (its All)
+// A row's heading: its name, over its first card's edge; the chosen row's lit, with "See all ›" at the right (its All)
 // (its chosen card lifts: it makes a little room)
-static int vb_row_head(int r, float ry, const char *ic, const char *title, int see_all, int cards) {
+static int vb_row_head(int r, float ry, const char *title, int see_all, int cards) {
   const float on = on_off(key_of(28, 20 + r, 1), r == vb_row);
   GROUP(0, -2 * on_off(key_of(28, 30 + r, 1), r == vb_row && cards && !in.touching), 1, 0, 0, 1);
-  icon_sc(ic, 41, ry + 13, 0.8f, mix_col(DIM, ACC, on));
-  text(58, ry + 20, mix_col(DIM, TEXT, on), 18, title);
+  text(30, ry + 20, mix_col(DIM, TEXT, on), 18, title);
   const float e = see_all ? on : 0;
   if (e < 0.01f) return 0;
   const char *s = "See all";
@@ -1234,6 +1317,9 @@ static void vb_row_remove(int r, int k) {
     memmove(row->ts + k, row->ts + k + 1, m * sizeof *row->ts); row->ts[VB_PER - 1] = 0;
     memmove(row->epc + k, row->epc + k + 1, m * sizeof *row->epc); row->epc[VB_PER - 1] = 1;
     memmove(row->at + k, row->at + k + 1, m * sizeof *row->at);
+    memmove(row->show + k, row->show + k + 1, m * sizeof *row->show); row->show[VB_PER - 1] = 0;
+    memmove(row->poster + k, row->poster + k + 1, m); row->poster[VB_PER - 1] = 0;
+    vb_shows_seen = -1;
   }
   row->n--; vb_built++;
   row->pv = 0;
@@ -1260,6 +1346,7 @@ static void vb_quick_open(int r, int k) {
   vbq_on = 1; vbq_row = r; vbq_card = k; vbq_sel = 0; vbq_from_no = 0;
   sfx(SFX_MORE);
 }
+static int vb_in_window(void) { return vbd_on || vbq_on || vb_all_row >= 0; }
 static void vb_quick_close(void) { if (vbq_on) { vbq_on = 0; sfx(SFX_CLOSE); } }
 // (what it does: 0 play, 1 overview, 2 favourite, 3 save, 4 hide)
 static void vb_quick_act(int a) {
@@ -1298,7 +1385,7 @@ static void draw_vb_quick(void) {
     if (t) draw_cover_round(t, b.x, b.y, b.w, b.h, 10, RGBA(255, 255, 255, 255));
     else rrect(b.x, b.y, b.w, b.h, 10, SURF);
   }
-  char tt[160]; vb_title_of(p, tt, sizeof tt); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
+  char tt[160], ts[4], ta[4]; vb_names(row, vbq_card, p, 1, tt, sizeof tt, ts, sizeof ts, ta, sizeof ta); if (!tt[0]) snprintf(tt, sizeof tt, "Video");
   const int tx = px + 150; // (beside its picture)
   { const float e = win_item(0);
     GROUP(16 * (1 - e), 0, 1, 0, 0, e);
@@ -1316,7 +1403,7 @@ static void draw_vb_quick(void) {
     const unsigned col = i == 4 ? ACC2 : i == 3 && saved ? DIM : TEXT;
     icon_sc(ic[i], px + 36, iy + (ih - 6) / 2.0f, 0.85f, i == 2 && fav ? ACC : col);
     text(px + 62, (int)(iy + (ih - 6) / 2.0f + 6), col, 16, lab[i]);
-    if (i == vbq_sel && !in.touching) focus_ring(px + 10, iy, pw - 20, ih - 6);
+    if (i == vbq_sel && !in.touching) focus_ring_round(px + 10, iy, pw - 20, ih - 6, 14);
     if (win_up > 0.5f && hit(px + 10, (int)iy, pw - 20, ih - 6)) { vbq_sel = i; act = i; }
   }
   win_done(22);
@@ -1360,7 +1447,7 @@ static float vb_down(int r) { // (how far down the page is with a row just under
 // (the All window's grid: justified rows, as the Browser's. Its x from the window's own edge)
 static Grid vba_grid;
 static int vba_row;
-static float vba_aspect(int k) { const LvPost *p = &vrows[vba_row].p[k]; return p->guess == 1 || p->width <= 0 || p->height <= 0 ? 16 / 9.0f : fmaxf(0.7f, fminf(16 / 9.0f, (float)p->width / p->height)); }
+static float vba_aspect(int k) { if (vrows[vba_row].poster[k]) return 2 / 3.0f; const LvPost *p = &vrows[vba_row].p[k]; return p->guess == 1 || p->width <= 0 || p->height <= 0 ? 16 / 9.0f : fmaxf(0.7f, fminf(16 / 9.0f, (float)p->width / p->height)); }
 static void vba_lay(int r) {
   static unsigned built; static int gen = -1;
   const int n = vrows[r].n < VB_PER ? vrows[r].n : VB_PER;
@@ -1403,6 +1490,11 @@ static void vb_len_pill(float right, float y, int secs) {
   const int lw = text_w(11, l) + 12;
   rrect(right - lw, y, lw, 18, 9, RGBA(0, 0, 0, 160)); text(right - lw + 6, y + 13, TEXT, 11, l);
 }
+// (the dark at a card's foot its name is read on: inside its round corners)
+static void foot_shade(float x, float y, float w, float h, float d) {
+  grad(x, y + h - d, w, d - 12, RGBA(0, 0, 0, 255), 0, 150, 0);
+  rrect_foot(x, y + h - 12, w, 12, 12, RGBA(0, 0, 0, 150));
+}
 // One card, at x, y (whole pixels); by: moved aside by a chosen one's growing; L: how far it's lifted itself
 static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float y, float by, float hh) {
   const int up = r == VB_ROWS;
@@ -1425,36 +1517,29 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
     const float in_ = pic_in(vb_card_pic(r, k)); // (just come: it fades in over its placeholder, settling from a touch smaller)
     if (in_ < 1) skeleton(X, Y, CW, CH, 10);
     GROUP(0, 0, 0.95f + 0.05f * in_, X + CW / 2, Y + CH / 2, in_);
-    draw_cover_lift(t, X, Y, CW, CH, L, 0, RGBA(255, 255, 255, 255));
+    round_exp = 2; draw_cover_round(t, X, Y, CW, CH, 9.6f, RGBA(255, 255, 255, 255)); round_exp = 3.5f;
   } else if (up ? upnext_state(k) != 3 : k < VB_PER && row->ts[k] == 1) { skeleton(X, Y, CW, CH, 10); spinner(X + CW / 2, Y + CH / 2, 10); }
   else blank_card(X, Y, CW, CH, 10, up || (k < VB_PER && row->ts[k] == 3) ? "No preview" : NULL);
-  if (r == vb_row && k == vb_col[r] && !in.touching && L > 0.3f) { vb_ring.x = X + by; vb_ring.y = Y; vb_ring.w = CW; vb_ring.h = CH; vb_ring.on = 1; }
+  if (r == vb_row && k == vb_col[r] && !in.touching && L > 0.3f) { vb_ring = (typeof(vb_ring)){X + by, Y, CW, CH, 1}; }
   if (up) {
-    grad(X, Y + CH - 50, CW, 50, RGBA(0, 0, 0, 255), 0, 200, 0);
+    foot_shade(X, Y, CW, CH, 54);
     text_fit(X + 10, Y + CH - 12, TEXT, 13, upnext_title(k), cw - 20);
     if (upnext_len(k) > 0) vb_len_pill(X + CW - 6, Y + 8, upnext_len(k));
     heart(X + 16, Y + 18, 6, ACC);
   } else {
-    // the play badge, the kind
-    circle(X + 22, Y + CH - 20, 14, RGBA(0, 0, 0, 150));
-    vc_tri(X + 21, Y + CH - 20, 7, TEXT); // (its triangle centred in the disc)
-    char e[8];
-    snprintf(e, sizeof e, "%s", row->p[k].ext);
-    for (char *q = e; *q; q++) *q = (char)toupper((unsigned char)*q);
-    const int ew = text_w(11, e), in_vault = is_saved(&row->p[k]);
-    if (!in_vault || cw > 170) { // (a narrow card has room for one of the two)
-      rrect(X + CW - ew - 18, Y + 8, ew + 12, 18, 9, RGBA(0, 0, 0, 150));
-      text(X + CW - ew - 12, Y + 21, TEXT, 11, e);
+    // (a poster says what it is; a still needs its name)
+    const int still = k >= VB_PER || !row->poster[k], many = k < VB_PER ? row->epc[k] : 1;
+    if (still && t) {
+      char n[160], b[4], c[4];
+      vb_names(row, k, &row->p[k], 1, n, sizeof n, b, sizeof b, c, sizeof c);
+      foot_shade(X, Y, CW, CH, 54);
+      text_fit(X + 10, Y + CH - 12, TEXT, 13, n, (int)cw - 20);
     }
-    if (k < VB_PER && row->epc[k] > 1) { char eb[24]; snprintf(eb, sizeof eb, cw > 170 ? "%d episodes" : "%d ep.", row->epc[k]); int bw = text_w(11, eb) + 14; rrect(X + CW - bw - 8, Y + CH - 28, bw, 20, 10, with_alpha(ACC, 220)); text(X + CW - bw - 1, Y + CH - 14, RGBA(20, 12, 16, 255), 11, eb); }
-    // (already in the vault: a glass "In vault" badge at its top left)
-    if (in_vault) {
-      const char *iv = "In vault"; int iw = text_w(11, iv) + 30;
-      glass_ex(X + 8, Y + 8, iw, 20, 1, 10);
-      circle(X + 19, Y + 18, 6, ACC);
-      icon_sc("check", X + 19, Y + 18, 0.42f, RGBA(20, 12, 16, 255));
-      text(X + 29, Y + 22, TEXT, 11, iv);
-    }
+    // (how many episodes, or how long)
+    if (many > 1) { char eb[24]; snprintf(eb, sizeof eb, "%d ep", many); const int bw = text_w(11, eb) + 12; rrect(X + CW - bw - 7, Y + 7, bw, 18, 9, RGBA(0, 0, 0, 170)); text(X + CW - bw - 1, Y + 20, TEXT, 11, eb); }
+    else if (row->p[k].duration > 0) vb_len_pill(X + CW - 7, Y + 7, row->p[k].duration);
+    // (already in the vault: a check at its top left)
+    if (is_saved(&row->p[k])) { circle(X + 17, Y + 17, 10, RGBA(0, 0, 0, 120)); circle(X + 17, Y + 17, 8, ACC); icon_sc("check", X + 17, Y + 17, 0.5f, RGBA(20, 12, 16, 255)); }
     // (watched part way in the Browser: how far, a bar along its foot)
     const int pr = vb_prog(row, k);
     if (pr) { const float bw = CW - 24; rrect(X + 12, Y + CH - 6, bw, 3, 1.5f, RGBA(255, 255, 255, 60)); rrect(X + 12, Y + CH - 6, fmaxf(3, bw * pr / 255.0f), 3, 1.5f, ACC); }
@@ -1470,7 +1555,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
 static void vb_draw_row(int r, float y, float hh, int lock) {
   const int up = r == VB_ROWS, held = in.touching && vb_lock == 1 && in.down_y > fmaxf(y, hh) && in.down_y < y + VB_CH + 40;
   VRow *row = up ? NULL : &vrows[r];
-  if (vb_row_head(r, y, up ? "heart" : vb_row_icon(r), up ? "Up next \u00b7 your Favourites" : VROWS[r].title, !up && row->state == 2 && row->n > 0, up || (row->state == 2 && row->n > 0)) && in.tap_y < H - BAR && in.tap_y > hh) { vb_do.what = VB_DO_ALL; vb_do.r = r; }
+  if (vb_row_head(r, y, up ? "Up next \u00b7 your Favourites" : VROWS[r].title, !up && row->state == 2 && row->n > 0, up || (row->state == 2 && row->n > 0)) && in.tap_y < H - BAR && in.tap_y > hh) { vb_do.what = VB_DO_ALL; vb_do.r = r; }
   if (!up) {
     // (loading: the shapes of what's to come, which go as it comes in over them)
     const float g = follow_from(key_of(28, 60 + r, 1), row->state < 2, row->state < 2, 0.2f);
@@ -1517,18 +1602,20 @@ static void vb_draw_row(int r, float y, float hh, int lock) {
   // the All tile at the end: the whole row, in a window over the page
   if (up) return;
   const float x = 30 + vb_at(r, n) - at, cy = y + 32;
-  if (x >= W || x + VB_CW <= 0) return;
+  if (x >= W || x + VB_AW <= 0) return;
   const int on = r == vb_row && vb_col[r] == n && !in.touching;
-  const float lit = on_off(key_of(28, 80 + r, 1), on);
-  GROUP(PART * pre, -2 * lit, (1 + 0.035f * lit) * sink(key_of(11, r << 9 | 511, 4), touch_on(x, cy, VB_CW, VB_CH)), x + VB_CW / 2.0f, cy + VB_CH / 2.0f, 1);
-  if (lit > 0.01f) rrect(x - 2, cy + 8, VB_CW + 4, VB_CH, 24, RGBA(0, 0, 0, (int)(70 * lit)));
-  glass_ex(x, cy, VB_CW, VB_CH, 1, 24); // (a squircle: gently rounded corners, not a pill's)
-  circle(x + VB_CW / 2, cy + 38, 20, with_alpha(ACC, (int)(120 + 135 * lit)));
-  icon("grid", x + VB_CW / 2, cy + 38, mix_col(TEXT, RGBA(20, 12, 16, 255), lit));
-  text_center((int)(x + VB_CW / 2), (int)cy + 80, TEXT, 16, "All");
-  text_center((int)(x + VB_CW / 2), (int)cy + 98, FAINT, 11, VROWS[r].title);
-  if (on) { vb_ring.x = x + PART * pre - 4; vb_ring.y = cy - 4; vb_ring.w = VB_CW + 8; vb_ring.h = VB_CH + 5; vb_ring.on = 1; }
-  if (hit((int)x, (int)cy, VB_CW, VB_CH) && in.tap_y < H - BAR && in.tap_y > hh) { vb_row = r; vb_col[r] = n; vb_do.what = VB_DO_ALL; vb_do.r = r; }
+  const float lit = on_off(key_of(28, 80 + r, 1), on), mx = x + VB_AW / 2;
+  GROUP(PART * pre, -2 * lit, sink(key_of(11, r << 9 | 511, 4), touch_on(x, cy, VB_AW, VB_CH)), mx, cy + VB_CH / 2.0f, 1);
+  // (a card like the others, plain: how many there are, and an arrow on; chosen, it takes on the accent)
+  if (lit > 0.01f) rrect_round(x + 2, cy + 8, VB_AW - 4, VB_CH, 12, RGBA(0, 0, 0, (int)(90 * lit)));
+  rrect_round(x, cy, VB_AW, VB_CH, 12, mix_col(mix_col(SURF, TEXT, 0.10f), ACC, 0.35f * lit)); // (its rim)
+  rrect_round(x + 1, cy + 1, VB_AW - 2, VB_CH - 2, 11, mix_col(SURF, mix_col(SURF2, ACC, 0.22f), lit));
+  circle(mx, cy + 52, 22, mix_col(mix_col(SURF2, TEXT, 0.06f), ACC, lit));
+  icon_sc("chev_r", mx + 1 + 3 * lit, cy + 52, 0.9f, mix_col(TEXT, RGBA(20, 12, 16, 255), lit));
+  text_center((int)mx, (int)cy + 104, TEXT, 16, "See all");
+  { char c[24]; snprintf(c, sizeof c, "%d videos", row->n); text_center((int)mx, (int)cy + 124, mix_col(FAINT, DIM, lit), 12, c); }
+  if (on) vb_ring = (typeof(vb_ring)){x + PART * pre, cy - 2 * lit, VB_AW, VB_CH, 1};
+  if (hit((int)x, (int)cy, VB_AW, VB_CH) && in.tap_y < H - BAR && in.tap_y > hh) { vb_row = r; vb_col[r] = n; vb_do.what = VB_DO_ALL; vb_do.r = r; }
 }
 
 // ---------- the banner: the chosen video, its picture over the right half (its own shape, not stretched), fading into
@@ -1545,7 +1632,7 @@ static void vb_draw_banner(float foot) {
   //  last one stays under it, as it was, until it's covered. Rested on, it slowly comes closer and drifts across, as
   //  if filmed; not with Battery saver)
   static int h_row = -1, h_k = -1, o_row = -1, o_k = -1, side = 1; static unsigned h_at; static float o_z = 1, o_pan, c_z = 1, c_pan;
-  static char o_name[160], name[160];
+  static char o_name[160], name[160], sub[96], about[120]; static int said;
   if (h_row != hrow || h_k != hk) {
     if (run(h_at, 26) > 0.3f || o_row < 0) { o_row = h_row; o_k = h_k; o_z = c_z; o_pan = c_pan; } // (gone on before it was half in: the one it was coming in over stays under)
     side = h_row == hrow && hk < h_k ? -1 : 1;
@@ -1573,31 +1660,19 @@ static void vb_draw_banner(float foot) {
     return;
   }
   // (no source name over it: the source button says it already)
-  if (!name[0]) { vb_title_of(&hr->p[hk], name, sizeof name); if (!name[0]) snprintf(name, sizeof name, "%s", VROWS[hrow].title); }
-  // (its name on one line; too long, its end fades into the page, no "…". The last one's goes as it comes)
-  const int maxw = (int)px0 - 30;
-  const float ne = cv_out3(run(h_at, 16)), oe = cv_out2(run(h_at, 8));
-  if (oe < 1 && o_name[0]) { GROUP(-side * 18 * oe, 0, 1, 0, 0, 1 - oe); text_fade(30, 112, TEXT, 27, o_name, maxw, VB_BG, 3); }
-  { GROUP(side * 24 * (1 - ne), 0, 1, 0, 0, ne); text_fade(30, 112, TEXT, 27, name, maxw, VB_BG, 3); }
-  // its tags: glass chips, two lines at most, each a moment after the one before (none with the rows up: the room is the title's)
-  const float ce = 1 - cv_part(HERO_H - foot, 14, 40);
-  if (ce > 0) {
-    char tg[600]; snprintf(tg, sizeof tg, "%s", hr->p[hk].tags ? hr->p[hk].tags : "");
-    int cx = 30, cy = 128, lines = 0, nth = 0;
-    for (char *t = strtok(tg, " "); t && lines < 2; t = strtok(NULL, " ")) {
-      for (char *c = t; *c; c++) if (*c == '_') *c = ' ';
-      if (strlen(t) < 3 || strcasestr(name, t)) continue; // (a word of its name isn't a tag)
-      const int cw = text_w(12, t) + 20;
-      if (cw > 170) continue;
-      if (cx + cw > px0 + 40) { cx = 30; cy += 30; if (++lines >= 2) break; }
-      const float e = cv_out3(run(h_at + 4 + 2 * nth++, 14));
-      GROUP(side * 14 * (1 - e), 0, 1, 0, 0, e * ce);
-      rrect(cx, cy, cw, 24, 12, with_alpha(TEXT, 26));
-      sheen(cx, cy, cw, 24, 12, 1, 0.6f, 22);
-      text(cx + 10, cy + 17, DIM, 12, t);
-      cx += cw + 6;
-    }
+  if (!name[0] || said != shows_ver) { // (its show found meanwhile: called by its name)
+    said = shows_ver;
+    vb_names(hr, hk, &hr->p[hk], hk < VB_PER ? hr->epc[hk] : 1, name, sizeof name, sub, sizeof sub, about, sizeof about);
+    if (!name[0]) snprintf(name, sizeof name, "%s", VROWS[hrow].title);
   }
+  // (its name on one line, smaller if it's long; still too long, its end fades into the page, no "…". The last one's goes as it comes)
+  const int maxw = (int)px0 - 10;
+  const float ne = cv_out3(run(h_at, 16)), oe = cv_out2(run(h_at, 8)), ce = 1 - cv_part(HERO_H - foot, 14, 40), ty = 98 + 20 * ce; // (ce: the rows aren't up: there's room)
+  SOFT(ce > 0 && ce < 1);
+  if (oe < 1 && o_name[0]) { GROUP(-side * 18 * oe, 0, 1, 0, 0, 1 - oe); text_fade(30, ty, TEXT, vb_name_px(o_name, maxw), o_name, maxw, VB_BG, 3); }
+  { GROUP(side * 24 * (1 - ne), 0, 1, 0, 0, ne); text_fade(30, ty, TEXT, vb_name_px(name, maxw), name, maxw, VB_BG, 3); text_fit(30, ty + 23, DIM, 15, sub, maxw); }
+  // (what it's about: a line, a moment after)
+  if (ce > 0 && about[0]) { const float e = cv_out3(run(h_at + 5, 16)); GROUP(side * 14 * (1 - e), 0, 1, 0, 0, e * ce); text_fit(30, ty + 46, FAINT, 14, about, maxw); }
   // Play: a pink glass button, a glow breathing behind it; its triangle centred. Tapped, it swells, and the picture grows out of the banner's
   const float pcx = 60, pcy = hh - 42, pr = 24;
   static unsigned hp_at;
@@ -1626,7 +1701,7 @@ static void draw_videos(void) {
   upnext_take();
   if (!page_behind) { // (back on screen after being away: the worker carries on with what it paused)
     static unsigned seen;
-    if (fresh(&seen)) { pthread_mutex_lock(&vbmx); pthread_cond_broadcast(&vbcv); pthread_mutex_unlock(&vbmx); }
+    if (fresh(&seen)) { pthread_mutex_lock(&vbmx); pthread_cond_broadcast(&vbcv); pthread_mutex_unlock(&vbmx); shows_wake(); }
   }
   // a video's overview, over the page: once it's all in, that alone
   if (vbd_on == 2 && !(page_behind && wfly.phase == FLY_OUT)) vbd_free();
@@ -1670,7 +1745,7 @@ static void draw_videos(void) {
       y += VB_ROW_H;
     }
     cards_end(&vb_cards);
-    if (vb_ring.on) focus_ring(vb_ring.x, vb_ring.y, vb_ring.w, vb_ring.h);
+    if (vb_ring.on) focus_ring_round(vb_ring.x, vb_ring.y, vb_ring.w, vb_ring.h, 12);
   }
   vb_draw_banner(foot);
   // (the rows under the banner: a soft shadow cast on them, deeper as they scroll under)
@@ -1751,8 +1826,8 @@ static void draw_vb_all(void) {
   rrect(wx, wy + 4, ww, wh, 24, RGBA(0, 0, 0, 100));
   rrect(wx, wy, ww, wh, 24, with_alpha(SURF, 250));
   sheen(wx, wy, ww, wh, 24, 1, 76.0f / wh, 16);
-  icon("grid", wx + 30, wy + 30, ACC);
-  text(wx + 52, wy + 38, TEXT, 21, VROWS[r].title);
+  text(wx + 24, wy + 38, TEXT, 21, VROWS[r].title);
+  { char c[24]; snprintf(c, sizeof c, "%d", row->n); text(wx + 34 + text_w(21, VROWS[r].title), wy + 38, FAINT, 15, c); }
   // ✕: a round glass button with the ○ key's badge, squeezed under a finger
   const float xc = wx + ww - 40, yc = wy + 31, xr = 22;
   {
@@ -1805,15 +1880,17 @@ static void draw_vb_all(void) {
       vita2d_texture *t = vb_tex(row, k);
       const float in_ = t ? pic_in(vb_card_pic(r, k)) : 0;
       if (in_ < 1) { if (k < VB_PER && row->ts[k] == 3) blank_card(x, y, cw, ch, 10, "No preview"); else skeleton(x, y, cw, ch, 10); }
-      if (t) draw_cover_round(t, x, y, cw, ch, 10, RGBA(255, 255, 255, (int)(255 * in_)));
-      char tt[120];
-      vb_title_of(&row->p[k], tt, sizeof tt);
-      grad(x, y + ch - 40, cw, 40, RGBA(0, 0, 0, 255), 0, 190, 0);
-      text_fit((int)x + 10, (int)(y + ch - 10), TEXT, 13, tt, cw - 20);
+      if (t) { round_exp = 2; draw_cover_round(t, x, y, cw, ch, 9.6f, RGBA(255, 255, 255, (int)(255 * in_))); round_exp = 3.5f; }
+      if (k >= VB_PER || !row->poster[k]) { // (a poster has its name on it)
+        char tt[160], b[4], c[4];
+        vb_names(row, k, &row->p[k], 1, tt, sizeof tt, b, sizeof b, c, sizeof c);
+        foot_shade(x, y, cw, ch, 48);
+        text_fit((int)x + 10, (int)(y + ch - 10), TEXT, 13, tt, cw - 20);
+      }
       if (k == vb_all_sel && vb_all_pad && !in.touching) { ring = 1; fx = x; fy = y; fw = cw; fh = ch; }
       if (hit((int)x, (int)y, cw, ch) && in.tap_y > top && in.tap_y < wy + wh - 6) { vb_all_sel = k; act = k; }
     }
-    if (ring) focus_ring(fx, fy, fw, fh);
+    if (ring) focus_ring_round(fx, fy, fw, fh, 12);
   }
   win_done(24);
   web_fly_draw(); // (a picture on its way home: over it all)

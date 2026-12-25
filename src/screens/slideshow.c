@@ -448,7 +448,7 @@ static void draw_show_plan(void) {
       plan_sel = 0;
     }
   }
-  Rect chosen = {cx + 12, ky, segw, SEG_H}; // (where the ring goes: drawn last, or what's drawn after it cuts it as it goes over)
+  Rect chosen = {cx + 12, ky, segw, SEG_H}; float chosen_r = 20; // (where the ring goes: drawn last, or what's drawn after it cuts it as it goes over)
   ky += SEG_H - 36; // (what's under it, moved down as much)
   // what it will do, or where the session is
   char status[160];
@@ -538,7 +538,7 @@ static void draw_show_plan(void) {
     }
     text_center(bx + bw / 2, by + 32, RGBA(20, 12, 16, 255), 21, go);
   }
-  if (plan_sel == nf - 1) chosen = (Rect){cx + 12, by, bw, SB_H};
+  if (plan_sel == nf - 1) { chosen = (Rect){cx + 12, by, bw, SB_H}; chosen_r = SB_H / 2; }
   int start = hit(cx + 12, by, bw, SB_H);
   if (ss.on) {
     { // (pink liquid glass: rose under, a sheen on its top half, a soft rim)
@@ -599,10 +599,10 @@ static void draw_show_plan(void) {
       else icon(b ? "chev_r" : "chev_l", bcx, bcy, gc);
       if (in.tap && hypotf(in.tap_x - bcx, in.tap_y - bcy) < r + 10) { tapped = k; tap_d = b ? 1 : -1; in.tap = 0; }
     }
-    if (on) chosen = (Rect){x, y, tw, th};
+    if (on) { chosen = (Rect){x, y, tw, th}; chosen_r = 18; }
     if (hit(x, y, tw, th)) { tapped = k; tap_d = in.tap_x < x + tw / 2 ? -1 : 1; } // (the rest of the tile, as before)
   }
-  focus_ring(chosen.x, chosen.y, chosen.w, chosen.h);
+  focus_ring_box(chosen.x, chosen.y, chosen.w, chosen.h, chosen_r);
   if (tapped >= 0) { plan_sel = tapped + 1; d = tap_d; }
   if (d && plan_sel >= 1 && plan_sel <= n) pop_at[(plan_sel - 1) & 15][d > 0] = now_at(); // (←→ too, not only a tap)
 

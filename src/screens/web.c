@@ -3083,7 +3083,7 @@ static void draw_sites_sheet(void) {
     const float lit = follow_from(key_of(25, 3, k % 12), 0, on, 0.36f);
     GROUP(side ? dir * 90 * (1 - e) : 0, side ? 0 : 26 * (1 - e), (side ? 1 : 0.9f + 0.1f * e) * sink(key_of(25, 4, k), in.touching && !in.moved && in.down_x >= x && in.down_x < x + tw && in.down_y >= y && in.down_y < y + th), x + tw / 2, y + th / 2, e);
     rrect(x, y, tw, th, 18, with_alpha(SURF2, (int)(140 + 115 * cv_01(lit))));
-    if (on) focus_ring(x, y, tw, th);
+    if (on) focus_ring_box(x, y, tw, th, 18);
     draw_logo(slot, ic, name, x + tw / 2 - LOGO_BIG / 2, y + 10, LOGO_BIG, blocked ? 110 : 255);
     text_fit(x + 10, y + 100, cur ? ACC : TEXT, 15, name, tw - 20);
     if (about) text_fit(x + 10, y + 122, FAINT, 12, about, tw - 16);
@@ -4208,7 +4208,7 @@ static void draw_save_wizard(void) {
         const float picked = cv_01(on_off(key_of(26, 11, place), k >= 0 && otag_pick[k]));
         {
           SW_ITEM(2 + place);
-          if (on && pad_used) focus_ring(cx, cy, cw, 40);
+          if (on && pad_used) focus_ring_round(cx, cy, cw, 40, 20);
           GROUP(0, 0, (1 + 0.1f * cv_bump(picked)) * sink(key_of(26, 12, place), in.touching && !in.moved && in.down_x >= cx && in.down_x < cx + cw && in.down_y >= cy && in.down_y < cy + 40), cx + cw / 2.0f, cy + 20, 1);
           rrect_round(cx, cy, cw, 40, 20, mix_col4(k < 0 ? with_alpha(ACC, 50) : SURF2, ACC, picked));
           text(cx + 17, cy + 26, mix_col(TEXT, RGBA(20, 12, 16, 255), picked), 16, lab);

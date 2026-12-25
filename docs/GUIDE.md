@@ -297,15 +297,32 @@ already: most of what turns up are the video sources (AIBooru, Hypnohub, Safeboo
 tab says why it can't offer more: each reader site is a program of its own. **Videos**, the video sources, which
 open the **video browser**: a banner with what's trending, then rows (Trending, New, Top this month,
 Top of all time, Something random) of cards, as the TV apps have them; a video plays in the
-Browser's own full view. Each row has its icon in its heading, and the chosen row a **See all ›**. The
+Browser's own full view. The chosen row has a **See all ›** at its right, and each row ends in a
+**See all** card (how many there are, and an arrow). The
 chosen card lifts (it grows, a shadow under it, its neighbours step aside); covers fade in as they
 come, asked for from the chosen card outward and for the rows either side before you scroll to them.
 The banner cross-fades from one to the next and, rested on, slowly drifts closer (not with Battery
 saver); scrolled, a frosted bar comes in behind the source. The last source's rows are kept while
-there's memory to spare, so going back to it is instant. Videos already in the vault have an **In
-vault** badge; one watched part way has a bar of how far, and the banner says **Resume m:ss**. Hold a
+there's memory to spare, so going back to it is instant. Videos already in the vault have a check at
+their top left; one watched part way has a bar of how far (in its overview too, on each episode), and
+the banner says **Resume m:ss**. Hold a
 card still (or △ on it) for its quick actions: Play, Details, Favourite, Save to vault, and **Hide**
-(never shown in the catalogue again: `ux0:data/LWDV00001/vb_hidden.txt`). **Rule34Video** (its hentai, Genshin Impact and Blue Archive tags) is read as a
+(never shown in the catalogue again: `ux0:data/LWDV00001/vb_hidden.txt`).
+
+**Posters, banners and proper titles.** An episode site's stills and file names give way to what a
+database knows of the show: its poster (2:3) for the card, its banner, its name, year, score and genres.
+The show's name is worked out from the video's title ("... Episode 3 English Subbed") and looked for in
+**hentaidb.xyz**'s catalogue, which is kept whole on the card (150 KB, fetched anew after a week), so no name is
+sent for that; its posters come as WebP 160 wide, about 8 KB each (a card's is drawn 108 wide). **AniList**, its adult
+anime only, six shows in one question, has the wide banners and the scores, and **HentaiMama**'s search
+is for shows neither has. A match counts only if the names are nearly the same (`LV_SHOW_SAME`; season
+numbers must agree); a card that finds none stays as the site has it, and a banner nobody has is the site's own
+still. A show with a never-shown word among its tags there or in its story is taken out of the
+catalogue. Nothing but the show's name is sent; answers are kept in
+`ux0:data/LWDV00001/shows.tsv` (not in Untraceable). Settings, **Posters and titles** turns it off
+(`src/core/shows.c`, `src/screens/shows.c`).
+
+**Rule34Video** (its hentai, Genshin Impact and Blue Archive tags) is read as a
 KVS site: its list pages as HTML, each video's MP4 (the 360p one, quickest to come) from its own page,
 whose tags are checked again. **Check sources** in the sites window asks every source of the tab, four at a time, and
 moves the ones that don't answer to the end, greyed (the button sits centred between the tabs' pill
@@ -867,6 +884,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
+| `core/shows.c` | An episode's show: its name from a video's title, and what hentaidb.xyz, AniList and HentaiMama say of it |
 | `core/net.c` | libcurl over the Vita's network |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
@@ -904,7 +922,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/slideshow.c` | The slideshow's sessions and plan; Continue watching |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
 | `screens/web.c`, `screens/own_tags.c` | The Browser's screens and threads; your own tags (picked on the save page) |
-| `screens/vbrowse.c`, `screens/manga_ui.c`, `screens/favs.c` | The video browser; comics' covers, chapters and reader; Favourites |
+| `screens/vbrowse.c`, `screens/shows.c`, `screens/manga_ui.c`, `screens/favs.c` | The video browser, and what its shows are found to be; comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
 | `screens/wifi.c`, `screens/wifi_sync.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; the Google Drive screen; the LiveArea's frames |

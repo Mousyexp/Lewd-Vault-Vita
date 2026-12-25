@@ -10,7 +10,7 @@
 #ifndef INK_PX
 #define INK_PX 1024
 #endif
-enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE };
+enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ };
 typedef struct { uint32_t key; short x, y, w, h, left, top, adv; uint8_t page; } Ink; // (left, top, adv: a letter's place by the pen, and how far on the next one is)
 #define INK_KINDS 4096
 static Ink ink_table[INK_KINDS]; // (found by a hash of what it is; key 0: free)
@@ -227,8 +227,9 @@ static Ink ink_corner(int kind, int d, int thick) {
   int q = (d + 1) / 2 + 1;
   float *c = calloc((size_t)q * q, sizeof *c);
   if (!c) return (Ink){0};
-  ink_cover(c, q, d, 0, kind == INK_SQUIRCLE, 1);
-  if (thick) ink_cover(c, q, d, thick, 0, -1);
+  const int sq = kind == INK_SQUIRCLE || kind == INK_RINGSQ;
+  ink_cover(c, q, d, 0, sq, 1);
+  if (thick) ink_cover(c, q, d, thick, sq, -1);
   uint8_t *to;
   i = ink_add(key, q, q, &to);
   if (to)
@@ -300,31 +301,45 @@ static void ink_box(int kind, float x, float y, float w, float h, float r, unsig
 }
 // A rounded rectangle, its corners squircles. A pill (a chip, a button rounded right round) is made a
 // squircle-cornered box: it reads as the box you can press, its corners no longer cut away.
+static float rrect_r(float w, float h, float r) { return r * 2 >= h - 0.5f && w > h * 1.25f && h >= 16 ? h * 0.42f : r * 1.25f; } // (rounder corners all round)
 static void rrect(float x, float y, float w, float h, float r, unsigned c) {
   DRAW_GUARD(x, y, w, h, r);
-  if (r * 2 >= h - 0.5f && w > h * 1.25f && h >= 16) r = h * 0.42f;
-  else r *= 1.25f; // (rounder corners all round)
-  ink_box(INK_SQUIRCLE, x, y, w, h, r, c);
+  ink_box(INK_SQUIRCLE, x, y, w, h, rrect_r(w, h, r), c);
 }
 // (the same with circular corners: the tab bar's pill and its bubble, which are round)
 static void rrect_round(float x, float y, float w, float h, float r, unsigned c) {
   DRAW_GUARD(x, y, w, h, r);
   ink_box(INK_ROUND, x, y, w, h, r, c);
 }
-// The outline of a rounded box, 3 px thick, its corners 16 across: the focus ring
-static void ring9(float x, float y, float w, float h, unsigned c) {
-  DRAW_GUARD(x, y, w, h);
+// The foot of a box with circular corners: square at its top (h as high as the corners, or higher)
+static void rrect_foot(float x, float y, float w, float h, float r, unsigned c) {
+  DRAW_GUARD(x, y, w, h, r);
+  const float e = grp_soft();
+  float x1 = x + w, y1 = y + h;
+  if (!e) { x1 = roundf(x1); y1 = roundf(y1); x = roundf(x); y = roundf(y); }
+  const int q = (int)(r + 0.5f);
+  const Ink i = q > 1 && x1 - x >= 2 * q && y1 - y >= q ? ink_corner(INK_ROUND, q * 2, 0) : (Ink){0};
+  if (!i.w) { vita2d_draw_rectangle(x, y, x1 - x, y1 - y, c); return; }
+  const float xs[4] = {x - e, x + q, x1 - q, x1 + e}, ys[3] = {y, y1 - q, y1 + e}, us[4] = {-e, q, q, -e}, vs[3] = {q, q, -e};
+  ink_grid(&i, xs, us, 4, ys, vs, 3, c);
+}
+// The outline of a rounded box, 3 px thick, its outer corners r across; sq: rrect's corners, not a circle's
+static void ring_r(float x, float y, float w, float h, float r, int sq, unsigned c) {
+  DRAW_GUARD(x, y, w, h, r);
   float x1 = x + w, y1 = y + h;
   const float e = grp_soft(); // (its edges softened as it moves)
   if (!e) { x1 = roundf(x1); y1 = roundf(y1); x = roundf(x); y = roundf(y); }
-  const Ink i = x1 - x >= 34 && y1 - y >= 34 ? ink_corner(INK_RING, 32, 3) : (Ink){0};
+  int q = (int)(fminf(r, fminf(x1 - x, y1 - y) / 2) + 0.01f); // (whole pixels: a few sizes of corner, each made once)
+  if (q > INK_DISC_MAX / 2) q = INK_DISC_MAX / 2;
+  const Ink i = q >= 5 ? ink_corner(sq ? INK_RINGSQ : INK_RING, q * 2, 3) : (Ink){0};
   if (!i.w) { rrect(x, y, x1 - x, 3, 1, c); rrect(x, y1 - 3, x1 - x, 3, 1, c); return; }
   vita2d_texture_vertex *m = vita2d_pool_memalign(8 * 6 * sizeof *m, 16), *v = m;
   if (!m) return;
-  const float q = 16, xs[4] = {x - e, x + q, x1 - q, x1 + e}, ys[4] = {y - e, y + q, y1 - q, y1 + e}, us[4] = {i.x - e, i.x + q, i.x + q, i.x - e}, vs[4] = {i.y - e, i.y + q, i.y + q, i.y - e};
+  const float xs[4] = {x - e, x + q, x1 - q, x1 + e}, ys[4] = {y - e, y + q, y1 - q, y1 + e}, us[4] = {i.x - e, i.x + q, i.x + q, i.x - e}, vs[4] = {i.y - e, i.y + q, i.y + q, i.y - e};
   for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) if (j != 1 || k != 1) v = ink_quad(v, xs[k], ys[j], xs[k + 1], ys[j + 1], us[k], vs[j], us[k + 1], vs[j + 1]); // (all but its middle)
   vita2d_draw_array_textured(ink_page[i.page].t, SCE_GXM_PRIMITIVE_TRIANGLES, m, v - m, c);
 }
+static void ring9(float x, float y, float w, float h, unsigned c) { ring_r(x, y, w, h, 16, 0, c); } // (round a card)
 
 // ---------- the app's icons (ui/icons.png, tools/make-ui-icons.mjs) ----------
 // White shapes, all in one picture, four times the size they're laid out at; the size a screen asks for

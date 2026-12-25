@@ -135,7 +135,7 @@ static void draw_view_options(void) {
     const char *v = vo_text(vo_rows[k]);
     { GROUP(set_d * 22 * (1 - cv_out3(ch)), 0, 1, 0, 0, cv_out2(ch)); text(x + w - 54 - text_w(16, v), cy + 6, ACC, 16, v); }
     { GROUP(set_d > 0 ? 5 * cv_bump(ch) : 0, 0, 1, 0, 0, 1); text(x + w - 40, cy + 7, on ? ACC : FAINT, 20, "›"); }
-    if (on) focus_ring(x + 10, ry, w - 20, rh - 6);
+    if (on) focus_ring_box(x + 10, ry, w - 20, rh - 6, 14);
     if (hit(x, ry, w, rh)) { vo_sel = k; d = in.tap_x < x + w / 2 ? -1 : 1; }
   }
   win_done(22);

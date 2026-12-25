@@ -136,7 +136,7 @@ static int ob_press3d(ObBtn *b, float x, float y, float w, float h, int style, i
   sheen(x + 1, fy + 1, w - 2, h - 2, R - 1, 0, fminf(0.6f, 40 / h), (style == 1 ? 72 : 32) * a / 255); // (light along its top)
   shade_box(x + 1, fy + 1, w - 2, h - 2, R - 1, 0, h, 0, RGBA(0, 0, 0, 36 * a / 255)); // (a little darker to its foot)
   if (u < 0.4f) rrect_round(x + 1, fy + 1, w - 2, h - 2, R - 1, RGBA(255, 255, 255, (int)(120 * (1 - u / 0.4f) * a / 255))); // (the flash)
-  if (focus) focus_ring(x, fy, w, h + D - d);
+  if (focus) focus_ring_round(x, fy, w, h + D - d, R);
   if (face_y) *face_y = fy;
   return fired;
 }

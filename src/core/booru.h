@@ -103,6 +103,7 @@ int lv_xv_video(const char *html, char *out, size_t cap, int *never);
 // or downloaded, the choice offered (rather than downloaded straight away).
 #define LV_LONG_VIDEO 480
 int lv_is_long(const LvSite *s, const LvPost *p);
+void lv_unent(char *s); // (HTML's &amp; &#8211; ... as they're read, in place)
 int lv_booru_never_tags(const char *tags); // (1: one of the never-shown words, as a whole tag)
 int lv_ai_made(const char *tags); // (1: AI-made, by its tags or title: not offered)
 // HentaiMama: the episode page's post number (for its players); the player to read, from the players'

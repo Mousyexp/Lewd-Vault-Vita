@@ -137,19 +137,23 @@ static int ahead_ok(void) {
 // little. Its edges are each on a spring of their own, the one in front stronger: it stretches on its way and
 // closes round the next one. Come up, it lands from a little further out. Called after drawing, with the chosen
 // thing's rectangle.
-static struct { Spring e[4]; int scr; unsigned at, born; } fring = {.scr = -1};
+static struct { Spring e[4], r; int scr; unsigned at, born; } fring = {.scr = -1};
 static int screen_now(void);
 // (the screen touched: the ring hides until a button or the stick is used again, as the PS Vita's
 //  own menus do: it's for finding your place with the buttons, not in the way of a finger)
 static int touch_mode;
 static int ring_off; // (a page drawn under an open window: the ring is the window's, not torn between the two)
-static void focus_ring(float x, float y, float w, float h) {
+// (it follows the shape of what it's round: r, its corners' radius; sq: they're rrect's. On its way from one to
+//  another its corners go over too)
+static void focus_ring_as(float x, float y, float w, float h, float r, int sq) {
   if (touch_mode || ring_off) return;
-  DRAW_GUARD(x, y, w, h);
+  DRAW_GUARD(x, y, w, h, r);
+  r = fminf(r, fminf(w, h) / 2);
   const float to[4] = {x, y, x + w, y + h};
   const int scr = screen_now();
   if (fring.scr != scr || drawn_no - fring.at > 3) {
     for (int k = 0; k < 4; k++) fring.e[k] = (Spring){to[k], 0};
+    fring.r = (Spring){r, 0};
     fring.scr = scr; fring.born = now_at();
   }
   int moving = 0;
@@ -158,13 +162,18 @@ static void focus_ring(float x, float y, float w, float h) {
     spring(&fring.e[k], to[k], front ? 0.5f : 0.33f, 1, 0.2f);
     moving |= fring.e[k].x != to[k];
   }
+  spring(&fring.r, r, 0.4f, 1, 0.2f);
+  moving |= fring.r.x != r;
   fring.at = drawn_no;
   const float u = run(fring.born, 16), out = (1 - cv_out3(u)) * 12, a = cv_out2(u), br = 0.5f + 0.5f * wave(0.1f, 0);
   SOFT(moving || u < 1);
   x = fring.e[0].x - out; y = fring.e[1].x - out; w = fring.e[2].x + out - x; h = fring.e[3].x + out - y;
-  ring9(x - 6, y - 6, w + 12, h + 12, with_alpha(ACC, (int)((60 + 50 * br) * a)));
-  ring9(x - 3, y - 3, w + 6, h + 6, with_alpha(ACC, (int)(255 * a)));
+  ring_r(x - 6, y - 6, w + 12, h + 12, fring.r.x + 6, sq, with_alpha(ACC, (int)((60 + 50 * br) * a)));
+  ring_r(x - 3, y - 3, w + 6, h + 6, fring.r.x + 3, sq, with_alpha(ACC, (int)(255 * a)));
 }
+static void focus_ring(float x, float y, float w, float h) { focus_ring_as(x, y, w, h, 13, 0); }                        // round a card
+static void focus_ring_round(float x, float y, float w, float h, float r) { focus_ring_as(x, y, w, h, r, 0); }          // round what rrect_round draws
+static void focus_ring_box(float x, float y, float w, float h, float r) { focus_ring_as(x, y, w, h, rrect_r(w, h, r), 1); } // round what rrect draws
 // A card still loading: its shape, with a light passing over it (and its ring, small, in the middle)
 static void grad(float x, float y, float w, float h, unsigned col, int a0, int a1, int across);
 static unsigned mix_col(unsigned a, unsigned b, float t);

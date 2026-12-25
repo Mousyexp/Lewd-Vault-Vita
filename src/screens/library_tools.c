@@ -807,7 +807,7 @@ static void draw_colls_sheet(void) {
     rrect_round(cx + cw - tw - 22 + grow, cy + 8 - grow, tw + 16, 22, 11, RGBA(0, 0, 0, 170));
     text(cx + cw - tw - 14 + grow, cy + 24 - grow, TEXT, 13, cnt);
     text_fit((int)cx + 2, (int)(cy + chh + 26), with_alpha(on ? TEXT : DIM, (int)(255 * e)), 16, colls[k].name, cw - 4);
-    if (on) focus_ring((int)(cx - grow), (int)(cy - grow), (int)(cw + 2 * grow), (int)(chh + 2 * grow));
+    if (on) focus_ring_box((int)(cx - grow), (int)(cy - grow), (int)(cw + 2 * grow), (int)(chh + 2 * grow), 12);
     if (hit((int)cx, (int)cy, cw, chh + 34)) { colls_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
   clip_off();
@@ -1565,7 +1565,7 @@ static int lib_peek(void) {
   float w = bw * sc, h = bh * sc, x = W / 2 - w / 2, y = H / 2 - h / 2 - 30 + dy * 0.4f;
   rrect_round(x - 2, y + 8, w + 4, h + 4, 18, RGBA(0, 0, 0, (int)(120 * e)));
   if (t) draw_cover_round(t, x, y, w, h, 16, RGBA(255, 255, 255, (int)(255 * e))); else rrect_round(x, y, w, h, 16, SURF2);
-  ring9(x - 2, y - 2, w + 4, h + 4, with_alpha(TEXT, (int)(80 * e)));
+  ring_r(x - 2, y - 2, w + 4, h + 4, rrect_r(w, h, 16) + 2, 1, with_alpha(TEXT, (int)(80 * e)));
   // what it is: its name, its kind (and length), its stars
   char ln[200]; const char *nm = it->name[0] ? it->name : it->file;
   text_center(W / 2, (int)(y + h + 30), with_alpha(TEXT, (int)(255 * e)), 18, nm);

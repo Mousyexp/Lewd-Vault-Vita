@@ -118,7 +118,7 @@ static void draw_look(void) {
     const int x = tx0 + j * (tw + tg), on = j == looks[k].d;
     const float lit = on_off(key_of(45, j, 1), on);
     { GROUP(0, 14 * (1 - win_item(1 + j)), sink(key_of(45, j, 3), in.touching && !in.moved && in.down_x >= x && in.down_x < x + tw && in.down_y >= ty && in.down_y < ty + 62), x + tw / 2, ty + 31, win_item(1 + j)); icon_pop(FD_NAME[j], x + tw / 2, ty + 31, 1 + 0.12f * lit, mix_col(DIM, col, lit)); }
-    if (on && look_row == 0) focus_ring(x, ty, tw, 62);
+    if (on && look_row == 0) focus_ring_round(x, ty, tw, 62, 16);
     if (hit(x, ty, tw, 62)) { look_row = 0; if (!on) { looks[k].d = j; sfx(SFX_TICK); } }
   }
   // (the colours: a dot each)

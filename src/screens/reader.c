@@ -129,7 +129,7 @@ static void draw_reading_options(void) {
     if (ro_book_key(k)) text(x + 76 + text_w(17, RO_NAME[k]), cy + 6, FAINT, 13, "this book");
     roll_text(key_of(32, 1, k), x + w - 54, cy + 6, ACC, 16, ro_text(k), 1);
     text(x + w - 40, cy + 7, mix_col(FAINT, ACC, lit), 20, "›");
-    if (on) focus_ring(x + 10, ry, w - 20, rh - 6);
+    if (on) focus_ring_box(x + 10, ry, w - 20, rh - 6, 14);
     if (hit(x, ry, w, rh)) { ro_sel = k; d = in.tap_x < x + w / 2 ? -1 : 1; }
   }
   win_done(22);
@@ -605,7 +605,7 @@ static int ci_switch(int row, float x, float y, float w, const char *a, const ch
   rrect_round(kx, y + 3, kw, h - 6, (h - 6) / 2, with_alpha(ACC, (int)(215 + 40 * lit)));
   sheen(kx, y + 3, kw, h - 6, (h - 6) / 2, 0, 0.6f, 70);
   for (int j = 0; j < 2; j++) text_center((int)(x + half * j + half / 2), (int)y + 25, mix_col(TEXT, RGBA(20, 12, 16, 255), j ? on_ : 1 - on_), 15, j ? b : a);
-  if (focus) focus_ring(x - 2, y - 2, w + 4, h + 4);
+  if (focus) focus_ring_round(x - 2, y - 2, w + 4, h + 4, h / 2 + 2);
   if (hit((int)x, (int)y - 4, (int)w, (int)h + 8)) { int nv = in.tap_x >= x + half; if (nv != *val) { *val = nv; sfx_toggle(nv); } ci_row = row; return 1; }
   return 0;
 }
