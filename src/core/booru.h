@@ -90,6 +90,10 @@ void lv_posts_free(LvPost *p, int n);
 char *lv_booru_clean(const char *query, char *out, size_t cap);
 int lv_post_is_video(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);
+// HentaiMama's page of a show: its episodes, as its lists give them (malloc'd; NULL: no memory)
+LvPost *lv_hmama_episodes(const char *html, int *n);
+// What a post is called, from its page's address, or else from its first tags ("" for neither)
+void lv_post_name(const LvPost *p, char *out, size_t cap);
 // An episode's page: 1 when it may be shown (and post->file set to its MP4 where the page names one).
 int lv_item_check(const LvSite *s, LvPost *post, const char *html);
 // A KVS video page: the address of its MP4 (the 480p one, else the first it names), and 1

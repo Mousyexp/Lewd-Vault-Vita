@@ -291,45 +291,9 @@ static void fav_thread_start(void) {
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
   np_start(&fav_pics);
 }
-static int fav_list(int tab, int *out);
-static void fav_play(int at, int offline);
-// ---- the video browser's "Up next" row: the favourite videos (vbrowse.c) ----
-// (the list made again only when the favourites change, not each frame)
-static int upnext_list[FAV_MAX], nupnext;
-static unsigned upnext_ver = ~0u;
-static int upnext_n(void) {
-  if (!favs_loaded) favs_load();
-  if (upnext_ver != favs_ver) { upnext_ver = favs_ver; nupnext = fav_list(0, upnext_list); }
-  return nupnext;
-}
-static int upnext_at(int j) { int m = upnext_n(); return j >= 0 && j < m ? upnext_list[j] : -1; }
-// (how wide each card of the row is, and where it begins)
-static int upnext_w(int j) { const int k = upnext_at(j); return k < 0 ? VB_CW : card_w(VB_CH, fav_aspect(k), VB_NARROW, VB_CW); }
-static float upnext_at_x(int j) {
-  static float x[FAV_MAX + 1];
-  static unsigned ver = ~0u, shape = ~0u;
-  const int n = upnext_n();
-  fav_aspect(0);
-  if (ver != favs_ver || shape != fav_shape_ver) { ver = favs_ver; shape = fav_shape_ver; x[0] = 0; for (int k = 0; k < n; k++) x[k + 1] = x[k] + upnext_w(k) + 12; }
-  return x[j < 0 ? 0 : j > n ? n : j];
-}
-static vita2d_texture *upnext_tex(int j, int w, int h) {
-  int k = upnext_at(j);
-  if (k < 0) return NULL;
-  fav_thread_start();
-  return fav_tex(k, w, h);
-}
-static int upnext_state(int j) { int k = upnext_at(j); return k < 0 ? 3 : fav_ts[k]; }
-static const char *upnext_title(int j) { int k = upnext_at(j); return k < 0 ? "" : favs[k].title; }
-static int upnext_len(int j) { int k = upnext_at(j); return k < 0 ? 0 : favs[k].length; }
-static void upnext_play(int j) { int k = upnext_at(j); if (k < 0) return; fav_play(k, 0); }
-static void upnext_take(void) { fav_take(); }
 // ---- their cards, on whichever page: whose is whose, and whose picture is the one in the full view ----
 static uintptr_t fav_key(int k) { return addr_key(favs[k].page); } // (its own, wherever it is in the list)
 static Pic *fav_card_pic(int k) { return tray_find(&fav_tray, fav_pic[k]); }
-static uintptr_t upnext_key(int j) { const int k = upnext_at(j); return k < 0 ? 0 : fav_key(k); }
-static Pic *upnext_pic(int j) { const int k = upnext_at(j); return k < 0 ? NULL : fav_card_pic(k); }
-static int upnext_is(int j, const char *page) { const int k = upnext_at(j); return k >= 0 && page && !strcmp(favs[k].page, page); }
 // (the favourite that a post of the full view's list is, or -1)
 static int fav_of_post(int k) {
   if (k < 0 || k >= nposts || !posts[k].page || !favs) return -1;
@@ -363,6 +327,7 @@ static void fav_play(int at, int offline) {
   int list[FAV_MAX], m = fav_list(0, list);
   if (!m) return;
   web_start();
+  wq_stash_now(); wq_hidden = 1; wvgrid = -1; // (the photo Browser's own search is back when it's gone to: this list isn't its)
   pthread_mutex_lock(&wmx);
   wgen++;
   list_cancel = 1; // (a search still on its way isn't wanted: the Wi-Fi's the video's)
@@ -399,7 +364,7 @@ static void fav_play(int at, int offline) {
   web_clear_textures();
   if (!nposts) { sfx_nope(); say(NO_MEMORY); return; }
   wsel = open_at;
-  web_view(open_at, screen == S_LIBRARY || screen == S_VIDEOS ? screen : S_FAVS);
+  web_view(open_at, screen == S_LIBRARY ? screen : S_FAVS);
   if (offline) wv_offline();
 }
 // A comic favourite: its book opens (the list holds it alone), as from the Comics tab.

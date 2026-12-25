@@ -55,7 +55,7 @@ static void bs_start(void) {
   BsOpt o[64]; int n;
   bs_sel[BS_PIC] = cfg.site;
   n = bs_opts(BS_CLIP, o, 64); { int p = vb_pref_of(1); bs_sel[BS_CLIP] = p >= 0 ? p : n ? o[0].k : -1; }
-  n = bs_opts(BS_EP, o, 64); { int p = vb_pref_of(0); bs_sel[BS_EP] = p >= 0 ? p : n ? o[0].k : -1; }
+  n = bs_opts(BS_EP, o, 64); { int p = ep_main_src(); bs_sel[BS_EP] = p >= 0 ? p : n ? o[0].k : -1; }
   { int m = bs_msrc_named(cfg.bcomic); bs_sel[BS_COMIC] = m >= 0 ? m : mg.src; }
   bs_sel[BS_SORT] = cfg.wsort;
 }
@@ -69,6 +69,7 @@ static void bs_finish(void) {
   int again = site != cfg.site || sort != cfg.wsort;
   cfg.site = site; cfg.wsort = sort;
   cfg.bsetup = 1;
+  if (bs_sel[BS_EP] >= 0) ep_main_from(bs_sel[BS_EP]);
   vb_last_clip = -1;
   bs_apply();
   cfg_save();
@@ -110,8 +111,8 @@ static void draw_browser_setup(void) {
     if (hit(segx + s * tw5, segy, tw5, segh)) { bs_go(s); in.tap = 0; }
   }
   // the question
-  static const char *ask[BS_N] = {"Default picture site", "Default clips source", "Default episodes source", "Default comics source", "Default order"};
-  static const char *sub[BS_N] = {"Opens when the Browser starts.", "Opens from the Clips tab.", "Opens from the Episodes tab.", "Opens from the Comics tab.", "How picture results are sorted."};
+  static const char *ask[BS_N] = {"Default picture site", "Default clips source", "Main episodes source", "Default comics source", "Default order"};
+  static const char *sub[BS_N] = {"Opens when the Browser starts.", "Opens from the Clips tab.", "Looked on first for an episode; the others are its backups.", "Opens from the Comics tab.", "How picture results are sorted."};
   // (from step to step, the way it's gone: the one before goes out as this one comes in)
   const float su = run(bs_step_at, 20), se = cv_out3(su);
   const int ty = segy + segh + 40;

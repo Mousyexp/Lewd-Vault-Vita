@@ -1,7 +1,7 @@
-// The shows of the episode sites' videos: what core/shows.c finds out about each, asked for on a thread of its
-// own while the videos' page is on screen, several in one question, and kept in ux0:data/LWDV00001/shows.tsv
-// (not for an Untraceable vault), so a show is asked for once. Only its name is sent, and that not to the first of
-// them, whose whole catalogue is here. Included in main.c, before vbrowse.c, whose cards they're for.
+// The shows of the Episodes page (core/shows.c): hentaidb.xyz's whole catalogue, fetched once a week and kept in
+// ux0:data/LWDV00001/shows_db.tsv; and what AniList, or HentaiMama, says of the ones that are looked at (a wide banner,
+// a score, the story), asked for on this thread, several in one question, and kept in shows.tsv. Neither is kept for an
+// Untraceable vault. Only a show's name is sent. Included in main.c, before episodes.c, whose page they're for.
 
 #define SHOWS_MAX 768 // (in one session; one's never let go of: the cards know them by their place here)
 #define SHOWS_KEEP 500 // (on the card, the last ones)
@@ -10,6 +10,7 @@ static pthread_mutex_t shmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t shcv = PTHREAD_COND_INITIALIZER;
 static Show *shows[SHOWS_MAX];
 static volatile int nshows, shows_read, shows_on; // (shows_read: what was kept is in)
+static volatile int cat_due = 1;                  // (the catalogue's to be looked at)
 static volatile int shows_ver;                    // (one more with each answer: the cards look again)
 
 static int show_find(const char *key) { for (int k = 0; k < nshows; k++) if (!strcmp(shows[k]->key, key)) return k; return -1; }
@@ -24,6 +25,7 @@ static int show_add(const char *key) { // (shmx held)
 static void shows_wake(void) { // (the page is back on screen: those that couldn't be asked for have another go)
   pthread_mutex_lock(&shmx);
   for (int k = 0; k < nshows; k++) if (shows[k]->state == 3) { shows[k]->tries = 0; shows[k]->state = 0; }
+  cat_due = 1;
   pthread_cond_broadcast(&shcv);
   pthread_mutex_unlock(&shmx);
 }
@@ -41,7 +43,7 @@ static void shows_load(void) {
   char *t = no_traces ? NULL : file_text(DATA "/shows.tsv");
   const int today = show_today();
   Lines l = {t, t};
-  char ln[1200], key[96];
+  char ln[2200], key[96];
   LvShow s; int day;
   pthread_mutex_lock(&shmx);
   while (nshows < SHOWS_KEEP && line_next(&l, ln, sizeof ln)) {
@@ -57,7 +59,7 @@ static void shows_load(void) {
 static void shows_save(void) {
   if (no_traces) return;
   MemF f = {0};
-  char ln[1200];
+  char ln[2200];
   pthread_mutex_lock(&shmx);
   int n = 0;
   for (int k = 0; k < nshows; k++) n += shows[k]->state == 2 && shows[k]->day > 0;
@@ -69,20 +71,43 @@ static void shows_save(void) {
   pthread_mutex_unlock(&shmx);
   file_save(DATA "/shows.tsv", &f);
 }
-// hentaidb.xyz's catalogue, made small: kept in shows_db.tsv (its day in the first line), fetched anew after a
-// week, and looked through here: no name is sent for that, and nothing waited for
-static char *shows_db; // (the thread's own)
-static int shows_db_day;
-static uint64_t shows_db_after; // (not to be had: not tried again before then)
-static void shows_db_ready(LvHttp *h) {
+// The catalogue, made small: kept in shows_db.tsv (its day, then how it's written, in the first line), fetched anew
+// after a week. What's here is on the page at once; a newer one is, once the page is opened again
+#define CAT_FORM 2
+static struct { char *pack; LvCatShow *l; int n; } cat_ready; // (shmx: for the page to take)
+static volatile int cat_state; // (0 looked for, 1 one's been handed over, 2 there's none here and none to be had just now)
+static int cat_day;
+static void cat_give(char *pack) { // (pack's the page's from here on)
+  LvCatShow *l = NULL;
+  const int n = pack ? lv_cat_split(pack, &l) : 0;
+  if (!n) { free(l); free(pack); return; }
+  pthread_mutex_lock(&shmx);
+  free(cat_ready.pack); free(cat_ready.l);
+  cat_ready.pack = pack; cat_ready.l = l; cat_ready.n = n;
+  cat_state = 1;
+  pthread_mutex_unlock(&shmx);
+}
+// (the page's: one that's ready, its own from now on: how many it has, or 0)
+static int shows_cat_take(char **pack, LvCatShow **l) {
+  if (!cat_ready.n || !lock_now(&shmx)) return 0;
+  const int n = cat_ready.n;
+  *pack = cat_ready.pack; *l = cat_ready.l;
+  cat_ready.pack = NULL; cat_ready.l = NULL; cat_ready.n = 0;
+  pthread_mutex_unlock(&shmx);
+  return n;
+}
+static void cat_look(LvHttp *h) {
+  static int read;
   const int today = show_today();
-  if (!shows_db && !shows_db_after && !no_traces) {
-    shows_db = file_text(DATA "/shows_db.tsv");
-    char *e = shows_db ? strchr(shows_db, '\n') : NULL;
-    if (e) { shows_db_day = atoi(shows_db); memmove(shows_db, e + 1, strlen(e + 1) + 1); }
-    else { free(shows_db); shows_db = NULL; }
+  if (!read && !no_traces) {
+    char *t = file_text(DATA "/shows_db.tsv");
+    int day = 0, form = 0;
+    char *e = t ? strchr(t, '\n') : NULL;
+    if (e && sscanf(t, "%d %d", &day, &form) == 2 && form == CAT_FORM) { memmove(t, e + 1, strlen(e + 1) + 1); cat_give(t); if (cat_state == 1) cat_day = day; } // (another form: an older app's)
+    else free(t);
   }
-  if ((shows_db && abs(today - shows_db_day) < 7) || sceKernelGetProcessTimeWide() < shows_db_after) return;
+  read = 1;
+  if (cat_state == 1 && abs(today - cat_day) < 7) return;
   uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
   char u[200], *p = NULL; int n = 0;
   snprintf(u, sizeof u, "%s/", LV_HDB);
@@ -91,14 +116,15 @@ static void shows_db_ready(LvHttp *h) {
   free(b); b = NULL;
   if (there) { st = lv_http_get(h, u, &b, &bn, 4u << 20, NULL, NULL, &err); if (st == 200 && b) p = lv_hdb_pack((const char *)b, &n); free(b); }
   LOG("shows: hentaidb's catalogue -> %d, %d series\n", st, n);
-  if (!p) { shows_db_after = sceKernelGetProcessTimeWide() + 600 * 1000000ull; return; } // (the one that's here does)
-  free(shows_db);
-  shows_db = p; shows_db_day = today; shows_db_after = 1;
-  if (no_traces) return;
-  MemF f = {0};
-  mf_printf(&f, "%d\n", today);
-  for (const char *c = p; *c; ) { const char *e = strchr(c, '\n'); const int l = e ? (int)(e + 1 - c) : (int)strlen(c); mf_printf(&f, "%.*s", l, c); c += l; }
-  file_save(DATA "/shows_db.tsv", &f);
+  if (!p) { if (cat_state != 1) cat_state = 2; return; } // (the one that's here does)
+  cat_day = today;
+  if (!no_traces) {
+    MemF f = {0};
+    mf_printf(&f, "%d %d\n", today, CAT_FORM);
+    for (const char *c = p; *c; ) { const char *e = strchr(c, '\n'); const int l = e ? (int)(e + 1 - c) : (int)strlen(c); mf_printf(&f, "%.*s", l, c); c += l; }
+    file_save(DATA "/shows_db.tsv", &f);
+  }
+  cat_give(p);
 }
 static int shows_wanted(int *which, int most) { // (shmx held)
   int n = 0;
@@ -111,6 +137,7 @@ static void *shows_main(void *arg) {
   pin_to_core(2);
   shows_load();
   LvHttp *h = lv_http_new();
+  if (h) { cat_due = 0; cat_look(h); }
   static const char *const HEAD[] = {"Content-Type: application/json", "Accept: application/json", NULL};
   uint64_t ani_after = 0; // (the first of them isn't answering: not asked again before then)
   int fresh_n = 0;
@@ -119,6 +146,7 @@ static void *shows_main(void *arg) {
     char keys[LV_SHOWS_AT_ONCE][96]; const char *kp[LV_SHOWS_AT_ONCE];
     pthread_mutex_lock(&shmx);
     while (worker_run && !(n = shows_wanted(w, LV_SHOWS_AT_ONCE))) {
+      if (cat_due) { cat_due = 0; pthread_mutex_unlock(&shmx); cat_look(h); pthread_mutex_lock(&shmx); continue; }
       if (fresh_n) { fresh_n = 0; pthread_mutex_unlock(&shmx); shows_save(); pthread_mutex_lock(&shmx); continue; }
       pthread_cond_wait(&shcv, &shmx);
     }
@@ -126,11 +154,8 @@ static void *shows_main(void *arg) {
     pthread_mutex_unlock(&shmx);
     if (!worker_run) break;
     LvShow got[LV_SHOWS_AT_ONCE];
-    int known[LV_SHOWS_AT_ONCE] = {0}, asked[LV_SHOWS_AT_ONCE] = {0}, down = 0; // (known: both have answered, or one has it)
-    LvShow here[LV_SHOWS_AT_ONCE]; // (what the catalogue has of them)
-    memset(got, 0, sizeof got); memset(here, 0, sizeof here);
-    shows_db_ready(h);
-    for (int k = 0; k < n && shows_db; k++) lv_hdb_find(shows_db, keys[k], &here[k]);
+    int known[LV_SHOWS_AT_ONCE] = {0}, asked[LV_SHOWS_AT_ONCE] = {0}, down = 0; // (known: one has it, or both have answered)
+    memset(got, 0, sizeof got);
     uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
     if (sceKernelGetProcessTimeWide() >= ani_after) {
       char ask[2048];
@@ -139,12 +164,12 @@ static void *shows_main(void *arg) {
       const int ok = st == 200 && b && !lv_anilist_read((const char *)b, bn, kp, n, got);
       LOG("shows: %d asked of AniList -> %d, %s\n", n, st, ok ? "read" : err ? err : "not read");
       free(b); b = NULL;
-      for (int k = 0; k < n; k++) { asked[k] = 1; if (here[k].id && ok) known[k] = 1; }
+      for (int k = 0; k < n; k++) { asked[k] = 1; if (got[k].id && ok) known[k] = 1; }
       if (!ok) { memset(got, 0, sizeof got); down = st < 0; if (st >= 0) ani_after = sceKernelGetProcessTimeWide() + (st == 429 ? 60 : 600) * 1000000ull; }
     }
-    // (those neither has got: HentaiMama, a show at a time)
+    // (those it hasn't got: HentaiMama, a show at a time)
     for (int k = 0; k < n && worker_run && !down && screen == S_VIDEOS; k++) {
-      if (got[k].id || here[k].id) continue;
+      if (got[k].id) continue;
       char u[400];
       lv_hmama_show_url(u, sizeof u, keys[k]);
       const int st = lv_http_get(h, u, &b, &bn, 1u << 20, NULL, NULL, &err);
@@ -159,10 +184,8 @@ static void *shows_main(void *arg) {
     pthread_mutex_lock(&shmx);
     for (int k = 0; k < n; k++) {
       Show *s = shows[w[k]];
-      const int half = here[k].id > 0 && !known[k]; // (AniList didn't answer: shown as it is, and asked for again another day)
-      lv_show_join(&here[k], &got[k]);
-      if (known[k] || here[k].id) { s->s = here[k]; s->day = half ? 0 : today; __sync_synchronize(); s->state = 2; fresh_n++; }
-      else s->state = (s->tries += asked[k]) < 3 ? 0 : 3; // (no way through: a few times, then as the site has it)
+      if (known[k]) { s->s = got[k]; s->day = today; __sync_synchronize(); s->state = 2; fresh_n++; }
+      else s->state = (s->tries += asked[k]) < 3 ? 0 : 3; // (no way through: a few times, then without)
     }
     shows_ver++;
     pthread_mutex_unlock(&shmx);
@@ -171,15 +194,18 @@ static void *shows_main(void *arg) {
   if (h) lv_http_free(h);
   return NULL;
 }
-// The place of a video's show here: asked for if it's new. -1: none; -2: not known yet, to be looked for again. The drawing thread's; it never waits
-static int show_of(const char *key) {
+static void shows_start(void) {
   if (!shows_on) {
     pthread_t t; pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 256 * 1024);
-    shows_on = pthread_create(&t, &at, shows_main, NULL) == 0 ? 1 : -1; // (no thread to be had: as the sites have them)
+    shows_on = pthread_create(&t, &at, shows_main, NULL) == 0 ? 1 : -1; // (no thread to be had: no page)
     pthread_attr_destroy(&at);
+    if (shows_on < 0) cat_state = 2;
   }
+}
+// The place of a show here: asked for if it's new. -1: none; -2: not known yet, to be looked for again. The drawing thread's; it never waits
+static int show_of(const char *key) {
   if (!shows_read) return shows_on > 0 ? -2 : -1;
   int k = show_find(key);
   if (k < 0 && !lock_now(&shmx)) return -2;

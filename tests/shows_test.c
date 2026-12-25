@@ -29,9 +29,16 @@ static const char MAMA[] =
   "<article class=\"series-card\"><div class=\"sc-left\"><a class=\"sc-poster\" href=\"https://site.example/tvshows/dawn/\"><img src=\"https://img.example/dawn&#038;1.webp\" srcset=\"x 175w\" alt=\"Dawn\"></a>"
   "<span class=\"sc-btn\"><span class=\"icon-star2\"></span> 8.6</span><a class=\"f\" data-post-id=\"77\"></a></div><div class=\"sc-body\"><h3 class=\"sc-title\"><a href=\"https://site.example/tvshows/dawn/\">Dawn Chorus The Animation</a></h3>"
   "<div class=\"sc-alt\">Asa &#8211; no &amp; Uta</div><div class=\"sc-meta\"><a class=\"sc-tag sc-tag-studio\" href=\"x\">Studio</a></div><div class=\"sc-meta\"><span class=\"sc-tag\">2009</span><span class=\"sc-tag\">382k views</span><span class=\"sc-tag\">3 Episodes</span></div>"
-  "<p class=\"sc-desc\">Birds, and a <b>choir</b>.</p><div class=\"sc-genres\"><a href=\"g\" rel=\"tag\">School</a><a href=\"g\" rel=\"tag\">Romance</a></div></div></article>"
+  "<p class=\"sc-desc\">Birds, and a <b>choir</b>.</p><div class=\"sc-genres\"><a href=\"g\" rel=\"tag\">Drama</a><a href=\"g\" rel=\"tag\">Romance</a></div></div></article>"
   "<article class=\"series-card\"><h3 class=\"sc-title\"><a href=\"x\">Elm Street</a></h3><p class=\"sc-desc\">A <b>story</b> about birds (Toddler).</p></article>"
   "<article class=\"series-card\"><h3 class=\"sc-title\"><a href=\"x\">Fern Valley</a></h3><div class=\"sc-genres\"><a href=\"g\">Romance</a><a href=\"g\">Shota</a></div></article></div></body></html>";
+
+static const char MAMA2[] = // (a search, and a show's page after it)
+  "<article class=\"series-card\"><h3 class=\"sc-title\"><a href=\"" LV_HMAMA "/tvshows/elm/\">Elm Street</a></h3></article>"
+  "<article class=\"series-card\"><h3 class=\"sc-title\"><a href=\"" LV_HMAMA "/tvshows/dawn/\">Dawn Chorus The Animation</a></h3><div class=\"sc-alt\">Asa no Uta</div></article>"
+  "<a class=\"dt-se-item\" href=\"" LV_HMAMA "/episodes/dawn-chorus-episode-1/\"><img src=\"https://img.example/1.webp\"></a>"
+  "<a class=\"dt-se-item\" href=\"" LV_HMAMA "/episodes/dawn-chorus-episode-2/\"><img src=\"https://img.example/2.webp\"></a>"
+  "<a class=\"dt-se-item\" href=\"" LV_HMAMA "/tvshows/dawn/\"><img src=\"https://img.example/3.webp\"></a>";
 
 int main(void) {
   key("Amber lake 2", 1, "amber lake", 2);
@@ -88,7 +95,7 @@ int main(void) {
     CHECK(!lv_anilist_read(t, strlen(t), kf, 1, s) && s[0].id == LV_SHOW_NEVER, "a never-shown tag: %d", s[0].id); }
   CHECK(!lv_hmama_show_read(MAMA, "asa no uta", s) && s[0].id == 77, "not by its other name: %d", s[0].id);
   CHECK(!lv_hmama_show_read(MAMA, "dawn chorus", s) && s[0].id == 77 && s[0].score == 86 && s[0].year == 2009 && s[0].episodes == 3 && !strcmp(s[0].title, "Dawn Chorus The Animation")
-        && !strcmp(s[0].poster, "https://img.example/dawn&1.webp") && !strcmp(s[0].genres, "School \xc2\xb7 Romance"), "%d %d %d %d %s %s", s[0].id, s[0].score, s[0].year, s[0].episodes, s[0].poster, s[0].genres);
+        && !strcmp(s[0].poster, "https://img.example/dawn&1.webp") && !strcmp(s[0].genres, "Drama \xc2\xb7 Romance"), "%d %d %d %d %s %s", s[0].id, s[0].score, s[0].year, s[0].episodes, s[0].poster, s[0].genres);
   CHECK(!lv_hmama_show_read(MAMA, "golden hour", &s[1]) && !s[1].id, "taken for another show");
 
   // hentaidb.xyz's catalogue: found on its front page, made small, looked through
@@ -96,31 +103,74 @@ int main(void) {
   CHECK(lv_hdb_cat("<script src=\"/cat-aB_9.css\"></script><script src=\"/cat-", u, sizeof u) == -1, "%s", u);
   static char cat[40000];
   size_t cn = (size_t)snprintf(cat, sizeof cat, "self.CAT={\"v\":2,\"tags\":[\"Fantasy\",\"Shota\",\"Cute And Funny\",\"Toys\",\"Romance\"],\"rows\":["
-    "{\"s\":\"amber-lake\",\"t\":\"Amber {Lake}: \\\"One\\\"\",\"a\":\"/v/1/amber-lake-1/poster.webp?v=17\",\"y\":2014,\"e\":4,\"g\":[3,0,4,99],\"d\":[1]},"
+    "{\"s\":\"amber-lake\",\"t\":\"Amber {Lake}: \\\"One\\\"\",\"a\":\"/v/1/amber-lake-1/poster.webp?v=17\",\"y\":2014,\"e\":4,\"g\":[3,0,4,99],\"d\":[400,12,90,0],\"p\":3},"
     "{\"s\":\"misty-pier\",\"t\":\"Misty&#8217;s Pier\",\"a\":\"/v/2/misty/ep01.jpg\",\"y\":2020,\"e\":2,\"g\":[]},"
-    "{\"s\":\"north-wind\",\"t\":\"North Wind\",\"a\":\"/v/1/north/poster.webp\",\"y\":2001,\"e\":1,\"g\":[0,1]},{\"s\":\"opal-coast\",\"t\":\"Opal Coast\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[2]}");
+    "{\"s\":\"north-wind\",\"t\":\"North Wind\",\"a\":\"/v/1/north/poster.webp\",\"y\":2001,\"e\":1,\"g\":[0,1]},{\"s\":\"opal-coast\",\"t\":\"Opal Coast\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[2]},{\"s\":\"q\",\"t\":\"Quiet Gakuen Days\",\"a\":\"\",\"y\":2001,\"e\":1,\"g\":[]}");
   for (int i = 0; i < 120; i++) cn += (size_t)snprintf(cat + cn, sizeof cat - cn, ",{\"s\":\"other-%d-zz\",\"t\":\"Zz Other Show Called %d\",\"a\":\"/v/3/o%d/cover.jpg\",\"y\":1999,\"e\":1,\"g\":[0]}", i, i, i);
   snprintf(cat + cn, sizeof cat - cn, "],\"mig\":{}};");
   int cc = 0; char *pk = lv_hdb_pack(cat, &cc);
-  CHECK(pk && cc == 124, "%d in the catalogue", cc);
+  CHECK(pk && cc == 125, "%d in the catalogue", cc);
   if (pk) {
-    lv_hdb_find(pk, "amber lake", s); CHECK(s[0].id == 1 && s[0].year == 2014 && s[0].episodes == 4 && !strcmp(s[0].title, "Amber {Lake}: \"One\"") && !strcmp(s[0].poster, LV_HDB "/i/160/v/1/amber-lake-1/poster.webp?v=17") && !strcmp(s[0].genres, "Fantasy \xc2\xb7 Romance"), "%d %d %s %s %s", s[0].id, s[0].year, s[0].title, s[0].poster, s[0].genres);
-    lv_hdb_find(pk, "misty pier", &s[1]); CHECK(s[1].id == 2 && !s[1].poster[0] && !strcmp(s[1].title, "Misty\xe2\x80\x99s Pier"), "%d %s %s", s[1].id, s[1].title, s[1].poster);
-    lv_hdb_find(pk, "north wind", &s[1]); CHECK(s[1].id == LV_SHOW_NEVER, "a never-shown tag: %d", s[1].id);
-    lv_hdb_find(pk, "opal coast", &s[1]); CHECK(s[1].id == LV_SHOW_NEVER, "a never-shown tag by its other name: %d", s[1].id);
-    lv_hdb_find(pk, "harbour light", &s[1]); CHECK(!s[1].id, "taken for another show: %s", s[1].title);
-    LvShow b1 = {.id = 9, .score = 70, .year = 1990, .title = "Else", .poster = "https://p", .banner = "https://b"}, j1 = s[0];
-    lv_show_join(&j1, &b1); CHECK(j1.id == 1 && j1.score == 70 && j1.year == 2014 && !strcmp(j1.title, s[0].title) && !strcmp(j1.poster, s[0].poster) && !strcmp(j1.banner, "https://b"), "not made one");
-    b1.id = LV_SHOW_NEVER; lv_show_join(&j1, &b1); CHECK(j1.id == LV_SHOW_NEVER && !j1.title[0], "one says never");
-    memset(&j1, 0, sizeof j1); b1.id = 9; lv_show_join(&j1, &b1); CHECK(j1.id == 9 && !strcmp(j1.title, "Else"), "the second's alone");
+    LvCatShow *l;
+    const int m = lv_cat_split(pk, &l);
+    CHECK(m == 122, "%d of them shown", m); // (two by their tags, one by its name)
+    CHECK(l && m > 2 && !strcmp(l[0].title, "Amber {Lake}: \"One\"") && !strcmp(l[0].slug, "amber-lake") && l[0].year == 2014 && l[0].episodes == 4 && !strcmp(l[0].genres, "Fantasy \xc2\xb7 Romance") && l[0].rank == 3 && l[0].days == 12, "%s %s %d %d %s %d %d", l[0].title, l[0].slug, l[0].year, l[0].episodes, l[0].genres, l[0].rank, l[0].days);
+    CHECK(l[0].sections == 3 && !strcmp(LV_SECTION[0].name, "Fantasy") && !strcmp(LV_SECTION[1].name, "Romance") && !l[1].sections, "sections %x %x", l[0].sections, l[1].sections);
+    lv_cat_poster(&l[0], 320, u, sizeof u); CHECK(!strcmp(u, LV_HDB "/i/320/v/1/amber-lake-1/poster.webp?v=17"), "%s", u);
+    lv_cat_poster(&l[1], 320, u, sizeof u); CHECK(!u[0] && !strcmp(l[1].title, "Misty\xe2\x80\x99s Pier") && l[1].rank == 30000 && !l[1].days, "%s %s", u, l[1].title);
+    int o[8];
+    CHECK(lv_cat_search(l, m, "mist", o, 8) == 1 && o[0] == 1, "not found by its beginning");
+    CHECK(lv_cat_search(l, m, "PIER misty", o, 8) == 1 && o[0] == 1, "not found by its words");
+    CHECK(lv_cat_search(l, m, "mistys piir", o, 8) >= 1 && o[0] == 1, "not found with a letter wrong");
+    CHECK(lv_cat_search(l, m, "zz", o, 8) == 8 && lv_cat_search(l, m, "zz", o, 3) == 3, "more than there's room for");
+    CHECK(!lv_cat_search(l, m, "", o, 8) && !lv_cat_search(l, m, "qx", o, 8), "found for nothing");
+    free(l);
     free(pk);
   }
   for (int t = 0; t < 3000; t++) { // (cut short, bytes changed)
     char *x = strdup(cat); const size_t l = strlen(x);
     if (t % 3 == 0) x[rand() % l] = 0; else for (int m = rand() % 6; m >= 0; m--) x[rand() % (t % 3 == 1 ? 900 : l)] = (char)(1 + rand() % 255);
     pk = lv_hdb_pack(x, &cc);
-    if (pk) { if (t % 7 == 0) pk[rand() % strlen(pk)] = "\n\t\"!"[t & 3]; lv_hdb_find(pk, "amber lake", &s[1]); }
+    if (pk) { if (t % 7 == 0) pk[rand() % strlen(pk)] = "\n\t\"!"[t & 3]; LvCatShow *l; int o[8]; const int m = lv_cat_split(pk, &l); lv_cat_search(l, m, "amber lake", o, 8); if (m) lv_cat_poster(&l[m - 1], 160, u, sizeof u); free(l); }
     free(pk); free(x);
+  }
+
+  // the show's episodes, out of what a site found
+  {
+    char w[128];
+    CHECK(lv_show_words("Amber Lake no Yoru wo The Animation", 0, w, sizeof w) && !strcmp(w, "amber lake no yoru wo"), "%s", w);
+    CHECK(lv_show_words("Amber Lake no Yoru wo", 1, w, sizeof w) && !strcmp(w, "amber lake no"), "%s", w);
+    CHECK(lv_show_words("Amber Lake", 1, w, sizeof w) && !strcmp(w, "amber") && !lv_show_words("Amber Lake", 2, w, sizeof w) && !lv_show_words("Dawn", 1, w, sizeof w), "%s", w);
+    static const char *const NAME[] = {"Amber Lake 2 Subbed", "Dawn Chorus 1", "Amber Lake Episode 1", "Amber Lake: Episode 2 [1080p]", "Amber Lake 2 Episode 1 English", "Amber lake 3 a very long tale of what goes on by the water", "Elm Street", "Ambr Lake 4"};
+    enum { NP = sizeof NAME / sizeof *NAME };
+    for (int odd = 0; odd < 2; odd++) {
+      LvPost *p = calloc(NP, sizeof *p);
+      int ep[NP];
+      for (int i = 0; i < NP; i++) { p[i].tags = strdup(NAME[i]); { char g[200]; snprintf(g, sizeof g, "https://site.example/%s/", NAME[i]); for (char *c = g + 21; *c; c++) if (strchr(" :[]", *c)) *c = '-'; p[i].page = strdup(g); } p[i].preview = strdup(""); p[i].sample = strdup(""); p[i].file = strdup(""); p[i].source = strdup(""); p[i].id = i + 1; }
+      const int m = lv_show_episodes(odd ? "Kohaku no Mizuumi" : "Amber Lake", odd ? "Amber Lake" : NULL, p, NP, ep);
+      CHECK(m == 3 && ep[0] == 1 && p[0].id == 3 && ep[1] == 2 && p[1].id == 1 && ep[2] == 3 && p[2].id == 6, "%d: %d %d %d", m, ep[0], ep[1], ep[2]);
+      lv_posts_free(p, m);
+    }
+    CHECK(!lv_hmama_show_page(MAMA2, "Dawn Chorus", NULL, u, sizeof u) && !strcmp(u, LV_HMAMA "/tvshows/dawn/"), "%s", u);
+    CHECK(!lv_hmama_show_page(MAMA2, "Nothing", "Asa no Uta", u, sizeof u) && lv_hmama_show_page(MAMA2, "Golden Hour", NULL, u, sizeof u) == -1 && !u[0], "%s", u);
+    int en; LvPost *e = lv_hmama_episodes(MAMA2, &en);
+    CHECK(e && en == 2 && !strcmp(e[0].page, LV_HMAMA "/episodes/dawn-chorus-episode-1/") && !strcmp(e[0].preview, "https://img.example/1.webp"), "%d", en);
+    lv_posts_free(e, en);
+    for (int t = 0; t < 5000; t++) {
+      char *x = strdup(MAMA2); const size_t l = strlen(x);
+      if (t & 1) x[rand() % l] = 0; else for (int m = rand() % 5; m >= 0; m--) x[rand() % l] = (char)(1 + rand() % 255);
+      e = lv_hmama_episodes(x, &en); int ep[64]; en = lv_show_episodes("dawn chorus", "asa no uta", e, en, ep); lv_posts_free(e, en);
+      lv_hmama_show_page(x, "dawn chorus", "asa no uta", u, sizeof u);
+      char w2[128]; for (int q = 0; q < 4; q++) lv_show_words(x + rand() % strlen(MAMA2) % (strlen(x) + 1), q, w2, sizeof w2);
+      free(x);
+    }
+  }
+  { // what's said of a show: its other name, its story; one that says too much of somebody's age isn't shown
+    const char *t = "{\"data\":{\"a0\":{\"media\":[{\"id\":5,\"title\":{\"romaji\":\"Fern Valley\",\"english\":\"The Ferns\"},\"genres\":[],\"tags\":[{\"name\":\"Rural\"}],\"description\":\"A <i>young</i> widow<br>\\n moves in.\\n(Source: X)\"}]}}}", *kf[1] = {"fern valley"};
+    CHECK(!lv_anilist_read(t, strlen(t), kf, 1, s) && s[0].id == 5 && !strcmp(s[0].alt, "The Ferns") && !strcmp(s[0].title, "Fern Valley") && !strcmp(s[0].story, "A young widow moves in."), "%d %s / %s: %s", s[0].id, s[0].title, s[0].alt, s[0].story);
+    const char *t2 = "{\"data\":{\"a0\":{\"media\":[{\"id\":5,\"title\":{\"romaji\":\"Fern Valley\",\"english\":null},\"genres\":[],\"tags\":[],\"description\":\"Two high school friends.\"}]}}}";
+    CHECK(!lv_anilist_read(t2, strlen(t2), kf, 1, s) && s[0].id == LV_SHOW_NEVER, "a story of pupils: %d", s[0].id);
+    lv_anilist_read(t, strlen(t), kf, 1, s);
   }
 
   // kept, and back

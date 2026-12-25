@@ -334,7 +334,7 @@ static void draw_settings(void) {
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
     {"Even motion", cfg.uneven ? "Off" : "On", "Videos of 24, 25 or 30 pictures a second kept in step with the screen's 60: no judder in what moves"},
     {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
-    {"Posters and titles", cfg.noshows ? "Off" : "On", "Episode sites: posters, banners and proper titles from hentaidb, AniList and HentaiMama (sent the show's name)"},
+    {"Banners and stories", cfg.noshows ? "Off" : "On", "Episodes: each show's wide banner, score and story from AniList and HentaiMama (sent its name)"},
   };
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)

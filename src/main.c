@@ -132,6 +132,7 @@
 #include "screens/wifi.c"
 #include "screens/shows.c"
 #include "screens/vbrowse.c"
+#include "screens/episodes.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
 #include "screens/wifi_sync.c"
@@ -447,7 +448,7 @@ int main(void) {
     if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;
     store_take();
     // (the header and the tab bar: tucked only while the Library or the Browser scrolls down)
-    if (screen != S_LIBRARY && screen != S_WEB && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
+    if (screen != S_LIBRARY && screen != S_WEB && screen != S_VIDEOS && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
     { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
     if (every(30)) la_poll_events();
     if (wf_run && screen != S_WIFI && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
@@ -469,6 +470,7 @@ int main(void) {
       if (r == 1 && ime_for == 22 && got[0]) otag_add(got); // (a tag of your own, for a save)
       if (r == 1 && ime_for == 21) snprintf(own_title, sizeof own_title, "%s", got); // (and its name)
       if (r == 1 && ime_for == 24) snprintf(own_addr, sizeof own_addr, "%s", got); // (and its address)
+      if (r == 1 && ime_for == 25) ep_search(got);
       if (r == 1 && ime_for == 15) { snprintf(mg.query, sizeof mg.query, "%s", got); mg_search(); }
       if (r == 1 && ime_for == 17 && got[0]) { snprintf(conv_keys[conv_sel], sizeof conv_keys[conv_sel], "%s", got); conv_keys_save(); sfx(SFX_DONE); say("Key saved"); }
       if (r == 1 && ime_for == 16 && got[0]) { for (char *c = got; *c; c++) if (*c == ',' || *c == '"') *c = ' '; snprintf(sw_cat, sizeof sw_cat, "%s", got); lv_utf8_whole(sw_cat); int n = sw_ncats(); sw_catsel = n - 2; for (int k = 0; k < n - 1; k++) if (!strcasecmp(sw_cat_name(k), sw_cat)) { sw_catsel = k; break; } if (sw_catsel == 0) sw_cat[0] = 0; }
@@ -499,8 +501,8 @@ int main(void) {
         if ((was == S_WEB || was == S_WEBVIEW) && now != S_WEB && now != S_WEBVIEW && web_started) ask_previews(NULL, 0);
         if (was == S_WEBVIEW && web_started) np_wake(&web_pics); // (the grid's previews go on: web_next)
         if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
-        if (was == S_VIDEOS && now != S_VIDEOS) vb_drop_wants();
-        if ((was == S_FAVS || was == S_VIDEOS) && now != S_FAVS && now != S_VIDEOS) fav_drop_wants();
+        if (was == S_VIDEOS && now != S_VIDEOS) ep_let_go();
+        if (was == S_FAVS && now != S_FAVS) fav_drop_wants();
         if (shown_custom && now != S_VIEWER) { shown_custom = 0; refilter(); } // (a slideshow of the chosen ones, done)
         // (the slideshow's list on its page and through a slideshow; the Library's own back after)
         if (loaded_vault && now == S_SHOW && !show_pool) { show_pool = 1; refilter(); }

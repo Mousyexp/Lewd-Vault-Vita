@@ -286,15 +286,15 @@ static void tk_step(void) {
       break;
     case TK_VIDEOS:
       switch (T.phase) {
-        case 0: vb_open(0); tk_next(); break;
-        case 1: if (tk_wait(vrows[0].state >= 2, 25, "first row")) tk_next(); break;
+        case 0: ep_open_page(); tk_next(); break;
+        case 1: if (tk_wait(cat_.n > 0 && nep_rows > 0, 40, "the catalogue")) tk_next(); break;
         case 2: {
           int c = 0;
-          for (int k = 0; k < VB_PER && k < 4; k++) c += vrows[0].ts[k] == 2;
-          if (tk_wait(c >= (vrows[0].n < 4 ? vrows[0].n : 4), 25, "first 4 pictures")) { meas_begin("going along a row"); tk_next(); }
+          for (int k = 0; k < COUNT(epics); k++) c += epics[k].st == 2 && epics[k].size == EP_POSTER;
+          if (tk_wait(c >= 4 || !cat_.n, 25, "first 4 posters")) { meas_begin("going along a row"); tk_next(); }
           break;
         }
-        case 3: if (T.t % 20 == 1) tk_press(SCE_CTRL_RIGHT); if (T.t > 240) { meas_end(); meas_begin("going down the rows"); tk_next(); } break;
+        case 3: if (T.t == 1 || T.t == 8) tk_press(SCE_CTRL_DOWN); else if (T.t % 20 == 1) tk_press(SCE_CTRL_RIGHT); if (T.t > 240) { meas_end(); meas_begin("going down the rows"); tk_next(); } break;
         case 4: if (T.t % 30 == 1) tk_press(SCE_CTRL_DOWN); if (T.t > 180) { meas_end(); screen = S_WEB; tk_finish_test(); } break;
       }
       break;

@@ -75,14 +75,13 @@ static void fz_start(void) { }
 // (debug builds, at each change of screen: what each part still holds, to find what a screen leaves behind)
 static const char *res_extra(void) {
   static char out[256];
-  int sb = 0, st = 0, mt = 0, bg = 0;
+  int sb = 0, st = 0, mt = 0;
   for (int k = 0; k < 6; k++) sb += scr_buf[k] != NULL;
   for (int k = 0; k < 96 + LV_MAX_SITES; k++) st += (site_logo[k].t[0] != NULL) + (site_logo[k].t[1] != NULL);
-  for (int k = 0; k < 3; k++) bg += vb_big[k].t != NULL;
   for (int k = 0; k < MG_KEPT; k++) mt += mg.ptex[k] != NULL;
-  snprintf(out, sizeof out, "sheets=%d+%d+%d+%d+%d scrbuf=%d big=%d fade=%d wv=%d ink=%d,%d%% sites=%d pages=%d banner=%d wheel=%d posts=%d books=%d",
-           tray_sheets(&lib_tray), tray_sheets(&web_tray), tray_sheets(&vb_tray), tray_sheets(&mg_tray), tray_sheets(&fav_tray),
-           sb, big_tex != NULL, fade_tex != NULL, wv_tex != NULL, ink_n, ink_page[ink_now].foot * 100 / INK_PX, st, mt, bg, wheel_tex != NULL, nposts, mg.nbooks);
+  snprintf(out, sizeof out, "sheets=%d+%d+%d+%d+%d scrbuf=%d big=%d fade=%d wv=%d ink=%d,%d%% sites=%d pages=%d wheel=%d posts=%d books=%d",
+           tray_sheets(&lib_tray), tray_sheets(&web_tray), tray_sheets(&ep_tray), tray_sheets(&mg_tray), tray_sheets(&fav_tray),
+           sb, big_tex != NULL, fade_tex != NULL, wv_tex != NULL, ink_n, ink_page[ink_now].foot * 100 / INK_PX, st, mt, wheel_tex != NULL, nposts, mg.nbooks);
   return out;
 }
 #endif

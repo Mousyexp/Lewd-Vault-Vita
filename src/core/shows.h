@@ -1,9 +1,11 @@
-// The shows behind an episode site's videos: a poster, a banner, the proper title, the year and the score from
-// databases of them. hentaidb.xyz's whole catalogue is kept and looked through here; AniList (its adult anime, several
-// shows in one question) has the wide pictures and the scores; HentaiMama's search is for those neither has. What a site calls an episode is only an address or a line of text, so a show is taken only when
-// its name is nearly the same as one the database gives it. No network and no files here: what to ask, and
-// what the answer says.
+// The Episodes page's shows. What there is comes from databases: hentaidb.xyz's whole catalogue (names, posters,
+// genres, how many episodes, what's new and what's popular), and for a show that's looked at, AniList (its adult
+// anime: the wide picture, the score, the story), or HentaiMama's search if AniList hasn't got it. The episodes
+// themselves are looked for by the show's name on the video sites. What a site calls an episode is only an address or
+// a line of text, so one's taken only when its name is nearly the same. No network and no files here: what to ask,
+// and what the answer says.
 #pragma once
+#include "booru.h"
 #include <stddef.h>
 
 typedef struct {
@@ -14,6 +16,8 @@ typedef struct {
   char genres[80];        // (three at most, " · " between)
   char poster[200];       // (2:3)
   char banner[200];       // (a wide one; "" for many)
+  char alt[128];          // (its other name: the English one, or the one in Latin letters)
+  char story[440];        // (as much of it as fits, whole words)
 } LvShow;
 
 #ifndef LV_ANILIST // (another one while testing)
@@ -37,11 +41,32 @@ int lv_anilist_read(const char *text, size_t len, const char *const *keys, int n
 // The same of one show, from HentaiMama's search (a page)
 void lv_hmama_show_url(char *out, size_t cap, const char *key);
 int lv_hmama_show_read(const char *html, const char *key, LvShow *out);
-// hentaidb.xyz's catalogue: its address, from the front page (0, or -1); made small (malloc'd; NULL: it isn't one); a show in that
+// hentaidb.xyz's catalogue: its address, from the front page (0, or -1); made small (malloc'd; NULL: it isn't one)
 int lv_hdb_cat(const char *html, char *url, size_t cap);
 char *lv_hdb_pack(const char *js, int *count);
-void lv_hdb_find(const char *pack, const char *key, LvShow *out);
-void lv_show_join(LvShow *a, const LvShow *b); // (b's banner and score, and whatever else a hasn't got)
+// The catalogue's shows, one each, out of what lv_hdb_pack made (taken apart in place: they point into it), without
+// those that are never to be shown. How many; *out malloc'd
+#define LV_SECTIONS 16
+extern const struct LvSection { const char *name, *tag; } LV_SECTION[LV_SECTIONS]; // (what the page can be narrowed to: genres of the catalogue's)
+typedef struct {
+  const char *title, *slug, *genres, *poster; // (poster: its path there, "" for none: lv_cat_poster)
+  short year, episodes;                       // (0: not known)
+  short rank, days;                           // (how popular, 0 the most; how long ago its newest episode came out as the catalogue was made, 0 not known)
+  unsigned sections;                          // (a bit for each of LV_SECTION)
+} LvCatShow;
+int lv_cat_split(char *pack, LvCatShow **out);
+void lv_cat_poster(const LvCatShow *s, int width, char *out, size_t cap); // (width: 160, 320 or 480)
+// Those whose names have these words in them, the likeliest first: their places in s
+int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int most);
+
+// ----- its episodes, on a video site -----
+// What to search a site for: the show's name, then less of it. 0: that's all of them
+int lv_show_words(const char *title, int nth, char *out, size_t cap);
+// Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.
+// alt: its other name, or NULL
+int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep);
+// HentaiMama is asked for the show, then its page read (lv_hmama_episodes): that page's address. 0, or -1
+int lv_hmama_show_page(const char *html, const char *title, const char *alt, char *url, size_t cap);
 // One a line, as they're kept on the card (day: when it was asked for)
 void lv_show_line(char *out, size_t cap, const char *key, const LvShow *s, int day);
 int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day); // (0: not one)

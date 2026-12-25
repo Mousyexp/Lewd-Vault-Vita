@@ -57,11 +57,7 @@ static void area_release(int a) {
       tray_release(&web_tray);
       break;
     case A_VIDEOS:
-      pthread_mutex_lock(&vbmx);
-      vb_big_drop();
-      pthread_mutex_unlock(&vbmx);
-      vb_kept_drop(); // (the last source's lists)
-      tray_release(&vb_tray);
+      epics_rest(1);
       break;
     case A_COMICS:
       tray_release(&mg_tray);

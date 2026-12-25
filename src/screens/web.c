@@ -429,21 +429,24 @@ static int check_items(LvMany *m, const LvSite *s, LvPost *p, int n, volatile in
 
 // A list asked for, and again by itself when what went wrong may be over in a moment: the site busy (429, 5xx), no
 // answer, the line dropped; without Wi-Fi, once that's back. 1, 2, 3 and 4 s later, none of it more than 20 s in.
-// (on: it's still wanted. again: how many times so far, for the page to say so. rq: more than a plain GET, or NULL)
-static int list_ask(LvHttp *h, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, volatile int *cancel, int (*on)(int g), int g, volatile int *again, const char **err) {
+// (most: how many times again. on: it's still wanted. again: how many times so far, for the page to say so. rq: more than a plain GET, or NULL)
+static int list_ask_n(int most, LvHttp *h, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, volatile int *cancel, int (*on)(int g), int g, volatile int *again, const char **err) {
   const uint64_t t0 = sceKernelGetProcessTimeWide();
   *again = 0;
   for (int k = 1;; k++) {
     while (!lv_net_online() && on(g) && worker_run) sceKernelDelayThread(250000);
     *b = NULL; *n = 0;
     const int st = rq ? lv_http_req(h, url, rq, b, n, max, cancel, err) : lv_http_get(h, url, b, n, max, cancel, NULL, err);
-    if (st == 200 || !lv_http_passing(h) || k > 4 || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000 || (*b && strstr((const char *)*b, "Just a moment"))) return st;
+    if (st == 200 || !lv_http_passing(h) || k > most || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000 || (*b && strstr((const char *)*b, "Just a moment"))) return st;
     LOG("list: %d, again (%d): %s\n", st, k, url);
     *again = k;
     for (int w = 0; w < k * 10 && on(g) && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
     if (!on(g)) return st;
     free(*b);
   }
+}
+static int list_ask(LvHttp *h, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, volatile int *cancel, int (*on)(int g), int g, volatile int *again, const char **err) {
+  return list_ask_n(4, h, url, rq, b, n, max, cancel, on, g, again, err);
 }
 static volatile int list_again; // (the search's: said under its ring)
 static int list_on(int g) { return wgen == g; }
@@ -1252,9 +1255,12 @@ static void plain_wipe_try(void) {
 }
 static void plain_wipe_ask(void) { if (loaded_vault && vault.untraceable) plain_wipe_due = 1; }
 
+static void ep_watched(int k, uint64_t pos, uint64_t dur); // (episodes.c)
 static void wv_note(void) { // (where its video is: for next time)
-  if (wv_vid && wv_vid_post >= 0 && wv_vid_post < nposts && wv_resume_to < 0)
+  if (wv_vid && wv_vid_post >= 0 && wv_vid_post < nposts && wv_resume_to < 0) {
     wres_note(wres_key(&posts[wv_vid_post]), lv_video_pos(wv_vid), lv_video_duration(wv_vid));
+    ep_watched(wv_vid_post, lv_video_pos(wv_vid), lv_video_duration(wv_vid));
+  }
 }
 static void wv_drop(void) {
   // (what's still downloading for this view: stopped, it isn't wanted any more; not begun yet, not begun.
@@ -1950,10 +1956,10 @@ static vita2d_texture *preview_of(int p) {
   return &q->tex;
 }
 // The full view's picture till its own is here: the Browser's preview of it, or, opened from another page, its card's there
-static vita2d_texture *vb_pic_of(int k), *fav_pic_of(int k); // (vbrowse.c, favs.c)
+static vita2d_texture *ep_pic_of(int k), *fav_pic_of(int k); // (episodes.c, favs.c)
 static vita2d_texture *small_of(int k) {
   vita2d_texture *t = preview_of(k);
-  if (!t && wv_back == S_VIDEOS) t = vb_pic_of(k);
+  if (!t && wv_back == S_VIDEOS) t = ep_pic_of(k);
   if (!t && wv_back != S_WEB) t = fav_pic_of(k);
   return t;
 }
@@ -2004,6 +2010,7 @@ static void ask_previews(const int *list, int n) {
 // that kind's first source. Returns the room they took. active: 0 pictures, 1 videos, 2 comics.
 static void vb_open(int k);
 static int vb_src;
+static void vb_open_grid(int k);
 static void manga_open(int src);
 static int mg_src_now(void);
 static int sites_visible(int *vis);
@@ -2056,6 +2063,7 @@ static void wq_unhide(void) {
   else cfg.wquery[0] = 0;
   wq_stash.on = 0;
 }
+static void ep_open_page(void);         // (episodes.c)
 static int vb_first_of(int want_short); // (vbrowse.c: the first video source of that length)
 static int vsource_short(int k);
 // the Browser's kinds, side by side: Pictures, Clips (short videos), Episodes (long ones), Comics
@@ -2089,11 +2097,11 @@ static int kind_buttons(int x, int y, int active) {
     const float lit = on_off(key_of(24, 22, k), on);
     GROUP(0, 0, (on ? 2 - pop_sc_at(land_at) : 1) * sink(key_of(1, bx, y), !on && in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + s && in.down_y >= y - 4 && in.down_y < y + s + 4), cx, cy, 1); // (springing up past its size, then settling)
     icon(ic[k], cx, cy, mix_col(DIM, ACC, cv_01(lit)));
-    if (!on && hit(bx, y - 4, s, s + 8)) {
+    if ((!on || (k == 2 && screen == S_WEB)) && hit(bx, y - 4, s, s + 8)) { // (an episode source's own grid: back to the page)
       sfx(SFX_TAB); in.tap = 0;
       if (k == 0) { screen = S_WEB; if (wq_hidden || wvgrid >= 0) { wq_unhide(); web_search(); } }
       else if (k == 1) { int v = vb_first_of(1); if (v >= 0) vb_open(v); }
-      else if (k == 2) { nvsources(); int v = vb_src >= 0 && vb_src < nvsources() && !vsource_short(vb_src) ? vb_src : vb_first_of(0); if (v >= 0) { screen = S_VIDEOS; vb_open(v); } } // (the sources' list made first: else "(null)" and nothing)
+      else if (k == 2) ep_open_page();
       else manga_open(mg_src_now());
     }
   }
@@ -3867,7 +3875,7 @@ static void draw_web(void) {
   rx -= head_button(rx, "sliders", filt, nr == 4 ? SURF2 : with_alpha(ACC, 110), &hb) + 8;
   if (!sheet_open && (hb || (in.pressed & SCE_CTRL_SQUARE))) { sfx(SFX_OPEN); head_pop("sliders"); sheet = SH_FILTER; sheet_sel = 0; in.pressed &= ~SCE_CTRL_SQUARE; in.tap = 0; } // (the tap that opened it isn't also a tap outside it: that closed it at once)
   int kx = 10 + ws + 8;
-  { const Input keep = in; if (sheet_open) in_none(); kx += kind_buttons(kx, hy + 10, wvgrid >= 0 ? 1 : 0) + 8; if (sheet_open) in = keep; }
+  { const Input keep = in; if (sheet_open) in_none(); kx += kind_buttons(kx, hy + 10, wvgrid < 0 ? 0 : vsource_short(wvgrid) ? 1 : 2) + 8; if (sheet_open) in = keep; }
   // the search field: the room between, less a round ✕ while something's typed
   int qshow = cfg.wquery[0] && !wq_hidden;
   const float qcl = follow(key_of(24, 9, 9), qshow);
@@ -3890,11 +3898,11 @@ static void draw_web(void) {
   if (!sheet_open) {
     // (no sideways flick to the next site: a swipe with the finger only scrolls; L / R change site)
     // the sites are tabs: L / R go through them
-    if ((in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && wvgrid >= 0) { // (a video grid: the next short-video source)
-      int n = nvsources(), d = (in.pressed & SCE_CTRL_RTRIGGER) ? 1 : n - 1, k = wvgrid;
-      for (int t = 0; t < n; t++) { k = (k + d) % n; if (vsource_short(k) && !vsource_blocked(k)) break; }
+    if ((in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && wvgrid >= 0) { // (a video grid: the next source of its kind)
+      int n = nvsources(), d = (in.pressed & SCE_CTRL_RTRIGGER) ? 1 : n - 1, k = wvgrid, kind = vsource_short(k);
+      for (int t = 0; t < n; t++) { k = (k + d) % n; if (vsource_short(k) == kind && !vsource_blocked(k)) break; }
       in.pressed &= ~(SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER);
-      if (k != wvgrid) { sfx(SFX_TAB); vb_open(k); say(vsource_name(k)); }
+      if (k != wvgrid) { sfx(SFX_TAB); if (kind) vb_open(k); else vb_open_grid(k); say(vsource_name(k)); }
     }
     if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
       sfx(SFX_TAB);
@@ -4474,8 +4482,8 @@ static void web_bring(int k) {
   wscroll_v = 0;
 }
 // (on whichever page it was opened from)
-static void vb_bring(int k), fav_bring(int k);
-static void page_bring(int k) { if (wv_back == S_WEB) web_bring(k); else if (wv_back == S_VIDEOS) vb_bring(k); else fav_bring(k); }
+static void ep_bring(int k), fav_bring(int k);
+static void page_bring(int k) { if (wv_back == S_WEB) web_bring(k); else if (wv_back == S_VIDEOS) ep_bring(k); else fav_bring(k); }
 // Leaving the full view (○, ‹, pulled down): the picture, or the video's, goes back into its card, as it came out of it
 static void wv_leave(void) {
   if (nposts && wv < nposts && wfly.was.w > 1) {
@@ -4684,6 +4692,7 @@ static void draw_webview(void) {
       rescued = wv; rescued_gen = wgen;
       vid_trail("our player stalled (pos %llu ms): the system player instead", (unsigned long long)lv_video_pos(wv_vid));
       wres_note(wres_key(p), lv_video_pos(wv_vid), lv_video_duration(wv_vid)); // (on from here)
+      ep_watched(wv, lv_video_pos(wv_vid), lv_video_duration(wv_vid));
       video_close_later(wv_vid); wv_vid = NULL;
       wv_asked = 3;
       web_video_open_async(wv_path, wv_grow, !wv_is_long(), wv, 1);

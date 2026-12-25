@@ -900,6 +900,35 @@ static LvPost *hmama_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
+LvPost *lv_hmama_episodes(const char *html, int *n) {
+  static const char mark[] = "<a class=\"dt-se-item\"";
+  int cap = 0;
+  *n = 0;
+  for (const char *p = strstr(html, mark); p; p = strstr(p + 1, mark)) cap++;
+  LvPost *out = calloc((size_t)cap + 1, sizeof *out);
+  for (const char *p = out ? strstr(html, mark) : NULL; p; ) {
+    const char *next = strstr(p + 1, mark), *end = next ? next : p + strlen(p);
+    char page[400] = "", img[600] = "", name[300], tags[600];
+    attr(p, end, "href=", page, sizeof page);
+    const char *im = strstr(p, "<img ");
+    if (im && im < end) attr(im, end, "src=", img, sizeof img);
+    p = next;
+    const char *at = strstr(page, "/episodes/");
+    if (strncmp(page, "https://", 8) || !at || !at[10] || strncmp(img, "https://", 8)) continue;
+    snprintf(name, sizeof name, "%s", at + 10);
+    for (char *c = name; *c; c++) if (*c == '-' || *c == '/') *c = ' ';
+    words_of(name, tags, sizeof tags);
+    if (any_never(tags)) continue;
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    unsigned h = 2166136261u;
+    for (const char *c = page; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    q.id = h; q.width = 1280; q.height = 720; q.guess = 1; q.rating = LV_R_EXPLICIT;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    if (post_fill(&q, img, img, page, page, "", tags)) out[(*n)++] = q;
+  }
+  return out;
+}
 int lv_hmama_post(const char *html, char *id, size_t cap) {
   id[0] = 0;
   const char *d = strstr(html, "data-post=\"");
@@ -1729,4 +1758,39 @@ static LvPost *booru_parse_all(const LvSite *s, const char *text, size_t len, in
 void lv_posts_free(LvPost *p, int n) {
   for (int i = 0; i < n; i++) { free(p[i].preview); free(p[i].sample); free(p[i].file); free(p[i].page); free(p[i].source); free(p[i].tags); }
   free(p);
+}
+
+// (a video's name from its page's address: "/videos/some-title-1" as "Some title 1")
+void lv_post_name(const LvPost *p, char *out, size_t cap) {
+  const char *pg = p && p->page ? p->page : "";
+  size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;
+  size_t ps = pl; while (ps && pg[ps - 1] != '/') ps--;
+  // (an address ending in its language, ".../title/english", or a bare number: the part before)
+  static const char *const LANG[] = {"english", "eng", "en", "raw", "sub", "dub", "subbed", "dubbed", "uncensored", NULL};
+  for (int tries = 0; tries < 2 && ps > 1; tries++) {
+    int skip = 1;
+    for (size_t i = ps; i < pl; i++) if (!isdigit((unsigned char)pg[i])) skip = 0;
+    for (int k = 0; LANG[k] && !skip; k++) if (pl - ps == strlen(LANG[k]) && !strncasecmp(pg + ps, LANG[k], pl - ps)) skip = 1;
+    if (!skip) break;
+    pl = ps - 1; ps = pl; while (ps && pg[ps - 1] != '/') ps--;
+  }
+  size_t j = 0;
+  for (size_t i = ps; i < pl && j < cap - 1 && pg[i] != '?' && pg[i] != '.'; i++) out[j++] = pg[i] == '-' || pg[i] == '_' ? ' ' : pg[i];
+  out[j] = 0;
+  // (an address like /posts/123 or /video/123 names no title: then its first few tags, spelled out)
+  static const char *const GENERIC[] = {"posts", "post", "video", "videos", "watch", "view", "show", "play", "index", "index php", "page", "embed", "v", "p", NULL};
+  for (int k = 0; GENERIC[k]; k++) if (!strcasecmp(out, GENERIC[k])) { out[0] = 0; break; }
+  if (!out[0] && p && p->tags) {
+    char tg[400]; snprintf(tg, sizeof tg, "%s", p->tags);
+    int n = 0; j = 0;
+    char *at;
+    for (char *t = strtok_r(tg, " ", &at); t && n < 3; t = strtok_r(NULL, " ", &at)) {
+      if (strlen(t) < 3 || strchr(t, ':') || strstr(t, "video") || strstr(t, "sound") || strstr(t, "animated") || strstr(t, "res")) continue;
+      for (const char *c = j ? ", " : ""; *c && j < cap - 1; c++) out[j++] = *c;
+      for (const char *c = t; *c && j < cap - 1; c++) out[j++] = *c == '_' ? ' ' : *c;
+      n++;
+    }
+    out[j] = 0;
+  }
+  if (out[0]) out[0] = (char)toupper((unsigned char)out[0]);
 }
