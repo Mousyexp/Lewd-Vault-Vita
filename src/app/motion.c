@@ -126,11 +126,11 @@ static int glide_run(Glide *g, float *pos, float *v, float hi) {
 // it's drawn; one not drawn the frame before begins at `from`.
 typedef struct { unsigned key, seen; Spring s; } Follow;
 static float follow_from(unsigned key, float from, float to, float w) {
-  static Follow f[128]; // (looked for in eight places from where its key says: a window of forty lights has room, and is quick)
-  const unsigned h = (key * 2654435761u) >> 25;
+  static Follow f[256]; // (looked for in eight places from where its key says: a window of forty lights has room, and is quick)
+  const unsigned h = (key * 2654435761u) >> 24;
   int at = -1, old = (int)h;
   for (unsigned k = 0; k < 8; k++) {
-    const int i = (int)((h + k) & 127);
+    const int i = (int)((h + k) & 255);
     if (f[i].seen && f[i].key == key) { at = i; break; }
     if (f[i].seen < f[old].seen) old = i;
   }

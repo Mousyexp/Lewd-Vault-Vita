@@ -141,7 +141,7 @@ static int has_word(const char *t, const char *const *l) {
 static int never_show(const char *s) {
   static const char *const PUPILS[] = {"school", "schools", "schoolgirl", "schoolgirls", "schoolboy", "schoolboys", "student", "students", "pupil", "pupils", "teen", "teens", "teenage", "teenager", "teenagers",
                                        "juvenile", "juveniles", "kid", "kids", "children", "baby", "infant", "kindergarten", "preschool", "puberty", "minor", "minors", "tween",
-                                       "gakuen", "gakuin", "jk", "jc", "js", "joshikousei", "kousei", "koukousei", "chuugakusei", "shougakusei", "seito", "seitokai", "seitokaichou", "houkago", "youjo", "shoujo", "otokonoko", NULL};
+                                       "gakuen", "gakuin", "jk", "jc", "js", "joshikousei", "kousei", "koukousei", "chuugakusei", "shougakusei", "seito", "seitokai", "seitokaichou", "houkago", "youjo", "youji", "shoujo", "shoutacon", "shoutakon", "syotakon", "rorikon", "roricon", "lolita", "lolis", "shotas", "toddlers", "underaged", "prepubescent", "jailbait", "pedophilia", "paedophilia", "pedophile", "otokonoko", NULL};
   char t[1024];
   fold(s, t, sizeof t);
   return lv_booru_never_tags(t) || strstr(t, "cute and funny") || has_word(t, PUPILS); // (the second: hentaidb's other word for it)
@@ -348,12 +348,20 @@ static int told(const char *g) {
   for (int k = 0; G[k]; k++) if (!strcmp(G[k], g)) return 1;
   return 0;
 }
-// (what the page can be narrowed to, by their tags)
+// (those with a row of their own, by their tags)
 const struct LvSection LV_SECTION[LV_SECTIONS] = {
   {"Fantasy", "Fantasy"}, {"Romance", "Romance"}, {"Comedy", "Comedy"}, {"Harem", "Harem"}, {"MILF", "Milf"}, {"Maids", "Maid"}, {"Vanilla", "Vanilla"}, {"Yuri", "Yuri"},
   {"Monsters", "Monster"}, {"Office", "Office Lady"}, {"Elves", "Elf"}, {"Nurses", "Nurse"}, {"Action", "Action"}, {"Supernatural", "Supernatural"}, {"Horror", "Horror"}, {"Sci-Fi", "Science Fiction"},
 };
-static unsigned section_bits(const char *tag) { unsigned b = 0; for (int k = 0; k < LV_SECTIONS; k++) if (!strcmp(LV_SECTION[k].tag, tag)) b |= 1u << k; return b; }
+// (one category under several names: they're one here)
+static const char *tag_name(const char *t) {
+  static const char *const SAME[][2] = {{"Netorare", "NTR"}, {"Fellatio", "Blow Job"}, {"Oral", "Blow Job"}, {"Paizuri", "Boob Job"}, {"Mammary Intercourse", "Boob Job"}, {"Tits Fuck", "Boob Job"},
+    {"Large Breasts", "Big Boobs"}, {"Big Breasts", "Big Boobs"}, {"Big Tits", "Big Boobs"}, {"Huge Breasts", "Gigantic Breasts"}, {"Sci Fi", "Science Fiction"}, {"Golden Shower", "Watersports"},
+    {"Point Of View", "POV"}, {"Cosplaying", "Cosplay"}, {"Megane", "Glasses"}, {"Rimming", "Rimjob"}, {"Sex Toys", "Toys"}, {"Dark Skinned Girl", "Dark Skin"}, {"Brainwashed", "Brainwashing"},
+    {"Slaves", "Slavery"}, {"Cops", "Police"}, {"Whipping", "Whip"}, {"Strappado", "Strappado Bondage"}, {"3D CG Animation", "3D"}, {"Sex", "Hentai"}, {NULL, NULL}};
+  for (int k = 0; SAME[k][0]; k++) if (!strcmp(SAME[k][0], t)) return SAME[k][1];
+  return t;
+}
 // (how long ago its newest episode came out, in days: of the list of them all, 0 for one not known)
 static int newest(const Json *j, int l) {
   int best = 0;
@@ -362,7 +370,8 @@ static int newest(const Json *j, int l) {
 }
 static int in_range(double v, int most) { return v >= 0 && v <= most ? (int)v : 0; }
 // Made small: a line for each (its name, its other name, year, episodes, genres, picture, how popular, its newest
-// episode's age, its sections; "!" for the genres of one that's never to be shown), malloc'd. NULL: it isn't the catalogue, or no memory
+// episode's age, its categories; "!" for the genres of one that's never to be shown), after a line of the categories'
+// names, malloc'd. NULL: it isn't the catalogue, or no memory
 char *lv_hdb_pack(const char *js, int *count) {
   enum { TAGS = 2048 };
   *count = 0;
@@ -373,19 +382,30 @@ char *lv_hdb_pack(const char *js, int *count) {
   const char *te = strstr(t, "],");
   if (!te || te > p || json_parse(&jt, t, (size_t)(te + 1 - t))) return NULL;
   unsigned char *kind = calloc(TAGS, 1); // (1: a never-shown word; 2: worth saying)
-  unsigned *sect = calloc(TAGS, sizeof *sect);
+  short *place = calloc(TAGS, sizeof *place);  // (in the line of names; -1: not one to be named)
+  int named = 0; size_t cap = 1 << 18, n = 1;
+  char *out = malloc(cap);
+  if (out) out[0] = '#';
   char (*name)[24] = calloc(TAGS, sizeof *name), s[256], g[80];
   int nt = 0;
-  for (int x = kind && name && sect && jt.n ? json_at(&jt, 0, 0) : -1; x >= 0 && nt < TAGS; x = json_next(&jt, 0, x), nt++) {
+  for (int x = kind && name && place && out && jt.n ? json_at(&jt, 0, 0) : -1; x >= 0 && nt < TAGS; x = json_next(&jt, 0, x), nt++) {
     json_str(&jt, x, s, sizeof s);
     kind[nt] = never_show(s) ? 1 : told(s) ? 2 : 0;
-    sect[nt] = section_bits(s);
+    place[nt] = -1;
+    if (kind[nt] != 1 && s[0] && n + 300 < cap) {
+      char one[48]; put(one, sizeof one, s);
+      const char *as = tag_name(one);
+      // (there already, under this name?)
+      int at = 0; const char *p_ = out + 1, *end = out + n;
+      for (; p_ < end; at++) { const char *q = ++p_; while (p_ < end && *p_ != '\t') p_++; if ((size_t)(p_ - q) == strlen(as) && !memcmp(q, as, (size_t)(p_ - q))) break; }
+      if (at >= named) { at = named++; n += (size_t)sprintf(out + n, "\t%s", as); }
+      place[nt] = (short)at;
+    }
     if (kind[nt] == 2) put(name[nt], sizeof name[nt], s);
   }
   json_free(&jt);
-  size_t cap = 0, n = 0;
-  char *out = NULL;
-  for (p += 8; nt && *p; ) {
+  if (out) out[n++] = '\n';
+  for (p += 8; nt && out && *p; ) {
     while (*p == ',' || *p == ' ' || *p == '\n') p++;
     if (*p != '{') break;
     const char *e = p; // (to its end: a brace in a name isn't one)
@@ -406,38 +426,71 @@ char *lv_hdb_pack(const char *js, int *count) {
       json_gs(&j, 0, "a", s, sizeof s); put(path, sizeof path, s);
       if (path[0] != '/' || (!strstr(path, "/poster.") && !strstr(path, "/cover.")) || strpbrk(path, " \"<>")) path[0] = 0; // (a still of an episode isn't one)
       g[0] = 0;
-      unsigned in_ = 0;
+      char in_[560]; int inn = 0, nin = 0; short had[100];
+      in_[0] = 0;
       const int l = json_get(&j, 0, "g");
       if (l >= 0 && j.t[l].type == J_ARR) for (int x = json_at(&j, l, 0); x >= 0; x = json_next(&j, l, x)) {
         const int k = (int)json_num(&j, x);
         if (k < 0 || k >= nt) continue;
-        in_ |= sect[k];
+        if (place[k] >= 0 && nin < 100) { int is = 0; for (int i = 0; i < nin; i++) is |= had[i] == place[k]; if (!is) { had[nin++] = place[k]; inn += snprintf(in_ + inn, sizeof in_ - (size_t)inn, "%d ", place[k]); } }
         if (kind[k] == 1) bad = 1; else if (kind[k] == 2) add_genre(g, sizeof g, name[k], &ng);
       }
-      if (n + 900 > cap) { char *m = realloc(out, cap = cap ? cap + cap / 2 : 1 << 18); if (!m) { json_free(&j); free(out); out = NULL; break; } out = m; }
-      if (title[0]) { n += (size_t)snprintf(out + n, cap - n, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\t%x\n", title, slug, in_range(json_gn(&j, 0, "y"), 2200), in_range(json_gn(&j, 0, "e"), 999), bad ? "!" : g, path,
-                                        json_get(&j, 0, "p") >= 0 ? in_range(json_gn(&j, 0, "p"), 30000) : 30000, newest(&j, json_get(&j, 0, "d")), in_); ++*count; }
+      if (n + 1500 > cap) { char *m = realloc(out, cap += cap / 2); if (!m) { json_free(&j); free(out); out = NULL; break; } out = m; }
+      if (title[0]) { n += (size_t)snprintf(out + n, cap - n, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\t%s\n", title, slug, in_range(json_gn(&j, 0, "y"), 2200), in_range(json_gn(&j, 0, "e"), 999), bad ? "!" : g, path,
+                                        json_get(&j, 0, "p") >= 0 ? in_range(json_gn(&j, 0, "p"), 30000) : 30000, newest(&j, json_get(&j, 0, "d")), bad ? "" : in_); ++*count; }
       json_free(&j);
     }
     p = e + 1;
   }
-  free(kind); free(name); free(sect);
+  free(kind); free(name); free(place);
   if (*count < 100) { free(out); return NULL; }
   return out;
 }
-int lv_cat_split(char *pack, LvCatShow **out) {
-  int n = 0, most = 0;
+void lv_cat_tags_free(LvCatTags *t) { free(t->name); free(t->of); memset(t, 0, sizeof *t); }
+int lv_cat_has(const LvCatShow *s, int tag) { for (int k = 0; k < s->ntags; k++) if (s->tag[k] == tag) return 1; return 0; }
+int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags) {
+  int n = 0, most = 0, nof = 0;
+  memset(tags, 0, sizeof *tags);
   for (const char *p = pack; (p = strchr(p, '\n')); p++) most++;
   LvCatShow *l = *out = calloc((size_t)most + 1, sizeof *l);
   if (!l) return 0;
-  for (char *p = pack, *next; p && *p && n < most; p = next) {
+  // the categories' names, in the first line; then how many places in all its shows' lists take, at the most
+  char *p = pack;
+  if (*p == '#') {
+    int names = 0; size_t room = 0;
+    char *e = strchr(p, '\n');
+    if (!e) return 0;
+    for (char *c = p; c < e; c++) names += *c == '\t';
+    for (const char *c = e; *c; c++) room += *c == ' ';
+    if (names > 2048) names = 2048;
+    tags->name = calloc((size_t)names + 1, sizeof *tags->name);
+    tags->of = malloc((room + 1) * sizeof *tags->of);
+    if (!tags->name || !tags->of) { lv_cat_tags_free(tags); return 0; }
+    *e = 0;
+    for (char *c = strchr(p, '\t'); c && tags->n < names; ) { *c++ = 0; tags->name[tags->n++] = c; c = strchr(c, '\t'); }
+    p = e + 1;
+    // (a name that mustn't be there: it's nobody's)
+    for (int k = 0; k < tags->n; k++) if (never_show(tags->name[k])) tags->name[k] = "";
+    most = (int)(room > 32000000 ? 32000000 : room); // (from here on: the places left)
+  } else most = 0;
+  int left = most, lines = 0;
+  for (const char *c = p; (c = strchr(c, '\n')); c++) lines++;
+  for (char *next; p && *p && n < lines; p = next) {
     char *f[9];
     int k = 0;
     if ((next = strchr(p, '\n'))) *next++ = 0;
     for (char *c = p; k < 9; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
     if (k != 9 || !f[0][0] || !strcmp(f[4], "!") || never_show(f[0])) continue;
     const int rank = atoi(f[6]), days = atoi(f[7]);
-    l[n++] = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), (unsigned)strtoul(f[8], NULL, 16)};
+    LvCatShow *s = &l[n];
+    *s = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), NULL, 0};
+    if (tags->of) {
+      int bad = 0;
+      s->tag = tags->of + nof;
+      for (char *c = f[8], *e; *c && left > 0; c = e) { const long t = strtol(c, &e, 10); if (e == c) break; if (*e == ' ') e++; if (t < 0 || t >= tags->n) continue; if (!tags->name[t][0]) { bad = 1; break; } tags->of[nof++] = (short)t; s->ntags++; left--; }
+      if (bad) continue;
+    }
+    n++;
   }
   return n;
 }

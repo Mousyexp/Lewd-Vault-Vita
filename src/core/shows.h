@@ -47,14 +47,17 @@ char *lv_hdb_pack(const char *js, int *count);
 // The catalogue's shows, one each, out of what lv_hdb_pack made (taken apart in place: they point into it), without
 // those that are never to be shown. How many; *out malloc'd
 #define LV_SECTIONS 16
-extern const struct LvSection { const char *name, *tag; } LV_SECTION[LV_SECTIONS]; // (what the page can be narrowed to: genres of the catalogue's)
+extern const struct LvSection { const char *name, *tag; } LV_SECTION[LV_SECTIONS]; // (the categories with a row and a tab of their own; the page can be narrowed to any)
 typedef struct {
   const char *title, *slug, *genres, *poster; // (poster: its path there, "" for none: lv_cat_poster)
   short year, episodes;                       // (0: not known)
   short rank, days;                           // (how popular, 0 the most; how long ago its newest episode came out as the catalogue was made, 0 not known)
-  unsigned sections;                          // (a bit for each of LV_SECTION)
+  const short *tag; short ntags;              // (its categories, all of them: places in LvCatTags)
 } LvCatShow;
-int lv_cat_split(char *pack, LvCatShow **out);
+typedef struct { const char **name; int n; short *of; } LvCatTags; // (every category's name, pointing into the pack; of: what LvCatShow.tag points into)
+int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags);
+void lv_cat_tags_free(LvCatTags *tags);
+int lv_cat_has(const LvCatShow *s, int tag);
 void lv_cat_poster(const LvCatShow *s, int width, char *out, size_t cap); // (width: 160, 320 or 480)
 // Those whose names have these words in them, the likeliest first: their places in s
 int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int most);

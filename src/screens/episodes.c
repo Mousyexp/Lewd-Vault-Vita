@@ -4,7 +4,7 @@
 // in their order. Compiled inside main.c, after vbrowse.c.
 
 static int site_named(const char *name); // (favs.c)
-static void fav_pop_start(void);
+static void fav_pop_start(void); static float fav_pop_x, fav_pop_y; static unsigned ep_burst; // (ep_burst: a show's just become a favourite; its hearts come out of the heart that's drawn for it)
 
 // ---------- the sources: their order, and which are on (ux0:data/LWDV00001/episode_sources.txt: "<name>\t<0 or 1>"
 //            a line, the main one first) ----------
@@ -436,7 +436,8 @@ static void ep_drop_wants(void) { // (the page left)
 }
 
 // ---------- the catalogue, as the page has it ----------
-static struct { char *pack; LvCatShow *l; int n; int *show; char *out; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be)
+static struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
+static int tag_at(const char *name) { for (int k = 0; k < cat_.tags.n; k++) if (!strcmp(cat_.tags.name[k], name)) return k; return -1; }
 static int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
 static int ep_stale = 1;       // (what's on the page is to be put together again)
 static void ep_poster(const LvCatShow *s, int size, char *u, size_t cap) { lv_cat_poster(s, EP_SIZE[size].from, u, cap); }
@@ -447,13 +448,19 @@ static int by_day(const void *a, const void *b) {
   return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
 }
 static void cat_take(void) { // (a newer one than the page has, if it's come)
-  char *pack; LvCatShow *l;
-  const int n = shows_cat_take(&pack, &l);
+  char *pack; LvCatShow *l; LvCatTags t;
+  const int n = shows_cat_take(&pack, &l, &t);
   if (!n) return;
   int *sh = calloc((size_t)n, sizeof *sh), *p = malloc((size_t)n * sizeof *p), *w = malloc((size_t)n * sizeof *w);
-  char *o = calloc((size_t)n, 1);
-  if (!sh || !p || !w || !o) { free(sh); free(p); free(w); free(o); free(pack); free(l); return; }
-  free(cat_.out); cat_.out = o;
+  char *o = calloc((size_t)n, 1), *hd = calloc((size_t)t.n + 1, 1);
+  unsigned short *is = calloc((size_t)n, sizeof *is);
+  if (!sh || !p || !w || !o || !hd || !is) { free(is); free(sh); free(p); free(w); free(o); free(hd); free(pack); free(l); lv_cat_tags_free(&t); return; }
+  free(cat_.out); free(cat_.hid); free(cat_.in); lv_cat_tags_free(&cat_.tags);
+  cat_.out = o; cat_.hid = hd; cat_.in = is; cat_.tags = t; cat_.vbh = 0; cat_.tagged = 0;
+  for (int k = 0; k < LV_SECTIONS; k++) {
+    cat_.sec[k] = tag_at(LV_SECTION[k].tag);
+    for (int i = 0; i < n && cat_.sec[k] >= 0; i++) if (lv_cat_has(&l[i], cat_.sec[k])) is[i] |= (unsigned short)(1u << k);
+  }
   free(cat_.pack); free(cat_.l); free(cat_.show); free(cat_pop); free(cat_new);
   cat_.pack = pack; cat_.l = l; cat_.n = n; cat_.show = sh; cat_pop = p; cat_new = w;
   for (int k = 0; k < n; k++) p[k] = w[k] = k;
@@ -480,7 +487,44 @@ static const char *cat_banner(int k) { cat_info(k); return k >= 0 && k < cat_.n 
 static unsigned slug_key(const char *slug) { return (unsigned)addr_key(slug); }
 static int cat_never(int k) { return cat_.show[k] > 1 && show_never(cat_.show[k] - 2); }
 static int cat_out(int k) { return cat_.out[k] || cat_never(k); } // (never to be shown, or hidden)
-static void cat_outs(void) { for (int k = 0; k < cat_.n; k++) { char p[220]; snprintf(p, sizeof p, "show:%s", cat_.l[k].slug); cat_.out[k] = (char)vbh_has_key(p); } } // (which are hidden: looked up once, as the page is put together)
+// The categories hidden here (episode_hidden.txt: a name a line; this Vita's own): their shows aren't on the page
+#define EHID_MAX 1200
+static char (*ehid)[48]; static int nehid, ehid_read;
+static void ehid_load(void) {
+  if (ehid_read || !(ehid = calloc(EHID_MAX, sizeof *ehid))) return;
+  ehid_read = 1;
+  Lines f = kept_lines(DATA "/episode_hidden.txt");
+  char ln[128];
+  while (nehid < EHID_MAX && line_next(&f, ln, sizeof ln)) { ln[strcspn(ln, "\r\n")] = 0; if (ln[0] && strlen(ln) < sizeof *ehid) snprintf(ehid[nehid++], sizeof *ehid, "%s", ln); }
+  lines_end(&f);
+}
+static int ehid_flip(int tag) { // (hidden, or shown again: 1 if it's done)
+  ehid_load();
+  const char *nm = cat_.tags.name[tag];
+  int at = -1;
+  if (!ehid || strlen(nm) >= sizeof *ehid) return 0;
+  for (int k = 0; k < nehid; k++) if (!strcmp(ehid[k], nm)) at = k;
+  if (at >= 0) { memmove(ehid + at, ehid + at + 1, (size_t)(nehid - at - 1) * sizeof *ehid); nehid--; }
+  else if (nehid >= EHID_MAX) return 0;
+  else snprintf(ehid[nehid++], sizeof *ehid, "%s", nm);
+  cat_.tagged = 0;
+  MemF f = {0};
+  for (int k = 0; k < nehid; k++) mf_printf(&f, "%s\n", ehid[k]);
+  file_save(DATA "/episode_hidden.txt", &f);
+  return 1;
+}
+static void cat_outs(void) { // (which are hidden: looked up only once something's been changed)
+  if (cat_.vbh != vbh_ver || !vbh_loaded) {
+    vbh_load(); cat_.vbh = vbh_ver;
+    for (int k = 0; k < cat_.n; k++) { char p[220]; snprintf(p, sizeof p, "show:%s", cat_.l[k].slug); cat_.out[k] = (char)((cat_.out[k] & 2) | vbh_has_key(p)); }
+  }
+  if (!cat_.tagged) {
+    ehid_load(); cat_.tagged = 1;
+    if (cat_.tags.n) memset(cat_.hid, 0, (size_t)cat_.tags.n);
+    for (int k = 0; k < nehid; k++) { const int t = tag_at(ehid[k]); if (t >= 0) cat_.hid[t] = 1; }
+    for (int k = 0; k < cat_.n; k++) { int h = 0; for (int i = 0; i < cat_.l[k].ntags && !h; i++) h = cat_.hid[cat_.l[k].tag[i]]; cat_.out[k] = (char)((cat_.out[k] & 1) | (h ? 2 : 0)); }
+  }
+}
 
 // ---------- the favourite shows (episode_favs.tsv: slug, title, poster a line, the newest first; this Vita's own) ----------
 #define EFAV_MAX 400
@@ -511,7 +555,7 @@ static void efav_toggle(const char *slug, const char *title, const char *poster)
     memmove(efavs + 1, efavs, (size_t)nefavs * sizeof *efavs); nefavs++;
     memset(efavs, 0, sizeof *efavs);
     snprintf(efavs->slug, sizeof efavs->slug, "%s", slug); snprintf(efavs->title, sizeof efavs->title, "%s", title); snprintf(efavs->poster, sizeof efavs->poster, "%s", poster);
-    fav_pop_start(); sfx(SFX_DONE); say("In your favourite shows");
+    ep_burst = frame_no ? frame_no : 1; sfx(SFX_DONE); say("In your favourite shows");
   }
   MemF f = {0};
   for (int k = 0; k < nefavs; k++) mf_printf(&f, "%s\t%s\t%s\n", efavs[k].slug, efavs[k].title, efavs[k].poster);
@@ -634,16 +678,18 @@ static int ep_play_list(Watch *w, const LvPost *const *src, int n, int k, int fr
 }
 
 // ---------- what's on the page: the sections to choose from, and of the one chosen its rows (Home) or its shows ----------
-enum { SEC_HOME, SEC_FOUND, SEC_NEW, SEC_POP, SEC_FAVS, SEC_GENRE };
+enum { SEC_HOME, SEC_FOUND, SEC_NEW, SEC_POP, SEC_FAVS, SEC_TAG, SEC_GENRE }; // (SEC_TAG: any category, chosen from them all)
 static struct { const char *name; int code; } ep_secs[SEC_GENRE + LV_SECTIONS];
 static int nep_secs, ep_sec; // (ep_sec: the code of the one chosen)
 static char ep_words[96];    // (what was searched for)
+static char ep_tag_name[48]; static int ep_tag = -1; // (SEC_TAG's, and where it is in this catalogue)
 #define ER_SHOW 14
 #define ER_MAX (4 + LV_SECTIONS)
 typedef struct {
   int code, n, l[ER_SHOW], more; // (code: the section it's of; SEC_HOME: what's being watched. l: shows, or places in watch; more: there's a last tile, the whole section)
   int col, free_x; float x, vx;  // (the chosen one; how far along)
   Spring xs, room, lift[ER_SHOW];
+  Spring off; float from;        // (its heading, on its way from where it was: as the cards go)
 } ERow;
 static ERow ep_rows[ER_MAX];
 static int nep_rows, *ep_grid, nep_grid, ep_grid_sel;
@@ -651,32 +697,47 @@ static unsigned ep_built = 1;
 #define FEATS 6
 static int ep_feat[FEATS], nep_feat, ep_hero, ep_was_hero = -1, ep_hero_dir; static unsigned ep_hero_at; // (those the banner shows, one after another; the one before)
 enum { EZ_HERO, EZ_TABS, EZ_ROWS };
-static int ep_zone, ep_btn, ep_row, ep_open = 1; // (where the buttons are; ep_open: the chosen card is opened: not while a finger moves the page)
+static int ep_zone, ep_btn, ep_row, ep_open = 1, ep_catb; // (ep_catb: on the button before the sections; where the buttons are; ep_open: the chosen card is opened: not while a finger moves the page)
 static float ep_y, ep_vy, ep_tx, ep_tvx; static Spring ep_go, ep_txs; static int ep_free, ep_tfree, ep_fresh_list = 1; // (how far down; the sections, how far along)
-static const char *sec_name(int code) { return code == SEC_HOME ? "Continue watching" : code == SEC_FOUND ? ep_words : code == SEC_NEW ? "New episodes" : code == SEC_POP ? "Popular" : code == SEC_FAVS ? "Your favourites" : LV_SECTION[code - SEC_GENRE].name; }
+static const char *sec_name(int code) { return code == SEC_HOME ? "Continue watching" : code == SEC_FOUND ? ep_words : code == SEC_NEW ? "New episodes" : code == SEC_POP ? "Popular" : code == SEC_FAVS ? "Your favourites" : code == SEC_TAG ? ep_tag_name : LV_SECTION[code - SEC_GENRE].name; }
 static int sec_at(int code) { for (int k = 0; k < nep_secs; k++) if (ep_secs[k].code == code) return k; return 0; }
 static int sec_list(int code, int *o, int most) { // (its shows, in its order)
   int n = 0;
   if (code == SEC_FAVS) { efavs_load(); for (int k = 0; k < nefavs && n < most; k++) { const int c = cat_slug(efavs[k].slug); if (c >= 0 && !cat_out(c)) o[n++] = c; } return n; }
   if (code == SEC_FOUND) { int l[96]; const int m = lv_cat_search(cat_.l, cat_.n, ep_words, l, COUNT(l)); for (int k = 0; k < m && n < most; k++) if (!cat_out(l[k])) o[n++] = l[k]; return n; }
-  const int *from = code == SEC_NEW ? cat_new : cat_pop;
-  for (int k = 0; k < cat_.n && n < most; k++) if ((code < SEC_GENRE || cat_.l[from[k]].sections >> (code - SEC_GENRE) & 1) && !cat_out(from[k])) o[n++] = from[k];
+  const int *from = code == SEC_NEW ? cat_new : cat_pop, tag = code == SEC_TAG ? ep_tag : code >= SEC_GENRE ? cat_.sec[code - SEC_GENRE] : -1;
+  if (code >= SEC_TAG && tag < 0) return 0;
+  for (int k = 0; k < cat_.n && n < most; k++) {
+    const int s = from[k];
+    if ((code > SEC_TAG ? cat_.in[s] >> (code - SEC_GENRE) & 1 : tag < 0 || lv_cat_has(&cat_.l[s], tag)) && !cat_out(s)) o[n++] = s;
+  }
   return n;
 }
+static int sec_off(int k) { return cat_.n && cat_.sec[k] >= 0 && cat_.hid[cat_.sec[k]]; } // (hidden)
+static float er_h(const ERow *r, float room);
 static void ep_build(void) {
   static ERow was[ER_MAX]; static unsigned char *used; static int nused;
+  static float wy[ER_MAX]; { float y = 0; for (int r = 0; r < nep_rows; r++) { wy[r] = y + ep_rows[r].from * ep_rows[r].off.x; y += er_h(&ep_rows[r], ep_rows[r].room.x); } }
   const int nwas = nep_rows, wk = ep_row < nwas ? ep_rows[ep_row].code : -1;
   ep_stale = 0; ep_built++;
   nep_secs = 0;
+  if (cat_.n) {
+    cat_outs();
+    ep_tag = ep_tag_name[0] ? tag_at(ep_tag_name) : -1;
+    if (ep_tag >= 0 && cat_.hid[ep_tag]) ep_tag = -1;
+    if (ep_tag < 0) ep_tag_name[0] = 0;
+    // (the section that's open has just been hidden, or isn't there any more)
+    if (ep_sec == SEC_TAG ? ep_tag < 0 : ep_sec >= SEC_GENRE && sec_off(ep_sec - SEC_GENRE)) { ep_sec = SEC_HOME; ep_zone = EZ_HERO; ep_fresh_list = 1; ep_grid_sel = 0; }
+  }
 #define SEC(nm, c) (ep_secs[nep_secs].name = (nm), ep_secs[nep_secs++].code = (c))
   SEC("Home", SEC_HOME); if (ep_words[0]) SEC("Search", SEC_FOUND);
+  if (ep_tag_name[0]) SEC(ep_tag_name, SEC_TAG);
   SEC("New", SEC_NEW); SEC("Popular", SEC_POP); SEC("Favourites", SEC_FAVS);
-  for (int k = 0; k < LV_SECTIONS; k++) SEC(LV_SECTION[k].name, SEC_GENRE + k);
+  for (int k = 0; k < LV_SECTIONS; k++) if (!sec_off(k)) SEC(LV_SECTION[k].name, SEC_GENRE + k);
 #undef SEC
   memcpy(was, ep_rows, sizeof was);
   nep_rows = nep_grid = 0;
   if (!cat_.n) return;
-  cat_outs();
   if (nused < cat_.n) { unsigned char *u = realloc(used, (size_t)cat_.n); int *g = u ? realloc(ep_grid, (size_t)cat_.n * sizeof *g) : NULL; if (u) used = u; if (g) ep_grid = g; if (!u || !g) return; nused = cat_.n; }
   memset(used, 0, (size_t)cat_.n);
   if (ep_sec == SEC_HOME) {
@@ -703,7 +764,14 @@ static void ep_build(void) {
       nep_rows++;
     }
     ep_row = 0;
-    for (int r = 0; r < nep_rows; r++) if (ep_rows[r].code == wk) ep_row = r;
+    float y = 0;
+    for (int r = 0; r < nep_rows; r++) {
+      if (ep_rows[r].code == wk) ep_row = r;
+      int o = -1;
+      for (int w = 0; w < nwas; w++) if (was[w].code == ep_rows[r].code) o = w;
+      ep_rows[r].from = o >= 0 ? wy[o] - y : 40; ep_rows[r].off = (Spring){nwas > 0 && fabsf(ep_rows[r].from) > 0.5f, 0};
+      y += er_h(&ep_rows[r], ep_rows[r].room.x);
+    }
   } else {
     nep_grid = sec_list(ep_sec, ep_grid, cat_.n);
     if (ep_grid_sel >= nep_grid) ep_grid_sel = nep_grid ? nep_grid - 1 : 0;
@@ -733,6 +801,13 @@ static void ep_sec_go(int code) {
   ep_sec = code; ep_grid_sel = 0; ep_stale = 1; ep_fresh_list = 1; ep_tfree = 0;
   if (ep_zone == EZ_ROWS) ep_row = 0;
   sfx(SFX_TAB);
+}
+static void ep_tag_go(int tag) { // (any category's shows; one with a section of its own: that)
+  for (int k = 0; k < LV_SECTIONS; k++) if (cat_.sec[k] == tag) { ep_sec_go(SEC_GENRE + k); return; }
+  if (ep_sec == SEC_TAG && tag == ep_tag) return;
+  snprintf(ep_tag_name, sizeof ep_tag_name, "%s", cat_.tags.name[tag]);
+  if (ep_sec == SEC_TAG) ep_sec = SEC_FOUND; // (from another one: afresh)
+  ep_sec_go(SEC_TAG);
 }
 static void ep_search(const char *words) {
   snprintf(ep_words, sizeof ep_words, "%s", words);
@@ -771,6 +846,15 @@ static void ep_facts(const LvCatShow *s, char *o, size_t cap) { // "4 episodes Â
 }
 static void left_words(int secs, int dur, char *o, size_t cap) { if (dur > secs) snprintf(o, cap, "%d min left", (dur - secs + 59) / 60); else o[0] = 0; }
 static void ep_bar(float x, float y, float w, float u) { rrect_round(x, y, w, 3, 1.5f, RGBA(255, 255, 255, 64)); rrect_round(x, y, fmaxf(3, w * cv_01(u)), 3, 1.5f, ACC); }
+// (it fills up to where it is; key: whose it is)
+static void ep_bar_to(unsigned key, float x, float y, float w, float u) { ep_bar(x, y, w, follow_from(key, 0, cv_01(u), 0.12f)); }
+// A heart: filled as it's a favourite, with a beat of its own. An icon at that size, s
+static void ep_heart(unsigned key, float x, float y, float s, int fav) {
+  const float on = follow_from(key, fav, fav, 0.3f), up = 1 + 0.35f * sinf(3.14159f * cv_01(on)) * (fav != 0);
+  if (ep_burst && fav && on < 1) { if (frame_no - ep_burst < 40) { fav_pop_start(); fav_pop_x = grp.x + grp.sc * x; fav_pop_y = grp.y + grp.sc * y; } ep_burst = 0; }
+  if (on < 1) icon_sc("heart", x, y, s, with_alpha(TEXT, (int)(255 * (1 - cv_01(on)))));
+  if (on > 0) icon_sc("heart_fill", x, y, s * up, with_alpha(ACC, (int)(255 * cv_01(on))));
+}
 static int touch_disc(float cx, float cy, float r) { return in.touching && !in.moved && hypotf(in.down_x - cx, in.down_y - cy) < r + 4; }
 static void white_play(float cx, float cy, float r, float sc) {
   GROUP(0, 0, sc, cx, cy, 1);
@@ -780,11 +864,11 @@ static void white_play(float cx, float cy, float r, float sc) {
 static void ring_btn(float cx, float cy, float r, const char *ic, unsigned col, float sc) { // (a round one, dark glass with a light edge)
   GROUP(0, 0, sc, cx, cy, 1);
   circle(cx, cy, r, RGBA(12, 8, 12, 150)); ring(cx, cy, r, 1.5f, RGBA(255, 255, 255, 150));
-  icon_sc(ic, cx, cy, r / 25, col);
+  if (ic) icon_sc(ic, cx, cy, r / 25, col);
 }
 static void square_btn(float x, float y, float s, const char *ic, unsigned col, int down, int on) {
   GROUP(0, 0, sink(key_of(28, x, y), down), x + s / 2, y + s / 2, 1);
-  rrect(x, y, s, s, 13, RGBA(255, 255, 255, 38)); icon_sc(ic, x + s / 2, y + s / 2, 0.85f, col);
+  rrect(x, y, s, s, 13, RGBA(255, 255, 255, 38)); if (ic) icon_sc(ic, x + s / 2, y + s / 2, 0.85f, col);
   if (on) focus_ring_box(x, y, s, s, 13);
 }
 // A show's wide picture: its banner, once that's known and here, till then the one made of its poster
@@ -835,7 +919,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   if (full > 0) draw_cover_round(wt, x, y, w, h, r, RGBA(255, 255, 255, (int)(255 * full)));
   round_exp = 3.5f;
   const int at = watch_of(s->slug);
-  if (at >= 0 && watch[at].dur > 0 && L < 0.5f) ep_bar(x + 8, y + h - 9, w - 16, watch[at].secs / (float)watch[at].dur);
+  if (at >= 0 && watch[at].dur > 0 && L < 0.5f) ep_bar_to(key_of(34, slug_key(s->slug) & 4095, 1), x + 8, y + h - 9, w - 16, watch[at].secs / (float)watch[at].dur);
   if (L < 0.5f) return;
   const float a = cv_part(L, 0.5f, 1);
   GROUP(-14 * (1 - a), 0, 1, 0, 0, a);
@@ -850,10 +934,13 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   ep_facts(s, f, sizeof f);
   if (at >= 0) { char m[32]; left_words(watch[at].secs, watch[at].dur, m, sizeof m); snprintf(l, sizeof l, "Episode %d%s%s", watch[at].ep, m[0] ? " \u00b7 " : "", m); } else snprintf(l, sizeof l, "%s", f);
   text_fit(x + 16, y + h - 34, TEXT, 14, l, (int)w - 84);
-  if (info && info->score > 0) { snprintf(l, sizeof l, "\u2605 %d%%", info->score); text(x + 16, y + h - 14, mix_col(ACC, TEXT, 0.45f), 14, l); text_fit(x + 24 + text_w(14, l), y + h - 14, DIM, 14, s->genres, (int)w - 92 - text_w(14, l)); }
-  else text_fit(x + 16, y + h - 14, DIM, 14, s->genres, (int)w - 84);
+  { const float sc = follow_from(key_of(34, slug_key(s->slug) & 4095, 5), info && info->score > 0, info && info->score > 0, 0.25f);
+    int sw = 0;
+    if (info && info->score > 0) { snprintf(l, sizeof l, "\u2605 %d%%", info->score); sw = text_w(14, l) + 8; text(x + 16, y + h - 14, with_alpha(mix_col(ACC, TEXT, 0.45f), (int)(255 * cv_01(sc))), 14, l); }
+    GROUP(sw * (sc - 1), 0, 1, 0, 0, 1);
+    text_fit(x + 16 + sw, y + h - 14, DIM, 14, s->genres, (int)w - 84 - sw); }
   const int fav = efav_of(s->slug) >= 0;
-  ring_btn(bx, b1, 21, fav ? "heart_fill" : "heart", fav ? ACC : TEXT, sink(key_of(28, 8, 1), touch_disc(bx, b1, 21)));
+  { const float sc = sink(key_of(28, 8, 1), touch_disc(bx, b1, 21)); ring_btn(bx, b1, 21, NULL, 0, sc); GROUP(0, 0, sc, bx, b1, 1); ep_heart(key_of(34, slug_key(s->slug) & 4095, 4), bx, b1, 0.84f, fav); }
   ring_btn(bx, b2, 21, "save", TEXT, sink(key_of(28, 9, 1), touch_disc(bx, b2, 21)));
   if (!chosen) return;
   if (ep_tap(px - 24, py - 24, 48, 48)) { in.tap = 0; ep_ask(DO_PLAY, k); }
@@ -920,7 +1007,7 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   text(x + 18, y + ch - 39, TEXT, 14, l);
   bold(x + 18, y + ch - 16, TEXT, 19, w->title, (int)cw - 36);
   if (on) { ep_ring = (typeof(ep_ring)){x, y - 2 * L, cw, ch, 18, 1}; if (L > 0.3f && !touch_mode) white_play(x + cw - 34, y + 34, 18 * cv_01(L), 1); }
-  ep_bar(x + 18, y + ch + 14, cw - 36, w->dur > 0 ? w->secs / (float)w->dur : 0);
+  ep_bar_to(key_of(34, slug_key(w->slug) & 4095, 2), x + 18, y + ch + 14, cw - 36, w->dur > 0 ? w->secs / (float)w->dur : 0);
   if (ep_held(x, y, cw, ch)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_ask(DO_WMENU, r->l[k]); }
   else if (ep_tap(x, y, cw, ch)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; in.tap = 0; ep_ask(DO_WATCH, r->l[k]); }
 }
@@ -932,6 +1019,8 @@ static void er_draw(int ri, float y, int lock) {
   // its name, and a way to all of it
   const float lit = on_off(key_of(29, 200 + r->code, 1), mine);
   const char *nm = sec_name(r->code);
+  const float off = spring(&r->off, 0, 0.25f, 1, 0.0015f);
+  GROUP(0, r->from * off, 1, 0, 0, r->from == 40 ? 1 - cv_01(off) : 1);
   bold(ER_AT, y + 22, mix_col(DIM, TEXT, 0.35f + 0.65f * lit), 20, nm, 600);
   if (r->more) {
     const float hx = ER_AT + text_w(20, nm) + 14;
@@ -1042,6 +1131,7 @@ static struct {
   int on, k, eps, n, sel, foc, btn, all, play, off, free; // (k: its place in the catalogue, or -1; eps: how many the catalogue has; n: how many are listed; foc: 1 the buttons at the left; all: every source is asked; play: the episode to begin once it's found, off: to be kept offline)
   int busy, missing, news;     // (the source being asked, or -1; an episode's not found yet; what was known when that was worked out)
   unsigned key, at, sel_at;
+  int grown; unsigned grown_at; // (the episodes from this one on turned up later, and when)
   Spring u; float y, v; Glide g;
   char slug[160], title[200], poster[200], name[200], alt[128], sub[96], genres[96], story[440];
   signed char pick[EPL_MAX + 1]; // (a source chosen for an episode, + 1)
@@ -1050,7 +1140,9 @@ static struct {
 static int ew_on, ew_sel; // (the window with an episode's sources; the one with their order: es_on)
 static int es_on, es_sel; static float es_scroll;
 static int eq_on, eq_kind, eq_sel; static char eq_slug[160]; // (the menu of a card: 1 a show's, 2 of one being watched)
-static int ep_window(void) { return ew_on || es_on || eq_on; }
+static int ec_on; // (the categories: see draw_ep_cats)
+static unsigned ep_win_up; // (when a window of this page was last drawn)
+static int ep_window(void) { return ew_on || es_on || eq_on || ec_on; }
 static Watch *sp_watch(void) { const int w = watch_of(sp.slug); return w >= 0 ? &watch[w] : NULL; }
 // Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on)
 static void sp_sort(void) {
@@ -1071,7 +1163,9 @@ static void sp_sort(void) {
     const FoundAt *a = &f->at[sp.pick[e] - 1];
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) if (a->ep[i] == e) { sp.src[e] = sp.pick[e]; sp.ix[e] = (signed char)i; }
   }
-  sp.n = n < 1 ? 1 : n > EPL_MAX ? EPL_MAX : n;
+  n = n < 1 ? 1 : n > EPL_MAX ? EPL_MAX : n;
+  if (n > sp.n && now_at() - sp.at > 30) { sp.grown = sp.n; sp.grown_at = now_at(); }
+  sp.n = n;
   sp.missing = 0;
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e];
 }
@@ -1111,7 +1205,7 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   if (sp.eps > EPL_MAX) sp.eps = EPL_MAX;
   sp.n = sp.eps;
   if (s) ep_facts(s, sp.sub, sizeof sp.sub);
-  sp.key = slug_key(sp.slug);
+  sp.key = slug_key(sp.slug); sp.grown = EPL_MAX;
   const Watch *at = sp_watch();
   sp.sel = (play ? play : at ? at->ep : 1) - 1;
   if (sp.sel >= sp.n) sp.sel = sp.n - 1;
@@ -1188,18 +1282,19 @@ static void sp_story(float x, float y, float w, float foot) { // (as many lines 
 static void sp_row(int i, float y, int tapped_ok) {
   const int e = i + 1, on = sp.foc == 0 && sp.sel == i;
   const LvPost *p = sp_post(e);
+  const float got = on_off(key_of(30, i, 5), p != NULL), gin = p ? cv_01(got) : 1 - cv_01(got);
   const float x = SP_X, h = 150, ph = 138, pw = 246, lit = on_off(key_of(30, i, 1), on && !touch_mode), ty = x + pw + 26;
-  const float in_ = cv_out3(run(sp.at + 4 + (i - (int)(sp.y / SP_ROW)) * 3, 18));
+  const float in_ = i >= sp.grown ? cv_out3(run(sp.grown_at + (i - sp.grown) * 3, 18)) : cv_out3(run(sp.at + 4 + (i - (int)(sp.y / SP_ROW)) * 3, 18));
   GROUP(0, 26 * (1 - in_), sink(key_of(30, i, 2), touch_on(x, y, SP_W, h)), x + SP_W / 2, y + h / 2, in_);
   if (lit > 0.01f) rrect_round(x - 6, y, SP_W + 6, h, 14, with_alpha(SURF2, (int)(150 * lit)));
   EPic *w = p && p->preview && p->preview[0] ? epic(p->preview, EP_STILL, 0, on ? 2 : 1) : NULL;
   if (!w || w->st == 3) w = ep_wide(sp.k, sp.poster, EP_STILL, 1);
   vita2d_texture *t = epic_tex(w);
   if (!(epl_flies(sp.slug, e, 0) && fly_card(&wfly, wfly.id, x, y + 6, pw, ph))) {
-    const int c = p ? 255 : 110;
+    const int c = 110 + (int)(145 * cv_01(got));
     round_exp = 2; epic_under(w, x, y + 6, pw, ph, 10); if (t) draw_cover_round(t, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(w)))); round_exp = 3.5f;
     if (sp.play == e) { circle(x + pw / 2, y + h / 2, 26, RGBA(0, 0, 0, 150)); spinner(x + pw / 2, y + h / 2, 14); }
-    else if (p && lit > 0.01f) white_play(x + pw / 2, y + h / 2, 22 * lit, 1);
+    else if (p && lit > 0.01f) white_play(x + pw / 2, y + h / 2, 22 * lit * cv_01(got), 1);
   }
   char l[160], m[40];
   const Watch *at = sp_watch();
@@ -1207,8 +1302,9 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (p) { const int r = wres_find(wres_key(p)); if (r >= 0) { secs = wres[r].secs; dur = wres[r].dur; } }
   if (!secs && at && at->ep == e) { secs = at->secs; dur = at->dur; }
   snprintf(l, sizeof l, "Episode %d", e);
-  bold(ty, y + 38, mix_col(DIM, TEXT, p ? 1 : 0.2f), 20, l, 200);
+  bold(ty, y + 38, mix_col(DIM, TEXT, 0.2f + 0.8f * cv_01(got)), 20, l, 200);
   const int bx = SP_X + SP_W - 34;
+  GROUP(0, 10 * (1 - gin), 1, 0, 0, gin);
   if (p) {
     if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s", es_name(sp.src[e] - 1));
     text_fit(ty, y + 64, DIM, 15, l, bx - 30 - (int)ty);
@@ -1218,7 +1314,7 @@ static void sp_row(int i, float y, int tapped_ok) {
       const int done = dur - secs < 20 || dur - secs < dur / 20;
       if (!done) vc_tri(ty + 6, y + 112, 5, ACC);
       text(ty + (done ? 0 : 18), y + 117, done ? FAINT : ACC, 15, done ? "Watched" : m);
-      ep_bar(x + 12, y + ph - 6, pw - 24, done ? 1 : secs / (float)dur);
+      ep_bar_to(key_of(34, i, 3), x + 12, y + ph - 6, pw - 24, done ? 1 : secs / (float)dur);
     }
     ring_btn(bx, y + h / 2, 21, "save", TEXT, sink(key_of(30, i, 3), touch_disc(bx, y + h / 2, 21)));
     if (tapped_ok && ep_tap(bx - 26, y + h / 2 - 26, 52, 52)) { in.tap = 0; sp.sel = i; sp.foc = 0; sp_want(e, 1); }
@@ -1259,6 +1355,8 @@ static void draw_show(float u) {
     bold(SP_X, 40, TEXT, 22, "Episodes", 200);
     int have = 0; for (int e = 1; e <= sp.n; e++) have += sp.src[e] != 0;
     char l[80];
+    const float bz = on_off(key_of(30, 9, 40), sp.busy >= 0), ba = sp.busy >= 0 ? cv_01(bz) : 1 - cv_01(bz);
+    GROUP(0, 8 * (1 - ba), 1, 0, 0, ba);
     if (sp.busy >= 0) { snprintf(l, sizeof l, "Looking on %s\u2026", es_name(sp.busy)); const int w = text_w(14, l); spinner(W - 30 - w - 18, 33, 7); text(W - 30 - w, 38, DIM, 14, l); }
     else { snprintf(l, sizeof l, "%d of %d found", have, sp.n); text(W - 30 - text_w(14, l), 38, FAINT, 14, l); }
   }
@@ -1274,8 +1372,10 @@ static void draw_show(float u) {
     const LvShow *info = cat_info(sp.k);
     char l[160];
     if (info && info->score > 0) snprintf(l, sizeof l, "%s%s\u2605 %d%%", sp.sub, sp.sub[0] ? " \u00b7 " : "", info->score); else snprintf(l, sizeof l, "%s", sp.sub);
-    y -= 2; text_fit(x, y, TEXT, 15, l, w); y += 22;
-    if (sp.genres[0]) { text_fit(x, y, DIM, 14, sp.genres, w); y += 20; }
+    y -= 2; { const float ly = follow_from(key_of(30, 10, 40), y, y, 0.25f); GROUP(0, ly - y, 1, 0, 0, 1); text_fit(x, y, TEXT, 15, l, w); y += 22;
+    if (sp.genres[0]) { text_fit(x, y, DIM, 14, sp.genres, w); y += 20; } }
+    const float made = follow_from(key_of(30, 11, 40), y, y, 0.25f) - y; // (the buttons, still on their way there)
+    GROUP(0, made, 1, 0, 0, 1);
     // Play
     const Watch *wt = sp_watch(); const int pe = sp_play_ep();
     const float by = floorf(y); // (its top)
@@ -1294,7 +1394,7 @@ static void draw_show(float u) {
       const int on = sp.foc && sp.btn == SB_FAV + b;
       GROUP(0, 0, sink(key_of(30, 3 + b, 40), touch_on(bx, sy, 84, 44)), bx + 42, sy + 22, 1);
       rrect(bx, sy, 84, 44, 13, RGBA(255, 255, 255, 34));
-      icon_sc(b == 0 && fav ? "heart_fill" : IC[b], bx + 42, sy + 22, 0.85f, b == 0 && fav ? ACC : TEXT);
+      if (b) icon_sc(IC[b], bx + 42, sy + 22, 0.85f, TEXT); else ep_heart(key_of(30, 12, 40), bx + 42, sy + 22, 0.85f, fav);
       if (on) focus_ring_box(bx, sy, 84, 44, 13);
       text_center(bx + 42, sy + 61, on ? TEXT : FAINT, 12, NM[b]);
       if (ep_tap(bx, sy, 84, 44)) act = SB_FAV + b;
@@ -1309,7 +1409,8 @@ static void draw_show(float u) {
       if (sp_shown(SB_MORE) && ep_tap(x, y - 4, w, 44)) act = SB_MORE;
     }
     y += floorf(54 * more + 0.5f) + 10;
-    if (sp.story[0]) sp_story(x, y, w, H - 24); // (the words come from a database: only shown)
+    const float st = on_off(key_of(30, 13, 40), sp.story[0] != 0);
+    if (sp.story[0]) { GROUP(0, 14 * (1 - cv_01(st)), 1, 0, 0, cv_01(st)); sp_story(x, y, w, H - 24); } // (the words come from a database: only shown)
   }
   if (!sp.on) return;
   if (act >= 0) { in.tap = 0; sp.foc = 1; sp.btn = act; sp_act(act); return; }
@@ -1440,6 +1541,139 @@ static void draw_ep_where(void) {
   else if (a->st == FS_NOT || a->st == FS_FAILED) { a->st = FS_NOT; ef_want(f, id, sp.title, sp.alt); sfx(SFX_SELECT); }
   else sfx_bump();
 }
+// Every category of the catalogue: opened from here, hidden or shown again. In the order of how many shows each has,
+// or of the alphabet; or those that are hidden, and the shows that are. (What's never to be shown isn't among them)
+enum { EC_MOST, EC_NAMES, EC_HIDDEN };
+static int ec_tab, ec_sel, ec_n, ec_free, ec_dir, ec_changed, ec_nhid; static int *ec_l, *ec_uses; static float ec_y, ec_v; static Spring ec_go; static unsigned ec_at; // (ec_l: a category, or ~ a show)
+#define EC_COLS 3
+#define EC_H 52
+#define EC_SEEN 372
+static int by_uses(const void *a, const void *b) { const int p = *(const int *)a, q = *(const int *)b; return ec_uses[p] != ec_uses[q] ? ec_uses[q] - ec_uses[p] : strcasecmp(cat_.tags.name[p], cat_.tags.name[q]); }
+static int by_name(const void *a, const void *b) { return strcasecmp(cat_.tags.name[*(const int *)a], cat_.tags.name[*(const int *)b]); }
+static void ec_list(int tab, int dir) {
+  cat_outs();
+  ec_tab = tab; ec_dir = dir; ec_at = now_at(); ec_n = ec_sel = ec_free = 0; ec_y = ec_v = 0; ec_go = (Spring){0, 0};
+  for (int k = 0; k < cat_.tags.n; k++) if (ec_uses[k] && (tab != EC_HIDDEN || cat_.hid[k])) ec_l[ec_n++] = k;
+  qsort(ec_l, (size_t)ec_n, sizeof *ec_l, tab == EC_NAMES ? by_name : by_uses);
+  if (tab == EC_HIDDEN) for (int k = 0; k < cat_.n; k++) if ((cat_.out[k] & 1) && !cat_never(k)) ec_l[ec_n++] = ~k;
+}
+static void ec_count(void) { ec_nhid = 0; for (int k = 0; k < cat_.n; k++) ec_nhid += cat_.out[k] && !cat_never(k); }
+static void ec_open(void) {
+  if (!cat_.n || !cat_.tags.n) { sfx_bump(); return; }
+  int *l = realloc(ec_l, (size_t)(cat_.tags.n + cat_.n) * sizeof *l); if (l) ec_l = l;
+  int *u = realloc(ec_uses, (size_t)cat_.tags.n * sizeof *u); if (u) ec_uses = u;
+  if (!l || !u) { say(NO_MEMORY); return; }
+  memset(u, 0, (size_t)cat_.tags.n * sizeof *u);
+  for (int k = 0; k < cat_.n; k++) if (!cat_never(k)) for (int i = 0; i < cat_.l[k].ntags; i++) u[cat_.l[k].tag[i]]++;
+  ec_list(ec_tab == EC_HIDDEN ? EC_MOST : ec_tab, 0); ec_count();
+  ec_at = 0; ec_changed = 0; ec_on = 1; sfx(SFX_MORE);
+}
+static int ec_hidden(int e) { return e < 0 ? cat_.out[~e] & 1 : cat_.hid[e]; }
+static void ec_flip(int e) {
+  if (e < 0) { char p[220]; snprintf(p, sizeof p, "show:%s", cat_.l[~e].slug); if (ec_hidden(e)) vbh_drop_key(p); else vbh_add_key(p); }
+  else if (!ehid_flip(e)) { sfx_nope(); say(NO_MEMORY); return; }
+  cat_outs(); ec_count(); ec_changed = 1;
+  sfx_toggle(!ec_hidden(e));
+}
+static void draw_ep_cats(void) {
+  if (!cat_.n || !ec_l) { ec_on = 0; return; }
+  const int w = 880, h = 484, x = (W - w) / 2, y = (H - h) / 2, rows = (ec_n + EC_COLS - 1) / EC_COLS;
+  const float ly = y + 70, cw = 270, hi = fmaxf(0, rows * EC_H - 6 - EC_SEEN);
+  if (ec_sel >= ec_n) ec_sel = ec_n ? ec_n - 1 : 0;
+  WINDOW(127, GO_BACK, x, y, w, h);
+  popup_backdrop(120, win_up);
+  glass_ex(x, y, w, h, 1, 24);
+  bold(x + 28, y + 36, TEXT, 22, "Categories", 200);
+  { char l[64]; if (ec_nhid) snprintf(l, sizeof l, "%d shows, %d hidden", cat_.n - ec_nhid, ec_nhid); else snprintf(l, sizeof l, "%d shows, none hidden", cat_.n);
+    text_fit(x + 28, y + 57, with_alpha(TEXT, 180), 13, l, 300); }
+  // the three lists
+  static const char *const TAB[3] = {"Most shows", "A to Z", "Hidden"};
+  int to = -1, flip = -1, go = -1;
+  { static Slide s;
+    float tx = x + w - 24 - 3 * 118;
+    rrect_round(tx, y + 18, 3 * 118, 38, 19, with_alpha(TEXT, 22));
+    SOFT(slide_to(&s, tx + ec_tab * 118, 118)); rrect_round(s.l.x + 3, y + 21, s.r.x - s.l.x - 6, 32, 16, ACC);
+    for (int k = 0; k < 3; k++, tx += 118) {
+      text_center(tx + 59, y + 42, mix_col(TEXT, RGBA(20, 12, 16, 255), on_off(key_of(33, k, 1), k == ec_tab)), 15, TAB[k]);
+      if (win_up > 0.5f && hit((int)tx, y + 12, 118, 48)) { to = k; in.tap = 0; }
+    } }
+  // (a finger, or the buttons)
+  static int mine;
+  const int held = in.touching && in.moved && in.down_y > ly && in.down_y < ly + EC_SEEN;
+  if (held) { scroll_drag(&ec_y, -in.drag_dy, hi); ec_v = 0; ec_free = mine = 1; }
+  else if (mine) { mine = 0; if (in.flicked) ec_v = -in.fvy * 1.6f; }
+  if (!held && ec_free) scroll_run(&ec_y, &ec_v, hi);
+  else if (!held) {
+    const float top = ec_sel / EC_COLS * EC_H, at = ec_y;
+    float want = at < top - EC_SEEN + EC_H + EC_H / 2 ? top - EC_SEEN + EC_H + EC_H / 2 : at > top - EC_H / 2 ? top - EC_H / 2 : at;
+    want = floorf(fmaxf(0, fminf(want, hi)));
+    ec_go.x = ec_y; ec_y = spring(&ec_go, want, 0.26f, 1, 0.1f);
+  }
+  {
+    CLIP(x, (int)ly - 4, x + w, (int)ly + EC_SEEN + 2);
+    const float u = ec_at ? cv_out3(run(ec_at, 18)) : 1, oy = floorf(ec_y + 0.5f);
+    SCROLLED(0, oy - ec_y);
+    GROUP(ec_dir * 46 * (1 - u), 0, 1, 0, 0, u);
+    if (!ec_n) { icon_sc("eye", W / 2, ly + 150, 1.4f, with_alpha(TEXT, 110)); text_center(W / 2, ly + 200, with_alpha(TEXT, 180), 16, "Nothing's hidden"); }
+    const int first = (int)(oy / EC_H) * EC_COLS;
+    for (int k = first < 0 ? 0 : first; k < ec_n; k++) {
+      const float cx = x + 24 + k % EC_COLS * (cw + 11), cy = ly + k / EC_COLS * EC_H - oy, ch = EC_H - 6;
+      if (cy > ly + EC_SEEN) break;
+      const int e = ec_l[k], tag = e >= 0 ? e : cat_.tags.n + ~e, down = touch_on(cx, cy, cw, ch), eye = in.down_x > cx + cw - 56;
+      const float i = win_item((k - first) / EC_COLS + k % EC_COLS), off = on_off(key_of(33, tag, 2), ec_hidden(e));
+      GROUP(0, 12 * (1 - i), sink(key_of(33, tag, 3), down && !eye), cx + cw / 2, cy + ch / 2, i);
+      rrect_round(cx, cy, cw, ch, 14, with_alpha(TEXT, (int)(24 - 12 * off)));
+      { char l[12]; if (e < 0) snprintf(l, sizeof l, "Show"); else snprintf(l, sizeof l, "%d", ec_uses[e]);
+        const int lw = text_w(13, l);
+        text_fit(cx + 15, cy + 29, with_alpha(TEXT, (int)(255 - 125 * off)), 16, e < 0 ? cat_.l[~e].title : cat_.tags.name[e], (int)cw - 52 - 15 - 8 - lw);
+        text(cx + cw - 52 - lw, cy + 28, with_alpha(TEXT, (int)(150 - 50 * off)), 13, l); }
+      { GROUP(0, 0, sink(key_of(33, tag, 4), down && eye), cx + cw - 26, cy + ch / 2, 1);
+        if (off < 1) icon_sc("eye", cx + cw - 26, cy + ch / 2, 0.75f, with_alpha(TEXT, (int)(150 * (1 - off))));
+        if (off > 0) icon_sc("eye_off", cx + cw - 26, cy + ch / 2, 0.75f + 0.2f * sinf(3.14159f * off), with_alpha(ACC2, (int)(255 * off))); }
+      if (k == ec_sel && !ec_free) focus_ring_round(cx, cy, cw, ch, 14);
+      if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + EC_SEEN && hit((int)cx, (int)cy, (int)cw, (int)ch)) { ec_sel = k; if (in.tap_x > cx + cw - 56) flip = k; else go = k; in.tap = 0; }
+    }
+  }
+  if (hi > 0) { const float bh = fmaxf(36, EC_SEEN * EC_SEEN / (hi + EC_SEEN)); rrect_round(x + w - 13, ly + (EC_SEEN - bh) * cv_01(ec_y / hi), 4, bh, 2, with_alpha(TEXT, 80)); }
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, "\u2715 Open    \u25a1 Hide or show    \u25b3 Next list    L R  Jump");
+  win_done(24);
+  if (go < 0 && flip < 0 && to < 0 && (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START)))) { ec_on = 0; in.tap = 0; ep_stale |= ec_changed; ep_fresh_list |= ec_changed; sfx(SFX_CLOSE); return; }
+  in.pressed |= stick_dirs();
+  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER | SCE_CTRL_CROSS | SCE_CTRL_SQUARE)) {
+    if (ec_free && ec_n) { // (from what's in sight on)
+      const int a = (int)ceilf(ec_y / EC_H) * EC_COLS, b = (int)((ec_y + EC_SEEN) / EC_H) * EC_COLS - 1;
+      if (ec_sel < a) ec_sel = a; else if (ec_sel > b) ec_sel = b;
+      if (ec_sel >= ec_n) ec_sel = ec_n - 1;
+      if (ec_sel < 0) ec_sel = 0;
+      ec_go.v = ec_v; ec_free = 0; ec_v = 0;
+    }
+    int s = ec_sel;
+    if (in.pressed & SCE_CTRL_UP) s = s >= EC_COLS ? s - EC_COLS : s;
+    else if (in.pressed & SCE_CTRL_DOWN) s = s / EC_COLS < rows - 1 ? s + EC_COLS : s;
+    else if (in.pressed & SCE_CTRL_LEFT) s = s % EC_COLS ? s - 1 : s;
+    else if (in.pressed & SCE_CTRL_RIGHT) s = s % EC_COLS < EC_COLS - 1 && s + 1 < ec_n ? s + 1 : s;
+    else if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
+      const int d = in.pressed & SCE_CTRL_RTRIGGER ? 1 : -1;
+#define EC_FIRST(k) toupper((unsigned char)cat_.tags.name[ec_l[k]][0])
+      if (ec_tab != EC_NAMES || !ec_n) s += d * 7 * EC_COLS;
+      else if (d > 0) { while (s < ec_n - 1 && EC_FIRST(s) == EC_FIRST(ec_sel)) s++; } // (to the next letter, or the start of this one or of the one before)
+      else { if (s > 0) s--; while (s > 0 && EC_FIRST(s - 1) == EC_FIRST(s)) s--; }
+#undef EC_FIRST
+    } else if (ec_n) { if (in.pressed & SCE_CTRL_CROSS) go = ec_sel; else flip = ec_sel; }
+    if (s >= ec_n) s = ec_n - 1;
+    if (s < 0) s = 0;
+    if (s != ec_sel) { ec_sel = s; sfx(SFX_TICK); } else if (go < 0 && flip < 0) sfx_bump();
+  } else if (in.pressed & SCE_CTRL_TRIANGLE) to = (ec_tab + 1) % 3;
+  if (to >= 0 && to != ec_tab) { ec_list(to, to > ec_tab ? 1 : -1); sfx(SFX_TAB); }
+  else if (flip >= 0) ec_flip(ec_l[flip]);
+  else if (go >= 0) {
+    const int e = ec_l[go];
+    if (ec_hidden(e)) { sfx_bump(); say("It's hidden: \u25a1, or its eye, shows it again"); return; }
+    ec_on = 0; ep_stale |= ec_changed; ep_fresh_list |= ec_changed;
+    if (e < 0) { sfx(SFX_SELECT); ep_ask(DO_SHOW, ~e); return; }
+    ep_tag_go(e); ep_zone = EZ_ROWS; ep_open = 1; ep_free = 0;
+  }
+}
 // A card held still (or â–³ on it): what can be done with it
 static void draw_ep_menu(void) {
   const int k = cat_slug(eq_slug), w = watch_of(eq_slug);
@@ -1483,14 +1717,15 @@ static void draw_ep_menu(void) {
     case M_PAGE: sp_open(k, w >= 0 ? &watch[w] : NULL, 0, 0); break;
     case M_FAV: efav_toggle(eq_slug, title, poster); break;
     case M_OFF: ep_ask(DO_OFF, k); break;
-    case M_HIDE: { char p[220]; snprintf(p, sizeof p, "show:%s", eq_slug); vbh_add_key(p); ep_stale = 1; sfx(SFX_DELETE); say("Hidden: it won't be shown here again"); break; }
+    case M_HIDE: { char p[220]; snprintf(p, sizeof p, "show:%s", eq_slug); vbh_add_key(p); ep_stale = 1; sfx(SFX_DELETE); say("Hidden. It's in Categories, under Hidden"); break; }
     case M_GONE: watch_drop(w); sfx(SFX_DELETE); break;
   }
 }
 
 // ---------- the banner, the sections, the top ----------
 static int hero_btn(int b, float x, float y, float w, const char *ic) { // (one of the square ones beside Play)
-  square_btn(x, y, w, ic, b == 1 && nep_feat && efav_of(cat_.l[ep_feat[ep_hero]].slug) >= 0 ? ACC : TEXT, touch_on(x, y, w, w), ep_zone == EZ_HERO && ep_btn == b && !ep_free);
+  square_btn(x, y, w, b == 1 ? NULL : ic, TEXT, touch_on(x, y, w, w), ep_zone == EZ_HERO && ep_btn == b && !ep_free);
+  if (b == 1 && nep_feat) ep_heart(key_of(34, slug_key(cat_.l[ep_feat[ep_hero]].slug) & 4095, 6), x + w / 2, y + w / 2, 0.85f, efav_of(cat_.l[ep_feat[ep_hero]].slug) >= 0);
   return ep_tap(x, y, w, w);
 }
 static void hero_picture(int k, float x, float y, float a, int ask) {
@@ -1542,7 +1777,7 @@ static void ep_draw_hero(float at) { // (it goes away with the page, its picture
   int act = -1;
   in.tap_y += (int)at; in.down_y += (int)at;
   if (in.tap && in.tap_y - at > ep_top() && hit(x, (int)by, bw, 48)) act = 0;
-  for (int b = 1; b < 4; b++) if (hero_btn(b, x + bw + 10 + (b - 1) * 58, by, 48, b == 1 && efav_of(s->slug) >= 0 ? "heart_fill" : IC[b])) act = b;
+  for (int b = 1; b < 4; b++) if (hero_btn(b, x + bw + 10 + (b - 1) * 58, by, 48, IC[b])) act = b;
   in.tap_y -= (int)at; in.down_y -= (int)at;
   // (which of them it is)
   if (nep_feat > 1) for (int i = 0; i < nep_feat; i++) { const float on = on_off(key_of(28, 70 + i, 1), i == ep_hero); rrect_round(x + i * 14 + (i > ep_hero ? 12 : 0), 270, 7 + 12 * on, 5, 2.5f, mix_col4(RGBA(255, 255, 255, 70), RGBA(255, 255, 255, 230), on)); }
@@ -1552,7 +1787,8 @@ static void ep_draw_tabs(float at, int lock) {
   const float y = 318 - at;
   if (y > H || y < -40) return;
   static float xs[COUNT(ep_secs) + 1];
-  float all = 0;
+  const float cw = text_w(15, "Categories") + 50; // (the button before them all)
+  float all = cw + 22;
   for (int k = 0; k < nep_secs; k++) { xs[k] = all; all += text_w(17, ep_secs[k].name) + 28; }
   xs[nep_secs] = all;
   const int cur = sec_at(ep_sec), held = in.touching && ep_lock == 1 && in.down_y > y - 22 && in.down_y < y + 26;
@@ -1561,19 +1797,27 @@ static void ep_draw_tabs(float at, int lock) {
   if (held) { scroll_drag(&ep_tx, -in.drag_dx, hi); ep_tvx = 0; ep_tfree = mine = 1; }
   else if (mine) { mine = 0; if (in.flicked && lock == 1) ep_tvx = -in.fvx * 1.4f; }
   if (!held && ep_tfree) scroll_run(&ep_tx, &ep_tvx, hi);
-  else if (!held) { ep_txs.x = ep_tx; ep_tx = spring(&ep_txs, fmaxf(0, fminf(xs[cur] - 300, hi)), 0.26f, 1, 0.1f); }
+  else if (!held) { ep_txs.x = ep_tx; ep_tx = spring(&ep_txs, ep_catb && ep_zone == EZ_TABS ? 0 : fmaxf(0, fminf(xs[cur] - 300, hi)), 0.26f, 1, 0.1f); }
   const float x0 = 28 - floorf(ep_tx + 0.5f);
   static Spring l, r; static int seen = -1;
   const float tl = xs[cur], tr = xs[cur + 1] - 28;
   if (seen < 0) { l = (Spring){tl, 0}; r = (Spring){tr, 0}; seen = 0; }
   { const int right = tl > l.x; spring(&l, tl, right ? 0.24f : 0.4f, 1, 0.2f); spring(&r, tr, right ? 0.4f : 0.24f, 1, 0.2f); }
+  if (cat_.n && x0 + cw > 0) {
+    const float on = on_off(key_of(28, 299, 1), ec_on);
+    GROUP(0, 0, sink(key_of(28, 299, 2), touch_on(x0, y - 18, cw, 36)), x0 + cw / 2, y, 1);
+    rrect_round(x0, y - 17, cw, 34, 17, mix_col4(RGBA(255, 255, 255, 34), ACC, on));
+    icon_sc("tag", x0 + 21, y, 0.62f, mix_col(TEXT, RGBA(20, 12, 16, 255), on)); text(x0 + 36, y + 5, mix_col(TEXT, RGBA(20, 12, 16, 255), on), 15, "Categories");
+    if (ep_catb && ep_zone == EZ_TABS && !ep_free) ep_ring = (typeof(ep_ring)){x0, y - 17, cw, 34, 17, 1};
+    if (ep_tap(x0, y - 22, cw, 46)) { in.tap = 0; ec_open(); }
+  }
   for (int k = 0; k < nep_secs; k++) {
-    const float x = x0 + xs[k], w = xs[k + 1] - xs[k] - 28;
+    const float x = x0 + floorf(follow_from(key_of(28, 400 + ep_secs[k].code, 1), xs[k], xs[k], 0.3f) + 0.5f), w = xs[k + 1] - xs[k] - 28;
     if (x > W || x + w < 0) continue;
     const float on = on_off(key_of(28, 300 + ep_secs[k].code, 1), k == cur);
     text(x, y + 6, mix_col(DIM, TEXT, on), 17, ep_secs[k].name);
     if (on > 0.4f) text(x + 1, y + 6, with_alpha(TEXT, (int)(255 * cv_01(on))), 17, ep_secs[k].name);
-    if (k == cur && ep_zone == EZ_TABS && !ep_free) ep_ring = (typeof(ep_ring)){x - 12, y - 18, w + 24, 36, 14, 1};
+    if (k == cur && ep_zone == EZ_TABS && !ep_catb && !ep_free) ep_ring = (typeof(ep_ring)){x - 12, y - 18, w + 24, 36, 14, 1};
     if (ep_tap(x - 12, y - 22, w + 24, 46)) { in.tap = 0; ep_zone = EZ_TABS; ep_sec_go(ep_secs[k].code); }
   }
   SOFT(l.x != tl || r.x != tr);
@@ -1604,15 +1848,15 @@ static void ep_open_page(void) { // (from the Browser's kinds, or a source chose
   lv_net_warm();
   screen = S_VIDEOS;
 }
-static float ep_place(void) { // (how far down the page is for what the buttons are on)
-  if (ep_zone != EZ_ROWS) return 0;
-  const float view = (64 + H - 60) / 2.0f;
-  if (ep_sec == SEC_HOME) { if (!nep_rows) return 0; const ERow *r = &ep_rows[ep_row]; return fmaxf(0, floorf(er_y(ep_row, 1) + er_h(r, ep_open && r->col < r->n) / 2 - view)); }
-  return fmaxf(0, floorf(eg_top() + ep_grid_sel / EG_COLS * EG_ROW + EPO_H / 2 - view));
-}
 static float ep_height(void) { // (its last place)
   const float all = ep_sec == SEC_HOME ? er_y(nep_rows, 0) : eg_top() + (nep_grid + EG_COLS - 1) / EG_COLS * EG_ROW + 24;
   return fmaxf(0, all + 40 - H + 20);
+}
+static float ep_place(void) { // (how far down the page is for what the buttons are on)
+  if (ep_zone != EZ_ROWS) return 0;
+  const float view = (64 + H - 60) / 2.0f;
+  if (ep_sec == SEC_HOME) { if (!nep_rows) return 0; const ERow *r = &ep_rows[ep_row]; return fmaxf(0, fminf(floorf(ep_height()), floorf(er_y(ep_row, 1) + er_h(r, ep_open && r->col < r->n) / 2 - view))); }
+  return fmaxf(0, fminf(floorf(ep_height()), floorf(eg_top() + ep_grid_sel / EG_COLS * EG_ROW + EPO_H / 2 - view)));
 }
 static void ep_run(void) { // (what was asked for, now that it's all drawn)
   const int what = ep_do.what, k = ep_do.k;
@@ -1640,7 +1884,9 @@ static void ep_keys(void) {
     ep_free = 0; ep_vy = 0; ep_open = 1; ep_tfree = 0;
     for (int r = 0; r < nep_rows; r++) ep_rows[r].free_x = 0;
   }
+  if (ep_zone != EZ_TABS) ep_catb = 0;
   if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
+    ep_catb = 0;
     const int to = sec_at(ep_sec) + (in.pressed & SCE_CTRL_RTRIGGER ? 1 : -1);
     ep_sec_go(ep_secs[(to + nep_secs) % nep_secs].code);
     return;
@@ -1661,7 +1907,8 @@ static void ep_keys(void) {
       const int to = ep_btn + d;
       if (to >= 0 && to < 4) ep_btn = to; else { ep_hero_go(ep_hero + d, d); ep_btn = d > 0 ? 0 : 3; }
       sfx(SFX_TICK);
-    } else if (ep_zone == EZ_TABS) { const int to = sec_at(ep_sec) + d; if (to >= 0 && to < nep_secs) ep_sec_go(ep_secs[to].code); else sfx_bump(); }
+    } else if (ep_zone == EZ_TABS && ep_catb) { if (d > 0) { ep_catb = 0; sfx(SFX_TICK); } else sfx_bump(); }
+    else if (ep_zone == EZ_TABS) { const int to = sec_at(ep_sec) + d; if (to < 0 && cat_.n) { ep_catb = 1; sfx(SFX_TICK); } else if (to >= 0 && to < nep_secs) ep_sec_go(ep_secs[to].code); else sfx_bump(); }
     else {
       int *at = home ? &ep_rows[ep_row].col : &ep_grid_sel;
       const int n = home ? er_places(&ep_rows[ep_row]) : nep_grid;
@@ -1673,7 +1920,8 @@ static void ep_keys(void) {
   else if (ep_zone == EZ_ROWS && home && nep_rows) { const ERow *r = &ep_rows[ep_row]; if (r->col < r->n) { if (r->code == SEC_HOME) w = r->l[r->col]; else k = r->l[r->col]; } else if (in.pressed & SCE_CTRL_CROSS) ep_ask(DO_SEC, r->code); }
   else if (ep_zone == EZ_ROWS && !home && nep_grid) k = ep_grid[ep_grid_sel];
   if (in.pressed & SCE_CTRL_CROSS) {
-    if (ep_zone == EZ_TABS) { if (home ? nep_rows : nep_grid) { ep_zone = EZ_ROWS; if (home) ep_row = 0; sfx(SFX_TICK); } }
+    if (ep_zone == EZ_TABS && ep_catb) ec_open();
+    else if (ep_zone == EZ_TABS) { if (home ? nep_rows : nep_grid) { ep_zone = EZ_ROWS; if (home) ep_row = 0; sfx(SFX_TICK); } }
     else if (w >= 0) ep_ask(DO_WATCH, w);
     else if (k >= 0) ep_ask(ep_zone == EZ_HERO ? (ep_btn == 0 ? DO_PLAY : ep_btn == 1 ? DO_FAV : ep_btn == 2 ? DO_OFF : DO_SHOW) : DO_SHOW, k);
   } else if ((in.pressed & SCE_CTRL_SQUARE) && (k >= 0 || w >= 0)) ep_ask(w >= 0 ? DO_WATCH : DO_PLAY, w >= 0 ? w : k);
@@ -1690,7 +1938,12 @@ static void ep_keys(void) {
 static void ep_empty(float at) { // (no catalogue yet, or nothing in this section)
   const float y = ep_rows_y() - at;
   if (cat_.n) {
+    static unsigned seen, from; static int of;
     if (ep_sec == SEC_HOME || nep_grid) return;
+    if (drawn_no - seen > 2 || of != ep_sec) { from = now_at(); of = ep_sec; }
+    seen = drawn_no;
+    const float e = cv_out3(run(from, 20));
+    GROUP(0, 24 * (1 - e), 0.94f + 0.06f * e, W / 2, y + 70, e);
     icon_sc(ep_sec == SEC_FOUND ? "big_search" : "big_heart", W / 2, y + 34, 0.7f, FAINT);
     text_center(W / 2, y + 88, DIM, 16, ep_sec == SEC_FOUND ? "No show by that name in the catalogue" : ep_sec == SEC_FAVS ? "No favourite shows yet: hold one, or press the heart on it" : "Nothing here");
     if (ep_sec == SEC_FOUND && nes) {
@@ -1721,10 +1974,14 @@ static void draw_videos(void) {
   if (!sp.on && sp.u.x <= 0 && !ep_window() && !wfly.phase && !page_behind) cat_take();
   { static int ver; if (ver != shows_ver) { ver = shows_ver; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } } } // (what's just been found out of one: not to be shown)
   ef_take(); epics_take(); epics_rest(0);
-  if (ep_stale && !eq_on) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; }
+  if (ep_stale && !eq_on && !ec_on) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; }
   // a show's page, over it; once it's all in, that alone
   const float u = sp.on || sp.u.x > 0 ? spring(&sp.u, sp.on, sp.on ? 0.25f : 0.33f, 1, 0.002f) : 0;
-  const int alone = sp.on && u >= 1, under = ep_window() || sp.on;
+  // (a window's up, the blur behind it all in: what's under that isn't drawn)
+  static unsigned idle;
+  const int hid = ep_window() && !page_behind && win_up >= 1 && ep_win_up == drawn_no - 1 && blur_tex && blur_at && run(blur_at, 14) >= 1 && drawn_no - blur_last <= 1;
+  if (hid) idle = frame_no;
+  const int alone = (sp.on && u >= 1) || hid, under = ep_window() || sp.on;
   nep_later = 0;
   if (!alone) {
     if (under) { in_none(); ring_off = 1; }
@@ -1745,7 +2002,7 @@ static void draw_videos(void) {
     } else { ep_go.x = ep_y; ep_y = spring(&ep_go, ep_place(), 0.2f, 0.86f, 0.1f); }
     if (!page_behind && !under) chrome_follow(ep_free ? ep_y - was : 0, ep_y); else if (sp.on) chrome_target = 0;
     // the banner goes on to the next by itself, when nothing's being done with the page
-    { static unsigned idle; if (in.touching || in.pressed || under || page_behind || ep_y > 60) idle = frame_no; if (!eco_on && nep_feat > 1 && frame_no - idle > 540 && frame_no - ep_hero_at > 540) ep_hero_go(ep_hero + 1, 1); }
+    { if (in.touching || in.pressed || under || page_behind || ep_y > 60) idle = frame_no; if (!eco_on && nep_feat > 1 && frame_no - idle > 540 && frame_no - ep_hero_at > 540) ep_hero_go(ep_hero + 1, 1); }
     // (and by a finger drawn across it)
     if (in.flicked && lock == 1 && in.down_y < 290 - ep_y && in.down_y > ep_top()) ep_hero_go(ep_hero + (in.fvx < 0 ? 1 : -1), in.fvx < 0 ? 1 : -1);
     const float at = floorf(ep_y + 0.5f);
@@ -1785,11 +2042,12 @@ static void draw_videos(void) {
     const int covered = ep_window();
     if (covered) { in_none(); ring_off = 1; }
     if (sp.on) sp_step();
-    if (screen == S_VIDEOS) { draw_show(u); web_fly_draw(); }
+    if (screen == S_VIDEOS && !hid) { draw_show(u); web_fly_draw(); }
     if (covered) { in = keep; ring_off = 0; }
   }
   if (!page_behind && screen == S_VIDEOS) {
-    if (es_on) draw_ep_sources(); else if (ew_on && sp.on) draw_ep_where(); else if (eq_on) draw_ep_menu();
+    if (ep_window()) ep_win_up = drawn_no;
+    if (es_on) draw_ep_sources(); else if (ec_on) draw_ep_cats(); else if (ew_on && sp.on) draw_ep_where(); else if (eq_on) draw_ep_menu();
     else if (!sp.on && !ep_do.what && u <= 0) ep_keys();
     if (ep_do.what && screen == S_VIDEOS) ep_run();
   }

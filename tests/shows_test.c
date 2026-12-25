@@ -102,20 +102,21 @@ int main(void) {
   CHECK(!lv_hdb_cat("<script src=\"/js/a.js\"></script><script src=\"/cat-aB_9.js\"></script>", u, sizeof u) && !strcmp(u, LV_HDB "/cat-aB_9.js"), "%s", u);
   CHECK(lv_hdb_cat("<script src=\"/cat-aB_9.css\"></script><script src=\"/cat-", u, sizeof u) == -1, "%s", u);
   static char cat[40000];
-  size_t cn = (size_t)snprintf(cat, sizeof cat, "self.CAT={\"v\":2,\"tags\":[\"Fantasy\",\"Shota\",\"Cute And Funny\",\"Toys\",\"Romance\"],\"rows\":["
-    "{\"s\":\"amber-lake\",\"t\":\"Amber {Lake}: \\\"One\\\"\",\"a\":\"/v/1/amber-lake-1/poster.webp?v=17\",\"y\":2014,\"e\":4,\"g\":[3,0,4,99],\"d\":[400,12,90,0],\"p\":3},"
+  size_t cn = (size_t)snprintf(cat, sizeof cat, "self.CAT={\"v\":2,\"tags\":[\"Fantasy\",\"Shota\",\"Cute And Funny\",\"Toys\",\"Romance\",\"NTR\",\"Netorare\",\"Shoutacon\",\"Youji Play\",\"Hand Job\"],\"rows\":["
+    "{\"s\":\"amber-lake\",\"t\":\"Amber {Lake}: \\\"One\\\"\",\"a\":\"/v/1/amber-lake-1/poster.webp?v=17\",\"y\":2014,\"e\":4,\"g\":[3,0,4,99,5,6],\"d\":[400,12,90,0],\"p\":3},"
     "{\"s\":\"misty-pier\",\"t\":\"Misty&#8217;s Pier\",\"a\":\"/v/2/misty/ep01.jpg\",\"y\":2020,\"e\":2,\"g\":[]},"
-    "{\"s\":\"north-wind\",\"t\":\"North Wind\",\"a\":\"/v/1/north/poster.webp\",\"y\":2001,\"e\":1,\"g\":[0,1]},{\"s\":\"opal-coast\",\"t\":\"Opal Coast\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[2]},{\"s\":\"q\",\"t\":\"Quiet Gakuen Days\",\"a\":\"\",\"y\":2001,\"e\":1,\"g\":[]}");
+    "{\"s\":\"north-wind\",\"t\":\"North Wind\",\"a\":\"/v/1/north/poster.webp\",\"y\":2001,\"e\":1,\"g\":[0,1]},{\"s\":\"opal-two\",\"t\":\"Opal Two\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[0,7]},{\"s\":\"opal-three\",\"t\":\"Opal Three\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[8]},{\"s\":\"opal-coast\",\"t\":\"Opal Coast\",\"a\":\"/v/1/o/poster.webp\",\"y\":2001,\"e\":1,\"g\":[2]},{\"s\":\"q\",\"t\":\"Quiet Gakuen Days\",\"a\":\"\",\"y\":2001,\"e\":1,\"g\":[]}");
   for (int i = 0; i < 120; i++) cn += (size_t)snprintf(cat + cn, sizeof cat - cn, ",{\"s\":\"other-%d-zz\",\"t\":\"Zz Other Show Called %d\",\"a\":\"/v/3/o%d/cover.jpg\",\"y\":1999,\"e\":1,\"g\":[0]}", i, i, i);
   snprintf(cat + cn, sizeof cat - cn, "],\"mig\":{}};");
   int cc = 0; char *pk = lv_hdb_pack(cat, &cc);
-  CHECK(pk && cc == 125, "%d in the catalogue", cc);
+  CHECK(pk && cc == 127, "%d in the catalogue", cc);
   if (pk) {
-    LvCatShow *l;
-    const int m = lv_cat_split(pk, &l);
-    CHECK(m == 122, "%d of them shown", m); // (two by their tags, one by its name)
-    CHECK(l && m > 2 && !strcmp(l[0].title, "Amber {Lake}: \"One\"") && !strcmp(l[0].slug, "amber-lake") && l[0].year == 2014 && l[0].episodes == 4 && !strcmp(l[0].genres, "Fantasy \xc2\xb7 Romance") && l[0].rank == 3 && l[0].days == 12, "%s %s %d %d %s %d %d", l[0].title, l[0].slug, l[0].year, l[0].episodes, l[0].genres, l[0].rank, l[0].days);
-    CHECK(l[0].sections == 3 && !strcmp(LV_SECTION[0].name, "Fantasy") && !strcmp(LV_SECTION[1].name, "Romance") && !l[1].sections, "sections %x %x", l[0].sections, l[1].sections);
+    LvCatShow *l; LvCatTags tg;
+    const int m = lv_cat_split(pk, &l, &tg);
+    CHECK(m == 122, "%d of them shown", m); // (four by their tags, one by its name)
+    CHECK(l && m > 2 && !strcmp(l[0].title, "Amber {Lake}: \"One\"") && !strcmp(l[0].slug, "amber-lake") && l[0].year == 2014 && l[0].episodes == 4 && !strcmp(l[0].genres, "Fantasy \xc2\xb7 Romance \xc2\xb7 NTR") && l[0].rank == 3 && l[0].days == 12, "%s %s %d %d %s %d %d", l[0].title, l[0].slug, l[0].year, l[0].episodes, l[0].genres, l[0].rank, l[0].days);
+    CHECK(tg.n == 5 && !strcmp(tg.name[0], "Fantasy") && !strcmp(tg.name[1], "Toys") && !strcmp(tg.name[2], "Romance") && !strcmp(tg.name[3], "NTR") && !strcmp(tg.name[4], "Hand Job"), "%d categories", tg.n); // (none of a word that's never shown)
+    CHECK(l[0].ntags == 4 && lv_cat_has(&l[0], 1) && lv_cat_has(&l[0], 0) && lv_cat_has(&l[0], 2) && lv_cat_has(&l[0], 3) && !lv_cat_has(&l[0], 4) && !l[1].ntags && l[3].ntags == 1, "%d and %d of them", l[0].ntags, l[1].ntags); // (two names for one: once)
     lv_cat_poster(&l[0], 320, u, sizeof u); CHECK(!strcmp(u, LV_HDB "/i/320/v/1/amber-lake-1/poster.webp?v=17"), "%s", u);
     lv_cat_poster(&l[1], 320, u, sizeof u); CHECK(!u[0] && !strcmp(l[1].title, "Misty\xe2\x80\x99s Pier") && l[1].rank == 30000 && !l[1].days, "%s %s", u, l[1].title);
     int o[8];
@@ -124,14 +125,14 @@ int main(void) {
     CHECK(lv_cat_search(l, m, "mistys piir", o, 8) >= 1 && o[0] == 1, "not found with a letter wrong");
     CHECK(lv_cat_search(l, m, "zz", o, 8) == 8 && lv_cat_search(l, m, "zz", o, 3) == 3, "more than there's room for");
     CHECK(!lv_cat_search(l, m, "", o, 8) && !lv_cat_search(l, m, "qx", o, 8), "found for nothing");
-    free(l);
+    free(l); lv_cat_tags_free(&tg);
     free(pk);
   }
   for (int t = 0; t < 3000; t++) { // (cut short, bytes changed)
     char *x = strdup(cat); const size_t l = strlen(x);
     if (t % 3 == 0) x[rand() % l] = 0; else for (int m = rand() % 6; m >= 0; m--) x[rand() % (t % 3 == 1 ? 900 : l)] = (char)(1 + rand() % 255);
     pk = lv_hdb_pack(x, &cc);
-    if (pk) { if (t % 7 == 0) pk[rand() % strlen(pk)] = "\n\t\"!"[t & 3]; LvCatShow *l; int o[8]; const int m = lv_cat_split(pk, &l); lv_cat_search(l, m, "amber lake", o, 8); if (m) lv_cat_poster(&l[m - 1], 160, u, sizeof u); free(l); }
+    if (pk) { if (t % 7 == 0) pk[rand() % strlen(pk)] = "\n\t\"!"[t & 3]; LvCatShow *l; LvCatTags tg; int o[8]; const int m = lv_cat_split(pk, &l, &tg); lv_cat_search(l, m, "amber lake", o, 8); if (m) lv_cat_poster(&l[m - 1], 160, u, sizeof u); for (int k = 0; k < m; k++) for (int i = 0; i < l[k].ntags; i++) CHECK(l[k].tag[i] >= 0 && l[k].tag[i] < tg.n && tg.name[l[k].tag[i]][0], "a category there isn't"); free(l); lv_cat_tags_free(&tg); }
     free(pk); free(x);
   }
 

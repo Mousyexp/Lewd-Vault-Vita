@@ -73,26 +73,26 @@ static void shows_save(void) {
 }
 // The catalogue, made small: kept in shows_db.tsv (its day, then how it's written, in the first line), fetched anew
 // after a week. What's here is on the page at once; a newer one is, once the page is opened again
-#define CAT_FORM 2
-static struct { char *pack; LvCatShow *l; int n; } cat_ready; // (shmx: for the page to take)
+#define CAT_FORM 3
+static struct { char *pack; LvCatShow *l; int n; LvCatTags tags; } cat_ready; // (shmx: for the page to take)
 static volatile int cat_state; // (0 looked for, 1 one's been handed over, 2 there's none here and none to be had just now)
 static int cat_day;
 static void cat_give(char *pack) { // (pack's the page's from here on)
-  LvCatShow *l = NULL;
-  const int n = pack ? lv_cat_split(pack, &l) : 0;
-  if (!n) { free(l); free(pack); return; }
+  LvCatShow *l = NULL; LvCatTags t = {0};
+  const int n = pack ? lv_cat_split(pack, &l, &t) : 0;
+  if (!n) { free(l); free(pack); lv_cat_tags_free(&t); return; }
   pthread_mutex_lock(&shmx);
-  free(cat_ready.pack); free(cat_ready.l);
-  cat_ready.pack = pack; cat_ready.l = l; cat_ready.n = n;
+  free(cat_ready.pack); free(cat_ready.l); lv_cat_tags_free(&cat_ready.tags);
+  cat_ready.pack = pack; cat_ready.l = l; cat_ready.n = n; cat_ready.tags = t;
   cat_state = 1;
   pthread_mutex_unlock(&shmx);
 }
 // (the page's: one that's ready, its own from now on: how many it has, or 0)
-static int shows_cat_take(char **pack, LvCatShow **l) {
+static int shows_cat_take(char **pack, LvCatShow **l, LvCatTags *t) {
   if (!cat_ready.n || !lock_now(&shmx)) return 0;
   const int n = cat_ready.n;
-  *pack = cat_ready.pack; *l = cat_ready.l;
-  cat_ready.pack = NULL; cat_ready.l = NULL; cat_ready.n = 0;
+  *pack = cat_ready.pack; *l = cat_ready.l; *t = cat_ready.tags;
+  memset(&cat_ready, 0, sizeof cat_ready);
   pthread_mutex_unlock(&shmx);
   return n;
 }

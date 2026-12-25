@@ -306,6 +306,12 @@ its poster, story and buttons at the left and its episodes at the right. Search 
 catalogue; one it hasn't got can be searched for on the main source. Hold a card still (or △ on it) for its quick
 actions, **Hide** among them (`ux0:data/LWDV00001/vb_hidden.txt`).
 
+**Categories** (the button before the sections; ← from Home) lists every category the catalogue's shows have, by how
+many each has or by name: ✕ opens one as a section of its own, □ or its eye hides it, and then no show that has it is
+on the page (`episode_hidden.txt`, this Vita's own). **Hidden** lists what's hidden, single shows too, to be shown
+again. Several names for one thing count as one (`tag_name` in `src/core/shows.c`). What's never shown isn't in the
+list and can't be switched on.
+
 **Where an episode comes from.** One source is the **main** one, the others are **backups**: the button at
 the top left opens them, to be put in order (L, R), switched on or off (✕), or browsed on their own (□).
 A show opened is looked for on the main source; what it hasn't got, on the backups that are on, in

@@ -195,9 +195,9 @@ static void vb_open(int k) { // (a clips source's grid; an episode source is the
 
 // ---- what's hidden (ux0:data/LWDV00001/vb_hidden.txt: a hash of each one's address, or of a show's name in the
 //      catalogue, a line, the newest last); never shown on the page again ----
-#define VBH_MAX 512
+#define VBH_MAX 2048
 static unsigned vbh[VBH_MAX];
-static int nvbh, vbh_loaded;
+static int nvbh, vbh_loaded; static unsigned vbh_ver = 1; // (vbh_ver: another each time it's changed)
 static unsigned vbh_hash(const char *key) {
   unsigned h = 2166136261u;
   for (const char *c = key; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
@@ -218,11 +218,22 @@ static int vbh_has_key(const char *key) {
   for (int i = 0; i < nvbh; i++) if (vbh[i] == h) return 1;
   return 0;
 }
+static void vbh_save(void) {
+  MemF f = {0};
+  vbh_ver++;
+  for (int i = 0; i < nvbh; i++) mf_printf(&f, "%08x\n", vbh[i]);
+  file_save(DATA "/vb_hidden.txt", &f);
+}
 static void vbh_add_key(const char *key) {
   if (vbh_has_key(key)) return;
   if (nvbh >= VBH_MAX) { memmove(vbh, vbh + 1, (VBH_MAX - 1) * sizeof *vbh); nvbh--; } // (full: the oldest forgotten)
   vbh[nvbh++] = vbh_hash(key);
-  MemF f = {0};
-  for (int i = 0; i < nvbh; i++) mf_printf(&f, "%08x\n", vbh[i]);
-  file_save(DATA "/vb_hidden.txt", &f);
+  vbh_save();
+}
+static void vbh_drop_key(const char *key) { // (to be shown again)
+  vbh_load();
+  const unsigned h = vbh_hash(key);
+  int n = 0;
+  for (int i = 0; i < nvbh; i++) if (vbh[i] != h) vbh[n++] = vbh[i];
+  if (n != nvbh) { nvbh = n; vbh_save(); }
 }
