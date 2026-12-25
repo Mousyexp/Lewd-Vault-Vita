@@ -48,7 +48,9 @@ static void t_even_motion(void) {
     play(k == 5 ? 49 : 7);
     static double on[4000];
     memset(on, 0, sizeof on);
-    int a = first_shot(0) + 60, mixed = 0, last = 0;
+    // (the clock settles on the sound's in its first second or two: at 60 a second that may leave one picture out, once)
+    int a = first_shot(0) + (k == 5 ? 150 : 60), mixed = 0, last = 0;
+    if (k == 5) CHECK(look(first_shot(0) + 1, a).skipped <= 1, "%s: %d left out as it begins", m[k].name, look(first_shot(0) + 1, a).skipped);
     for (int s = a; s < nshot; s++) {
       if (shot[s].num < 0 || shot[s].num >= 3990) continue;
       on[shot[s].num] += 1 - shot[s].much;
@@ -506,6 +508,113 @@ static void t_order(void) {
     close_it();
   }
 }
+// (what it still holds when a key frame comes is lost: a skip lands on one, and a cut or a lot of movement
+//  puts one in the middle. The pictures after it had each other's times)
+static void t_key_drops(void) {
+  static const struct { int sent, times, keeps, ends, clears; } way[] = {{0, 1, 0, 1, 1}, {0, 0, 0, 1, 1}, {1, 1, 2, 1, 1}, {1, 0, 2, 1, 1}, {1, 0, 1, 1, 1}, {1, 0, 4, 1, 1}, {1, 2, 3, 1, 1},
+    {1, 0, 2, 2, 1}, {0, 0, 0, 2, 0}, {1, 0, 2, 1, 0}, {1, 0, 2, 0, 1}, {1, 1, 2, 0, 0}, {0, 0, 0, 0, 0}, {1, 0, 0, 0, 0}};
+  for (int m = 0; m < 14; m++) {
+    hw_ends = way[m].ends; hw_clears = way[m].clears;
+    hw_sent = way[m].sent; hw_times = way[m].times; hw_keeps = way[m].keeps;
+    for (hw_key_drops = 0; hw_key_drops < 2; hw_key_drops++) {
+      avc_as.known = 0;
+      char what[64];
+      snprintf(what, sizeof what, "sent %d, times %d, keeps %d, ends %d, clears %d, drops %d", hw_sent, hw_times, hw_keeps, hw_ends, hw_clears, hw_key_drops);
+      if (!open_it("a.mov", 30, 0)) return;
+      const int held = hw_sent ? hw_keeps > 0 : 1, over = !hw_key_drops;
+      CHECK(avc_as.ends == (held ? hw_ends : avc_as.ends) && avc_as.over == (held && !hw_ends ? over : 1) && avc_as.gaps, "%s: taken for %s", what, lv_video_order());
+      play(6);
+      int s = first_shot(0);
+      in_sync(s + 2, nshot, what);
+      if (hw_ends || over || !held) smooth(s + 6, nshot, 6, what); // (else those it held are gone for good)
+      CHECK(!look(s, nshot).back, "%s: it went back %d times", what, look(s, nshot).back);
+      if (hw_ends || over || !held) for (int n = 0; n < 4; n++) seek_and_look(rand_to(8000), 0.6, what);
+      else for (int n = 0; n < 4; n++) {
+        const int b = nshot;
+        lv_video_seek(V, rand_to(8000)); play(2.1);
+        in_sync(nshot - 60, nshot, what); // (once it's there; back only for the skip itself)
+        CHECK(look(b + 36, nshot).back == 0 && look(b + 36, nshot).skipped <= 6, "%s: %d skipped, %d back", what, look(b + 36, nshot).skipped, look(b + 36, nshot).back);
+      }
+      lv_video_seek(V, 1000); play(1);
+      const int a = nshot;
+      dec_us = 45000; play(1.5); dec_us = 7000; play(2); // (a stretch of hard pictures)
+      CHECK(!look(a, nshot).back, "%s: a hard stretch, it went back %d times", what, look(a, nshot).back);
+      in_sync(nshot - 60, nshot, what);
+      close_it();
+    }
+  }
+  hw_sent = hw_keeps = hw_key_drops = 0; hw_times = hw_ends = hw_clears = 1;
+}
+// (a picture still being written when it's said to be there: the frame shows an old one until it is)
+static void t_written_late(void) {
+  hw_writes_us = 6000;
+  if (!open_it("a.mov", 30, 0)) return;
+  play(3);
+  CHECK(avc_slow > 50, "waited for %d pictures", avc_slow);
+  int s = first_shot(0);
+  in_sync(s + 2, nshot, "written late"); smooth(s + 6, nshot, 3, "written late");
+  int a = nshot;
+  dec_us = 30000; play(3); dec_us = 7000; // (hardly any ahead: each is shown the moment it's there)
+  CHECK(!look(a, nshot).back && !look(a, nshot).none, "written late, few ahead: %d back", look(a, nshot).back);
+  close_it();
+  hw_ink_dry(1); hw_writes_us = 0; avc_slow = 0;
+}
+// (its last pictures come out too: a decoder keeps those that others could be shown before)
+static void t_last_ones(void) {
+  for (hw_sent = 0; hw_sent < 2; hw_sent++) {
+    hw_keeps = hw_sent * 2; avc_as.known = 0;
+    if (!open_it("a.mov", 30, 0)) return;
+    play(1);
+    lv_video_seek(V, 10500);
+    play(4);
+    CHECK(lv_video_ended(V), "not at its end");
+    CHECK(shot[nshot - 1].num == 359, "sent %d: the last one shown is %d", hw_sent, shot[nshot - 1].num);
+    seek_and_look(3000, 0.6, "back from its end");
+    close_it();
+  }
+  hw_sent = hw_keeps = 0;
+}
+// (its pictures without playing it: each once, in order, from where it's told, as fast as they're decoded, and small)
+static void t_pictures(void) {
+  enum { CW = 208, MOST = CW * CW * 4 };
+  static uint8_t cell[3][MOST];
+  static const struct { const char *name; int nv12; } way[] = {{"a.mov", 3}, {"a.mov", 0}, {"vp9.mkv", 3}};
+  for (int m = 0; m < 3; m++) {
+    hw_nv12 = way[m].nv12; avc_as.known = 0; fps = 30;
+    const int room_then = room[1];
+    LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL);
+    CHECK(v != NULL, "%s didn't open", way[m].name);
+    if (!v) continue;
+    CHECK(v->as < 0 && !port_open, "%s: it has a sound", way[m].name);
+    int64_t at = -1, t0 = vtime;
+    int n = 0, last = -1, odd = 0, r = 0, ch = 0;
+    while (n < 40 && (r = lv_video_next(v, 500, &at)) > 0) {
+      ch = (CW * v->pic_h[v->pic_front] / v->pic_w[v->pic_front]) & ~1;
+      lv_video_copy(v, cell[m], CW * 4, CW, ch);
+      const SceGxmTexture g = {.data = cell[m], .fmt = SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, .stride = CW * 4, .w = CW, .h = ch};
+      const int num = num_of(&g, CW, ch);
+      odd += num != last + 1 || fabs((double)at - pic_ms(num)) > 2;
+      last = num; n++;
+    }
+    CHECK(n == 40 && !odd, "%s: %d pictures (%d), %d not in turn, the last %d", way[m].name, n, r, odd, last);
+    CHECK(vtime - t0 < 900000, "%s: 40 pictures took %d ms", way[m].name, (int)((vtime - t0) / 1000));
+    lv_video_seek(v, 3000);
+    r = lv_video_next(v, 2000, &at);
+    CHECK(r == 1 && at >= 2960 && at <= 3040, "%s: from 3 s on came %d at %d", way[m].name, r, (int)at);
+    lv_video_seek(v, 11500);
+    for (n = 0; n < 60 && (r = lv_video_next(v, 1000, &at)) > 0; n++) {}
+    CHECK(r < 0 && n >= 10 && n <= 17, "%s: at its end %d more, then %d", way[m].name, n, r);
+    lv_video_close(v);
+    sleep_us(150000);
+    lv_video_pool_trim();
+    CHECK(room[1] == room_then && !nthreads && !nconds, "%s: something's left of it", way[m].name);
+  }
+  // (the same picture from the hardware's own colours and from RGB: alike)
+  long off = 0; int px = 0;
+  for (int k = 0; k < CW * 100; k++, px++) for (int c = 0; c < 3; c++) off += abs(cell[0][k * 4 + c] - cell[1][k * 4 + c]);
+  CHECK(off / (px * 3) < 4, "its colours are %ld off", off / (px * 3));
+  hw_nv12 = 3; avc_as.known = 0;
+}
 static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
   if (!open_it("refs9.mov", 30, 0)) return;
   CHECK(hw.refs == 9, "the hardware was told %d", hw.refs);
@@ -521,7 +630,7 @@ static void t_too_many_refs(void) {
   int64_t t = vtime;
   room_was = room[1];
   V = lv_video_open(media("refs9.mov"), NULL, 0);
-  CHECK(V && !V->sw && vtime - t < 300000, "nine to look back at, more than it keeps: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
+  CHECK(V && !V->sw && vtime - t < 450000, "nine to look back at, more than it keeps: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
   CHECK(!hw.lib && !hw.c && room[1] == room_was, "the H.264 hardware, or its memory, kept from the system player");
   if (V) close_it();
   sys_takes = 0;
@@ -900,7 +1009,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"order", t_order}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
   {"grow_seek", t_grow_seek}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},

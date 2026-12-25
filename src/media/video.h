@@ -43,6 +43,14 @@ LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys);
 // the address of the one just closed.
 unsigned lv_video_id(const LvVideo *v);
 
+// ---- its pictures without playing it (the Library's loops: app/loops.c). All of it on one thread of the caller's, any but the
+//      drawing one. Our own player only (NULL: it can't), with no sound, as fast as they're decoded ----
+LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key);
+// The next one, waited for up to ms: 1 and *at its time, 0 none yet, below 0 there are no more
+int lv_video_next(LvVideo *v, int ms, int64_t *at);
+// It, cut to w x h's shape round its middle and made that size: RGBA rows, `stride` bytes each
+void lv_video_copy(const LvVideo *v, uint8_t *rgba, size_t stride, int w, int h);
+
 // The newest frame (call once a frame; the texture is the player's own buffer), or NULL so far.
 vita2d_texture *lv_video_frame(LvVideo *v);
 // Even motion: another picture to be drawn over it on this screen, exactly where it is, see-through: *much

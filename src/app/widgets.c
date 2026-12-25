@@ -105,10 +105,20 @@ static int head_button_w(int right, const char *ic, const char *label, unsigned 
 }
 static int head_button(int right, const char *ic, const char *label, unsigned bg, int *hit_out) { return head_button_w(right, ic, label, bg, 0, hit_out); }
 // (following the scroll: down a little way tucks the header and the bar away, up brings them back)
+// (and the chosen one moved by the left stick or the D-pad: at once, whether the page has to scroll for it or not)
+static unsigned chrome_led; // (when it last was; 0: a finger or the right stick has it, or it's going back up)
+static void chrome_lead(int dir, float max_scroll) {
+  if (dir > 0 && max_scroll < 40) return; // (all of it's in sight: nothing to make room for)
+  chrome_target = dir > 0;
+  chrome_led = now_at();
+}
 static void chrome_follow(float dscroll, float pos) {
   // (a new target is kept a moment: the page moving as the bar tucks doesn't flip it straight back)
   static unsigned set_at;
   float was = chrome_target;
+  if (in.touching || in.bdy) chrome_led = 0;
+  if (chrome_led && frame_no - chrome_led < 24) return; // (the page glides after the chosen one, maybe still from the press before)
+  if (chrome_led && chrome_target && pos < 40) return;  // (led down and still near the top: it stays away)
   if (pos < 40) chrome_target = 0;
   else if (frame_no - set_at < 8) return; // (short: fast swipes up and down follow at once)
   else if (dscroll > 2.5f) chrome_target = 1;

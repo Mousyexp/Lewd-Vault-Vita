@@ -113,6 +113,7 @@
 #include "screens/livearea.c"
 #include "screens/library.c"
 #include "screens/viewer.c"
+#include "app/loops.c"
 #include "screens/video_controls.c"
 #include "screens/viewer_nav.c"
 #include "screens/reader.c"

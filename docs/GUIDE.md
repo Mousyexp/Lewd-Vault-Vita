@@ -327,7 +327,8 @@ is when it fits 1920 x 1088 (a Vita screen at 2x zoom) and otherwise makes one a
 WebP become JPEG (the format the Vita decodes fastest). A Konachan wallpaper saved this way is 758 KB
 where the original is 22 MB. Its thumbnail is a JPEG as tall as the largest cards (288 rows), its
 row is *appended* to `index.csv` (the file isn't rewritten), and in an Untraceable vault all of it is
-encrypted. GIFs and videos are saved as they are. Saved posts carry a ✓ in the grid and aren't saved
+encrypted. GIFs and videos are saved as they are. A preview that's a GIF or an animated WebP itself shows its
+first frame; one that can't be had or read is made from the sample, then from the file (`preview_other`). Saved posts carry a ✓ in the grid and aren't saved
 twice. The items are ordinary vault items (the PC opens them too), just Vita-sized.
 
 HTTPS is checked against Mozilla's roots (`cacert.pem`, from curl.se) and, for sites that don't send
@@ -532,7 +533,8 @@ frame is being drawn. It isn't allowed there, and Vita3K loses what the frame ha
 Library: the modes, a category list, Filters, the sort, a Wi-Fi light that is green online and red
 not; the Browser: the site, the search, Filter, the sort, the light). Scrolling down tucks the header
 away and shrinks the tab bar to its icons; scrolling up brings them back. A sideways flick across the
-grid changes the Library's mode or the Browser's site. The **tags sidebar** opens from the small arrow
+grid changes the Library's mode or the Browser's site. The left stick and the D-pad tuck and bring back the
+bar at once, with the row they go to (`chrome_lead`). The **tags sidebar** opens from the small arrow
 at the right edge or a swipe in from it (a tap on a tag searches for it, a swipe left on it leaves it
 out, a tap on a search word takes it away); a drag down the right edge is still the month scrubber.
 **Save** in the Browser's full view opens the **save page**: a step a screen (how explicit, 0-10;
@@ -559,6 +561,14 @@ next button press or push of the stick.
 The tab bar is a pill floating over the bottom, with icons in the manner of iOS's symbols
 (`tools/make-ui-icons.mjs`, drawn at exactly their size); buttons, chips and rows are at least 36 px
 high and every touch target has a few pixels of slack.
+
+**Every video in sight moves.** The Vita decodes one video at a time, so the Library's cards don't play theirs:
+two seconds of each, sixteen small pictures, are taken once, as fast as they decode, and kept as one sheet
+(`src/app/loops.c`; up to 96 MB in `loops` on the card, encrypted for an Untraceable vault). A moving card is
+then one texture, a different part of it every seventh frame. They're made one at a time while the page is still
+and nothing plays, dropped the moment a video is opened, fourteen at most in memory (about 1 MB each) and none
+when that's short. The chosen card's own preview plays once the others are there. Settings, Playback, **Moving
+previews**: all in sight, or only the chosen one; none in Battery saver.
 
 **Smart collections** (first in the categories' list): Unseen, Hearted this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
@@ -742,6 +752,12 @@ makes each at exactly the size it draws.
   (`media/avc_times.h`); a picture is only shown once none before it can still come (`pics_sure`), and never one
   from before the one that's up. Settings › Video player says what was found, after the first MP4. (Vita3K always
   hands them over in the order shown.)
+- **What the hardware still holds at a key frame.** It keeps a few pictures back, and at a key frame that starts
+  afresh (a skip lands on one, and encoders put one in at a cut or where everything moves) it may let those go.
+  The times left waiting for them then went to the pictures after them: ahead, back and on again, worse with each
+  key frame. So what it holds is asked for before every such frame and at the end (`sceAvcdecDecodeStop`), and
+  thrown away at a skip, times and all (`sceAvcdecDecodeFlush`, or a new decoder); whether it does either is
+  tried out in the same test (`avc_rest`, `avc_clear`). The four digits in Settings are those answers.
 - **Touch** (`src/app/touch.c`): every report since the last frame is looked at, in its own time, so a tap within a
   slow frame counts; each finger is followed by itself, so two thumbs can tap in turn, and a hand resting on the
   edge is left out once another finger comes. What a held finger does calls `touch_used()`, or its lifting is a tap.
@@ -868,7 +884,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/achievements.c` | Milestones and achievements |
 | `app/icons.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
-| `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the Browser (gifdec: public domain) |
+| `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the Browser, and any GIF's first frame (gifdec: public domain) |
+| `app/loops.c` | The Library's videos moving on their cards |
 | `app/debug.c`, `app/testkit.c` | Debug builds' freeze detector; the test kit (`-DLV_TESTKIT=ON`): its menu, tests, reports, crash reports |
 | **`src/screens/`** | **One file (or a few) per screen** |
 | `screens/picker.c`, `screens/unlock.c`, `screens/onboarding.c` | The vault picker and look chooser; the password and loading screen; the welcome cards |

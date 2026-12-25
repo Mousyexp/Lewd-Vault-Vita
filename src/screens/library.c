@@ -3,6 +3,8 @@
 #define LIB_PAD 14
 static void lib_preview_tick(int item); // (viewer.c: the video under the cursor's preview)
 static void lib_preview_draw(int i, float x, float y, float w, float h, int round);
+static void loops_tick(const int *seen, int n, int still); // (app/loops.c: all the videos in sight, moving)
+static void loop_draw(int i, float x, float y, float w, float h, float lift, int on);
 static int lib_preview_on(void); // (one playing, or being opened)
 // The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
@@ -415,6 +417,7 @@ static void draw_library(void) {
     if (before >= 0) sfx(SFX_TICK);
     Rect r = lgrid.r[sel];
     glide_see(&glide, scroll, scroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
+    if (before >= 0 && before < lgrid.n && fabsf(r.y - lgrid.r[before].y) > 8) chrome_lead(r.y > lgrid.r[before].y ? 1 : -1, max_scroll);
   }
   if (in.touching || frow_on || lhero_on) glide.on = 0;
   // (by a spring: held down, the D-pad moves the page on without a stop at every row)
@@ -493,6 +496,7 @@ static void draw_library(void) {
     }
     lib_preview_tick(pv);
   }
+  int seen[24], nseen = 0; // (the videos in sight)
   int better[64], nb = 0, finer = -1; // (cards whose picture isn't their size, after those with none; one to be made finer when all's still)
   static Spring choosing; // (0 to 1: many are being chosen, each with its circle)
   const float ch_t = spring(&choosing, selecting, 0.3f, 1, 0.004f);
@@ -552,6 +556,7 @@ static void draw_library(void) {
         if (!flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; }
       }
     }
+    if (is_video(it)) { if (nseen < 24) seen[nseen++] = i; loop_draw(i, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on); }
     if (is_video(it)) lib_preview_draw(i, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, on); // (its preview over it, when there is one)
     if (is_video(it) || is_gif(it)) {
       char d[24];
@@ -657,6 +662,8 @@ static void draw_library(void) {
     }
   }
   cards_end(&lib_cards);
+  for (int k = 1; k < nseen; k++) if (sel >= 0 && sel < nshown && seen[k] == shown[sel]) { const int s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
+  loops_tick(seen, flinging ? 0 : nseen, !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !sheet_up && !selecting && !page_behind && screen == S_LIBRARY && lfly.phase == FLY_NONE && !nw);
   if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)

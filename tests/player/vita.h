@@ -83,6 +83,8 @@ typedef struct SceGxmContext SceGxmContext;
 enum { SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC0, SCE_GXM_TEXTURE_FORMAT_YVU420P2_CSC1, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_MEMORY_ATTRIB_READ = 1, SCE_GXM_MEMORY_ATTRIB_WRITE = 2 };
 enum { SCE_GXM_YUV_PROFILE_BT601_STANDARD, SCE_GXM_YUV_PROFILE_BT709_STANDARD, SCE_GXM_YUV_PROFILE_BT601_FULL_RANGE, SCE_GXM_YUV_PROFILE_BT709_FULL_RANGE };
 int sceGxmTextureInitLinear(SceGxmTexture *t, const void *p, int fmt, unsigned w, unsigned h, unsigned mips);
+static inline unsigned sceGxmTextureGetWidth(const SceGxmTexture *t) { return (unsigned)t->w; }
+static inline unsigned sceGxmTextureGetHeight(const SceGxmTexture *t) { return (unsigned)t->h; }
 int sceGxmTextureSetMinFilter(SceGxmTexture *t, int f);
 int sceGxmTextureSetMagFilter(SceGxmTexture *t, int f);
 int sceGxmTextureSetUAddrMode(SceGxmTexture *t, int m);

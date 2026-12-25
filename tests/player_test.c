@@ -109,6 +109,10 @@ static int room[4] = {0, 60 << 20, 26 << 20, 40 << 20}; // (memory left: of vide
 static int hw_times = 1;                       // (the time the hardware puts on its pictures: 1 each one's own, 0 none, 2 the one of what was sent last)
 static int hw_sent;                            // (it hands each picture over as soon as it's decoded, not in the order they're shown)
 static int hw_mute;                            // (and nothing at all of the greys it's tried on: avc_steps.h)
+static int hw_keeps;                           // (...once this many more have gone in after it)
+static int hw_ends = 1, hw_clears = 1;         // (it hands over what it holds when asked: 2 but takes nothing right after that; it forgets it when told)
+static int64_t hw_writes_us;                   // (how much later than it says a picture is all there)
+static int hw_key_drops;                       // (a key frame in, and what it still held never comes out)
 static int hw_nv12 = 3;                        // (it does NV12: 1 in video memory, 2 in main memory in one piece; 0 it says so, -1 it doesn't, and puts it elsewhere)
 static int64_t card_stops;                     // (it stops for this long, once, at its next read)
 static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
@@ -141,7 +145,8 @@ static double fps;
 #undef lv_read_at
 
 uint64_t sceKernelGetProcessTimeWide(void) { return (uint64_t)vtime; }
-int sceKernelDelayThread(unsigned us) { sleep_us(us); return 0; }
+static void hw_ink_dry(int now);
+int sceKernelDelayThread(unsigned us) { sleep_us(us); hw_ink_dry(0); return 0; }
 int sceKernelGetThreadId(void) { return 1; }
 int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask) { return 0; }
 int sceKernelChangeThreadPriority(SceUID t, int prio) { return 0; }
@@ -207,6 +212,8 @@ int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct) { return 0; }
 // ---- the H.264 hardware: libavcodec, a picture in, at most one out, as late as its B-frames need ----
 // (one decoder at a time, its memory in one piece: 5 pictures of 1280 x 720 looked back at take 10.5 MB)
 static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib, fmt, refs, made; } hw; // (made: how many decoders)
+static struct { uint32_t pts; int grey; } hw_q[20]; static int hw_qn; // (hw_sent: in there, in the order they went in)
+static int hw_shut; // (hw_ends 2: until it's made anew)
 static int hw_broken, hw_gone; // (every packet refused (1), or taken with nothing back (2), until the decoder's made anew; none can be made)
 int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib || hw_gone) return -1; hw.lib = 1; return 0; }
 int sceVideodecTermLibrary(int codec) { if (hw.c) return -1; hw.lib = 0; return 0; }
@@ -220,7 +227,7 @@ int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDeco
   if (!hw.lib || !b || blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW || (hw_nv12 == 1 && blocks[b].type != SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW)) return (int)0x80620007;
   CHECK((uint8_t *)c->frameBuf.pBuf + c->frameBuf.size <= blocks[b].p + blocks[b].size && c->frameBuf.size >= q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1), "the decoder's memory too small");
   hw.refs = (int)q->numOfRefFrames;
-  hw.made++; hw_broken = 0;
+  hw.made++; hw_broken = 0; hw_qn = 0; hw_shut = 0;
   const AVCodec *h = avcodec_find_decoder(AV_CODEC_ID_H264);
   hw.c = avcodec_alloc_context3(h);
   hw.c->thread_count = 1;
@@ -229,9 +236,9 @@ int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDeco
 }
 int sceAvcdecDeleteDecoder(SceAvcdecCtrl *c) { avcodec_free_context(&hw.c); av_frame_free(&hw.f); sws_freeContext(hw.sws); hw.sws = NULL; return 0; }
 // (one of those: a picture as it was made, its number in thirteen bars or, of the greys, how bright it is)
-static int hw_at_once(const SceAvcdecAu *au, SceAvcdecArrayPicture *out, int grey) {
+static int hw_at_once(uint32_t pts, SceAvcdecArrayPicture *out, int grey) {
   SceAvcdecPicture *pic = out->pPicture[0];
-  int nv12 = pic->frame.pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER, w = (int)pic->frame.framePitch, h = (int)pic->frame.frameHeight, n = (int)lround(au->pts.lower * fps / 1000);
+  int nv12 = pic->frame.pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER, w = (int)pic->frame.framePitch, h = (int)pic->frame.frameHeight, n = (int)lround(pts * fps / 1000);
   uint8_t *y = pic->frame.pPicture[0];
   for (int x = 0; x < w; x++) {
     int bar = x * 26 / V_wide / 2, v = grey >= 0 ? grey : bar < 13 && n >> bar & 1 ? 235 : 16;
@@ -239,23 +246,66 @@ static int hw_at_once(const SceAvcdecAu *au, SceAvcdecArrayPicture *out, int gre
     else for (int r = 0; r < h; r++) memset(y + (r * w + x) * 4, grey >= 0 ? (v - 16) * 255 / 219 : v, 4);
   }
   if (nv12) memset(pic->frame.pPicture[1], 128, (size_t)w * (size_t)h / 2);
-  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = au->pts.lower; }
+  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = pts; }
   out->numOfOutput = 1;
   return 0;
 }
-int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
+static int hw_next(SceAvcdecArrayPicture *out) {
+  const uint32_t pts = hw_q[0].pts; const int grey = hw_q[0].grey;
+  memmove(hw_q, hw_q + 1, sizeof *hw_q * (size_t)--hw_qn);
+  return hw_at_once(pts, out, grey);
+}
+static int hw_is_key(const SceAvcdecAu *au) { return au->es.size > 4 && (((const uint8_t *)au->es.pBuf)[4] & 0x1f) == 7; }
+// (a picture said to be there and still being written: seen from hw_writes_us on)
+static struct { uint8_t *to, *is; size_t n; int64_t at; } hw_ink;
+static void hw_ink_dry(int now) { if (hw_ink.is && (now || vtime >= hw_ink.at)) { memcpy(hw_ink.to, hw_ink.is, hw_ink.n); free(hw_ink.is); hw_ink.is = NULL; } }
+static int hw_decode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out);
+static int hw_write(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
+  if (!hw_writes_us) return hw_decode(c, au, out);
+  hw_ink_dry(1);
+  const __typeof__(out->pPicture[0]->frame) *f = &out->pPicture[0]->frame;
+  size_t n = (size_t)f->framePitch * f->frameHeight * (f->pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER ? 3 : 8) / 2;
+  uint8_t *was = malloc(n);
+  memcpy(was, f->pPicture[0], n);
+  int r = hw_decode(c, au, out);
+  if (r < 0 || !out->numOfOutput) { free(was); return r; }
+  hw_ink.is = malloc(n); hw_ink.to = f->pPicture[0]; hw_ink.n = n; hw_ink.at = vtime + hw_writes_us;
+  memcpy(hw_ink.is, f->pPicture[0], n); memcpy(f->pPicture[0], was, n);
+  free(was);
+  return r;
+}
+static int hw_picture(SceAvcdecArrayPicture *out, uint32_t last);
+int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) { return hw_write(c, au, out); }
+int sceAvcdecDecodeStop(SceAvcdecCtrl *c, SceAvcdecArrayPicture *out) { return hw_write(c, NULL, out); }
+int sceAvcdecDecodeFlush(SceAvcdecCtrl *c) { if (!hw_clears) return 0; hw_qn = 0; hw_shut = 0; avcodec_flush_buffers(hw.c); return 0; }
+static int hw_stop(SceAvcdecArrayPicture *out) {
+  out->numOfOutput = 0;
+  if (!hw_ends) return 0;
+  hw_shut = hw_ends == 2;
+  if (hw_sent) return hw_qn ? hw_next(out) : 0;
+  avcodec_send_packet(hw.c, NULL);
+  if (avcodec_receive_frame(hw.c, hw.f) < 0) { avcodec_flush_buffers(hw.c); return 0; }
+  return hw_picture(out, 0);
+}
+static int hw_decode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
+  if (!au) return hw_stop(out);
+  if (hw_shut) { out->numOfOutput = 0; return (int)0x80620009; }
   const uint8_t *es = au->es.pBuf;
   const int steps = es >= avc_steps && es < avc_steps + sizeof avc_steps;
   if (steps && hw_mute) { out->numOfOutput = 0; return 0; }
   if (hw_sent && (steps || !(es >= avc_four && es < avc_four + sizeof avc_four)) && !hw_broken) {
     sleep_us(dec_us);
-    return hw_at_once(au, out, steps ? AVC_STEPS_AT((int)au->pts.lower / 100) : -1);
+    if (hw_key_drops && hw_is_key(au)) hw_qn = 0;
+    hw_q[hw_qn].pts = au->pts.lower; hw_q[hw_qn++].grey = steps ? AVC_STEPS_AT((int)au->pts.lower / 100 % AVC_STEPS) : -1;
+    if (hw_qn <= hw_keeps) { out->numOfOutput = 0; return 0; }
+    return hw_next(out);
   }
   AVPacket *p = av_packet_alloc();
   av_new_packet(p, (int)au->es.size);
   memcpy(p->data, au->es.pBuf, au->es.size);
   p->pts = au->pts.lower;
-  int key = au->es.size > 4 && (((uint8_t *)au->es.pBuf)[4] & 0x1f) == 7;
+  int key = hw_is_key(au);
+  if (key && hw_key_drops) avcodec_flush_buffers(hw.c);
   sleep_us(key ? dec_key_us : dec_us);
   if (hw_broken) { av_packet_free(&p); out->numOfOutput = 0; return hw_broken == 1 ? (int)0x80620004 : 0; }
   int r = avcodec_send_packet(hw.c, p);
@@ -263,6 +313,9 @@ int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPictu
   out->numOfOutput = 0;
   if (r < 0) return -1;
   if (avcodec_receive_frame(hw.c, hw.f) < 0) return 0;
+  return hw_picture(out, au->pts.lower);
+}
+static int hw_picture(SceAvcdecArrayPicture *out, uint32_t last) {
   SceAvcdecPicture *pic = out->pPicture[0];
   CHECK(hw.c->refs <= hw.refs, "%d pictures to look back at, and memory for %d", hw.c->refs, hw.refs);
   int nv12 = pic->frame.pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER, pitch = (int)pic->frame.framePitch, b = block_of(pic->frame.pPicture[0]);
@@ -275,7 +328,7 @@ int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPictu
   CHECK((int)pic->frame.frameHeight >= hw.f->height && pitch >= hw.f->width, "a picture of %d x %d into a frame of %d x %d", hw.f->width, hw.f->height, pitch, (int)pic->frame.frameHeight);
   CHECK(d[0] + (size_t)pitch * pic->frame.frameHeight * (nv12 ? 3 : 8) / 2 <= blocks[b].p + blocks[b].size, "a picture past its memory's end");
   sws_scale(hw.sws, (const uint8_t *const *)hw.f->data, hw.f->linesize, 0, hw.f->height, d, st);
-  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = hw_times == 2 ? au->pts.lower : (uint32_t)hw.f->pts; }
+  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = hw_times == 2 ? last : (uint32_t)hw.f->pts; }
   out->numOfOutput = 1;
   return 0;
 }
@@ -348,6 +401,7 @@ static void screen_goes_by(void) {
   sleep_until((int64_t)((double)k * SCREEN) + rand_to(500)); // (the wait for the blank wakes a little late)
   lv_video_vsync_us = vtime;
   sleep_us(1000 + rand_to(8000));                            // (what's drawn before the video)
+  hw_ink_dry(0);
   vita2d_texture *t = lv_video_frame(V);
   int w = lv_video_width(V), h = lv_video_height(V), n = t ? num_of(&t->gxm_tex, w, h) : -1;
   if (t) CHECK(w <= t->gxm_tex.w && h <= t->gxm_tex.h && w > t->gxm_tex.w - 16 && h > t->gxm_tex.h - 16, "a picture of %d x %d in a frame of %d x %d", w, h, t->gxm_tex.w, t->gxm_tex.h);

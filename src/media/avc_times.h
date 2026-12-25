@@ -14,7 +14,6 @@ enum { AVC_UNSAID, AVC_OWN, AVC_SHOWN, AVC_SENT }; // (how: not known; by the ti
 typedef struct {
   int how;
   int64_t t[AVC_KEPT]; int n;          // (sent, and not yet out: in the order sent)
-  int64_t stale[AVC_KEPT]; int nstale; // (...from before a seek: those come out first, and are dropped)
   int64_t log[AVC_KEPT]; int nlog;     // (the last ones sent, out or not: the newest last)
   int64_t last;                        // (the last one's out)
   int wrong, unlike;                   // (times that can't be, so far; pictures with a time never sent)
@@ -26,11 +25,6 @@ static inline void lv_avc_push(int64_t *a, int *n, int64_t t) { if (*n == AVC_KE
 static inline uint32_t lv_avc_as(int64_t t) { return (uint32_t)(t < 0 ? 0 : t); } // (a time as the hardware is given it)
 
 static inline void lv_avc_new(LvAvcTimes *s, int how) { memset(s, 0, sizeof *s); s->how = how; s->last = INT64_MIN; s->base = -1; s->least = AVC_KEPT; }
-// (the decoder goes on from another place)
-static inline void lv_avc_moved(LvAvcTimes *s) {
-  for (int k = 0; k < s->n; k++) lv_avc_push(s->stale, &s->nstale, s->t[k]);
-  s->n = s->nlog = s->seen = 0; s->base = -1; s->least = AVC_KEPT; s->last = INT64_MIN;
-}
 static inline void lv_avc_sent(LvAvcTimes *s, int64_t t) {
   lv_avc_push(s->t, &s->n, t);
   lv_avc_push(s->log, &s->nlog, t);
@@ -45,15 +39,16 @@ static inline void lv_avc_sent(LvAvcTimes *s, int64_t t) {
 }
 // (the last one sent was turned down: no picture comes of it)
 static inline void lv_avc_refused(LvAvcTimes *s) { if (s->n) s->n--; if (s->nlog) s->nlog--; }
-// One is out, with `said` on it (0xFFFFFFFF: nothing). 1: *t is its time; 0: it's from before a seek
+// One is out, with `said` on it (0xFFFFFFFF: nothing). 1: *t is its time; 0: it's none of those sent.
+// (Before a seek or a key frame nothing's left in the decoder (video.c, avc_rest and avc_clear), and all this is new: a picture
+//  thought to be in there and lost, or thought lost and still in there, gave every one after it another's time)
 static inline int lv_avc_out(LvAvcTimes *s, uint32_t said, int64_t *t) {
-  int m = -1, st = -1;
+  int m = -1;
   if (said != 0xFFFFFFFFu && s->how != AVC_SHOWN && s->how != AVC_SENT) {
     for (int k = 0; k < s->n; k++) if (lv_avc_as(s->t[k]) == said && (m < 0 || s->t[k] < s->t[m])) m = k;
-    for (int k = 0; k < s->nstale && m < 0 && st < 0; k++) if (lv_avc_as(s->stale[k]) == said) st = k;
-    if (m < 0 && st < 0 && !s->nstale && ++s->unlike >= 8) s->how = AVC_SHOWN; // (they aren't its own after all)
+    if (m < 0 && ++s->unlike >= 8) s->how = AVC_SHOWN; // (they aren't its own after all)
+    else if (m < 0 && s->how == AVC_OWN) return 0;
   }
-  if (m < 0 && s->nstale) { lv_avc_cut(s->stale, &s->nstale, st < 0 ? 0 : st); return 0; }
   if (!s->n) return 0;
   if (m < 0) {
     m = 0;

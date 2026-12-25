@@ -17,7 +17,7 @@ static void *keeper_main(void *arg) {
   (void)arg;
   sceKernelDelayThread(25 * 1000000); // (after the opening's own work)
   la_update_stats();
-  int gone = lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest);
+  int gone = lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops", 32, 96ll << 20}, keeper_rest);
   (void)gone;
   LOG("the copies kept: %d of the oldest let go\n", gone);
   lv_card_empty(DATA "/cache", "tints.txt", keeper_rest); // (older versions', thousands in a folder; the colours stay)

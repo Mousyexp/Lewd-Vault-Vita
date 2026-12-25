@@ -67,6 +67,7 @@ typedef struct {
   int width, height, score;
   int rating; // one of LV_R_*
   int duration; // seconds, where the site says (its videos); 0 unknown
+  int pv_alt;   // (its preview wasn't to be had: its sample's shown small instead, 1, or its file, 2)
   int site1;    // (0: the search's site; else its place in LV_SITES + 1: a list of favourites mixes them)
 } LvPost;
 

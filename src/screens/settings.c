@@ -146,6 +146,7 @@ static void *cache_clear_main(void *arg) {
   (void)arg;
   lv_card_empty(CARDS.dir, NULL, clear_rest);
   lv_card_empty(PREVIEWS.dir, NULL, clear_rest);
+  lv_card_empty(LOOPS.dir, NULL, clear_rest);
   lv_card_empty(DATA "/cache", "tints.txt", clear_rest); // (older versions')
   cache_clearing = 2; // (done: said on the screen's thread)
   return NULL;
@@ -289,7 +290,7 @@ static void draw_settings(void) {
   if (cfg.sounds) snprintf(v4, sizeof v4, "%d%%", cfg.sounds); else snprintf(v4, sizeof v4, "Off");
   char vd[96] = "Off";
   if (pin.decoy_hash[0] && !decoy_session) { const char *nm = strrchr(pin.decoy_vault, '/'); snprintf(vd, sizeof vd, "→ %s", pin.decoy_vault[0] ? (nm ? nm + 1 : pin.decoy_vault) : "the vault list"); }
-  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_AUTOROT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_N };
+  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_AUTOROT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "← → to change; past 100% it's made louder than the video itself"},
@@ -331,6 +332,7 @@ static void draw_settings(void) {
     {"Video player", cfg.vsys ? "System" : "Smooth", vplay},
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
     {"Even motion", cfg.uneven ? "Off" : "On", "Videos of 24, 25 or 30 pictures a second kept in step with the screen's 60: no judder in what moves"},
+    {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", "In the Library: every video on the screen moves on its card, or only the chosen one"},
   };
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)
@@ -343,11 +345,11 @@ static void draw_settings(void) {
   changed[ST_COMICS] = cfg.cmode || cfg.corient || cfg.canim || cfg.cdir || cfg.ctap || cfg.cdbl || cfg.cback || cfg.cspread;
   changed[ST_VIEW] = cfg.ifit || cfg.iorient || cfg.vfit || cfg.vorient; changed[ST_TEXT] = text_pct != 100;
   changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_AUTOROT] = cfg.autorot != 0;
-  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.uneven != 0;
+  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.uneven != 0; changed[ST_LOOPS] = cfg.oneprev != 0;
   // In sections, each with a header: the rows in the order shown (set_sel stays a row's ST_ id)
   static const signed char ORDER[] = {
     -1, ST_ECO, ST_THEME, ST_BGS, ST_DECOR, ST_TEXT, ST_SNDPACK, ST_SOUNDS, ST_GLOW, ST_DBL,
-    -2, ST_VIEW, ST_AUTOROT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_REAR,
+    -2, ST_VIEW, ST_AUTOROT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_REAR,
     -6, ST_COMICS,
     -3, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK,
     -4, ST_DRIVE, ST_WIFI, ST_CONV,
@@ -501,7 +503,7 @@ static void draw_settings(void) {
         [ST_COMICS] = "book", [ST_VIEW] = "vf_fit", [ST_TEXT] = "textsize", [ST_ACCPIC] = "drop", [ST_DUPES] = "stack",
         [ST_REAR] = "touchpad", [ST_AUTOROT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
-        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film",
+        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip",
       };
       // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
       //  the bell yellow...; chosen but off: bright; else dim)
@@ -617,6 +619,7 @@ static void draw_settings(void) {
       set_sel = ORDER[k];
     }
     set_follow = 1;
+    chrome_lead(k == 0 || (k == 1 && ORDER[0] < 0) ? -1 : step, hi);
   }
   if (in.tap && in.tap_y > top) set_follow = 0; // (a row tapped: it's where it is, no jump)
   // the theme (or background) chosen: a little Library, in its colours, to see it before leaving
@@ -692,6 +695,7 @@ static void draw_settings(void) {
       case ST_AUTOROT: if (cross || d) { cfg.autorot = !cfg.autorot; sfx_toggle(cfg.autorot); cfg_save(); } break;
       case ST_DATEDIV: if (cross || d) { cfg.datediv = !cfg.datediv; sfx_toggle(cfg.datediv); cfg_save(); } break;
       case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
+      case ST_LOOPS: if (cross || d) { cfg.oneprev = !cfg.oneprev; sfx_toggle(!cfg.oneprev); cfg_save(); } break;
       case ST_EVEN: if (cross || d) { cfg.uneven = !cfg.uneven; lv_video_even = !cfg.uneven; sfx_toggle(!cfg.uneven); cfg_save(); } break;
       case ST_DECOR: if (cross || d) { cfg.nodecor = !cfg.nodecor; sfx_toggle(!cfg.nodecor); cfg_save(); } break;
       case ST_OTAGS: if (cross || d) { cfg.notags = !cfg.notags; sfx_toggle(!cfg.notags); cfg_save(); } break;

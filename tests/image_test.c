@@ -143,8 +143,8 @@ static long line_colours(int card) {
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "tests/image";
   int iters = argc > 2 ? atoi(argv[2]) : 600;
-  const char *pics[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp"};
-  for (int k = 0; k < 6; k++) {
+  const char *pics[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp"}; // (the last moves: its first frame)
+  for (int k = 0; k < 7; k++) {
     size_t n;
     uint8_t *b = slurp(dir, pics[k], &n);
     CHECK(b && n, "%s: not read", pics[k]);
@@ -207,8 +207,8 @@ int main(int argc, char **argv) {
     free(b);
   }
   // broken copies through every reader
-  const char *all[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "strip.jpg", "strip.png"};
-  for (int k = 0; k < 8; k++) {
+  const char *all[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp", "strip.jpg", "strip.png"};
+  for (int k = 0; k < 9; k++) {
     size_t n;
     uint8_t *b = slurp(dir, all[k], &n);
     if (!b) continue;

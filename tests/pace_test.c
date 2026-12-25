@@ -99,7 +99,7 @@ static int avc_run(int bs, int at_once, int said, int how, int seeks, int lost, 
   int64_t in[64]; int own[64], nin = 0, wrong = 0, run = 0, from = 0, out_n = 0;
   lv_avc_new(&a, how);
   for (int g = 0; g < 400; g++) {
-    if (seeks && g % 40 == 39) { lv_avc_moved(&a); from = run += 1 + arnd(500); out_n = 0; }
+    if (seeks && g % 40 == 39) { lv_avc_new(&a, how); nin = 0; from = run += 1 + arnd(500); out_n = 0; }
     for (int k = 0; k <= bs; k++) {
       const int64_t t = (int64_t)(run + GOP[bs][k]) * 1000 / 30;
       lv_avc_sent(&a, t);

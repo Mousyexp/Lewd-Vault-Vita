@@ -118,10 +118,18 @@ static int kept_h(int h) { return h <= 166 ? 166 : h <= 224 ? 224 : h <= 290 ? 2
 // The size of a save's own thumbnail (it goes in the vault): the largest cards', whole, any shape
 #define SAVED_TH_W 576
 #define SAVED_TH_H 288
+// (a GIF too, its first frame: gifplay.c)
+static int gif_size(const uint8_t *b, size_t n, int *w, int *h);
+static int gif_still(const uint8_t *b, size_t n, int max_w, int max_h, LvPixels *out);
+static int pic_size(const uint8_t *b, size_t n, int *w, int *h) { return lv_image_size(b, n, w, h) || gif_size(b, n, w, h); }
+static int pic_decode(const uint8_t *b, size_t n, int max_w, int max_h, LvPixels *px) {
+  int w, h;
+  return gif_size(b, n, &w, &h) ? gif_still(b, n, max_w, max_h, px) : lv_decode(b, n, max_w, max_h, px);
+}
 // A save's thumbnail made from its picture's file: a small JPEG (NULL when it can't be read)
 static uint8_t *saved_thumb(const uint8_t *b, size_t n, size_t *tn, int *tw, int *th) {
   LvPixels px;
-  if (!b || lv_decode(b, n, SAVED_TH_W, SAVED_TH_H, &px) != 0) return NULL;
+  if (!b || pic_decode(b, n, SAVED_TH_W, SAVED_TH_H, &px) != 0) return NULL;
   uint8_t *t = lv_encode_jpeg(&px, 85, tn);
   *tw = px.w; *th = px.h;
   free(px.rgba);
@@ -143,11 +151,11 @@ static int pixels_close(const LvPixels *a, const LvPixels *b) {
 // shape: the GPU stretches it, nothing is made up.
 static int decode_exact(const uint8_t *b, size_t n, int w, int h, LvPixels *out) {
   int iw = 0, ih = 0;
-  if (!lv_image_size(b, n, &iw, &ih) || iw <= 0 || ih <= 0) return -1;
+  if (!pic_size(b, n, &iw, &ih) || iw <= 0 || ih <= 0) return -1;
   float s = fmaxf(w / (float)iw, h / (float)ih);
   int dw = s < 1 ? (int)ceilf(iw * s) : iw, dh = s < 1 ? (int)ceilf(ih * s) : ih;
   LvPixels px;
-  if (lv_decode(b, n, dw, dh, &px) != 0) return -1;
+  if (pic_decode(b, n, dw, dh, &px) != 0) return -1;
   // the crop: the card's shape, at most the card's size
   float sh = fminf(px.w / (float)w, px.h / (float)h);
   int cw = (int)(w * sh), ch = (int)(h * sh);

@@ -35,9 +35,21 @@ static int sized(uint8_t *buf, int w, int h, int ow, int oh, LvPixels *out) {
 // (a card's picture, not one to fill the screen: small enough to take a little longer over each pixel)
 static int is_card(int w, int h) { return (long long)w * h < 400 * 300; }
 
+static uint32_t le32(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24; }
 static int webp(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   WebPDecoderConfig c;
   if (!WebPInitDecoderConfig(&c) || WebPGetFeatures(d, n, &c.input) != VP8_STATUS_OK) return -1;
+  if (c.input.has_animation) { // (its first frame: each is in there as a picture without a file's header)
+    uint64_t at = 12;
+    while (at + 24 < n && memcmp(d + at, "ANMF", 4)) at += 8 + (((uint64_t)le32(d + at + 4) + 1) & ~1ull);
+    if (at + 24 >= n) return -1;
+    size_t len = le32(d + at + 4);
+    d += at + 8; n -= (size_t)at + 8;
+    if (len > n) len = n;
+    if (len <= 16) return -1;
+    d += 16; n = len - 16;
+    if (WebPGetFeatures(d, n, &c.input) != VP8_STATUS_OK || c.input.has_animation) return -1;
+  }
   int w = c.input.width, h = c.input.height, ow, oh;
   fit(w, h, max_w, max_h, &ow, &oh);
   if (ow <= 0 || oh <= 0 || (long long)ow * oh > 24ll * 1000 * 1000) return -1; // (as for a JPEG: absurd sizes refused, not tried)

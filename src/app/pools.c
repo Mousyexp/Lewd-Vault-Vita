@@ -408,6 +408,7 @@ static void drop_textures(void) {
 
 // Draws a texture to cover a box (cropped to fill it, like object-fit: cover).
 static float cover_src_w, cover_src_h; // (set: the picture's own size in the texture, a video frame's in its wider buffer)
+static float cover_at_x, cover_at_y;   // (...and where in it, one of a sheet's: loops.c)
 // Where on the screen and from which part of the picture: the box on whole pixels, and a picture made for
 // it (tray.c: a few pixels bigger than its card) pixel for pixel, those few cut off, not squeezed in. (One
 // that's growing or shrinking goes over to that smoothly.)
@@ -421,7 +422,7 @@ static Cover cover_fit(const vita2d_texture *t, float x, float y, float w, float
   if (!(cover_src_w > 0) && s > 0.7f && s < 1) s = s >= 0.88f ? 1 : 0.7f + (s - 0.7f) * (0.3f / 0.18f);
   float ex = tw - w / s, ey = th - h / s, sx = ex / 2, sy = ey > 12 ? ey * 0.3f : ey / 2; // (faces tend to be near the top)
   if (s == 1) { sx = floorf(sx); sy = floorf(sy); }
-  return (Cover){x, y, w, h, sx, sy, s};
+  return (Cover){x, y, w, h, sx + cover_at_x, sy + cover_at_y, s};
 }
 static void draw_cover(vita2d_texture *t, float x, float y, float w, float h, unsigned tint) {
   DRAW_GUARD(x, y, w, h);

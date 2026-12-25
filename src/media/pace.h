@@ -9,6 +9,8 @@ typedef struct {
   double ms;    // the video's time on the screen being drawn
   int64_t at;   // when that screen shows, in microseconds (0: nothing timed yet)
   double early; // how long before its time a picture may be shown: half a screen, give or take (lv_pace_pick)
+  double usual; // (how early they've been shown lately, on average: where they fall, without its small ups and downs)
+  int since;    // (for how many pictures now)
   int waiting;  // (pictures that were ready last time and not yet due)
   int64_t on;   // the picture on the screen: its time (lv_pace_mix), and
   int uneven;   // for how many more it counts that they don't last a whole number of screens
@@ -35,9 +37,12 @@ static inline void lv_pace_clock(LvPace *p, double raw, int64_t at, double speed
 // Due is half a screen before its time. A 30 a second video whose pictures all fall right on that line
 // had some shown a screen early and some a screen late, whichever way the clock's last fraction fell:
 // judder, for as long as they did (a few seconds in every 17, or the whole of a 29.97 one). So the line
-// is kept 1.5 ms clear of where the pictures fall, moving with them, up to 5 ms from the middle.
+// is kept 1.5 ms clear of where the pictures fall, moving with them, as long as they fall up to 5 ms from the
+// middle on average, 3 in the first two seconds. (A 60 a second video's fall in the same place from start to
+// end, and where that was just at the 5 ms, one a little off after half a minute left a picture out. So a
+// place that's nearly too far is left as it begins, and never after.)
 static inline int lv_pace_pick(LvPace *p, const int64_t *ms, int n, double speed) {
-  const double MID = LV_SCREEN_MS / 2, CLEAR = 1.5, REACH = 5;
+  const double MID = LV_SCREEN_MS / 2, CLEAR = 1.5, REACH = p->since < 120 ? 3 : 5, MOST = 6.5;
   double k100 = speed > 0 ? 100.0 / speed : 1; // (from the video's time to the screen's)
   if (p->early <= 0) p->early = MID;
   int k = -1;
@@ -46,11 +51,14 @@ static inline int lv_pace_pick(LvPace *p, const int64_t *ms, int n, double speed
     double e = ((double)ms[k] - p->ms) * k100; // (how early it's shown; below 0, late)
     if (e > -LV_SCREEN_MS) {                   // (later than a screen: the decoding's doing, not the line's)
       p->early += (MID - p->early) * 0.01;
+      if (e - p->usual > MID || p->usual - e > MID) { p->usual = e; p->since = 0; } // (a start, a seek, one left out or shown twice)
+      else { p->usual += (e - p->usual) * 0.05; p->since++; }
       if (p->early < e + CLEAR) p->early = e + CLEAR;
       // (it was there a screen ago and not shown: the line's kept under where it was then)
       if (k < p->waiting && p->early > e + LV_SCREEN_MS - CLEAR) p->early = e + LV_SCREEN_MS - CLEAR;
-      if (p->early > MID + REACH) p->early = MID + REACH;
-      if (p->early < MID - REACH) p->early = MID - REACH;
+      const double up = p->usual > MID + REACH ? REACH : MOST, down = p->usual + LV_SCREEN_MS < MID - REACH ? REACH : MOST;
+      if (p->early > MID + up) p->early = MID + up;
+      if (p->early < MID - down) p->early = MID - down;
     }
   }
   p->waiting = n - 1 - k;

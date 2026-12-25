@@ -538,6 +538,22 @@ static void *list_main(void *arg) {
 }
 
 // ----- the grid's previews: app/netpics.c fetches them -----
+// (a preview that can't be had or read: the same picture's larger one, then its file, if that's a picture)
+static int addr_moves(const char *u) { // (a video's)
+  const char *q = u + strcspn(u, "?#");
+  return q - u > 5 && (!strncasecmp(q - 4, ".mp4", 4) || !strncasecmp(q - 5, ".webm", 5) || !strncasecmp(q - 4, ".mkv", 4) || !strncasecmp(q - 4, ".zip", 4) || !strncasecmp(q - 4, ".swf", 4));
+}
+static const char *preview_addr(const LvPost *p, int alt) { const char *u = alt == 0 ? p->preview : alt == 1 ? p->sample : p->file; return u ? u : ""; }
+static int preview_other(LvPost *p) {
+  while (p->pv_alt < 2 && !lv_post_is_video(p)) {
+    const char *u = preview_addr(p, ++p->pv_alt);
+    if (strncmp(u, "http", 4) || addr_moves(u)) continue;
+    int same = 0;
+    for (int k = 0; k < p->pv_alt; k++) same |= !strcmp(preview_addr(p, k), u);
+    if (!same) return 1;
+  }
+  return 0;
+}
 static int web_next(PicAsk *a) {
   int got = 0;
   pthread_mutex_lock(&wmx);
@@ -549,7 +565,7 @@ static int web_next(PicAsk *a) {
     memmove(wwant_h, wwant_h + 1, nwwant * sizeof *wwant_h);
     if (p >= nposts) continue;
     // (the address copied whole: signed CDN links run past a fixed buffer, and cut short never loaded)
-    if (!(a->url = strdup(posts[p].preview ? posts[p].preview : ""))) { wstate[p] = 0; break; } // (asked again later)
+    if (!(a->url = strdup(preview_addr(&posts[p], posts[p].pv_alt)))) { wstate[p] = 0; break; } // (asked again later)
     a->a = p; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p));
     got = 1;
   }
@@ -560,7 +576,7 @@ static void web_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&wmx);
   if (a->gen == wgen && a->a < nposts) {
     if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; wdone[nwdone++] = d; px->rgba = NULL; }
-    else wstate[a->a] = px->rgba ? 0 : 3;
+    else wstate[a->a] = px->rgba || preview_other(&posts[a->a]) ? 0 : 3;
   }
   pthread_mutex_unlock(&wmx);
   free(px->rgba);
@@ -641,6 +657,7 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
       if (k ? lv_http_get(h, p->preview, &b, &n, 4 * 1024 * 1024, &save_cancel, NULL, NULL) == 200 : pv_cache_get(p->preview, &b, &n)) d->b = saved_thumb(b, n, &d->bn, &d->tw, &d->th);
       free(b);
     }
+    if (gif && !d->b) d->b = saved_thumb(d->a, d->an, &d->bn, &d->tw, &d->th); // (none to be had: its own first frame)
     return;
   }
   int landscape = lv_image_size(raw, rawn, &w, &hh) && w >= hh;
@@ -3623,6 +3640,7 @@ static void draw_web(void) {
       sfx(SFX_TICK);
       const Rect r = wgrid.r[wsel];
       glide_see(&glide, wscroll, wscroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
+      if (before >= 0 && before < wgrid.n && fabsf(r.y - wgrid.r[before].y) > 8) chrome_lead(r.y > wgrid.r[before].y ? 1 : -1, max_scroll);
     }
     if (in.touching) glide.on = 0;
     // (by a spring: held down, the D-pad moves the page on without a stop at every row)

@@ -10,18 +10,18 @@
 
 // ----- gifdec over memory -----
 typedef struct { const uint8_t *b; size_t n, pos; int used; } GdMem;
-static GdMem gd_mem[4];
+static GdMem gd_mem[8]; // (one playing, and as many threads as make thumbnails)
 static pthread_mutex_t gd_mx = PTHREAD_MUTEX_INITIALIZER;
 static int gd_mopen(const void *desc) {
   const GdMem *m = desc;
   pthread_mutex_lock(&gd_mx);
   int fd = -1;
-  for (int k = 0; k < 4 && fd < 0; k++) if (!gd_mem[k].used) { gd_mem[k] = *m; gd_mem[k].pos = 0; gd_mem[k].used = 1; fd = k; }
+  for (int k = 0; k < 8 && fd < 0; k++) if (!gd_mem[k].used) { gd_mem[k] = *m; gd_mem[k].pos = 0; gd_mem[k].used = 1; fd = k; }
   pthread_mutex_unlock(&gd_mx);
   return fd;
 }
 static ssize_t gd_mread(int fd, void *buf, size_t n) {
-  if (fd < 0 || fd >= 4) return -1;
+  if (fd < 0 || fd >= 8) return -1;
   GdMem *m = &gd_mem[fd];
   size_t left = m->pos < m->n ? m->n - m->pos : 0;
   if (n > left) { memset((uint8_t *)buf + left, 0, n - left); n = left; } // (past the end: zeros, as an ended GIF)
@@ -30,14 +30,14 @@ static ssize_t gd_mread(int fd, void *buf, size_t n) {
   return (ssize_t)n;
 }
 static off_t gd_mseek(int fd, off_t off, int whence) {
-  if (fd < 0 || fd >= 4) return -1;
+  if (fd < 0 || fd >= 8) return -1;
   GdMem *m = &gd_mem[fd];
   off_t at = whence == SEEK_SET ? off : whence == SEEK_CUR ? (off_t)m->pos + off : (off_t)m->n + off;
   if (at < 0) at = 0;
   m->pos = (size_t)at;
   return at;
 }
-static int gd_mclose(int fd) { if (fd >= 0 && fd < 4) { pthread_mutex_lock(&gd_mx); gd_mem[fd].used = 0; pthread_mutex_unlock(&gd_mx); } return 0; }
+static int gd_mclose(int fd) { if (fd >= 0 && fd < 8) { pthread_mutex_lock(&gd_mx); gd_mem[fd].used = 0; pthread_mutex_unlock(&gd_mx); } return 0; }
 #define open(f, fl) gd_mopen((const void *)(f))
 #define read(fd, b, n) gd_mread((fd), (b), (n))
 #define lseek(fd, o, w) gd_mseek((fd), (o), (w))
@@ -52,6 +52,39 @@ static int gd_mclose(int fd) { if (fd >= 0 && fd < 4) { pthread_mutex_lock(&gd_m
 #undef read
 #undef lseek
 #undef close
+
+// ----- its first frame, as a picture (many sites' previews of a GIF are GIFs themselves) -----
+static int gif_size(const uint8_t *b, size_t n, int *w, int *h) {
+  if (!b || n < 13 || memcmp(b, "GIF8", 4)) return 0;
+  *w = b[6] | b[7] << 8; *h = b[8] | b[9] << 8;
+  return *w > 0 && *h > 0;
+}
+// Fitted inside max_w x max_h, as lv_decode. 0 on success
+static int gif_still(const uint8_t *b, size_t n, int max_w, int max_h, LvPixels *out) {
+  int w, h, r = -1;
+  if (!gif_size(b, n, &w, &h) || w > 4096 || h > 4096 || !heap_room((size_t)w * h * 12 + (4u << 20))) return -1;
+  const GdMem m = {b, n, 0, 0};
+  gd_GIF *g = gd_open_gif((const char *)&m);
+  if (!g) return -1;
+  uint8_t *px = malloc((size_t)w * h * 4 + 16);
+  if (px && gd_get_frame(g) == 1) {
+    gd_render_frame(g, px);
+    for (size_t k = (size_t)w * h; k-- > 0;) { const uint8_t *s = px + k * 3; const uint8_t c[3] = {s[0], s[1], s[2]}; uint8_t *d = px + k * 4; d[0] = c[0]; d[1] = c[1]; d[2] = c[2]; d[3] = 255; } // (in place, from its end)
+    const float sc = fminf(1, fminf(max_w / (float)w, max_h / (float)h));
+    int ow = (int)(w * sc + 0.5f), oh = (int)(h * sc + 0.5f);
+    if (ow < 1) ow = 1;
+    if (oh < 1) oh = 1;
+    if (ow == w && oh == h) { *out = (LvPixels){.rgba = px, .w = w, .h = h}; px = NULL; r = 0; }
+    else {
+      uint8_t *o = malloc((size_t)ow * oh * 4);
+      if (o && lv_shrink(px, (size_t)w * 4, w, h, o, (size_t)ow * 4, ow, oh) == 0) { *out = (LvPixels){.rgba = o, .w = ow, .h = oh}; r = 0; }
+      else free(o);
+    }
+  }
+  free(px);
+  gd_close_gif(g);
+  return r;
+}
 
 // ----- the player -----
 typedef struct {

@@ -102,9 +102,11 @@ static int vopen_sys_next; // (the next open: through the system player)
 static void videos_close_now(void);
 static void closer_start(void);
 static void lib_preview_drop(void);
+static void loops_yield(void); // (app/loops.c)
 static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
 static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys, LvGrow *grow) {
   if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
+  loops_yield();
   flights_let_go();                    // (and one still on its way home with its picture)
   { uint32_t need = lv_video_room(sys); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
@@ -163,6 +165,7 @@ static void lib_preview_drop(void) {
   lp_item = lp_old_item = -1;
 }
 static int lib_preview_on(void) { return lp_vid != NULL || lp_gen >= 0; }
+static int loops_wait;
 static void lib_preview_tick(int item) {
   if (cfg.eco || item >= vault.n) item = -1;
   if (item != lp_item) {
@@ -176,6 +179,7 @@ static void lib_preview_tick(int item) {
     lp_item = item; lp_since = frame_no; lp_show_at = 0;
   }
   if (lp_old && frame_no - lp_old_at >= 12) { video_close_later(lp_old); lp_old = NULL; lp_old_item = -1; }
+  if (loops_wait && lp_gen == -1 && !lp_vid) lp_since = frame_no;
   if (lp_item >= 0 && lp_gen == -1 && !lp_vid && !lp_old && frame_no - lp_since >= 30) {
     LvItem *it = &vault.items[lp_item];
     char clip[800];
