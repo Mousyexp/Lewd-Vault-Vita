@@ -488,3 +488,12 @@ static void draw_cover_round(vita2d_texture *t, float x, float y, float w, float
   }
   #undef CV_AT
 }
+// A card's picture: square at rest; lifted (u, 0 to 1), its corners go round as the focus ring's, so nothing of it
+// shows outside that. under: its edge a pixel under the ring's (one drawn at its own size would blur: there its corners
+// are only a little tighter than the ring's, so no gap shows)
+static void draw_cover_lift(vita2d_texture *t, float x, float y, float w, float h, float u, int under, unsigned tint) {
+  u = roundf(3 * fmaxf(0, fminf(1, u))) / 3; // (three steps: few curves to work out)
+  if (u <= 0) { draw_cover(t, x, y, w, h, tint); return; }
+  const float o = under ? 1 : 0;
+  round_exp = 2; draw_cover_round(t, x - o, y - o, w + 2 * o, h + 2 * o, (under ? 11.2f : 9.6f) * u, tint); round_exp = 3.5f;
+}

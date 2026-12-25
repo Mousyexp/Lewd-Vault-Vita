@@ -1123,8 +1123,10 @@ static const char *vb_row_icon(int r) {
   return "crown";
 }
 // A row's heading: its icon, its name; the chosen row's lit, with "See all ›" at the right (its All)
-static int vb_row_head(int r, float ry, const char *ic, const char *title, int see_all) {
+// (its chosen card lifts: it makes a little room)
+static int vb_row_head(int r, float ry, const char *ic, const char *title, int see_all, int cards) {
   const float on = on_off(key_of(28, 20 + r, 1), r == vb_row);
+  GROUP(0, -2 * on_off(key_of(28, 30 + r, 1), r == vb_row && cards && !in.touching), 1, 0, 0, 1);
   icon_sc(ic, 41, ry + 13, 0.8f, mix_col(DIM, ACC, on));
   text(58, ry + 20, mix_col(DIM, TEXT, on), 18, title);
   const float e = see_all ? on : 0;
@@ -1134,7 +1136,7 @@ static int vb_row_head(int r, float ry, const char *ic, const char *title, int s
   GROUP(16 * (1 - e), 0, 1, 0, 0, e);
   text(x, ry + 19, DIM, 14, s);
   icon_sc("chev_r", x + sw + 8, ry + 14, 0.6f, DIM);
-  return hit(x - 10, (int)ry, sw + 34, 30) && in.tap_y > 0;
+  return hit(x - 10, (int)ry - 2, sw + 34, 32) && in.tap_y > 0;
 }
 // ---- videos hidden from the catalogue (ux0:data/LWDV00001/vb_hidden.txt: a hash of each one's
 //      address a line, the newest last); never shown in its rows again ----
@@ -1355,8 +1357,8 @@ static void vb_len_pill(float right, float y, int secs) {
 static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float y, float by, float hh) {
   const int up = r == VB_ROWS;
   VRow *row = up ? NULL : &vrows[r];
-  const float L = c->lift.x, gx = (VB_PW - VB_CW) / 2.0f * L, gy = (VB_PH - VB_CH) / 2.0f * L; // (up to its picture's own size)
-  const float X = x - gx, Y = y - gy - 2.5f * L, CW = VB_CW + 2 * gx, CH = VB_CH + 2 * gy;
+  const float L = c->lift.x, gx = (VB_PW - VB_CW) / 2.0f * L; // (up to its picture's own size, sideways and down: its row's heading is right above)
+  const float X = x - gx, Y = y - 2 * L, CW = VB_CW + 2 * gx, CH = VB_CH + (VB_PH - VB_CH) * L;
   // (its picture's in the full view or the overview, or on its way there or back: its place is empty)
   if (vb_flies(r, k) && fly_card(&wfly, wfly.id, X + by + go->dx, Y + go->dy, CW, CH)) { if (wfly.phase != FLY_OUT) c->lift = (Spring){0, 0}; return; }
   if (vbd_eps && !up && r == vbd_row && k == vbd_card) { vbd_from = on_screen(X + by + go->dx, Y + go->dy, CW, CH); vbd_from_no = drawn_no; return; }
@@ -1372,7 +1374,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
     const float in_ = pic_in(vb_card_pic(r, k)); // (just come: it fades in over its placeholder, settling from a touch smaller)
     if (in_ < 1) skeleton(X, Y, CW, CH, 10);
     GROUP(0, 0, 0.95f + 0.05f * in_, X + CW / 2, Y + CH / 2, in_);
-    draw_cover(t, X, Y, CW, CH, RGBA(255, 255, 255, 255));
+    draw_cover_lift(t, X, Y, CW, CH, L, 0, RGBA(255, 255, 255, 255));
   } else if (up ? upnext_state(k) != 3 : k < VB_PER && row->ts[k] == 1) { skeleton(X, Y, CW, CH, 10); spinner(X + CW / 2, Y + CH / 2, 10); }
   else blank_card(X, Y, CW, CH, 10, up || (k < VB_PER && row->ts[k] == 3) ? "No preview" : NULL);
   if (r == vb_row && k == vb_col[r] && !in.touching && L > 0.3f) { vb_ring.x = X + by; vb_ring.y = Y; vb_ring.w = CW; vb_ring.h = CH; vb_ring.on = 1; }
@@ -1415,7 +1417,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
 static void vb_draw_row(int r, float y, float hh, int lock) {
   const int up = r == VB_ROWS, held = in.touching && vb_lock == 1 && in.down_y > fmaxf(y, hh) && in.down_y < y + VB_CH + 40;
   VRow *row = up ? NULL : &vrows[r];
-  if (vb_row_head(r, y, up ? "heart" : vb_row_icon(r), up ? "Up next \u00b7 your Favourites" : VROWS[r].title, !up && row->state == 2 && row->n > 0) && in.tap_y < H - BAR && in.tap_y > hh) { vb_do.what = VB_DO_ALL; vb_do.r = r; }
+  if (vb_row_head(r, y, up ? "heart" : vb_row_icon(r), up ? "Up next \u00b7 your Favourites" : VROWS[r].title, !up && row->state == 2 && row->n > 0, up || (row->state == 2 && row->n > 0)) && in.tap_y < H - BAR && in.tap_y > hh) { vb_do.what = VB_DO_ALL; vb_do.r = r; }
   if (!up) {
     // (loading: the shapes of what's to come, which go as it comes in over them)
     const float g = follow_from(key_of(28, 60 + r, 1), row->state < 2, row->state < 2, 0.2f);

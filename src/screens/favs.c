@@ -448,6 +448,7 @@ static void favs_drive_take(void) {
 }
 // (its grid: the videos' cards, or the comics')
 #define FAV_TOP 64
+#define FAV_PAD 14 // (the first row's ring clear of the header when it's lifted)
 #define FAV_GAP 12
 #define FAV_W(tab) ((tab) ? FAV_BW : FAV_CW)
 #define FAV_H(tab) ((tab) ? FAV_BH : FAV_CH)
@@ -465,7 +466,7 @@ static void draw_favs(void) {
   if (l_ver != favs_ver || l_tab != fav_tab) { m = fav_list(fav_tab, list); l_ver = favs_ver; l_tab = fav_tab; built++; }
   const int comic = fav_tab == 1, cw = FAV_W(comic), ch = FAV_H(comic), cols = FAV_COLS(comic), x0 = (W - (cols * cw + (cols - 1) * FAV_GAP)) / 2, rowh = FAV_ROW(comic), top = FAV_TOP;
   const int rows = (m + cols - 1) / cols, view = H - top - BAR;
-  const float maxs = fmaxf(0, rows * rowh + 70 - view); // (its last row clear of the buttons at the foot)
+  const float maxs = fmaxf(0, rows * rowh + 76 - view); // (its last row clear of the buttons at the foot)
   if (fav_sel >= m) fav_sel = m ? m - 1 : 0;
   // moving: a finger, a flick after it, the D-pad (the chosen card's row glides into sight)
   static Glide glide;
@@ -479,7 +480,7 @@ static void draw_favs(void) {
   if (in.pressed & SCE_CTRL_UP) { if (fav_sel - cols >= 0) fav_sel -= cols; else sfx_bump(); }
   if (was != fav_sel) {
     sfx(SFX_TICK);
-    glide_see(&glide, fav_scroll, fav_v, fav_sel / cols * rowh, fav_sel / cols * rowh + rowh + 60, view, maxs);
+    glide_see(&glide, fav_scroll, fav_v, fav_sel / cols * rowh, fav_sel / cols * rowh + rowh + 66, view, maxs);
   }
   if (in.touching) glide.on = 0;
   if (!glide_run(&glide, &fav_scroll, &fav_v, maxs) && !in.touching) scroll_run(&fav_scroll, &fav_v, maxs);
@@ -494,7 +495,7 @@ static void draw_favs(void) {
     for (int i = at > 0 ? (int)(at / rowh) * cols : 0; i < m; i++) {
       const int k = list[i];
       const Fav *v = &favs[k];
-      const float x = x0 + (i % cols) * (cw + FAV_GAP), y = top + 8 + (i / cols) * rowh - at;
+      const float x = x0 + (i % cols) * (cw + FAV_GAP), y = top + FAV_PAD + (i / cols) * rowh - at;
       if (y > H) break;
       if (y + rowh < top) continue;
       vita2d_texture *t = fav_tex(k, cw + 2 * CARD_GROW, ch + 2 * CARD_GROW); // (with what more of it shows while it's lifted)
@@ -510,7 +511,7 @@ static void draw_favs(void) {
         const float in_ = t ? pic_in(fav_card_pic(k)) : 0;
         if (in_ < 1 && (fav_ts[k] == 3 || !v->preview[0])) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 10, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 13, "No preview"); }
         else if (in_ < 1) { skeleton(x - g, y - g, cw + 2 * g, ch + 2 * g, 10); if (!t) spinner(x + cw / 2, y + ch / 2, 8); }
-        if (t) draw_cover(t, x - g, y - g, cw + 2 * g, ch + 2 * g, RGBA(255, 255, 255, (int)(255 * in_)));
+        if (t) draw_cover_lift(t, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on, RGBA(255, 255, 255, (int)(255 * in_)));
         char len[24] = "";
         if (!comic && v->length > 0) snprintf(len, sizeof len, v->length >= 3600 ? "%d:%02d:%02d" : "%d:%02d", v->length >= 3600 ? v->length / 3600 : v->length / 60, v->length >= 3600 ? v->length / 60 % 60 : v->length % 60, v->length % 60);
         if (comic && v->length > 0) snprintf(len, sizeof len, "%d p", v->length);
@@ -600,7 +601,7 @@ static void draw_favs(void) {
   if (in.pressed & SCE_CTRL_CROSS) act = 0; else if (in.pressed & SCE_CTRL_TRIANGLE) act = 1; else if (in.pressed & SCE_CTRL_SQUARE) act = 2;
   const int k = list[fav_sel];
   if (act == 2) { fav_remove(k); sfx(SFX_DELETE); say("Taken out of Favourites"); }
-  else if (act >= 0) { sfx(act ? SFX_OPEN : SFX_SELECT); if (comic) { const Rect r = on_screen(x0 + (fav_sel % cols) * (cw + FAV_GAP), top + 8 + (fav_sel / cols) * rowh - fav_scroll, cw, ch); fav_read(k, act); if (screen == S_BOOK) book_fly(r, 0); } else fav_play(k, act); }
+  else if (act >= 0) { sfx(act ? SFX_OPEN : SFX_SELECT); if (comic) { const Rect r = on_screen(x0 + (fav_sel % cols) * (cw + FAV_GAP), top + FAV_PAD + (fav_sel / cols) * rowh - fav_scroll, cw, ch); fav_read(k, act); if (screen == S_BOOK) book_fly(r, 0); } else fav_play(k, act); }
 }
 // ---- the Library's "Favorited" row (screens/library.c) ----
 static unsigned frow_ver(void) { if (!favs_loaded) favs_load(); return favs_ver; }

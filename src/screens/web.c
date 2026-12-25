@@ -990,6 +990,7 @@ static void web_start(void) {
 // ---------- searches ----------
 
 static Grid wgrid;
+#define WEB_PAD 14 // (its first row's ring clear of the header, as the Library's)
 // (the Browser's cards: three sizes as the Library's, pinched bigger or smaller)
 static const int WSIZE_H[] = {120, 168, 220};
 static void web_regrid(void) {
@@ -1662,7 +1663,7 @@ static void draw_qm(float scroll) {
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(150 * tt)));
   // the card, lifted: a third bigger about its own middle, kept on the screen; it goes back into its place
   const Rect r = wgrid.r[qm_post];
-  const float gx = r.x, gy = TOP + 6 + r.y - scroll, w = r.w * 1.3f, h = r.h * 1.3f;
+  const float gx = r.x, gy = TOP + WEB_PAD + r.y - scroll, w = r.w * 1.3f, h = r.h * 1.3f;
   float x = gx + r.w / 2 - w / 2, y = gy + r.h / 2 - h / 2;
   // (the menu's room beside it: right if it fits, else left)
   const float mw = 236, mh = 2 * 58 + 16;
@@ -3505,8 +3506,8 @@ static void web_ghosts(float a) {
   GROUP(0, 0, 1, 0, 0, a);
   for (int k = 0; k < g.n; k++) {
     const Rect r = g.r[k];
-    if (TOP + 6 + r.y > H) break;
-    skeleton(r.x, TOP + 6 + r.y, r.w, r.h, 8);
+    if (TOP + WEB_PAD + r.y > H) break;
+    skeleton(r.x, TOP + WEB_PAD + r.y, r.w, r.h, 8);
   }
 }
 // (a post on its way into the vault: how far, round its corner; and once it's there, a glass "Saved" with a check)
@@ -3537,7 +3538,7 @@ static void web_card_saved(const LvPost *p, Card *card, float x, float y, float 
 static int web_card_at(float px, float py) {
   for (int k = grid_first(&wgrid, wscroll - 8); k < nposts && k < wgrid.n; k++) {
     const Rect r = wgrid.r[k];
-    const float y = TOP + 6 + r.y - wscroll;
+    const float y = TOP + WEB_PAD + r.y - wscroll;
     if (y > H) break;
     if (px >= r.x && px < r.x + r.w && py >= y && py < y + r.h) return k;
   }
@@ -3561,7 +3562,7 @@ static void draw_web(void) {
   // (remembered as it goes, for next time)
   cfg.wpages = wpage;
   cfg.wsel = wsel;
-  float content = wgrid.height + 60;
+  float content = wgrid.height + WEB_PAD + 54;
   float view_h = H - TOP - BAR;
   float max_scroll = fmaxf(0, content - view_h);
   int sheet_open = sheet != SH_NONE && !page_behind;
@@ -3585,12 +3586,12 @@ static void draw_web(void) {
         if (ns >= 0 && ns <= 2) {
           float mx = (in.tx + in.t2x) / 2.0f, my = (in.ty + in.t2y) / 2.0f, ay = my;
           int anchor = web_card_at(mx, my);
-          if (anchor >= 0) ay = TOP + 6 + wgrid.r[anchor].y - wscroll;
+          if (anchor >= 0) ay = TOP + WEB_PAD + wgrid.r[anchor].y - wscroll;
           else anchor = wsel;
           cfg.wsize = ns + 1;
           cfg_save();
           web_regrid();
-          if (anchor >= 0 && anchor < wgrid.n) { wscroll = TOP + 6 + wgrid.r[anchor].y - ay; wsel = anchor; }
+          if (anchor >= 0 && anchor < wgrid.n) { wscroll = TOP + WEB_PAD + wgrid.r[anchor].y - ay; wsel = anchor; }
           sfx(SFX_TOGGLE);
           static const char *const NM[] = {"Small", "Medium", "Large"};
           say(NM[ns]);
@@ -3667,7 +3668,7 @@ static void draw_web(void) {
   cards_begin(&cards, wgrid.built, anew);
   for (int k = first; k < nposts && k < wgrid.n; k++) {
     Rect rc = wgrid.r[k];
-    float x = rc.x, y = TOP + 6 + rc.y - at, cw = rc.w, ch = rc.h;
+    float x = rc.x, y = TOP + WEB_PAD + rc.y - at, cw = rc.w, ch = rc.h;
     if (y > H) break;
     last = k + 1;
     if (y + ch < TOP - 4) continue;
@@ -3688,8 +3689,7 @@ static void draw_web(void) {
     if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, cw + 2 * g - 6, ch + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
     if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; fr_h = ch + 6; }
     if (t) {
-      if (g > 0) { const float o = on ? 1 : 0; round_exp = 2; draw_cover_round(t, x - g - o, y - g - o, cw + 2 * g + 2 * o, ch + 2 * g + 2 * o, 11.2f * g / 3, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (its edge under the ring)
-      else draw_cover(t, x, y, cw, ch, RGBA(255, 255, 255, 255));
+      draw_cover_lift(t, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on, RGBA(255, 255, 255, 255));
       const float come = pic_in(tray_pic(&web_tray, wslot_of, k)); // (its picture just come: fading up from the loading card)
       if (come < 1) vita2d_draw_rectangle(x - g, y - g, cw + 2 * g, ch + 2 * g, with_alpha(SURF, (int)(255 * (1 - come))));
     } else if (wstate[k] == 3) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No preview"); }
@@ -3741,7 +3741,7 @@ static void draw_web(void) {
     } else if (!in.touching) { // (flung: where it'll stop is known from the start: the cards there are asked for now, none in passing)
       const float land = fminf(fmaxf(wscroll + wscroll_v / 0.06f, 0), max_scroll);
       for (int k = grid_first(&wgrid, land - 8); k < nposts && k < wgrid.n && nw < 48; k++) {
-        if (TOP + 6 + wgrid.r[k].y - land > H) break;
+        if (TOP + WEB_PAD + wgrid.r[k].y - land > H) break;
         if (wstate[k] == 1 || preview_due(k)) wanted[nw++] = k;
       }
     }
@@ -4562,7 +4562,7 @@ static void wv_save_pill_draw(float shown_, float in_) {
   if (pu < 1) { SOFT(1); const float e = cv_out3(pu); for (int k = 0; k < 10; k++) { const float an = k * 0.6283f, d = r + 4 + e * (22 + (k & 1) * 10); circle(cx + cosf(an) * d, cy + sinf(an) * d, 3.2f * (1 - pu), with_alpha(k & 1 ? ACC : TEXT, (int)(230 * (1 - cv_in2(pu))))); } }
 }
 // (what's under a picture while it comes: how much of it there is. In once it's been a moment, out when it's here)
-static void wv_coming(int on) {
+static void wv_coming(int on, float cy) {
   static Spring s; static unsigned from; static float f; static char m[80];
   if (!on) from = 0;
   else if (!from) from = now_at() + 14;
@@ -4579,9 +4579,9 @@ static void wv_coming(int on) {
   if (from && frame_no < from) live();
   if (u <= 0.004f) return;
   // (a striped pill under the middle, up where the eye is, not at the very foot)
-  GROUP(0, 14 * (1 - u), 0.94f + 0.06f * u, W / 2, H / 2 + 51, u);
-  pill_progress(W / 2 - 160, H / 2 + 40, 320, 22, on ? f > 0 ? f : -1 : 1, 255);
-  text_center(W / 2, H / 2 + 88, DIM, 16, m);
+  GROUP(0, 14 * (1 - u), 0.94f + 0.06f * u, W / 2, cy + 51, u);
+  pill_progress(W / 2 - 160, roundf(cy) + 40, 320, 22, on ? f > 0 ? f : -1 : 1, 255);
+  text_center(W / 2, cy + 88, DIM, 16, m);
 }
 static int wv_filmed; // (a video's picture was on the screen in the last frame)
 static struct { int on, dir; float vel; } wv_to; // (the next one, or the one before, to be shown: done as the next frame begins, so this one's drawn whole)
@@ -4781,12 +4781,12 @@ static void draw_webview(void) {
   }
   if (wv_vid && !is_frame) no_picture_note(wv_vid);
   if (dark.x > 0.01f && !is_frame) {
-    GROUP(wv_por ? 0 : go, wv_por ? go : 0, 0.8f + 0.2f * dark.x, W / 2, H / 2, cv_part(dark.x, 0.35f, 1));
-    dot_ring(W / 2, H / 2, 34, 10);
+    GROUP(wv_por ? 0 : go, wv_por ? go : 0, 0.8f + 0.2f * dark.x, W / 2, avail_h / 2, cv_part(dark.x, 0.35f, 1));
+    dot_ring(W / 2, avail_h / 2, 34, 10);
     const float off = follow_from(key_of(23, 1, 1), 0, !lv_net_online(), 0.2f);
-    if (off > 0.01f) text_center(W / 2, H / 2 + 74, with_alpha(DIM, (int)(255 * off)), 16, "Waiting for Wi-Fi\u2026");
+    if (off > 0.01f) text_center(W / 2, avail_h / 2 + 74, with_alpha(DIM, (int)(255 * off)), 16, "Waiting for Wi-Fi\u2026");
   }
-  wv_coming(wv_loading && !isv);
+  wv_coming(wv_loading && !isv, avail_h / 2);
   if (wv_err[0]) {
     static unsigned said, at; if (fresh(&said)) at = now_at();
     const float u = cv_out3(run(at, 16));
@@ -4935,17 +4935,19 @@ static void draw_webview(void) {
     else if (told) snprintf(w, sizeof w, "Buffering %d%%", (int)(near_ * 100));
     const float u = spring(&hold, on, 0.24f, 1, 0.004f), pu = spring(&plate, told, 0.24f, 0.8f, 0.004f);
     if (u > 0.01f && is_frame) {
-      GROUP(0, 0, 0.8f + 0.2f * u, W / 2, H / 2, u);
-      dot_ring_part(W / 2, H / 2, 26, 8, near_);
+      const float cy = avail_h / 2;
+      GROUP(0, 0, 0.8f + 0.2f * u, W / 2, cy, u);
+      dot_ring_part(W / 2, cy, 26, 8, near_);
       if (pu > 0.01f) { // (on a dark plate: read on any picture)
         const float tw = text_w(15, w) + 28;
-        GROUP(0, 8 * (1 - pu), 0.85f + 0.15f * pu, W / 2, H / 2 + 57, cv_01(pu));
-        rrect_round(W / 2 - tw / 2, H / 2 + 43, tw, 28, 14, RGBA(0, 0, 0, 160));
-        text_center(W / 2, H / 2 + 62, TEXT, 15, w);
+        GROUP(0, 8 * (1 - pu), 0.85f + 0.15f * pu, W / 2, cy + 57, cv_01(pu));
+        rrect_round(W / 2 - tw / 2, cy + 43, tw, 28, 14, RGBA(0, 0, 0, 160));
+        text_center(W / 2, cy + 62, TEXT, 15, w);
       }
     }
   }
-  if (cu > 0.01f && wv_vid && !auto_paused) {
+  const float vcu = cu * cv_01(1 - wdetails_y * 2); // (not under its details)
+  if (vcu > 0.01f && wv_vid && !auto_paused) {
     // (its name from its page's address: "/videos/some-title-episode-1" as "Some title episode 1")
     const char *pg = p->page ? p->page : "";
     size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;
@@ -4956,9 +4958,9 @@ static void draw_webview(void) {
     if (vctl_title[0]) vctl_title[0] = (char)toupper((unsigned char)vctl_title[0]);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
     vctl_can_save = 1; vctl_saved = is_saved(p);
-    vctl_draw(wv_vid, cu);
-    if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!vctl_saved) sw_open(); }
+    vctl_draw(wv_vid, vcu);
   }
+  if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!is_saved(p)) sw_open(); }
   if (wv_vid) vctl_flash_draw();
 
   // --- the details, pulled up ---

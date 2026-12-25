@@ -71,9 +71,11 @@ static void draw_bar(void) {
   // (which stays where it is while the pages move and fade behind it. From a page without it, it comes up)
   static unsigned seen, up_at;
   if (fresh(&seen)) up_at = now_at();
-  GROUP_TO(((Group){1, 0, 86 * (1 - cv_out3(run(up_at, 20))), 1}));
+  const float down = 86 * (1 - cv_out3(run(up_at, 20)));
+  GROUP_TO(((Group){1, 0, down, 1}));
   // (tucked: a smaller pill, icons only. Between the two its edges are softened: it shrinks smoothly, not a pixel at a time)
   const float t = chrome_hide, pw = 600 - 300 * t, ph = 62 - 20 * t, px = (W - pw) / 2, py = H - ph - 10 + 4 * t, tw = pw / 4;
+  bar_now = (Pill){px, py + down, pw, ph};
   SOFT(t > 0 && t < 1);
   // dark glass: a soft shadow under it, its body, light along its top
   glow_box(px, py + 4, pw, ph, ph / 2, 12, RGBA(0, 0, 0, 100));

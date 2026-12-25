@@ -400,8 +400,8 @@ start.
 **Saves run in the background**, one after another, up to sixteen waiting, and give way to whatever you
 watch meanwhile; a video can be saved while it still downloads, and what's here of it isn't fetched again.
 A chapter's pages are fetched while the ones before are written. A page that doesn't come is asked for up to
-four times, a few seconds apart, and lost Wi-Fi waited for (two minutes at most); it says when some never
-came, and the same comic saved again fetches just those.
+four times, a few seconds apart, and lost Wi-Fi waited for (two minutes at most); six in a row that never
+came, and it stops asking. It says when some are missing, and the same comic saved again fetches just those.
 
 AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
 

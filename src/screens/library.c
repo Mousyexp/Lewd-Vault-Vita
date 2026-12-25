@@ -541,8 +541,7 @@ static void draw_library(void) {
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
     // (the chosen one: its corners rounded to the outline's, so nothing of it shows outside the ring)
-    if (t) { if (grow > 0) { const float o = on ? 1 : 0; round_exp = 2; draw_cover_round(t, x - grow - o, y - grow - o, cw + 2 * grow + 2 * o, ch + 2 * grow + 2 * o, 11.2f * grow / 3, RGBA(255, 255, 255, 255)); round_exp = 3.5f; } // (a circle's corners, round the same middle as the ring's, its edge under the ring)
-      else draw_cover(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, RGBA(255, 255, 255, 255)); }
+    if (t) draw_cover_lift(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on, RGBA(255, 255, 255, 255));
     else {
       if (tstate[i] == 3) { rrect(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No picture"); }
       else {

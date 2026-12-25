@@ -212,13 +212,13 @@ static void draw_viewer(void) {
     if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
   } else {
     lfly.phase = FLY_NONE; lfly.was = (Place){0};
-    if (big_failed || no_open) text_center(W / 2, H / 2, DIM, 18, "This file can't be shown on the Vita");
-    else spinner(W / 2, H / 2, 24);
+    if (big_failed || no_open) text_center(W / 2, avail_h / 2, DIM, 18, it->path ? "This file can't be shown on the Vita" : "This file isn't on the memory card");
+    else spinner(W / 2, avail_h / 2, 24);
   }
   if (vid && !vid_clip && !is_frame) no_picture_note(vid);
   if (vid && !vid_clip && vc_dim > 0.01f) vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(255 * vc_dim))); // (dimmed by a drag on the left)
-  if (!it->path) text_center(W / 2, (int)avail_h - 30, ACC2, 16, "This file isn't on the memory card (only its thumbnail)");
-  else if (t && no_open) text_center(W / 2, (int)avail_h - 30, ACC2, 16, "The Vita can't play this video");
+  if (t && (!it->path || no_open)) // (over the filmstrip, while that's there)
+    text_center(W / 2, avail_h - 30 - (nshown > 1 && !slideshow ? 72 * cv_01(view_chrome.x) * cv_01(1 - details_y * 4) : 0), ACC2, 16, it->path ? "The Vita can't play this video" : "This file isn't on the memory card (only its thumbnail)");
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   // (only once it's been a moment: one that's there at once never shows it)
   static unsigned waits_from;
@@ -520,15 +520,16 @@ static void draw_viewer(void) {
       text_center(W - 38, 36, with_alpha(TEXT, a), 15, "i");
     }
   }
-  if (chrome && vid && !vid_clip) {
+  const float vcu = cu * cv_01(1 - details_y * 2); // (a video's own controls: not under its details)
+  if (vcu > 0.01f && vid && !vid_clip) {
     const int a = 240;
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : "");
     vctl_can_save = 0;
     vctl_can_lock = 1;
-    vctl_draw(vid, cu);
+    vctl_draw(vid, vcu);
     vctl_can_lock = 0;
-    GROUP(0, 34 * (1 - cu), 1, 0, 0, cu);
+    GROUP(0, 34 * (1 - vcu), 1, 0, 0, vcu);
     uint64_t d = lv_video_duration(vid);
     // the loop's ends, the speed, and what the buttons do
     if (d && ab_a >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_a / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
@@ -540,7 +541,7 @@ static void draw_viewer(void) {
     if (ha > 0) text_center(W / 2, H - 52, with_alpha(DIM, ha), 13, hint);
   }
 
-  if (vid && !vid_clip && is_frame && lv_video_buffering(vid)) dot_ring(W / 2, H / 2, 26, 8); // (a seek taking a moment)
+  if (vid && !vid_clip && is_frame && lv_video_buffering(vid)) dot_ring(W / 2, avail_h / 2, 26, 8); // (a seek taking a moment)
   if (vid && !vid_clip) vctl_flash_draw();
   // --- the filmstrip: the ones either side, to jump to (with the controls; not over a video's bar) ---
   // (a video: the strip rides higher, over its title and bar, sliding up and back down as it goes. It goes along with

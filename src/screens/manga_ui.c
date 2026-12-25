@@ -6,6 +6,7 @@
 
 #define MG_CW 148
 #define MG_CH 210
+#define MG_PAD 14 // (the first row's ring clear of the header)
 #define MG_BIG_W 196 // (a book's own page: its cover there)
 #define MG_BIG_H 278
 #define MG_MAX 900  // (books in a list)
@@ -518,32 +519,35 @@ typedef struct {
   size_t len;
 } MsFeed;
 // (before a save's request: without Wi-Fi it's waited for, two minutes at most, as a video's save does; after that long
-//  without, not again for each page left. And what may be over in a moment is tried again 1, 2 and 4 seconds later)
-static int ms_gone; // (the saving thread's, and its feed's while that runs: one of them asks at a time)
+//  without, not again for each page left. And what may be over in a moment is tried again 1, 2 and 4 seconds later; once
+//  three in a row never came just once more, and after six the site's taken for gone: nothing more is asked for)
+static int ms_gone, ms_miss; // (the saving thread's, and its feed's while that runs: one of them asks at a time)
 static int ms_again(int soon, int t, volatile int *off) { // (soon: what went wrong may be over in a moment; t: tried so far. 1: try, or try again)
-  if (t && (t > 3 || (!soon && t > 1))) return 0; // (not a passing thing: once more)
+  if (ms_miss > 5 || (t && (t > 3 || ((!soon || ms_miss > 2) && t > 1)))) return 0; // (not a passing thing: once more)
   for (int w = t && soon ? 5 << t : 0; w > 0 && !*off && worker_run; w--) sceKernelDelayThread(100000);
   for (int w = 0; !lv_net_online() && !*off && worker_run; w++) { if (ms_gone || w == 1200) { ms_gone = 1; return 0; } sceKernelDelayThread(100000); }
   return !*off && worker_run;
 }
 static int ms_fetch(const MsFeed *f, int k, volatile int *off, uint8_t **b, size_t *n) {
   const char *err = NULL;
-  int ok = 0, soon = 0, w = 0, h = 0;
+  int ok = 0, soon = 0, w = 0, h = 0, t = 0;
   *b = NULL; *n = 0;
-  for (int t = 0; !ok && ms_again(soon, t, off); t++) {
+  for (; !ok && ms_again(soon, t, off); t++) {
     free(*b);
     ok = mg_fetch_page(f->h, f->src, f->urls[k], off, b, n, &err);
     soon = ok || lv_http_passing(f->h);
     ok = ok && pic_ext(*b, *n) && lv_image_size(*b, *n, &w, &h); // (a page of the site's in its place: it has a moment, too)
   }
+  if (t) ms_miss = ok || !soon ? 0 : ms_miss + 1;
   return ok;
 }
 static int ms_get(LvHttp *h, const char *url, uint8_t **b, size_t *n) { // (a list of pages: 1, or 0)
   static volatile int off; // (never)
   const char *err = NULL;
-  int ok = 0;
+  int ok = 0, t = 0;
   *b = NULL; *n = 0;
-  for (int t = 0; !ok && ms_again(lv_http_passing(h), t, &off); t++) { free(*b); ok = mg_get(h, url, b, n, 8u << 20, NULL, &err) == 200; }
+  for (; !ok && ms_again(lv_http_passing(h), t, &off); t++) { free(*b); ok = mg_get(h, url, b, n, 8u << 20, NULL, &err) == 200; }
+  if (t) ms_miss = ok || !lv_http_passing(h) ? 0 : ms_miss + 1;
   return ok;
 }
 static void *ms_feed_main(void *arg) {
@@ -632,7 +636,7 @@ static void *msave_main(void *arg) {
   pin_to_core(1);
   LvHttp *h = lv_http_new();
   lv_http_set_later(h, 1);
-  ms_gone = 0;
+  ms_gone = ms_miss = 0;
   // E-Hentai: every picture page of the gallery (the reader may have seen only the first few)
   if (j->src == MS_EHENTAI && h) {
     lv_strings_free(j->urls, j->n);
@@ -666,8 +670,12 @@ static void *msave_main(void *arg) {
     char url[600];
     if (j->src == MS_MANGADEX) lv_md_pages_url(j->chaps[c].id, url, sizeof url); else lv_ms_url(j->src, j->chaps[c].id, url, sizeof url);
     uint8_t *b = NULL; size_t n = 0;
-    if (ms_get(h, url, &b, &n))
+    for (int t = 0; t < 2 && j->n <= 0; t++) { // (an answer that's no list: the site has a moment)
+      if (t) sceKernelDelayThread(1500 * 1000);
+      free(b);
+      if (!ms_get(h, url, &b, &n)) break;
       j->n = j->src == MS_MANGADEX ? lv_md_parse_pages((char *)b, n, &j->urls) : LV_MSRC[j->src].family == MF_HHAND ? lv_hh_parse_images((char *)b, n, &j->urls) : lv_ms_parse_pages(j->src, (char *)b, &j->urls);
+    }
     free(b);
     msave_series_at = c + 1;
     if (j->n <= 0) { j->n = 0; j->urls = NULL; continue; }
@@ -1480,7 +1488,7 @@ static void draw_manga(void) {
   // the Continue row: the books left part way, from any source (not while searching)
   prog_load();
   const int ncont = !mg.query[0] ? (nprog < 8 ? nprog : 8) : 0, cont_h = ncont ? PC_H + 74 : 0;
-  const float view_h = H - TOP - BAR + 40, max_scroll = fmaxf(0, rows * rowh + 20 + cont_h - view_h);
+  const float view_h = H - TOP - BAR + 40, max_scroll = fmaxf(0, rows * rowh + MG_PAD + 10 + cont_h - view_h);
   const int anew = cards_gen != mg_gen;
   if (anew) { cards_gen = mg_gen; v = 0; glide.on = 0; }
   // moving: a finger, a flick after it, the rear pad, the stick or the D-pad (the chosen one's row glides into sight)
@@ -1565,7 +1573,7 @@ static void draw_manga(void) {
     }
     cards_begin(&cards, (unsigned)mg_moved * 2 + (ncont > 0), anew);
     for (int i = at > cont_h + 10 ? (int)((at - cont_h - 10) / rowh) * cols : 0; i < mg.nbooks; i++) {
-      const float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + 10 + cont_h + (i / cols) * rowh - at;
+      const float x = x0 + (i % cols) * (MG_CW + gap), y = TOP + MG_PAD + cont_h + (i / cols) * rowh - at;
       if (y > H) break;
       if (y + rowh < TOP) continue;
       last = i;
@@ -1588,7 +1596,7 @@ static void draw_manga(void) {
           // (asked for once the list isn't moving fast: covers flown past aren't fetched for nothing)
           if (mg.cstate && mg.cstate[i] == 0 && b->cover[0] && fabsf(v) < 25 && !(in.touching && abs(in.drag_dy) > 25) && !(mg_tray.full_at && frame_no - mg_tray.full_at < 30)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, b->cover); }
         }
-        if (t) draw_cover(t, x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, RGBA(255, 255, 255, (int)(255 * in_)));
+        if (t) draw_cover_lift(t, x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, g / 3, on, RGBA(255, 255, 255, (int)(255 * in_)));
         // (started reading: a ribbon of the accent at its top left, where it was left at its foot)
         const int pk = prog_find(LV_MSRC[mg.src].name, b->id);
         if (pk >= 0) {
@@ -1630,7 +1638,7 @@ static void draw_manga(void) {
     const int waits = !mg.nbooks && mg.loading, off = waits && !online_now();
     const int failed = mg.nbooks && !mg.loading && mg.lerr[0];
     const float a = follow_from(key_of(52, 1, 5), 0, waits && !off && frame_no - load_at > 8, 0.2f), more = follow_from(key_of(52, 2, 5), 0, mg.nbooks && (mg.loading || failed) && last + cols >= mg.nbooks, 0.3f);
-    if (a > 0.01f && (waits || !mg.nbooks)) mg_ghosts(a, TOP + 10 + cont_h);
+    if (a > 0.01f && (waits || !mg.nbooks)) mg_ghosts(a, TOP + MG_PAD + cont_h);
     if (off) { empty_mark("wifi", W / 2, TOP + 92 + cont_h / 2, DIM); text_center(W / 2, TOP + 166 + cont_h / 2, TEXT, 20, "Not connected"); text_center(W / 2, TOP + 192 + cont_h / 2, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
     else if (waits) { spinner(W / 2, pull_ring_y(TOP + 150), 22); again_note(3, -1, TOP + 206, mg_again); }
     else if (!mg.nbooks) {
@@ -1684,7 +1692,7 @@ static void draw_manga(void) {
   // (one opened: its cover goes along, from its card to its place on the book's page)
   if (cont >= 0 && cont < ncont) { const Rect r = on_screen(x0 + cont * (PC_W + 14), TOP + 34 - mg.scroll, PC_W, PC_H); prog_open(cont); if (screen == S_BOOK) book_fly(r, 1); return; }
   if (open_ >= 0 && open_ < mg.nbooks) {
-    const Rect r = on_screen(x0 + (open_ % cols) * (MG_CW + gap), TOP + 10 + cont_h + (open_ / cols) * rowh - mg.scroll, MG_CW, MG_CH);
+    const Rect r = on_screen(x0 + (open_ % cols) * (MG_CW + gap), TOP + MG_PAD + cont_h + (open_ / cols) * rowh - mg.scroll, MG_CW, MG_CH);
     mg.sel = open_; sfx(SFX_SELECT); mg_open_book(open_); book_fly(r, 0); return;
   }
   if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); screen = S_LIBRARY; return; } // (nothing behind it: the Library)

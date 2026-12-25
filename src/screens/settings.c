@@ -357,7 +357,7 @@ static void draw_settings(void) {
   static const char *const SECT[] = {"Appearance", "Playback", "Privacy", "Sync and sources", "Library", "Comics", "App data"};
   static const char *const SECT_ICON[] = {"sec_sliders", "sec_play", "sec_lock", "sec_wifi", "sec_photos", "sec_book", "sec_xmark"}; // (18 px, filled: drawn at their size)
   enum { NORD = sizeof ORDER / sizeof *ORDER };
-  const int rh = 58, hh = 40, top = 112, room = H - BAR - top + 8, PCARD_H = 112;
+  const int rh = 58, hh = 40, top = 112, room = H - BAR - top - 6, PCARD_H = 112; // (the chosen row, its ring too, rests clear of the tab bar)
   float ypos[NORD], total = PCARD_H; // (your card first, above the rows)
   static unsigned set_seen;
   const int came = fresh(&set_seen); // (Settings just opened)

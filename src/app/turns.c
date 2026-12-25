@@ -286,7 +286,9 @@ static void win_end(int turned) {
 // is lifted off, as a phone's lock screen is; the others are gone, and the page comes up out of the background.
 enum { TURN_NONE, TURN_SIDE, TURN_IN, TURN_OUT, TURN_CIRCLE, TURN_CIRCLE_BACK, TURN_LIFT, TURN_THROUGH, TURN_OWN }; // (THROUGH: the loading screen, gone through; OWN: the new page has a way in of its own)
 #define TURN_LONG 20
-static struct { int kind, dir, bar, bare; unsigned at, over; vita2d_texture *old; } turn; // (over: the frame the old page was drawn in last)
+typedef struct { float x, y, w, h; } Pill;
+static Pill bar_now; // (the tab bar's pill, where it was drawn last: tabbar.c)
+static struct { int kind, dir, bar, bare; unsigned at, over; vita2d_texture *old; Pill pill; } turn; // (over: the frame the old page was drawn in last; pill: the bar's in it)
 static int turn_own; // (set before a change of page: the next page has a way in of its own)
 static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_LOCKED; }
 static int page_depth(int s) {
@@ -312,7 +314,7 @@ static void turn_start(int from, int to) {
   else if (!fd && !td && ft_ >= 0 && tt >= 0) {
     // (the Browser's kinds stand side by side too: pictures, videos, comics)
     const int a = ft_ * 4 + (from == S_VIDEOS ? 1 : from == S_MANGA ? 2 : 0), b = tt * 4 + (to == S_VIDEOS ? 1 : to == S_MANGA ? 2 : 0);
-    turn.kind = TURN_SIDE; turn.dir = b > a ? 1 : -1; turn.bar = 1;
+    turn.kind = TURN_SIDE; turn.dir = b > a ? 1 : -1; turn.bar = 1; turn.pill = bar_now;
   } else turn.kind = td < fd ? TURN_OUT : TURN_IN;
   turn.old = grab_rows(0, H);
   turn.at = frame_no > 1 ? frame_no - 1 : 1; // (on its way in its very first frame)
@@ -333,14 +335,26 @@ static Group turn_page(void) {
   }
   return grp;
 }
-// (the old page, all but the tab bar's pill in it, which stays where it is)
-static void turn_picture(float a) {
+// (the old page, d pixels aside by now, all but the tab bar's pill in it, which stays where it is: a hole of its shape,
+//  under the bar. What would show of the hole, its rim and where the page's moving brings it out from under the bar, is
+//  filled with the page beside it, mirrored)
+static void turn_picture(float a, float d) {
+  enum { N = 20, ROW = (N + 1) * 2 };
   const unsigned tint = RGBA(255, 255, 255, (int)(255 * a));
-  if (!turn.bar) { vita2d_draw_texture_tint(turn.old, 0, 0, tint); return; }
-  const int top = H - 88, px = 160;
-  vita2d_draw_texture_tint_part(turn.old, 0, 0, 0, 0, W, top, tint);
-  vita2d_draw_texture_tint_part(turn.old, 0, top, 0, top, px, H - top, tint);
-  vita2d_draw_texture_tint_part(turn.old, W - px, top, W - px, top, px, H - top, tint);
+  const Pill p = turn.pill;
+  const float r = p.h / 2, foot = p.y + p.h;
+  vita2d_texture_vertex *v = turn.bar && r > 0 ? vita2d_pool_memalign(ROW * 4 * sizeof *v, 16) : NULL;
+  if (!v) { vita2d_draw_texture_tint(turn.old, 0, 0, tint); return; }
+  const float a0 = acosf(r / (r + 1)); // (a pixel outside its round ends, which are soft)
+  for (int k = 0; k <= N; k++) {
+    const float an = a0 + (3.1415927f - 2 * a0) * k / N, c = cosf(an), y = p.y + r - (r + 1) * c, out = (r + 1) * sinf(an), l = p.x + r - out, q = p.x + p.w - r + out;
+    const float rim = 3 + 7 * c * c, ml = rim + fmaxf(0, -d), mr = rim + fmaxf(0, d);
+    const float at[8] = {0, l, q, W, l, l + ml, q - mr, q}, of[8] = {0, l, q, W, l, l - ml, q + mr, q};
+    for (int j = 0; j < 8; j++) v[j / 2 * ROW + k * 2 + (j & 1)] = (vita2d_texture_vertex){at[j], y, 0.5f, of[j] / W, y / H};
+  }
+  vita2d_draw_texture_tint_part(turn.old, 0, 0, 0, 0, W, p.y, tint);
+  for (int j = 0; j < 4; j++) vita2d_draw_array_textured(turn.old, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v + j * ROW, ROW, tint);
+  if (foot < H) vita2d_draw_texture_tint_part(turn.old, 0, foot, 0, foot, W, H - foot, tint);
 }
 // The old page outside a circle (back: inside it) about the Library's corner, from which Your stats opens
 static void turn_circle(float r, int back, float a) {
@@ -375,8 +389,9 @@ static void turn_old(void) {
     vita2d_draw_texture(turn.old, 0, 0);
     grad(0, H, W, 36, RGBA(0, 0, 0, 255), 110, 0, 0);
   } else {
-    GROUP(turn.kind == TURN_SIDE ? -turn.dir * 50 * e : 0, 0, turn.kind == TURN_IN ? 1 + 0.04f * e : turn.kind == TURN_THROUGH ? 1 + 0.16f * e : turn.kind == TURN_OUT ? 1 - 0.045f * e : 1, W / 2, H / 2, 1);
-    turn_picture(1 - cv_out3(cv_part(u, 0, 0.8f)));
+    const float d = turn.kind == TURN_SIDE ? -turn.dir * 50 * e : 0;
+    GROUP(d, 0, turn.kind == TURN_IN ? 1 + 0.04f * e : turn.kind == TURN_THROUGH ? 1 + 0.16f * e : turn.kind == TURN_OUT ? 1 - 0.045f * e : 1, W / 2, H / 2, 1);
+    turn_picture(1 - cv_out3(cv_part(u, 0, 0.8f)), d);
   }
   grab_drawn(turn.old);
 }
