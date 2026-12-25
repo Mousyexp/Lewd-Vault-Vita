@@ -55,12 +55,8 @@ jobs:
           docker run --rm -v "$PWD":/w -w /w vitasdk/vitasdk:latest \
             sh -c 'command -v xz >/dev/null || (apt-get update -qq && apt-get install -y -qq xz-utils curl) || apk add --no-cache xz curl; sh tools/build-ffmpeg.sh; chown -R '"$(id -u):$(id -g)"' deps'
       - name: Build the VPK
-        # (Google Drive: the "TVs and Limited Input devices" key, when the repository has one as secrets)
-        env:
-          LEWD_VAULT_GOOGLE_TV_CLIENT_ID: ${{ secrets.LEWD_VAULT_GOOGLE_TV_CLIENT_ID }}
-          LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET: ${{ secrets.LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET }}
         run: |
-          docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" -e LEWD_VAULT_GOOGLE_TV_CLIENT_ID -e LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET vitasdk/vitasdk:latest \
+          docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" vitasdk/vitasdk:latest \
             sh -c 'cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake && cmake --build build -j4'
           cp build/LewdVault.vpk Lewd.Vault.Vita.vpk
           ls -la Lewd.Vault.Vita.vpk

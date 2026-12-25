@@ -15,9 +15,9 @@
 //
 // The key: drive.file lets a key see the files made by its own Google Cloud project, so the Vita needs
 // a client of the PC's project; Google's device sign-in takes only "TVs and Limited Input devices"
-// clients, so it's that kind (docs/GUIDE.md). A build can carry one (LEWD_VAULT_GOOGLE_TV_CLIENT_ID /
-// _SECRET), or it's typed in once. Kept in ux0:data/LWDV00001/drive/: account.txt (the key and the
-// sign-in; never in the vault) and one manifest per vault (each file as it was at the last sync).
+// clients, so it's that kind (docs/GUIDE.md). Everyone puts in their own: no build carries one. Kept in
+// ux0:data/LWDV00001/drive/: account.txt (the key and the sign-in; never in the vault) and one manifest
+// per vault (each file as it was at the last sync).
 // Files deleted here by a sync go to ux0:data/LWDV00001/drive/trash, out of the vault.
 #include "drive.h"
 #include "favmerge.h"
@@ -148,9 +148,6 @@ void drive_load(void) {
     line(f, acct.last, sizeof acct.last);
     fclose(f);
   }
-#if defined(LV_GOOGLE_TV_ID) && defined(LV_GOOGLE_TV_SECRET)
-  if (!acct.id[0]) { snprintf(acct.id, sizeof acct.id, "%s", LV_GOOGLE_TV_ID); snprintf(acct.secret, sizeof acct.secret, "%s", LV_GOOGLE_TV_SECRET); }
-#endif
   // (or a key put on the card by hand: ux0:data/LWDV00001/google.txt, the Client ID then the secret)
   if (!acct.id[0] && (f = fopen("ux0:data/LWDV00001/google.txt", "r"))) {
     line(f, acct.id, sizeof acct.id);

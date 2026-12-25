@@ -20,8 +20,8 @@ so order matters there.
   `vaultsync.rs` (here: `lv_vault_merge_conflicts` in `src/core/vault.c`).
 - **The drawing thread opens no file, starts no connection and waits for no job**; it alone changes the
   loaded vault, holding `vmx`. How threads tell each other things: `docs/GUIDE.md`, "On a real Vita".
-- No secrets in the repository. The Google Drive key is a build-time secret
-  (`LEWD_VAULT_GOOGLE_TV_CLIENT_ID` / `_SECRET`, repository secrets for CI).
+- No secrets in the repository, and none in a build: for Google Drive everyone puts their own Google Cloud
+  key into the app (`docs/GUIDE.md`, "Google Drive"). `tests/run.sh` looks for one that slipped in.
 
 ## Checking your work
 

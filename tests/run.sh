@@ -8,6 +8,10 @@ set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/lv-vita-test"
 fixtures=tests/fixtures
+# Nobody's Google key in the code or in how it's built: everyone puts in their own (docs/GUIDE.md, "Google Drive")
+if grep -rlE '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com|GOCSPX-[A-Za-z0-9_-]{20,}|LV_GOOGLE_TV' AGENTS.md README.md CMakeLists.txt .github src tools docs tests --exclude=run.sh; then
+  echo "A Google key, or a way for one to get into a build: see the files above"; exit 1
+fi
 # build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME
 build() {
   name=$1; shift

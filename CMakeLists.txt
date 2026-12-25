@@ -45,12 +45,6 @@ add_executable(${PROJECT_NAME} src/main.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
 target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
-# Google Drive: a build can carry a "TVs and Limited Input devices" key of the PC's Google Cloud project
-# (CI secrets; never in the repository). Without one, it's typed in once on the Vita.
-if(NOT "$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_ID}" STREQUAL "" AND NOT "$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET}" STREQUAL "")
-  target_compile_definitions(${PROJECT_NAME} PRIVATE
-    LV_GOOGLE_TV_ID="$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_ID}" LV_GOOGLE_TV_SECRET="$ENV{LEWD_VAULT_GOOGLE_TV_CLIENT_SECRET}")
-endif()
 # The app's own FFmpeg (tools/build-ffmpeg.sh: VitaSDK's, with the MP4 reader and VP8 and VP9), when
 # built: MP4s then play through FFmpeg and the H.264 hardware instead of the system player, and WebMs do
 set(LV_FF "${CMAKE_CURRENT_SOURCE_DIR}/deps/ffmpeg")

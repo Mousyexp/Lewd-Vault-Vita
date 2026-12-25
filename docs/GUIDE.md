@@ -501,8 +501,10 @@ sign-in only takes the "TVs and Limited Input devices" type:
 1. [console.cloud.google.com](https://console.cloud.google.com/apis/credentials), the same project as
    the PC's key: **Clients → Create client → TVs and Limited Input devices**.
 2. Type its Client ID and secret on the Vita once, or put them in `ux0:data/LWDV00001/google.txt`
-   (the ID on the first line, the secret on the second). A build can carry one instead
-   (`LEWD_VAULT_GOOGLE_TV_CLIENT_ID` / `_SECRET` when it's built; never in the repository).
+   (the ID on the first line, the secret on the second).
+
+No build carries a key, so everyone who uses this puts in their own: nobody's limits are shared, and there's
+nothing of anybody's to be copied out of the app.
 
 The key and the sign-in stay in `ux0:data/LWDV00001/drive/`, with each vault's manifest (what each file
 was at the last sync); files a sync deletes on the Vita go to `ux0:data/LWDV00001/drive/trash/`. It
