@@ -17,6 +17,13 @@ static int show_pool_on(int item) {
 
 #define NALBUMS 7
 static int resume_of(const LvItem *it); // (slideshow.c)
+static int is_episode_len(double secs);
+// (stopped part way, and an episode: a clip isn't something to go on with. One whose length isn't known yet is
+//  taken for as long as it was watched)
+static int left_episode(int i) {
+  const LvItem *it = &vault.items[i];
+  return vault.hot[i].left && vault.hot[i].kind == LV_VIDEO && is_episode_len(it->duration > 0 ? it->duration : resume_of(it));
+}
 static const char *SIZES[] = {"Small", "Medium", "Large"};
 static const int SIZE_H[] = {120, 168, 220};
 static struct { int nsfw_max, stars_min, album, size; char coll[64]; } lf = {0, 0, 0, 1, ""};
@@ -165,7 +172,7 @@ static int lib_pass(int i) {
     case 3: if (h->kind != LV_VIDEO || it->duration < 300) return 0; break;
     case 4: if (likes_at(h->view) < 2) return 0; break;
     case 5: if (h->quality != 1) return 0; break;
-    case 6: if (!h->left) return 0; break;
+    case 6: if (!left_episode(i)) return 0; break;
   }
   return !lsearch.n || found_of(i);
 }

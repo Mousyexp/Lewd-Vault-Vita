@@ -53,7 +53,7 @@ static void lhero_build(void) {
   if (cfg.lmode == 0 && cat < 0 && !lsearch.n && !selecting && !book_inside && nshown > 6) {
     for (int k = 0; k < nshown && nlhero < 8; k++) {
       const int i = shown[k];
-      if (vault.hot[i].left && vault.hot[i].kind == LV_VIDEO && vault.items[i].path && !is_locked(i)) { lhero_kind[nlhero] = 0; lhero[nlhero++] = i; }
+      if (left_episode(i) && vault.items[i].path && !is_locked(i)) { lhero_kind[nlhero] = 0; lhero[nlhero++] = i; }
     }
   } else if (book_shelf && !book_inside && !lsearch.n && !selecting && book_read && book_count) {
     // (the Comics shelf: the books left part way, to carry on with)

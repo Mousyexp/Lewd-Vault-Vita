@@ -91,7 +91,7 @@ video down to close it: it follows the finger, smaller, and flies back into its 
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
 
-In **All**, a row over the grid: **Continue watching** (videos stopped part way, with how far); it scrolls away with the page, ↑ from the first row goes into it. Pinch the
+In **All**, a row over the grid: **Continue watching** (episodes stopped part way, with how far; no clips); it scrolls away with the page, ↑ from the first row goes into it. Pinch the
 Library with two fingers to make the cards a size bigger or smaller (the three sizes of Filters' Card
 size). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
 
@@ -236,7 +236,8 @@ undo (△); the ones let go go into the vault's `_trash` at the end, after askin
 items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
 screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
 
-**Continue watching**: a video left part-way starts where it stopped. The places are kept in the
+**Continue watching**: a video left part-way starts where it stopped; its row and its smart album have only
+episodes (10 minutes or more, as the Library tells them from clips). The places are kept in the
 vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it carries on across the two.
 
 ## The Browser
