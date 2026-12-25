@@ -274,7 +274,8 @@ static void draw_settings(void) {
   char vtext[16];
   snprintf(vtext, sizeof vtext, "%d%%", text_pct);
   char vstore[48], vplay[160];
-  snprintf(vplay, sizeof vplay, "MP4s: Smooth, the app's own, through the H.264 hardware; System, the Vita's own%s%s", *lv_video_order() ? " \u00b7 here pictures come " : "", lv_video_order());
+  if (*lv_video_order()) snprintf(vplay, sizeof vplay, "Smooth: pictures come %s \u00b7 System: the Vita's own player", lv_video_order()); // (found out by the first MP4)
+  else snprintf(vplay, sizeof vplay, "MP4s: Smooth is the app's own, frame by frame; System is the Vita's own player");
   if (store_state == 0) store_measure();
   if (store_state != 2) snprintf(vstore, sizeof vstore, "Measuring\u2026");
   else { double mb = (store_vault + store_data) / 1048576.0; if (mb >= 1024) snprintf(vstore, sizeof vstore, "%.2f GB", mb / 1024); else snprintf(vstore, sizeof vstore, "%.0f MB", mb); }
