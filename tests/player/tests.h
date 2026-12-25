@@ -581,11 +581,11 @@ static void t_pictures(void) {
   static const struct { const char *name; int nv12; } way[] = {{"a.mov", 3}, {"a.mov", 0}, {"vp9.mkv", 3}};
   for (int m = 0; m < 3; m++) {
     hw_nv12 = way[m].nv12; avc_as.known = 0; fps = 30;
-    const int room_then = room[1];
+    const int room_then = room[1], opens_then = port_opens;
     LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL);
     CHECK(v != NULL, "%s didn't open", way[m].name);
     if (!v) continue;
-    CHECK(v->as < 0 && !port_open, "%s: it has a sound", way[m].name);
+    CHECK(v->as < 0, "%s: it has a sound", way[m].name);
     int64_t at = -1, t0 = vtime;
     int n = 0, last = -1, odd = 0, r = 0, ch = 0;
     while (n < 40 && (r = lv_video_next(v, 500, &at)) > 0) {
@@ -596,6 +596,7 @@ static void t_pictures(void) {
       odd += num != last + 1 || fabs((double)at - pic_ms(num)) > 2;
       last = num; n++;
     }
+    CHECK(port_opens == opens_then, "%s: it took the sound port, which a video opened meanwhile needs", way[m].name);
     CHECK(n == 40 && !odd, "%s: %d pictures (%d), %d not in turn, the last %d", way[m].name, n, r, odd, last);
     CHECK(vtime - t0 < 900000, "%s: 40 pictures took %d ms", way[m].name, (int)((vtime - t0) / 1000));
     lv_video_seek(v, 3000);

@@ -335,7 +335,7 @@ static int hw_picture(SceAvcdecArrayPicture *out, uint32_t last) {
 
 // ---- the sound port: a block begins where the one before ends; handing one over waits until then ----
 typedef struct { int64_t at, media; int loud; } Block; // (when it's heard; the sound's own time in samples, -1 silence, -2 something else; where it gets loud, -1 nowhere)
-static Block *heard; static int nheard, port_open;
+static Block *heard; static int nheard, port_open, port_opens; // (open now; how often it was)
 static int64_t port_free;
 static const void *port_ptr[2]; static uint32_t port_sum[2];
 static uint32_t sum_of(const void *b) { uint32_t s = 0; for (int k = 0; k < GRAIN; k++) s = s * 31 + ((const uint32_t *)b)[k]; return s; }
@@ -353,7 +353,7 @@ static int64_t port_busy_until; static int port_kind; // (another player has the
 int sceAudioOutOpenPort(int type, int len, int freq, int mode) {
   CHECK(len == GRAIN && freq == 48000, "an odd sound port");
   if (type == SCE_AUDIO_OUT_PORT_TYPE_MAIN && (vtime < port_busy_until || port_open)) return (int)0x80260005;
-  port_open++; port_free = 0; port_ptr[0] = port_ptr[1] = NULL; port_kind = type;
+  port_open++; port_opens++; port_free = 0; port_ptr[0] = port_ptr[1] = NULL; port_kind = type;
   return 3;
 }
 int sceAudioOutSetVolume(int port, int ch, int *vol) { return 0; }

@@ -1858,9 +1858,10 @@ static int sw_open(LvVideo *v) {
   pthread_attr_setstacksize(&at, 512 * 1024);
   v->vdec_started = pthread_create(&v->vdec_thread, &at, v->hw ? avc_decode_main : soft_decode_main, v) == 0;
   v->dec_started = v->vdec_started && pthread_create(&v->dec_thread, &at, sw_read_main, v) == 0;
-  v->snd_started = v->dec_started && pthread_create(&v->snd_thread, &at, sw_sound_main, v) == 0;
+  // (only its pictures wanted: no sound thread. It took the one sound port there is, from a video opened meanwhile)
+  v->snd_started = v->dec_started && !v->pictures && pthread_create(&v->snd_thread, &at, sw_sound_main, v) == 0;
   pthread_attr_destroy(&at);
-  return v->snd_started ? 0 : -1; // (all three, or none of it works: the sound's is the clock, and ends the hold)
+  return v->snd_started || (v->dec_started && v->pictures) ? 0 : -1; // (all three, or none of it works: the sound's is the clock, and ends the hold)
 }
 
 // (a thread's end waited for, until `by`: 1 it's over, and gone)
