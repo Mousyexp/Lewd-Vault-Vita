@@ -153,7 +153,7 @@ typedef struct { char **h; int n, *a, *b, *w, own, is_a, is_b; } Heads; // (the 
 typedef struct {
   const LvFoldIn *in;
   Sheet a, b, w; // (ours, theirs, as both were)
-  Log da, db, ea, eb;
+  Log da, db, dw, ea, eb; // (deletions: ours, theirs, those both knew; edits)
   int64_t old;
   int kin, oom;
   unsigned char *taken; // (theirs' rows that are one of ours under another number)
@@ -257,12 +257,17 @@ static int bits_of(const Fold *f, const Sheet *s, int r, int anywhere) {
 // Whether a deletion in the other side's log is about this item, or about another one that had its number: it is when the
 // item was on both sides. Never synced before, two vaults that have the same items are copies of one another
 static int about(const Fold *f, const Sheet *s, int r) {
-  const int rw = row_of(&f->w, get(s, r, ID));
+  const char *id = get(s, r, ID);
+  const int rw = row_of(&f->w, id);
   if (rw >= 0 && same_item(s, r, &f->w, rw)) return 1;
+  if (s == &f->b && smap_get(&f->dw.ids, id) >= 0) return 1; // (both knew of it then: theirs is an older list, put over a newer one)
+  // (one of ours without its file: it came with a list from there, by a sync that ended before its file was here)
+  if (s == &f->a && f->in->file && row_of(&f->b, id) < 0 && !(bits_of(f, s, r, 1) & FOLD_HERE)) return 1;
+  if (f->w.c.nrows) return 0; // (it's known what both had, and this wasn't there)
   const int bits = bits_of(f, s, r, 0);
   // (deleted here, its file's gone from here as well: one that's here came by a sync that ended before the lists were)
   if (bits & FOLD_STEP) return s == &f->a || !(bits & FOLD_HERE);
-  return f->w.c.nrows || f->in->synced ? 0 : f->kin;
+  return f->in->synced ? 0 : f->kin;
 }
 
 // (our item r is in the logs' deletions. One in our own log whose file's here was brought back since, or never was
@@ -281,12 +286,16 @@ static long next_of(const char *state) {
   k = k ? strchr(k, ':') : NULL;
   return k ? strtol(k + 1, NULL, 10) : 0;
 }
+static long top_in(const Sheet *s, long top) {
+  for (int r = 1; r < s->c.nrows; r++) { const long u = number_of(get(s, r, UID)); if (u > top) top = u; }
+  return top;
+}
+static long top_gone(const Log *l, long top) {
+  for (int r = 1; r < l->c.nrows; r++) { const long u = number_of(cell(&l->c, r, l->uid)); if (u > top) top = u; }
+  return top;
+}
 static long top_of(const Fold *f) {
-  long top = f->in->top;
-  const Sheet *s[3] = {&f->a, &f->b, &f->w};
-  for (int k = 0; k < 3; k++) for (int r = 1; r < s[k]->c.nrows; r++) { const long u = number_of(get(s[k], r, UID)); if (u > top) top = u; }
-  const Log *l[2] = {&f->da, &f->db};
-  for (int k = 0; k < 2; k++) for (int r = 1; r < l[k]->c.nrows; r++) { const long u = number_of(cell(&l[k]->c, r, l[k]->uid)); if (u > top) top = u; }
+  long top = top_gone(&f->da, top_gone(&f->db, top_in(&f->a, top_in(&f->b, top_in(&f->w, f->in->top)))));
   const long n[2] = {next_of(f->in->ours[LV_STATE]), next_of(f->in->theirs[LV_STATE])};
   for (int k = 0; k < 2; k++) if (n[k] - 1 > top) top = n[k] - 1;
   return top;
@@ -327,6 +336,7 @@ static int clash(Fold *f, LvFolded *out, int r, int q, long next) { // (our item
   const char *uid = get(&f->a, r, UID), *cat = get(&f->a, r, CATEGORY), *file = get(&f->a, r, FILE_);
   snprintf(m->id, sizeof m->id, "%s", get(&f->a, r, ID));
   snprintf(m->uid, sizeof m->uid, "%s", uid);
+  m->twin = q >= 0;
   if (q >= 0) { snprintf(m->nid, sizeof m->nid, "%s", get(&f->b, q, ID)); snprintf(m->nuid, sizeof m->nuid, "%s", get(&f->b, q, UID)); }
   else { snprintf(m->nuid, sizeof m->nuid, "%06ld", next); snprintf(m->nid, sizeof m->nid, "item-%s", m->nuid); }
   char from[1200], to[1200];
@@ -375,6 +385,13 @@ static int number_taken(const Fold *f, int r) {
   }
   return 0;
 }
+// (below Drive's next number, and it isn't one that was taken there for ours: another device has it, or will have)
+static int number_theirs(const Fold *f, int r) {
+  const long n = number_of(get(&f->a, r, UID));
+  if (n <= 0 || n >= next_of(f->in->theirs[LV_STATE])) return 0;
+  for (int k = 0; k < f->in->nmine; k++) if (n >= f->in->mine[k][0] && n < f->in->mine[k][1]) return 0;
+  return 1;
+}
 static int clashes(Fold *f, LvFolded *out) {
   long next = 0;
   for (int r = 1; r < f->a.c.nrows && !f->oom; r++) {
@@ -386,7 +403,7 @@ static int clashes(Fold *f, LvFolded *out) {
       if (same_item(&f->a, r, &f->b, rb)) continue;
       twin = twin_of(f, r);
       if (twin >= 0) f->taken[twin] = 1;
-    } else if (about(f, &f->a, r) || (deleted_in(&f->db, id, get(&f->a, r, ADDED), f->old) < 0 && !number_taken(f, r))) continue;
+    } else if (about(f, &f->a, r) || (deleted_in(&f->db, id, get(&f->a, r, ADDED), f->old) < 0 && !number_theirs(f, r) && !number_taken(f, r))) continue;
     else if (smap_get(&f->da.ids, id) >= 0 && !(bits_of(f, &f->a, r, 1) & FOLD_HERE)) continue; // (deleted here, its row's still there)
     if (twin < 0 && !next) next = top_of(f) + 1;
     clash(f, out, r, twin, twin < 0 ? next++ : 0);
@@ -395,14 +412,15 @@ static int clashes(Fold *f, LvFolded *out) {
 }
 
 // ---------- index.csv ----------
-static int file_there(const Fold *f, const Sheet *s, int r) { return !f->in->file || (bits_of(f, s, r, 0) & FOLD_THERE); }
+static int file_is(const Fold *f, const Sheet *s, int r) { return !f->in->file || (bits_of(f, s, r, 0) & (FOLD_HERE | FOLD_THERE)); } // (the one the row names, on either side)
 static int helper_gone(const Fold *f, int c, const char *v, const char *uid) { // (what's in the cell stands for a file that neither side has)
   char p[700];
   int slice;
   return !*v || (f->in->file && helper_of(c, v, uid, p, sizeof p, &slice) && !(f->in->file(f->in->u, p, NULL) & (FOLD_HERE | FOLD_THERE)));
 }
-// One detail of an item that both have, and which differs: 1 theirs, 0 ours. v: what it was after the last sync, or NULL
-static int take_theirs(const Fold *f, int c, const char *name, int r, int q, const char *o, const char *t, const char *v, int thumb) {
+// One detail of an item that both have, and which differs: 1 theirs, 0 ours. v: what it was after the last sync, or NULL.
+// thumb, folder: what's been said of the thumbnail and the category already (-1: they don't differ)
+static int take_theirs(const Fold *f, int c, const char *name, int r, int q, const char *o, const char *t, const char *v, int thumb, int folder) {
   const int ours_as_was = v && !strcmp(v, o), theirs_as_was = v && !strcmp(v, t);
   if (c >= 0 && by_hand(c)) {
     if (theirs_as_was) return 0;
@@ -415,9 +433,11 @@ static int take_theirs(const Fold *f, int c, const char *name, int r, int q, con
     if (ours_as_was) return !last || strcmp(last, o) || new_edit(&f->ea, &f->eb, id, name, t);
     return last && !strcmp(last, t);
   }
-  if (c == FILE_) {
-    if (theirs_as_was) return 0;
-    return file_there(f, &f->b, q) && (ours_as_was || !file_there(f, &f->a, r));
+  if (c == FILE_) { // (it's renamed with its category and levels)
+    const int fo = file_is(f, &f->a, r), ft = file_is(f, &f->b, q);
+    if (ft && !fo) return 1;
+    if (theirs_as_was || ours_as_was) return !theirs_as_was;
+    return fo && !ft ? 0 : folder == 1;
   }
   if (c == THUMB || c == PREVIEW || c == STREAM) {
     if (theirs_as_was) return helper_gone(f, c, o, get(&f->a, r, UID)) && *t;
@@ -437,17 +457,18 @@ static void fold_row(Fold *f, LvFolded *out, const signed char *what, int r, int
   if (first < 0) { put_as(f, &f->a.c, r, H->a, H->is_a); return; }
   char **row = new_row(f, H->n);
   if (!row) return;
-  int not_ours = 0, not_theirs = 0, thumb = -1;
+  int not_ours = 0, not_theirs = 0, thumb = -1, folder = -1;
   for (int pass = 0; pass < 2; pass++) for (int k = 0; k < H->n; k++) {
     const int c = what[k];
-    if ((pass == 0) != (c == THUMB)) continue; // (the thumbnail first: its size and colours go with it)
+    if ((pass == 0) != (c == THUMB || c == CATEGORY)) continue; // (the thumbnail first: its size and colours go with it. And the category: so does the file)
     const char *o = cell(&f->a.c, r, H->a[k]), *t = cell(&f->b.c, q, H->b[k]);
     row[k] = (char *)o;
     if (H->a[k] >= 0 && H->b[k] < 0) { not_theirs |= *o != 0; continue; }
     if (H->a[k] < 0) { row[k] = (char *)t; not_ours |= *t != 0; continue; }
     if (!strcmp(o, t)) continue;
-    const int th = take_theirs(f, c, H->h[k], r, q, o, t, rw >= 0 && H->w[k] >= 0 ? cell(&f->w.c, rw, H->w[k]) : NULL, thumb);
+    const int th = take_theirs(f, c, H->h[k], r, q, o, t, rw >= 0 && H->w[k] >= 0 ? cell(&f->w.c, rw, H->w[k]) : NULL, thumb, folder);
     if (c == THUMB) thumb = th;
+    if (c == CATEGORY) folder = th;
     if (th) { row[k] = (char *)t; not_ours = 1; } else not_theirs = 1;
   }
   put_row(f, row, H->n);
@@ -527,6 +548,9 @@ static int vsame(const VSheet *x, int r, const VSheet *y, int q) {
   }
   return 1;
 }
+static int vless(const VSheet *x, int r, const VSheet *y, int q) { // (x counted less than y: counts only go up, so y knows more)
+  return vnum(x, r, V_VIEWS) < vnum(y, q, V_VIEWS) || vnum(x, r, V_LIKES) < vnum(y, q, V_LIKES) || vnum(x, r, V_SECS) < vnum(y, q, V_SECS) - 0.04;
+}
 static int vsheets_same(const VSheet *x, const VSheet *y) {
   if (x->ids.n != y->ids.n) return 0;
   for (int r = 1; r < x->c.nrows; r++) {
@@ -544,12 +568,12 @@ static int fold_views(Fold *f, LvFolded *out) {
   const int rb = vsheet_read(&b, f->in->theirs[LV_VIEWS]);
   if (!res) res = rb;
   int known = 0; // (what they were; not known, the larger counts)
-  if (vsheet_read(&w, f->in->was[1]) != 0) vsheet_free(&w); else known = w.c.nrows > 0 || f->w.c.nrows > 0;
+  if (vsheet_read(&w, f->in->unsure ? NULL : f->in->was[1]) != 0) vsheet_free(&w); else known = !f->in->unsure && (w.c.nrows > 0 || f->w.c.nrows > 0);
   int *here = &out->here[LV_VIEWS], *there = &out->there[LV_VIEWS];
   if (res == 0 && heads(&f->H, &a.c, &b.c, NULL) != 0) res = -1;
   if (res == 0) {
     const Heads *H = &f->H;
-    const int ours_as_was = known && vsheets_same(&a, &w), theirs_as_was = known && vsheets_same(&b, &w);
+    const int ours_as_was = known && vsheets_same(&a, &w), theirs_as_was = known && vsheets_same(&b, &w), items = f->a.c.nrows || f->b.c.nrows;
     list_begin(f);
     put_row(f, H->h, H->n);
     for (int k = 0; k < H->n; k++) { *here |= H->a[k] < 0; *there |= H->b[k] < 0; }
@@ -561,11 +585,11 @@ static int fold_views(Fold *f, LvFolded *out) {
       // (left over from a deleted one that had the number, on either side: it says nothing about this item)
       if (alive && q >= 0 && row_of(&f->b, id) < 0) { *there = 1; q = -1; }
       if (alive && row_of(&f->a, id) < 0) { *here = 1; if (q >= 0) put_as(f, &b.c, q, H->b, H->is_b); continue; }
-      if (!alive && (smap_get(&f->da.ids, id) >= 0 || smap_get(&f->db.ids, id) >= 0)) { *here = 1; *there |= q >= 0; continue; }
+      if (!alive && items) { *here = 1; *there |= q >= 0; continue; } // (nobody's: there's no such item)
       if (q < 0) { put_as(f, &a.c, r, H->a, H->is_a); *there = 1; continue; }
       if (vsame(&a, r, &b, q)) { put_as(f, &a.c, r, H->a, H->is_a); continue; }
-      if (theirs_as_was) { put_as(f, &a.c, r, H->a, H->is_a); *there = 1; continue; }
-      if (ours_as_was) { put_as(f, &b.c, q, H->b, H->is_b); *here = 1; out->counts++; continue; }
+      if (theirs_as_was && !vless(&a, r, &b, q)) { put_as(f, &a.c, r, H->a, H->is_a); *there = 1; continue; }
+      if (ours_as_was && !vless(&b, q, &a, r)) { put_as(f, &b.c, q, H->b, H->is_b); *here = 1; out->counts++; continue; }
       const int v = known ? smap_get(&w.ids, id) : -1, sure = known && (v >= 0 || row_of(&f->w, id) >= 0);
       char **row = new_row(f, H->n);
       if (!row) break;
@@ -589,7 +613,7 @@ static int fold_views(Fold *f, LvFolded *out) {
       const char *id = vget(&b, q, V_ID);
       if (!*id || smap_get(&b.ids, id) != q || smap_get(&a.ids, id) >= 0) continue;
       const int alive = smap_get(&f->alive, id) >= 0;
-      if (alive ? row_of(&f->b, id) < 0 : smap_get(&f->da.ids, id) >= 0 || smap_get(&f->db.ids, id) >= 0) { *there = 1; continue; }
+      if (alive ? row_of(&f->b, id) < 0 : items) { *there = 1; continue; }
       put_as(f, &b.c, q, H->b, H->is_b);
       *here = 1;
       out->counts++;
@@ -706,7 +730,8 @@ int lv_fold(const LvFoldIn *in, LvFolded *out) {
   f->old = cutoff();
   int r[7] = {0};
   r[0] = sheet_read(&f->a, in->ours[LV_INDEX]); r[1] = sheet_read(&f->b, in->theirs[LV_INDEX]);
-  if (sheet_read(&f->w, in->was[0]) != 0) sheet_free(&f->w); // (not known then)
+  if (sheet_read(&f->w, in->was[LV_INDEX]) != 0) sheet_free(&f->w); // (not known then)
+  if (log_read(&f->dw, in->was[LV_DELETED], 0) != 0) { log_free(&f->dw); memset(&f->dw, 0, sizeof f->dw); }
   r[2] = log_read(&f->da, in->ours[LV_DELETED], 0); r[3] = log_read(&f->db, in->theirs[LV_DELETED], 0);
   r[4] = log_read(&f->ea, in->ours[LV_EDITS], 1); r[5] = log_read(&f->eb, in->theirs[LV_EDITS], 1);
   int res = 0;
@@ -737,7 +762,7 @@ int lv_fold(const LvFoldIn *in, LvFolded *out) {
   smap_free(&f->alive);
   heads_free(&f->H);
   sheet_free(&f->a); sheet_free(&f->b); sheet_free(&f->w);
-  log_free(&f->da); log_free(&f->db); log_free(&f->ea); log_free(&f->eb);
+  log_free(&f->da); log_free(&f->db); log_free(&f->dw); log_free(&f->ea); log_free(&f->eb);
   free(f);
   if (res) lv_fold_free(out);
   return res;
@@ -797,6 +822,56 @@ int lv_fold_files(const char *index, int discreet, void (*each)(void *u, const c
   return r0;
 }
 
+long lv_fold_next(const char *state) { return next_of(state); }
+long lv_fold_top(const char *const text[LV_LISTS]) {
+  Sheet s;
+  Log l;
+  long top = 0;
+  if (sheet_read(&s, text[LV_INDEX]) == 0) top = top_in(&s, top);
+  if (log_read(&l, text[LV_DELETED], 0) == 0) top = top_gone(&l, top);
+  sheet_free(&s); log_free(&l);
+  const long next = next_of(text[LV_STATE]);
+  return next - 1 > top ? next - 1 : top;
+}
+int lv_fold_odd(const char *const text[LV_LISTS]) {
+  Sheet s;
+  VSheet v;
+  Log d, e;
+  const int r[4] = {sheet_read(&s, text[LV_INDEX]), vsheet_read(&v, text[LV_VIEWS]), log_read(&d, text[LV_DELETED], 0), log_read(&e, text[LV_EDITS], 1)};
+  sheet_free(&s); vsheet_free(&v); log_free(&d); log_free(&e);
+  int odd = 0;
+  for (int k = 0; k < 4; k++) if (r[k] == -1 || (r[k] && !odd)) odd = r[k];
+  return odd;
+}
+
+int lv_fold_all_in(const char *index, const char *other) {
+  Sheet a, b;
+  const int r1 = sheet_read(&a, index), r2 = sheet_read(&b, other);
+  int r = r1 || r2 ? -1 : 1;
+  for (int k = 1; r > 0 && k < a.c.nrows; k++) { const char *id = get(&a, k, ID); if (*id && row_of(&b, id) < 0) r = 0; }
+  sheet_free(&a); sheet_free(&b);
+  return r;
+}
+int lv_fold_undeleted(const char *ours, const char *merged, char **out) {
+  Log a, b;
+  *out = NULL;
+  int r = log_read(&a, ours, 0), w = 0;
+  const int r2 = log_read(&b, merged, 0);
+  if (!r) r = r2;
+  for (int k = 0; !r && k < a.c.nrows; k++) {
+    if (k && *cell(&a.c, k, a.id) && smap_get(&b.ids, cell(&a.c, k, a.id)) < 0) continue;
+    a.c.rows[w] = a.c.rows[k]; a.c.ncells[w++] = a.c.ncells[k];
+  }
+  if (!r && w < a.c.nrows) {
+    lv_oom = 0;
+    *out = lv_csv_text(a.c.rows, a.c.ncells, w);
+    if (!*out || lv_oom) { free(*out); *out = NULL; r = -1; }
+    lv_oom = 0;
+  }
+  log_free(&a); log_free(&b);
+  return r ? -1 : 0;
+}
+
 // ---------- from one to the next, for the vault in memory ----------
 static int one_more(void **p, int n, size_t size) { // (room for the n+1st: 1, or 0)
   if (*p && (n < 16 || n & (n - 1))) return 1; // (it grows at 16, 32, 64...)
@@ -807,7 +882,7 @@ static int one_more(void **p, int n, size_t size) { // (room for the n+1st: 1, o
 void lv_take_free(LvTake *t) {
   lv_csv_free(&t->from); lv_csv_free(&t->to); lv_csv_free(&t->vfrom); lv_csv_free(&t->vto);
   for (int k = 0; t->path && k < t->nadd; k++) free(t->path[k]);
-  free(t->path); free(t->bytes); free(t->cell); free(t->count); free(t->add); free(t->gone);
+  free(t->path); free(t->bytes); free(t->cell); free(t->count); free(t->add); free(t->gone); free(t->uncount);
   memset(t, 0, sizeof *t);
 }
 int lv_take_make(LvTake *t, const char *from, const char *to, const char *vfrom, const char *vto) {
@@ -847,6 +922,12 @@ int lv_take_make(LvTake *t, const char *from, const char *to, const char *vfrom,
     LvTakeCount *c = PUSH(count, ncount);
     if (c) *c = (LvTakeCount){id, vget(&vb, r, V_UID), vget(&vb, r, V_LAST), vget(&vb, r, V_LASTLIKE), (long long)(vnum(&vb, r, V_VIEWS) - vnum(&va, q, V_VIEWS)),
                               (long long)(vnum(&vb, r, V_LIKES) - vnum(&va, q, V_LIKES)), vnum(&vb, r, V_SECS) - vnum(&va, q, V_SECS)};
+  }
+  for (int r = 1; !bad && r < va.c.nrows; r++) {
+    const char *id = vget(&va, r, V_ID);
+    if (!*id || smap_get(&va.ids, id) != r || smap_get(&vb.ids, id) >= 0) continue;
+    const char **p = PUSH(uncount, nuncount);
+    if (p) *p = id;
   }
 #undef PUSH
   if (!bad && t->nadd) { t->path = calloc((size_t)t->nadd, sizeof *t->path); t->bytes = calloc((size_t)t->nadd, sizeof *t->bytes); bad = !t->path || !t->bytes; }
