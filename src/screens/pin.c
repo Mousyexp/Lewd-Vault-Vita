@@ -246,7 +246,7 @@ static void draw_pin(void) {
   const unsigned RED = RGBA(255, 86, 96, 255), INK = RGBA(20, 12, 16, 255);
   // Side by side, for the Vita's wide screen: the heart, the title and the dots at the left, the pad
   //  (big keys, for a thumb) at the right
-  const float cx = 250, hy = 150, dy0 = 296, dgap = 38, padx = 660, colx = 118, rowy = 114, top = 84;
+  const float cx = 250, hy = 196, ty = hy + 96, dy0 = ty + 50, dgap = 38, padx = 660, colx = 118, rowy = 114, top = 106; // (both in the middle of the screen, or a hair below it)
   pin_make_keys();
   pin_answer();
   const float ok_t = pin_ok_at ? run(pin_ok_at, OPEN) : 0;
@@ -286,9 +286,9 @@ static void draw_pin(void) {
       if (t != now) { was = now && in_t >= 1 ? now : NULL; now = t; at = now_at(); }
       const float u = was ? cv_out3(run(at, 16)) : 1;
       const unsigned tc = red > 0 ? mix_col(TEXT, RED, red) : TEXT;
-      if (u < 1) { GROUP(0, -14 * u, 1, 0, 0, 1 - u); text_center(cx, 246, TEXT, 28, was); }
+      if (u < 1) { GROUP(0, -14 * u, 1, 0, 0, 1 - u); text_center(cx, ty, TEXT, 28, was); }
       GROUP(0, 14 * (1 - u), 1, 0, 0, u);
-      text_center(cx, 246, tc, 28, t);
+      text_center(cx, ty, tc, 28, t);
     }
     // the dots: each pops in when typed, drops away when taken back or wrong; into the heart, one after another, when right
     int nd = pin.len && !(pin_ok_at && n > pin.len) ? pin.len : n > 4 ? n : 4; // (as many as the PIN has; not known: as typed, at least four)

@@ -107,6 +107,8 @@ class Site(socketserver.StreamRequestHandler):
         if what == "short" and rng:
             b = min(b, a + 300000)
         ranged = rng and what not in ("whole", "nosize", "slowwhole")
+        if what == "fromstart" and (a == 0 or t in (2, 3)):  # (all of it, asked for from its start; and twice, in passing, asked for a part)
+            ranged = False
         if not ranged:
             a, b = 0, n
         cut = {"cut": 1 if t <= 3 else 0, "expired": 1, "busy": t == 1, "other": t == 1, "whole": t == 1, "nosize": t == 1, "cookie": t == 1, "dead": 1}.get(what, 0)
@@ -156,7 +158,7 @@ class Site(socketserver.StreamRequestHandler):
             with lock:
                 sent[path] = sent.get(path, 0) + m - a
             a = m
-            if what in ("slow", "once", "one", "mp4", "slowwhole"):
+            if what in ("slow", "once", "one", "mp4", "slowwhole", "fromstart"):
                 time.sleep(0.02)
             if what == "one" and select.select([self.connection], [], [], 0)[0]:  # (let go of)
                 return False

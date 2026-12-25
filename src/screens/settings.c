@@ -332,7 +332,7 @@ static void draw_settings(void) {
     {"Video player", cfg.vsys ? "System" : "Smooth", vplay},
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
     {"Even motion", cfg.uneven ? "Off" : "On", "Videos of 24, 25 or 30 pictures a second kept in step with the screen's 60: no judder in what moves"},
-    {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", "In the Library: every video on the screen moves on its card, or only the chosen one"},
+    {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
   };
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)

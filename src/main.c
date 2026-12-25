@@ -52,6 +52,7 @@
 
 #include "media/image.h"
 #include "media/resize.h"
+#include "media/blocks.h"
 #include "media/sfx.h"
 #include "core/card.h"
 #include "core/lvcrypt.h"

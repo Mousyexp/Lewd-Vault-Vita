@@ -32,7 +32,8 @@ static float frow_x, frow_v; // (where the row is along, and what's left of a fl
 static int sheet_over; // (a sheet's up over the Library: nothing under it is pressed)
 static int frow_on, frow_sel; // (the row chosen with the buttons: ↑ from the row under it)
 static unsigned frow_seen_ver = ~0u;
-static float frow_cw(int k) { return frow_is_video(k) ? 176 : FROW_BIG ? 107 : 70; }
+static float fav_aspect(int k); // (favs.c)
+static float frow_cw(int k) { return frow_is_video(k) ? card_w(FROW_CH, fav_aspect(k), 74, 176) : FROW_BIG ? 107 : 70; }
 // (on the Comics shelf, Continue reading's books are the saved comics' size, with their covers)
 #define LHERO_CW (book_shelf ? 107 : 176)
 #define LHERO_CH (book_shelf ? 151 : 99)

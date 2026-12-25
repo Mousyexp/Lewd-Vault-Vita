@@ -163,13 +163,15 @@ static float fav_scroll, fav_v; // (how far down; what's left of a flick)
 // previews, made to the card's size: app/netpics.c fetches them
 #define FAV_CW 216
 #define FAV_CH 122
+#define FAV_LEAST(h) ((h) * 3 / 4) // (a portrait video's card: at least as wide as this, for a card h high)
+#define FAV_MOST(h) ((h) * 16 / 9)
 #define FAV_BW 140
 #define FAV_BH 200
-typedef struct { char url[600]; int w, h, slot, gen; } FavJob;
+typedef struct { char url[600]; int w, h, shape, slot, gen; } FavJob;
 static FavJob fav_jobs[24];
 static volatile int nfav_jobs;
 static volatile int fav_gen = 1;
-static struct { int slot, gen, h; LvPixels px; } fav_done[16];
+static struct { int slot, gen, h, iw, ih; LvPixels px; } fav_done[16];
 static volatile int nfav_done; // (looked at without the lock: whether there's anything)
 static pthread_mutex_t fvmx = PTHREAD_MUTEX_INITIALIZER;
 static Tray fav_tray = {.fewer = 1};
@@ -180,7 +182,7 @@ static int fav_next(PicAsk *a) { // (the last asked for first)
   pthread_mutex_lock(&fvmx);
   if (nfav_jobs && nfav_done < 8 && (a->url = strdup(fav_jobs[nfav_jobs - 1].url))) { // (none while eight wait to be taken)
     const FavJob *j = &fav_jobs[--nfav_jobs];
-    a->w = j->w; a->h = j->h; a->a = j->slot; a->gen = j->gen;
+    a->w = j->w; a->h = j->h; a->a = j->slot; a->gen = j->gen; a->shape = j->shape; a->least = FAV_LEAST(j->h); a->most = FAV_MOST(j->h);
     got = 1;
   }
   pthread_mutex_unlock(&fvmx);
@@ -189,7 +191,7 @@ static int fav_next(PicAsk *a) { // (the last asked for first)
 static void fav_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&fvmx);
   if (a->gen == fav_gen) {
-    if (nfav_done < 16) { fav_done[nfav_done].slot = a->a; fav_done[nfav_done].gen = a->gen; fav_done[nfav_done].h = a->h; fav_done[nfav_done].px = *px; nfav_done++; px->rgba = NULL; }
+    if (nfav_done < 16) { fav_done[nfav_done].slot = a->a; fav_done[nfav_done].gen = a->gen; fav_done[nfav_done].h = a->h; fav_done[nfav_done].iw = a->shape ? a->iw : 0; fav_done[nfav_done].ih = a->ih; fav_done[nfav_done].px = *px; nfav_done++; px->rgba = NULL; }
     else if (fav_ts[a->a] == 1) fav_ts[a->a] = 0; // (no room to hand it over: asked again later, not left loading for ever)
   }
   pthread_mutex_unlock(&fvmx);
@@ -222,6 +224,15 @@ static void fav_pics_shift(int at, int by) {
   fav_pic[empty] = (PicRef){0}; fav_ts[empty] = 0;
   for (int k = 0; k < FAV_MAX; k++) if (fav_ts[k] == 1) fav_ts[k] = 0;
 }
+// A video's shape, known once its preview's been seen (0: not yet, its card's a landscape one). Looked up anew for them
+// all only when the list changes
+static float fav_shape[FAV_MAX];
+static unsigned fav_shape_ver; // (one more with each that's come to be known)
+static float fav_aspect(int k) {
+  static unsigned ver; static int any;
+  if (!any || ver != favs_ver) { any = 1; ver = favs_ver; for (int j = 0; j < nfavs; j++) fav_shape[j] = favs[j].kind == FAV_VIDEO ? shape_of(favs[j].preview) : 0; fav_shape_ver++; }
+  return k >= 0 && k < nfavs ? fav_shape[k] : 0;
+}
 // One's picture for a card of w x h, or NULL; asked for when it isn't here, or was made for a card of
 // another size (Favourites, the video browser's row and the Library's each have their own)
 static vita2d_texture *fav_tex(int k, int w, int h) {
@@ -233,7 +244,7 @@ static vita2d_texture *fav_tex(int k, int w, int h) {
   if (nfav_jobs < 24) {
     FavJob *j = &fav_jobs[nfav_jobs++];
     snprintf(j->url, sizeof j->url, "%s", favs[k].preview);
-    j->w = w; j->h = h; j->slot = k; j->gen = fav_gen;
+    j->w = w; j->h = h; j->slot = k; j->gen = fav_gen; j->shape = favs[k].kind == FAV_VIDEO;
     fav_ts[k] = 1;
     np_wake(&fav_pics);
   }
@@ -262,6 +273,7 @@ static void fav_take(void) {
       PicRef p = got[k].px.rgba ? tray_keep(&fav_tray, &got[k].px, got[k].h) : (PicRef){0};
       if (p.id) { tray_let(&fav_tray, fav_pic[s]); fav_pic[s] = p; }
       fav_ts[s] = p.id ? 2 : got[k].px.rgba ? 0 : 3;
+      if (got[k].iw > 0 && s < nfavs && !fav_aspect(s)) { fav_shape[s] = (float)got[k].iw / got[k].ih; shape_seen(favs[s].preview, fav_shape[s]); fav_shape_ver++; }
     }
     free(got[k].px.rgba);
   }
@@ -291,6 +303,16 @@ static int upnext_n(void) {
   return nupnext;
 }
 static int upnext_at(int j) { int m = upnext_n(); return j >= 0 && j < m ? upnext_list[j] : -1; }
+// (how wide each card of the row is, and where it begins)
+static int upnext_w(int j) { const int k = upnext_at(j); return k < 0 ? VB_CW : card_w(VB_CH, fav_aspect(k), VB_NARROW, VB_CW); }
+static float upnext_at_x(int j) {
+  static float x[FAV_MAX + 1];
+  static unsigned ver = ~0u, shape = ~0u;
+  const int n = upnext_n();
+  fav_aspect(0);
+  if (ver != favs_ver || shape != fav_shape_ver) { ver = favs_ver; shape = fav_shape_ver; x[0] = 0; for (int k = 0; k < n; k++) x[k + 1] = x[k] + upnext_w(k) + 12; }
+  return x[j < 0 ? 0 : j > n ? n : j];
+}
 static vita2d_texture *upnext_tex(int j, int w, int h) {
   int k = upnext_at(j);
   if (k < 0) return NULL;
@@ -363,7 +385,7 @@ static void fav_play(int at, int offline) {
     p->file = strdup(v->extra[0] ? v->extra : v->page);
     p->page = strdup(v->page); p->source = strdup(""); p->tags = strdup(v->title);
     snprintf(p->ext, sizeof p->ext, "mp4");
-    p->width = 1280; p->height = 720; p->rating = LV_R_EXPLICIT; p->duration = v->length;
+    p->width = 1280; p->height = 720; p->guess = 1; p->rating = LV_R_EXPLICIT; p->duration = v->length;
     p->site1 = site >= 0 ? site + 1 : 0;
     if (!p->preview || !p->sample || !p->file || !p->page || !p->source || !p->tags) { free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); memset(p, 0, sizeof *p); continue; }
     if (list[i] == at) open_at = nposts;
@@ -450,23 +472,47 @@ static void favs_drive_take(void) {
 #define FAV_TOP 64
 #define FAV_PAD 14 // (the first row's ring clear of the header when it's lifted)
 #define FAV_GAP 12
-#define FAV_W(tab) ((tab) ? FAV_BW : FAV_CW)
 #define FAV_H(tab) ((tab) ? FAV_BH : FAV_CH)
 #define FAV_ROW(tab) (FAV_H(tab) + 54)
-#define FAV_COLS(tab) ((W - 24 + FAV_GAP) / (FAV_W(tab) + FAV_GAP))
+// (the tab's list and where each lies: made again only when the favourites, a shape or the tab change. Every card's as
+//  high as the others and as wide as its video's shape; what's left of a row goes between them)
+static int fv_list[FAV_MAX], fv_n;
+static Grid fv_grid;
+static void fav_lay(void) {
+  static int tab = -1; static unsigned ver, shape;
+  fav_aspect(0);
+  if (tab == fav_tab && ver == favs_ver && shape == fav_shape_ver) return;
+  tab = fav_tab; ver = favs_ver; shape = fav_shape_ver;
+  fv_n = fav_list(tab, fv_list);
+  if (!grid_room(&fv_grid, fv_n)) { fv_n = 0; tab = -1; return; }
+  const int h = FAV_H(tab), room = W - 24;
+  int row = 0;
+  for (int k = 0; k < fv_n; row++) {
+    const int from = k;
+    int all = 0;
+    for (; k < fv_n; k++) {
+      const int w = tab ? FAV_BW : card_w(FAV_CH, fav_aspect(fv_list[k]), FAV_LEAST(FAV_CH), FAV_CW);
+      if (k > from && all + FAV_GAP * (k - from) + w > room) break;
+      fv_grid.r[k] = (Rect){0, row * FAV_ROW(tab), w, h}; fv_grid.row[k] = (short)row;
+      all += w;
+    }
+    const float gap = k < fv_n && k - from > 1 ? fminf(2.5f * FAV_GAP, (float)(room - all) / (k - from - 1)) : FAV_GAP;
+    float x = k < fv_n ? (W - all - gap * (k - from - 1)) / 2 : 12;
+    if (tab) x = (W - (room + FAV_GAP) / (FAV_BW + FAV_GAP) * (FAV_BW + FAV_GAP) + FAV_GAP) / 2;
+    for (int j = from; j < k; j++) { fv_grid.r[j].x = floorf(x); x += fv_grid.r[j].w + (tab ? FAV_GAP : gap); }
+  }
+  fv_grid.height = row * FAV_ROW(tab);
+}
 static void draw_favs(void) {
   fav_take();
   if (!favs_loaded) favs_load();
   if (!page_behind) { static unsigned last_in; if (fresh(&last_in) && drive_signed_in() && lv_net_online() && saver_idle()) drive_favs_sync(); } // (opened: Drive's asked)
   // (the background: the frame is cleared to it already)
-  // (the tab's list: made again only when the favourites or the tab change)
-  static int list[FAV_MAX], m, l_tab = -1;
-  static unsigned l_ver = ~0u, built;
   static Cards cards; static int cards_tab = -1;
-  if (l_ver != favs_ver || l_tab != fav_tab) { m = fav_list(fav_tab, list); l_ver = favs_ver; l_tab = fav_tab; built++; }
-  const int comic = fav_tab == 1, cw = FAV_W(comic), ch = FAV_H(comic), cols = FAV_COLS(comic), x0 = (W - (cols * cw + (cols - 1) * FAV_GAP)) / 2, rowh = FAV_ROW(comic), top = FAV_TOP;
-  const int rows = (m + cols - 1) / cols, view = H - top - BAR;
-  const float maxs = fmaxf(0, rows * rowh + 76 - view); // (its last row clear of the buttons at the foot)
+  fav_lay();
+  const Grid *g = &fv_grid;
+  const int m = fv_n, *list = fv_list, comic = fav_tab == 1, ch = FAV_H(comic), rowh = FAV_ROW(comic), top = FAV_TOP, view = H - top - BAR;
+  const float maxs = fmaxf(0, g->height + 76 - view); // (its last row clear of the buttons at the foot)
   if (fav_sel >= m) fav_sel = m ? m - 1 : 0;
   // moving: a finger, a flick after it, the D-pad (the chosen card's row glides into sight)
   static Glide glide;
@@ -476,11 +522,10 @@ static void draw_favs(void) {
   const int was = fav_sel;
   if (in.pressed & SCE_CTRL_RIGHT) { if (fav_sel + 1 < m) fav_sel++; else sfx_bump(); }
   if (in.pressed & SCE_CTRL_LEFT) { if (fav_sel > 0) fav_sel--; else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_DOWN) { if (fav_sel + cols < m) fav_sel += cols; else if (m && fav_sel / cols < rows - 1) fav_sel = m - 1; else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_UP) { if (fav_sel - cols >= 0) fav_sel -= cols; else sfx_bump(); }
+  if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) { const int to = grid_move(g, fav_sel, in.pressed & SCE_CTRL_DOWN ? 1 : -1); if (to != fav_sel) fav_sel = to; else sfx_bump(); }
   if (was != fav_sel) {
     sfx(SFX_TICK);
-    glide_see(&glide, fav_scroll, fav_v, fav_sel / cols * rowh, fav_sel / cols * rowh + rowh + 66, view, maxs);
+    glide_see(&glide, fav_scroll, fav_v, g->r[fav_sel].y, g->r[fav_sel].y + rowh + 66, view, maxs);
   }
   if (in.touching) glide.on = 0;
   if (!glide_run(&glide, &fav_scroll, &fav_v, maxs) && !in.touching) scroll_run(&fav_scroll, &fav_v, maxs);
@@ -488,14 +533,15 @@ static void draw_favs(void) {
   int act = -1;
   {
     const float at = floorf(fav_scroll + 0.5f);
-    float fr_x = 0, fr_y = 0; int ring = 0;
+    float fr_x = 0, fr_y = 0, fr_w = 0; int ring = 0;
     SCROLLED(0, at - fav_scroll);
-    cards_begin(&cards, built, cards_tab != fav_tab);
+    cards_begin(&cards, g->built, cards_tab != fav_tab);
     cards_tab = fav_tab;
-    for (int i = at > 0 ? (int)(at / rowh) * cols : 0; i < m; i++) {
+    for (int i = grid_first(g, at - rowh + ch); i < m; i++) {
       const int k = list[i];
       const Fav *v = &favs[k];
-      const float x = x0 + (i % cols) * (cw + FAV_GAP), y = top + FAV_PAD + (i / cols) * rowh - at;
+      const float x = g->r[i].x, y = top + FAV_PAD + g->r[i].y - at;
+      const int cw = (int)g->r[i].w;
       if (y > H) break;
       if (y + rowh < top) continue;
       vita2d_texture *t = fav_tex(k, cw + 2 * CARD_GROW, ch + 2 * CARD_GROW); // (with what more of it shows while it's lifted)
@@ -520,11 +566,11 @@ static void draw_favs(void) {
       }
       text_fit(x, y + ch + 20, TEXT, 14, v->title[0] ? v->title : v->page, cw);
       text_fit(x, y + ch + 38, FAINT, 12, v->site, cw);
-      if (on) { ring = 1; fr_x = x - 3; fr_y = y - 6; }
+      if (on) { ring = 1; fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; }
       if (hit((int)x, (int)y, cw, ch + 40) && in.tap_y > top && in.tap_y < H - BAR) { fav_sel = i; act = 0; }
     }
     cards_end(&cards);
-    if (ring) focus_ring(fr_x, fr_y, cw + 6, ch + 6);
+    if (ring) focus_ring(fr_x, fr_y, fr_w, ch + 6);
   }
   if (!m) {
     decor_draw(comic ? DEC_SUIT : DEC_BIKINI, W - 120, H - BAR + 6, 280, 255);
@@ -601,7 +647,7 @@ static void draw_favs(void) {
   if (in.pressed & SCE_CTRL_CROSS) act = 0; else if (in.pressed & SCE_CTRL_TRIANGLE) act = 1; else if (in.pressed & SCE_CTRL_SQUARE) act = 2;
   const int k = list[fav_sel];
   if (act == 2) { fav_remove(k); sfx(SFX_DELETE); say("Taken out of Favourites"); }
-  else if (act >= 0) { sfx(act ? SFX_OPEN : SFX_SELECT); if (comic) { const Rect r = on_screen(x0 + (fav_sel % cols) * (cw + FAV_GAP), top + FAV_PAD + (fav_sel / cols) * rowh - fav_scroll, cw, ch); fav_read(k, act); if (screen == S_BOOK) book_fly(r, 0); } else fav_play(k, act); }
+  else if (act >= 0) { sfx(act ? SFX_OPEN : SFX_SELECT); if (comic) { const Rect r = on_screen(g->r[fav_sel].x, top + FAV_PAD + g->r[fav_sel].y - fav_scroll, g->r[fav_sel].w, ch); fav_read(k, act); if (screen == S_BOOK) book_fly(r, 0); } else fav_play(k, act); }
 }
 // ---- the Library's "Favorited" row (screens/library.c) ----
 static unsigned frow_ver(void) { if (!favs_loaded) favs_load(); return favs_ver; }
@@ -641,10 +687,9 @@ static void fav_bring(int k) {
   const int f = fav_of_post(k);
   if (f < 0) return;
   if (wv_back == S_FAVS) {
-    int list[FAV_MAX];
-    const int m = fav_list(fav_tab, list);
-    for (int j = 0; j < m; j++) if (list[j] == f) fav_sel = j;
-    const float y = fav_sel / FAV_COLS(fav_tab) * FAV_ROW(fav_tab);
+    fav_lay();
+    for (int j = 0; j < fv_n; j++) if (fv_list[j] == f) fav_sel = j;
+    const float y = fav_sel < fv_n ? fv_grid.r[fav_sel].y : 0;
     if (y < fav_scroll || y + FAV_ROW(fav_tab) > fav_scroll + H - FAV_TOP - BAR) fav_scroll = fmaxf(0, floorf(y - 40));
     fav_v = 0;
   } else if (wv_back == S_LIBRARY) {

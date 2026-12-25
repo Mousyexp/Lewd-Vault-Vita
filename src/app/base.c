@@ -196,6 +196,19 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
   sceGxmTextureInitLinear(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, 0);
   return t;
 }
+// (one of `side` by `side` in the GPU's own compressed blocks, for media/blocks.h to have filled)
+static vita2d_texture *tex_blocks(SceKernelMemBlockType type, unsigned side) {
+  vita2d_texture *t = calloc(1, sizeof *t);
+  const SceSize n = side * side / 2;
+  void *p = NULL;
+  if (!t) return NULL;
+  t->data_UID = sceKernelAllocMemBlock("lv_blocks", type, n, NULL);
+  if (t->data_UID < 0) { free(t); return NULL; }
+  if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
+  sceGxmTextureInitSwizzled(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR, side, side, 0);
+  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  return t;
+}
 static void make_room(size_t need); // (the parts not on screen let go, if memory is short: below)
 static int (*tex_no_room)(void); // (app/memory.c's release_hidden_now, once there is one; main thread only)
 static vita2d_texture *tex_get(unsigned w, unsigned h, int clear) {

@@ -10,7 +10,7 @@ typedef struct { float x, y, w, h; } Rect;
 typedef struct { Rect *r; short *row; float *shape; int n, cap; float height; unsigned built; } Grid; // (built: one more each time it's laid out)
 static float clamp_aspect(float a) { return !(a > 0) ? 0.75f : a < 0.5f ? 0.5f : a > 2.0f ? 2.0f : a; }
 static float grid_lpad, grid_tpad; // (room kept at the left; and at the top, for the Library's rows over it)
-static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
+static int grid_room(Grid *g, int n) { // (for n cards; 0: there's no memory for them, it's empty)
   g->built++;
   if (n + 1 > g->cap) {
     int cap = n + 64;
@@ -20,10 +20,14 @@ static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
     if (r) g->r = r;
     if (rw) g->row = rw;
     if (sh) g->shape = sh;
-    if (!r || !rw || !sh) { g->n = 0; g->height = 0; return; }
+    if (!r || !rw || !sh) { g->n = 0; g->height = 0; return 0; }
     g->cap = cap;
   }
   g->n = n;
+  return 1;
+}
+static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
+  if (!grid_room(g, n)) return;
   // (a vault of 10,000: each one's shape looked at once, and whole pixels by a cast, everything being positive)
   float *const sh = g->shape;
   for (int j = 0; j < n; j++) sh[j] = clamp_aspect(aspect(j));

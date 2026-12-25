@@ -138,4 +138,6 @@ static void tray_let(Tray *t, PicRef r) { Pic *p = tray_find(t, r); if (p) p->it
 // never stretched for that either
 #define CARD_GROW 4
 static int card_pic_h(float w, float h, float aspect) { return (int)ceilf(fmaxf(h + 2 * CARD_GROW, (w + 2 * CARD_GROW) / aspect) - 0.01f); }
+// (a card in a row of cards all h high: as wide as its picture's shape makes it, from least to most)
+static int card_w(int h, float a, int least, int most) { const int w = a > 0 ? (int)(h * a + 0.5f) : most; return a > 1.6f || w > most ? most : w < least ? least : w; }
 static int card_pic_w(int h, float aspect) { return (int)ceilf(h * aspect - 0.01f); }

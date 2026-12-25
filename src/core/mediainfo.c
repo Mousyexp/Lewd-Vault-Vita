@@ -1,4 +1,4 @@
-// Video lengths from file headers (mediainfo.h): the boxes of an MP4, the elements of a WebM.
+// Video lengths and sizes from file headers (mediainfo.h): the boxes of an MP4, the elements of a WebM.
 #include "mediainfo.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -8,34 +8,75 @@
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint64_t be64(const unsigned char *p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
 
-// --- MP4: moov > mvhd (timescale, duration) ---
-static double mvhd_secs(const unsigned char *p, size_t n) {
-  if (n < 4) return 0;
-  if (p[0] == 1) {
-    if (n < 4 + 8 + 8 + 4 + 8) return 0;
-    uint32_t ts = be32(p + 20);
-    uint64_t d = be64(p + 24);
-    return ts && d != UINT64_MAX ? (double)d / ts : 0;
-  }
-  if (n < 4 + 4 + 4 + 4 + 4) return 0;
-  uint32_t ts = be32(p + 12), d = be32(p + 16);
-  return ts && d != UINT32_MAX ? (double)d / ts : 0;
-}
-static double moov_secs(const unsigned char *p, size_t n) {
-  size_t at = 0;
-  while (at + 8 <= n) {
-    uint64_t sz = be32(p + at);
-    size_t hd = 8;
-    if (sz == 1) { if (at + 16 > n) break; sz = be64(p + at + 8); hd = 16; }
-    else if (sz == 0) sz = n - at;
-    if (sz < hd || sz > n - at) break;
-    if (!memcmp(p + at + 4, "mvhd", 4)) return mvhd_secs(p + at + hd, (size_t)sz - hd);
-    at += (size_t)sz;
-  }
-  return 0;
+// (a few bytes at a time, from wherever they are: the file isn't read whole, and nothing of it is kept)
+typedef struct { LvMediaRead read; void *u; int64_t size; } Src;
+static size_t get(const Src *s, int64_t at, void *b, size_t n) {
+  if (at < 0 || at >= s->size) return 0;
+  if ((int64_t)n > s->size - at) n = (size_t)(s->size - at);
+  const long k = s->read(s->u, at, b, n);
+  return k > 0 ? (size_t)k : 0;
 }
 
-// --- WebM/Matroska: Segment > Info > TimecodeScale, Duration ---
+// --- MP4: moov > mvhd (timescale, duration); moov > trak > tkhd (size, and how it's turned), mdia > hdlr ---
+typedef struct { char is[4]; int64_t body, end; } Box;
+static int box_at(const Src *s, int64_t at, int64_t end, Box *x) {
+  unsigned char h[16];
+  const size_t n = get(s, at, h, 16);
+  if (n < 8 || at + 8 > end) return 0;
+  uint64_t sz = be32(h);
+  int hd = 8;
+  if (sz == 1) { if (n < 16) return 0; sz = be64(h + 8); hd = 16; }
+  else if (sz == 0) sz = (uint64_t)(end - at);
+  if (sz < (uint64_t)hd || sz > (uint64_t)INT64_MAX / 2) return 0;
+  memcpy(x->is, h + 4, 4);
+  x->body = at + hd;
+  x->end = at + (int64_t)sz;
+  return 1;
+}
+static void mvhd(const Src *s, const Box *x, LvMedia *m) {
+  unsigned char b[32];
+  const size_t n = get(s, x->body, b, sizeof b);
+  if (n < 20 || x->end - x->body < (b[0] == 1 ? 32 : 20)) return;
+  const uint32_t ts = b[0] == 1 ? n < 32 ? 0 : be32(b + 20) : be32(b + 12);
+  const uint64_t d = b[0] == 1 ? be64(b + 24) : be32(b + 16);
+  if (ts && d != (b[0] == 1 ? UINT64_MAX : UINT32_MAX)) m->secs = (double)d / ts;
+}
+static void trak(const Src *s, const Box *t, LvMedia *m) {
+  int w = 0, h = 0, video = 0;
+  Box x;
+  for (int64_t at = t->body, k = 0; k < 16 && box_at(s, at, t->end, &x); at = x.end, k++) {
+    if (!memcmp(x.is, "tkhd", 4)) {
+      unsigned char b[96];
+      const size_t n = get(s, x.body, b, sizeof b), o = n && b[0] == 1 ? 12 : 0;
+      if (n < 84 + o || x.end - x.body < (int64_t)(84 + o)) continue;
+      const int turned = !be32(b + 40 + o) && be32(b + 44 + o); // (a quarter turn: a phone held upright)
+      w = (int)(be32(b + 76 + o) >> 16); h = (int)(be32(b + 80 + o) >> 16);
+      if (turned) { const int was = w; w = h; h = was; }
+    } else if (!memcmp(x.is, "mdia", 4)) {
+      Box y;
+      for (int64_t q = x.body, j = 0; j < 8 && box_at(s, q, x.end, &y); q = y.end, j++) {
+        unsigned char b[12];
+        if (!memcmp(y.is, "hdlr", 4)) { video = get(s, y.body, b, 12) == 12 && !memcmp(b + 8, "vide", 4); break; }
+      }
+    }
+  }
+  if (video && w > 0 && h > 0) { m->w = w; m->h = h; }
+}
+static void mp4(const Src *s, LvMedia *m) {
+  Box x, y;
+  int64_t at = 0;
+  for (int k = 0; k < 4096 && box_at(s, at, s->size, &x); at = x.end, k++) {
+    if (memcmp(x.is, "moov", 4)) continue;
+    if (x.end > s->size) x.end = s->size;
+    for (int64_t q = x.body, j = 0; j < 64 && box_at(s, q, x.end, &y); q = y.end, j++) {
+      if (!memcmp(y.is, "mvhd", 4)) mvhd(s, &y, m);
+      else if (!memcmp(y.is, "trak", 4) && !m->w) trak(s, &y, m);
+    }
+    return;
+  }
+}
+
+// --- WebM/Matroska: Segment > Info > TimecodeScale, Duration; Tracks > TrackEntry > Video > its size ---
 static int ebml_id(const unsigned char *p, size_t n, uint32_t *id) {
   if (!n || !p[0]) return 0;
   int len = 1;
@@ -62,90 +103,91 @@ static double read_float(const unsigned char *p, uint64_t n) {
   if (n == 8) { uint64_t u = be64(p); double d; memcpy(&d, &u, 8); return d; }
   return 0;
 }
-static double webm_secs(const unsigned char *p, size_t n) {
-  size_t at = 0;
-  int in_segment = 0;
-  while (at < n) {
+static uint64_t read_uint(const unsigned char *p, uint64_t n) { uint64_t v = 0; for (uint64_t i = 0; i < n && i < 8; i++) v = v << 8 | p[i]; return v; }
+// (one element of those from *at to `end`: its number, and what's in it, from *body on, n bytes)
+static int element(const unsigned char *p, size_t *at, size_t end, uint32_t *id, size_t *body, size_t *n) {
+  uint64_t sz;
+  const int a = *at < end ? ebml_id(p + *at, end - *at, id) : 0, b = a ? ebml_size(p + *at + a, end - *at - a, &sz) : 0;
+  if (!b || sz == UINT64_MAX || sz > end - *at - a - b) return 0;
+  *body = *at + a + b; *n = (size_t)sz;
+  *at = *body + *n;
+  return 1;
+}
+static void webm(const Src *s, LvMedia *m) {
+  static const size_t HEAD = 64 * 1024; // (an element's own bytes at most: neither is ever more than a few hundred)
+  unsigned char h[16];
+  int64_t at = 0, end = s->size;
+  int in_segment = 0, got = 0;
+  for (int k = 0; k < 256 && got != 3; k++) {
     uint32_t id; uint64_t sz;
-    int a = ebml_id(p + at, n - at, &id);
-    if (!a) return 0;
-    int b = ebml_size(p + at + a, n - at - a, &sz);
-    if (!b) return 0;
-    size_t body = at + a + b;
-    if (body > n) return 0;
-    if (id == 0x18538067) { in_segment = 1; at = body; continue; } // (Segment: its children)
-    if (in_segment && id == 0x1549A966) { // (Info)
-      size_t end = sz == UINT64_MAX || sz > n - body ? n : body + (size_t)sz;
+    const size_t n = get(s, at, h, 16);
+    const int a = ebml_id(h, n, &id), b = a ? ebml_size(h + a, n - a, &sz) : 0;
+    if (!b) return;
+    const int64_t body = at + a + b;
+    if (!in_segment && id == 0x18538067) { in_segment = 1; at = body; continue; } // (Segment: its children)
+    if (in_segment && id == 0x1F43B675) return; // (the pictures themselves: both come before them)
+    if (sz == UINT64_MAX || sz > (uint64_t)(end - body)) return; // (one we can't step over)
+    at = body + (int64_t)sz;
+    if (!in_segment || (id != 0x1549A966 && id != 0x1654AE6B) || sz > HEAD || !sz) continue;
+    unsigned char *p = malloc((size_t)sz);
+    if (!p) return;
+    const size_t have = get(s, body, p, (size_t)sz);
+    size_t q = 0, c, cn;
+    uint32_t cid;
+    if (id == 0x1549A966) { // (Info)
       double scale = 1000000, dur = 0;
-      for (size_t q = body; q < end;) {
-        uint32_t cid; uint64_t csz;
-        int ca = ebml_id(p + q, end - q, &cid);
-        if (!ca) break;
-        int cb = ebml_size(p + q + ca, end - q - ca, &csz);
-        if (!cb || csz == UINT64_MAX || csz > end - q - ca - cb) break;
-        const unsigned char *v = p + q + ca + cb;
-        if (cid == 0x2AD7B1 && csz >= 1 && csz <= 8) { uint64_t s = 0; for (uint64_t i = 0; i < csz; i++) s = s << 8 | v[i]; scale = (double)s; }
-        else if (cid == 0x4489) dur = read_float(v, csz);
-        q += ca + cb + (size_t)csz;
+      while (element(p, &q, have, &cid, &c, &cn)) {
+        if (cid == 0x2AD7B1 && cn >= 1 && cn <= 8) scale = (double)read_uint(p + c, cn);
+        else if (cid == 0x4489) dur = read_float(p + c, cn);
       }
-      double secs = dur * scale / 1e9;
-      return secs > 0 && secs < 1e7 ? secs : 0;
+      const double secs = dur * scale / 1e9;
+      if (secs > 0 && secs < 1e7) m->secs = secs;
+      got |= 1;
+    } else { // (Tracks > TrackEntry > Video > PixelWidth, PixelHeight, and what's cut off them)
+      while (element(p, &q, have, &cid, &c, &cn)) {
+        if (cid != 0xAE || m->w) continue;
+        size_t e = c, ec, en;
+        const size_t eend = c + cn;
+        while (element(p, &e, eend, &cid, &ec, &en)) {
+          if (cid != 0xE0) continue;
+          size_t v = ec, vc, vn;
+          const size_t vend = ec + en;
+          int64_t w = 0, hh = 0;
+          while (element(p, &v, vend, &cid, &vc, &vn)) {
+            const int64_t x = (int64_t)(read_uint(p + vc, vn) & 0xFFFFF);
+            if (cid == 0xB0) w += x; else if (cid == 0xBA) hh += x;
+            else if (cid == 0x54CC || cid == 0x54DD) w -= x; else if (cid == 0x54AA || cid == 0x54BB) hh -= x;
+          }
+          if (w > 0 && hh > 0) { m->w = (int)w; m->h = (int)hh; }
+        }
+      }
+      got |= 2;
     }
-    if (sz == UINT64_MAX || sz > n - body) return 0; // (a child we can't step over)
-    at = body + (size_t)sz;
+    free(p);
   }
-  return 0;
 }
 
-double lv_media_duration_mem(const unsigned char *b, size_t n) {
-  if (n >= 4 && be32(b) == 0x1A45DFA3) return webm_secs(b, n);
-  // (MP4: the top boxes; moov found here only if it's in these bytes)
-  size_t at = 0;
-  while (at + 8 <= n) {
-    uint64_t sz = be32(b + at);
-    size_t hd = 8;
-    if (sz == 1) { if (at + 16 > n) break; sz = be64(b + at + 8); hd = 16; }
-    else if (sz == 0) sz = n - at;
-    if (sz < hd) break;
-    if (!memcmp(b + at + 4, "moov", 4)) return sz <= n - at ? moov_secs(b + at + hd, (size_t)sz - hd) : 0;
-    if (sz > n - at) break;
-    at += (size_t)sz;
-  }
-  return 0;
+int lv_media_facts(LvMediaRead read, void *u, int64_t size, LvMedia *m) {
+  const Src s = {read, u, size};
+  unsigned char b[8];
+  memset(m, 0, sizeof *m);
+  if (get(&s, 0, b, 8) < 8) return 0;
+  if (be32(b) == 0x1A45DFA3) webm(&s, m); else mp4(&s, m);
+  if (!(m->secs > 0)) m->secs = 0; // (not a number: not one)
+  if (m->w > 16384 || m->h > 16384) m->w = m->h = 0;
+  return m->secs > 0 || m->w > 0;
 }
 
-double lv_media_duration(const char *path) {
+typedef struct { const unsigned char *b; size_t n; } Mem;
+static long mem_read(void *u, int64_t at, void *b, size_t n) { const Mem *m = u; memcpy(b, m->b + at, n); return (long)n; }
+int lv_media_facts_mem(const unsigned char *b, size_t n, LvMedia *m) { Mem u = {b, n}; return lv_media_facts(mem_read, &u, (int64_t)n, m); }
+static long file_read(void *u, int64_t at, void *b, size_t n) { return fseeko(u, (off_t)at, SEEK_SET) == 0 ? (long)fread(b, 1, n, u) : -1; }
+int lv_media_facts_file(const char *path, LvMedia *m) {
+  memset(m, 0, sizeof *m);
   FILE *f = fopen(path, "rb");
   if (!f) return 0;
-  setvbuf(f, NULL, _IONBF, 0); // (a few small reads, then a big one: straight from the card, not 1 KB at a time)
-  static const size_t HEAD = 256 * 1024;
-  unsigned char buf[16];
-  double secs = 0;
-  if (fread(buf, 1, 8, f) == 8) {
-    if (be32(buf) == 0x1A45DFA3) { // (WebM: the Info is near the start)
-      unsigned char *b = malloc(HEAD);
-      if (b) { rewind(f); size_t n = fread(b, 1, HEAD, f); secs = webm_secs(b, n); free(b); }
-    } else {
-      // MP4: step over the top boxes (mdat can be most of the file) to moov, then read it whole
-      long long at = 0;
-      for (int guard = 0; guard < 64; guard++) {
-        if (fseeko(f, at, SEEK_SET) != 0 || fread(buf, 1, 16, f) < 8) break;
-        uint64_t sz = be32(buf);
-        size_t hd = 8;
-        if (sz == 1) { sz = be64(buf + 8); hd = 16; }
-        if (sz < hd && sz != 0) break;
-        if (!memcmp(buf + 4, "moov", 4)) {
-          if (sz == 0 || sz > 64 * 1024 * 1024) break;
-          unsigned char *m = malloc((size_t)sz - hd);
-          if (m && fseeko(f, at + (long long)hd, SEEK_SET) == 0 && fread(m, 1, (size_t)sz - hd, f) == (size_t)sz - hd) secs = moov_secs(m, (size_t)sz - hd);
-          free(m);
-          break;
-        }
-        if (sz == 0) break;
-        at += (long long)sz;
-      }
-    }
-  }
+  setvbuf(f, NULL, _IONBF, 0); // (a few small reads: straight from the card, not 1 KB at a time)
+  const int ok = fseeko(f, 0, SEEK_END) == 0 && lv_media_facts(file_read, f, (int64_t)ftello(f), m);
   fclose(f);
-  return secs;
+  return ok;
 }

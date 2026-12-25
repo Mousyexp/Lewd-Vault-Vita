@@ -8,20 +8,19 @@ enum { VF_FIT, VF_FILL, VF_ORIG, VF_WIDTH, VF_STRETCH };
 static const char *const VF_NAME[] = {"Fit to screen", "Fill the screen", "Original size", "Fit width", "Stretch to fill"};
 static const char *const VF_SHORT[] = {"Fit", "Fill", "Original", "Width", "Stretch"};
 static const char *const VOR_NAME[] = {"Landscape", "Portrait (tall ones lengthwise)"};
-enum { VO_IFIT, VO_IORIENT, VO_VFIT, VO_VORIENT, VO_N };
-static const char *const VO_ROW[VO_N] = {"Pictures: size", "Pictures: orientation", "Videos: size", "Videos: orientation"};
+enum { VO_IFIT, VO_VFIT, VO_ORIENT, VO_N };
 // (each row's icon a little picture of its choice: how the frame sits, or which way round)
 static const char *const VF_ICON[] = {"vf_fit", "vf_fill", "vf_orig", "vf_width", "vf_stretch"};
 static int *vo_val(int k) {
-  switch (k) { case VO_IFIT: return &cfg.ifit; case VO_IORIENT: return &cfg.iorient; case VO_VFIT: return &cfg.vfit; default: return &cfg.vorient; }
+  return k == VO_IFIT ? &cfg.ifit : k == VO_VFIT ? &cfg.vfit : &cfg.iorient; // (the way round is one choice for both: vorient follows it)
 }
 static int vo_count(int k) { return k == VO_IFIT ? 4 : k == VO_VFIT ? 5 : 2; }
 static const char *vo_icon(int k) {
   int v = *vo_val(k);
-  if (k == VO_IORIENT || k == VO_VORIENT) return v ? "vo_port" : "vo_land";
+  if (k == VO_ORIENT) return v ? "vo_port" : "vo_land";
   return VF_ICON[v >= 0 && v < 5 ? v : 0];
 }
-static const char *vo_text(int k) { int v = *vo_val(k); return k == VO_IORIENT || k == VO_VORIENT ? VOR_NAME[v] : VF_NAME[v]; }
+static const char *vo_text(int k) { int v = *vo_val(k); return k == VO_ORIENT ? VOR_NAME[v] : VF_NAME[v]; }
 
 // (what the full view shows now: a video's frame or a picture)
 static int view_mode(int video) { return video ? cfg.vfit : cfg.ifit; }
@@ -98,10 +97,20 @@ static float view_dx(int por, float dx, float dy) { return por ? dy : dx; }
 static float view_dy(int por, float dx, float dy) { return por ? -dx : dy; }
 
 // ----- the panel -----
-static int vo_open, vo_sel;
-static void view_options_open(int video) { vo_open = 1; vo_sel = video ? VO_VFIT : VO_IFIT; sfx(SFX_OPEN); }
+// (its rows are what goes for the one shown: over a video a video's size, over a picture a picture's; in
+//  Settings both. All of them were always there, and two alike in the player looked like the same one twice)
+static int vo_open, vo_sel, vo_rows[VO_N], vo_nrows; // (vo_sel: which of vo_rows)
+static void view_options_open(int video) {
+  const int all = screen == S_SETTINGS;
+  vo_nrows = 0;
+  if (all || !video) vo_rows[vo_nrows++] = VO_IFIT;
+  if (all || video) vo_rows[vo_nrows++] = VO_VFIT;
+  vo_rows[vo_nrows++] = VO_ORIENT;
+  vo_open = 1; vo_sel = 0; sfx(SFX_OPEN);
+}
+static const char *vo_name(int k) { return k == VO_ORIENT ? "Orientation" : vo_nrows < VO_N ? "Size" : k == VO_IFIT ? "Pictures: size" : "Videos: size"; }
 static void draw_view_options(void) {
-  const int w = 560, rh = 60, x = (W - w) / 2, h = VO_N * rh + 70, y = (H - h) / 2;
+  const int w = 560, rh = 60, x = (W - w) / 2, h = vo_nrows * rh + 70, y = (H - h) / 2;
   WINDOW(90, GO_BACK, x, y, w, h);
   if (screen == S_SETTINGS) popup_alone(110, win_up); else popup_dim(160, win_up);
   rrect(x, y, w, h, 22, SURF);
@@ -115,15 +124,15 @@ static void draw_view_options(void) {
     SOFT(1);
     rrect(x + 10, ly, w - 20, rh - 6, 14, SURF2);
   }
-  for (int k = 0; k < VO_N; k++) {
+  for (int k = 0; k < vo_nrows; k++) {
     int ry = y + 58 + k * rh, on = k == vo_sel;
     int cy = ry + (rh - 6) / 2;
     const float lit = follow_from(key_of(18, 2, k), 0, on, 0.3f), in_ = win_item(k), ch = k == set_k ? run(set_at, 16) : 1;
     GROUP(0, 16 * (1 - in_), 1, 0, 0, in_);
     rrect(x + 22, cy - 16, 32, 32, 10, mix_col4(with_alpha(ACC, 45), ACC, lit));
-    icon_pop(vo_icon(k), x + 38, cy, ch < 1 ? pop_sc_at(set_at) : 1, mix_col(ACC, RGBA(20, 12, 16, 255), lit));
-    text(x + 68, cy + 6, TEXT, 17, VO_ROW[k]);
-    const char *v = vo_text(k);
+    icon_pop(vo_icon(vo_rows[k]), x + 38, cy, ch < 1 ? pop_sc_at(set_at) : 1, mix_col(ACC, RGBA(20, 12, 16, 255), lit));
+    text(x + 68, cy + 6, TEXT, 17, vo_name(vo_rows[k]));
+    const char *v = vo_text(vo_rows[k]);
     { GROUP(set_d * 22 * (1 - cv_out3(ch)), 0, 1, 0, 0, cv_out2(ch)); text(x + w - 54 - text_w(16, v), cy + 6, ACC, 16, v); }
     { GROUP(set_d > 0 ? 5 * cv_bump(ch) : 0, 0, 1, 0, 0, 1); text(x + w - 40, cy + 7, on ? ACC : FAINT, 20, "›"); }
     if (on) focus_ring(x + 10, ry, w - 20, rh - 6);
@@ -131,16 +140,14 @@ static void draw_view_options(void) {
   }
   win_done(22);
   if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) sfx(SFX_TICK);
-  if (in.pressed & SCE_CTRL_DOWN) vo_sel = (vo_sel + 1) % VO_N;
-  if (in.pressed & SCE_CTRL_UP) vo_sel = (vo_sel + VO_N - 1) % VO_N;
+  if (in.pressed & SCE_CTRL_DOWN) vo_sel = (vo_sel + 1) % vo_nrows;
+  if (in.pressed & SCE_CTRL_UP) vo_sel = (vo_sel + vo_nrows - 1) % vo_nrows;
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_CROSS)) d = 1;
   if (in.pressed & SCE_CTRL_LEFT) d = -1;
   if (d) {
-    int *v = vo_val(vo_sel), n = vo_count(vo_sel); *v = (*v + d + n) % n; sfx(SFX_TOGGLE);
+    int *v = vo_val(vo_rows[vo_sel]), n = vo_count(vo_rows[vo_sel]); *v = (*v + d + n) % n; sfx(SFX_TOGGLE);
     set_at = now_at(); set_k = vo_sel; set_d = d;
-    // (the way round is one choice for both: set on the pictures' row, a video stayed as it was and it
-    //  looked as if nothing happened)
-    if (vo_sel == VO_IORIENT || vo_sel == VO_VORIENT) cfg.iorient = cfg.vorient = *v;
+    if (vo_rows[vo_sel] == VO_ORIENT) cfg.vorient = cfg.iorient;
     cfg_save();
   }
   if ((in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) || (in.tap && (in.tap_x < x || in.tap_x > x + w || in.tap_y < y || in.tap_y > y + h))) { sfx(SFX_CLOSE); vo_open = 0; }

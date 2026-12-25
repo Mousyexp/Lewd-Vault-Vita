@@ -8,6 +8,8 @@ typedef struct NetPics NetPics;
 typedef struct {
   char *url;            // (malloc'd)
   int w, h;             // (as big as it's drawn: decode_exact)
+  int shape, iw, ih;    // (its own shape's wanted, whatever w x h says: as high, and as wide as that makes it. And what it was, 0: not known)
+  int least, most;      // (that wide at least, and at most; 0: as clamp_aspect has it)
   int kind, a, b, c, gen; // (the page's own: which one it is)
   const NetPics *of;
   volatile int cancel;
@@ -94,11 +96,77 @@ static int pics_from(int from, char *url, size_t cap) {
 }
 
 static void np_over(PicAsk *p, LvPixels *px) { p->of->here(p, px); free(p->url); memset(p, 0, sizeof *p); }
+// The shapes of previews seen, by their address: the favourites and the lists keep none of their own. (the drawing
+// thread's)
+static struct { uintptr_t key; float a; } shapes[1024];
+static float shape_of(const char *url) { // (0: not seen yet)
+  const uintptr_t key = url && url[0] ? addr_key(url) : 0;
+  for (int k = 0; key && k < 4; k++) if (shapes[(key + k) & 1023].key == key) return shapes[(key + k) & 1023].a;
+  return 0;
+}
+static void shape_seen(const char *url, float a) {
+  static unsigned turn;
+  const uintptr_t key = url && url[0] ? addr_key(url) : 0;
+  if (!key || !(a > 0)) return;
+  int to = -1;
+  for (int k = 0; k < 4; k++) { const uintptr_t is = shapes[(key + k) & 1023].key; if (is == key) { to = k; break; } if (!is && to < 0) to = k; }
+  if (to < 0) to = turn++ & 3;
+  shapes[(key + to) & 1023].key = key; shapes[(key + to) & 1023].a = a;
+}
+// A portrait video's preview is often a landscape picture, with the video in its middle and black, or the same picture
+// blurred, at its sides. How many columns at each side aren't the video's: 0, it's all of it. Told by both sides
+// being as wide, reaching all the way down, and either black or far smoother than the middle, up to a sharp edge.
+static int side_bars(const LvPixels *px) {
+  enum { MOST = 640 };
+  const int w = px->w, h = px->h;
+  static const int R = 2;
+  int dark[MOST], rough[MOST], edge[MOST];
+  if (w < 64 || h < 48 || w > MOST || w * 10 < h * 11) return 0;
+#define LUM(x, y) (px->rgba[((size_t)(y) * w + (x)) * 4] * 2 + px->rgba[((size_t)(y) * w + (x)) * 4 + 1] * 5 + px->rgba[((size_t)(y) * w + (x)) * 4 + 2])
+  for (int x = 0; x < w; x++) {
+    int most = 0, sum = 0, step = 0, n = 0;
+    for (int y = R; y + R < h; y += 2, n++) {
+      const int l = LUM(x, y);
+      if (l > most) most = l;
+      sum += abs(LUM(x, y + 1) - LUM(x, y - 1));
+      if (x) step += abs(l - LUM(x - 1, y));
+    }
+    dark[x] = most; rough[x] = sum / n; edge[x] = x ? step / n : 0;
+  }
+#undef LUM
+  // (black: every pixel of the column, but for what JPEG adds)
+  int a = 0, b = 0;
+  while (a < w / 2 && dark[a] < 34 * 8) a++;
+  while (b < w / 2 && dark[w - 1 - b] < 34 * 8) b++;
+  if (a >= w / 8 && b >= w / 8 && abs(a - b) <= w / 40 + 2) return (a > b ? a : b) + 1;
+  // (blurred: the sharpest edge in each half, at the same place from its side, the sides smooth and the middle not)
+  int l = 0, r = 0;
+  for (int x = w / 8; x < w / 2 - w / 12; x++) { if (edge[x] > edge[l]) l = x; if (edge[w - x] > edge[r]) r = w - x; }
+  if (!l || !r || abs(l - (w - r)) > w / 60 + 2) return 0;
+  long side = 0, middle = 0, calm = 0;
+  for (int x = 1; x < l - 1; x++) { side += rough[x] + rough[w - 1 - x]; calm += edge[x] + edge[w - x]; }
+  for (int x = l + 2; x < r - 2; x++) middle += rough[x];
+  side /= 2 * (l - 2); calm /= 2 * (l - 2); middle /= r - l - 4;
+  return edge[l] > 5 * calm + 48 && edge[r] > 5 * calm + 48 && middle > 3 * side + 16 ? (l > w - r ? l : w - r) + 1 : 0;
+}
+static void own_shape(PicAsk *p, const uint8_t *b, size_t n) { // (before it's decoded)
+  if (!p->shape || !pic_size(b, n, &p->iw, &p->ih) || p->iw <= 0 || p->ih <= 0) { p->iw = p->ih = 0; return; }
+  p->w = p->most ? card_w(p->h, (float)p->iw / p->ih, p->least, p->most) : card_pic_w(p->h, clamp_aspect((float)p->iw / p->ih));
+}
+static void own_bars(PicAsk *p, LvPixels *px) { // (and after)
+  const int cut = p->iw > p->ih ? side_bars(px) : 0, w = px->w - 2 * cut;
+  if (cut <= 0 || w < px->h / 4) return;
+  for (int y = 0; y < px->h; y++) memmove(px->rgba + (size_t)y * w * 4, px->rgba + ((size_t)y * px->w + cut) * 4, (size_t)w * 4);
+  px->w = w; p->iw = w; p->ih = px->h;
+}
 // (its bytes: made into a picture and handed over. The copy on the card after that, nobody waits for it)
 static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   LvPixels px = {0};
+  p->iw = p->ih = 0;
+  if (b) own_shape(p, b, n);
   const int ok = b && decode_exact(b, n, p->w, p->h, &px) == 0;
-  if (!ok) px.rgba = NULL;
+  if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
+  else if (p->iw) own_bars(p, &px);
   char *url = p->url;
   p->url = NULL;
   np_over(p, &px);

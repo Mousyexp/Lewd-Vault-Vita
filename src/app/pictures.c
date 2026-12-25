@@ -187,8 +187,9 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   float a = pic_aspect(it);
   t->h = want_h > 0 ? want_h : THUMB_H; t->w = card_pic_w(t->h, a);
   t->kh = kept_h(t->h); t->kw = card_pic_w(t->kh ? t->kh : t->h, a);
-  char end[20];
-  snprintf(end, sizeof end, "-h%d.jpg", t->kh);
+  char end[32];
+  if (is_video(it)) snprintf(end, sizeof end, "-h%dw%d.jpg", t->kh, t->kw); // (its shape may turn out another: dur_fill_tick)
+  else snprintf(end, sizeof end, "-h%d.jpg", t->kh);
   t->kept = lv_keep_name(vault.root, it->thumb, it->id);
   lv_keep_path(&CARDS, t->kept, end, t->cp, sizeof t->cp);
   t->moving = is_video(it) || is_gif(it);

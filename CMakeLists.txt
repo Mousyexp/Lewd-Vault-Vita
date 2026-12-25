@@ -41,7 +41,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--al
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
   src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/pcsync.c src/core/drive.c src/core/mediainfo.c src/core/cond.c
-  src/core/card.c src/core/threads.c src/media/image.c src/media/resize.c src/media/video.c src/media/vmem.c src/media/stream.c src/media/sfx.c
+  src/core/card.c src/core/threads.c src/media/image.c src/media/resize.c src/media/blocks.c src/media/video.c src/media/vmem.c src/media/stream.c src/media/sfx.c src/media/quiet.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
 target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
@@ -71,6 +71,7 @@ target_link_libraries(${PROJECT_NAME}
   SceTouch_stub ScePower_stub SceAppUtil_stub SceCommonDialog_stub SceIme_stub ScePgf_stub
   SceLibKernel_stub SceKernelThreadMgr_stub SceRtc_stub SceAppMgr_stub SceLiveArea_stub
   SceShellSvc_stub SceNet_stub SceNetCtl_stub SceKernelModulemgr_stub SceIofilemgr_stub SceSysmem_stub SceProcessmgr_stub SceKernelDmacMgr_stub
+  SceAVConfig_stub_weak SceRegistryMgr_stub_weak
 )
 
 vita_create_self(eboot.bin ${PROJECT_NAME} UNSAFE)

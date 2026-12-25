@@ -114,6 +114,11 @@ static void hot_page(LvVault *v, int i) {
   v->news++;
 }
 static uint8_t in_byte(int x) { return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); }
+static void hot_shape(LvVault *v, int i) {
+  const LvItem *it = &v->items[i];
+  const int64_t shape = it->width > 0 && it->height > 0 ? it->width * (int64_t)4096 / it->height : 0;
+  v->hot[i].shape = (uint16_t)(shape > 65535 ? 65535 : shape);
+}
 static void hot_of(LvVault *v, int i, int cat) {
   const LvItem *it = &v->items[i];
   LvHot *h = &v->hot[i];
@@ -121,8 +126,7 @@ static void hot_of(LvVault *v, int i, int cat) {
   h->added = lv_time_key(it->added, 14);
   h->src = it->source && it->source[0] ? lv_hash64(it->source) : 0;
   h->view = it->view;
-  const int64_t shape = it->width > 0 && it->height > 0 ? it->width * (int64_t)4096 / it->height : 0;
-  h->shape = (uint16_t)(shape > 65535 ? 65535 : shape);
+  hot_shape(v, i);
   h->kind = !strcmp(it->kind, "video") ? LV_VIDEO : !strcmp(it->kind, "gif") ? LV_GIF : LV_IMAGE;
   h->quality = in_byte(it->quality); h->nsfw = in_byte(it->nsfw);
   hot_page(v, i);
@@ -1321,6 +1325,8 @@ int lv_item_set(LvVault *v, int i, const char *column, const char *value) {
   else if (!strcmp(column, "original_name")) it->name = x;
   else if (!strcmp(column, "nsfw")) { it->nsfw = (int)int_of(x); v->hot[i].nsfw = in_byte(it->nsfw); }
   else if (!strcmp(column, "duration")) it->duration = strtod(x, NULL);
+  else if (!strcmp(column, "width")) { it->width = (int)int_of(x); hot_shape(v, i); }
+  else if (!strcmp(column, "height")) { it->height = (int)int_of(x); hot_shape(v, i); }
   else if (!strcmp(column, "quality")) { it->quality = (int)int_of(x); v->hot[i].quality = in_byte(it->quality); }
   if (!strcmp(column, "category") || !strcmp(column, "tags") || !strncmp(column, "collection", 10) || !strcmp(column, "original_name")) hot_page(v, i);
   v->index_dirty = 1;

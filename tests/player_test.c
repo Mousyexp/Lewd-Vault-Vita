@@ -349,6 +349,9 @@ static int64_t media_of(const int16_t *b) {
   return -2;
 }
 static int loud_at(const int16_t *b) { for (int k = 0; k < GRAIN; k++) if (abs(b[k * 2]) > 3000) return k; return -1; }
+int quiet_now; // (the Vita turned all the way down)
+int lv_quiet(void) { return quiet_now; }
+void lv_quiet_look(void) {}
 static int64_t port_busy_until; static int port_kind; // (another player has the one there is of the first kind)
 int sceAudioOutOpenPort(int type, int len, int freq, int mode) {
   CHECK(len == GRAIN && freq == 48000, "an odd sound port");

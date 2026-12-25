@@ -35,6 +35,12 @@ f -f lavfi -i "$(pic 30 12)" -f lavfi -i "color=s=338x60:r=30:d=12,noise=alls=70
 beep() { echo "aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t,1),0.1)':s=$1:d=20"; } # (a beep every second)
 f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 44100)" $x264 -g 60 -c:a aac -b:a 128k -movflags +faststart "$d/beeps.mp4" &
 f -f lavfi -i "$(pic 30 20)" -f lavfi -i "$(beep 48000)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 60 -c:a libopus -b:a 96k "$d/beeps.webm" &
+# (as big as they come: noise under the bars)
+noisy() { f -f lavfi -i "$(pic 30 20)" -f lavfi -i "color=s=338x60:r=30:d=20,noise=alls=70:allf=t,format=yuv420p" -f lavfi -i "$(beep 48000)" -filter_complex "[0][1]overlay=0:120" -map 2:a "$@"; }
+# (in fragments, as streaming sites cut them: with no table of them all, and with one at its start.)
+noisy $x264 -g 60 -c:a aac -b:a 128k -movflags frag_keyframe+empty_moov+default_base_moof "$d/frag.mp4" &
+noisy $x264 -g 60 -c:a aac -b:a 128k -movflags frag_keyframe+empty_moov+default_base_moof+global_sidx "$d/sidx.mp4" &
+wait
 f -f lavfi -i "$(pic 60 50 52:16)" -f lavfi -i "$(snd 50)" $x264 -g 120 $pcm "$d/long60.mov" &
 f -f lavfi -i "$(pic 30 6)" -f lavfi -i "$(snd 6)" $x264 -refs 9 -g 60 $pcm "$d/refs9.mov" & # (looks back at up to nine pictures)
 f -f lavfi -i "$(pic 30 2)" -f lavfi -i "$(snd 2)" $x264 -pix_fmt yuv420p10le -g 60 $pcm "$d/ten.mov" & # (ten bits a colour)

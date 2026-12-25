@@ -65,6 +65,7 @@ typedef struct {
   char *preview, *sample, *file, *page, *source, *tags; // (malloc'd)
   char ext[8];
   int width, height, score;
+  int guess;    // (1: the site doesn't say its size, the one here is made up: the preview, or the video itself, tells it)
   int rating; // one of LV_R_*
   int duration; // seconds, where the site says (its videos); 0 unknown
   int pv_alt;   // (its preview wasn't to be had: its sample's shown small instead, 1, or its file, 2)

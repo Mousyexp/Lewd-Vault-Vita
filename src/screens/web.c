@@ -567,6 +567,7 @@ static int web_next(PicAsk *a) {
     // (the address copied whole: signed CDN links run past a fixed buffer, and cut short never loaded)
     if (!(a->url = strdup(preview_addr(&posts[p], posts[p].pv_alt)))) { wstate[p] = 0; break; } // (asked again later)
     a->a = p; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p));
+    a->shape = posts[p].guess || posts[p].width <= 0 || posts[p].height <= 0; // (its site doesn't say its size: its preview does, and may have bars at its sides to cut)
     got = 1;
   }
   pthread_mutex_unlock(&wmx);
@@ -575,7 +576,7 @@ static int web_next(PicAsk *a) {
 static void web_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&wmx);
   if (a->gen == wgen && a->a < nposts) {
-    if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; wdone[nwdone++] = d; px->rgba = NULL; }
+    if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; if (a->shape) { d.w = a->iw; d.h = a->ih; } wdone[nwdone++] = d; px->rgba = NULL; }
     else wstate[a->a] = px->rgba || preview_other(&posts[a->a]) ? 0 : 3;
   }
   pthread_mutex_unlock(&wmx);
@@ -716,28 +717,7 @@ static LvWant video_want(const LvPost *p, int *kind) {
 }
 
 // The save's files, written here on the save thread: the vault is locked only while it's touched.
-// An MP4's length from its header (moov › mvhd: its time scale and duration), 0 when not found
-static double mp4_seconds(int slot, SceUID fd) {
-  double r = 0;
-  int64_t at = 0, end = lv_stream_size(slot);
-  for (int k = 0; k < 64 && at + 8 <= end; k++) {
-    uint8_t h[16];
-    if (lv_stream_read(slot, fd, at, h, 16) < 16) break;
-    uint64_t sz = (uint64_t)h[0] << 24 | h[1] << 16 | h[2] << 8 | h[3], hdr = 8;
-    if (sz == 1) { sz = (uint64_t)h[8] << 56 | (uint64_t)h[9] << 48 | (uint64_t)h[10] << 40 | (uint64_t)h[11] << 32 | (uint64_t)h[12] << 24 | h[13] << 16 | h[14] << 8 | h[15]; hdr = 16; }
-    if (!memcmp(h + 4, "moov", 4)) { at += (int64_t)hdr; end = at - (int64_t)hdr + (int64_t)sz; continue; } // (into it: mvhd is among its first)
-    if (!memcmp(h + 4, "mvhd", 4)) {
-      uint8_t m[32];
-      if (lv_stream_read(slot, fd, at + (int64_t)hdr, m, 32) < 32) break;
-      if (m[0] == 1) { uint32_t ts = (uint32_t)m[20] << 24 | m[21] << 16 | m[22] << 8 | m[23]; uint64_t du = (uint64_t)m[24] << 56 | (uint64_t)m[25] << 48 | (uint64_t)m[26] << 40 | (uint64_t)m[27] << 32 | (uint64_t)m[28] << 24 | m[29] << 16 | m[30] << 8 | m[31]; if (ts) r = (double)du / ts; }
-      else { uint32_t ts = (uint32_t)m[12] << 24 | m[13] << 16 | m[14] << 8 | m[15], du = (uint32_t)m[16] << 24 | m[17] << 16 | m[18] << 8 | m[19]; if (ts) r = (double)du / ts; }
-      break;
-    }
-    if (sz < 8) break;
-    at += (int64_t)sz;
-  }
-  return r;
-}
+static long save_look(void *u, int64_t at, void *b, size_t n) { (void)u; return lv_stream_read(save_slot, save_fd, at, b, (int)n); } // (for its header)
 static void write_save(const LvPost *post, WDone *d, unsigned which, const char *cat, int nsfw, int stars, int notags, int site_idx, const char *own) {
   int video = lv_post_is_video(post), gif = post->ext[0] && !strcmp(post->ext, "gif");
   const char *sname = (site_idx >= 0 && site_idx < LV_NSITES) ? LV_SITES[site_idx].name : "web";
@@ -752,9 +732,13 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   else if (own && own[0]) { snprintf(d->err, sizeof d->err, "Not enough memory to save it"); return; }
   const char *ptags = both ? both : ptags0;
   const char *ppage = post->page ? post->page : "";
+  // (a video: how long it is and its picture's size as its own header has them. Many a site doesn't say the size)
+  LvMedia m = {0};
+  if (video && !d->a) lv_media_facts(save_look, NULL, lv_stream_size(save_slot), &m);
+  if (m.w > 0) { d->w = m.w; d->h = m.h; }
   LvNew nw = {.name = d->name, .category = d->cat, .kind = video ? "video" : gif ? "gif" : "image", .tags = ptags,
               .source = ppage, .added = d->when, .nsfw = nsfw >= 0 ? nsfw : RATING_NSFW[ri], .quality = stars, .width = d->w, .height = d->h,
-              .tell = d->a ? NULL : save_tell, .duration = post->duration > 0 ? post->duration : video && !d->a ? mp4_seconds(save_slot, save_fd) : 0};
+              .tell = d->a ? NULL : save_tell, .duration = post->duration > 0 ? post->duration : m.secs};
   if (!d->a) d->an = (size_t)lv_stream_size(save_slot);
   const char *why = NULL;
   save_trail(0, "worker: writing %s (%u bytes) to '%s'", d->name, (unsigned)d->an, d->cat);
@@ -1017,9 +1001,28 @@ static void web_regrid(void) {
   ROW_H = keep;
 }
 static float wscroll, wscroll_v;
+static int wsel;
+// A post's real shape, told by its preview (2) or by the video itself (0), where its site doesn't say: the grid is
+// laid out anew a moment later, several at once, the card that's looked at staying where it is on the screen
+static unsigned wshapes_at;
+static void post_sized(int k, int w, int h, int guess) {
+  LvPost *p = &posts[k];
+  if (w <= 0 || h <= 0 || (guess && p->guess != 1 && p->width > 0 && p->height > 0)) return;
+  const float was = post_shape(k);
+  p->width = w; p->height = h; p->guess = guess;
+  if (fabsf(post_shape(k) / was - 1) > 0.03f && !wshapes_at) wshapes_at = now_at();
+}
+static void web_reshape(int wait) { // (wait: not while a finger's on it, nor before the others that are on their way)
+  if (!wshapes_at || (wait && (in.touching || frame_no - wshapes_at < 12))) return;
+  wshapes_at = 0;
+  int k = grid_first(&wgrid, wscroll);
+  if (wsel >= 0 && wsel < wgrid.n && wgrid.r[wsel].y + wgrid.r[wsel].h > wscroll && wgrid.r[wsel].y < wscroll + H - TOP - BAR) k = wsel;
+  const float y = k < wgrid.n ? wgrid.r[k].y : 0;
+  web_regrid();
+  if (k < wgrid.n && wscroll > 0) wscroll = fmaxf(0, wscroll + wgrid.r[k].y - y);
+}
 // picking up where the Browser was: the pages to load again and the post to go back to (-1: none)
 static int resume_pages, resume_sel = -1, resume_checked;
-static int wsel;
 static void web_clear_textures(void) { tray_forget(&web_tray); } // (its sheets stay: only whose the pictures are is forgotten)
 static int wq_hidden; // (the search the video browser put there for a row: not shown, gone when the source changes)
 // (memory short: the picture fetched ahead and the one kept behind let go; app/memory.c's shed_here)
@@ -1356,6 +1359,7 @@ static void wv_again(void) {
   static const unsigned char in_s[] = {5, 10, 20, 40, 80, 80};
   enum { MOST = sizeof in_s };
   LvGrow *g = wv_vid && wv_stream && !wv_stream->done ? wv_stream : NULL;
+  if (vc_more) { vc_more = 0; if (g && g->failed == 2 && wv_broke.tries >= MOST) { wv_broke.tries = 0; wv_broke.at = 0; } }
   const int room = g && g->failed == 1; // (there's no room for it: another try won't help)
   wv_broke.in = -1;
   if (g) g->again = !room && wv_broke.tries < MOST;
@@ -1863,6 +1867,7 @@ static void web_take_results(void) {
     }
     if (d->kind == WD_PREVIEW) {
       if (d->post < nposts) {
+        if (d->w > 0) post_sized(d->post, d->w, d->h, 2);
         int s = tray_put(&web_tray, d->post, &d->px, d->ah, 0);
         if (s >= 0) wslot_of[d->post] = (short)s;
         wstate[d->post] = s >= 0 || tray_pic(&web_tray, wslot_of, d->post) ? 2 : web_tray.sheet[0] ? 0 : 3; // (no room this moment: asked for again)
@@ -3617,6 +3622,7 @@ static void draw_web(void) {
       in.touching = 0; in.tap = 0; in.flicked = 0; // (a pinch isn't a scroll or a tap)
     } else if (in.tcount < 2) pd0 = 0;
   }
+  web_reshape(!page_behind);
   if (!sheet_open && !page_behind) {
     if (in.touching && in.ty > TOP && in.ty < H - BAR) { scroll_drag(&wscroll, -in.drag_dy, max_scroll); wscroll_v = 0; }
     if (in.flicked && in.down_y > TOP) wscroll_v = -in.fvy * 1.6f;
@@ -4362,14 +4368,16 @@ static void *conv_main(void *arg) {
   free(pb);
   lv_http_free(d);
   if (st != 200) { conv_say(err && err[0] ? err : "The 480p copy didn't download"); free(thumb); free(j); conv_on = 0; return NULL; }
-  // its size: the original's, fitted in 854 x 480 (even numbers, as the service makes them)
+  // its size: its own, else the original's, fitted in 854 x 480 (even numbers, as the service makes them)
+  LvMedia m;
+  lv_media_facts_file(path, &m);
   double sc = j->w > 0 && j->h > 0 ? fmin(1.0, fmin(854.0 / j->w, 480.0 / j->h)) : 1.0;
   ConvDone c;
   memset(&c, 0, sizeof c);
   char when[40];
   now_iso(when, sizeof when);
   LvNew nw = {.name = j->name, .category = j->cat, .kind = "video", .tags = j->tags, .source = j->page, .added = when, .nsfw = j->nsfw,
-              .quality = 3, .width = ((int)(j->w * sc)) & ~1, .height = ((int)(j->h * sc)) & ~1, .from = path, .spare = 1};
+              .quality = 3, .width = m.w > 0 ? m.w : ((int)(j->w * sc)) & ~1, .height = m.w > 0 ? m.h : ((int)(j->h * sc)) & ~1, .from = path, .spare = 1};
   const char *why = NULL;
   int ok = vault_bring_in(&nw, j->which, NULL, n, "mp4", thumb, tn, tw, th, &c.added, &c.reads, &why) == 0;
   free(thumb);
@@ -4452,8 +4460,9 @@ static void wv_seek(int64_t ms) {
   if (!wv_vid) return;
   if (ms < 0) ms = 0;
   const int64_t to = vc_can(wv_vid, ms);
-  if (to < ms - 500) say("Only as far as it has downloaded");
+  if (to < ms - 500) { vc_more = 1; say("The download broke off: only as far as it came"); }
   lv_video_seek(wv_vid, to);
+  vc_in_turn(wv_vid, to);
 }
 // The card of the one shown, in sight (the grid goes there, if it isn't)
 static void web_bring(int k) {
@@ -4709,11 +4718,12 @@ static void draw_webview(void) {
       }
     } else nopic_since = 0;
   }
+  if (is_frame && p->guess && lv_video_width(wv_vid) > 0) post_sized(wv, lv_video_width(wv_vid), lv_video_height(wv_vid), 0); // (its card's shape, for when it's back there)
   // (picked up where it was left: once its length is known, and while downloading once that far is here)
   if (wv_vid && wv_resume_to >= 0 && lv_video_duration(wv_vid) > 0) {
     uint64_t d = lv_video_duration(wv_vid);
     if ((uint64_t)wv_resume_to >= d) wv_resume_to = -1;
-    else if (vc_can(wv_vid, wv_resume_to) == wv_resume_to) {
+    else if (vc_can(wv_vid, wv_resume_to) == wv_resume_to && !lv_video_in_turn(wv_vid, wv_resume_to)) {
       lv_video_seek(wv_vid, wv_resume_to);
       char a1[16], m[64];
       fmt_time((uint64_t)wv_resume_to, a1, sizeof a1);

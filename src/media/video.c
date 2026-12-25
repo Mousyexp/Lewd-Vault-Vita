@@ -29,6 +29,7 @@
 #include "avc_times.h"
 #include "h264_sps.h"
 #include "pace.h"
+#include "quiet.h"
 #include "vmem.h"
 #include "../core/lvcrypt.h"
 #include "../core/threads.h"
@@ -338,6 +339,7 @@ static int av_sound_main(SceSize args, void *argp) {
   //  over, and the one buffer written again at once, as before, could be heard half rewritten: crackle)
   int16_t *gbuf[3] = {NULL, NULL, NULL}; size_t gcap[3] = {0, 0, 0}; int gi = 0;
   if (port >= 0) { int lr[2] = {SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB}; sceAudioOutSetVolume(port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, lr); }
+  lv_quiet_look();
   while (v->run) {
     SceAvPlayerFrameInfo f;
     if (port >= 0 && v->ready && !v->paused && sceAvPlayerIsActive(v->h_av) && sceAvPlayerGetAudioData(v->h_av, &f) && f.pData) {
@@ -353,7 +355,7 @@ static int av_sound_main(SceSize args, void *argp) {
       }
       size_t need = (size_t)n * c * sizeof(int16_t);
       if (need > gcap[gi]) { free(gbuf[gi]); gbuf[gi] = memalign(64, need); gcap[gi] = gbuf[gi] ? need : 0; }
-      if (gbuf[gi]) { gain_into(gbuf[gi], (const int16_t *)f.pData, n * c, v->volume); sceAudioOutOutput(port, gbuf[gi]); gi = (gi + 1) % 3; }
+      if (gbuf[gi]) { gain_into(gbuf[gi], (const int16_t *)f.pData, n * c, lv_quiet() ? 0 : v->volume); sceAudioOutOutput(port, gbuf[gi]); gi = (gi + 1) % 3; }
       else sceAudioOutOutput(port, f.pData);
     } else sceKernelDelayThread(2000);
   }
@@ -413,8 +415,28 @@ static int av_close(LvVideo *v, int ms) {
   return 1;
 }
 
+// (sent to where nothing of its download is here yet: it stands still until a second and a half from there is.
+//  Asked for again now and then: what it still reads for where it was would be fetched in its place)
+static int64_t grow_pos(const LvVideo *v, int64_t ms);
+static int av_awaits(const LvVideo *v) { return v->av_shown && v->seek_to >= 0; }
+static int av_here(LvVideo *v, int64_t ms) {
+  LvGrow *g = v->grow;
+  if (!g || lv_grow_over(g) || g->total <= 0) return 1;
+  const int64_t at = grow_pos(v, ms > 1000 ? ms - 1000 : 0), to = grow_pos(v, ms + 1500);
+  const int64_t r = g->reach(g, at);
+  if (r >= to || r >= g->total) return 1;
+  if (now_us() - v->ask_at > 300000) { v->ask_at = now_us(); g->jump(g, r); }
+  return 0;
+}
+static void av_go(LvVideo *v) {
+  if (!av_awaits(v) || !av_here(v, v->seek_to)) return;
+  sceAvPlayerJumpToTime(v->h_av, (uint64_t)v->seek_to);
+  v->seek_to = -1;
+  if (!v->paused) sceAvPlayerResume(v->h_av);
+}
 static vita2d_texture *av_frame(LvVideo *v) {
   SceAvPlayerFrameInfo f;
+  av_go(v);
   // (taking a new frame gives the last one back to the player, which decodes into it: the GPU must
   //  be done drawing it first, or a later picture shows up where an earlier one was meant: frames
   //  jumping back and forth. lv_video_gpu_idle() is called before each frame's drawing starts)
@@ -812,6 +834,7 @@ static void *sw_sound_main(void *arg) {
   int16_t *mem = memalign(64, 3 * GRAIN * 2 * sizeof(int16_t));
   int cur = 0, was = 0, last[2] = {0, 0};
   unsigned was_gen = 0;
+  lv_quiet_look();
   if (!mem && port >= 0) { sceAudioOutReleasePort(port); port = -1; } // (no memory: the clock goes on, silent)
   if (port >= 0) { int lr[2] = {SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB}; sceAudioOutSetVolume(port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, lr); }
   while (v->run) {
@@ -853,12 +876,15 @@ static void *sw_sound_main(void *arg) {
 #endif
     if (port >= 0) {
       if (n < GRAIN) memset(blk + n * 2, 0, (size_t)(GRAIN - n) * 4);
-      if (n && v->volume != SCE_AUDIO_VOLUME_0DB) gain_into(blk, blk, n * 2, v->volume);
+      // (the Vita turned all the way down: silence, or its amplifier lets some of it through as ticks)
+      const int heard = n > 0 && !lv_quiet();
+      if (!heard) memset(blk, 0, (size_t)n * 4);
+      else if (v->volume != SCE_AUDIO_VOLUME_0DB) gain_into(blk, blk, n * 2, v->volume);
       // (where it stops or starts (a pause, a seek, a wait), faded from one to the other over 5 ms: no pops)
-      if ((n > 0) != was || (real && gen != was_gen))
+      if (heard != was || (heard && real && gen != was_gen))
         for (int k = 0; k < 256; k++) for (int c = 0; c < 2; c++) blk[k * 2 + c] = (int16_t)((blk[k * 2 + c] * k + last[c] * (256 - k)) / 256);
       last[0] = blk[GRAIN * 2 - 2]; last[1] = blk[GRAIN * 2 - 1];
-      was = n > 0; was_gen = gen;
+      was = heard; was_gen = gen;
       sceAudioOutOutput(port, blk);
       cur = (cur + 1) % 3;
     } else sceKernelDelayThread(21000);
@@ -1426,7 +1452,7 @@ static void *avc_decode_main(void *arg) {
       // (a seek: decoded from its key frame up to where it went, unseen at first; when that takes a
       //  while, and while the bar's dragged, seen)
       const int moved = v->vflush != p.seen, rest = !moved && v->run && slot >= 0;
-      if (moved) p = (AvcAt){.seen = v->vflush, .from = v->seek_target, .show_at = now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US)};
+      if (moved) p = (AvcAt){.seen = v->vflush, .from = v->pictures ? INT64_MIN + 40 : v->seek_target, .show_at = now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US)};
       pthread_mutex_unlock(&v->mx);
       if (moved) { start = 1; if (avc_clear(v) != 0) errors = 32; }
       if (rest) { avc_rest(v, &p, slot, INT64_MAX); if (avc_as.ends == 2 && avc_fresh(&v->avc) != 0) errors = 32; }
@@ -1606,7 +1632,7 @@ static void *soft_decode_main(void *arg) {
       avcodec_flush_buffers(v->vctx);
       if (!pkt) {
         pthread_mutex_lock(&v->mx);
-        if (v->vflush != at.seen) at = (SoftAt){v->vflush, v->seek_target, now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US), -1, at.step, 0};
+        if (v->vflush != at.seen) at = (SoftAt){v->vflush, v->pictures ? -1 : v->seek_target, now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US), -1, at.step, 0};
         pthread_mutex_unlock(&v->mx);
         continue;
       }
@@ -1951,7 +1977,7 @@ vita2d_texture *lv_video_mix(const LvVideo *v, double *much) {
   *much = v->mix_much;
   return v->mix;
 }
-int lv_video_buffering(const LvVideo *v) { return v && v->sw && v->buffering; }
+int lv_video_buffering(const LvVideo *v) { return v && (v->sw ? v->buffering : av_awaits(v)); }
 int lv_video_buffers_itself(const LvVideo *v) { return v && v->sw; }
 int lv_video_seeking(const LvVideo *v) { return v && v->sw && (v->seek_to >= 0 || v->pos_stale); }
 
@@ -2089,7 +2115,7 @@ uint64_t lv_video_pos(const LvVideo *v) {
     pthread_mutex_unlock(&w->mx);
     return (uint64_t)(p > 0 ? p : 0);
   }
-  return v->ready ? sceAvPlayerCurrentTime(v->h_av) : 0;
+  return av_awaits(v) ? (uint64_t)v->seek_to : v->ready ? sceAvPlayerCurrentTime(v->h_av) : 0;
 }
 int64_t lv_video_shown(const LvVideo *v) {
   if (!v || !v->has_frame) return -1;
@@ -2144,11 +2170,27 @@ int lv_video_parts(LvVideo *v, int32_t (*ms)[2], int most) {
 }
 int lv_video_waits(const LvVideo *v) {
   const LvGrow *g = v ? v->grow : NULL;
-  return v && v->sw && v->hold == HOLD_NET && v->buffering && !v->paused && g && !lv_grow_over(g) ? v->hold_pct : -1;
+  if (!v || !v->sw || v->hold != HOLD_NET || !v->buffering || v->paused || !g || lv_grow_over(g)) return -1;
+  // (gone to where it only comes in its turn: how much of all before that is here)
+  if (g->whole && g->total > 0 && v->pos_stale) {
+    pthread_mutex_lock((pthread_mutex_t *)&v->mx);
+    const int64_t to = grow_pos(v, v->seek_target);
+    pthread_mutex_unlock((pthread_mutex_t *)&v->mx);
+    if (to > g->have) return (int)(g->have * 99 / to);
+  }
+  return v->hold_pct;
+}
+int lv_video_in_turn(LvVideo *v, int64_t ms) {
+  LvGrow *g = v ? v->grow : NULL;
+  if (!g || lv_grow_over(g) || !g->whole || g->total <= 0) return 0;
+  if (v->sw) pthread_mutex_lock(&v->mx);
+  const int64_t to = grow_pos(v, ms);
+  if (v->sw) pthread_mutex_unlock(&v->mx);
+  return to > g->have;
 }
 int lv_video_anywhere(const LvVideo *v) {
   const LvGrow *g = v ? v->grow : NULL;
-  return !g || g->done || (v->sw && !g->whole && !lv_grow_over(g) && g->total > 0);
+  return !g || g->done || !lv_grow_over(g);
 }
 int lv_video_ended(const LvVideo *v) {
   if (!v) return 0;
@@ -2171,7 +2213,7 @@ void lv_video_pause(LvVideo *v, int on) {
     return;
   }
   v->paused = on;
-  if (v->ready) { if (on) sceAvPlayerPause(v->h_av); else sceAvPlayerResume(v->h_av); }
+  if (v->ready && !av_awaits(v)) { if (on) sceAvPlayerPause(v->h_av); else sceAvPlayerResume(v->h_av); }
 }
 // (under v->mx: the reader woken wherever it waits: on room for sound, or for pictures (a full queue
 //  there didn't hear of the seek until the decoder took one))
@@ -2202,7 +2244,11 @@ void lv_video_seek(LvVideo *v, int64_t ms) {
     } else sw_ask(v, ms, 0);
     pthread_mutex_unlock(&v->mx);
   }
-  else if (v->ready && v->av_shown) sceAvPlayerJumpToTime(v->h_av, (uint64_t)ms);
+  else if (v->ready && v->av_shown) {
+    if (!av_awaits(v) && !v->paused) sceAvPlayerPause(v->h_av);
+    v->seek_to = ms; v->ask_at = 0;
+    av_go(v); // (at once, if that's here)
+  }
   else v->seek_to = ms; // (asked before the system player shows anything: done once its first picture is here)
 }
 // (one at a time: the next is asked for once a picture of the last is up, or it's taking too long.

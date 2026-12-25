@@ -541,7 +541,7 @@ static LvPost *kvs_parse(const char *text, size_t len, int *n) {
     tags[o] = 0;
     if (any_never(tags)) continue;
     snprintf(q.ext, sizeof q.ext, "mp4");
-    q.width = 1280; q.height = 720;
+    q.width = 1280; q.height = 720; q.guess = 1;
     q.rating = LV_R_EXPLICIT;
     q.score = 0;
     // ("m:ss" or "h:mm:ss": seconds)
@@ -601,7 +601,7 @@ static LvPost *hocean_parse(const char *text, int *n) {
     if (!post_fill(o, thumb, thumb, link, link, link, tg)) continue;
     got++;
     snprintf(o->ext, sizeof o->ext, "mp4");
-    o->width = 1280; o->height = 720; o->rating = LV_R_EXPLICIT;
+    o->width = 1280; o->height = 720; o->guess = 1; o->rating = LV_R_EXPLICIT;
   }
   *n = got;
   return out;
@@ -645,7 +645,7 @@ static LvPost *xv_parse(const char *text, size_t len, int *n) {
     char page[600];
     snprintf(page, sizeof page, "https://www.xvideos.com%s", href);
     snprintf(q.ext, sizeof q.ext, "mp4");
-    q.width = 1280; q.height = 720; q.rating = LV_R_EXPLICIT;
+    q.width = 1280; q.height = 720; q.guess = 1; q.rating = LV_R_EXPLICIT;
     if (!post_fill(&q, img, img, page, page, dur, tags)) continue;
     out[(*n)++] = q;
   }
@@ -682,7 +682,7 @@ static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
       const char *d = strstr(p, "class=\"time\">");
       if (d && d < end) { d += 13; size_t k = 0; while (d[k] && d[k] != '<' && k < sizeof dur - 1) { dur[k] = d[k]; k++; } dur[k] = 0; }
       q.duration = dur_of(dur);
-      q.width = 320; q.height = 180;
+      q.width = 320; q.height = 180; q.guess = 1;
       unsigned long long h = 1469598103934665603ull;
       for (const char *x = href; *x; x++) h = (h ^ (unsigned char)*x) * 1099511628211ull;
       q.id = (long long)(h >> 1);
@@ -819,7 +819,7 @@ static LvPost *hmoon_parse(const char *text, int *n) {
     words_of(title, tags, sizeof tags);
     if (any_never(tags)) continue;
     q.duration = dur_of(dur);
-    q.width = 854; q.height = 480;
+    q.width = 854; q.height = 480; q.guess = 1;
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
     if (post_fill(&q, img, img, page, page, dur, tags)) out[(*n)++] = q; // (its video page: lv_kvs_video finds the MP4 there)
@@ -857,7 +857,7 @@ static LvPost *hgasm_parse(const char *text, int *n) {
     LvPost q;
     memset(&q, 0, sizeof q);
     q.id = atoll(id);
-    q.width = 320; q.height = 180;
+    q.width = 320; q.height = 180; q.guess = 1;
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
     if (post_fill(&q, img, img, page, page, "", tags)) out[(*n)++] = q;
@@ -891,7 +891,7 @@ static LvPost *hmama_parse(const LvSite *s, const char *text, int *n) {
     LvPost q;
     memset(&q, 0, sizeof q);
     q.id = id;
-    q.width = 1280; q.height = 720;
+    q.width = 1280; q.height = 720; q.guess = 1;
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
     (void)s;

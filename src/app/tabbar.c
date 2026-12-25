@@ -74,7 +74,7 @@ static void draw_bar(void) {
   const float down = 86 * (1 - cv_out3(run(up_at, 20)));
   GROUP_TO(((Group){1, 0, down, 1}));
   // (tucked: a smaller pill, icons only. Between the two its edges are softened: it shrinks smoothly, not a pixel at a time)
-  const float t = chrome_hide, pw = 600 - 300 * t, ph = 62 - 20 * t, px = (W - pw) / 2, py = H - ph - 10 + 4 * t, tw = pw / 4;
+  const float t = chrome_hide, pw = 600 - 300 * t, ph = 66 - 22 * t, px = (W - pw) / 2, py = H - ph - 10 + 4 * t, tw = pw / 4;
   bar_now = (Pill){px, py + down, pw, ph};
   SOFT(t > 0 && t < 1);
   // dark glass: a soft shadow under it, its body, light along its top
@@ -99,12 +99,13 @@ static void draw_bar(void) {
   was_tab = sel_tab;
   glide(&cap, sel_tab >= 0, 0.24f, 0.01f);
   if (cap > 0.01f) {
-    const float bl = px + edge[0].x * tw + 6, br = px + edge[1].x * tw - 6, bh = ph - 10;
+    // (it fills the pill's height but for a thin rim, and reaches a little over its neighbours; at the pill's ends it lies in its curve)
+    const float in_ = 2.5f, over = 5 - 2 * t, bl = fmaxf(px + in_, px + edge[0].x * tw - over), br = fminf(px + pw - in_, px + edge[1].x * tw + over), bh = ph - 2 * in_;
     SOFT(edge[0].v != 0 || edge[1].v != 0 || cap < 1);
     // (stretched, it's a little thinner: the same amount of glass)
-    const float thin = fminf(4, fmaxf(0, (br - bl) - (tw - 12)) * 0.06f);
+    const float thin = fminf(4, fmaxf(0, (br - bl) - (tw + 2 * over)) * 0.06f);
     GROUP(0, 0, 0.7f + 0.3f * cap, (bl + br) / 2, py + ph / 2, cap);
-    tab_bubble(bl, py + 5 + thin, br - bl, bh - 2 * thin);
+    tab_bubble(bl, py + in_ + thin, br - bl, bh - 2 * thin);
   }
   if (sel_tab == 0 && screen == S_LIBRARY) lib_new = 0;
   // (held on a tab: its shortcut, Library: the Comics shelf, Browser: Favourites)
@@ -128,7 +129,7 @@ static void draw_bar(void) {
     in.r_flick = 0;
   }
   for (int k = 0; k < 4; k++) {
-    const float cx = px + k * tw + tw / 2, iy = py + 23 + (ph / 2 - 23) * t;
+    const float cx = px + k * tw + tw / 2, iy = py + 25 + (ph / 2 - 25) * t;
     const int on = k == sel_tab;
     const unsigned c = on ? TEXT : with_alpha(TEXT, 200); // (the chosen one white on its bubble)
     // (one just chosen hops up as the capsule arrives under it; under the finger, it sinks)
@@ -138,7 +139,7 @@ static void draw_bar(void) {
       GROUP(0, -5 * hop, sink(key_of(3, k, 0), held) + 0.14f * hop, cx, iy, 1);
       icon(icons[k][on], cx, iy, c);
     }
-    if (t < 0.5f) text_center(cx, py + ph - 9, with_alpha(c, (int)(255 * (1 - 2 * t))), 12, labels[k]);
+    if (t < 0.5f) text_center(cx, py + ph - 11, with_alpha(c, (int)(255 * (1 - 2 * t))), 12, labels[k]);
     // (the Library: how many came in from the Browser since it was looked at)
     static float dot; // (it pops in, and goes the same way)
     if (k == 0) glide(&dot, lib_new > 0 && !on, 0.2f, 0.01f);

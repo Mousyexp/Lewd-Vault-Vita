@@ -25,7 +25,7 @@ build scarce -D_GNU_SOURCE -include tests/scarce.h src/core/vault.c src/core/lvc
 # (memory running out while a site's answer is read)
 build scarce_read -D_GNU_SOURCE -include tests/scarce.h src/core/booru.c src/core/manga.c src/core/json.c && "$out-scarce_read"
 build fuzz src/core/booru.c src/core/manga.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-fuzz" "$fixtures"
-build mediainfo src/core/mediainfo.c && "$out-mediainfo" tests/media
+build mediainfo src/core/mediainfo.c && "$out-mediainfo" tests/media tests/media/front.mp4 3.5 32 24 tests/media/short.webm 12.25 32 24 tests/media/upright.mp4 1 90 160 tests/media/turned.mp4 1 90 160
 build gif && "$out-gif" tests/gif
 # (the picture decoder needs libpng, libjpeg-turbo and libwebp's headers: skipped, and said, without them)
 if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
@@ -54,6 +54,8 @@ build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 build motion -std=gnu11 -I"$sdk" && "$out-motion"
 # (the fingers on the screen: every tap found, and nothing else taken for one)
 build touch && "$out-touch"
+# (the Library's moving previews, as the GPU reads them)
+build blocks src/media/blocks.c && "$out-blocks"
 # (the memory card's own upkeep)
 build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }

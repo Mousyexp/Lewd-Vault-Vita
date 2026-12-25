@@ -1,4 +1,5 @@
 #include "sfx.h"
+#include "quiet.h"
 #include "../core/threads.h"
 #include <psp2/audioout.h>
 #include <psp2/kernel/processmgr.h>
@@ -75,6 +76,7 @@ static int mixer(SceSize args, void *argp) {
   int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO);
   if (port < 0) return sceKernelExitDeleteThread(0);
   static int16_t out[GRAIN * 2];
+  lv_quiet_look();
   int32_t acc[GRAIN * 2];
   for (;;) {
     memset(acc, 0, sizeof acc);
@@ -106,7 +108,8 @@ static int mixer(SceSize args, void *argp) {
     }
     sceKernelUnlockLwMutex(&mutex_work, 1);
     // (nothing playing: asleep until a sound starts, not waking every few milliseconds to look)
-    if (!any) { if (wake >= 0) sceKernelWaitSema(wake, 1, NULL); else sceKernelDelayThread(4000); continue; }
+    if (!any) { if (wake >= 0) { sceKernelWaitSema(wake, 1, NULL); lv_quiet_look(); } else sceKernelDelayThread(4000); continue; }
+    if (lv_quiet()) memset(acc, 0, sizeof acc);
     for (int i = 0; i < GRAIN * 2; i++) out[i] = (int16_t)(acc[i] > 32767 ? 32767 : acc[i] < -32768 ? -32768 : acc[i]);
     sceAudioOutOutput(port, out);
   }

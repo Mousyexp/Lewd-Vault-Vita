@@ -74,8 +74,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if parts[tok] < total:
             return self.send(200, 'text/plain', b'piece')
         done.append({k: q.get(k, '') for k in ('name', 'collection', 'category', 'tags', 'nsfw', 'quality')} | {"size": total})
-        with open(os.path.join(OUT, 'done.json'), 'w') as f:
+        with open(os.path.join(OUT, 'done.part'), 'w') as f: # (moved into place whole: the page's test may be reading it)
             json.dump(done, f)
+        os.replace(os.path.join(OUT, 'done.part'), os.path.join(OUT, 'done.json'))
         self.send(200, 'text/plain', b'ok')
 
 

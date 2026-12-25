@@ -345,8 +345,11 @@ struct Get {
   LvMany *m;
   Line line[LINES];
   int st;                 // (over: how)
+  int passing;            // (a line just turned down in passing)
   int other, full, big, none, alone; // (another file there now; the card's full; it's too big for it; no memory; the site doesn't like two at once)
   int tries;              // (without anything to show for it)
+  int refused, anew;      // (a part of it asked for, and it began to send all of it; how often it was tried again after that)
+  uint64_t anew_at;       // (and not again before)
   uint64_t due, off;      // (not asked again before; without Wi-Fi since)
   int64_t most;           // (of its bytes there's room for)
   // two for more
@@ -453,11 +456,20 @@ static int begins(void *u, int64_t at, int64_t all, int part, const char *url) {
   // (it isn't the length it was: another file by now, not more of this one)
   if (g->total > 0 && all > 0 && all != g->total && g->have) { t->other = 1; return 0; }
   if (all > 0) g->total = all;
-  if (!part) {
-    for (int k = 0; k < LINES; k++) if (t->line[k].on && &t->line[k] != l) { t->alone = l->over = 1; return 0; } // (the other's bringing it)
+  // (all of it, from its start. Asked for from there, that's all right, and says nothing: many a site that sends
+  //  parts answers so. Asked for a part, it may still have been in passing (another of its machines, a second
+  //  connection it doesn't like): asked again, at the address as it was at first. Three times, and it only
+  //  sends it whole: what's coming from its start goes on, or it begins there again)
+  if (part) { t->refused = 0; g->whole = 0; }
+  else if (l->from > 0) {
+    Line *o = NULL;
+    if (++t->refused < 3) { t->passing = l->over = 1; return 0; }
+    LOG("stream: this site sends no parts\n");
     g->whole = 1;
+    for (int k = 0; k < LINES; k++) if (&t->line[k] != l && t->line[k].on && t->line[k].to == EVER) o = &t->line[k];
+    if (o) { o->stop = EVER; l->over = 1; return 0; }
     l->from = l->pos = 0; l->stop = l->to = EVER;
-  } else if (at == 0) g->whole = 0;
+  } else l->stop = l->to = EVER;
   if (url && !t->went && strcmp(url, t->url)) t->went = copy(url);
   return 1;
 }
@@ -540,7 +552,8 @@ static void line_over(Get *t, const LvGot *o, char *why, size_t cap) {
   if (t->other || o->other || (o->st == 416 && g->total > 0)) { t->st = -2; snprintf(why, cap, "The site has another file there now"); return; }
   if (t->full) { t->st = -1; snprintf(why, cap, "No room on the memory card"); return; }
   if (t->big || t->none) { t->st = -1; snprintf(why, cap, t->big ? "Too big for the Vita" : "Not enough memory"); return; }
-  if ((o->st == 200 || o->st == 206 || o->st == 416) && g->total <= 0) { g->total = o->st == 416 ? g->have : l->pos; return; } // (its length was never said: that was all)
+  if (t->passing) { t->passing = 0; set(&t->went, NULL); t->due = now_us() + 150000u * (unsigned)t->refused; return; }
+  if ((o->st == 200 || o->st == 206 || o->st == 416) && g->total <= 0 && l->to == EVER) { g->total = o->st == 416 ? g->have : l->pos; return; } // (its length was never said: that was all)
   if (l->over) return;
   if (got >= 64 * 1024) t->tries = 0;
   if (o->st == 200 || o->st == 206) { if (got) return; }
@@ -573,6 +586,13 @@ static void plan(Get *t) {
   LvGrow *g = &q->g;
   const uint64_t now = now_us();
   const int64_t all = g->total > 0 ? g->total : EVER;
+  // (a site that only sent it whole, and it's wanted a good way on from there: a part asked for once more, a few times at most)
+  if (g->whole && t->anew < 3 && now > t->anew_at) {
+    pthread_mutex_lock(&bx);
+    const int64_t far = g->held && q->want >= 0 && span_of(q, q->want) < 0 ? q->want - reach_of(q, 0) : 0;
+    pthread_mutex_unlock(&bx);
+    if (far > 8ll * (g->speed > 0 ? g->speed : CHUNK)) { t->anew++; t->anew_at = now + 20000000; t->refused = 2; g->whole = 0; }
+  }
   const int two = !g->whole && g->total > 0 && !t->alone;
   int64_t need[4], gap = 0;
   int n = 0, urgent = 0, on = 0, first = -1, used[LINES] = {0};
@@ -735,7 +755,7 @@ static int all_here(const Slot *q) { return q->g.total > 0 && q->nspans == 1 && 
 static int get_run(Get *t, LvHttp *h, volatile float *progress) {
   Slot *q = t->q;
   LvGrow *g = &q->g;
-  t->st = t->other = t->big = t->tries = t->pair = 0;
+  t->st = t->other = t->big = t->tries = t->pair = t->refused = t->passing = 0;
   t->due = t->off = t->rate_at = 0;
   t->m = lv_many_new(LINES);
   if (!t->m) { snprintf(t->why, LV_WHY, "Not enough memory"); return -1; }

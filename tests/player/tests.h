@@ -127,6 +127,24 @@ static void t_mute(void) { // (no sound: by the wall clock)
   close_it();
 }
 
+static void t_quiet(void) { // (the Vita turned all the way down: not a sample of it is sent; turned up again, it's all where it should be)
+  LvVolumes l = {-1, -1, 0};
+  CHECK(!lv_quiet_by(&l, -1, -1), "quiet, and nothing says so");
+  CHECK(lv_quiet_by(&l, 0, 12), "turned down as it starts: not quiet");
+  CHECK(!lv_quiet_by(&l, 0, 13), "a headset turned up: still quiet");
+  CHECK(!lv_quiet_by(&l, 1, 13) && lv_quiet_by(&l, 0, 13), "turned down: not quiet");
+  if (!open_it("a.mov", 30, 0)) return;
+  play(2);
+  quiet_now = 1; play(0.1);
+  const int a = nheard; play(2);
+  for (int k = a; k < nheard; k++) CHECK(heard[k].media == -1, "a block that isn't silent, %d after", k - a);
+  CHECK(nheard - a > 80, "%d blocks in two seconds", nheard - a);
+  quiet_now = 0; play(0.1);
+  const int b = nshot; play(2);
+  in_sync(b, nshot, "turned up again"); smooth(b, nshot, 3, "turned up again");
+  close_it();
+}
+
 // ---- round and round ----
 static void t_loop(void) {
   if (!open_it("clip.mov", 30, 1)) return;
@@ -601,10 +619,10 @@ static void t_pictures(void) {
     CHECK(vtime - t0 < 900000, "%s: 40 pictures took %d ms", way[m].name, (int)((vtime - t0) / 1000));
     lv_video_seek(v, 3000);
     r = lv_video_next(v, 2000, &at);
-    CHECK(r == 1 && at >= 2960 && at <= 3040, "%s: from 3 s on came %d at %d", way[m].name, r, (int)at);
+    CHECK(r == 1 && at >= 1960 && at <= 3040, "%s: from 3 s on (its key frame) came %d at %d", way[m].name, r, (int)at);
     lv_video_seek(v, 11500);
-    for (n = 0; n < 60 && (r = lv_video_next(v, 1000, &at)) > 0; n++) {}
-    CHECK(r < 0 && n >= 10 && n <= 17, "%s: at its end %d more, then %d", way[m].name, n, r);
+    for (n = 0; n < 120 && (r = lv_video_next(v, 1000, &at)) > 0; n++) {}
+    CHECK(r < 0 && n >= 10 && n <= 61, "%s: at its end %d more, then %d", way[m].name, n, r);
     lv_video_close(v);
     sleep_us(150000);
     lv_video_pool_trim();
@@ -815,12 +833,15 @@ static void t_grow_seek(void) { // (gone to where nothing's here yet: it's fetch
   dl.whole = 1;
   if (!grow_it("a.mov", 30, 12, 1.5, 200000, 0)) return;
   play(1);
-  CHECK(!lv_video_anywhere(V), "it can go anywhere");
+  CHECK(lv_video_anywhere(V) && lv_video_in_turn(V, 9000) && !lv_video_in_turn(V, 500), "not anywhere, or not in its turn");
   int n = lv_video_parts(V, ms, 8);
   CHECK(n == 1 && ms[0][0] == 0 && ms[0][1] > 1500 && ms[0][1] < 3500, "%d pieces, the first %d to %d ms", n, (int)ms[0][0], (int)ms[0][1]);
   lv_video_seek(V, 9000);
   play(1);
   CHECK(lv_video_buffering(V), "a seek past what it sends: at %d ms", (int)lv_video_pos(V));
+  const int near = lv_video_waits(V);
+  play(1);
+  CHECK(near > 15 && near < 60 && lv_video_waits(V) > near, "how near that is: %d, %d", near, lv_video_waits(V));
   a = nshot;
   lv_video_seek(V, 500);
   play(1.5);
@@ -900,6 +921,26 @@ static void t_grow_webm(void) { // (nothing there yet when it's opened; an index
       while (a < nshot && !(pic_ms(shot[a].num) > len * 600 && !shot[a].buf)) a++;
       CHECK(a - b < 110, "%s: a seek past the download came after %d screens", names[m], a - b);
       smooth(a + 14, nshot, 4, names[m]);
+    }
+    grow_end();
+  }
+}
+static void t_grow_skips(void) { // (skipped far past what's here, and back between: whatever way the file is made)
+  static const char *const names[] = {"beeps.mp4", "end.mov", "beeps.webm", "frag.mp4", "sidx.mp4"}; // (the last two in fragments: up to two of them are fetched first)
+  for (int m = 0; m < 5; m++) {
+    const double len = m == 1 ? 12 : 20;
+    dl.asks = 0.2;
+    if (!grow_it(names[m], 30, len, 1.2, 0, 0)) return;
+    play(3);
+    CHECK(lv_video_anywhere(V), "%s: it can't go anywhere", names[m]);
+    for (int r = 0; r < 3; r++) {
+      const double to = len * (r == 0 ? 0.75 : r == 1 ? 0.4 : 0.6), b = nshot;
+      int a = nshot;
+      lv_video_seek(V, (int64_t)(to * 1000));
+      play(m < 3 ? 3 : 6);
+      while (a < nshot && !(fabs(pic_ms(shot[a].num) - to * 1000) < 2600 && !shot[a].buf)) a++;
+      if (getenv("LV_SHOW")) printf("%s: to %.1f s: after %d screens, at %.0f ms (length %d)\n", names[m], to, a - (int)b, pic_ms(shot[nshot - 1].num), (int)lv_video_duration(V));
+      CHECK(a - b < (m < 3 ? 100 : 320), "%s: to %.1f s: after %d screens, on picture %d", names[m], to, a - (int)b, shot[nshot - 1].num);
     }
     grow_end();
   }
@@ -1004,7 +1045,7 @@ static void t_any(void) {
 const struct { const char *name; void (*f)(void); } tests[] = { // (the longest first)
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
-  {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute},
+  {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},
   {"loop", t_loop}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
@@ -1013,6 +1054,6 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
-  {"grow_seek", t_grow_seek}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
+  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
   {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

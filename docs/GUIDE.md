@@ -208,7 +208,7 @@ page until it's here. A tall page starts at its top; in a strip L and R go from 
 pages are zoomed as one; a tap while zoomed shows the controls; a line at the foot says how far it is.
 
 **Viewing pictures and videos** (`src/screens/viewopt.c`): how the full views (the Library's and the Browser's)
-show what's open, set apart for pictures and for videos. **Size**: fit to the screen, fill it (cropped),
+show what's open. **Size** (one for pictures and one for videos; over either, only its own is offered): fit to the screen, fill it (cropped),
 its original size (each of its pixels a screen pixel; the sharper copy is loaded), or fit the width;
 a video can also be stretched to fill. **Orientation**: landscape, or portrait with the Vita on its
 side (as the comic reader turns it; swipes and drags turn with it). A picture bigger than the screen
@@ -392,8 +392,9 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
   soon as the Wi-Fi is back, and goes on where it stopped. A video's address that has run out is read again
   from its page.
 
-Only sites that send nothing but whole files, and the system's own player, still end a jump where the
-download is. No video is fetched before it's opened. Four files are kept: the video shown, the two before it
+Only a site that sends nothing but whole files can't be jumped ahead in: the place asked for is kept and the
+video plays on once it has come that far, with how much is missing (it's asked for a part again now and then: one
+such answer isn't taken for good). No video is fetched before it's opened. Four files are kept: the video shown, the two before it
 and the one being saved. So going back plays at once, and a video left part way goes on downloading from
 where it stopped. The Vita stays awake while one runs; last time's files are deleted from the card at the
 start.
@@ -434,7 +435,7 @@ places, its favourites, merged with ours against `DATA/fav_pc_base.tsv`); `/sync
 missing from the card, items without a thumbnail and items in twice. Each is made on its connection's own
 thread, the changes to the vault a few at a time between two frames (`src/screens/wifi_sync.c`,
 `src/core/pcsync.c`). An answer that would have something missing (no memory, the card not reading) isn't
-given: the PC would take what isn't in it for deleted here. Videos without a length (sent from the PC) get it from their file's
+given: the PC would take what isn't in it for deleted here. Videos without a length (sent from the PC) get it, and their size, from their file's
 header in the background (`src/core/mediainfo.c`), so Clips and Episodes tell them apart.
 
 ## The LiveArea
@@ -563,12 +564,19 @@ The tab bar is a pill floating over the bottom, with icons in the manner of iOS'
 high and every touch target has a few pixels of slack.
 
 **Every video in sight moves.** The Vita decodes one video at a time, so the Library's cards don't play theirs:
-two seconds of each, sixteen small pictures, are taken once, as fast as they decode, and kept as one sheet
-(`src/app/loops.c`; up to 96 MB in `loops` on the card, encrypted for an Untraceable vault). A moving card is
-then one texture, a different part of it every seventh frame. They're made one at a time while the page is still
-and nothing plays, dropped the moment a video is opened, fourteen at most in memory (about 1 MB each) and none
-when that's short. The chosen card's own preview plays once the others are there. Settings, Playback, **Moving
-previews**: all in sight, or only the chosen one; none in Battery saver.
+five seconds of each, up to thirty small pictures a second, are taken once, as fast as they decode, and kept as one
+sheet the GPU reads compressed (`src/app/loops.c`, `src/media/blocks.c`; 2 MB each, up to 256 MB in `loops5` on the
+card, encrypted for an Untraceable vault). A moving card is then one texture and the part of it that's drawn; its end
+runs into its beginning. They're made one at a time while the page is still and nothing plays, dropped the moment a
+video is opened, fourteen at most in memory and fewer when that's short. One that couldn't be made is tried again,
+later each time. The chosen card's own preview plays once the others are there. Settings, Playback, **Moving
+previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
+
+**A video's card has its video's shape**, a portrait one's too. Most video sites don't say a video's size
+(`guess` in `src/core/booru.h`): the Browser, the Videos page and the favourites take it from its preview, black or
+blurred bars at the sides cut off (`side_bars` in `src/app/netpics.c`), and lay the page out anew with what's looked
+at staying where it is. In the Library it's read from the file (`src/core/mediainfo.c`), for new saves and, in the
+background, for those saved with a made-up size (`dur_fill_tick` in `src/screens/library_tools.c`).
 
 **Smart collections** (first in the categories' list): Unseen, Hearted this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
@@ -869,7 +877,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/vmem.c`, `media/avc_four.h` | The memory videos play in; the two pictures the H.264 hardware is tried with |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
-| `media/sfx.c` | The sound engine and its packs |
+| `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
+| `media/blocks.c` | Pictures compressed the way the GPU reads them, for the Library's moving previews |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
 | `app/base.c` | The debug log, memory and textures (`tex_new`), worker threads, the layout constants |
 | `app/motion.c`, `app/curves.h` | The clock everything moves by, springs and curves, parts moved as one |
@@ -906,6 +915,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
 | `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too) |
 | `tests/scarce_test.c`, `tests/scarce_read_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn; the site readers with every allocation |
+| `tests/blocks_test.c`, `tests/mediainfo_test.c` | Pictures compressed for the GPU and back; videos' lengths and sizes from their headers |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |

@@ -362,14 +362,26 @@ static void s_whole(void) { // (a site that sends whole files only: from its sta
   pthread_t t = beside_start("a", u);
   LvGrow *g = player("a");
   reads(g, fd_of, 0, 300000);
-  CHECK(g->whole, "not said");
+  CHECK(!g->whole, "said before a part was asked for");
   g->jump(g, 4000000);
   reads(g, fd_of, 4000000, 300000); // (it comes in its turn)
+  CHECK(g->whole, "not said");
   int64_t ab[LV_PIECES][2];
   int n = g->here(g, ab, LV_PIECES);
   CHECK(n == 1, "%d pieces here", n);
   player_off(g);
   ends(t, M, "whole files only");
+  lv_stream_wipe();
+  // (one that sends parts, but all of it when it's asked for from its start, and twice in passing besides)
+  snprintf(u, sizeof u, "%s", at("fromstart", M));
+  t = beside_start("c", u);
+  g = player("c");
+  reads(g, fd_of, 0, 300000);
+  g->jump(g, 4000000);
+  double ms = reads(g, fd_of, 4000000, 300000);
+  CHECK(ms < 1200 && !g->whole && g->have < 2500000, "%.0f ms to a place far on, %lld here", ms, (long long)g->have);
+  player_off(g);
+  ends(t, M, "all of it from its start");
   lv_stream_wipe();
   // (its length never said: what came until it was over is all of it)
   snprintf(u, sizeof u, "%s", at("nosize", N));

@@ -26,53 +26,97 @@ static unsigned edits_at;       // (an edit waiting to be written: when the last
 
 static void side_set(int open);
 static void edited(void) { edits_at = frame_no ? frame_no : 1; }
-// Videos without a length (sent from the PC or a phone, or saved from a site that didn't say): read from
-// their headers in the background, a batch at a time, so Clips and Episodes tell them apart.
+// Videos without a length (sent from the PC or a phone, or saved from a site that didn't say), and those whose size
+// may be made up (a video site doesn't say it: its videos were all saved as 1280 x 720, and a portrait one had a
+// landscape card): both read from their headers in the background, a batch at a time.
 #define DUR_BATCH 24
-static struct { char uid[16]; char path[1024]; double secs; int item; } dur_job[DUR_BATCH];
+static struct { char uid[16]; char path[1024]; uint8_t key[32]; int has_key; LvMedia m; int item; } dur_job[DUR_BATCH];
 static volatile int dur_state; // 0 idle, 1 reading, 2 done (results waiting)
-static int dur_n, dur_from, dur_vgen = -1;
+static int dur_n, dur_from, dur_vgen = -1, dur_of_vgen; // (dur_of_vgen: the vault the batch is from)
+static uint64_t dur_seen[1024]; static unsigned dur_nseen; // (those looked at since the app started)
+static int made_up(const LvItem *it) {
+  static const short S[][2] = {{1280, 720}, {854, 480}, {852, 480}, {320, 180}, {640, 360}};
+  if (it->width <= 0 || it->height <= 0) return 1;
+  for (int k = 0; k < 5; k++) if (it->width == S[k][0] && it->height == S[k][1]) return 1;
+  return 0;
+}
+static long dur_read(void *u, int64_t at, void *b, size_t n) { return (long)lv_read_at(u, (uint64_t)at, b, n); }
 static void *dur_main(void *arg) {
   (void)arg;
-  for (int k = 0; k < dur_n; k++) dur_job[k].secs = lv_media_duration(dur_job[k].path);
+  for (int k = 0; k < dur_n; k++) {
+    LvFile f;
+    memset(&dur_job[k].m, 0, sizeof dur_job[k].m);
+    if (k) sceKernelDelayThread(20 * 1000); // (a few small reads each: a video that plays isn't kept from the card)
+    if (lv_open(&f, dur_job[k].path, dur_job[k].has_key ? dur_job[k].key : NULL) == 0) { lv_media_facts(dur_read, &f, (int64_t)f.len, &dur_job[k].m); lv_close(&f); }
+    memset(dur_job[k].key, 0, sizeof dur_job[k].key);
+  }
   flag_set(dur_state, 2);
   return NULL;
 }
 static void dur_fill_tick(void) {
-  if (!loaded_vault || vault.has_key) return; // (encrypted files: their length is found when played)
+  if (!loaded_vault) return;
   const int ds_ = flag_get(dur_state);
   if (ds_ == 1) return;
   if (ds_ == 2) {
+    // (one whose picture is being made right now, cut to the shape it had: once that's here, for it to be made again)
+    static int waited;
+    for (int k = 0; k < dur_n && waited < 300; k++) {
+      const int i = dur_job[k].item;
+      if (dur_job[k].m.w > 0 && i < vault.n && tstate[i] == 1 && made_up(&vault.items[i])) { waited++; return; }
+    }
     if (!lock_now(&vmx)) return;
-    for (int k = 0; k < dur_n; k++) {
-      if (dur_job[k].secs <= 0) continue;
+    waited = 0;
+    int shapes = 0;
+    for (int k = 0; k < dur_n && dur_of_vgen == (int)vgen; k++) {
+      const LvMedia *m = &dur_job[k].m;
       int i = dur_job[k].item; // (where it was; looked for if the list has moved)
       if (i >= vault.n || strcmp(vault.items[i].uid, dur_job[k].uid)) for (i = 0; i < vault.n && strcmp(vault.items[i].uid, dur_job[k].uid); i++) {}
-      if (i >= vault.n || vault.items[i].duration > 0) continue;
-      char ds[32]; lv_num_or_empty(round(dur_job[k].secs * 10) / 10, ds, sizeof ds);
-      if (lv_item_set(&vault, i, "duration", ds) == 0) edited();
+      if (i >= vault.n) continue;
+      const LvItem *it = &vault.items[i];
+      char v[32];
+      if (m->secs > 0 && !(it->duration > 0)) { lv_num_or_empty(round(m->secs * 10) / 10, v, sizeof v); if (lv_item_set(&vault, i, "duration", v) == 0) edited(); }
+      if (m->w > 0 && made_up(it) && (it->width != m->w || it->height != m->h)) {
+        const int same = it->width > 0 && it->height > 0 && fabsf((float)it->width / it->height / ((float)m->w / m->h) - 1) < 0.02f;
+        const int w0 = it->width;
+        snprintf(v, sizeof v, "%d", m->w);
+        if (lv_item_set(&vault, i, "width", v) != 0) continue;
+        snprintf(v, sizeof v, "%d", m->h);
+        if (lv_item_set(&vault, i, "height", v) != 0) { snprintf(v, sizeof v, "%d", w0); lv_item_set(&vault, i, "width", v); continue; } // (no room for both: neither)
+        edited();
+        if (same) continue;
+        shapes++;
+        tstate[i] = tstate[i] == 1 ? 1 : 0; // (its picture cut to the old shape: made again)
+      }
     }
     pthread_mutex_unlock(&vmx);
+    if (shapes) refilter_wanted = 1; // (the cards laid out anew, gliding to their places)
     dur_state = 0; dur_n = 0;
     return;
   }
   if (!every(30)) return; // (looked for twice a second)
   if (dur_vgen != (int)vgen) { dur_vgen = (int)vgen; dur_from = 0; }
   if (dur_from >= vault.n) return;
-  dur_n = 0;
+  dur_n = 0; dur_of_vgen = (int)vgen;
+  const uint8_t *key = lv_key(&vault);
   int i = dur_from;
   for (; i < vault.n && dur_n < DUR_BATCH; i++) {
     const LvItem *it = &vault.items[i];
-    if (vault.hot[i].kind != LV_VIDEO || it->duration > 0 || !it->path || !it->uid[0]) continue;
+    if (vault.hot[i].kind != LV_VIDEO || (it->duration > 0 && !made_up(it)) || !it->path || !it->uid[0]) continue;
+    const uint64_t id = lv_hash64(it->path);
+    int seen = 0;
+    for (int k = 0; k < 1024 && !seen; k++) seen = dur_seen[k] == id;
+    if (seen) continue;
+    dur_seen[dur_nseen++ & 1023] = id;
     snprintf(dur_job[dur_n].uid, sizeof dur_job[dur_n].uid, "%s", it->uid);
     snprintf(dur_job[dur_n].path, sizeof dur_job[dur_n].path, "%s", it->path);
+    if ((dur_job[dur_n].has_key = key != NULL)) memcpy(dur_job[dur_n].key, key, 32);
     dur_job[dur_n++].item = i;
   }
   dur_from = i;
   if (!dur_n) return;
   pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64 * 1024);
   dur_state = 1;
-  if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; }
+  if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; dur_nseen = 0; memset(dur_seen, 0, sizeof dur_seen); dur_from = 0; }
 }
 static void save_edits_now(void) {
   if (!vault.index_dirty) { edits_at = 0; return; }

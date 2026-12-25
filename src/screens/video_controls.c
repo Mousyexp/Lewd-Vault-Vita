@@ -339,8 +339,8 @@ static int vc_pieces(const LvVideo *v) {
   if (n >= 0) vc_here.n = n; // (else what it was the last time still goes)
   return vc_here.n;
 }
-// The nearest place to ms it can go to: any, or, when the rest of it only comes in its turn or doesn't come
-// any more, one in what's here, with a second and a half to go on with
+// The nearest place to ms it can go to: any, or, when the rest of it doesn't come any more, one in what's here,
+// with a second and a half to go on with
 static int64_t vc_can(const LvVideo *v, int64_t ms) {
   if (lv_video_anywhere(v)) return ms;
   const int n = vc_pieces(v);
@@ -352,7 +352,16 @@ static int64_t vc_can(const LvVideo *v, int64_t ms) {
   }
   return n ? best < 0 ? (int64_t)lv_video_pos(v) : best : ms;
 }
-static float vc_can_f(const LvVideo *v, uint64_t d, float f) { f = cv_01(f); return lv_video_anywhere(v) ? f : (float)((double)vc_can(v, (int64_t)((double)f * d)) / (double)d); }
+static int vc_more; // (the finger, or the stick, wanted further than a download that broke off for good has come: asked for once more (web.c, wv_again))
+// (gone to where the site only sends it in its turn: said, or it looks stuck)
+static void vc_in_turn(const LvVideo *v, int64_t ms) { if (lv_video_in_turn((LvVideo *)v, ms)) say("This site only sends it in order: it plays on once it has come that far"); }
+static float vc_can_f(const LvVideo *v, uint64_t d, float f) {
+  f = cv_01(f);
+  if (lv_video_anywhere(v)) return f;
+  const float can = (float)((double)vc_can(v, (int64_t)((double)f * d)) / (double)d);
+  if (f > can + 0.02f) vc_more = 1;
+  return can;
+}
 // (the lighter parts of the bar: what's here. What isn't, after where it plays, has a shimmer running along it)
 static void vc_here_draw(const LvVideo *v, float at, float bx, float by, float bw, float th, int a) {
   const uint64_t d = lv_video_duration(v);
@@ -561,10 +570,10 @@ static void vctl_draw(const LvVideo *v, float u) {
     static int told;
     if (vc_scrub != 1) { vc_scrub = 1; told = 0; }
     const float to = cv_01((in.tx - bx) / bw), can = vc_can_f(v, d, to);
-    if (to > can + 0.02f && !told) { told = 1; say("Only as far as it has downloaded"); }
+    if (to > can + 0.02f && !told) { told = 1; say("The download broke off: only as far as it came"); }
     vc_scrub_f = can;
   }
-  else if (vc_scrub == 1 || (vc_scrub && fabsf(in.lx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); }
+  else if (vc_scrub == 1 || (vc_scrub && fabsf(in.lx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); vc_in_turn(v, (int64_t)(d * vc_scrub_f)); }
 }
 // (a touch that began on the bar or the volume while the controls show: theirs, nothing else moves)
 static int vctl_owns_touch(int shown) {

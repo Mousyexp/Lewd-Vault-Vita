@@ -15,7 +15,7 @@ typedef struct LvGrow {
   volatile int64_t have, total; // (how many bytes of it are here, all in all; 0 or less: how many there'll be isn't known)
   volatile int done, failed;    // (all there; it broke off: 1 for good, 2 it may go on when it's asked for again)
   volatile int again;           // (and it will be, by whoever shows it: waited for as if it still came)
-  volatile int whole;           // (the site only sends it from its start on: what hasn't come yet can't be gone to)
+  volatile int whole;           // (the site only sends it from its start on: what hasn't come yet comes in its turn)
   volatile int stop;            // (whoever asked for the player doesn't want it any more: its reads give up, so it doesn't open)
   volatile int held;            // (the players on it: the file and all this stay as they are while there are any)
   // what its player says of itself, for the download to go by
@@ -69,6 +69,7 @@ uint64_t lv_video_here(LvVideo *v);            // ms: how far it's here from whe
 enum { LV_PIECES = 64 };
 int lv_video_parts(LvVideo *v, int32_t (*ms)[2], int most);
 int lv_video_anywhere(const LvVideo *v);       // 1: it can go to where nothing of it is here yet, too
+int lv_video_in_turn(LvVideo *v, int64_t ms);  // 1: there it has to wait until all before that is here (the site only sends it from its start on)
 int lv_video_waits(const LvVideo *v);          // how near a wait for its download is to being over, in percent; below 0: it doesn't wait for that
 int lv_video_ended(const LvVideo *v);
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)

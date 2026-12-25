@@ -152,6 +152,7 @@ static int vsource_site(int k) {
 #define VB_PER 24
 #define VB_CW 236
 #define VB_CH 133 // (bigger cards: fewer at a time, easier to see)
+#define VB_NARROW 100 // (a portrait video's card is narrower: this at least, its badges want the room)
 #define HERO_H 270
 // A card's picture: as big as the card gets when it's the chosen one. At rest the card shows all of it
 // but ten pixels at each side, so growing uncovers those: it's drawn pixel for pixel either way.
@@ -215,10 +216,7 @@ typedef struct {
 } VRow;
 
 // The All window's grid
-#define VBA_COLS 4
-#define VBA_GAP 12
-#define VBA_CW ((W - 88 - (VBA_COLS - 1) * VBA_GAP) / VBA_COLS)
-#define VBA_CH (VBA_CW * 9 / 16)
+#define VBA_CH 117 // (its rows about as high: four landscape cards in one)
 #define VBA_H (H - 36 - 76)
 static unsigned vb_built = 1; // (one more as cards come or go: those that stay glide to their new places)
 #define VB_SHOW 14 // (cards in a row; the next place is its All tile: the whole of it in the Browser)
@@ -244,7 +242,7 @@ static pthread_cond_t vbcv = PTHREAD_COND_INITIALIZER;
 static volatile int vb_gen;
 static int vb_thread_on;
 // (the thread's work and results)
-typedef struct { int row, card, gen, rg, big; LvPixels px; } VbDone; // (big: the banner's, not the card's)
+typedef struct { int row, card, gen, rg, big, iw, ih; LvPixels px; } VbDone; // (big: the banner's, not the card's)
 static VbDone vb_done[16];
 static volatile int nvb_done; // (looked at without the lock: whether there's anything)
 static struct { int row, card; } vb_want[24];
@@ -293,6 +291,8 @@ static void vb_cache_put(int me, const char *u, const uint8_t *b, size_t n) {
   pthread_mutex_unlock(&vbc_mx);
 }
 // ----- its pictures: app/netpics.c fetches them. The banner's first, then the cards', the last asked for first -----
+static int vb_card_w(const LvPost *p) { return p->guess == 1 || p->width <= 0 || p->height <= 0 ? VB_CW : card_w(VB_CH, (float)p->width / p->height, VB_NARROW, VB_CW); }
+static int vb_pic_w(int w) { return w == VB_CW ? VB_PW : (w * VB_PH + VB_CH / 2) / VB_CH; } // (a card's picture: as big as it is lifted)
 static int vb_next(PicAsk *a) {
   int got = 0;
   pthread_mutex_lock(&vbmx);
@@ -304,7 +304,8 @@ static int vb_next(PicAsk *a) {
       const LvPost *q = vrows[r].p && c >= 0 && c < vrows[r].n ? &vrows[r].p[c] : NULL;
       a->url = strdup(q && q->preview ? q->preview : ""); // (none: said to have failed, not a loading card for ever)
       a->kind = big; a->a = r; a->b = c; a->c = vrows[r].rg; a->gen = vb_gen;
-      a->w = big ? VB_BW : VB_PW; a->h = big ? VB_BH : VB_PH;
+      a->w = big ? VB_BW : vb_pic_w(q ? vb_card_w(q) : VB_CW); a->h = big ? VB_BH : VB_PH;
+      if (!big && q && (q->guess || q->width <= 0 || q->height <= 0)) { a->shape = 1; a->w = VB_PW; a->least = vb_pic_w(VB_NARROW); a->most = VB_PW; }
       got = 1;
     }
   }
@@ -314,7 +315,7 @@ static int vb_next(PicAsk *a) {
 static void vb_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&vbmx);
   const int same = a->gen == vb_gen && vrows[a->a].rg == a->c;
-  if (same && nvb_done < 16) { vb_done[nvb_done++] = (VbDone){a->a, a->b, a->gen, a->c, a->kind, *px}; px->rgba = NULL; }
+  if (same && nvb_done < 16) { vb_done[nvb_done++] = (VbDone){a->a, a->b, a->gen, a->c, a->kind, a->shape ? a->iw : 0, a->ih, *px}; px->rgba = NULL; }
   else {
     if (a->kind) for (int b = 0; b < 3; b++) if (vb_big[b].state == 4 && vb_big[b].r == a->a && vb_big[b].k == a->b) vb_big[b].state = 0;
     // (no room to hand it over: asked again later, not left loading for ever)
@@ -649,6 +650,27 @@ static void vb_group(VRow *row, int from) {
   row->n = kept;
 }
 static int vb_row_shown(int r) { return r == VB_ROWS || (r < vb_nrows && !vrows[r].dup && !(vrows[r].state == 2 && !vrows[r].n && r > 0) && !(vrows[r].state == 3 && r > 0 && VROWS[r].tag && VROWS[r].tag[0])); }
+// ----- how wide each card is, and where that puts it along its row -----
+static float vb_at(int r, int k);
+static int vb_w(int r, int k);
+static void vb_sized(int r, int k, int w, int h) { // (a card's shape, told by its preview: those after it move along, those in sight stay)
+  LvPost *p = &vrows[r].p[k];
+  if (p->guess == 2 && p->width > 0) return; // (known already)
+  const int was = vb_w(r, k);
+  p->width = w; p->height = h; p->guess = 2;
+  shape_seen(p->preview, (float)w / h);
+  const int by = vb_w(r, k) - was;
+  if (!by) return;
+  vb_built++;
+  if (30 + vb_at(r, k) + was < vb_x[r]) vb_x[r] = fmaxf(0, vb_x[r] + by);
+}
+static void vb_shapes(VRow *row) { // (a list just come: those seen before)
+  for (int k = 0; k < row->n; k++) {
+    LvPost *p = &row->p[k];
+    const float a = p->guess == 1 || p->width <= 0 || p->height <= 0 ? shape_of(p->preview) : 0;
+    if (a > 0) { p->width = (int)(a * 1000); p->height = 1000; p->guess = 2; }
+  }
+}
 static void vbh_filter(LvPost *p, int *n);
 static void vb_take(void) {
   if ((!vb_list.ready && !nvb_done) || !lock_now(&vbmx)) return; // (nothing come: no lock)
@@ -659,14 +681,14 @@ static void vb_take(void) {
     if (vb_list.gen == vb_gen && vb_list.append && r->p && vb_list.p) {
       // (more of a row: added at its end)
       LvPost *np = realloc(r->p, (r->n + vb_list.n) * sizeof *np);
-      if (np) { int was = r->n; memcpy(np + r->n, vb_list.p, vb_list.n * sizeof *np); r->p = np; r->n += vb_list.n; free(vb_list.p); vb_dedupe(r); vb_group(r, was < r->n ? was : r->n); }
+      if (np) { int was = r->n; memcpy(np + r->n, vb_list.p, vb_list.n * sizeof *np); r->p = np; r->n += vb_list.n; free(vb_list.p); vb_dedupe(r); vb_group(r, was < r->n ? was : r->n); vb_shapes(r); }
       else lv_posts_free(vb_list.p, vb_list.n);
       vb_dup_check(vb_list.row);
     } else if (vb_list.gen == vb_gen) {
       if (r->p) lv_posts_free(r->p, r->n);
       lv_posts_free(r->ex, r->nex); r->ex = NULL; r->nex = 0;
       r->p = vb_list.p; r->n = vb_list.n; r->state = vb_list.p ? 2 : 3;
-      if (r->p) { vb_dedupe(r); vb_group(r, 0); }
+      if (r->p) { vb_dedupe(r); vb_group(r, 0); vb_shapes(r); }
       snprintf(r->err, sizeof r->err, "%s", vb_list.err);
       vb_dup_check(vb_list.row);
       for (int q = vb_list.row + 1; q < VB_ROWS; q++) if (vrows[q].state == 2) vb_dup_check(q); // (those below, again)
@@ -701,6 +723,7 @@ static void vb_take(void) {
       tray_let(&vb_tray, w->pic[d->card]);
       w->pic[d->card] = p; w->at[d->card] = frame_no;
       w->ts[d->card] = p.id ? 2 : d->px.rgba ? 0 : 3; // (no room just now: asked for again)
+      if (d->iw > 0 && d->card < w->n) vb_sized(d->row, d->card, d->iw, d->ih);
     }
     free(d->px.rgba);
   }
@@ -806,14 +829,25 @@ static void vb_ask_around(int r, int lo, int hi, int c) {
 // chosen one, ready before they're scrolled to; the chosen row's next cards out of sight; the other
 // rows on screen, from the middle of the screen out; then the chosen row's cards on screen, from the
 // chosen card out. hh: the banner's height, the rows under it unseen.
+static int upnext_w(int j); static float upnext_at_x(int j); // (favs.c)
+static int vb_w(int r, int k) { return r == VB_ROWS ? upnext_w(k) : k < vrows[r].n && k < VB_SHOW ? vb_card_w(&vrows[r].p[k]) : VB_CW; } // (past its cards: All)
+static float vb_at(int r, int k) { // (its left edge, from the first's)
+  if (r == VB_ROWS) return upnext_at_x(k);
+  float x = 0;
+  for (int j = 0; j < k; j++) x += vb_w(r, j) + 12;
+  return x;
+}
+// (along a row, x from its first's left edge: the first that isn't all before it, the last that begins before it, and
+//  the one whose middle's nearest)
+static int vb_first(int r, float x) { int k = 0; for (float at = 0; at + vb_w(r, k) <= x && k < 4000; k++) at += vb_w(r, k) + 12; return k; }
+static int vb_last(int r, float x) { int k = 0; for (float at = vb_w(r, 0) + 12; at <= x && k < 4000; k++) at += vb_w(r, k + 1) + 12; return k; }
+static int vb_near(int r, float x) { int k = 0; for (float at = 0; at + vb_w(r, k) + 6 < x && k < 4000; k++) at += vb_w(r, k) + 12; return k; }
 static void vb_plan(float hh) {
   int idx[VB_ROWS], n = 0, cur = -1;
   for (int r = 0; r < VB_ROWS; r++) { idx[r] = -1; if (vb_row_shown(r) && r < vb_nrows) { if (r == vb_row) cur = n; idx[r] = n++; } }
-  const float step = VB_CW + 12, mid = W / 2.0f;
   // (the first cards a row shows: from where it's scrolled to)
-  #define VB_FIRST(r) (vb_x[r] - 30 - VB_CW < 0 ? 0 : (int)((vb_x[r] - 30 - VB_CW) / step) + 1)
-
-  #define VB_LAST(r) ((int)((vb_x[r] + W - 30) / step))
+  #define VB_FIRST(r) vb_first(r, vb_x[r] - 30)
+  #define VB_LAST(r) vb_last(r, vb_x[r] + W - 30)
   // the neighbours, a screenful each
   for (int r = 0; r < VB_ROWS; r++) {
     if (idx[r] < 0 || vrows[r].state != 2 || cur < 0 || abs(idx[r] - cur) != 1) continue;
@@ -827,7 +861,7 @@ static void vb_plan(float hh) {
       if (idx[r] < 0 || vrows[r].state != 2 || (pass == 0) == (r == vb_row)) continue;
       float ry = HERO_H - 4 + idx[r] * (VB_CH + 52) - vb_y;
       if (ry > H || ry + VB_CH + 40 < hh) continue;
-      int c = r == vb_row ? vb_col[r] : (int)((vb_x[r] + mid - 30 - VB_CW / 2.0f) / step + 0.5f);
+      int c = r == vb_row ? vb_col[r] : vb_near(r, vb_x[r] + W / 2.0f - 30);
       vb_ask_around(r, VB_FIRST(r), VB_LAST(r), c);
     }
   vb_asked();
@@ -911,8 +945,7 @@ static void vb_title_of(const LvPost *p, char *out, size_t cap) {
 // ---------- the page's own: what's over its rows, and how they move ----------
 #define VB_BG RGBA(8, 6, 10, 255)
 #define HERO_MIN 196          // (the banner, once the rows have gone up: as small as it gets)
-#define VB_STEP (VB_CW + 12)  // (from a card to the next, from a row to the next)
-#define VB_ROW_H (VB_CH + 52)
+#define VB_ROW_H (VB_CH + 52) // (from a row to the next)
 static int vb_all_row = -1; static float vb_all_scroll, vb_all_v; static int vb_all_sel, vb_all_pad; // (All: the row's window, over the page; how far down, what's left of a flick; its chosen card, by the D-pad)
 static int vb_lock, vb_held = -1; // (a touch: locked to across, 1, or down, 2; the row it's moving)
 static int vb_free; static float vb_vy; static Spring vb_go; // (the page moved by a finger; how fast it still goes; on its way to the chosen row)
@@ -1318,26 +1351,43 @@ static int vb_flies(int r, int k) {
 // ---------- the rows ----------
 static int vb_cards_in(int r) { return r == VB_ROWS ? upnext_n() : vrows[r].n < VB_SHOW ? vrows[r].n : VB_SHOW; } // (the cards a row shows)
 static int vb_places(int r) { return r == VB_ROWS ? upnext_n() : vrows[r].state == 2 && vrows[r].n ? vb_cards_in(r) + 1 : 0; } // (and its last place, All)
-static float vb_along(int k) { return fmaxf(0, k * VB_STEP - (W - 60 - VB_CW) / 2.0f); } // (how far along a row is with its k-th place in the middle)
+static float vb_along(int r, int k) { return k < 0 ? 0 : fmaxf(0, vb_at(r, k) - (W - 60 - vb_w(r, k)) / 2.0f); } // (how far along a row is with its k-th place in the middle)
 static float vb_down(int r) { // (how far down the page is with a row just under the banner)
   int n = 0;
   for (int q = 0; q < r && q < VB_ROWS; q++) n += vb_row_shown(q);
   return r == 0 ? 0 : HERO_H - 4 + n * VB_ROW_H - HERO_MIN - 6;
+}
+// (the All window's grid: justified rows, as the Browser's. Its x from the window's own edge)
+static Grid vba_grid;
+static int vba_row;
+static float vba_aspect(int k) { const LvPost *p = &vrows[vba_row].p[k]; return p->guess == 1 || p->width <= 0 || p->height <= 0 ? 16 / 9.0f : fmaxf(0.7f, fminf(16 / 9.0f, (float)p->width / p->height)); }
+static void vba_lay(int r) {
+  static unsigned built; static int gen = -1;
+  const int n = vrows[r].n < VB_PER ? vrows[r].n : VB_PER;
+  if (vba_grid.r && vba_row == r && built == vb_built && gen == vb_gen && vba_grid.n == n) return;
+  const float lpad = grid_lpad, tpad = grid_tpad;
+  const int rh = ROW_H;
+  vba_row = r; built = vb_built; gen = vb_gen;
+  grid_lpad = 72; grid_tpad = 0; ROW_H = VBA_CH; // (872 across: the window's inside)
+  grid_build(&vba_grid, n, vba_aspect);
+  grid_lpad = lpad; grid_tpad = tpad; ROW_H = rh;
 }
 // The card of the one shown in the full view, in sight: what's seen of the page as its picture goes back to it
 static void vb_bring(int k) {
   int r; const int c = vb_card_of(k, &r);
   if (c < 0) return;
   if (vb_all_row >= 0 && vb_all_row == r) {
-    const float y = (c / VBA_COLS) * (VBA_CH + VBA_GAP);
-    if (y < vb_all_scroll || y + VBA_CH > vb_all_scroll + VBA_H) vb_all_scroll = fmaxf(0, floorf(y - 60));
+    vba_lay(r);
+    if (c >= vba_grid.n) return;
+    const float y = vba_grid.r[c].y;
+    if (y < vb_all_scroll || y + vba_grid.r[c].h > vb_all_scroll + VBA_H) vb_all_scroll = fmaxf(0, floorf(y - 60));
     vb_all_v = 0; vb_all_sel = c;
     return;
   }
   const int last = vb_places(r) - 1;
   vb_row = r; vb_col[r] = c < last ? c : last < 0 ? 0 : last;
-  const float x = 30 + vb_col[r] * VB_STEP - vb_x[r], y = vb_down(r);
-  if (x < 0 || x + VB_CW > W) vb_x[r] = vb_along(vb_col[r]);
+  const float x = 30 + vb_at(r, vb_col[r]) - vb_x[r], y = vb_down(r);
+  if (x < 0 || x + vb_w(r, vb_col[r]) > W) vb_x[r] = vb_along(r, vb_col[r]);
   vb_vx[r] = vb_vy = 0;
   if (r ? fabsf(vb_y - y) > 150 : vb_y > 60) { vb_y = y; vb_free = 0; }
 }
@@ -1357,19 +1407,20 @@ static void vb_len_pill(float right, float y, int secs) {
 static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float y, float by, float hh) {
   const int up = r == VB_ROWS;
   VRow *row = up ? NULL : &vrows[r];
-  const float L = c->lift.x, gx = (VB_PW - VB_CW) / 2.0f * L; // (up to its picture's own size, sideways and down: its row's heading is right above)
-  const float X = x - gx, Y = y - 2 * L, CW = VB_CW + 2 * gx, CH = VB_CH + (VB_PH - VB_CH) * L;
+  const int cw = vb_w(r, k);
+  const float L = c->lift.x, gx = (vb_pic_w(cw) - cw) / 2.0f * L; // (up to its picture's own size, sideways and down: its row's heading is right above)
+  const float X = x - gx, Y = y - 2 * L, CW = cw + 2 * gx, CH = VB_CH + (VB_PH - VB_CH) * L;
   // (its picture's in the full view or the overview, or on its way there or back: its place is empty)
   if (vb_flies(r, k) && fly_card(&wfly, wfly.id, X + by + go->dx, Y + go->dy, CW, CH)) { if (wfly.phase != FLY_OUT) c->lift = (Spring){0, 0}; return; }
   if (vbd_eps && !up && r == vbd_row && k == vbd_card) { vbd_from = on_screen(X + by + go->dx, Y + go->dy, CW, CH); vbd_from_no = drawn_no; return; }
   if (vbq_on && !up && r == vbq_row && k == vbq_card) { vbq_from = on_screen(X + by + go->dx, Y + go->dy, CW, CH); vbq_from_no = drawn_no; }
-  const int mine = in.down_x >= x && in.down_x < x + VB_CW && in.down_y >= y && in.down_y < y + VB_CH && in.down_y > hh && in.down_y < H - BAR;
-  GROUP(go->dx + by, go->dy, go->sc * sink(key_of(11, r << 9 | (k & 511), 4), mine && in.touching && !in.moved), x + VB_CW / 2.0f, y + VB_CH / 2.0f, go->a);
+  const int mine = in.down_x >= x && in.down_x < x + cw && in.down_y >= y && in.down_y < y + VB_CH && in.down_y > hh && in.down_y < H - BAR;
+  GROUP(go->dx + by, go->dy, go->sc * sink(key_of(11, r << 9 | (k & 511), 4), mine && in.touching && !in.moved), x + cw / 2.0f, y + VB_CH / 2.0f, go->a);
   if (L > 0.01f) { // (its shadow: a soft one wide, a darker one close)
     rrect(X - 4 * L, Y + 10 * L, CW + 8 * L, CH, 16, RGBA(0, 0, 0, (int)(45 * cv_01(L))));
     rrect(X + 2, Y + 6 * L, CW - 4, CH, 12, RGBA(0, 0, 0, (int)(90 * cv_01(L))));
   }
-  vita2d_texture *t = up ? upnext_tex(k, VB_PW, VB_PH) : vb_tex(row, k);
+  vita2d_texture *t = up ? upnext_tex(k, vb_pic_w(cw), VB_PH) : vb_tex(row, k);
   if (t) {
     const float in_ = pic_in(vb_card_pic(r, k)); // (just come: it fades in over its placeholder, settling from a touch smaller)
     if (in_ < 1) skeleton(X, Y, CW, CH, 10);
@@ -1380,7 +1431,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
   if (r == vb_row && k == vb_col[r] && !in.touching && L > 0.3f) { vb_ring.x = X + by; vb_ring.y = Y; vb_ring.w = CW; vb_ring.h = CH; vb_ring.on = 1; }
   if (up) {
     grad(X, Y + CH - 50, CW, 50, RGBA(0, 0, 0, 255), 0, 200, 0);
-    text_fit(X + 10, Y + CH - 12, TEXT, 13, upnext_title(k), VB_CW - 20);
+    text_fit(X + 10, Y + CH - 12, TEXT, 13, upnext_title(k), cw - 20);
     if (upnext_len(k) > 0) vb_len_pill(X + CW - 6, Y + 8, upnext_len(k));
     heart(X + 16, Y + 18, 6, ACC);
   } else {
@@ -1390,12 +1441,14 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
     char e[8];
     snprintf(e, sizeof e, "%s", row->p[k].ext);
     for (char *q = e; *q; q++) *q = (char)toupper((unsigned char)*q);
-    const int ew = text_w(11, e);
-    rrect(X + CW - ew - 18, Y + 8, ew + 12, 18, 9, RGBA(0, 0, 0, 150));
-    text(X + CW - ew - 12, Y + 21, TEXT, 11, e);
-    if (k < VB_PER && row->epc[k] > 1) { char eb[24]; snprintf(eb, sizeof eb, "%d episodes", row->epc[k]); int bw = text_w(11, eb) + 14; rrect(X + CW - bw - 8, Y + CH - 28, bw, 20, 10, with_alpha(ACC, 220)); text(X + CW - bw - 1, Y + CH - 14, RGBA(20, 12, 16, 255), 11, eb); }
+    const int ew = text_w(11, e), in_vault = is_saved(&row->p[k]);
+    if (!in_vault || cw > 170) { // (a narrow card has room for one of the two)
+      rrect(X + CW - ew - 18, Y + 8, ew + 12, 18, 9, RGBA(0, 0, 0, 150));
+      text(X + CW - ew - 12, Y + 21, TEXT, 11, e);
+    }
+    if (k < VB_PER && row->epc[k] > 1) { char eb[24]; snprintf(eb, sizeof eb, cw > 170 ? "%d episodes" : "%d ep.", row->epc[k]); int bw = text_w(11, eb) + 14; rrect(X + CW - bw - 8, Y + CH - 28, bw, 20, 10, with_alpha(ACC, 220)); text(X + CW - bw - 1, Y + CH - 14, RGBA(20, 12, 16, 255), 11, eb); }
     // (already in the vault: a glass "In vault" badge at its top left)
-    if (is_saved(&row->p[k])) {
+    if (in_vault) {
       const char *iv = "In vault"; int iw = text_w(11, iv) + 30;
       glass_ex(X + 8, Y + 8, iw, 20, 1, 10);
       circle(X + 19, Y + 18, 6, ACC);
@@ -1411,7 +1464,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
     charge_at(mine);
     if (mine && in.touching && !in.moved && just(in.down_frame, 24)) { charge_end(); touch_used(); in.moved = 1; vb_row = r; vb_col[r] = k; vb_do.what = VB_DO_QUICK; vb_do.r = r; vb_do.k = k; }
   }
-  if (hit((int)x, (int)y, VB_CW, VB_CH) && in.tap_y < H - BAR && in.tap_y > hh) { vb_row = r; vb_col[r] = k; vb_do.what = up ? VB_DO_PLAY : VB_DO_OPEN; vb_do.r = r; vb_do.k = k; }
+  if (hit((int)x, (int)y, cw, VB_CH) && in.tap_y < H - BAR && in.tap_y > hh) { vb_row = r; vb_col[r] = k; vb_do.what = up ? VB_DO_PLAY : VB_DO_OPEN; vb_do.r = r; vb_do.k = k; }
 }
 // A row: its heading, its cards, its All. y: its top (whole pixels); hh: the banner's foot; lock: which way a finger just let go was moving
 static void vb_draw_row(int r, float y, float hh, int lock) {
@@ -1421,7 +1474,7 @@ static void vb_draw_row(int r, float y, float hh, int lock) {
   if (!up) {
     // (loading: the shapes of what's to come, which go as it comes in over them)
     const float g = follow_from(key_of(28, 60 + r, 1), row->state < 2, row->state < 2, 0.2f);
-    if (g > 0.01f) { GROUP(0, 0, 1, 0, 0, g); for (int k = 0; k < 4; k++) skeleton(30 + k * VB_STEP, y + 32, VB_CW, VB_CH, 10); if (row->state < 2) spinner(30 + VB_CW / 2, y + 32 + VB_CH / 2, 12); }
+    if (g > 0.01f) { GROUP(0, 0, 1, 0, 0, g); for (int k = 0; k < 4; k++) skeleton(30 + k * (VB_CW + 12), y + 32, VB_CW, VB_CH, 10); if (row->state < 2) spinner(30 + VB_CW / 2, y + 32 + VB_CH / 2, 12); }
     if (row->state < 2) { if (r == vb_row && !in.touching) { vb_ring.x = 30; vb_ring.y = y + 32; vb_ring.w = VB_CW; vb_ring.h = VB_CH; vb_ring.on = 1; } return; } // (the ring on its first while it loads)
     if (row->state == 3 || !row->n) {
       GROUP(0, 0, 1, 0, 0, 1 - g);
@@ -1434,34 +1487,36 @@ static void vb_draw_row(int r, float y, float hh, int lock) {
   if (vb_col[r] > places - 1) vb_col[r] = places > 0 ? places - 1 : 0; // (a remembered place past a shorter list)
   // (dragged across: it follows the finger, and past its ends less than half as far; let go, it carries on and slows
   //  by itself, no snapping back; the card nearest the middle becomes the chosen one as it goes)
-  const float hi = vb_along(places - 1);
+  const float hi = vb_along(r, places - 1);
   if (held) { scroll_drag(&vb_x[r], -in.drag_dx, hi); vb_vx[r] = 0; vb_row = r; vb_free_x[r] = vb_free = 1; vb_held = r; }
   else if (vb_held == r) { vb_held = -1; if (in.flicked && lock == 1) vb_vx[r] = -in.fvx * 1.4f; }
   if (!held && vb_free_x[r]) scroll_run(&vb_x[r], &vb_vx[r], hi);
-  else if (!held && (r == vb_row || vb_x[r] > vb_along(vb_col[r]) + W)) { vb_xs[r].x = vb_x[r]; vb_x[r] = spring(&vb_xs[r], vb_along(vb_col[r]), 0.28f, 1, 0.1f); }
-  if (held || vb_vx[r] != 0) { const int c = (int)floorf((vb_x[r] + (W - 60 - VB_CW) / 2.0f) / VB_STEP + 0.5f); vb_col[r] = c < 0 ? 0 : c > places - 1 ? places - 1 : c; }
+  else if (!held && (r == vb_row || vb_x[r] > vb_along(r, vb_col[r]) + W)) { vb_xs[r].x = vb_x[r]; vb_x[r] = spring(&vb_xs[r], vb_along(r, vb_col[r]), 0.28f, 1, 0.1f); }
+  if (held || vb_vx[r] != 0) { const int c = vb_near(r, vb_x[r] + (W - 60) / 2.0f); vb_col[r] = c > places - 1 ? places - 1 : c; if (vb_col[r] < 0) vb_col[r] = 0; }
   const float at = floorf(vb_x[r] + 0.5f);
   SCROLLED(at - vb_x[r], 0);
   // (the chosen card lifts: it grows, a shadow under it, and its neighbours step aside to make room; each comes and
   //  goes by itself, so moving along is a wave, not a jump)
   const float PART = 12; // (how far each neighbour steps aside)
-  struct { Card *c; CardAt go; } v[8];
-  int nv = 0, k0 = (int)ceilf((at - 30 - VB_CW - 20) / VB_STEP);
-  if (k0 < 0) k0 = 0;
+  struct { Card *c; CardAt go; float x; } v[12];
+  int nv = 0;
+  const int k0 = vb_first(r, at - 30 - 20);
   float sum = 0, pre = 0;
   vb_cards.nth = 0; // (each row's come in from its first on)
-  for (int k = k0; k < n && nv < 8 && 30 + k * VB_STEP - at < W + 20; k++, nv++) {
-    v[nv].c = card_here(&vb_cards, vb_card_key(r, k), 30 + k * VB_STEP - at, y + 32, VB_CW, VB_CH, vb_card_pic(r, k), 0, &v[nv].go);
+  float vx = 30 + vb_at(r, k0) - at;
+  for (int k = k0; k < n && nv < 12 && vx < W + 20; k++, nv++) {
+    v[nv].x = vx; vx += vb_w(r, k) + 12;
+    v[nv].c = card_here(&vb_cards, vb_card_key(r, k), v[nv].x, y + 32, vb_w(r, k), VB_CH, vb_card_pic(r, k), 0, &v[nv].go);
     sum += spring(&v[nv].c->lift, r == vb_row && k == vb_col[r] && !in.touching, 0.3f, 0.78f, 0.004f);
   }
   for (int j = 0; j < nv; j++) {
     const float L = v[j].c->lift.x;
-    vb_draw_card(v[j].c, &v[j].go, r, k0 + j, 30 + (k0 + j) * VB_STEP - at, y + 32, PART * (pre - (sum - pre - L)), hh);
+    vb_draw_card(v[j].c, &v[j].go, r, k0 + j, v[j].x, y + 32, PART * (pre - (sum - pre - L)), hh);
     pre += L;
   }
   // the All tile at the end: the whole row, in a window over the page
   if (up) return;
-  const float x = 30 + n * VB_STEP - at, cy = y + 32;
+  const float x = 30 + vb_at(r, n) - at, cy = y + 32;
   if (x >= W || x + VB_CW <= 0) return;
   const int on = r == vb_row && vb_col[r] == n && !in.touching;
   const float lit = on_off(key_of(28, 80 + r, 1), on);
@@ -1711,22 +1766,23 @@ static void draw_vb_all(void) {
     icon_sc("xmark", xc, yc, 1.15f, TEXT);
   }
   text(wx + ww - 72 - text_w(13, "\u25cb Close"), wy + 36, FAINT, 13, "\u25cb Close");
-  const int cols = VBA_COLS, gap = VBA_GAP, cw = VBA_CW, ch = VBA_CH;
-  const int n = row->n < VB_PER ? row->n : VB_PER, rows = (n + cols - 1) / cols;
-  const float vmax = fmaxf(0, rows * (ch + gap) - view);
+  vba_lay(r);
+  const Grid *g = &vba_grid;
+  const int n = g->n;
+  const float vmax = fmaxf(0, g->height - view);
   // (scrolled by a finger, with a glide after it; and by the D-pad or the stick: the chosen card brought into view)
   static Spring go;
   if (vb_all_sel >= n) vb_all_sel = n ? n - 1 : 0;
   const int was = vb_all_sel;
   if ((in.pressed & SCE_CTRL_RIGHT) && vb_all_sel < n - 1) vb_all_sel++;
   if ((in.pressed & SCE_CTRL_LEFT) && vb_all_sel > 0) vb_all_sel--;
-  if ((in.pressed & SCE_CTRL_DOWN) && n) vb_all_sel = vb_all_sel + cols < n ? vb_all_sel + cols : vb_all_sel / cols < rows - 1 ? n - 1 : vb_all_sel;
-  if ((in.pressed & SCE_CTRL_UP) && vb_all_sel >= cols) vb_all_sel -= cols;
+  if ((in.pressed & SCE_CTRL_DOWN) && n) vb_all_sel = grid_move(g, vb_all_sel, 1);
+  if ((in.pressed & SCE_CTRL_UP) && n) vb_all_sel = grid_move(g, vb_all_sel, -1);
   if (was != vb_all_sel) { sfx(SFX_TICK); vb_all_pad = 1; vb_all_v = 0; }
   if (in.touching && in.down_y > top) { scroll_drag(&vb_all_scroll, -in.drag_dy, vmax); vb_all_v = 0; vb_all_pad = 0; }
   else if (in.flicked && in.down_y > top) vb_all_v = -in.fvy * 1.6f;
-  if (vb_all_pad && !in.touching) { // (the chosen card's row kept in the window)
-    const float sy = (vb_all_sel / cols) * (ch + gap);
+  if (vb_all_pad && !in.touching && n) { // (the chosen card's row kept in the window)
+    const float sy = g->r[vb_all_sel].y, ch = g->r[vb_all_sel].h;
     float want = vb_all_scroll;
     if (sy < want) want = sy; else if (sy + ch > want + view) want = sy + ch - view;
     want = floorf(fminf(fmaxf(want, 0), vmax));
@@ -1737,10 +1793,10 @@ static void draw_vb_all(void) {
   {
     CLIP(wx, top, wx + ww, wy + wh - 6);
     SCROLLED(0, at - vb_all_scroll);
-    const int first = at > 0 ? (int)(at / (ch + gap)) * cols : 0;
-    float fx = 0, fy = 0; int ring = 0;
+    const int first = grid_first(g, at);
+    float fx = 0, fy = 0, fw = 0, fh = 0; int ring = 0;
     for (int k = first; k < n; k++) {
-      const float x = wx + 20 + (k % cols) * (cw + gap), y = top + (k / cols) * (ch + gap) - at;
+      const float x = wx - 60 + g->r[k].x, y = top + g->r[k].y - at, cw = g->r[k].w, ch = g->r[k].h;
       if (y > wy + wh) break;
       if (!page_behind) { vb_ask(r, k); vb_asked(); }
       if (vb_flies(r, k) && fly_card(&wfly, wfly.id, x, y, cw, ch)) continue;
@@ -1754,10 +1810,10 @@ static void draw_vb_all(void) {
       vb_title_of(&row->p[k], tt, sizeof tt);
       grad(x, y + ch - 40, cw, 40, RGBA(0, 0, 0, 255), 0, 190, 0);
       text_fit((int)x + 10, (int)(y + ch - 10), TEXT, 13, tt, cw - 20);
-      if (k == vb_all_sel && vb_all_pad && !in.touching) { ring = 1; fx = x; fy = y; }
+      if (k == vb_all_sel && vb_all_pad && !in.touching) { ring = 1; fx = x; fy = y; fw = cw; fh = ch; }
       if (hit((int)x, (int)y, cw, ch) && in.tap_y > top && in.tap_y < wy + wh - 6) { vb_all_sel = k; act = k; }
     }
-    if (ring) focus_ring(fx, fy, cw, ch);
+    if (ring) focus_ring(fx, fy, fw, fh);
   }
   win_done(24);
   web_fly_draw(); // (a picture on its way home: over it all)
