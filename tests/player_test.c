@@ -106,7 +106,9 @@ static int64_t dec_us = 7000, dec_key_us = 15000, soft_us = 9000; // (a picture 
 static double nolf_as = 1;                     // (how much of that it takes with its edges not smoothed)
 static volatile double beside = 1;             // (and how much longer with a download beside it)
 static int room[4] = {0, 60 << 20, 26 << 20, 40 << 20}; // (memory left: of video, of main memory in one piece, of main memory)
-static int hw_times = 1;                       // (the hardware gives its pictures their times back)
+static int hw_times = 1;                       // (the time the hardware puts on its pictures: 1 each one's own, 0 none, 2 the one of what was sent last)
+static int hw_sent;                            // (it hands each picture over as soon as it's decoded, not in the order they're shown)
+static int hw_mute;                            // (and nothing at all of the greys it's tried on: avc_steps.h)
 static int hw_nv12 = 3;                        // (it does NV12: 1 in video memory, 2 in main memory in one piece; 0 it says so, -1 it doesn't, and puts it elsewhere)
 static int64_t card_stops;                     // (it stops for this long, once, at its next read)
 static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
@@ -132,6 +134,8 @@ void lv_threads_decode(int on) {}
 #ifdef LV_DEBUG
 void lv_log_line(const char *b, int n) { fprintf(stderr, "[%8.3f] %.*s", vtime / 1e6, n, b); }
 #endif
+static double fps;
+#define V_wide 338 // (the pictures of the films it's tried on)
 #include "../src/media/video.c"
 #undef avcodec_send_packet
 #undef lv_read_at
@@ -224,7 +228,29 @@ int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDeco
   return avcodec_open2(hw.c, h, NULL);
 }
 int sceAvcdecDeleteDecoder(SceAvcdecCtrl *c) { avcodec_free_context(&hw.c); av_frame_free(&hw.f); sws_freeContext(hw.sws); hw.sws = NULL; return 0; }
+// (one of those: a picture as it was made, its number in thirteen bars or, of the greys, how bright it is)
+static int hw_at_once(const SceAvcdecAu *au, SceAvcdecArrayPicture *out, int grey) {
+  SceAvcdecPicture *pic = out->pPicture[0];
+  int nv12 = pic->frame.pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER, w = (int)pic->frame.framePitch, h = (int)pic->frame.frameHeight, n = (int)lround(au->pts.lower * fps / 1000);
+  uint8_t *y = pic->frame.pPicture[0];
+  for (int x = 0; x < w; x++) {
+    int bar = x * 26 / V_wide / 2, v = grey >= 0 ? grey : bar < 13 && n >> bar & 1 ? 235 : 16;
+    if (nv12) for (int r = 0; r < h; r++) y[r * w + x] = (uint8_t)v;
+    else for (int r = 0; r < h; r++) memset(y + (r * w + x) * 4, grey >= 0 ? (v - 16) * 255 / 219 : v, 4);
+  }
+  if (nv12) memset(pic->frame.pPicture[1], 128, (size_t)w * (size_t)h / 2);
+  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = au->pts.lower; }
+  out->numOfOutput = 1;
+  return 0;
+}
 int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
+  const uint8_t *es = au->es.pBuf;
+  const int steps = es >= avc_steps && es < avc_steps + sizeof avc_steps;
+  if (steps && hw_mute) { out->numOfOutput = 0; return 0; }
+  if (hw_sent && (steps || !(es >= avc_four && es < avc_four + sizeof avc_four)) && !hw_broken) {
+    sleep_us(dec_us);
+    return hw_at_once(au, out, steps ? AVC_STEPS_AT((int)au->pts.lower / 100) : -1);
+  }
   AVPacket *p = av_packet_alloc();
   av_new_packet(p, (int)au->es.size);
   memcpy(p->data, au->es.pBuf, au->es.size);
@@ -249,7 +275,7 @@ int sceAvcdecDecode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPictu
   CHECK((int)pic->frame.frameHeight >= hw.f->height && pitch >= hw.f->width, "a picture of %d x %d into a frame of %d x %d", hw.f->width, hw.f->height, pitch, (int)pic->frame.frameHeight);
   CHECK(d[0] + (size_t)pitch * pic->frame.frameHeight * (nv12 ? 3 : 8) / 2 <= blocks[b].p + blocks[b].size, "a picture past its memory's end");
   sws_scale(hw.sws, (const uint8_t *const *)hw.f->data, hw.f->linesize, 0, hw.f->height, d, st);
-  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = (uint32_t)hw.f->pts; }
+  if (hw_times) { pic->info.pts.upper = 0; pic->info.pts.lower = hw_times == 2 ? au->pts.lower : (uint32_t)hw.f->pts; }
   out->numOfOutput = 1;
   return 0;
 }
@@ -304,7 +330,6 @@ static double heard_ms(int64_t t) {
 typedef struct { int64_t at; int num; int64_t pos; int buf, mix; double much; } Shot; // (when it shows; the picture's number, -1 none; the position said then; the one mixed into it, -1 none, and how much of it)
 static Shot shot[60000]; static int nshot;
 static LvVideo *V;
-static double fps;
 static unsigned rnd = 1;
 static int rand_to(int n) { rnd = rnd * 1103515245u + 12345u; return (int)((rnd >> 8) % (unsigned)n); }
 static int num_of(const SceGxmTexture *g, int w, int h) { // (w x h: the picture's own size in it)

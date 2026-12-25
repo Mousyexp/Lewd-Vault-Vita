@@ -91,3 +91,6 @@ int lv_video_reap(void);
 int lv_video_any(void); // (is there one, or one still closing? What can wait, on the card, waits: core/card.h)
 int lv_video_pool_trim(void); // (the video memory kept between videos let go, when none is playing: 1 if there was any)
 uint32_t lv_video_room(int sys); // (how much video memory should be free before one is opened; sys: in the system player)
+// How this Vita's H.264 hardware hands its pictures over, as it was found when the first video opened, in a few words
+// ("": no video yet). For telling someone what it does, when a video's pictures come out of order
+const char *lv_video_order(void);

@@ -3723,7 +3723,7 @@ static void draw_web(void) {
     if (in.touching && !in.moved && !held_fired && in.down_y > TOP && in.down_y < H - BAR) {
       const int fires = frame_no - in.down_frame > 30, k = fires || just(in.down_frame, 6) ? web_card_at(in.down_x, in.down_y) : -1;
       if (k >= 0 && !fires) charge_at(1);
-      else if (k >= 0) { held_fired = 1; wsel = k; charge_end(); qm_show(k); }
+      else if (k >= 0) { held_fired = 1; touch_used(); wsel = k; charge_end(); qm_show(k); }
     }
     if (held_fired) in.tap = 0; // (the finger lifting isn't a tap on the card)
   }

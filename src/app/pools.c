@@ -281,11 +281,25 @@ static void take_results(void) {
     free(d->px.rgba);
   }
 }
+// An item can be on the screen twice: in Continue watching, and in the grid under it, at another size. There's one
+// picture for both, made for the bigger. (Each asked for its own size, so it was made again and again, big, small,
+// big, and the card jumped with it.) How high each of the row's few was wanted, in the row and in the grid, and when
+static struct { int item; unsigned seen[2]; short h[2]; } twice[16];
+static void twice_at(int k, int item) { if (twice[k & 15].item != item) { memset(&twice[k & 15], 0, sizeof *twice); twice[k & 15].item = item; } }
+static int card_wants_h(int item, float w, float h, int in_row) {
+  const int own = card_pic_h(w, h, pic_aspect(&vault.items[item])), ph = own > 640 ? 640 : own;
+  for (int k = 0; k < 16; k++) {
+    if (twice[k].item != item || !(twice[k].seen[0] | twice[k].seen[1] | (unsigned)in_row)) continue;
+    twice[k].h[in_row] = (short)ph; twice[k].seen[in_row] = drawn_no;
+    const int o = !in_row;
+    return twice[k].seen[o] && drawn_no - twice[k].seen[o] <= 2 && twice[k].h[o] > ph ? twice[k].h[o] : ph;
+  }
+  return ph;
+}
 // The size a card is drawn at, for its picture (the picture's own shape, whatever the card's: it covers it)
 static void want_size(int item, float w, float h) {
   if (!tsize_h || item < 0 || item >= vault.n || w < 1 || h < 1) return;
-  int ph = card_pic_h(w, h, pic_aspect(&vault.items[item]));
-  tsize_h[item] = (unsigned short)(ph > 640 ? 640 : ph);
+  tsize_h[item] = (unsigned short)card_wants_h(item, w, h, 0);
 }
 // Whether an item's picture is to be asked for: it has none, or (the one it has shown meanwhile) one made
 // for another size of card, or one from a thumbnail smaller than its card, when the picture itself is wanted
@@ -301,18 +315,18 @@ static int thumb_wants(int i, float w, float h) {
   if (tstate[i] == 1 || tstate[i] == 3) return 0;
   const Pic *p = tray_pic(&lib_tray, slot_of, i);
   if (!p) return 1;
-  int ph = card_pic_h(w, h, pic_aspect(&vault.items[i]));
-  return !pic_fits(p, ph > 640 ? 640 : ph) ? 2 : p->coarse ? 3 : 0;
+  return !pic_fits(p, card_wants_h(i, w, h, 0)) ? 2 : p->coarse ? 3 : 0;
 }
 // (a card's picture put on the list of what's asked for, when it wants one)
-static void thumb_ask(int i, float w, float h, int *list, int *n, int max) {
-  if (i < 0 || i >= vault.n || *n >= max || tstate[i] == 3) return;
+static void thumb_ask_in(int i, float w, float h, int *list, int *n, int max, int in_row) {
+  if (i < 0 || i >= vault.n || *n >= max || tstate[i] == 3 || w < 1 || h < 1) return;
   const Pic *p = tray_pic(&lib_tray, slot_of, i);
-  int ph = card_pic_h(w, h, pic_aspect(&vault.items[i]));
-  if (p && pic_fits(p, ph > 640 ? 640 : ph)) return;
-  want_size(i, w, h);
+  const int ph = card_wants_h(i, w, h, in_row);
+  if (p && pic_fits(p, ph)) return;
+  if (tsize_h) tsize_h[i] = (unsigned short)ph;
   list[(*n)++] = i;
 }
+static void thumb_ask(int i, float w, float h, int *list, int *n, int max) { thumb_ask_in(i, w, h, list, n, max, 0); }
 // The cards the screen wants now; the ones asked for before and no longer wanted go back to "not
 // asked" (only those few are looked at, not every item, every frame).
 static void ask_thumbs(const int *items, int n) {

@@ -85,6 +85,7 @@
 #include "app/pictures.c"
 #include "app/tray.c"
 #include "app/pools.c"
+#include "app/touch.c"
 #include "app/input.c"
 #include "app/screens.c"
 #include "app/turns.c"
@@ -324,6 +325,13 @@ int main(void) {
       in.tap = in.dbl = in.touching = in.flicked = 0;
       in.lx = in.ly = in.bdx = in.bdy = in.drag_dx = in.drag_dy = 0;
       in.back_on = 0;
+    }
+    // the left stick as the D-pad, on every screen and in every window; but where it moves what's looked at, or scrubs
+    // (in the full views and the reader only while a window's up there: the details, Viewing, the save's page)
+    {
+      const int view = screen == S_VIEWER || screen == S_WEBVIEW || screen == S_READER;
+      const int win = vo_open || (screen == S_VIEWER ? details : screen == S_WEBVIEW ? wdetails || sw_on : ro_open);
+      if (screen != S_TEST && !dlp_open && (!view || win)) { in.pressed |= stick_dirs(); if (view) in.lx = in.ly = 0; }
     }
     // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
     // flight at most), so they're freed without waiting for it

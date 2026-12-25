@@ -1409,7 +1409,7 @@ static void vb_draw_card(Card *c, const CardAt *go, int r, int k, float x, float
   // (held still on it: its quick actions)
   if (!up) {
     charge_at(mine);
-    if (mine && in.touching && !in.moved && just(in.down_frame, 24)) { charge_end(); in.moved = 1; vb_row = r; vb_col[r] = k; vb_do.what = VB_DO_QUICK; vb_do.r = r; vb_do.k = k; }
+    if (mine && in.touching && !in.moved && just(in.down_frame, 24)) { charge_end(); touch_used(); in.moved = 1; vb_row = r; vb_col[r] = k; vb_do.what = VB_DO_QUICK; vb_do.r = r; vb_do.k = k; }
   }
   if (hit((int)x, (int)y, VB_CW, VB_CH) && in.tap_y < H - BAR && in.tap_y > hh) { vb_row = r; vb_col[r] = k; vb_do.what = up ? VB_DO_PLAY : VB_DO_OPEN; vb_do.r = r; vb_do.k = k; }
 }
@@ -1714,7 +1714,7 @@ static void draw_vb_all(void) {
   const int cols = VBA_COLS, gap = VBA_GAP, cw = VBA_CW, ch = VBA_CH;
   const int n = row->n < VB_PER ? row->n : VB_PER, rows = (n + cols - 1) / cols;
   const float vmax = fmaxf(0, rows * (ch + gap) - view);
-  // (scrolled by a finger, with a glide after it; by the stick; and by the D-pad: the chosen card brought into view)
+  // (scrolled by a finger, with a glide after it; and by the D-pad or the stick: the chosen card brought into view)
   static Spring go;
   if (vb_all_sel >= n) vb_all_sel = n ? n - 1 : 0;
   const int was = vb_all_sel;
@@ -1725,14 +1725,13 @@ static void draw_vb_all(void) {
   if (was != vb_all_sel) { sfx(SFX_TICK); vb_all_pad = 1; vb_all_v = 0; }
   if (in.touching && in.down_y > top) { scroll_drag(&vb_all_scroll, -in.drag_dy, vmax); vb_all_v = 0; vb_all_pad = 0; }
   else if (in.flicked && in.down_y > top) vb_all_v = -in.fvy * 1.6f;
-  if (in.ly) { scroll_drag(&vb_all_scroll, in.ly * 12 * ft, vmax); vb_all_v = 0; vb_all_pad = 0; }
   if (vb_all_pad && !in.touching) { // (the chosen card's row kept in the window)
     const float sy = (vb_all_sel / cols) * (ch + gap);
     float want = vb_all_scroll;
     if (sy < want) want = sy; else if (sy + ch > want + view) want = sy + ch - view;
     want = floorf(fminf(fmaxf(want, 0), vmax));
     go.x = vb_all_scroll; vb_all_scroll = spring(&go, want, 0.26f, 1, 0.1f);
-  } else if (!in.touching && !in.ly) { scroll_run(&vb_all_scroll, &vb_all_v, vmax); go.v = 0; }
+  } else if (!in.touching) { scroll_run(&vb_all_scroll, &vb_all_v, vmax); go.v = 0; }
   const float at = floorf(vb_all_scroll + 0.5f);
   int act = -1;
   {

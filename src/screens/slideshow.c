@@ -509,7 +509,7 @@ static void draw_show_plan(void) {
       if (px + pw > cx + cw - 70) break;
       if (k == mypre_at) glass(px, py + 2, pw, 30, 0); else rrect(px, py + 2, pw, 30, 10, SURF2);
       text_fit(px + 13, py + 22, k == mypre_at ? TEXT : DIM, 14, mypre[k].name, pw - 20);
-      if (in.touching && !in.moved && just(in.down_frame, 40) && in.down_x >= px && in.down_x < px + pw && in.down_y >= py && in.down_y < py + 32) { mypre_delete(k); in.moved = 1; break; }
+      if (in.touching && !in.moved && just(in.down_frame, 40) && in.down_x >= px && in.down_x < px + pw && in.down_y >= py && in.down_y < py + 32) { mypre_delete(k); touch_used(); in.moved = 1; break; }
       if (hit(px, py + 2, pw, 30)) mypre_use(k);
       px += pw + 6;
     }

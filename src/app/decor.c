@@ -76,6 +76,45 @@ static void *dec_main(void *arg) {
   dec_busy = 0;
   return NULL;
 }
+// The animated one, between two of her 25 frames: a mix of the two, worked out here for each of the screen's.
+// (Laid over each other on the screen, one coming as the other goes, they let more of what's behind through halfway,
+//  or less, and her outline came out twice as solid: she flickered fourteen times a second. She's small: 126 x 120)
+static LvPixels peace_px;          // (her sheet)
+static vita2d_texture *peace_tex[3]; // (one being written, those the last two frames drew)
+static int peace_on, peace_at = -1; // (at: which mix the one on is)
+static void peace_mix(uint8_t *out, const uint8_t *a, const uint8_t *b, int n, unsigned m) { // (m: how much of b, of 256)
+  const unsigned l = 256 - m;
+  for (; n > 0; n--, a += 4, b += 4, out += 4) {
+    uint32_t p, q, o;
+    memcpy(&p, a, 4); memcpy(&q, b, 4);
+    if (p == q || !((p | q) >> 24)) o = p;
+    else if ((p & q) >> 24 == 255) o = (((p & 0xFF00FF) * l + (q & 0xFF00FF) * m) >> 8 & 0xFF00FF) | (((p >> 8 & 0xFF) * l + (q >> 8 & 0xFF) * m) & 0xFF00) | 0xFF000000u;
+    else { // (seen through: each colour by as much as there is of it)
+      const unsigned pa = a[3] * l, qa = b[3] * m, al = pa + qa;
+      const float k = al ? 1.0f / (float)al : 0;
+      o = al >> 8 << 24;
+      for (int c = 0; c < 3; c++) o |= (uint32_t)((float)(a[c] * pa + b[c] * qa) * k) << (8 * c);
+    }
+    memcpy(out, &o, 4);
+  }
+}
+static vita2d_texture *peace_now(float at) { // (NULL: no memory for it: her frames as they are)
+  if (!peace_px.rgba || peace_px.w < 5 || peace_px.h < 5 || peace_px.w > 1024) return NULL;
+  const int w = peace_px.w / 5, h = peace_px.h / 5, step = (int)(at * 32) % (25 * 32), f = step / 32, g = (f + 1) % 25;
+  if (step == peace_at && peace_tex[peace_on]) return peace_tex[peace_on];
+  const int k = (peace_on + 1) % 3;
+  if (peace_tex[k] && ((int)vita2d_texture_get_width(peace_tex[k]) != w || (int)vita2d_texture_get_height(peace_tex[k]) != h)) { free_later(peace_tex[k]); peace_tex[k] = NULL; }
+  if (!peace_tex[k] && !(peace_tex[k] = tex_raw((unsigned)w, (unsigned)h))) return NULL;
+  uint8_t *out = vita2d_texture_get_datap(peace_tex[k]);
+  const unsigned stride = vita2d_texture_get_stride(peace_tex[k]);
+  for (int y = 0; y < h; y++) {
+    uint8_t row[1024 / 5 * 4];
+    peace_mix(row, peace_px.rgba + ((size_t)(f / 5 * h + y) * peace_px.w + f % 5 * w) * 4, peace_px.rgba + ((size_t)(g / 5 * h + y) * peace_px.w + g % 5 * w) * 4, w, (unsigned)(step % 32) * 8);
+    memcpy(out + y * stride, row, (size_t)w * 4);
+  }
+  peace_on = k; peace_at = step;
+  return peace_tex[k];
+}
 static vita2d_texture *dec_get(int k) {
   if (k < 0 || k >= DEC_N || dec_failed[k]) return NULL;
   const unsigned acc = acc_goal ? acc_goal : ACC;
@@ -89,7 +128,9 @@ static vita2d_texture *dec_get(int k) {
       if (dec_was[dk]) free_later(dec_was[dk]);
       dec_was[dk] = dec_tex[dk]; dec_tex[dk] = t; dec_acc[dk] = dec_done_acc; dec_came[dk] = now_at();
     }
-    free(dec_done_px.rgba); dec_done_px.rgba = NULL;
+    if (dk == DEC_PEACE && !dec_done_fail) { free(peace_px.rgba); peace_px = dec_done_px; peace_at = -1; } // (kept, to melt one frame into the next)
+    else free(dec_done_px.rgba);
+    dec_done_px.rgba = NULL;
     pthread_mutex_unlock(&dec_mx);
   }
   if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
@@ -141,13 +182,12 @@ static int decor_draw(int k, float cx, float bottom, float h, int alpha) {
     vita2d_texture *p = j ? t : dec_was[k];
     const float pa = j ? a * cv_soft(in_) : a;
     if (!sheet) { dec_pic(p, -1, x, y, w / tw, hh / th, pa); continue; }
-    // (each of its frames melts into the next, at every one of the screen's: the next comes up over it, then it goes
-    //  from under that, so she's never seen through)
-    const float at = fmodf(frame_no * (1000 / 59.94f / 70), 25), part = at - floorf(at);
-    const int f = (int)at % 25;
+    // (each of its frames melts into the next, at every one of the screen's; turned to another accent, how she was goes on as it is)
+    const float at = fmodf(frame_no * (1000 / 59.94f / 70), 25);
     float_no = drawn_no;
-    dec_pic(p, f, x, y, w / tw, hh / th, pa * (part < 0.5f ? 1 : 2 - 2 * part));
-    dec_pic(p, (f + 1) % 25, x, y, w / tw, hh / th, pa * (part < 0.5f ? 2 * part : 1));
+    vita2d_texture *mix = j ? peace_now(at) : NULL;
+    if (mix) vita2d_draw_texture_tint_part_scale(mix, x + 1.5f * w / tw, y + 1.5f * hh / th, 1.5f, 1.5f, tw - 3, th - 3, w / tw, hh / th, RGBA(255, 255, 255, (int)(255 * cv_01(pa) + 0.5f)));
+    else dec_pic(p, (int)at % 25, x, y, w / tw, hh / th, pa);
   }
   if (!frozen && in.tap && in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < bottom) {
     dec_bounce_at[k] = now_at();

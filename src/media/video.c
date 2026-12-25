@@ -25,6 +25,8 @@
 #include "video.h"
 #include "ahead.h"
 #include "avc_four.h"
+#include "avc_steps.h"
+#include "avc_times.h"
 #include "h264_sps.h"
 #include "pace.h"
 #include "vmem.h"
@@ -175,6 +177,7 @@ struct LvVideo {
   int npic;                       // (frames there are...
   uint32_t pic_cap;               //  ...and the bytes in each)
   int pic_q[LV_PICS], pic_qn;     // (decoded, waiting for their time, in the order shown)
+  int64_t pic_last;               // (the latest shown since the last seek: none before it is shown any more)
   volatile int pic_front, pic_prev, pic_prev2; // (shown now and the two before: the GPU may still be drawing them, vita2d keeping two frames in flight)
   int pix_w, pix_h;               // (the size of the one shown)
   volatile int hd, full;          // (its colours: BT.709's, as HD has them, not BT.601's; from 0 to 255, not 16 to 235)
@@ -184,12 +187,10 @@ struct LvVideo {
   int avc_w16, avc_h16, avc_refs;
   uint8_t *avc_hdr; int avc_hdr_n, avc_nal; // (SPS and PPS with start codes; the packets' length size: 0 start codes already)
   uint8_t *avc_buf; size_t avc_cap;
-  int64_t avc_pts[32]; int avc_npts; // (the times of the frames sent and not yet out: the earliest is the next shown)
-  // (the decoder's own time on each picture, once it's proven to match what was sent: before a seek's
-  //  first picture, the hardware still hands out the old place's last few, and taking the earliest time
-  //  sent for those gave the new place's pictures wrong times, a jumpy start after every seek)
-  int64_t avc_stale[32]; int avc_nstale; // (times sent before a seek: a picture carrying one is dropped)
-  int avc_pts_trust;                     // (pictures whose own time matched: 8 and it's used; -1 never)
+  LvAvcTimes avc_t;          // (whose picture each one out of it is)
+  int64_t avc_left;          // (the earliest of those still in there, or in the decoder's hands: pics_sure)
+  int64_t avc_first;         // (the key frame it started from)
+  int64_t vq_dts;            // (the last packet read: none after it is shown before this)
   // ---- in software: VP9, VP8, MPEG-4 Part 2, H.263 ----
   AVCodecContext *vctx;
   AVFrame *vframe;
@@ -539,23 +540,44 @@ static AVPacket *vq_next(LvVideo *v, int seen, int *slot, int *cut, int64_t *lat
   *cut = 0; *late = 0;
   pthread_mutex_lock(&v->mx);
   v->vbusy = 0;
+  v->avc_left = INT64_MAX;
+  for (int k = 0; k < v->avc_t.n; k++) if (v->avc_t.t[k] < v->avc_left) v->avc_left = v->avc_t.t[k];
   while (v->run && v->vflush == seen && !(v->vq_n && (!slot || pic_free(v) >= 0))) pthread_cond_wait(&v->vcv, &v->mx);
   if (v->run && v->vflush == seen) {
     if (sw_late(v, pkt_time(v->vq[v->vq_r], INT64_MAX)) > 10 * v->speed) *cut = vq_jump(v);
     p = vq_pop(v);
     *late = sw_late(v, pkt_time(p, INT64_MAX));
     v->vbusy = 1;
+    if (pkt_time(p, INT64_MAX) < v->avc_left) v->avc_left = pkt_time(p, INT64_MAX);
     if (slot) *slot = pic_free(v);
     pthread_cond_broadcast(&v->vcv); // (room in the queue: the reader goes on)
   }
   pthread_mutex_unlock(&v->mx);
   return p;
 }
-// (a picture decoded into frame s, for `ms`: into the queue, unless a seek came meanwhile)
+// (a picture decoded into frame s, for `ms`: into the queue, where its time puts it, unless a seek came
+//  meanwhile, or a later one has been shown: the picture never goes back)
 static void pic_put(LvVideo *v, int seen, int s, int64_t ms, int landed) {
   pthread_mutex_lock(&v->mx);
-  if (v->vflush == seen && v->pic_qn < LV_PICS) { v->pic_ms[s] = ms; v->pic_q[v->pic_qn++] = s; if (landed) v->landed++; }
+  if (v->vflush == seen && v->pic_qn < LV_PICS && ms > v->pic_last) {
+    int k = v->pic_qn++;
+    for (; k > 0 && v->pic_ms[v->pic_q[k - 1]] > ms; k--) v->pic_q[k] = v->pic_q[k - 1];
+    v->pic_ms[s] = ms; v->pic_q[k] = s;
+    if (landed) v->landed++;
+  }
   pthread_mutex_unlock(&v->mx);
+}
+// How many of those waiting are next for sure. The H.264 hardware may hand a picture over before others that are
+// shown ahead of it: those are still in its hands, or in the packets to come. (With no frame free the decoder
+// can't go on, so they're all as sure as they'll get.) Under v->mx
+static int pics_sure(const LvVideo *v) {
+  if (!v->hw || !v->pic_qn || pic_free(v) < 0) return v->pic_qn;
+  int64_t left = v->avc_left;
+  int n = v->vq_n < 20 ? v->vq_n : 20, k = 0; // (none is sent more than 16 after one shown later)
+  for (int q = 0; q < n; q++) { const int64_t t = pkt_time(v->vq[(v->vq_r + q) % VQ_N], INT64_MAX); if (t < left) left = t; }
+  if (n < 20 && !v->eof && v->vq_dts < left) left = v->vq_dts;
+  while (k < v->pic_qn && (v->pic_ms[v->pic_q[k]] <= left || v->pic_ms[v->pic_q[k]] <= v->avc_first)) k++;
+  return k;
 }
 
 // ---- the sound ----
@@ -723,7 +745,7 @@ static void sw_hold_check(LvVideo *v) {
   if (!v->hold) {
     // (nothing left to play, of its sound or of its pictures, and the reader waiting on the download: both
     //  stop together. The pictures stood still while the sound left was played, and were behind it after)
-    const int no_sound = audio && v->ring_n < GRAIN, no_pics = !v->pic_qn && !v->vq_n && !v->vbusy && (!audio || !v->pics_ms || sw_clock(v) - v->loop_at < v->pics_ms - 200);
+    const int no_sound = audio && v->ring_n < GRAIN, no_pics = !pics_sure(v) && !v->vq_n && !v->vbusy && (!audio || !v->pics_ms || sw_clock(v) - v->loop_at < v->pics_ms - 200);
     if (coming && v->starved && !v->paused && !v->eof && v->seek_to < 0 && (no_sound || no_pics)) {
       v->hold_again++;
       v->landed = v->pic_qn;
@@ -928,6 +950,7 @@ static int sw_seek_now(LvVideo *v) {
     v->loop_at = 0;
     vq_drop(v, v->vq_n);
     v->pic_qn = 0;    // (the pictures decoded from before: none of them shown now)
+    v->pic_last = INT64_MIN;
     v->pos_stale = 2; // (the position: where it went, until a picture from there is shown)
     v->seek_target = to;
     v->read_ms = 0;
@@ -1079,7 +1102,7 @@ static int avc_decode(Avc *a, const uint8_t *d, size_t n, uint32_t *pts, uint8_t
 // doing the other as well, the first H.264 video of a run finds out: a tiny picture of four colours
 // (avc_four.h) is decoded, and looked at. In main memory in one piece, else in video memory; and where
 // neither comes out right, RGBA as before.
-static struct { int known, nv12, places; } avc_as;
+static struct { int known, nv12, places, how, shown; } avc_as; // (how: whose time a picture gets (avc_times.h); shown: they come in the order they're shown)
 static int avc_check_in(int place) {
   enum { W = AVC_FOUR_W, H = AVC_FOUR_H, ROOM = W * H * 3 / 2 };
   uint8_t *to;
@@ -1106,14 +1129,52 @@ static int avc_check_in(int place) {
   avc_stop(&a);
   return ok;
 }
+// And in which order it hands them over, and with whose time: seventeen greys (avc_steps.h) go in as a video's
+// pictures would, and each is known by how bright it is. (The app always took them to come in the order they're
+// shown. On a Vita that hands each over as soon as it's decoded, every B-frame and the picture after it swapped
+// places: ahead, back, and on, all the time)
+static void avc_order_in(int nv12, int place) {
+  enum { W = AVC_STEPS_W, H = AVC_STEPS_H };
+  int nth[AVC_STEPS], n = 0;
+  uint32_t said[AVC_STEPS];
+  uint8_t *to;
+  Avc a = {0};
+  avc_as.how = AVC_UNSAID; avc_as.shown = 0;
+  if (lv_vmem_frames(&to, 1, 1, W * H * (nv12 ? 3 : 8) / 2, place) == 1 && avc_start(&a, W, H, 5, place) == 0) {
+    const uint8_t *d = avc_steps;
+    for (int k = 0; k < AVC_STEPS; d += avc_steps_size[k++]) {
+      uint32_t pts = 100u * avc_steps_nth[k];
+      int r = avc_decode(&a, d, avc_steps_size[k], &pts, to, nv12, W, H);
+      if (r < 0) { LOG("avc: the order: error %x\n", r); n = 0; break; }
+      if (!r) continue;
+      int is = to[(H / 2 * W + W / 2) * (nv12 ? 1 : 4)];
+      if (!nv12) is = is * 219 / 255 + 16; // (RGB's grey goes from 0 to 255)
+      nth[n] = (is - AVC_STEPS_AT(0) + 5) / 11; said[n++] = pts;
+    }
+  }
+  avc_stop(&a);
+  avc_as.how = lv_avc_does(nth, said, n, avc_steps_nth, AVC_STEPS);
+  avc_as.shown = n > 0;
+  for (int k = 1; k < n; k++) if (nth[k] <= nth[k - 1]) avc_as.shown = 0;
+#ifdef LV_DEBUG
+  for (int k = 0; k < n; k++) LOG("avc: out %d: the %dth shown, its time %d\n", k, nth[k], (int)said[k]);
+#endif
+  LOG("avc: %d of %d back, in the order they're %s, %s\n", n, AVC_STEPS, avc_as.shown ? "shown" : "sent", (const char *[]){"no telling whose is whose", "each with its own time", "known by that", "known by that"}[avc_as.how]);
+}
 static void avc_check(void) {
   if (avc_as.known) return;
   avc_as.nv12 = 1;
   if (avc_check_in(LV_VM_PIECE)) avc_as.places = LV_VM_PIECE | LV_VM_VIDEO;
   else if (avc_check_in(LV_VM_VIDEO)) avc_as.places = LV_VM_VIDEO;
   else { avc_as.nv12 = 0; avc_as.places = LV_VM_VIDEO; }
+  avc_order_in(avc_as.nv12, avc_as.places & LV_VM_PIECE ? LV_VM_PIECE : LV_VM_VIDEO);
   flag_set(avc_as.known, 1);
   LOG("avc: pictures as %s, in %s\n", avc_as.nv12 ? "NV12" : "RGBA", avc_as.places & LV_VM_PIECE ? "main memory in one piece" : "video memory");
+}
+const char *lv_video_order(void) {
+  static const char *const WAY[2][4] = {{"as decoded, times unknown", "as decoded, own times", "as decoded, no times", "as decoded, no times"},
+                                        {"in order, times unknown", "in order, own times", "in order, no times", "in order, no times"}};
+  return flag_get(avc_as.known) ? WAY[avc_as.shown][avc_as.how] : "";
 }
 #define AVC_MOST (1280 * 736) // (720p at most, either way round. Bigger ones aren't offered by the Browser; a Library file that big goes to the system player)
 // What a video may need of video memory: nothing, mostly
@@ -1181,19 +1242,13 @@ static int avc_nonref(const uint8_t *d, int n, int nal) {
   }
   return vcl;
 }
-// (the decoder goes on from another place: the times sent from before are kept apart. The hardware
-//  still has those pictures and hands them out first)
-static void avc_moved(LvVideo *v) {
-  for (int q = 0; q < v->avc_npts && v->avc_nstale < 32; q++) v->avc_stale[v->avc_nstale++] = v->avc_pts[q];
-  v->avc_npts = 0;
-}
 // (the hardware started anew under a video that's playing: past a packet it can't get over, or a sleep, it
 //  can refuse every one after it. The picture stood still then, its sound going on, until the video was
 //  opened again)
 static int avc_again(LvVideo *v) {
   LOG("avc: started again at %lld\n", (long long)v->pos_ms);
   avc_stop(&v->avc);
-  v->avc_npts = v->avc_nstale = 0; // (nothing from before is in there now)
+  lv_avc_new(&v->avc_t, v->avc_t.how); // (nothing from before is in there now)
   return avc_start(&v->avc, v->avc_w16, v->avc_h16, v->avc_refs, avc_as.places);
 }
 // The H.264 hardware's thread: the next packet into a free frame, as long as there is one
@@ -1202,7 +1257,10 @@ static void *avc_decode_main(void *arg) {
   sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 12); // (ahead of the drawing: frames ready before they're due)
   LvVideo *v = arg;
   int seen = v->vflush, errors = 0, anew = 0, tries = 0; // (errors: packets in a row with no picture back, a refused one counted four times; anew: it waits for a key frame)
-  int64_t skip_until = -1, show_at = 0, last_in = 0, stale_until = 0, again_at = 0;
+  // (from: where a seek went, there: one of its pictures is decoded; first: the key frame it's decoded up from)
+  int64_t from = INT64_MIN + 40, first = INT64_MIN, show_at = 0, last_in = 0, stale_until = 0, again_at = 0;
+  int there = 1, start = 1;
+  lv_avc_new(&v->avc_t, avc_as.how);
   while (v->run) {
     int slot, cut;
     int64_t late;
@@ -1211,13 +1269,15 @@ static void *avc_decode_main(void *arg) {
       pthread_mutex_lock(&v->mx);
       // (a seek: decoded from its key frame up to where it went, unseen at first; when that takes a
       //  while, and while the bar's dragged, seen)
-      if (v->vflush != seen) { seen = v->vflush; avc_moved(v); skip_until = v->seek_target; show_at = now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US); stale_until = skip_until + 1000; }
+      if (v->vflush != seen) { seen = v->vflush; lv_avc_moved(&v->avc_t); start = 1; there = 0; from = v->seek_target; show_at = now_us() + (v->vfast ? 0 : SEEK_UNSEEN_US); stale_until = from + 1000; }
       pthread_mutex_unlock(&v->mx);
       continue;
     }
     int64_t pts = pkt_time(pkt, last_in + 33);
     last_in = pts;
-    if (cut) { avc_moved(v); stale_until = pts + 1000; }
+    if (cut) { lv_avc_moved(&v->avc_t); start = 1; stale_until = pts + 1000; }
+    // (no times of their own in this file, only the order they're sent in: whoever shows them in the right order says)
+    if (pkt->pts == AV_NOPTS_VALUE && avc_as.shown && v->avc_t.how == AVC_OWN) v->avc_t.how = AVC_SHOWN;
     if (errors >= 32 && v->pic_front >= 0 && now_us() >= again_at) { // (none has more than 16 on their way at once)
       again_at = now_us() + 1000000;
       anew = 1;
@@ -1226,9 +1286,12 @@ static void *avc_decode_main(void *arg) {
     }
     if (anew && (tries || !(pkt->flags & AV_PKT_FLAG_KEY))) { av_packet_free(&pkt); continue; }
     anew = 0;
+    // (the ones shown before the key frame it starts from, and sent after it, are made from pictures that never were)
+    if (start) { start = 0; first = pkt->flags & AV_PKT_FLAG_KEY && pkt->pts != AV_NOPTS_VALUE ? pts : INT64_MIN; pthread_mutex_lock(&v->mx); v->avc_first = first; pthread_mutex_unlock(&v->mx); }
+    if (pts < first) { av_packet_free(&pkt); continue; }
     // (a picture nothing else needs, too late to be shown, isn't decoded at all: after a seek, before where
     //  it went; at 4x, where the screen skips most anyway; and while the decoding's behind, to catch up)
-    if (avc_nonref(pkt->data, pkt->size, v->avc_nal) && (skip_until >= 0 ? pts < skip_until - 40 : v->speed >= 400 || late > 100)) {
+    if (avc_nonref(pkt->data, pkt->size, v->avc_nal) && (pts < from - 40 || v->speed >= 400 || late > 100)) {
       av_packet_free(&pkt);
       v->st_nonref++;
       continue;
@@ -1236,12 +1299,12 @@ static void *avc_decode_main(void *arg) {
     size_t n = avc_annexb(v, pkt);
     av_packet_free(&pkt);
     if (!n) continue;
-    if (v->avc_npts < 32) v->avc_pts[v->avc_npts++] = pts;
+    lv_avc_sent(&v->avc_t, pts);
     uint32_t got = (uint32_t)(pts < 0 ? 0 : pts);
     int r = avc_decode(&v->avc, v->avc_buf, n, &got, v->pic[slot], avc_as.nv12, v->avc_w16, v->avc_h16);
     // (sixty pictures sent, two seconds or so, and not one back: given up on; the screen reopens it in
     //  the system player: lv_video_failed)
-    if (r < 0) LOG("avc: decode error %x at %lld\n", r, (long long)pts);
+    if (r < 0) { LOG("avc: decode error %x at %lld\n", r, (long long)pts); lv_avc_refused(&v->avc_t); }
     errors = r > 0 ? 0 : errors + (r < 0 ? 4 : 1);
     if (r <= 0) {
       pthread_mutex_lock(&v->mx);
@@ -1249,39 +1312,14 @@ static void *avc_decode_main(void *arg) {
       pthread_mutex_unlock(&v->mx);
       continue;
     }
-    // (its time: the earliest of those sent and not yet out, as frames come out in the order they're shown;
-    //  or, once the hardware's own time on its pictures has matched that 8 times, its own: then a picture
-    //  from before a seek is known by its time and dropped, and the new place's pictures keep theirs)
     int64_t opts = pts;
-    if (v->avc_npts) {
-      int m = 0;
-      for (int q = 1; q < v->avc_npts; q++) if (v->avc_pts[q] < v->avc_pts[m]) m = q;
-      int dq = -1, st = -1;
-      if (got != 0xFFFFFFFF) {
-        if ((uint32_t)(v->avc_pts[m] < 0 ? 0 : v->avc_pts[m]) == got) dq = m;
-        for (int q = 0; q < v->avc_npts && dq < 0; q++) if ((uint32_t)(v->avc_pts[q] < 0 ? 0 : v->avc_pts[q]) == got) dq = q;
-        for (int q = 0; q < v->avc_nstale && dq < 0 && st < 0; q++) if ((uint32_t)(v->avc_stale[q] < 0 ? 0 : v->avc_stale[q]) == got) st = q;
-      }
-      if (v->avc_pts_trust < 0) dq = st = -1;
-      // (from before the seek: by its time, or, where the hardware doesn't say, by how many were still in
-      //  there: they come out first. They took the new place's times instead, and every picture after
-      //  them was shown two or three too late, until the next seek)
-      if (v->avc_nstale && dq < 0) { v->avc_nstale--; if (st >= 0) v->avc_stale[st] = v->avc_stale[v->avc_nstale]; v->st_stale++; continue; }
-      if (v->avc_pts_trust >= 0 && v->avc_pts_trust < 8 && !v->avc_nstale) {
-        if (dq >= 0 && v->avc_pts[dq] == v->avc_pts[m]) { if (++v->avc_pts_trust == 8) LOG("avc: the hardware's own picture times are used\n"); }
-        else { v->avc_pts_trust = -1; LOG("avc: the hardware's picture times don't match: the earliest sent is used\n"); }
-      }
-      if (v->avc_pts_trust >= 0 && dq >= 0) m = dq;
-      opts = v->avc_pts[m];
-      v->avc_pts[m] = v->avc_pts[--v->avc_npts];
-      // (times the hardware will never hand back (a picture it dropped) let go, or the list fills)
-      if (v->avc_pts_trust >= 8)
-        for (int q = 0; q < v->avc_npts;) { if (v->avc_pts[q] < opts - 2000) v->avc_pts[q] = v->avc_pts[--v->avc_npts]; else q++; }
-    }
-    if (v->avc_nstale && opts > stale_until) v->avc_nstale = 0; // (well past the seek: none of those left to come)
-    if (skip_until >= 0 && opts >= skip_until - 40) skip_until = -1;
-    if (skip_until >= 0 && now_us() < show_at) continue;
-    pic_put(v, seen, slot, opts, skip_until < 0);
+    if (!lv_avc_out(&v->avc_t, got, &opts)) { v->st_stale++; continue; } // (from before a seek)
+    if (v->avc_t.nstale && opts > stale_until) v->avc_t.nstale = 0; // (well past the seek: none of those left to come)
+    // (decoded on the way to where a seek went: not shown, unless it takes a while, and then only until it's there.
+    //  The pictures don't all come in the order they're shown: one from before the place can follow one from after it)
+    if (opts >= from - 40) there = 1;
+    else if (there || now_us() < show_at) continue;
+    pic_put(v, seen, slot, opts, opts >= from - 40);
   }
   v->vdec_done = 1;
   return NULL;
@@ -1564,7 +1602,7 @@ static void *sw_read_main(void *arg) {
     av_packet_move_ref(c, pkt);
     pthread_mutex_lock(&v->mx);
     while (vq_full(v) && v->run && v->seek_to < 0) pthread_cond_wait(&v->vcv, &v->mx);
-    if (v->run && v->seek_to < 0) { v->vq[(v->vq_r + v->vq_n) % VQ_N] = c; v->vq_n++; v->vq_bytes += (size_t)c->size; c = NULL; pthread_cond_broadcast(&v->vcv); }
+    if (v->run && v->seek_to < 0) { v->vq[(v->vq_r + v->vq_n) % VQ_N] = c; v->vq_n++; v->vq_bytes += (size_t)c->size; v->vq_dts = c->dts != AV_NOPTS_VALUE ? c->dts : INT64_MAX; c = NULL; pthread_cond_broadcast(&v->vcv); }
     pthread_mutex_unlock(&v->mx);
     if (c) av_packet_free(&c);
   }
@@ -1597,6 +1635,8 @@ static int sw_open(LvVideo *v) {
   v->vs = v->as = -1;
   v->seek_to = -1;
   v->pic_front = v->pic_prev = v->pic_prev2 = -1; // (none shown yet)
+  v->pic_last = v->avc_first = INT64_MIN;
+  v->vq_dts = INT64_MAX;
   uint8_t *iobuf = av_malloc(64 * 1024);
   v->io = iobuf ? avio_alloc_context(iobuf, 64 * 1024, 0, v, io_read, NULL, io_seek) : NULL;
   v->fmt = avformat_alloc_context();
@@ -1715,13 +1755,16 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   lv_pace_clock(&v->pace, (double)sw_clock_us(v, on) / 1000.0, on, speed, still);
   // (paused too: its clock stands, so only what a seek or a slow decoder still owes comes up)
   int64_t ms[LV_PICS];
-  for (int k = 0; k < v->pic_qn; k++) ms[k] = v->pic_ms[v->pic_q[k]];
-  int pick = lv_pace_pick(&v->pace, ms, v->pic_qn, speed);
-  if (pick < 0 && v->pic_qn && (v->pic_front < 0 || v->pos_stale == 2)) { pick = 0; v->pace.waiting = 0; } // (the first picture, and the first from a seek: at once)
+  int sure = pics_sure(v);
+  for (int k = 0; k < sure; k++) ms[k] = v->pic_ms[v->pic_q[k]];
+  int pick = lv_pace_pick(&v->pace, ms, sure, speed);
+  if (pick < 0 && sure && (v->pic_front < 0 || v->pos_stale == 2)) { pick = 0; v->pace.waiting = 0; } // (the first picture, and the first from a seek: at once)
   if (pick >= 0) {
     int s = v->pic_q[pick];
     v->pic_qn -= pick + 1;
     memmove(v->pic_q, v->pic_q + pick + 1, (size_t)v->pic_qn * sizeof *v->pic_q);
+    sure -= pick + 1;
+    v->pic_last = v->pic_ms[s];
     v->pic_prev2 = v->pic_prev; v->pic_prev = v->pic_front; v->pic_front = s;
     v->pos_ms = v->loop_len > 0 ? v->pic_ms[s] % v->loop_len : v->pic_ms[s];
     if (v->pos_stale) v->pos_stale = v->pic_ms[s] < v->seek_target - 40;
@@ -1735,7 +1778,7 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   //  picture standing still: that's sharp)
   v->mix = NULL;
   if (lv_video_even && !still && v->pic_front >= 0) {
-    int a = v->pic_prev, b = v->pic_qn ? v->pic_q[0] : -1, f = v->pic_front;
+    int a = v->pic_prev, b = sure ? v->pic_q[0] : -1, f = v->pic_front;
     int w = lv_pace_mix(&v->pace, a >= 0 ? v->pic_ms[a] : -1, v->pic_ms[f], b >= 0 ? v->pic_ms[b] : -1, speed, &v->mix_much), s = w < 0 ? a : b;
     if (w && v->pic_w[s] == v->pic_w[f] && v->pic_h[s] == v->pic_h[f]) v->mix = &v->pic_view[s];
   }

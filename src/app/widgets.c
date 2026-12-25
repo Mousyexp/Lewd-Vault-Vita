@@ -247,18 +247,26 @@ static int online_button(int right) {
   return 44;
 }
 
-// The left stick as the D-pad, for the grids: a push is a press, held it repeats (sooner the further
-// it's pushed), so it moves the selection as the D-pad does
-static unsigned stick_dirs(void) {
+// The left stick as the D-pad: a push is a press, held it repeats (sooner the further it's pushed), so it moves the
+// selection as the D-pad does. (Asked again in the same frame, it says the same)
+static unsigned stick_dir(void) { // (which way it's pushed: the way it's pushed furthest, if far enough)
+  if (fmaxf(fabsf(in.lx), fabsf(in.ly)) <= 0.5f) return 0;
+  return fabsf(in.ly) >= fabsf(in.lx) ? (in.ly < 0 ? SCE_CTRL_UP : SCE_CTRL_DOWN) : in.lx < 0 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT;
+}
+static unsigned stick_press(void) {
   static unsigned held, next_at;
-  unsigned d = 0;
-  if (in.ly < -0.5f) d = SCE_CTRL_UP; else if (in.ly > 0.5f) d = SCE_CTRL_DOWN;
-  else if (in.lx < -0.5f) d = SCE_CTRL_LEFT; else if (in.lx > 0.5f) d = SCE_CTRL_RIGHT;
+  const unsigned d = stick_dir();
   if (!d) { held = 0; return 0; }
   float m = fmaxf(fabsf(in.lx), fabsf(in.ly));
   if (d != held) { held = d; next_at = frame_no + 16; return d; }
   if (frame_no >= next_at) { next_at = frame_no + (unsigned)(12 - 8 * (m - 0.5f) * 2); return d; }
   return 0;
+}
+static unsigned stick_dirs(void) {
+  static unsigned at, was;
+  if (at == drawn_no && (was || !stick_dir())) return stick_dir() ? was : 0;
+  at = drawn_no;
+  return was = stick_press();
 }
 // (the selection scrolled out of sight by a touch or a flick: a D-pad press starts from the first
 //  card in view instead of jumping back to it)

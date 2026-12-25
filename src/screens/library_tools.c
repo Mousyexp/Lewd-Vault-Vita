@@ -996,6 +996,7 @@ static void side_add(int k, int out) {
 static void draw_side(void) {
   side_t = spring(&side_sp, side_open, side_open ? 0.27f : 0.34f, 1, 0.002f);
   if (side_t <= 0) { side_sp = (Spring){0}; side_t = 0; return; }
+  if (!side_open) in_none();
   if (side_open && !search_on && side_counted_n != nshown) { count_tags(); side_counted_n = nshown; }
   tags_step();
   const int pw = 340;
@@ -1490,7 +1491,7 @@ static int lib_long_press_card(int k) {
   //  which nobody found)
   if (!selecting) charge_at(k >= 0 && k < nshown);
   if (in.touching && !in.moved && just(in.down_frame, 24) && k >= 0 && k < nshown) {
-    charge_end();
+    charge_end(); touch_used();
     if (selecting) { picked[shown[k]] ^= 1; npicked += picked[shown[k]] ? 1 : -1; sfx_toggle(picked[shown[k]]); return 1; }
     sfx(SFX_OPEN);
     quick_item = shown[k];

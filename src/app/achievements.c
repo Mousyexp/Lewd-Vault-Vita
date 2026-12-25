@@ -124,8 +124,8 @@ static void cel_watch(void) {
   if (!cfg.owl && loaded_vault && every(600)) { struct tm l; lv_local_tm(time(NULL), &l); if (l.tm_hour < 5) { cfg.owl = 1; cfg_save(); } }
   if (cel_k >= 0) { // (up: a tap or ✕/○ puts it away; five seconds, and it goes by itself)
     int up = frame_no - cel_at < 300 && screen != S_COVER && screen != S_CALC;
-    if (up && frame_no - cel_at > 14 && (in.tap || (in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)))) { up = 0; sfx(SFX_CLOSE); }
-    if (up || cel_t > 0.05f) { in.tap = 0; in.pressed &= ~(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE); }
+    if (up && frame_no - cel_at > 14 && (in.tap || (in.pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE)))) { up = 0; sfx(SFX_CLOSE); in.tap = 0; in.pressed &= ~(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE); }
+    if (up) { in.tap = 0; in.pressed &= ~(SCE_CTRL_CROSS | SCE_CTRL_CIRCLE); }
     if (!up && frame_no - cel_at < 300) cel_at = frame_no - 300;
     cel_t = spring(&cel_sp, up ? 1 : 0, up ? 0.2f : 0.28f, up ? 0.76f : 1, 0.004f);
     if (!up && cel_t < 0.01f) { cel_k = -1; cel_t = 0; cel_sp = (Spring){0}; }

@@ -52,6 +52,8 @@ d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 # (what everything on the screen moves by)
 build motion -std=gnu11 -I"$sdk" && "$out-motion"
+# (the fingers on the screen: every tap found, and nothing else taken for one)
+build touch && "$out-touch"
 # (the memory card's own upkeep)
 build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }

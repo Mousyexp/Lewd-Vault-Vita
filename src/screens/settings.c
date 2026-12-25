@@ -107,7 +107,7 @@ static void draw_wheel(void) {
       ch = 1;
     }
   }
-  unsigned held = in.now;
+  unsigned held = in.now | stick_dir();
   if (held & SCE_CTRL_RIGHT) { cfg.acc_h = (cfg.acc_h + 2) % 360; ch = 1; }
   if (held & SCE_CTRL_LEFT) { cfg.acc_h = (cfg.acc_h + 358) % 360; ch = 1; }
   { // (a colour picked, the finger lifted: it ripples out over the screen from where it was picked)
@@ -273,7 +273,8 @@ static void draw_settings(void) {
   if (vo_open) { draw_view_options(); return; } // (Viewing: the full views' own panel)
   char vtext[16];
   snprintf(vtext, sizeof vtext, "%d%%", text_pct);
-  char vstore[48];
+  char vstore[48], vplay[160];
+  snprintf(vplay, sizeof vplay, "MP4s: Smooth, the app's own, through the H.264 hardware; System, the Vita's own%s%s", *lv_video_order() ? " \u00b7 here pictures come " : "", lv_video_order());
   if (store_state == 0) store_measure();
   if (store_state != 2) snprintf(vstore, sizeof vstore, "Measuring\u2026");
   else { double mb = (store_vault + store_data) / 1048576.0; if (mb >= 1024) snprintf(vstore, sizeof vstore, "%.2f GB", mb / 1024); else snprintf(vstore, sizeof vstore, "%.0f MB", mb); }
@@ -326,7 +327,7 @@ static void draw_settings(void) {
     {"Delete everything in the vault", "", "All of it to the vault's _trash (✕ twice)"},
     {"Reset the app", "", "Its settings, PIN, keys, favourites and caches gone: as if never opened (the vault stays) (✕ twice)"},
     {"Date labels", cfg.datediv ? "On" : "Off", "Newest or Oldest first: a small label where each day, week or month begins"},
-    {"Video player", cfg.vsys ? "System" : "Smooth", "MP4s: Smooth plays them through the Vita's H.264 hardware frame by frame; System is the Vita's own player"},
+    {"Video player", cfg.vsys ? "System" : "Smooth", vplay},
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
     {"Even motion", cfg.uneven ? "Off" : "On", "Videos of 24, 25 or 30 pictures a second kept in step with the screen's 60: no judder in what moves"},
   };
@@ -595,12 +596,11 @@ static void draw_settings(void) {
     if (sb_drag && sec_k != sb_last_sec) { if (sb_last_sec >= 0) sfx(SFX_TICK); sb_last_sec = sec_k; }
     tube_bar(W - 33, bt, bh2, set_scroll / span, sb_drag, sb_drag && sec_k >= 0 ? SECT[-ORDER[sec_k] - 1] : NULL);
   }
-  // touch and the left stick scroll, whatever row they're over; a flick keeps going
+  // touch scrolls, whatever row it's over, and a flick keeps going; the D-pad and the left stick go from row to row
   const int on_list = in.down_y > top && in.down_x <= W - 42;
   if (in.touching && on_list && !sb_drag) { if (in.moved) set_follow = 0; if (!set_follow) scroll_drag(&set_scroll, -in.drag_dy, hi); set_v = 0; }
   if (in.flicked && on_list) { set_v = -in.fvy * 1.4f; set_follow = 0; }
-  if (fabsf(in.ly) > 0.05f) { scroll_drag(&set_scroll, in.ly * 14 * ft, hi); set_v = 0; set_follow = 0; }
-  else if (!in.touching && !set_follow) scroll_run(&set_scroll, &set_v, hi);
+  if (!in.touching && !set_follow) scroll_run(&set_scroll, &set_v, hi);
   { static float last_ss; chrome_follow(set_scroll - last_ss, set_scroll); last_ss = set_scroll; } // (the tab bar tucks as it scrolls down)
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) {
     sfx(SFX_TICK); delete_armed = 0; // (asked for one thing, a press on another isn't its yes)

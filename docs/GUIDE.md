@@ -53,8 +53,8 @@ flicked across changes tab; the stats page has graphs; the calculator disguise i
 (through the PIN pad when there's a PIN); the PIN pad shows as many dots as the PIN has. Pinching
 zooms towards the fingers. In the Browser's grid, △ or a finger held on a card lifts it with **Save**
 and **Find similar**; a site's 5xx is asked again by itself (and there's Try again). The left stick
-moves the grids' selection as the D-pad does, and after a scroll the D-pad starts from what's in
-view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
+is the D-pad on every page and in every window (Settings, the save's pages, the details), except where it pans,
+scrolls a tall page or scrubs; after a scroll the D-pad starts from what's in view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
 each row ends in an **All** tile: the whole category in the Browser. The long-form sources' rows
 are genres (New, Uncensored, MILF, Elf, Maid, Big breasts, Harem, Romance: each a search on the site;
 one with nothing, or the same as another, isn't shown; a row's repeats are one card). **Your own
@@ -734,6 +734,19 @@ makes each at exactly the size it draws.
   here lasts; behind, pictures nothing else needs aren't decoded at all; after a seek, sound and picture
   start together. H.264 hardware that breaks down in the middle of a video is started again, the picture
   going on from the next key frame.
+- **Whose time a picture has:** a video with B-frames is sent to the H.264 hardware in another order than it's
+  shown in, and how the hardware hands its pictures back isn't written down anywhere: in the order they're shown or
+  as they're decoded, with their own times on them or not. Taken for the wrong one, a video jumps ahead, back and
+  on again several times a second under perfect sound. So the hardware is tried once a run with 17 tiny pictures,
+  each its own grey (`avc_order_in`; `media/avc_steps.h`), and each picture gets its time by what that showed
+  (`media/avc_times.h`); a picture is only shown once none before it can still come (`pics_sure`), and never one
+  from before the one that's up. Settings › Video player says what was found, after the first MP4. (Vita3K always
+  hands them over in the order shown.)
+- **Touch** (`src/app/touch.c`): every report since the last frame is looked at, in its own time, so a tap within a
+  slow frame counts; each finger is followed by itself, so two thumbs can tap in turn, and a hand resting on the
+  edge is left out once another finger comes. What a held finger does calls `touch_used()`, or its lifting is a tap.
+- **An item on the screen twice** (Continue watching, and the grid) has one picture, made for the bigger of the two
+  (`card_wants_h` in `src/app/pools.c`).
 - **Network:** the Net module, `sceNetInit` (its 2 MB buffer static), then `sceNetCtlInit`, quickly
   and only when something needs it. libcurl and OpenSSL (seconds on a cold start) start on the first
   worker thread that fetches, never on the drawing thread. No SceSsl/SceHttp module is loaded. Each request first

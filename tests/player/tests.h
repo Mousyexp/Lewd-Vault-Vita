@@ -478,6 +478,34 @@ static void t_nv12(void) { // (what the hardware can do with NV12, found out: in
     close_it();
   }
 }
+// (in whichever order the hardware hands its pictures over, and whosever time it puts on them: every one's shown when it's due,
+//  none before one that comes ahead of it. A Vita that hands each over as soon as it's decoded showed a film a sixth
+//  of a second ahead, then back, then on, all the time)
+static void t_order(void) {
+  static const struct { int sent, times, mute, how; } way[] = {
+    {0, 1, 0, AVC_OWN}, {0, 0, 0, AVC_SHOWN}, {0, 2, 0, AVC_SHOWN}, {1, 1, 0, AVC_OWN}, {1, 0, 0, AVC_SENT},
+    {0, 1, 1, AVC_UNSAID}, {0, 0, 1, AVC_UNSAID}, {1, 1, 1, AVC_UNSAID}, {1, 0, 1, AVC_UNSAID}};
+  for (int m = 0; m < 9; m++) {
+    hw_sent = way[m].sent; hw_times = way[m].times; hw_mute = way[m].mute;
+    avc_as.known = 0;
+    char what[64];
+    snprintf(what, sizeof what, "sent %d, times %d, mute %d", way[m].sent, way[m].times, way[m].mute);
+    if (!open_it("a.mov", 30, 0)) return;
+    CHECK(avc_as.how == way[m].how, "%s: taken for %d", what, avc_as.how);
+    play(4);
+    // (not told, and nothing said: found out from the first few pictures)
+    int s = first_shot(0), found = way[m].mute && way[m].sent && !way[m].times ? 20 : 0;
+    CHECK(s < 25 && shot[s].num == 0, "%s: picture %d first, after %d screens", what, shot[s].num, s);
+    in_sync(s + 2 + found, nshot, what); smooth(s + 6 + found, nshot, 3, what);
+    for (int n = 0; n < 6; n++) seek_and_look(rand_to(8000), 0.6, what);
+    seek_and_look(2000, 0.6, what);
+    int a = nshot;
+    dec_us = 60000; play(2); dec_us = 7000; play(2); // (too slow for a while: some left out, and never back)
+    CHECK(!look(a, nshot).back, "%s: too slow, it went back %d times", what, look(a, nshot).back);
+    in_sync(nshot - 60, nshot, what); smooth(nshot - 60, nshot, 3, what);
+    close_it();
+  }
+}
 static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
   if (!open_it("refs9.mov", 30, 0)) return;
   CHECK(hw.refs == 9, "the hardware was told %d", hw.refs);
@@ -872,7 +900,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"order", t_order}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
   {"grow_seek", t_grow_seek}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},

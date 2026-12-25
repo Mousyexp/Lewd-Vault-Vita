@@ -3,6 +3,7 @@
 // is judder: a picture up for a number of screens its rate doesn't give (30 a second: 2 each; 24 a
 // second: 2 and 3 in turn). A video whose rate isn't exactly the screen's has to slip a screen now and
 // then to stay with its sound; what it mustn't do is go back and forth at that point.
+#include "../src/media/avc_times.h"
 #include "../src/media/pace.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +87,63 @@ static void seen(double fps, double phase, int speed, int mix, double secs, doub
   *mixed = 100.0 * two / n;
 }
 
+// ---- whose time each picture of the H.264 hardware has (avc_times.h) ----
+// A film with none, one, two or three B-frames between the others (in their own order: a pyramid), sent to a made-up
+// decoder that hands its pictures over in the order they're shown (keep of them held back) or as they're decoded, with
+// its own time on each, the last one sent's, or none; with seeks, packets turned down and pictures lost on the way
+static unsigned ars = 5;
+static int arnd(int n) { ars = ars * 1103515245u + 12345u; return (int)((ars >> 12) % (unsigned)n); }
+static int avc_run(int bs, int at_once, int said, int how, int seeks, int lost, int *late) {
+  static const int GOP[4][4] = {{0}, {1, 0}, {2, 0, 1}, {3, 1, 0, 2}}; // (the last one first, then those before it)
+  LvAvcTimes a;
+  int64_t in[64]; int own[64], nin = 0, wrong = 0, run = 0, from = 0, out_n = 0;
+  lv_avc_new(&a, how);
+  for (int g = 0; g < 400; g++) {
+    if (seeks && g % 40 == 39) { lv_avc_moved(&a); from = run += 1 + arnd(500); out_n = 0; }
+    for (int k = 0; k <= bs; k++) {
+      const int64_t t = (int64_t)(run + GOP[bs][k]) * 1000 / 30;
+      lv_avc_sent(&a, t);
+      if (seeks && arnd(60) == 0) { lv_avc_refused(&a); continue; }
+      if (lost && arnd(200) == 0 && k) continue; // (taken, and never handed back)
+      in[nin] = t; own[nin++] = run >= from;
+      for (;;) {
+        int m = 0, keep = at_once ? 0 : bs == 3 ? 3 : bs ? 2 : 0;
+        if (nin <= keep) break;
+        if (!at_once) for (int j = 1; j < nin; j++) if (in[j] < in[m]) m = j;
+        const int64_t is = in[m]; int64_t got = -1;
+        const int mine = lv_avc_out(&a, said == 0 ? 0xFFFFFFFFu : said == 1 ? lv_avc_as(is) : lv_avc_as(t), &got);
+        (void)own;
+        memmove(in + m, in + m + 1, (size_t)(--nin - m) * sizeof *in);
+        if (mine) { out_n++; if (got != is) { wrong++; if (out_n > 12) (*late)++; } }
+        if (nin > 60) nin = 0;
+      }
+    }
+    run += bs + 1;
+  }
+  return wrong;
+}
+static void avc_all(void) {
+  for (int bs = 0; bs < 4; bs++) for (int at_once = 0; at_once < 2; at_once++) for (int said = 0; said < 3; said++) for (int seeks = 0; seeks < 2; seeks++) {
+    // (tried, so it's known what it does: never a wrong one)
+    const int does = said == 1 ? AVC_OWN : at_once ? AVC_SENT : AVC_SHOWN;
+    int late = 0, w = avc_run(bs, at_once, said, does, seeks && said == 1, 0, &late);
+    CHECK(w == 0, "%d B-frames, at once %d, times %d, seeks %d: %d pictures with another's time", bs, at_once, said, seeks, w);
+    // (not known: found out from the first few, if the times on them say so or one comes out ahead of its turn)
+    if (said != 2) { late = 0; avc_run(bs, at_once, said, AVC_UNSAID, 0, 0, &late); CHECK(late == 0, "not known; %d B-frames, at once %d, times %d: %d wrong after the first few", bs, at_once, said, late); }
+  }
+  // (pictures lost in there: with its own times on them never a wrong one; without, right again before long)
+  int late = 0, w = avc_run(2, 1, 1, AVC_OWN, 1, 1, &late);
+  CHECK(w == 0, "lost, its own times: %d wrong", w);
+  // what it does, from what it was tried on
+  static const uint8_t sent[9] = {0, 4, 2, 1, 3, 8, 6, 5, 7};
+  int in_order[9], as_sent[9]; uint32_t own_o[9], own_s[9], none[9], last[9];
+  for (int k = 0; k < 9; k++) { in_order[k] = k; as_sent[k] = sent[k]; own_o[k] = 100u * (unsigned)k; own_s[k] = 100u * sent[k]; none[k] = 0xFFFFFFFFu; last[k] = 100u * sent[k < 7 ? k + 2 : 8]; }
+  CHECK(lv_avc_does(in_order, own_o, 9, sent, 9) == AVC_OWN && lv_avc_does(as_sent, own_s, 9, sent, 9) == AVC_OWN, "its own times");
+  CHECK(lv_avc_does(in_order, none, 9, sent, 9) == AVC_SHOWN && lv_avc_does(in_order, last, 7, sent, 9) == AVC_SHOWN, "in the order shown");
+  CHECK(lv_avc_does(as_sent, none, 9, sent, 9) == AVC_SENT, "in the order sent");
+  CHECK(lv_avc_does(in_order, own_o, 3, sent, 9) == AVC_UNSAID, "too few to say");
+}
+
 int main(void) {
   static const struct { double fps; int rep; } RATES[] = {{23.976, 2}, {24, 2}, {25, 5}, {29.97, 1}, {30, 1}, {50, 5}, {59.94, 1}, {60, 1}};
   const double secs = 60;
@@ -166,6 +224,7 @@ int main(void) {
     CHECK(p.early > 8 && p.early < 8.7, "a late picture moved the line: %f", p.early);
     CHECK(lv_pace_pick(&p, a, 0, 100) == -1, "none there");
   }
+  avc_all();
   printf(bad ? "pace: FAILED\n" : "pace: ok\n");
   return bad;
 }

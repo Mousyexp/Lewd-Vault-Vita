@@ -111,7 +111,7 @@ static int frow_draw(float y) {
       if (lsheet == LS_NONE && in.tap_y > TOP && in.tap_y < H - BAR && hit((int)x, (int)cy, (int)cw, FROW_CH)) { sfx(SFX_OPEN); in.tap = 0; frow_open(k); return -1; }
       // (held: the Favourites page, where it's made available offline or taken off)
       if (lsheet == LS_NONE) charge_at(in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH);
-      if (lsheet == LS_NONE && in.touching && !in.moved && just(in.down_frame, 30) && in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH) { charge_end(); sfx(SFX_OPEN); frow_manage(k); return -1; }
+      if (lsheet == LS_NONE && in.touching && !in.moved && just(in.down_frame, 30) && in.down_x >= x && in.down_x < x + cw && in.down_y >= cy && in.down_y < cy + FROW_CH) { charge_end(); touch_used(); sfx(SFX_OPEN); frow_manage(k); return -1; }
     }
     x += cw + 12;
   }
@@ -214,9 +214,10 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     if (x > W || x + LHERO_CW < 0) continue;
     GROUP(0, 0, sink(key_of(11, k, 2), in.touching && !in.moved && !sheet_over && in.down_x >= x && in.down_x < x + LHERO_CW && in.down_y >= cy && in.down_y < cy + LHERO_CH), x + LHERO_CW / 2.0f, cy + LHERO_CH / 2.0f, 1);
     int i = lhero[k];
+    twice_at(k, i);
     vita2d_texture *t = thumb_of(i);
     lhero_at[k] = on_screen(x, cy, LHERO_CW, LHERO_CH);
-    if (fly_card(&lfly, item_key(i) + 1, x, cy, LHERO_CW, LHERO_CH)) { thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max); continue; } // (its picture's in the full view)
+    if (fly_card(&lfly, item_key(i) + 1, x, cy, LHERO_CW, LHERO_CH)) { thumb_ask_in(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max, 1); continue; } // (its picture's in the full view)
     if (lhero_kind[k] == 2) { // (a book: its cover, rounded, with a shadow and its spine)
       rrect_round(x + 2, cy + 4, LHERO_CW, LHERO_CH, 9, RGBA(0, 0, 0, 90));
       if (t) draw_cover_round(t, x, cy, LHERO_CW, LHERO_CH, 9, RGBA(255, 255, 255, 255));
@@ -226,7 +227,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     } else if (t) draw_cover(t, x, cy, LHERO_CW, LHERO_CH, RGBA(255, 255, 255, 255));
     else if (tstate[i] == 3) blank_card(x, cy, LHERO_CW, LHERO_CH, 8, "No picture");
     else skeleton(x, cy, LHERO_CW, LHERO_CH, 8);
-    thumb_ask(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max);
+    thumb_ask_in(i, LHERO_CW, LHERO_CH, want, &nw, nwant_max, 1);
     const LvItem *it = &vault.items[i];
     if (lhero_kind[k] == 2) { // (how far: a bar along its foot, the pages read)
       float f = lhero_done[k];
@@ -325,7 +326,7 @@ static void draw_library(void) {
   if (side_gesture()) { in.tap = 0; in.touching = 0; in.flicked = 0; }
   if (search_on) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.dbl = 0; } // (these cards are about to be others)
   Input saved_in = in;
-  int sheet_up = lsheet != LS_NONE || side_open || side_t > 0;
+  int sheet_up = lsheet != LS_NONE || side_open; // (the tags on their way out: what's tapped meanwhile is for the grid)
   if (sheet_up) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.dbl = 0; }
   // (the left stick moves the selection, as the D-pad: before the Favorited and hero rows take their
   //  buttons, so it goes up into them, along them and back down as the D-pad does)
