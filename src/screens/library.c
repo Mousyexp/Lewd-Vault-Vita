@@ -429,10 +429,7 @@ static void draw_library(void) {
     int want = -1;
     if (in.touching && !in.moved && frame_no - in.down_frame >= 2) { int k = lib_card_at(in.down_x, in.down_y); if (k >= 0 && k < nshown) want = shown[k]; }
     else if (!in.touching && sel >= 0 && sel < nshown && frame_no - lib_sel_at > 10 && fabsf(scroll_v) < 1 && !page_behind) want = shown[sel];
-    if (want >= 0 && want != big_item && want != big_pref_bad && bigc_item[0] != want && bigc_item[1] != want && big_pref_item < 0 && !selecting) {
-      const LvItem *wi = &vault.items[want];
-      if (!is_video(wi) && !is_gif(wi) && !is_tall(wi) && wi->path && !is_locked(want) && ahead_ok()) { big_pref_item = want; big_prefetching = 1; ask_big(want); big_prefetching = 0; }
-    }
+    if (want >= 0 && want != big_item && big_pref_item < 0 && !selecting) big_ahead(want);
   }
   {
     static float last;

@@ -120,6 +120,7 @@
 #include "screens/viewer_nav.c"
 #include "screens/reader.c"
 #include "screens/viewopt.c"
+#include "screens/filmstrip.c"
 #include "screens/viewer_draw.c"
 #include "screens/settings.c"
 #include "screens/onboarding.c"

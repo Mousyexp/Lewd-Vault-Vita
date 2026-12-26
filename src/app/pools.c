@@ -397,6 +397,13 @@ static void ask_big(int item) {
   pthread_cond_signal(&cv);
   pthread_mutex_unlock(&mx);
 }
+// One decoded ahead, there at once if it's gone to: a picture, not a video or a tall page, while there's room to spare
+static int is_locked(int i); // (slideshow.c)
+static void big_ahead(int i) {
+  const LvItem *it = &vault.items[i];
+  if (i == big_item || i == bigc_item[0] || i == bigc_item[1] || i == big_pref_bad || is_video(it) || is_gif(it) || is_tall(it) || !it->path || is_locked(i) || !ahead_ok()) return;
+  big_pref_item = i; big_prefetching = 1; ask_big(i); big_prefetching = 0;
+}
 static void ask_fine(Fine *f, int item, int w, int h) { big_fine = f; big_fine_w = w; big_fine_h = h; ask_big(item); big_fine_w = 0; }
 static void drop_textures(void) {
   vita2d_wait_rendering_done();

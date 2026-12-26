@@ -135,6 +135,20 @@ static void lists(void) {
     float pos = 50, v = NAN; // (a speed that isn't a number: no harm)
     frame(1); scroll_run(&pos, &v, 100); CHECK(pos == 50 && v == 0, "a flick of what isn't a number: %f", pos);
     pos = 30; v = 0; frame(1); for (int k = 0; k < 200; k++) { frame(1); scroll_run(&pos, &v, -60); } CHECK(pos == 0, "a list shorter than its view rests at %f", pos);
+    // a strip that comes to rest on one of its things: the one said as it's let go of, however it's let go of
+    static const struct { float pos, v; int to; } S[] = {{140, 0, 2}, {150, 0, 2}, {180, 0, 3}, {210, 9, 5}, {700, -12, 7}, {350, 28, 12}, {60, -40, 0}, {-50, 0, 0}, {-50, 20, 4}, {2700, 60, 39}, {2790, 3, 39}, {0, NAN, 0}};
+    for (unsigned c = 0; c < sizeof S / sizeof *S; c++) {
+      const float step = 70; const int n = 40, to = strip_to(S[c].pos, S[c].v, step, n);
+      CHECK(to == S[c].to, "strip %u: to %d", c, to);
+      pos = S[c].pos; v = strip_aim(pos, S[c].v, step, n, to);
+      CHECK(isfinite(v) && (!isfinite(S[c].v) || fabsf(v - S[c].v) < 36 * 0.06f + 0.01f || S[c].pos < 0), "strip %u: let go at %f, it goes at %f", c, S[c].v, v);
+      int j = 0; float gone = pos;
+      for (; j < 600; j++) { frame(how_long(way, j)); if (!strip_run(&pos, &v, step, n, to)) break; CHECK(fabsf(pos - gone) < 200, "strip %u: from %f to %f", c, gone, pos); gone = pos; }
+      CHECK(pos == to * step && j < 300, "way %d, strip %u: at %f after %d frames, not at %d", way, c, pos, j, to);
+    }
+    // (aimed at another than the one it would have come to: a locked one passed over)
+    pos = 210; v = strip_aim(pos, 9, 70, 40, 6); for (int j = 0; j < 600 && (frame(how_long(way, j)), strip_run(&pos, &v, 70, 40, 6)); j++) {}
+    CHECK(pos == 420, "way %d: aimed at the seventh, it's at %f", way, pos);
     // brought into sight
     Glide g = {0}; pos = 0; v = 0;
     glide_see(&g, pos, v, 900, 1000, 400, 1200);

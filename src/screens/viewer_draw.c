@@ -53,7 +53,8 @@ static void view_gone(void) {
 static void draw_viewer(void) {
   if (nshown == 0) { fly_end(&lfly); screen = S_LIBRARY; return; }
   if (view_to.on) view_gone();
-  if (lib_reading_comic()) { if (lfly.phase == FLY_NONE && turn.kind == TURN_OWN) turn_stop(); draw_lib_comic(); return; } // (a comic's page: the comic reader)
+  film_run(!slideshow && !details && !vo_open && !vc_locked && nshown > 1 && !lfly.pulled && (film.on || (view_chrome.x > 0.5f && details_y < 0.05f)));
+  if (!film.on && lib_reading_comic()) { if (lfly.phase == FLY_NONE && turn.kind == TURN_OWN) turn_stop(); draw_lib_comic(); return; } // (a comic's page: the comic reader)
   lc_forget(); // (on to a picture from there: its pages let go)
   if (big_lost) ask_big(shown[vk]);
   tall_fit = 0;
@@ -77,12 +78,12 @@ static void draw_viewer(void) {
   xfade_wanted = slideshow && so.fade;
   // the thumbnails wanted here: this one (its glow) and the filmstrip's
   {
-    int want_t[16], nwt = 0;
+    int want_t[20], nwt = 0;
     // (this one and the next and last always, to show at once on a swipe; the rest of the filmstrip's
-    //  only while it can show: not in a slideshow, a video, or with the controls hidden)
-    int strip = !slideshow && !(vid && !vid_clip) && frame_no < chrome_until;
-    for (int d = 0; d < (strip ? 11 : 3) && nwt < 16; d++) {
-      int k = vk + (d % 2 ? (d + 1) / 2 : -(d / 2));
+    //  only while it can show: not in a slideshow, or with the controls hidden. Flicked: first where it comes to rest)
+    const int strip = !slideshow && frame_no < chrome_until, runs = film.on && !film.held && film.to != vk;
+    for (int d = runs ? -3 : 0; d < (strip ? 15 : 3); d++) {
+      const int k = d < 0 ? film.to + d + 2 : vk + (d % 2 ? (d + 1) / 2 : -(d / 2));
       if (k >= 0 && k < nshown && !thumb_of(shown[k]) && tstate[shown[k]] != 3) want_t[nwt++] = shown[k];
     }
     if (nwt && behind <= 0) ask_thumbs(want_t, nwt);
@@ -124,7 +125,7 @@ static void draw_viewer(void) {
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
   int no_open = is_video(it) && !vid && !vopen_ready && vopen_fail_gen == vopen_gen; // (no player takes it: said, not a spinner for good)
   if (no_open && !vno[0]) vc_cant(vno, sizeof vno, "");
-  if (!t) t = big_item == shown[vk] ? big_tex : NULL;
+  if (!t) t = film.passing ? big_of(shown[vk]) : big_item == shown[vk] ? big_tex : NULL;
   if (!t && xfade_wanted && big_tex && big_item >= 0 && !vid) t = big_tex;
   if (!t) t = th_now;
   if (t && is_frame && (lv_video_width(vid) < 1 || lv_video_height(vid) < 1)) t = th_now, is_frame = 0; // (no size yet)
@@ -183,7 +184,7 @@ static void draw_viewer(void) {
     if (lmove.whose != shown[vk] + 1 || go != 0) lmove.turn = (Spring){por, 0};
     const float turned = spring(&lmove.turn, por, 0.28f, 0.9f, 0.002f);
     const int still = lfly.phase == FLY_NONE && turned == por && fade >= 1;
-    if (!is_frame && !slideshow && !tall_fit && still) {
+    if (!is_frame && !slideshow && !tall_fit && still && !film.passing) {
       t = big_exact(t, dw, dh);
       tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t); sx = dw / tw; sy = dh / th;
     }
@@ -218,7 +219,13 @@ static void draw_viewer(void) {
     if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
   } else {
     lfly.phase = FLY_NONE; lfly.was = (Place){0};
-    if (no_open || (big_failed && !is_video(it))) text_center(W / 2, avail_h / 2, DIM, 18, !it->path ? "This file isn't on the memory card" : no_open ? vno : "This file can't be shown on the Vita");
+    if (film.passing) { // (its preview's still to come: its shape)
+      float sx, sy;
+      view_fit(VF_FIT, it->width > 0 ? it->width : 3, it->height > 0 ? it->height : 4, 0, 0, W, avail_h, &sx, &sy);
+      const float w = (it->width > 0 ? it->width : 3) * sx, h = (it->height > 0 ? it->height : 4) * sy;
+      rrect(roundf((W - w) / 2), roundf((avail_h - h) / 2), roundf(w), roundf(h), 0, with_alpha(SURF2, 90));
+    }
+    else if (no_open || (big_failed && !is_video(it))) text_center(W / 2, avail_h / 2, DIM, 18, !it->path ? "This file isn't on the memory card" : no_open ? vno : "This file can't be shown on the Vita");
     else spinner(W / 2, avail_h / 2, 24);
   }
   if (vid && !vid_clip && vc_dim > 0.01f) vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(255 * vc_dim))); // (dimmed by a drag on the left)
@@ -227,7 +234,7 @@ static void draw_viewer(void) {
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   // (only once it's been a moment: one that's there at once never shows it)
   static unsigned waits_from;
-  if (!(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && vopen_fail_gen != vopen_gen)))) waits_from = 0;
+  if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && vopen_fail_gen != vopen_gen)))) waits_from = 0;
   else {
     if (!waits_from) waits_from = now_at() + 14;
     const float u = run(waits_from, 12);
@@ -273,27 +280,17 @@ static void draw_viewer(void) {
   if (slideshow) { // (the next slide, whichever it is, decoded ahead once this one's in: it shows at once when due)
     int nk = slide_next_k();
     bigc_near[0] = -1; bigc_near[1] = nk >= 0 ? shown[nk] : -1;
-    if (nk >= 0 && big_item == shown[vk] && big_pref_item < 0 && !vid && (drawn_no & 1) == 0) {
-      int nx = shown[nk];
-      const LvItem *ni = &vault.items[nx];
-      if (bigc_item[0] != nx && bigc_item[1] != nx && nx != big_pref_bad && !is_video(ni) && !is_gif(ni) && !is_tall(ni) && ni->path && !is_locked(nx) && ahead_ok()) {
-        big_pref_item = nx; big_prefetching = 1; ask_big(nx); big_prefetching = 0;
-      }
-    }
+    if (nk >= 0 && big_item == shown[vk] && big_pref_item < 0 && !vid && (drawn_no & 1) == 0) big_ahead(shown[nk]);
   }
-  if (big_item == shown[vk] && big_pref_item < 0 && !fine_busy(&vfine) && !vid && zoom < 1.01f && !slideshow && (drawn_no & 1) == 0) {
+  if (big_item == shown[vk] && big_pref_item < 0 && !film.on && !fine_busy(&vfine) && !vid && zoom < 1.01f && !slideshow && (drawn_no & 1) == 0) {
     static int last_vk = -1, back_dir;
     if (last_vk >= 0 && vk != last_vk) back_dir = vk < last_vk;
     last_vk = vk;
     for (int pass = 0; pass < 2; pass++) {
       int j = (pass == 0) != back_dir ? vk + 1 : vk - 1;
       if (j < 0 || j >= nshown) continue;
-      int nx = shown[j];
-      const LvItem *ni = &vault.items[nx];
-      if (bigc_item[0] == nx || bigc_item[1] == nx || nx == big_pref_bad) continue;
-      if (!is_video(ni) && !is_gif(ni) && !is_tall(ni) && ni->path && !is_locked(nx) && ahead_ok()) {
-        big_pref_item = nx; big_prefetching = 1; ask_big(nx); big_prefetching = 0;
-      }
+      if (bigc_item[0] == shown[j] || bigc_item[1] == shown[j] || shown[j] == big_pref_bad) continue;
+      big_ahead(shown[j]);
       break;
     }
   }
@@ -324,7 +321,7 @@ static void draw_viewer(void) {
   }
   // (a video: up and down on its left third darkens or brightens it; on its right third, the volume)
   static unsigned side_at;
-  if (vid && !vid_clip && in.touching && zoom < 1.01f && !lv_por && details_y < 0.05f) {
+  if (vid && !vid_clip && in.touching && !film.held && zoom < 1.01f && !lv_por && details_y < 0.05f) {
     float mdy = in.ty - in.down_y, mdx = in.tx - in.down_x;
     if (!side_drag && (in.down_x < W / 3 || in.down_x > W * 2 / 3) && in.down_y > 130 && in.down_y < VC_BAR_Y - 60 && fabsf(mdy) > 14 && fabsf(mdy) > fabsf(mdx) * 1.5f) side_drag = in.down_x < W / 3 ? 1 : 2;
     if (side_drag == 1) vc_dim = fminf(0.7f, fmaxf(0, vc_dim + in.drag_dy / 360.0f));
@@ -346,7 +343,7 @@ static void draw_viewer(void) {
     if (sd == 1) { circle(px, py + ph + 22, 5 + lv, TEXT); for (int r2 = 0; r2 < 8; r2++) { float an = r2 * 0.785f + lv * 1.5f, rr = 9 + 3 * lv; circle(px + cosf(an) * rr, py + ph + 22 + sinf(an) * rr, 1.6f, TEXT); } } // (a sun, its rays out as it brightens)
     else text_center((int)px, (int)(py + ph + 30), ACC, 20, "\u266a");
   }
-  const int mine = !side_drag && !(vid && !vid_clip && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's or the controls': they stay while it's held)
+  const int mine = !side_drag && !film.held && !(vid && !vid_clip && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's, the strip's or the controls': they stay while it's held)
   if (!mine) { vtouch.paging = 0; chrome_until = frame_no + 360; }
   else if (!(in.touching && details_y > 0.5f && dial_held(W - 105, H - 208, 62))) {
     float vel;
@@ -471,7 +468,6 @@ static void draw_viewer(void) {
 
   if (vseek != INT64_MIN && vid && !vid_clip) { lv_video_seek(vid, vseek < 0 ? 0 : vseek); chrome_until = frame_no + 300; }
   // --- the controls on top: in from the screen's edges, and away to them again ---
-  static float strip_pos; static int strip_vk = -1; // (the filmstrip: where it was, for which one)
   const int landing = lfly.phase == FLY_HELD || (lfly.phase == FLY_OUT && lfly.u.x < 0.8f);
   const int show = (frame_no < chrome_until || details || (vid && !vid_clip && lv_video_paused(vid))) && !landing;
   const float cu = spring(&view_chrome, show, show ? 0.36f : 0.25f, 1, 0.004f), off = 1 - cu;
@@ -525,7 +521,7 @@ static void draw_viewer(void) {
       text_center(W - 38, 36, with_alpha(TEXT, a), 15, "i");
     }
   }
-  const float vcu = cu * cv_01(1 - details_y * 2); // (a video's own controls: not under its details)
+  const float vcu = cu * cv_01(1 - details_y * 2) * follow_from(key_of(20, 4, 1), 0, !film.on, 0.3f); // (a video's own controls: not under its details, nor while the strip's on the move)
   if (vcu > 0.01f && vid && !vid_clip) {
     const int a = 240;
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
@@ -552,48 +548,9 @@ static void draw_viewer(void) {
     vc_waits_draw(v, seen && lv_video_buffering(v), seen, avail_h / 2, NULL);
   }
   if (vid && !vid_clip) vctl_flash_draw();
-  // --- the filmstrip: the ones either side, to jump to (with the controls; not over a video's bar) ---
-  // (a video: the strip rides higher, over its title and bar, sliding up and back down as it goes. It goes along with
-  //  the pages: a swipe moves it too; a jump glides)
-  static Spring fs_lift, fs_off;
-  spring(&fs_lift, vid && !vid_clip, 0.26f, 0.9f, 0.002f);
-  const float along = lmove.go.x / span;
-  if (strip_vk != vk) { fs_off.x = fmaxf(-5, fminf(5, strip_pos - vk + along)); strip_vk = vk; }
-  spring(&fs_off, 0, 0.3f, 1, 0.003f);
-  strip_pos = vk - along + fs_off.x;
-  if (chrome && details_y < 0.05f && nshown > 1 && !slideshow) {
-    const float lift = fs_lift.x * 118, a = 240 * (1 - (vid && !vid_clip ? vc_grow : 0)); // (the bar moved along: its own strip is there)
-    { GROUP(0, 0, 1, 0, 0, cu); grad(0, H - 90, W, 90, RGBA(0, 0, 0, 255), 0, 90 * 240 / 300, 0); }
-    GROUP(0, 40 * off, 1, 0, 0, cu);
-    // (the ones near the middle grow as they come to it, and the highlight gives a little bounce as it lands on another)
-    static int fs_last = -1;
-    static unsigned fs_changed;
-    if (fs_last != vk) { fs_last = vk; fs_changed = now_at(); }
-    const float pu = run(fs_changed, 24), pop = pu < 1 ? sinf(pu * 3.14159f) * (1 - pu) * 0.12f : 0;
-    SOFT(pu < 1 || strip_pos != vk || (lift != 0 && lift != 118));
-    // the highlight: in the middle, a rounded ring of the accent (a glow behind it), springing
-    if (a > 1) {
-      float hs = 66 * (1 + pop), hx = W / 2.0f - hs / 2, hy = H - 14 - 66 / 2.0f - hs / 2 - lift;
-      rrect(hx - 7, hy - 7, hs + 14, hs + 14, 16, with_alpha(ACC, (int)(a * 50 / 255)));
-      rrect(hx - 3, hy - 3, hs + 6, hs + 6, 13, with_alpha(ACC, (int)a));
-    }
-    int c0 = (int)floorf(strip_pos + 0.5f);
-    for (int d = -7; a > 1 && d <= 7; d++) {
-      int k = c0 + d;
-      if (k < 0 || k >= nshown) continue;
-      float gap = k - strip_pos, dist = fminf(1, fabsf(gap));
-      float cx = W / 2.0f + gap * 70, sz = 66 - 8 * dist;
-      if (cx < -40 || cx > W + 40) continue;
-      if (k == vk) sz *= 1 + pop;
-      float x = cx - sz / 2, y = H - 14 - 66 / 2.0f - sz / 2 - (1 - dist) * 2 - lift;
-      vita2d_texture *pt = thumb_of(shown[k]);
-      int ta = (int)(a * (1 - 0.3f * dist) * (1 - fminf(1, fabsf(gap) / 8) * 0.6f));
-      if (pt) draw_cover_round(pt, x, y, sz, sz, 9, RGBA(255, 255, 255, (int)(ta * thumb_in(shown[k]))));
-      if (!pt || thumb_in(shown[k]) < 1) rrect(x, y, sz, sz, 9, with_alpha(SURF2, pt ? (int)(ta * (1 - thumb_in(shown[k]))) : ta));
-      if (is_locked(shown[k])) rrect(x, y, sz, sz, 9, RGBA(14, 10, 14, 220));
-      if (k != vk && show && in.tap && in.tap_x >= x && in.tap_x < x + sz && in.tap_y >= y && in.tap_y < y + sz) { sfx(SFX_TICK); view_go(k, k > vk ? 1 : -1, 0); }
-    }
-  }
+  // --- the filmstrip: the ones either side, to jump to, or to go through with a finger (filmstrip.c) ---
+  film_place(lmove.go.x / span, is_video(it) && !vid && !no_open);
+  if (chrome && details_y < 0.05f && nshown > 1 && !slideshow) film_draw(cu, off, show);
 
   // --- the details, pulled up from below (as in the phone's full view) ---
   if (vtouch.pull0 < 0) spring(&details_sp, details != 0, 0.29f, details ? 0.84f : 1, 0.002f);

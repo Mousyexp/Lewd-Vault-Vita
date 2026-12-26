@@ -100,6 +100,24 @@ static void scroll_run(float *pos, float *v, float hi) {
   }
   if (*v == 0 || *pos < 0 || *pos > fmaxf(0, hi)) scroll_rest(pos, hi);
 }
+// A strip with one of its n things always in the middle, `step` pixels from each to the next. Let go of at v pixels a
+// frame: the one it'll come to rest on
+static int strip_to(float pos, float v, float step, int n) {
+  const float end = (pos + (isfinite(v) ? v : 0) / (1 - 0.94f)) / step;
+  return end <= 0 || n < 1 ? 0 : end >= n - 1 ? n - 1 : (int)(end + 0.5f);
+}
+// (how fast it has to be going to rest there. Past an end it's the finger's speed that counts: it goes over, and comes back)
+static float strip_aim(float pos, float v, float step, int n, int to) {
+  const float end = pos + v / (1 - 0.94f);
+  return to == strip_to(pos, v, step, n) && (end < 0 || end > (n - 1) * step) ? v : (to * step - pos) * (1 - 0.94f);
+}
+// (a frame of it, on its way to that one: 1 it's still moving, 0 it lies on it)
+static int strip_run(float *pos, float *v, float step, int n, int to) {
+  if (*v != 0) scroll_run(pos, v, (n - 1) * step);
+  else if (*pos == to * step) return 0;
+  else glide(pos, to * step, 0.22f, 0.3f);
+  return 1;
+}
 // What's drawn in such a list lies on whole pixels, at `at`; this group moves it all by the rest
 #define SCROLLED(dx, dy) GROUP(dx, dy, 1, 0, 0, 1)
 

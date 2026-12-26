@@ -70,7 +70,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | | Touch | Buttons |
 |---|---|---|
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
-| Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom; pull up for details | ←/→ or L/R next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
+| Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→ or L/R next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
 | A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; ←/→ 10 s; the stick scrubs, the picture following; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ next; □ save; △ details; ✕ zoom or play/pause; ○ back |
@@ -962,7 +962,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | **`src/screens/`** | **One file (or a few) per screen** |
 | `screens/picker.c`, `screens/unlock.c`, `screens/onboarding.c` | The vault picker and look chooser; the password and loading screen; the welcome cards |
 | `screens/library.c`, `screens/library_tools.c` | The Library: its rows and grid; its modes, filters, tags panel, saved filters, quick actions, selecting many, editing |
-| `screens/viewer.c`, `viewer_nav.c`, `viewer_draw.c`, `video_controls.c` | The full view: opening, the hero card, drawing and input, the video controls and scrub strip |
+| `screens/viewer.c`, `viewer_nav.c`, `viewer_draw.c`, `filmstrip.c`, `video_controls.c` | The full view: opening, the hero card, drawing and input, the strip of previews under it, the video controls and scrub strip |
 | `screens/viewopt.c`, `screens/reader.c` | Viewing options (fit, fill, original, fit width, stretch; orientation); the comic reader |
 | `screens/slideshow.c` | The slideshow's sessions and plan; Continue watching |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |

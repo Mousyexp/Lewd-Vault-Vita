@@ -285,6 +285,8 @@ static void account_time(void) {
   view_started = 0;
 }
 static int lib_reading_comic(void), lc_coming(int item), lc_comes(void); // (reader.c)
+static void film_opens(int k); // (filmstrip.c)
+static void view_anew(void) { zoom = 1; pan_x = pan_y = 0; tall_top = 1; tall_v = 0; fine_drop(&vfine); } // (another one: whole, from its top)
 static void show_item(int k) {
   account_time();
   stop_video();
@@ -293,11 +295,10 @@ static void show_item(int k) {
   k = (k % nshown + nshown) % nshown;
   for (int n = 0; n < nshown && is_locked(shown[k]); n++) k = ((k + dir) % nshown + nshown) % nshown;
   if (is_locked(shown[k])) return;
+  film_opens(k);
   vk = k; show_no++;
   LvItem *it = &vault.items[shown[vk]];
-  zoom = 1; pan_x = pan_y = 0;
-  tall_top = 1; tall_v = 0;
-  fine_drop(&vfine);
+  view_anew();
   mo_x = (rnd() % 2001) / 1000.0f - 1; mo_y = (rnd() % 2001) / 1000.0f - 1;
   char now[40];
   now_iso(now, sizeof now);
