@@ -45,3 +45,12 @@ f -f lavfi -i "$(pic 60 50 52:16)" -f lavfi -i "$(snd 50)" $x264 -g 120 $pcm "$d
 f -f lavfi -i "$(pic 30 6)" -f lavfi -i "$(snd 6)" $x264 -refs 9 -g 60 $pcm "$d/refs9.mov" & # (looks back at up to nine pictures)
 f -f lavfi -i "$(pic 30 2)" -f lavfi -i "$(snd 2)" $x264 -pix_fmt yuv420p10le -g 60 $pcm "$d/ten.mov" & # (ten bits a colour)
 wait
+# (1080p, wide and upright, and sixty a second of it, of level 4.2; 720p upright. And sixty a second the way most
+#  encoders make them: every other picture is one that nothing else is decoded from)
+f -f lavfi -i "$(pic 30 4 1920:1080)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/wide.mov" &
+f -f lavfi -i "$(pic 30 4 1080:1920)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/up.mov" &
+f -f lavfi -i "$(pic 60 4 1920:1080)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -level 4.2 -g 120 $pcm "$d/wide60.mov" &
+wait
+f -f lavfi -i "$(pic 30 4 720:1280)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/up720.mov" &
+f -f lavfi -i "$(pic 60 16 416:240)" -f lavfi -i "$(snd 16)" -c:v libx264 -preset veryfast -bf 3 -x264-params scenecut=0:b-adapt=0:b-pyramid=normal -g 120 $pcm "$d/sixty.mov" &
+wait

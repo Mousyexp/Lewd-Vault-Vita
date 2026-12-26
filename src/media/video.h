@@ -100,3 +100,13 @@ uint32_t lv_video_room(int sys); // (how much video memory should be free before
 // How this Vita's H.264 hardware hands its pictures over, as it was found when the first video opened, in a few words
 // ("": no video yet). For telling someone what it does, when a video's pictures come out of order
 const char *lv_video_order(void);
+// The last video our own player played, in words: its kind and size, what decoded it, how long a picture took ("" none yet)
+const char *lv_video_told(void);
+// A big picture's decoder (1080p) takes more of the video memory than there may be: how much should be free, asked by the
+// thread that opens it. The drawing thread sees to it, then says so: it's waited for, 400 ms at most. 0: nothing's asked
+uint32_t lv_video_wants(void);
+void lv_video_made_room(void);
+// Where it's noted, on the card, which ways into the H.264 hardware are being tried: one that took the app down with it isn't
+// tried again (video.c, avc_note), until it's asked for with this. Set before the first video
+extern const char *lv_video_notes;
+void lv_video_retry(void);

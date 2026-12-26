@@ -146,7 +146,13 @@ static double fps;
 
 uint64_t sceKernelGetProcessTimeWide(void) { return (uint64_t)vtime; }
 static void hw_ink_dry(int now);
-int sceKernelDelayThread(unsigned us) { sleep_us(us); hw_ink_dry(0); return 0; }
+static int room_asked, room_gives; // (how often the app was asked for video memory; how much it finds then)
+static int room_was; // (video memory there was before it)
+int sceKernelDelayThread(unsigned us) {
+  sleep_us(us); hw_ink_dry(0);
+  if (lv_video_wants()) { room_asked++; room[1] += room_gives; room_was += room_gives; lv_video_made_room(); }
+  return 0;
+}
 int sceKernelGetThreadId(void) { return 1; }
 int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask) { return 0; }
 int sceKernelChangeThreadPriority(SceUID t, int prio) { return 0; }
@@ -185,8 +191,11 @@ int sceKernelFreeMemBlock(SceUID m) { CHECK(!blocks[m].mapped, "memory freed tha
 static int block_of(const void *p) { for (int k = 1; k < 24; k++) if (blocks[k].p && (const uint8_t *)p >= blocks[k].p && (const uint8_t *)p < blocks[k].p + blocks[k].size) return k; return 0; }
 SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { int b = block_of(p); return b ? b : -1; }
 int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = room[1]; i->size_phycont = room[2]; i->size_user = room[3]; return 0; }
-SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, O_RDONLY); }
+SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, flags & SCE_O_WRONLY ? O_WRONLY | O_CREAT | O_TRUNC : O_RDONLY, 0600); }
 int sceIoClose(SceUID f) { return close(f); }
+int sceIoRead(SceUID f, void *buf, SceSize n) { return (int)read(f, buf, n); }
+int sceIoWrite(SceUID f, const void *buf, SceSize n) { return (int)write(f, buf, n); }
+int sceIoSyncByFd(SceUID f, int flag) { return 0; }
 int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at) { int r = (int)pread(f, buf, n, at); sleep_us(card_us + r / card_rate); return r; }
 int sceSysmoduleLoadModule(int m) { return 0; }
 
@@ -216,14 +225,40 @@ static struct { AVCodecContext *c; AVFrame *f; struct SwsContext *sws; int lib, 
 static struct { uint32_t pts; int grey; } hw_q[20]; static int hw_qn; // (hw_sent: in there, in the order they went in)
 static int hw_shut; // (hw_ends 2: until it's made anew)
 static int hw_broken, hw_gone; // (every packet refused (1), or taken with nothing back (2), until the decoder's made anew; none can be made)
-int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { if (hw.lib || hw_gone) return -1; hw.lib = 1; return 0; }
+// (there are three ways to set it up: as games do it, for 1280 x 720 at most, either way round, and two of the system's own)
+static int hw_big = 3;   // (which of those two take 1080p: 1 and 2, added up)
+static int hw_way, hw_tried[3]; // (the one its library was started by; how often each was)
+static int hw_level;     // (the highest it takes, 0 any; below 0: only that one)
+static int hw_fulls;     // (every so many-th packet it has no room for yet, the first time it's sent; 0 none)
+static int hw_takes_size(int way, unsigned w, unsigned h) { return w * h <= 1280 * 736 ? w <= 1280 && h <= 1280 : w <= 1920 && h <= 1920 && w * h <= 1920 * 1088 && way && hw_big & way; }
+static int hw_start(int way, const SceVideodecQueryInitInfoHwAvcdec *i) {
+  CHECK(i->size == sizeof *i && i->numOfStreams == 1 && i->horizontal % 16 == 0 && i->vertical % 16 == 0, "the library started with %u, %u streams, %u x %u", i->size, i->numOfStreams, i->horizontal, i->vertical);
+  hw_tried[way]++;
+  if (hw.lib || hw_gone) return -1;
+  if (!hw_takes_size(way, i->horizontal, i->vertical)) return (int)0x80620805;
+  hw.lib = 1; hw_way = way;
+  return 0;
+}
+int sceVideodecInitLibrary(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { return hw_start(0, i); }
+int sceVideodecInitLibraryNongameapp(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { return hw_start(1, i); }
+int sceVideodecInitLibraryInternal(int codec, const SceVideodecQueryInitInfoHwAvcdec *i) { return hw_start(2, i); }
 int sceVideodecTermLibrary(int codec) { if (hw.c) return -1; hw.lib = 0; return 0; }
 int sceAvcdecSetDecodeMode(int codec, int mode) { return 0; }
-int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { d->frameMemSize = q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1); return 0; }
+static int hw_asks(int way, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) {
+  if (!hw.lib || way != hw_way || !hw_takes_size(way, q->horizontal, q->vertical)) return (int)0x80620005;
+  d->frameMemSize = q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1);
+  return 0;
+}
+int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(0, q, d); }
+int sceAvcdecQueryDecoderMemSizeNongameapp(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(1, q, d); }
+int sceAvcdecQueryDecoderMemSizeInternal(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(2, q, d); }
 static int hw_most_refs = 16; // (more to look back at than its level allows: turned down)
-int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) {
+static int hw_mbs; // (how many blocks of 16 x 16 its pictures have)
+static int hw_make(int way, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) {
   int b = block_of(c->frameBuf.pBuf);
   if (hw.c) return (int)0x80620008;
+  if (way != hw_way || !hw_takes_size(way, q->horizontal, q->vertical)) return (int)0x80620005;
+  hw_mbs = (int)(q->horizontal * q->vertical / 256);
   if ((int)q->numOfRefFrames > hw_most_refs) return (int)0x80620004;
   if (!hw.lib || !b || blocks[b].type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW || (hw_nv12 == 1 && blocks[b].type != SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW)) return (int)0x80620007;
   CHECK((uint8_t *)c->frameBuf.pBuf + c->frameBuf.size <= blocks[b].p + blocks[b].size && c->frameBuf.size >= q->horizontal * q->vertical * 19 / 10 * (q->numOfRefFrames + 1), "the decoder's memory too small");
@@ -235,6 +270,9 @@ int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDeco
   hw.f = av_frame_alloc();
   return avcodec_open2(hw.c, h, NULL);
 }
+int sceAvcdecCreateDecoder(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) { return hw_make(0, c, q); }
+int sceAvcdecCreateDecoderNongameapp(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) { return hw_make(1, c, q); }
+int sceAvcdecCreateDecoderInternal(int codec, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) { return hw_make(2, c, q); }
 int sceAvcdecDeleteDecoder(SceAvcdecCtrl *c) { avcodec_free_context(&hw.c); av_frame_free(&hw.f); sws_freeContext(hw.sws); hw.sws = NULL; return 0; }
 // (one of those: a picture as it was made, its number in thirteen bars or, of the greys, how bright it is)
 static int hw_at_once(uint32_t pts, SceAvcdecArrayPicture *out, int grey) {
@@ -257,12 +295,15 @@ static int hw_next(SceAvcdecArrayPicture *out) {
   return hw_at_once(pts, out, grey);
 }
 static int hw_is_key(const SceAvcdecAu *au) { return au->es.size > 4 && (((const uint8_t *)au->es.pBuf)[4] & 0x1f) == 7; }
+#define IN(a) (es >= (a) && es < (a) + sizeof (a))
+static int hw_is_four(const uint8_t *es) { return IN(avc_four) || IN(avc_wide) || IN(avc_tall); }
 // (a picture said to be there and still being written: seen from hw_writes_us on)
 static struct { uint8_t *to, *is; size_t n; int64_t at; } hw_ink;
 static void hw_ink_dry(int now) { if (hw_ink.is && (now || vtime >= hw_ink.at)) { memcpy(hw_ink.to, hw_ink.is, hw_ink.n); free(hw_ink.is); hw_ink.is = NULL; } }
 static int hw_decode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out);
 static int hw_write(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPicture *out) {
   if (!hw_writes_us) return hw_decode(c, au, out);
+  if (hw_ink.is && vtime < hw_ink.at) sleep_until(hw_ink.at); // (the one before is written first)
   hw_ink_dry(1);
   const __typeof__(out->pPicture[0]->frame) *f = &out->pPicture[0]->frame;
   size_t n = (size_t)f->framePitch * f->frameHeight * (f->pixelType == SCE_AVCDEC_PIXELFORMAT_YUV420_PACKED_RASTER ? 3 : 8) / 2;
@@ -294,7 +335,11 @@ static int hw_decode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPict
   const uint8_t *es = au->es.pBuf;
   const int steps = es >= avc_steps && es < avc_steps + sizeof avc_steps;
   if (steps && hw_mute) { out->numOfOutput = 0; return 0; }
-  if (hw_sent && (steps || !(es >= avc_four && es < avc_four + sizeof avc_four)) && !hw_broken) {
+  if (hw_level && hw_is_key(au) && !hw_is_four(es) && !steps && (hw_level > 0 ? es[7] > hw_level : es[7] != -hw_level)) { out->numOfOutput = 0; return (int)0x80620004; }
+  static int nth, was_full;
+  if (hw_fulls && !was_full && ++nth % hw_fulls == 0) { was_full = 1; out->numOfOutput = 0; return (int)0x8062000A; }
+  was_full = 0;
+  if (hw_sent && (steps || !hw_is_four(es)) && !hw_broken) {
     sleep_us(dec_us);
     if (hw_key_drops && hw_is_key(au)) hw_qn = 0;
     hw_q[hw_qn].pts = au->pts.lower; hw_q[hw_qn++].grey = steps ? AVC_STEPS_AT((int)au->pts.lower / 100 % AVC_STEPS) : -1;
@@ -429,7 +474,6 @@ static char dir[512], file[600];
 //  elsewhere in the file; whether the site only sends it whole; how much of the processor it takes)
 static struct { char from[600]; double rate, stop_at, stop_for, fail_at, back_at, asks, costs; int whole, eased, jumps; LvGrow g; uint8_t *all; volatile int quit, over, woken; volatile int64_t want, read_to; int64_t ab[LV_PIECES][2]; int n; } dl;
 static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
-static int room_was; // (video memory there was before it)
 static double step;  // (of the file's sound, how many samples a block of it is: fewer where it's played on the screen's beat)
 static int open_it(const char *name, double f, int loop) {
   fps = f;
@@ -627,6 +671,10 @@ static int waits_from(int a, int *screens) {
   if (screens) *screens = all;
   return n;
 }
+
+// (what the app has found out about the hardware, forgotten: it finds out again with the next video)
+#define avc_as avc_ways[0]
+static void hw_unknown(void) { memset(avc_ways, 0, sizeof avc_ways); memset(avc_right, 0, sizeof avc_right); memset(avc_noted, 0, sizeof avc_noted); avc_way = 0; avc_last_us = 0; }
 
 #include "player/system.h"
 #include "player/tests.h"

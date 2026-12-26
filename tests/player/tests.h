@@ -473,7 +473,7 @@ static void t_own_memory(void) { // (video after video, all in the piece of main
     if (!open_it(names[m], 30, 0)) return;
     CHECK(room[1] == 1 << 20, "%s: %d KB of video memory taken", names[m], ((1 << 20) - room[1]) / 1024);
     CHECK(V->npic >= 10, "%s: %d frames", names[m], V->npic);
-    CHECK(names[m][0] != 'a' || (V->hw && avc_as.nv12), "%s: not in hardware, or not as NV12", names[m]);
+    CHECK(names[m][0] != 'a' || (V->hw && V->chip->nv12), "%s: not in hardware, or not as NV12", names[m]);
     CHECK(nblocks <= 6, "%s: %d blocks, for the decoder and the pictures", names[m], nblocks);
     play(1.5);
     int s = first_shot(0);
@@ -487,7 +487,7 @@ static void t_nv12(void) { // (what the hardware can do with NV12, found out: in
   static const struct { int does, nv12, places; } way[] = {{3, 1, LV_VM_PIECE | LV_VM_VIDEO}, {2, 1, LV_VM_PIECE | LV_VM_VIDEO}, {1, 1, LV_VM_VIDEO}, {0, 0, LV_VM_VIDEO}, {-1, 0, LV_VM_VIDEO}};
   for (int m = 0; m < 5; m++) {
     hw_nv12 = way[m].does;
-    avc_as.known = 0;
+    hw_unknown();
     if (!open_it("a.mov", 30, 0)) return;
     CHECK(avc_as.nv12 == way[m].nv12 && avc_as.places == way[m].places, "hardware %d: NV12 %d, memory %d", way[m].does, avc_as.nv12, avc_as.places);
     CHECK(V->npic >= 8, "hardware %d: %d frames", way[m].does, V->npic);
@@ -507,7 +507,7 @@ static void t_order(void) {
     {0, 1, 1, AVC_UNSAID}, {0, 0, 1, AVC_UNSAID}, {1, 1, 1, AVC_UNSAID}, {1, 0, 1, AVC_UNSAID}};
   for (int m = 0; m < 9; m++) {
     hw_sent = way[m].sent; hw_times = way[m].times; hw_mute = way[m].mute;
-    avc_as.known = 0;
+    hw_unknown();
     char what[64];
     snprintf(what, sizeof what, "sent %d, times %d, mute %d", way[m].sent, way[m].times, way[m].mute);
     if (!open_it("a.mov", 30, 0)) return;
@@ -535,7 +535,7 @@ static void t_key_drops(void) {
     hw_ends = way[m].ends; hw_clears = way[m].clears;
     hw_sent = way[m].sent; hw_times = way[m].times; hw_keeps = way[m].keeps;
     for (hw_key_drops = 0; hw_key_drops < 2; hw_key_drops++) {
-      avc_as.known = 0;
+      hw_unknown();
       char what[64];
       snprintf(what, sizeof what, "sent %d, times %d, keeps %d, ends %d, clears %d, drops %d", hw_sent, hw_times, hw_keeps, hw_ends, hw_clears, hw_key_drops);
       if (!open_it("a.mov", 30, 0)) return;
@@ -580,7 +580,7 @@ static void t_written_late(void) {
 // (its last pictures come out too: a decoder keeps those that others could be shown before)
 static void t_last_ones(void) {
   for (hw_sent = 0; hw_sent < 2; hw_sent++) {
-    hw_keeps = hw_sent * 2; avc_as.known = 0;
+    hw_keeps = hw_sent * 2; hw_unknown();
     if (!open_it("a.mov", 30, 0)) return;
     play(1);
     lv_video_seek(V, 10500);
@@ -598,7 +598,7 @@ static void t_pictures(void) {
   static uint8_t cell[3][MOST];
   static const struct { const char *name; int nv12; } way[] = {{"a.mov", 3}, {"a.mov", 0}, {"vp9.mkv", 3}};
   for (int m = 0; m < 3; m++) {
-    hw_nv12 = way[m].nv12; avc_as.known = 0; fps = 30;
+    hw_nv12 = way[m].nv12; hw_unknown(); fps = 30;
     const int room_then = room[1], opens_then = port_opens;
     LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL);
     CHECK(v != NULL, "%s didn't open", way[m].name);
@@ -632,7 +632,7 @@ static void t_pictures(void) {
   long off = 0; int px = 0;
   for (int k = 0; k < CW * 100; k++, px++) for (int c = 0; c < 3; c++) off += abs(cell[0][k * 4 + c] - cell[1][k * 4 + c]);
   CHECK(off / (px * 3) < 4, "its colours are %ld off", off / (px * 3));
-  hw_nv12 = 3; avc_as.known = 0;
+  hw_nv12 = 3; hw_unknown();
 }
 static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
   if (!open_it("refs9.mov", 30, 0)) return;
@@ -664,6 +664,132 @@ static void t_not_for_the_hardware(void) { // (ten bits a colour: said at once, 
   int64_t t = vtime;
   V = lv_video_open(media("ten.mov"), NULL, 0);
   CHECK(!V && vtime - t < 500000, "ten bits a colour: opened, or turned down after %d ms", (int)((vtime - t) / 1000));
+}
+// ---- big pictures, and sixty of them a second ----
+// (1080p, wide and upright: by the ways the system's own programs have into the hardware, where one of them does it)
+static void t_big(void) {
+  static const struct { const char *name; double fps; int does, way; } m[] = {{"wide.mov", 30, 3, 1}, {"wide.mov", 30, 2, 2}, {"up.mov", 30, 3, 1}, {"up720.mov", 30, 0, 0}, {"wide60.mov", 60, 1, 1}};
+  for (int k = 0; k < 5; k++) {
+    hw_unknown(); hw_big = m[k].does;
+    if (!open_it(m[k].name, m[k].fps, 0)) return;
+    CHECK(V->hw && V->avc.way == m[k].way && V->npic >= 8, "%s (%d): %s, way %d, %d frames", m[k].name, m[k].does, V->hw ? "in the hardware" : "not in the hardware", V->avc.way, V->npic);
+    play(2);
+    int s = first_shot(0);
+    CHECK(shot[s].num == 0 && s < 25, "%s: picture %d first, after %d screens", m[k].name, shot[s].num, s);
+    in_sync(s + 2, nshot, m[k].name); smooth(s + 6, nshot, m[k].fps > 30 ? 6 : 3, m[k].name);
+    int a = nshot;
+    lv_video_seek(V, 500); play(1.5);
+    CHECK(!look(a + 30, nshot).back && abs(shot[nshot - 1].num - (int)(1.9 * m[k].fps)) < m[k].fps / 4, "%s: on picture %d 1.5 s after a seek to 0.5", m[k].name, shot[nshot - 1].num);
+    close_it();
+  }
+  hw_unknown(); hw_big = 0; sys_takes = 1;
+  int64_t t = vtime;
+  V = lv_video_open(media("wide.mov"), NULL, 0);
+  CHECK(V && !V->sw && vtime - t < 600000, "1080p, and none of the ways does it: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
+  CHECK(!hw.lib && !hw.c, "the H.264 hardware kept from the system player");
+  if (V) close_it();
+  hw_big = 3; sys_takes = 0;
+}
+// (a big one's decoder needs more video memory than there is: the app's asked to let go of some)
+static void t_big_room(void) {
+  room[1] = 14 << 20; room_gives = 30 << 20;
+  if (!open_it("wide.mov", 30, 0)) return;
+  CHECK(V->hw && room_asked, "1080p with 14 MB of video memory: %s, asked for more %d times", V->hw ? "in the hardware" : "not in the hardware", room_asked);
+  play(2); smooth(first_shot(0) + 6, nshot, 3, "1080p with 14 MB of video memory");
+  close_it();
+}
+// (what's noted on the card of the ways that are new: one that took the app down isn't tried again, until it's asked for)
+static void t_noted(void) {
+  static char at[300];
+  snprintf(at, sizeof at, "/tmp/player-note-%d", (int)getpid());
+  lv_video_notes = at;
+  static const struct { const char *was; int way; const char *is; } m[] = {{NULL, 1, "-+----"}, {"-+----", 1, "-+----"}, {"-?----", 2, "-x+---"}, {"-x?---", -1, NULL}, {"-x", 1, "-+----"}, {"-+?-xx", 1, "-+?-xx"}};
+  for (int k = 0; k < 6; k++) {
+    remove(at);
+    if (m[k].was) { FILE *f = fopen(at, "w"); fputs(m[k].was, f); fclose(f); }
+    hw_unknown();
+    sys_takes = m[k].way < 0;
+    memset(hw_tried, 0, sizeof hw_tried);
+    room_was = room[1];
+    V = lv_video_open(media("wide.mov"), NULL, 0);
+    CHECK(V && (m[k].way < 0 ? !V->sw : V->hw && V->avc.way == m[k].way), "noted %s: %s, way %d", m[k].was ? m[k].was : "nothing", !V ? "not opened" : V->sw ? "ours" : "the system's", V && V->sw ? V->avc.way : -1);
+    CHECK(m[k].way > 0 || !(hw_tried[1] | hw_tried[2]), "one that took the app down was tried again");
+    char is[16] = "";
+    FILE *f = fopen(at, "r"); if (f) { if (!fgets(is, sizeof is, f)) is[0] = 0; fclose(f); }
+    if (m[k].is && strcmp(is, m[k].is)) fail("noted %s, then %s, not %s", m[k].was ? m[k].was : "nothing", is, m[k].is);
+    if (V) { V->sw ? play(0.5) : (void)0; close_it(); }
+  }
+  // (both down: asked for again in Settings, they're tried again)
+  sys_takes = 0;
+  { FILE *f = fopen(at, "w"); fputs("-xx---", f); fclose(f); }
+  hw_unknown(); lv_video_retry();
+  if (open_it("wide.mov", 30, 0)) { CHECK(V->hw && V->avc.way == 1, "tried again when it's asked for: way %d", V->avc.way); play(0.5); close_it(); }
+  // (a card that can't be written: nothing new is tried without a note of it)
+  hw_unknown(); lv_video_notes = "/nowhere/at/all"; sys_takes = 1; memset(hw_tried, 0, sizeof hw_tried);
+  V = lv_video_open(media("wide.mov"), NULL, 0);
+  CHECK(V && !V->sw && !hw_tried[1], "tried with no note of it on the card");
+  if (V) close_it();
+  remove(at); lv_video_notes = NULL; sys_takes = 0;
+}
+// (1080p of sixty a second says level 4.2, more than some hardware takes: then it's said to be 4.1. And where only what the file
+//  says will do, that)
+static void t_level(void) {
+  static const int does[] = {41, 0, -42};
+  for (int k = 0; k < 3; k++) {
+    hw_unknown(); hw_level = does[k]; dec_us = 9000;
+    if (!open_it("wide60.mov", 60, 0)) return;
+    play(2);
+    CHECK(V->hw && !lv_video_failed(V), "level 4.2 on a chip of %d: %s", does[k], V->hw ? "given up on" : "not in the hardware");
+    int s = first_shot(0);
+    CHECK(shot[s].num <= 2 && s < 25, "level 4.2 on a chip of %d: picture %d first, after %d screens", does[k], shot[s].num, s);
+    in_sync(s + 6, nshot, "level 4.2");
+    close_it();
+  }
+  hw_level = 0; dec_us = 7000;
+}
+// (its own buffer full for a moment: the packet's sent again, and no picture's lost)
+static void t_full_for_now(void) {
+  hw_fulls = 7;
+  if (!open_it("a.mov", 30, 0)) return;
+  play(4);
+  int s = first_shot(0);
+  in_sync(s + 2, nshot, "full for a moment"); smooth(s + 6, nshot, 3, "full for a moment");
+  close_it();
+  hw_fulls = 0;
+}
+// (sixty a second, and a picture takes the hardware longer than a screen lasts: every other one, evenly, and none backward.
+//  Where the time's enough, all of them. And the next such video starts the way this one ended)
+static void t_sixty(void) {
+  static const int us[] = {12000, 15000, 17500, 19000, 24000, 29000};
+  for (int k = 0; k < 6; k++) for (int again = 0; again < 2; again++) {
+    if (!again) hw_unknown();
+    dec_us = dec_key_us = us[k];
+    if (!open_it("sixty.mov", 60, 0)) return;
+    play(10);
+    int a = first_shot(0) + (again ? 40 : 150), all = us[k] < 16000, odd = 0, back = 0, gap = 0, n = 0, run = 0;
+    for (int s = a + 1; s < nshot; s++) {
+      if (shot[s].num == shot[s - 1].num) { run++; continue; }
+      const int by = shot[s].num - shot[s - 1].num;
+      n++; back += by < 0;
+      if (by > gap) gap = by;
+      if (n > 1 && run + 1 != (all ? 1 : 2)) odd++;
+      run = 0;
+    }
+    const double per = n / ((nshot - a) / 59.94);
+    char what[80]; snprintf(what, sizeof what, "sixty a second at %d us each%s", us[k], again ? ", once more" : "");
+    if (getenv("LV_SHOW")) printf("%s: %.1f a second, %d of %d odd, %d back, at most %d on\n", what, per, odd, n, back, gap);
+    CHECK(!back && gap <= (all ? 2 : 4) && odd <= (all ? 6 : n / 25) && per > (all ? 58.5 : 29) && per < (all ? 61 : 31), "%s: %.1f shown a second, %d of %d not as long as the others, %d back, %d on at most", what, per, odd, n, back, gap);
+    in_sync(a, nshot, what);
+    // (a seek: as even after it)
+    int b = nshot;
+    lv_video_seek(V, 2000); play(4);
+    Look l = look(b + 60, nshot);
+    CHECK(!l.back, "%s: %d back after a seek", what, l.back);
+    in_sync(b + 60, nshot, what);
+    sound_whole(first_heard(nheard - 100), what);
+    close_it();
+  }
+  dec_us = 7000; dec_key_us = 15000;
 }
 // (closed while its reader waits on the memory card for five seconds: the next one plays at once, in the
 //  hardware, and all of the first is let go of once the card answers. It kept the hardware and all its
@@ -1143,6 +1269,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
   {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
   {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},

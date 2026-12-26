@@ -144,6 +144,103 @@ static void avc_all(void) {
   CHECK(lv_avc_does(in_order, own_o, 3, sent, 9) == AVC_UNSAID, "too few to say");
 }
 
+// ---- a decoder that can't keep up (LvThin) ----
+// A video on a made-up decoder that takes `cost` ms for a picture others are decoded from and nine tenths of that for the
+// rest, with room for ten decoded ahead. pats: what lies between two of its pictures, a stretch each, over and over:
+// "bBb" three, the middle one of which others are decoded from; "" none
+typedef struct { double shown, load, uneven; int late, changes, by, most; } Thin;
+static int by_time(const void *a, const void *b) { const int64_t x = *(const int64_t *)a, y = *(const int64_t *)b; return x < y ? -1 : x > y; }
+static double thin_hard; // (ms more for each picture in five seconds of every fifteen)
+static Thin thin_run(const char *const *pats, int np, double fps, double cost, int speed, double secs, int thin) {
+  enum { ROOM = 10, MOST = 20000 };
+  static int64_t seen[MOST];
+  LvThin t;
+  Thin r = {0};
+  int64_t due[ROOM];
+  int nq = 0, idx = 0, ns = 0, by = 0;
+  double now = 0, start = -1, busy = 0; // (start: when it began to play)
+  lv_thin_new(&t, 1000.0 / fps, 0);
+#define CLOCK (start < 0 ? -1000.0 : (now - start) * speed / 100.0)
+#define GONE for (int q = 0; q < nq; ) if ((double)due[q] <= CLOCK) due[q] = due[--nq]; else q++
+  for (int g = 0; ; g++) {
+    const char *p = pats[g % np];
+    const int bs = (int)strlen(p);
+    int nth[8], spare[8], n = 0;
+    nth[n] = idx + bs; spare[n++] = 0;
+    for (int k = 0; k < bs; k++) if (p[k] == 'B') { nth[n] = idx + k; spare[n++] = 0; }
+    for (int k = 0; k < bs; k++) if (p[k] == 'b') { nth[n] = idx + k; spare[n++] = 1; }
+    idx += bs + 1;
+    for (int k = 0; k < n; k++) {
+      const int64_t ms = (int64_t)(nth[k] * 1000.0 / fps + 0.5);
+      if ((double)ms > secs * 1000) goto end;
+      if (nq == ROOM) { // (no frame free: until the first of them has been shown)
+        int64_t m = due[0];
+        for (int q = 1; q < nq; q++) if (due[q] < m) m = due[q];
+        const double w = start + (double)m * 100.0 / speed;
+        if (w > now) now = w + 0.01;
+      }
+      GONE;
+      const double late = CLOCK - (double)ms;
+      if (thin) lv_thin_look(&t, (int64_t)(now * 1000) + 1, ms, speed, -late, 1);
+      const int what = lv_thin_came(&t, ms, spare[k]);
+      if (t.by != by) { by = t.by; r.changes++; }
+      if (what == LV_LEAVE_OUT || (spare[k] && late > 50)) continue;
+      const double took = (cost + (ms / 5000 % 3 == 2 ? thin_hard : 0)) * (spare[k] ? 0.9 : 1) * (0.85 + 0.3 * rnd());
+      now += took; busy += took;
+      lv_thin_took(&t, spare[k], took);
+      if (what == LV_UNSEEN) continue;
+      if (nq < ROOM) due[nq++] = ms;
+      if (start < 0 && nq == 4) start = now;
+      const int seen_late = (double)ms < CLOCK - 9;
+      if (ms > 4000) { r.late += seen_late; if (!seen_late && ns < MOST) seen[ns++] = ms; }
+    }
+  }
+end:
+  qsort(seen, (size_t)ns, sizeof *seen, by_time);
+  const double step = 1000.0 / fps;
+  int usual[8] = {0}, all = 0, best = 0;
+  for (int k = 1; k < ns; k++) { int d = (int)((double)(seen[k] - seen[k - 1]) / step + 0.5); if (d > r.most) r.most = d; usual[d < 7 ? d : 7]++; all++; }
+  for (int k = 1; k < 8; k++) if (usual[k] > usual[best]) best = k;
+  r.uneven = all ? 100.0 * (all - usual[best]) / all : 100; // (how many of a hundred lie another way apart than most)
+  r.load = busy / now; r.by = t.by; r.shown = ns / (secs - 4);
+  return r;
+}
+static void thin_all(void) {
+  static const char *const PYR[] = {"bBb"}, *const FLAT[] = {"bbb"}, *const TWO[] = {"bb"},
+    *const MIX[] = {"bBb", "bBb", "b", "bBb", "", "bBb", "bb", "bBb", "bBb", "b", "b", "bBb"}; // (as an encoder finds them best: what real ones look like)
+  static const struct { const char *what; const char *const *p; int n; } P[] = {{"b B b", PYR, 1}, {"b b b", FLAT, 1}, {"b b", TWO, 1}, {"mixed", MIX, 12}};
+  printf("60 pictures a second, a decoder that takes so long for one: seen a second, uneven ones of a hundred, the longest gap\n%5s |", "ms");
+  for (unsigned k = 0; k < sizeof P / sizeof *P; k++) printf(" %-35s |", P[k].what);
+  puts("");
+  for (double c = 11; c < 31; c += c < 14 ? 3 : c < 20 ? 1.5 : 3) {
+    printf("%5.1f |", c);
+    for (unsigned k = 0; k < sizeof P / sizeof *P; k++) {
+      const Thin was = thin_run(P[k].p, P[k].n, 60, c, 100, 60, 0), is = thin_run(P[k].p, P[k].n, 60, c, 100, 60, 1);
+      printf(" %4.1f %3.0f%% %3d, thinned %4.1f %3.0f%% %3d |", was.shown, was.uneven, was.most, is.shown, is.uneven, is.most);
+      if (c < 16) CHECK(is.shown > 59.5 && !is.changes, "%.1f ms, %s: thinned with time for all", c, P[k].what);
+      else if (c < 18) CHECK(is.shown > 29.5 && is.uneven < 2 && is.most <= 2 && !is.late && is.changes <= 1, "%.1f ms, %s: %.1f a second, %.0f%% uneven, %d late, %d changes", c, P[k].what, is.shown, is.uneven, is.late, is.changes);
+      else if (c < 24) CHECK(is.shown > 29.5 && is.uneven < 2 && is.most <= 3 && !is.late && is.changes == 1, "%.1f ms, %s: %.1f a second, %.0f%% uneven, %d late, %d changes", c, P[k].what, is.shown, is.uneven, is.late, is.changes);
+      else CHECK(is.shown > 19 && is.most <= 4 && is.changes <= 2, "%.1f ms, %s: %.1f a second, %d the longest gap", c, P[k].what, is.shown, is.most);
+    }
+    puts("");
+  }
+  // right at the edge, for five minutes; one with a hard stretch every fifteen seconds; twice as fast as it was made
+  for (double c = 15.5; c < 18.1; c += 0.25) {
+    const Thin r = thin_run(MIX, 12, 60, c, 100, 300, 1);
+    CHECK(r.changes <= 5 && r.late < 20 && r.most <= 3, "at %.2f ms: %d changes in five minutes, %d late, %d the longest gap", c, r.changes, r.late, r.most);
+  }
+  thin_hard = 6;
+  const Thin h = thin_run(PYR, 1, 60, 13, 100, 300, 1);
+  thin_hard = 0;
+  CHECK(h.changes <= 9 && h.late < 40, "hard stretches: %d changes in five minutes, %d late", h.changes, h.late);
+  const Thin f = thin_run(PYR, 1, 30, 20, 200, 60, 1);
+  CHECK(f.by == 1 && f.shown > 14.7 && f.uneven < 2 && !f.late, "at twice the speed: %.1f a second of the video, %.0f%% uneven", f.shown, f.uneven);
+  // (nothing of it where every picture's decoded from the one before)
+  static const char *const NONE[] = {""};
+  CHECK(thin_run(NONE, 1, 60, 20, 100, 30, 1).by == 0, "none can be left out, and every other one was hidden all the same");
+  printf("at the edge and in hard stretches: %d changes in five minutes\n", h.changes);
+}
+
 int main(void) {
   static const struct { double fps; int rep; } RATES[] = {{23.976, 2}, {24, 2}, {25, 5}, {29.97, 1}, {30, 1}, {50, 5}, {59.94, 1}, {60, 1}};
   const double secs = 60;
@@ -225,6 +322,7 @@ int main(void) {
     CHECK(lv_pace_pick(&p, a, 0, 100) == -1, "none there");
   }
   avc_all();
+  thin_all();
   printf(bad ? "pace: FAILED\n" : "pace: ok\n");
   return bad;
 }

@@ -524,8 +524,8 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 
 - Pictures: WebP, JPEG, PNG (decoded at screen size; zoom goes to 1920 px).
 - Videos: **MP4/M4V/MOV, MKV and AVI with H.264** are read by FFmpeg and decoded by the Vita's hardware
-  (sceAvcdec, as the open-source Vita players do it); an MP4 that can't be played so, or a build without
-  the app's own FFmpeg, uses the system player (sceAvPlayer). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
+  (sceAvcdec, as the open-source Vita players do it), up to 1080p, wide or upright; an MP4 that can't be
+  played so, or a build without the app's own FFmpeg, uses the system player (sceAvPlayer). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
   AVIs, old 3GPs) play in software, three pictures at a time on all three cores, with Opus/Vorbis/AAC/MP3
   sound: smoothly up to about 480p; a VP9 of 720p is about as much as they can do (by its instructions
   counted on a PC, not timed on a Vita), so in busy parts its pictures get rougher, then fewer. GIFs and
@@ -788,14 +788,25 @@ makes each at exactly the size it draws.
   here lasts; behind, pictures nothing else needs aren't decoded at all; after a seek, sound and picture
   start together. H.264 hardware that breaks down in the middle of a video is started again, the picture
   going on from the next key frame.
+- **Sixty pictures a second.** At 720p the hardware takes about as long for a picture as a screen lasts: a little
+  over it, and leaving out what came too late made 60 a second into 15 uneven ones. How long it takes is measured, and
+  where that's more than there is time for, every other picture is shown, evenly, the ones nothing else needs not
+  decoded at all (`LvThin` in `media/pace.h`). The next such video starts that way.
+- **1080p, and other shapes.** The way games start the H.264 hardware takes 1280 x 720 at most. The system's own programs
+  start the same hardware in two other ways (`AVC_WAY` in `media/video.c`), and other players for the Vita play 1080p by
+  one of them, at up to about 40 pictures a second. So what the first way turns down is tried on those, each looked over
+  first with two test pictures of that size (`media/avc_big.h`). Nobody can say what they do on every Vita, so while one is
+  tried for the first time there's a note of it on the card (`video.txt`): if the app went down with it, that way isn't used
+  again, until Settings › Video player is switched. A decoder of that size needs some 20 MB of video memory,
+  which the app makes room for (`lv_video_wants`).
 - **Whose time a picture has:** a video with B-frames is sent to the H.264 hardware in another order than it's
   shown in, and how the hardware hands its pictures back isn't written down anywhere: in the order they're shown or
   as they're decoded, with their own times on them or not. Taken for the wrong one, a video jumps ahead, back and
   on again several times a second under perfect sound. So the hardware is tried once a run with 17 tiny pictures,
   each its own grey (`avc_order_in`; `media/avc_steps.h`), and each picture gets its time by what that showed
   (`media/avc_times.h`); a picture is only shown once none before it can still come (`pics_sure`), and never one
-  from before the one that's up. Settings › Video player says what was found, after the first MP4. (Vita3K always
-  hands them over in the order shown.)
+  from before the one that's up. Settings › Video player says what was found, and what the last video was, what decoded it
+  and how long a picture took. (Vita3K always hands them over in the order shown.)
 - **What the hardware still holds at a key frame.** It keeps a few pictures back, and at a key frame that starts
   afresh (a skip lands on one, and encoders put one in at a cut or where everything moves) it may let those go.
   The times left waiting for them then went to the pictures after them: ahead, back and on again, worse with each
@@ -914,7 +925,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
-| `media/vmem.c`, `media/avc_four.h` | The memory videos play in; the two pictures the H.264 hardware is tried with |
+| `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
 | `media/blocks.c` | Pictures compressed the way the GPU reads them, for the Library's moving previews |

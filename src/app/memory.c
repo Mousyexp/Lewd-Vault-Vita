@@ -138,6 +138,12 @@ static void shed_here(void) {
 static void janitor(void) {
   int a = area_of(screen);
   area_held[a] = 1; area_frame[a] = drawn_no;
+  // (a video of 1080p being opened, for which there isn't the video memory yet. What's let go of is gone a few frames on)
+  static unsigned made;
+  const uint32_t wants = lv_video_wants();
+  if (!wants) made = 0;
+  else if (!made) { made = drawn_no | 1; release_hidden("making room for a video", 1); if (mem_short(wants)) shed_here(); }
+  else if (drawn_no - made >= 5) { made = 0; lv_video_made_room(); }
   if (!every(10)) return; // (six times a second)
   drive_reap();
   if (!mem_short(24u << 20)) return;

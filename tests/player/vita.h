@@ -14,7 +14,8 @@ typedef uintptr_t SceAvPlayerHandle; // (an address: wider here)
 
 // ---- threads, time, memory, files ----
 enum { SCE_KERNEL_CPU_MASK_USER_0 = 0x10000, SCE_KERNEL_CPU_MASK_USER_1 = 0x20000, SCE_KERNEL_CPU_MASK_USER_2 = 0x40000 };
-enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW = 1, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW, SCE_O_RDONLY = 1 };
+enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW = 1, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW };
+enum { SCE_O_RDONLY = 1, SCE_O_WRONLY = 2, SCE_O_CREAT = 0x200, SCE_O_TRUNC = 0x400 };
 typedef struct { unsigned size, attr, alignment; } SceKernelAllocMemBlockOpt;
 typedef struct { int size, size_user, size_cdram, size_phycont; } SceKernelFreeMemorySizeInfo;
 uint64_t sceKernelGetProcessTimeWide(void);
@@ -39,6 +40,8 @@ SceUID sceIoOpen(const char *path, int flags, int mode);
 int sceIoClose(SceUID f);
 int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at);
 int sceIoRead(SceUID f, void *buf, SceSize n);
+int sceIoWrite(SceUID f, const void *buf, SceSize n);
+int sceIoSyncByFd(SceUID f, int flag);
 SceOff sceIoLseek(SceUID f, SceOff at, int whence);
 enum { SCE_SEEK_SET, SCE_SEEK_CUR, SCE_SEEK_END };
 typedef struct { unsigned short year, month, day, hour, minute, second; unsigned microsecond; } SceDateTime;

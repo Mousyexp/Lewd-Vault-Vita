@@ -107,3 +107,88 @@ static inline int lv_pace_samples(int64_t num, int64_t den) {
   int64_t whole = (num + den / 2) / den, off = num - whole * den;
   return whole >= 10 && whole <= 60 && (off < 0 ? -off : off) * 5000 <= num ? 48048 : 48000;
 }
+
+// ---------- a decoder that can't keep up ----------
+// A video can have more pictures than the decoder has time for: 60 a second of 720p, or 1080p. Left to
+// itself it falls behind, leaves out whatever is late by then, catches up and falls behind again: pictures
+// in fits and starts, a quarter of them at worst. So how long they take is measured, and where all of them can't
+// be had, every other one is shown: thirty even ones a second, each at its time. The rest aren't decoded at all,
+// but for those that others are decoded from.
+typedef struct {
+  int by;                 // 0 every picture's shown, 1 every other one, 2 only those that others are decoded from
+  int64_t at, stay;       // (when that last changed, us, and how long it stays so at least)
+  double took[2], step;   // (what one takes that others are decoded from, and one that none is; from one to the next. ms)
+  double spare, odd;      // (how many of them none is decoded from, 0 to 1, and how many of those are odd ones)
+  int n, nt[2];           // (how many came, and how many of each were measured)
+  double load, busy; int64_t t0; int in; // (the decoder's time against the video's; this stretch's, from t0 on)
+  int64_t top; int itop;  // (the latest shown of those that came, and which one it is, counted from the start)
+  int show, from;         // (which of two is shown, the even or the odd ones; up to `from` it was the others)
+} LvThin;
+enum { LV_SHOW, LV_LEAVE_OUT, LV_UNSEEN }; // (what's done with one. LV_UNSEEN: decoded, not shown)
+#define LV_THIN_STAY 8000000
+
+// (a new video, pictures `step` ms apart (0: not known) that take about `guess` ms each (0: not known))
+static inline void lv_thin_new(LvThin *t, double step, double guess) {
+  *t = (LvThin){.step = step, .stay = LV_THIN_STAY, .top = INT64_MIN, .t0 = INT64_MIN, .from = -1, .odd = 0.5};
+  t->took[0] = t->took[1] = guess;
+  t->by = guess > 0 && step > 0 && guess > step;
+}
+// (a jump in it: the times start anew, what's known of the decoder stays)
+static inline void lv_thin_jump(LvThin *t) { t->top = t->t0 = INT64_MIN; t->busy = 0; t->in = 0; t->from = -1; }
+// (another speed: seen anew at the next picture)
+static inline void lv_thin_speed(LvThin *t) { t->by = 0; t->at = 0; t->stay = LV_THIN_STAY; lv_thin_jump(t); }
+
+// Every picture as it comes to be decoded, for ms: what's done with it. spare: none is decoded from it
+static inline int lv_thin_came(LvThin *t, int64_t ms, int spare) {
+  int k = t->itop;
+  if (t->top != INT64_MIN && t->step > 0) {
+    const double d = (double)(ms - t->top) / t->step;
+    k += d > 1000 || d < -1000 ? (ms > t->top) : (int)(d < 0 ? d - 0.5 : d + 0.5);
+    if (k == t->itop && ms > t->top) k++;
+  }
+  if (t->n < 1 << 30) t->n++;
+  t->spare += ((spare ? 1 : 0) - t->spare) / (t->n < 48 ? t->n : 48);
+  if (spare) t->odd += ((k & 1) - t->odd) / 8;
+  if (t->by == 1 && t->from < t->itop && (t->show ? t->odd > 0.8 : t->odd < 0.2)) { t->show = !t->show; t->from = t->itop > k ? t->itop : k; } // (the ones that needn't be decoded are the others by now)
+  if (t->top == INT64_MIN || ms > t->top) { t->top = ms; t->itop = k; }
+  if (!t->by || t->step <= 0) return LV_SHOW;
+  if (t->by > 1) return spare ? LV_LEAVE_OUT : LV_SHOW;
+  return (k & 1) == (k <= t->from ? !t->show : t->show) ? LV_SHOW : spare ? LV_LEAVE_OUT : LV_UNSEEN;
+}
+// (decoded: it took that long, all told, ms)
+static inline void lv_thin_took(LvThin *t, int spare, double took) {
+  const int k = spare ? 1 : 0;
+  if (took > t->took[k] * 4 && t->nt[k] > 8) took = t->took[k] * 4; // (held up by something else)
+  t->took[k] += (took - t->took[k]) / (t->nt[k] < 40 ? t->nt[k] + 1 : 40);
+  if (t->nt[k] < 1 << 30) t->nt[k]++;
+  t->busy += took;
+}
+// (what all of them would take, ms each)
+static inline double lv_thin_all(const LvThin *t) {
+  const double a = t->nt[0] || !t->nt[1] ? t->took[0] : t->took[1], b = t->nt[1] ? t->took[1] : a;
+  return a * (1 - t->spare) + b * t->spare;
+}
+// Asked at each picture, for ms, before lv_thin_came: how it goes on. speed: in percent; lead: how far ahead of the
+// sound that one is, ms; more: packets are waiting (else it's them that come too slowly, not the decoding)
+static inline void lv_thin_look(LvThin *t, int64_t now, int64_t ms, double speed, double lead, int more) {
+  if (t->t0 == INT64_MIN) { t->t0 = t->top != INT64_MIN ? t->top : ms; t->busy = 0; t->in = 0; }
+  t->in++;
+  const double lasts = t->top != INT64_MIN ? (double)(t->top - t->t0) : 0;
+  if (t->in >= 24 && lasts > 300) { // (half a second or so of them: how long they took, against how long they last)
+    if (lasts < 5000) { const double s = lasts / t->in; t->step += (s - t->step) * (t->step > 0 ? 0.25 : 1); }
+    t->load = t->busy / (lasts * 100.0 / speed);
+    t->t0 = t->top; t->busy = 0; t->in = 0;
+  }
+  const double each = t->step * 100.0 / speed, all = lv_thin_all(t);
+  if (t->n < 24 || each <= 0 || all <= 0) return;
+  const int behind = more && lead < each * 1.5;
+  int by = t->by;
+  if (by == 0) by = t->spare > 0.1 && (all > each || (behind && all > each * 0.85));
+  else if (by == 1 && now - t->at > 1000000 && behind && t->load > 0.9) by = 2;
+  // (more of them again: once there's clearly time for them, and later each time it turned out there wasn't)
+  if (by && by == t->by && now - t->at > t->stay && lead > each * 4 && (by == 2 ? t->took[0] * (1 - t->spare) + t->took[1] * t->spare / 2 < each * 0.8 : all < each * 0.9)) by--;
+  if (by == t->by) return;
+  if (by > t->by && t->at) t->stay = now - t->at < 20000000 ? (t->stay < 75000000 ? t->stay * 4 : 300000000) : LV_THIN_STAY;
+  if (by == 1 && !t->by) { t->show = t->odd <= 0.5; t->from = -1; }
+  t->by = by; t->at = now;
+}

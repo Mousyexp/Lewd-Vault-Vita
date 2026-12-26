@@ -275,8 +275,8 @@ static void draw_settings(void) {
   if (vo_open) { draw_view_options(); return; } // (Viewing: the full views' own panel)
   char vtext[16];
   snprintf(vtext, sizeof vtext, "%d%%", text_pct);
-  char vstore[48], vplay[160];
-  if (*lv_video_order()) snprintf(vplay, sizeof vplay, "Smooth: pictures come %s \u00b7 System: the Vita's own player", lv_video_order()); // (found out by the first MP4)
+  char vstore[48], vplay[256];
+  if (*lv_video_told()) snprintf(vplay, sizeof vplay, "Last: %s%s%s", lv_video_told(), *lv_video_order() ? " \u00b7 " : "", lv_video_order()); // (what to send along when one doesn't play well)
   else snprintf(vplay, sizeof vplay, "MP4s: Smooth is the app's own, frame by frame; System is the Vita's own player");
   if (store_state == 0) store_measure();
   if (store_state != 2) snprintf(vstore, sizeof vstore, "Measuring\u2026");
@@ -696,7 +696,7 @@ static void draw_settings(void) {
       case ST_REAR: if (cross || d) { rear_window_open(); return; } break;
       case ST_AUTOROT: if (cross || d) { cfg.autorot = !cfg.autorot; sfx_toggle(cfg.autorot); cfg_save(); } break;
       case ST_DATEDIV: if (cross || d) { cfg.datediv = !cfg.datediv; sfx_toggle(cfg.datediv); cfg_save(); } break;
-      case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
+      case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; lv_video_retry(); sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
       case ST_SHOWS: if (cross || d) { cfg.noshows = !cfg.noshows; sfx_toggle(!cfg.noshows); shows_changed(); cfg_save(); } break;
       case ST_LOOPS: if (cross || d) { cfg.oneprev = !cfg.oneprev; sfx_toggle(!cfg.oneprev); cfg_save(); } break;
       case ST_EVEN: if (cross || d) { cfg.uneven = !cfg.uneven; lv_video_even = !cfg.uneven; sfx_toggle(!cfg.uneven); cfg_save(); } break;

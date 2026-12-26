@@ -61,7 +61,7 @@ target_link_libraries(${PROJECT_NAME}
   vita2d freetype png turbojpeg webp sharpyuv
   ${LV_FFLIBS} mp3lame mpg123 opus vorbis ogg
   curl ssl crypto bz2 z zstd pthread m
-  SceAvPlayer_stub SceVideodec_stub SceCodecEngine_stub SceAudio_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceCtrl_stub
+  SceAvPlayer_stub SceVideodec_stub_weak SceCodecEngine_stub SceAudio_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceCtrl_stub
   SceTouch_stub ScePower_stub SceAppUtil_stub SceCommonDialog_stub SceIme_stub ScePgf_stub
   SceLibKernel_stub SceKernelThreadMgr_stub SceRtc_stub SceAppMgr_stub SceLiveArea_stub
   SceShellSvc_stub SceNet_stub SceNetCtl_stub SceKernelModulemgr_stub SceIofilemgr_stub SceSysmem_stub SceProcessmgr_stub SceKernelDmacMgr_stub
