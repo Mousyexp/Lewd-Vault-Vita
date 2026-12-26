@@ -24,6 +24,7 @@ build manga src/core/manga.c src/core/json.c && "$out-manga"
 build discover src/core/discover.c src/core/json.c && "$out-discover"
 build conv src/core/conv.c src/core/json.c && "$out-conv"
 build shows -D_GNU_SOURCE src/core/shows.c src/core/booru.c src/core/json.c && "$out-shows"
+build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
 build favmerge src/core/favmerge.c && "$out-favmerge"
 # (two devices' lists made one: its rules, made-up months on several devices, memory running out, damaged lists)
 build fold -std=gnu11 -D_GNU_SOURCE src/core/lvcrypt.c && "$out-fold" "$fixtures"

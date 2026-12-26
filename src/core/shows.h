@@ -56,6 +56,11 @@ typedef struct {
   short year, episodes;                       // (0: not known)
   short rank, days;                           // (how popular, 0 the most; how long ago its newest episode came out as the catalogue was made, 0 not known)
   const short *tag; short ntags;              // (its categories, all of them: places in LvCatTags)
+  // (a comic's, besides: comics.h. alt: its other names, a line each; by: who made it; src: whose it is, 0 the database's,
+  //  else the source's number, from 1; land: where from, "KR"; going: 1 there's more to come, 2 it's done)
+  const char *alt, *banner, *story, *by;
+  short score, src;
+  char land[3], going;
 } LvCatShow;
 typedef struct { const char **name; int n; short *of; } LvCatTags; // (every category's name, pointing into the pack; of: what LvCatShow.tag points into)
 int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags);

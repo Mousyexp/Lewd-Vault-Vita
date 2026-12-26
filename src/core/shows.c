@@ -1,5 +1,6 @@
 #include "shows.h"
 #include "json.h"
+#include "names.h"
 #include "booru.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -7,9 +8,7 @@
 #include <string.h>
 
 // ---------- names ----------
-// A name in plain small letters, one space between its words: accents dropped, an apostrophe gone, anything else
-// a space ("Shōjo's×Ramune!" -> "shojos ramune")
-static void fold(const char *s, char *out, size_t cap) {
+void lv_name_plain(const char *s, char *out, size_t cap) {
   // (U+00C0-U+017F, the letter each is without its accent)
   static const char PLAIN[] =
     "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuyty"
@@ -38,7 +37,7 @@ static void fold(const char *s, char *out, size_t cap) {
   out[n] = 0;
 }
 static size_t last_word(const char *s, size_t n) { while (n && s[n - 1] != ' ') n--; return n; } // (where it begins)
-static int is_num(const char *w, size_t n) { if (!n || n > 3) return 0; for (size_t k = 0; k < n; k++) if (!isdigit((unsigned char)w[k])) return 0; return 1; }
+int lv_name_num(const char *w, size_t n) { if (!n || n > 3) return 0; for (size_t k = 0; k < n; k++) if (!isdigit((unsigned char)w[k])) return 0; return 1; }
 static int one_of(const char *w, size_t n, const char *const *l) { for (; *l; l++) if (strlen(*l) == n && !strncmp(*l, w, n)) return 1; return 0; }
 
 static const char *const NOISE[] = {"english", "eng", "en", "sub", "subs", "subbed", "subtitled", "subtitles", "dub", "dubbed", "raw", "uncensored", "censored", "hd", "fhd",
@@ -48,14 +47,14 @@ int lv_show_key(const char *title, int bare, char *key, size_t cap, int *ep) {
   char t[256];
   *ep = 0;
   if (cap) key[0] = 0;
-  fold(title, t, sizeof t);
+  lv_name_plain(title, t, sizeof t);
   size_t n = strlen(t);
   // (what follows "episode 3" isn't its name)
   for (size_t a = 0; a < n;) {
     size_t b = a; while (b < n && t[b] != ' ') b++;
     if (a && one_of(t + a, b - a, WORD) && b < n) {
       size_t c = b + 1, d = c; while (d < n && t[d] != ' ') d++;
-      if (is_num(t + c, d - c)) { *ep = atoi(t + c); n = a - 1; break; }
+      if (lv_name_num(t + c, d - c)) { *ep = atoi(t + c); n = a - 1; break; }
     }
     a = b + 1;
   }
@@ -68,8 +67,8 @@ int lv_show_key(const char *title, int bare, char *key, size_t cap, int *ep) {
     if (!a) break;
     const size_t c = last_word(t, a - 1); // (the word before it)
     if (one_of(t + a, n - a, NOISE)) { n = a - 1; again = 1; }
-    else if (c && is_num(t + a, n - a) && a - 1 - c == 6 && !strncmp(t + c, "season", 6)) { season = atoi(t + a); n = c - 1; again = 1; }
-    else if (!*ep && bare && is_num(t + a, n - a)) { *ep = atoi(t + a); n = a - 1; again = 1; bare = 0; }
+    else if (c && lv_name_num(t + a, n - a) && a - 1 - c == 6 && !strncmp(t + c, "season", 6)) { season = atoi(t + a); n = c - 1; again = 1; }
+    else if (!*ep && bare && lv_name_num(t + a, n - a)) { *ep = atoi(t + a); n = a - 1; again = 1; bare = 0; }
   }
   if (season > 1) n += (size_t)snprintf(t + n, sizeof t - n, " %d", season); // (the second's another show)
   t[n] = 0;
@@ -106,19 +105,19 @@ int lv_show_split(const char *name, char *show, size_t cap) {
   int keep = n;
   for (int k = 1; k < n && !ep; k++) { // ("Episode 3", "Ep.3", "E03", "S01E03": what's before it is the show)
     const int l = low_word(t, w[k].a, w[k].b, lw, sizeof lw);
-    if (k + 1 < n && one_of(lw, (size_t)l, WORD) && is_num(t + w[k + 1].a, (size_t)(w[k + 1].b - w[k + 1].a))) { ep = atoi(t + w[k + 1].a); keep = k; break; }
+    if (k + 1 < n && one_of(lw, (size_t)l, WORD) && lv_name_num(t + w[k + 1].a, (size_t)(w[k + 1].b - w[k + 1].a))) { ep = atoi(t + w[k + 1].a); keep = k; break; }
     int c = 0;
     if (lw[0] == 's' && isdigit((unsigned char)lw[1])) { c = 2; while (isdigit((unsigned char)lw[c])) c++; }
     if (lw[c] != 'e') continue;
     c += lw[c + 1] == 'p' ? 2 : 1;
-    if (is_num(lw + c, (size_t)(l - c))) { ep = atoi(lw + c); keep = k; }
+    if (lv_name_num(lw + c, (size_t)(l - c))) { ep = atoi(lw + c); keep = k; }
   }
   for (int again = 1; again && keep > 1; ) { // (words about the file at its end, then its number, then more of them)
     const int l = low_word(t, w[keep - 1].a, w[keep - 1].b, lw, sizeof lw);
     char before[32]; low_word(t, w[keep - 2].a, w[keep - 2].b, before, sizeof before);
     again = 0;
     if (one_of(lw, (size_t)l, NOISE)) { keep--; again = 1; }
-    else if (!ep && is_num(lw, (size_t)l) && strcmp(before, "season")) { ep = atoi(lw); keep--; again = 1; }
+    else if (!ep && lv_name_num(lw, (size_t)l) && strcmp(before, "season")) { ep = atoi(lw); keep--; again = 1; }
   }
   int a = n ? w[0].a : 0, b = n ? w[keep - 1].b : 0;
   if (keep == 1 && ep) { const int l = low_word(t, a, b, lw, sizeof lw); if (one_of(lw, (size_t)l, WORD)) { ep = 0; b = w[n - 1].b; } } // (all it says is "Episode 4")
@@ -136,10 +135,11 @@ static void bare_name(char *s) {
   for (int k = 0; END[k]; k++) { size_t n = strlen(s), l = strlen(END[k]); if (n > l + 2 && !strcmp(s + n - l, END[k])) { s[n - l] = 0; k = -1; } }
 }
 static int squash(const char *s, char *o) { int n = 0; for (; *s; s++) if (*s != ' ') o[n++] = *s; o[n] = 0; return n; }
-float lv_show_alike(const char *x, const char *y) {
+float lv_show_alike(const char *x, const char *y) { return lv_names_near(x, y, 1); }
+float lv_names_near(const char *x, const char *y, int longer) {
   enum { M = 128 };
   char a[M], b[M], sa[M], sb[M];
-  fold(x, a, sizeof a); fold(y, b, sizeof b);
+  lv_name_plain(x, a, sizeof a); lv_name_plain(y, b, sizeof b);
   bare_name(a); bare_name(b);
   const int n = squash(a, sa), m = squash(b, sb);
   if (!n || !m) return 0;
@@ -147,12 +147,12 @@ float lv_show_alike(const char *x, const char *y) {
   if (n < 6 || m < 6) return 0; // (short ones: the same or not)
   // (a second season isn't the first)
   const size_t la = last_word(a, strlen(a)), lb = last_word(b, strlen(b));
-  const int na = la && is_num(a + la, strlen(a + la)) ? atoi(a + la) : 1, nb = lb && is_num(b + lb, strlen(b + lb)) ? atoi(b + lb) : 1;
+  const int na = la && lv_name_num(a + la, strlen(a + la)) ? atoi(a + la) : 1, nb = lb && lv_name_num(b + lb, strlen(b + lb)) ? atoi(b + lb) : 1;
   if (na != nb) return 0.5f;
   // (the one with a subtitle, the other without)
   const char *s = strlen(a) < strlen(b) ? a : b, *l = s == a ? b : a;
   const size_t sl = strlen(s);
-  if (sl >= 8 && !strncmp(s, l, sl) && l[sl] == ' ') return 0.9f;
+  if (longer && sl >= 8 && !strncmp(s, l, sl) && l[sl] == ' ') return 0.9f;
   if (abs(n - m) > (n > m ? n : m) * (1 - LV_SHOW_SAME) + 1) return 0; // (too many letters more: no need to count)
   // (letters to change to make the one the other)
   int row[M];
@@ -174,44 +174,51 @@ float lv_show_alike(const char *x, const char *y) {
 // ---------- the answers ----------
 static void plain(char *s) { for (; *s; s++) if ((unsigned char)*s < 32) *s = ' '; } // (kept a line each, tabs between)
 // (cut to the room there is, never inside a letter)
-static void put(char *out, size_t cap, const char *s) {
+void lv_text_put(char *out, size_t cap, const char *s) {
   size_t n = strlen(s);
   if (n >= cap) { n = cap - 1; while (n && (s[n] & 0xC0) == 0x80) n--; }
   memcpy(out, s, n);
   out[n] = 0;
   plain(out);
 }
-static void put_url(char *out, size_t cap, const char *s) { out[0] = 0; if (!strncmp(s, LV_SHOWS_FROM, sizeof LV_SHOWS_FROM - 1) && strlen(s) < cap && !strpbrk(s, " \t\r\n\"")) strcpy(out, s); }
+void lv_text_url(char *out, size_t cap, const char *s) { out[0] = 0; if (!strncmp(s, LV_SHOWS_FROM, sizeof LV_SHOWS_FROM - 1) && strlen(s) < cap && !strpbrk(s, " \t\r\n\"")) strcpy(out, s); }
 // (one whose name, tags or story carries a never-shown word: known, and not to be shown)
 // The words of folded text, looked for one by one: any of these there?
-static int has_word(const char *t, const char *const *l) {
+int lv_name_has(const char *t, const char *const *l) {
   while (*t) { const size_t n = strcspn(t, " "); if (one_of(t, n, l)) return 1; t += n; while (*t == ' ') t++; }
   return 0;
 }
 // (this page is the app's own choice of what to offer, so it's stricter than a search: nothing set among school
 //  pupils or teenagers either, by its tags or its name, in Japanese too)
-static int never_show(const char *s) {
+int lv_never_name(const char *s) {
   static const char *const PUPILS[] = {"school", "schools", "schoolgirl", "schoolgirls", "schoolboy", "schoolboys", "student", "students", "pupil", "pupils", "teen", "teens", "teenage", "teenager", "teenagers",
                                        "juvenile", "juveniles", "kid", "kids", "children", "baby", "infant", "kindergarten", "preschool", "puberty", "minor", "minors", "tween",
                                        "gakuen", "gakuin", "jk", "jc", "js", "joshikousei", "kousei", "koukousei", "chuugakusei", "shougakusei", "seito", "seitokai", "seitokaichou", "houkago", "youjo", "youji", "shoujo", "shoutacon", "shoutakon", "syotakon", "rorikon", "roricon", "lolita", "lolis", "shotas", "toddlers", "underaged", "prepubescent", "jailbait", "pedophilia", "paedophilia", "pedophile", "otokonoko", NULL};
   char t[1024];
-  fold(s, t, sizeof t);
-  return lv_booru_never_tags(t) || strstr(t, "cute and funny") || has_word(t, PUPILS); // (the second: hentaidb's other word for it)
+  lv_name_plain(s, t, sizeof t);
+  return lv_booru_never_tags(t) || strstr(t, "cute and funny") || lv_name_has(t, PUPILS); // (the second: hentaidb's other word for it)
 }
 // (a story in sentences: a "young wife" is a grown one; what says somebody isn't is enough)
-static int never_story(const char *s) {
+int lv_never_story(const char *s) {
   static const char *const W[] = {"loli", "lolis", "lolita", "lolicon", "shota", "shotas", "shotacon", "toddler", "toddlers", "child", "children", "underage", "preteen", "preteens", "teen", "teens", "teenage", "teenager", "teenagers",
                                   "schoolgirl", "schoolgirls", "schoolboy", "schoolboys", "schooler", "schoolers", "elementary", "kindergarten", "pupil", "pupils", NULL};
   char t[4096];
-  fold(s, t, sizeof t);
-  return has_word(t, W) || strstr(t, "high school") || strstr(t, "middle school") || strstr(t, "junior high");
+  lv_name_plain(s, t, sizeof t);
+  return lv_name_has(t, W) || strstr(t, "high school") || strstr(t, "middle school") || strstr(t, "junior high");
 }
 // (a story: its tags and line ends out, who wrote it left off, cut after a whole word)
-static void put_story(char *out, size_t cap, const char *s) {
+void lv_text_story(char *out, size_t cap, const char *s) {
   size_t n = 0;
   int gap = 0;
   for (; *s && n + 6 < cap; s++) {
-    if (*s == '<') { const char *e = strchr(s, '>'); if (!e) break; s = e; gap = n > 0; continue; }
+    if (*s == '<') { // (one that's within a line, "<i>", parts no words)
+      const char *e = strchr(s, '>'), *t = s + 1 + (s[1] == '/');
+      if (!e) break;
+      const size_t l = strcspn(t, " />");
+      if (!((l == 1 && strchr("biua", *t)) || (l == 2 && !strncmp(t, "em", 2)) || (l == 4 && !strncmp(t, "span", 4)) || (l == 6 && !strncmp(t, "strong", 6)))) gap = n > 0;
+      s = e;
+      continue;
+    }
     if (!strncmp(s, "(Source", 7) || !strncmp(s, "[Written", 8)) break;
     if ((unsigned char)*s <= ' ') { gap = n > 0; continue; }
     if (gap) out[n++] = ' ';
@@ -222,7 +229,7 @@ static void put_story(char *out, size_t cap, const char *s) {
   out[n] = 0;
 }
 static void set_never(LvShow *o) { memset(o, 0, sizeof *o); o->id = LV_SHOW_NEVER; }
-static void add_genre(char *out, size_t cap, const char *g, int *n) {
+void lv_text_genre(char *out, size_t cap, const char *g, int *n) {
   if (*n >= 3 || !g[0] || !strcmp(g, "Hentai") || strlen(out) + strlen(g) + 6 > cap) return;
   if ((*n)++) strcat(out, " \xc2\xb7 ");
   strcat(out, g);
@@ -283,25 +290,25 @@ int lv_anilist_read(const char *text, size_t len, const char *const *keys, int n
       char e[256];
       json_gs(&j, t, "english", e, sizeof e); json_gs(&j, t, "romaji", s, sizeof s);
       const int en = e[0] && strcmp(e, "null") && (!s[0] || !strcmp(s, "null") || lv_show_alike(keys[k], e) > lv_show_alike(keys[k], s));
-      put(o->title, sizeof o->title, en ? e : s);
-      if (strcmp(en ? s : e, "null")) put(o->alt, sizeof o->alt, en ? s : e);
+      lv_text_put(o->title, sizeof o->title, en ? e : s);
+      if (strcmp(en ? s : e, "null")) lv_text_put(o->alt, sizeof o->alt, en ? s : e);
     }
     int bad = 0;
     { // (its story: longer than a name. One that says too much about somebody's age is the show's end here)
       const int at = json_get(&j, it, "description");
       char *d = at >= 0 && j.t[at].type == J_STR ? malloc(4096) : NULL;
-      if (d) { json_str(&j, at, d, 4096); lv_unent(d); bad = never_story(d); put_story(o->story, sizeof o->story, d); free(d); }
+      if (d) { json_str(&j, at, d, 4096); lv_unent(d); bad = lv_never_story(d); lv_text_story(o->story, sizeof o->story, d); free(d); }
     }
-    if (c >= 0 && j.t[c].type == J_OBJ) put_url(o->poster, sizeof o->poster, json_gs(&j, c, "large", s, sizeof s));
-    put_url(o->banner, sizeof o->banner, json_gs(&j, it, "bannerImage", s, sizeof s));
+    if (c >= 0 && j.t[c].type == J_OBJ) lv_text_url(o->poster, sizeof o->poster, json_gs(&j, c, "large", s, sizeof s));
+    lv_text_url(o->banner, sizeof o->banner, json_gs(&j, it, "bannerImage", s, sizeof s));
     o->episodes = (int)json_gn(&j, it, "episodes"); o->score = (int)json_gn(&j, it, "averageScore");
     if (d >= 0 && j.t[d].type == J_OBJ) o->year = (int)json_gn(&j, d, "year");
     int ng = 0;
-    if (g >= 0 && j.t[g].type == J_ARR) for (int x = json_at(&j, g, 0); x >= 0; x = json_next(&j, g, x)) add_genre(o->genres, sizeof o->genres, json_str(&j, x, s, sizeof s), &ng);
+    if (g >= 0 && j.t[g].type == J_ARR) for (int x = json_at(&j, g, 0); x >= 0; x = json_next(&j, g, x)) lv_text_genre(o->genres, sizeof o->genres, json_str(&j, x, s, sizeof s), &ng);
     if (o->id <= 0 || !o->title[0]) memset(o, 0, sizeof *o);
     const int tg = json_get(&j, it, "tags");
-    bad |= never_show(o->title) || never_show(o->alt);
-    if (tg >= 0 && j.t[tg].type == J_ARR) for (int x = json_at(&j, tg, 0); x >= 0; x = json_next(&j, tg, x)) if (j.t[x].type == J_OBJ) bad |= never_show(json_gs(&j, x, "name", s, sizeof s));
+    bad |= lv_never_name(o->title) || lv_never_name(o->alt);
+    if (tg >= 0 && j.t[tg].type == J_ARR) for (int x = json_at(&j, tg, 0); x >= 0; x = json_next(&j, tg, x)) if (j.t[x].type == J_OBJ) bad |= lv_never_name(json_gs(&j, x, "name", s, sizeof s));
     if (bad) set_never(o);
   }
   json_free(&j);
@@ -354,14 +361,14 @@ int lv_hmama_show_read(const char *html, const char *key, LvShow *o) {
   if (!best_at) return 0;
   const char *t = strstr(best_at, "class=\"sc-title\""), *q;
   inner(t, best_end, "<a ", s, sizeof s);
-  put(o->title, sizeof o->title, s);
-  int bad = never_show(s), ng = 0;
+  lv_text_put(o->title, sizeof o->title, s);
+  int bad = lv_never_name(s), ng = 0;
   if ((q = strstr(best_at, "data-post-id=\"")) && q < best_end) o->id = atoi(q + 14);
   if (o->id <= 0) o->id = 1;
   if ((q = strstr(best_at, "<img src=\"")) && q < best_end) {
     q += 10;
     const size_t n = strcspn(q, "\"");
-    if (n < sizeof s) { memcpy(s, q, n); s[n] = 0; lv_unent(s); put_url(o->poster, sizeof o->poster, s); }
+    if (n < sizeof s) { memcpy(s, q, n); s[n] = 0; lv_unent(s); lv_text_url(o->poster, sizeof o->poster, s); }
   }
   if (inner(best_at, best_end, "class=\"icon-star2\"></span", s, sizeof s)) { const double r = atof(s); if (r > 0 && r <= 10) o->score = (int)(r * 10 + 0.5); }
   for (q = best_at; (q = inner(q, best_end, "class=\"sc-tag\"", s, sizeof s)); ) {
@@ -372,10 +379,10 @@ int lv_hmama_show_read(const char *html, const char *key, LvShow *o) {
   // (its story: enough of it, whatever tags are in it)
   if ((q = strstr(best_at, "class=\"sc-desc\"")) && q < best_end) {
     const char *e = strstr(q, "</p>");
-    while (e && e < best_end && q < e) { size_t n = (size_t)(e - q); if (n >= sizeof s) { n = sizeof s - 1; while (n > 1 && q[n] != ' ') n--; } memcpy(s, q, n); s[n] = 0; lv_unent(s); bad |= never_story(s); if (!o->story[0]) put_story(o->story, sizeof o->story, s); q += n; }
+    while (e && e < best_end && q < e) { size_t n = (size_t)(e - q); if (n >= sizeof s) { n = sizeof s - 1; while (n > 1 && q[n] != ' ') n--; } memcpy(s, q, n); s[n] = 0; lv_unent(s); bad |= lv_never_story(s); if (!o->story[0]) lv_text_story(o->story, sizeof o->story, s); q += n; }
   }
   if ((q = strstr(best_at, "class=\"sc-genres\"")) && q < best_end) {
-    for (const char *e = strstr(q, "</div>"); (q = inner(q, e && e < best_end ? e : best_end, "<a ", g, sizeof g)); ) { bad |= never_show(g); add_genre(o->genres, sizeof o->genres, g, &ng); }
+    for (const char *e = strstr(q, "</div>"); (q = inner(q, e && e < best_end ? e : best_end, "<a ", g, sizeof g)); ) { bad |= lv_never_name(g); lv_text_genre(o->genres, sizeof o->genres, g, &ng); }
   }
   if (!o->title[0]) memset(o, 0, sizeof *o);
   if (bad) set_never(o);
@@ -442,10 +449,10 @@ char *lv_hdb_pack(const char *js, int *count) {
   int nt = 0;
   for (int x = kind && name && place && out && jt.n ? json_at(&jt, 0, 0) : -1; x >= 0 && nt < TAGS; x = json_next(&jt, 0, x), nt++) {
     json_str(&jt, x, s, sizeof s);
-    kind[nt] = never_show(s) ? 1 : told(s) ? 2 : 0;
+    kind[nt] = lv_never_name(s) ? 1 : told(s) ? 2 : 0;
     place[nt] = -1;
     if (kind[nt] != 1 && s[0] && n + 300 < cap) {
-      char one[48]; put(one, sizeof one, s);
+      char one[48]; lv_text_put(one, sizeof one, s);
       const char *as = tag_name(one);
       // (there already, under this name?)
       int at = 0; const char *p_ = out + 1, *end = out + n;
@@ -453,7 +460,7 @@ char *lv_hdb_pack(const char *js, int *count) {
       if (at >= named) { at = named++; n += (size_t)sprintf(out + n, "\t%s", as); }
       place[nt] = (short)at;
     }
-    if (kind[nt] == 2) put(name[nt], sizeof name[nt], s);
+    if (kind[nt] == 2) lv_text_put(name[nt], sizeof name[nt], s);
   }
   json_free(&jt);
   if (out) out[n++] = '\n';
@@ -472,10 +479,10 @@ char *lv_hdb_pack(const char *js, int *count) {
     Json j;
     if (!json_parse(&j, p, (size_t)(e + 1 - p))) {
       char slug[200], path[200], title[200];
-      json_gs(&j, 0, "t", s, sizeof s); lv_unent(s); put(title, sizeof title, s);
-      int bad = never_show(s), ng = 0;
-      json_gs(&j, 0, "s", s, sizeof s); put(slug, sizeof slug, s);
-      json_gs(&j, 0, "a", s, sizeof s); put(path, sizeof path, s);
+      json_gs(&j, 0, "t", s, sizeof s); lv_unent(s); lv_text_put(title, sizeof title, s);
+      int bad = lv_never_name(s), ng = 0;
+      json_gs(&j, 0, "s", s, sizeof s); lv_text_put(slug, sizeof slug, s);
+      json_gs(&j, 0, "a", s, sizeof s); lv_text_put(path, sizeof path, s);
       if (path[0] != '/' || (!strstr(path, "/poster.") && !strstr(path, "/cover.")) || strpbrk(path, " \"<>")) path[0] = 0; // (a still of an episode isn't one)
       g[0] = 0;
       char in_[560]; int inn = 0, nin = 0; short had[100];
@@ -485,7 +492,7 @@ char *lv_hdb_pack(const char *js, int *count) {
         const int k = (int)json_num(&j, x);
         if (k < 0 || k >= nt) continue;
         if (place[k] >= 0 && nin < 100) { int is = 0; for (int i = 0; i < nin; i++) is |= had[i] == place[k]; if (!is) { had[nin++] = place[k]; inn += snprintf(in_ + inn, sizeof in_ - (size_t)inn, "%d ", place[k]); } }
-        if (kind[k] == 1) bad = 1; else if (kind[k] == 2) add_genre(g, sizeof g, name[k], &ng);
+        if (kind[k] == 1) bad = 1; else if (kind[k] == 2) lv_text_genre(g, sizeof g, name[k], &ng);
       }
       if (n + 1500 > cap) { char *m = realloc(out, cap += cap / 2); if (!m) { json_free(&j); free(out); out = NULL; break; } out = m; }
       if (title[0]) { n += (size_t)snprintf(out + n, cap - n, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\t%s\n", title, slug, in_range(json_gn(&j, 0, "y"), 2200), in_range(json_gn(&j, 0, "e"), 999), bad ? "!" : g, path,
@@ -522,7 +529,7 @@ int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags) {
     for (char *c = strchr(p, '\t'); c && tags->n < names; ) { *c++ = 0; tags->name[tags->n++] = c; c = strchr(c, '\t'); }
     p = e + 1;
     // (a name that mustn't be there: it's nobody's)
-    for (int k = 0; k < tags->n; k++) if (never_show(tags->name[k])) tags->name[k] = "";
+    for (int k = 0; k < tags->n; k++) if (lv_never_name(tags->name[k])) tags->name[k] = "";
     most = (int)(room > 32000000 ? 32000000 : room); // (from here on: the places left)
   } else most = 0;
   int left = most, lines = 0;
@@ -532,7 +539,7 @@ int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags) {
     int k = 0;
     if ((next = strchr(p, '\n'))) *next++ = 0;
     for (char *c = p; k < 9; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
-    if (k != 9 || !f[0][0] || !strcmp(f[4], "!") || never_show(f[0])) continue;
+    if (k != 9 || !f[0][0] || !strcmp(f[4], "!") || lv_never_name(f[0])) continue;
     const int rank = atoi(f[6]), days = atoi(f[7]);
     LvCatShow *s = &l[n];
     *s = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), NULL, 0};
@@ -555,10 +562,10 @@ int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int mo
   int got = 0;
   short score[256];
   if (most > 256) most = 256;
-  fold(words, w, sizeof w);
+  lv_name_plain(words, w, sizeof w);
   if (!w[0]) return 0;
   for (int k = 0; k < n; k++) {
-    fold(s[k].title, t, sizeof t);
+    lv_name_plain(s[k].title, t, sizeof t);
     // (each word begins one of the name's: the name's beginning counts most, then how popular it is)
     int all = 1;
     for (const char *p = w; all && *p; ) {
@@ -617,14 +624,14 @@ static float is_episode(const char *name, const char *post, int *ep) {
     if (x > best) { best = x; *ep = e; }
   }
   // ("some show 2 what happens in it, at length")
-  fold(name, a, sizeof a); fold(post, b, sizeof b);
+  lv_name_plain(name, a, sizeof a); lv_name_plain(post, b, sizeof b);
   bare_name(a);
   const size_t n = strlen(a);
   if (best < 0.95f && n >= 8 && !strncmp(a, b, n) && b[n] == ' ') {
     const char *w = b + n + 1;
     if (!strncmp(w, "episode ", 8)) w += 8;
     const size_t l = strcspn(w, " ");
-    if (is_num(w, l)) { best = 0.95f; *ep = atoi(w); }
+    if (lv_name_num(w, l)) { best = 0.95f; *ep = atoi(w); }
   }
   return best;
 }
@@ -697,8 +704,8 @@ int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day)
   if (n != F || strlen(f[0]) < 3 || strlen(f[0]) >= cap) return 0;
   strcpy(key, f[0]);
   *day = atoi(f[1]); s->id = atoi(f[2]); s->year = atoi(f[3]); s->episodes = atoi(f[4]); s->score = atoi(f[5]);
-  put(s->title, sizeof s->title, f[6]); put(s->genres, sizeof s->genres, f[7]); put_url(s->poster, sizeof s->poster, f[8]); put_url(s->banner, sizeof s->banner, f[9]);
-  put(s->alt, sizeof s->alt, f[10]); put(s->story, sizeof s->story, f[11]);
+  lv_text_put(s->title, sizeof s->title, f[6]); lv_text_put(s->genres, sizeof s->genres, f[7]); lv_text_url(s->poster, sizeof s->poster, f[8]); lv_text_url(s->banner, sizeof s->banner, f[9]);
+  lv_text_put(s->alt, sizeof s->alt, f[10]); lv_text_put(s->story, sizeof s->story, f[11]);
   if (s->id > 0 && !s->title[0]) return 0;
   return 1;
 }
