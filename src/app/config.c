@@ -29,7 +29,6 @@ static struct {
   int accpic;  // the accent follows the picture shown
   int wsize;   // the Browser's card size: 1-3 (small, medium, large); 0 not set (medium)
   int rear_l, rear_r; // the rear touchpad's halves: REAR_* (0 not set: their defaults)
-  int autorot; // portrait pictures turned to fill the screen held on its side
   int nodecor; // the little anime girls (decor.c) hidden
   int notags;  // a save doesn't ask for your own tags
   int datediv; // the Library's date labels (Newest/Oldest): off unless chosen
@@ -54,6 +53,7 @@ static void cfg_load(void) {
   FILE *f = app_open(DATA "/config.txt", "r");
   if (!f) { lv_write_mend(DATA "/config.txt"); f = app_open(DATA "/config.txt", "r"); } // (a write of it cut short)
   if (!f) return;
+  int turn_tall = 0;
   int snd_chosen = 0; // (a sound pack picked since Bubbly became the default: kept; one from before: Bubbly)
   cfg.onboarded = 1; // (it was used before: unless it says otherwise, nothing to show)
   char line[600];
@@ -99,7 +99,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "accpic")) cfg.accpic = 0; // (the setting is gone: the accent stays the theme's)
     else if (!strcmp(line, "wsize")) cfg.wsize = atoi(eq);
     else if (!strcmp(line, "rear")) sscanf(eq, "%d,%d", &cfg.rear_l, &cfg.rear_r);
-    else if (!strcmp(line, "autorot")) cfg.autorot = atoi(eq) != 0;
+    else if (!strcmp(line, "autorot")) turn_tall = atoi(eq) != 0; // (a setting of its own once: the orientation's Auto now)
     else if (!strcmp(line, "nodecor")) cfg.nodecor = atoi(eq) != 0;
     else if (!strcmp(line, "notags")) cfg.notags = atoi(eq) != 0;
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
@@ -136,8 +136,9 @@ static void cfg_load(void) {
   cfg.acc_h = ((cfg.acc_h % 360) + 360) % 360;
   { int *c[] = {&cfg.cmode, &cfg.corient, &cfg.canim, &cfg.cdir, &cfg.ctap, &cfg.cdbl, &cfg.cback}; static const int top[] = {1, 1, 3, 1, 2, 2, 1};
     for (int k = 0; k < 7; k++) if (*c[k] < 0 || *c[k] > top[k]) *c[k] = 0; }
-  { int *c[] = {&cfg.ifit, &cfg.iorient, &cfg.vfit, &cfg.vorient}; static const int top[] = {3, 1, 4, 1};
+  { int *c[] = {&cfg.ifit, &cfg.iorient, &cfg.vfit, &cfg.vorient}; static const int top[] = {3, 2, 4, 2};
     for (int k = 0; k < 4; k++) if (*c[k] < 0 || *c[k] > top[k]) *c[k] = 0; }
+  if (turn_tall && !cfg.iorient) cfg.iorient = cfg.vorient = 1;
   if (cfg.acc_s < 0 || cfg.acc_s > 100) cfg.acc_s = 65;
   if (cfg.tscale != 90 && cfg.tscale != 112 && cfg.tscale != 125) cfg.tscale = 100;
   if (cfg.acc_v < 25 || cfg.acc_v > 100) cfg.acc_v = 100;
@@ -159,10 +160,10 @@ static void cfg_write(void) {
   MemF f = {0};
   char wq_[sizeof cfg.wquery]; int wsite_, wsort_, wspan_;
   wq_config_values(wq_, sizeof wq_, &wsite_, &wsort_, &wspan_);
-  mf_printf(&f, "vault=%s\nsort=%d\nkind=%d\ninterval=%d\nshuffle=%d\nvolume=%d\nsite=%d\nratings=%d\nwsort=%d\nwquery=%s\nsave_cat=%s\nwpages=%d\nwsel=%d\nsounds=%d\ndbltap=%d\nglow=%d\nwspan=%d\nwfull=%d\nhide=%d\ntlock=%d\nlocal_vault=%s\nlmode=%d\ntheme=%d\nbgstyle=%d\nsndpack=%d\nconv=%d\nacc_h=%d\nacc_s=%d\nacc_v=%d\nonboarded=%d\ncomic=%d,%d,%d,%d,%d,%d,%d\nview=%d,%d,%d,%d\ntscale=%d\naccpic=%d\nsndv=2\nwsize=%d\nrear=%d,%d\nautorot=%d\nnodecor=%d\nnotags=%d\nglowv=2\nsitev=2\n",
+  mf_printf(&f, "vault=%s\nsort=%d\nkind=%d\ninterval=%d\nshuffle=%d\nvolume=%d\nsite=%d\nratings=%d\nwsort=%d\nwquery=%s\nsave_cat=%s\nwpages=%d\nwsel=%d\nsounds=%d\ndbltap=%d\nglow=%d\nwspan=%d\nwfull=%d\nhide=%d\ntlock=%d\nlocal_vault=%s\nlmode=%d\ntheme=%d\nbgstyle=%d\nsndpack=%d\nconv=%d\nacc_h=%d\nacc_s=%d\nacc_v=%d\nonboarded=%d\ncomic=%d,%d,%d,%d,%d,%d,%d\nview=%d,%d,%d,%d\ntscale=%d\naccpic=%d\nsndv=2\nwsize=%d\nrear=%d,%d\nnodecor=%d\nnotags=%d\nglowv=2\nsitev=2\n",
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
-          cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.autorot, cfg.nodecor, cfg.notags);
+          cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags);
   mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);

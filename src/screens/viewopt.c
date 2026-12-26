@@ -7,17 +7,19 @@
 enum { VF_FIT, VF_FILL, VF_ORIG, VF_WIDTH, VF_STRETCH };
 static const char *const VF_NAME[] = {"Fit to screen", "Fill the screen", "Original size", "Fit width", "Stretch to fill"};
 static const char *const VF_SHORT[] = {"Fit", "Fill", "Original", "Width", "Stretch"};
-static const char *const VOR_NAME[] = {"Landscape", "Portrait (tall ones lengthwise)"};
+enum { VOR_LAND, VOR_AUTO, VOR_PORT };
+static const char *const VOR_SHORT[] = {"Landscape", "Auto", "Portrait"};
+static const char *const VOR_NAME[] = {"Landscape", "Auto (tall ones upright)", "Portrait (all upright)"};
 enum { VO_IFIT, VO_VFIT, VO_ORIENT, VO_N };
 // (each row's icon a little picture of its choice: how the frame sits, or which way round)
 static const char *const VF_ICON[] = {"vf_fit", "vf_fill", "vf_orig", "vf_width", "vf_stretch"};
 static int *vo_val(int k) {
   return k == VO_IFIT ? &cfg.ifit : k == VO_VFIT ? &cfg.vfit : &cfg.iorient; // (the way round is one choice for both: vorient follows it)
 }
-static int vo_count(int k) { return k == VO_IFIT ? 4 : k == VO_VFIT ? 5 : 2; }
+static int vo_count(int k) { return k == VO_IFIT ? 4 : k == VO_VFIT ? 5 : 3; }
 static const char *vo_icon(int k) {
   int v = *vo_val(k);
-  if (k == VO_ORIENT) return v ? "vo_port" : "vo_land";
+  if (k == VO_ORIENT) return v == VOR_AUTO ? "rotate" : v ? "vo_port" : "vo_land";
   return VF_ICON[v >= 0 && v < 5 ? v : 0];
 }
 static const char *vo_text(int k) { int v = *vo_val(k); return k == VO_ORIENT ? VOR_NAME[v] : VF_NAME[v]; }
@@ -25,9 +27,12 @@ static const char *vo_text(int k) { int v = *vo_val(k); return k == VO_ORIENT ? 
 // (what the full view shows now: a video's frame or a picture)
 static int view_mode(int video) { return video ? cfg.vfit : cfg.ifit; }
 static int view_tall; // (the picture shown is taller than wide: the full views set it before asking)
-// (Portrait: a tall picture or video turned a quarter so it runs along the screen's length and is
-//  shown bigger, the Vita held on its side; a wide one stays as it is, it already fills the screen)
-static int view_turned(int video, int tall) { return tall && ((video ? cfg.vorient == 1 : cfg.iorient == 1) || cfg.autorot); }
+// (Auto: a tall picture or video turned a quarter so it runs along the screen's length and is shown bigger, the Vita
+//  held on its side; a wide one stays as it is, it already fills the screen. Portrait: all of them, for a Vita that
+//  stays on its side)
+static int view_turned(int video, int tall) { const int o = video ? cfg.vorient : cfg.iorient; return o == VOR_PORT || (o == VOR_AUTO && tall); }
+// (a page several screens long isn't a tall picture: it's read down the screen's whole width, not turned)
+static int view_long(int video, float w, float h) { return !video && cfg.iorient != VOR_PORT && cfg.ifit == VF_FIT && h > w * 3.2f; }
 static int view_portrait(int video) { return view_turned(video, view_tall); }
 
 // The scale for a texture tw x th whose own pixels are ow x oh (0: not known), into a space aw x ah
@@ -61,7 +66,7 @@ static void big_box(int item, int *w, int *h) {
   else if (!slideshow && is_comic(item)) rd_box(rd_how(0), it->width > 0 ? (float)it->height / it->width : 0, w, h);
   else {
     view_box(is_video(it), it->width, it->height, w, h);
-    if (is_tall(it) && cfg.ifit == VF_FIT && *w == W) *h = 4096; // (a tall page: the screen's width, scrolled down)
+    if (is_tall(it) && cfg.ifit == VF_FIT && (*w == W || view_long(0, it->width, it->height))) { *w = W; *h = 4096; } // (a tall page: the screen's width, scrolled down)
   }
 }
 // The one at hand (t), or a copy made at exactly the size it's about to be drawn at (dw x dh)
@@ -98,17 +103,18 @@ static float view_dy(int por, float dx, float dy) { return por ? -dx : dy; }
 
 // ----- the panel -----
 // (its rows are what goes for the one shown: over a video a video's size, over a picture a picture's; in
-//  Settings both. All of them were always there, and two alike in the player looked like the same one twice)
+//  Settings both, and the way round has a row of its own there. All of them were always there, and two alike in the
+//  player looked like the same one twice)
 static int vo_open, vo_sel, vo_rows[VO_N], vo_nrows; // (vo_sel: which of vo_rows)
 static void view_options_open(int video) {
   const int all = screen == S_SETTINGS;
   vo_nrows = 0;
   if (all || !video) vo_rows[vo_nrows++] = VO_IFIT;
   if (all || video) vo_rows[vo_nrows++] = VO_VFIT;
-  vo_rows[vo_nrows++] = VO_ORIENT;
+  if (!all) vo_rows[vo_nrows++] = VO_ORIENT;
   vo_open = 1; vo_sel = 0; sfx(SFX_OPEN);
 }
-static const char *vo_name(int k) { return k == VO_ORIENT ? "Orientation" : vo_nrows < VO_N ? "Size" : k == VO_IFIT ? "Pictures: size" : "Videos: size"; }
+static const char *vo_name(int k) { return k == VO_ORIENT ? "Orientation" : screen != S_SETTINGS ? "Size" : k == VO_IFIT ? "Pictures: size" : "Videos: size"; }
 static void draw_view_options(void) {
   const int w = 560, rh = 60, x = (W - w) / 2, h = vo_nrows * rh + 70, y = (H - h) / 2;
   WINDOW(90, GO_BACK, x, y, w, h);
@@ -291,7 +297,7 @@ static void view_aside(vita2d_texture *t, int video, int iw, int ih, int tall, f
   if (!t || vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1) { spinner(W / 2, H / 2, 20); return; }
   scr_stamp(t);
   const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
-  const int turned = view_turned(video, iw > 0 && ih > 0 ? ih > iw * 1.15f : th > tw * 1.15f);
+  const int turned = view_turned(video, iw > 0 && ih > 0 ? ih > iw * 1.15f : th > tw * 1.15f) && !(tall && view_long(video, iw, ih));
   float sx, sy, oy = 0;
   view_fit(view_mode(video), tw, th, iw, ih, turned ? H : W, turned ? W : H, &sx, &sy);
   if (tall && !turned && view_mode(video) == VF_FIT && th > tw * 2.2f) { sx = sy = W / tw; oy = (th * sy - H) / 2; }

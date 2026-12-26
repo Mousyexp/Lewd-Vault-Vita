@@ -61,6 +61,8 @@ d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 # (what everything on the screen moves by)
 build motion -std=gnu11 -I"$sdk" && "$out-motion"
+# (lists gone through with a direction held)
+build hold -std=gnu11 -I"$sdk" && "$out-hold"
 # (the fingers on the screen: every tap found, and nothing else taken for one)
 build touch && "$out-touch"
 # (what the Wi-Fi check goes by)

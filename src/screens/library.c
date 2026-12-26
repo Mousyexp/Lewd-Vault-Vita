@@ -335,6 +335,8 @@ static void draw_library(void) {
   // (the left stick moves the selection, as the D-pad: before the Favorited and hero rows take their
   //  buttons, so it goes up into them, along them and back down as the D-pad does)
   in.pressed |= stick_dirs(); // (a sheet up: the stick is cleared above, so this lets go of its repeat)
+  static Hold lhold;
+  if (lhold.on) in.pressed &= ~(SCE_CTRL_UP | SCE_CTRL_DOWN); // (held up or down: hold_run, below)
   if (!sheet_up && frow_input() == 2) { in = saved_in; return; }
   if (!sheet_up && lhero_input() == 2) { in = saved_in; return; }
   Input peek_in = in; int peeking = peek_k >= 0; // (a card's peek up: the grid stays still under it)
@@ -423,7 +425,12 @@ static void draw_library(void) {
   }
   if (in.touching || frow_on || lhero_on) glide.on = 0;
   // (by a spring: held down, the D-pad moves the page on without a stop at every row)
-  if (glide_run(&glide, &scroll, &scroll_v, max_scroll)) {}
+  {
+    const int was = sel;
+    sel = hold_run(&lhold, &lgrid, sel, sheet_up || search_on || peeking || frow_on || lhero_on || page_behind ? 0 : hold_push(), &scroll, &scroll_v, view_h, max_scroll, &glide);
+    if (sel != was) { sfx(SFX_TICK); chrome_lead(lhold.dir, max_scroll); }
+  }
+  if (lhold.on || glide_run(&glide, &scroll, &scroll_v, max_scroll)) {}
   else if (!in.touching && !in.bdy) scroll_run(&scroll, &scroll_v, max_scroll);
   // (the full picture of the card rested on, or touched, decoded ahead: opening it is then at once)
   {
@@ -448,8 +455,8 @@ static void draw_library(void) {
   // (a row going by: a tick, while the stick moves the page or it's been flung; the ticks follow the
   //  speed (sfx.c), and a fast run that stops gets one soft landing tick)
   {
-    int coasting = !in.touching && fabsf(scroll_v) > 3;
-    if (first < lgrid.n && lgrid.row[first] != last_top_row) { if (last_top_row >= 0 && ((in.ly && !in.touching) || coasting)) sfx(SFX_TICK); last_top_row = lgrid.row[first]; }
+    int coasting = !in.touching && !lhold.on && fabsf(scroll_v) > 3;
+    if (first < lgrid.n && lgrid.row[first] != last_top_row) { if (last_top_row >= 0 && coasting) sfx(SFX_TICK); last_top_row = lgrid.row[first]; }
     if (!in.ly && !coasting && !in.touching) sfx_scroll_settle();
   }
   int wanted[64], nw = 0, last = first;

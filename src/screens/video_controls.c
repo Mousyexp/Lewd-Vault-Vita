@@ -451,17 +451,17 @@ static void vc_here_draw(const LvVideo *v, float at, float bx, float by, float b
     grad(x, by, sw / 2, th, TEXT, 0, sa, 1); grad(x + sw / 2, by, sw / 2, th, TEXT, sa, 0, 1);
   }
 }
-// The left stick: on or back along the video, further the harder it's pushed (at most all of it in six
+// The right stick: on or back along the video, further the harder it's pushed (at most all of it in six
 // seconds, and 80 seconds of it a second), the picture following as it does a finger on the bar; let go,
 // it plays from there. 1 while it's pushed: the controls stay up (they do the moving)
 static int vctl_stick(const LvVideo *v) {
   uint64_t d = lv_video_duration(v);
-  float p = (fabsf(in.lx) - 0.4f) / 0.6f;
+  float p = (fabsf(in.rx) - 0.4f) / 0.6f;
   if (v) vc_meet(v);
   if (p <= 0 || !d || vc_scrub == 1) return 0;
   if (!vc_scrub) { vc_scrub = 2; vc_scrub_f = fminf(1, lv_video_pos(v) / (float)d); }
   p = (0.08f + 0.92f * p * p) * fminf(1 / 6.0f, 80000.0f / d) * ft / 60;
-  vc_scrub_f = vc_can_f(v, d, vc_scrub_f + (in.lx > 0 ? p : -p));
+  vc_scrub_f = vc_can_f(v, d, vc_scrub_f + (in.rx > 0 ? p : -p));
   return 1;
 }
 // (u: how much they're there, 0 to 1. What's at the foot comes up into its place, what's at the top comes down, and
@@ -616,7 +616,7 @@ static void vctl_draw(const LvVideo *v, float u) {
     if (to > can + 0.02f && !told) { told = 1; say("The download broke off: only as far as it came"); }
     vc_scrub_f = can;
   }
-  else if (vc_scrub == 1 || (vc_scrub && fabsf(in.lx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); vc_in_turn(v, (int64_t)(d * vc_scrub_f)); }
+  else if (vc_scrub == 1 || (vc_scrub && fabsf(in.rx) <= 0.4f)) { vc_scrub = 0; vs_seek_at = frame_no; lv_video_seek((LvVideo *)v, (int64_t)(d * vc_scrub_f)); vc_in_turn(v, (int64_t)(d * vc_scrub_f)); }
 }
 // (a touch that began on the bar or the volume while the controls show: theirs, nothing else moves)
 static int vctl_owns_touch(int shown) {

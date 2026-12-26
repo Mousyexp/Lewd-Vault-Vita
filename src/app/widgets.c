@@ -229,38 +229,6 @@ static int online_button(int right) {
   return 44;
 }
 
-// The left stick as the D-pad: a push is a press, held it repeats (sooner the further it's pushed), so it moves the
-// selection as the D-pad does. (Asked again in the same frame, it says the same)
-static unsigned stick_dir(void) { // (which way it's pushed: the way it's pushed furthest, if far enough)
-  if (fmaxf(fabsf(in.lx), fabsf(in.ly)) <= 0.5f) return 0;
-  return fabsf(in.ly) >= fabsf(in.lx) ? (in.ly < 0 ? SCE_CTRL_UP : SCE_CTRL_DOWN) : in.lx < 0 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT;
-}
-static unsigned stick_press(void) {
-  static unsigned held, next_at;
-  const unsigned d = stick_dir();
-  if (!d) { held = 0; return 0; }
-  float m = fmaxf(fabsf(in.lx), fabsf(in.ly));
-  if (d != held) { held = d; next_at = frame_no + 16; return d; }
-  if (frame_no >= next_at) { next_at = frame_no + (unsigned)(12 - 8 * (m - 0.5f) * 2); return d; }
-  return 0;
-}
-static unsigned stick_dirs(void) {
-  static unsigned at, was;
-  if (at == drawn_no && (was || !stick_dir())) return stick_dir() ? was : 0;
-  at = drawn_no;
-  return was = stick_press();
-}
-// (the selection scrolled out of sight by a touch or a flick: a D-pad press starts from the first
-//  card in view instead of jumping back to it)
-static int sel_in_view(const void *grid, int sel, float scroll, float view_h) {
-  const Grid *g = grid;
-  if (sel < 0 || sel >= g->n) return -1;
-  Rect r = g->r[sel];
-  if (r.y + r.h > scroll + 4 && r.y < scroll + view_h - 4) return sel;
-  // (the first card whose top is in sight)
-  for (int k = grid_first(g, scroll); k < g->n; k++) if (g->r[k].y >= scroll - 2) return k;
-  return grid_first(g, scroll);
-}
 // A line with a number in it: when it changes, only the part of it that did rolls over to the new one, up for more
 // and down for less. Kept by a key of its own; x is where it begins (align 0), its middle (0.5) or its end (1).
 static void roll_text(unsigned key, float x, float y, unsigned col, int size, const char *s, float align) {

@@ -3635,11 +3635,13 @@ static void draw_web(void) {
     } else if (in.tcount < 2) pd0 = 0;
   }
   web_reshape(!page_behind);
+  static Hold whold;
   if (!sheet_open && !page_behind) {
     if (in.touching && in.ty > TOP && in.ty < H - BAR) { scroll_drag(&wscroll, -in.drag_dy, max_scroll); wscroll_v = 0; }
     if (in.flicked && in.down_y > TOP) wscroll_v = -in.fvy * 1.6f;
     if (in.bdy) scroll_drag(&wscroll, -in.bdy * 1.5f, max_scroll);
     in.pressed |= stick_dirs(); // (the left stick moves the selection, as the D-pad)
+    if (whold.on) in.pressed &= ~(SCE_CTRL_UP | SCE_CTRL_DOWN); // (held up or down: hold_run, below)
     if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP)) {
       int v = sel_in_view(&wgrid, wsel, wscroll, view_h);
       if (v >= 0 && v != wsel) { wsel = v; in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP); sfx(SFX_TICK); }
@@ -3661,8 +3663,13 @@ static void draw_web(void) {
       if (before >= 0 && before < wgrid.n && fabsf(r.y - wgrid.r[before].y) > 8) chrome_lead(r.y > wgrid.r[before].y ? 1 : -1, max_scroll);
     }
     if (in.touching) glide.on = 0;
+    {
+      const int was = wsel;
+      wsel = hold_run(&whold, &wgrid, wsel, hold_push(), &wscroll, &wscroll_v, view_h, max_scroll, &glide);
+      if (wsel != was) { sfx(SFX_TICK); chrome_lead(whold.dir, max_scroll); }
+    }
     // (by a spring: held down, the D-pad moves the page on without a stop at every row)
-    if (!glide_run(&glide, &wscroll, &wscroll_v, max_scroll) && !in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
+    if (!whold.on && !glide_run(&glide, &wscroll, &wscroll_v, max_scroll) && !in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
     // pulled down past the top, and let go once the ring goes round: a fresh search
     if (pull_down(wscroll, TOP, nposts > 0)) { sfx(SFX_OPEN); say("Refreshing\u2026"); web_search(); }
   }
@@ -3677,8 +3684,8 @@ static void draw_web(void) {
   // (a row going by: a tick, while the stick moves the page or it's been flung; the ticks follow the
   //  speed (sfx.c), and a fast run that stops gets one soft landing tick)
   if (!page_behind) {
-    int coasting = !in.touching && fabsf(wscroll_v) > 3;
-    if (first < wgrid.n && wgrid.row[first] != wlast_top_row) { if (wlast_top_row >= 0 && ((in.ly && !in.touching) || coasting)) sfx(SFX_TICK); wlast_top_row = wgrid.row[first]; }
+    int coasting = !in.touching && !whold.on && fabsf(wscroll_v) > 3;
+    if (first < wgrid.n && wgrid.row[first] != wlast_top_row) { if (wlast_top_row >= 0 && coasting) sfx(SFX_TICK); wlast_top_row = wgrid.row[first]; }
     if (!in.ly && !coasting && !in.touching) sfx_scroll_settle();
   }
   int wanted[48], nw = 0, last = first;
@@ -4877,6 +4884,10 @@ static void draw_webview(void) {
   }
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER)) wv_go(1, 0);
   if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER)) wv_go(-1, 0);
+  if (!wdetails && wzoom < 1.01f) { // (the left stick across: the same, a video too)
+    const int st = stick_step_past(view_dx(wv_por, in.lx, in.ly), view_dy(wv_por, in.lx, in.ly), wpan_x, wv_vid ? 0 : wv_mx);
+    if (st) wv_go(st, 0);
+  }
   if ((in.pressed & SCE_CTRL_UP) && !wv_vid && !wdetails && !isv && wzoom < 1.01f) { view_options_open(0); return; } // (↑ on a picture: Viewing)
   if (in.pressed & SCE_CTRL_CIRCLE) { if (wdetails) { sfx(SFX_CLOSE); wdetails = 0; } else { sfx(SFX_BACK); wv_leave(); return; } }
   // △: Save (an episode: ♥ Favorite); □: the details; START: an episode's Offline
@@ -4890,7 +4901,7 @@ static void draw_webview(void) {
     else zoom_go(&wmove, wzoom, wpan_x, wpan_y, 2.5f, 0, 0);
   }
   if (wzoom > 1.01f || ((wv_mx > 1 || wv_my > 1) && !wv_vid)) { wpan_x -= view_dx(wv_por, in.lx, in.ly) * 12 * ft; wpan_y -= view_dy(wv_por, in.lx, in.ly) * 12 * ft; }
-  // (a video: the left stick scrubs, further for a harder push; ↑ / ↓ ten seconds back or on)
+  // (a video: the right stick scrubs, further for a harder push; ↑ / ↓ ten seconds back or on)
   else if (wv_vid && lv_video_duration(wv_vid) > 0) {
     if (vctl_stick(wv_vid)) wchrome_until = frame_no + 120;
     if (in.pressed & SCE_CTRL_UP) { vseek = (int64_t)lv_video_pos(wv_vid) + 10000; vflash(1); wchrome_until = frame_no + 120; }

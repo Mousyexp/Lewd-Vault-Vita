@@ -673,6 +673,7 @@ static int comic_reader(ComicSrc *s) {
   if (ro_open) { if (s->fly) s->fly->phase = FLY_NONE; draw_reading_options(); return 0; }
   const int por = rd_portrait(), rtl = bk.cdir == 1, strip = bk.cmode == 1 || s->strip;
   const RdIn i = rd_input();
+  if (!strip && rd.zoom < 1.01f && !s->busy) { const int st = stick_step(i.side, i.stick); if (st) in.pressed |= (st > 0) != rtl ? i.next : i.prev; } // (the left stick across: a page)
   rd.m.turn = (Spring){por, 0};
   const float behind = s->fly ? s->behind() : 0;
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(255 * (1 - behind) + 0.5f)));

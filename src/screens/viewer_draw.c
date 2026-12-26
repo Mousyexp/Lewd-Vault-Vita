@@ -160,7 +160,7 @@ static void draw_viewer(void) {
   view_tall = it->height > it->width * 1.15f;
   if (vid && lv_video_width(vid) > 0) view_tall = lv_video_height(vid) > lv_video_width(vid) * 1.15f; // (a video: its own frames' shape)
   else if ((it->width < 1 || it->height < 1) && th_now) view_tall = vita2d_texture_get_height(th_now) > vita2d_texture_get_width(th_now) * 1.15f; // (size not known yet: its thumbnail's)
-  int isv = is_video(it), por = view_portrait(isv);
+  int isv = is_video(it), por = view_portrait(isv) && !view_long(isv, it->width, it->height);
   lv_por = por; lv_mx = lv_my = 0;
   lv_aw = por ? avail_h : W; lv_ah = por ? W : avail_h;
   // (the ones beside it, while it's off its place)
@@ -387,6 +387,10 @@ static void draw_viewer(void) {
   unsigned prev_b = details ? SCE_CTRL_LTRIGGER : (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER);
   if ((in.pressed & next_b) && !(in.now & SCE_CTRL_LTRIGGER)) { sfx(SFX_TICK); view_go(ss.on && slideshow ? session_pick(vk) : vk + 1, 1, 0); }
   if ((in.pressed & prev_b) && !(in.now & SCE_CTRL_RTRIGGER)) { sfx(SFX_TICK); view_go(vk - 1, -1, 0); }
+  if (!details && zoom < 1.01f && !(in.now & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) { // (the left stick across: the same)
+    const int st = stick_step_past(view_dx(lv_por, in.lx, in.ly), view_dy(lv_por, in.lx, in.ly), pan_x, vid && !vid_clip ? 0 : lv_mx);
+    if (st) { sfx(SFX_TICK); view_go(st > 0 && ss.on && slideshow ? session_pick(vk) : vk + st, st, 0); }
+  }
   if (in.pressed & SCE_CTRL_CIRCLE) { if (details) details = 0; else { view_leave(); return; } }
   if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(details ? SFX_CLOSE : SFX_OPEN); details = !details; }
   if (in.pressed & SCE_CTRL_SQUARE) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = heart_at = frame_no ? frame_no : 1; chrome_until = frame_no + 240; } // (the big heart, as a double tap shows)
@@ -416,7 +420,7 @@ static void draw_viewer(void) {
       else { ab_a = ab_b = -1; say("Loop off"); }
       chrome_until = frame_no + 360;
     }
-    if (vctl_stick(vid)) chrome_until = frame_no + 240; // (the left stick: along it)
+    if (vctl_stick(vid)) chrome_until = frame_no + 240; // (the right stick: along it)
   } else if (!vid && !details && !tall_fit && zoom < 1.01f && (in.pressed & SCE_CTRL_UP)) {
     view_options_open(0); return; // (↑ on a picture: Viewing)
   } else if (zoom > 1.01f || (!tall_fit && (lv_mx > 1 || lv_my > 1))) {

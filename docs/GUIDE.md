@@ -48,13 +48,17 @@ pinch the Browser's cards bigger or smaller, as the Library's; a Save pill alway
 picture in the Browser, and a **Saves** pane at its right edge (what's coming, how big, how fast);
 a resolution rank (S+ down to C) beside the back button in both full views; **Rear touchpad**
 (Settings): each half of the back scrolls, swipes, sets the volume, zooms or does nothing, and a sign
-at the top left says when it's touched; **Turn portrait pictures** (off at first); the right stick
+at the top left says when it's touched; **Orientation** (Settings, and the full views' size window):
+landscape (at first), Auto (tall pictures and videos upright, wide ones across) or portrait (all of them
+upright); the right stick
 flicked across changes tab; the stats page has graphs; the calculator disguise is left with SELECT
 (through the PIN pad when there's a PIN); the PIN pad shows as many dots as the PIN has. Pinching
 zooms towards the fingers. In the Browser's grid, △ or a finger held on a card lifts it with **Save**
 and **Find similar**; a site's 5xx is asked again by itself (and there's Try again). The left stick
-is the D-pad on every page and in every window (Settings, the save's pages, the details), except where it pans,
-scrolls a tall page or scrubs; after a scroll the D-pad starts from what's in view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
+is the D-pad on every page and in every window (Settings, the save's pages, the details). In the full views and the
+comic reader it goes to the next one or the one before (a picture zoomed in it moves, a tall page it scrolls), and the
+right stick moves along a video. Held up or down in the Library's or the Browser's grid, stick or D-pad, the page goes
+on by itself: evenly for two seconds, then faster and faster, softly (`src/app/hold.c`); after a scroll the D-pad starts from what's in view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
 each row ends in an **All** tile: the whole category in the Browser. The long-form sources' rows
 are genres (New, Uncensored, MILF, Elf, Maid, Big breasts, Harem, Romance: each a search on the site;
 one with nothing, or the same as another, isn't shown; a row's repeats are one card). **Your own
@@ -70,10 +74,10 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | | Touch | Buttons |
 |---|---|---|
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
-| Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→ or L/R next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
-| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; ←/→ 10 s; the stick scrubs, the picture following; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
+| Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
+| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s in the Browser, the next in the Library; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
-| Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ next; □ save; △ details; ✕ zoom or play/pause; ○ back |
+| Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
 | Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
 
 Settings, in sections (Appearance, Playback, Privacy, Sync and sources, Library): search the Library, video
@@ -977,7 +981,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
 | `app/speed.c`, `screens/wifi_check.c` | What comes and goes over the Wi-Fi, load times, the check itself; its window |
 | `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
-| `app/input.c`, `app/screens.c` | Buttons, stick, touch, the keyboard; the screens and notices |
+| `app/input.c`, `app/hold.c`, `app/screens.c` | Buttons, sticks, the keyboard; lists gone through with a direction held; the screens and notices |
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
 | `app/netpics.c` | The pages' pictures from the network: two threads, up to six at once, their copies on the card |
 | `app/achievements.c` | Milestones and achievements |

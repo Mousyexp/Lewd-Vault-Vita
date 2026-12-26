@@ -105,6 +105,7 @@
 #include "app/icons.c"
 #include "app/tabbar.c"
 #include "app/widgets.c"
+#include "app/hold.c"
 #include "app/decor.c"
 #include "screens/library_tools.c"
 #include "screens/slideshow.c"
@@ -327,7 +328,7 @@ int main(void) {
     if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }
 #endif
     if (in.touching || in.tap) touch_mode = 1;
-    else if (in.pressed || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f) touch_mode = 0;
+    else if (in.pressed || fabsf(in.lx) > 0.5f || fabsf(in.ly) > 0.5f || fabsf(in.rx) > 0.5f) touch_mode = 0;
     // touch lock: nothing gets through but SELECT (the disguise still works)
     if (screen != S_PIN && screen != S_CALC && touch_lock_filter()) {
       in.pressed &= SCE_CTRL_SELECT;

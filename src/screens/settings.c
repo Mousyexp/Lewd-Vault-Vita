@@ -292,7 +292,7 @@ static void draw_settings(void) {
   if (cfg.sounds) snprintf(v4, sizeof v4, "%d%%", cfg.sounds); else snprintf(v4, sizeof v4, "Off");
   char vd[96] = "Off";
   if (pin.decoy_hash[0] && !decoy_session) { const char *nm = strrchr(pin.decoy_vault, '/'); snprintf(vd, sizeof vd, "→ %s", pin.decoy_vault[0] ? (nm ? nm + 1 : pin.decoy_vault) : "the vault list"); }
-  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_AUTOROT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_N };
+  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "← → to change; past 100% it's made louder than the video itself"},
@@ -315,12 +315,12 @@ static void draw_settings(void) {
     {"Open another vault", "", "The vaults on the memory card"},
     {"Clear the thumbnail cache", "", "They're made again as you scroll"},
     {"Reading comics", cfg.cmode ? "Strip" : "Pages", "Pages or a strip, two pages side by side, portrait, page turns, direction, taps, the rear touchpad"},
-    {"Viewing pictures and videos", vview, "Fit, fill, original size or fit width; landscape or portrait (in the full view: ↑ or the size button)"},
+    {"Viewing pictures and videos", vview, "Fit, fill, original size or fit width (in the full view: \u2191 or the size button)"},
     {"Text size", vtext, "\u2190\u2192: smaller or bigger, everywhere"},
     {"Accent from the picture", cfg.accpic ? "On" : "Off", "The accent colour takes the picture's own, as you look through them"},
     {"Find duplicates", "", "The same picture more than once: one kept, the rest to the vault's trash"},
     {"Rear touchpad", vrear, "What each half of the back does: scroll, swipe, volume, zoom or nothing (\u2715 to choose)"},
-    {"Turn tall pictures and videos", cfg.autorot ? "On" : "Off", "A tall picture or video turned to fill the screen, for the Vita held on its side"},
+    {"Orientation", VOR_SHORT[cfg.iorient], cfg.iorient == VOR_AUTO ? "Tall pictures and videos upright, for the Vita held on its side; wide ones across" : cfg.iorient ? "All pictures and videos upright, for the Vita held on its side" : "All pictures and videos across \u00b7 \u2190\u2192: Auto (tall ones upright) or Portrait"},
     {"Decorations", cfg.nodecor ? "Off" : cfg.eco ? "Off \u00b7 saver" : "On", "The little anime girls by empty screens and in corners, in the accent's colour (tap one)"},
     {"Your tags when saving", cfg.notags ? "Off" : "On", "After a save: pick tags you've given before or type new ones (yours come first)"},
     {"Storage used", vstore, "What the app takes on the card \u00b7 \u2715 the Library, largest files first"},
@@ -346,13 +346,13 @@ static void draw_settings(void) {
   changed[ST_TLOCK] = (cfg.tlock & 3) != 0; changed[ST_THEME] = cfg.theme != 0; changed[ST_BGS] = cfg.bgstyle != 0;
   changed[ST_SNDPACK] = cfg.sndpack != 0; changed[ST_CONV] = cfg.conv != 0;
   changed[ST_COMICS] = cfg.cmode || cfg.corient || cfg.canim || cfg.cdir || cfg.ctap || cfg.cdbl || cfg.cback || cfg.cspread;
-  changed[ST_VIEW] = cfg.ifit || cfg.iorient || cfg.vfit || cfg.vorient; changed[ST_TEXT] = text_pct != 100;
-  changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_AUTOROT] = cfg.autorot != 0;
+  changed[ST_VIEW] = cfg.ifit || cfg.vfit; changed[ST_TEXT] = text_pct != 100;
+  changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_ORIENT] = cfg.iorient != 0;
   changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.uneven != 0; changed[ST_LOOPS] = cfg.oneprev != 0; changed[ST_SHOWS] = cfg.noshows != 0;
   // In sections, each with a header: the rows in the order shown (set_sel stays a row's ST_ id)
   static const signed char ORDER[] = {
     -1, ST_ECO, ST_THEME, ST_BGS, ST_DECOR, ST_TEXT, ST_SNDPACK, ST_SOUNDS, ST_GLOW, ST_DBL,
-    -2, ST_VIEW, ST_AUTOROT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_REAR,
+    -2, ST_VIEW, ST_ORIENT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_REAR,
     -6, ST_COMICS,
     -3, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK,
     -4, ST_SHOWS, ST_DRIVE, ST_WIFI, ST_CONV,
@@ -504,7 +504,7 @@ static void draw_settings(void) {
         [ST_TLOCK] = "tlock", [ST_STATS] = "stats", [ST_CLEAN] = "swipe", [ST_HEALTH] = "pulse", [ST_THEME] = "palette",
         [ST_BGS] = "layers", [ST_SNDPACK] = "note", [ST_CONV] = "convert", [ST_VAULT] = "folder", [ST_CACHE] = "eraser",
         [ST_COMICS] = "book", [ST_VIEW] = "vf_fit", [ST_TEXT] = "textsize", [ST_ACCPIC] = "drop", [ST_DUPES] = "stack",
-        [ST_REAR] = "touchpad", [ST_AUTOROT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
+        [ST_REAR] = "touchpad", [ST_ORIENT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
         [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film",
       };
@@ -514,7 +514,7 @@ static void draw_settings(void) {
       int row_on = !strncmp(rv, "On", 2) || (r == ST_ECO && cfg.eco) || (r == ST_SOUNDS && cfg.sounds > 0)
                 || (r == ST_DRIVE && rv[0]) || ((r == ST_DECOY || r == ST_TLOCK) && rv[0] && strncmp(rv, "Off", 3))
                 || (r == ST_CONV && cfg.conv) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
-                || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6));
+                || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6)) || (r == ST_ORIENT && cfg.iorient);
       unsigned on_col;
       switch (r) {
         case ST_ECO: on_col = RGBA(92, 206, 112, 255); break;     // (a green leaf)
@@ -528,7 +528,7 @@ static void draw_settings(void) {
         case ST_DBL: on_col = RGBA(255, 105, 150, 255); break;    // (a pink tap: hearts)
         case ST_SAVEQ: on_col = RGBA(132, 142, 255, 255); break;  // (indigo: kept as they are)
         case ST_REAR: on_col = RGBA(170, 220, 80, 255); break;    // (lime)
-        case ST_AUTOROT: on_col = RGBA(96, 214, 236, 255); break; // (cyan)
+        case ST_ORIENT: on_col = RGBA(96, 214, 236, 255); break; // (cyan)
         case ST_DECOR: on_col = RGBA(255, 222, 90, 255); break;   // (a yellow star)
         case ST_OTAGS: on_col = RGBA(255, 132, 112, 255); break;  // (a coral tag)
         case ST_DATEDIV: on_col = RGBA(242, 98, 98, 255); break;  // (a red calendar)
@@ -695,7 +695,7 @@ static void draw_settings(void) {
       }
       case ST_DUPES: if (cross) { sfx(SFX_OPEN); screen = S_DUPES; return; } break;
       case ST_REAR: if (cross || d) { rear_window_open(); return; } break;
-      case ST_AUTOROT: if (cross || d) { cfg.autorot = !cfg.autorot; sfx_toggle(cfg.autorot); cfg_save(); } break;
+      case ST_ORIENT: if (cross || d) { cfg.iorient = cfg.vorient = (cfg.iorient + (d < 0 ? 2 : 1)) % 3; sfx(SFX_TOGGLE); cfg_save(); } break;
       case ST_DATEDIV: if (cross || d) { cfg.datediv = !cfg.datediv; sfx_toggle(cfg.datediv); cfg_save(); } break;
       case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; lv_video_retry(); sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
       case ST_SHOWS: if (cross || d) { cfg.noshows = !cfg.noshows; sfx_toggle(!cfg.noshows); shows_changed(); cfg_save(); } break;
