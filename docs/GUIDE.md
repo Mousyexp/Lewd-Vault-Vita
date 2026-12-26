@@ -464,6 +464,23 @@ thread, the changes to the vault a few at a time between two frames (`src/screen
 given: the PC would take what isn't in it for deleted here. Videos without a length (sent from the PC) get it, and their size, from their file's
 header in the background (`src/core/mediainfo.c`), so Clips and Episodes tell them apart.
 
+## The Wi-Fi check
+
+The Wi-Fi button in the Library's or the Browser's header → Wi-Fi check: a window over the page that measures the
+connection as it opens and shows
+
+- **how fast it is**, down and up: right then while it's measured, then the average, the best second and what it usually
+  is; and how soon a request is answered. A check takes about ten seconds and as many megabytes as fit in them (at
+  20 Mbit/s about 17), to and from Cloudflare's speed test (`speed.cloudflare.com`). ✕ checks again, ○ closes it and
+  stops a check;
+- **what comes and goes right now**, the last twenty seconds of it on a graph: everything the app loads and sends;
+- **how long things take to load**, on average over about the last thirty of each: a video until its first picture (one
+  made ready for the Vita first doesn't count), a picture until it's shown, a preview, a list of posts, a comic's page;
+- **how well the router is heard**, and whether the **Wi-Fi Turbo** plugin is there, by the list of plugins the Vita
+  loads (`ux0:tai/config.txt`, or `ur0:tai/config.txt` where there is none): on, switched off, or not installed.
+
+One of the girls says what it comes to (not with Settings › Decorations off, or in the battery saver).
+
 ## The LiveArea
 
 The logo is the zipper heart, `logo.png`: `tools/make-logo.py` cuts it out of `tools/logo-src.webp`
@@ -949,6 +966,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/ink.c`, `app/icon_table.h`, `app/light.c` | Letters, icons, discs and round corners, each made once at the size it's drawn; shades, glows and rings |
 | `app/theme.c`, `app/text.c`, `app/grid.c` | Colours; text; the justified grid |
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
+| `app/speed.c`, `screens/wifi_check.c` | What comes and goes over the Wi-Fi, load times, the check itself; its window |
 | `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
 | `app/input.c`, `app/screens.c` | Buttons, stick, touch, the keyboard; the screens and notices |
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |

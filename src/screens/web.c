@@ -437,6 +437,7 @@ static int list_ask_n(int most, LvHttp *h, const char *url, const LvReq *rq, uin
     while (!lv_net_online() && on(g) && worker_run) sceKernelDelayThread(250000);
     *b = NULL; *n = 0;
     const int st = rq ? lv_http_req(h, url, rq, b, n, max, cancel, err) : lv_http_get(h, url, b, n, max, cancel, NULL, err);
+    if (st == 200) load_took(LD_LIST, t0);
     if (st == 200 || !lv_http_passing(h) || k > most || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000 || (*b && strstr((const char *)*b, "Just a moment"))) return st;
     LOG("list: %d, again (%d): %s\n", st, k, url);
     *again = k;
@@ -629,7 +630,6 @@ static void wdone_drop(void) {
 }
 
 // (all of it, or 0 and nothing, memory being short: one half copied would be fetched from nowhere, or saved without its tags)
-#define NO_MEMORY "There isn't enough memory just now"
 static int post_copy(const LvPost *s, LvPost *d) {
   *d = *s;
   d->preview = sdup0(s->preview); d->sample = sdup0(s->sample); d->file = sdup0(s->file);
@@ -1145,6 +1145,7 @@ static int wv_back = S_WEB;  // (where the full view goes back to: the grid, or 
 static vita2d_texture *wv_tex;
 static Stage wv_in; static int wv_in_fine; // (it, or its copy at another size (wfine), on its way into its texture)
 static int wv_tex_post = -1, wv_loading, wv_failed;
+static uint64_t wv_since; // (when the one shown was opened, until it's there: how long it took goes into the averages)
 static char wv_err[200];
 static uint8_t *wv_raw;      // the sample's bytes (for a save)
 static size_t wv_rawn;
@@ -1355,6 +1356,7 @@ static void wv_show(int k) {
   wv_dir = k == wv - 1 ? -1 : 1;
   wv = (k % nposts + nposts) % nposts;
   wv_how = 0; show_no++;
+  wv_since = sceKernelGetProcessTimeWide();
   wzoom = 1; wpan_x = wpan_y = 0;
   page_rest(&wmove);
   memset(&wv_broke, 0, sizeof wv_broke);
@@ -1792,7 +1794,7 @@ static void web_take_results(void) {
   if (wv_in.t) {
     vita2d_texture *t = stage_step(&wv_in, sceKernelGetProcessTimeWide(), wv_in_fine ? 2000 : 4000);
     if (t && wv_in_fine) fine_take(&wfine, t);
-    else if (t) { release_tex(wv_tex); wv_tex = t; wv_tex_post = wv; }
+    else if (t) { release_tex(wv_tex); wv_tex = t; wv_tex_post = wv; if (wv_since && wv < nposts && !lv_post_is_video(&posts[wv])) { load_took(LD_PICTURE, wv_since); wv_since = 0; } }
   }
   dl_tick();
   if (trail_frames) { trail_frames--; save_trail(0, "main: a frame on, screen %d, %d items", screen, vault.n); } // (after a save: the frames after it)
@@ -4705,6 +4707,7 @@ static void draw_webview(void) {
     }
   }
   if (wv_vid) { t = lv_video_frame(wv_vid); is_frame = t != NULL; }
+  if (wv_since && wv_vid && (is_frame || lv_video_making(wv_vid))) { if (is_frame) load_took(LD_VIDEO, wv_since); wv_since = 0; } // (one made ready for the Vita first says nothing of the Wi-Fi)
   // (one that can't go on, or shows nothing: on from there another way, while there is one. The system's player, stuck
   //  where the network left it: opened anew)
   const int blind = vc_blind(wv_vid, is_frame);

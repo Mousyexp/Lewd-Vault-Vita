@@ -83,6 +83,7 @@
 #include "app/text.c"
 #include "app/grid.c"
 #include "app/config.c"
+#include "app/speed.c"
 #include "app/vault_state.c"
 #include "app/pictures.c"
 #include "app/tray.c"
@@ -129,6 +130,7 @@
 #include "app/gifplay.c"
 #include "screens/web.c"
 #include "screens/rear.c"
+#include "screens/wifi_check.c"
 #include "screens/own_tags.c"
 #include "screens/wifi.c"
 #include "screens/shows.c"
@@ -563,7 +565,9 @@ int main(void) {
     if (drawn_no % 3) vita2d_pool_malloc((drawn_no % 3) * (POOL_SIZE / 3));
     grp_reset(); clip_reset();
     vita2d_clear_screen();
+    tally_tick();
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
+    wc_input(); // (and the window it opens)
     const int drawing = screen; // (the screen this frame draws)
     if (screen != S_LIBRARY && (lp_vid || lp_old || lp_gen >= 0)) lib_preview_drop(); // (the Library's preview: only while it's there)
     { GROUP_TO(turn_page()); // (a new page, on its way to its place: turns.c)
@@ -599,11 +603,12 @@ int main(void) {
     }
     } // (its group's)
     clip_reset();
+    wm_draw(); // (the Wi-Fi button's bubble, over its page)
+    wc_draw(); // (and the Wi-Fi check's window, over both)
     if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }
     else turn_old();
     win_end(screen != drawing || page_was != drawing);
     page_was = screen;
-    wm_draw(); // (the Wi-Fi button's bubble, over everything)
     ob_confetti_draw(); // (the welcome page's hearts, flying on as it gives way)
     fav_pop_draw(); // (a favourite just added: its hearts)
     // the loading screen at start, fading into whatever is behind it once the vault is open
@@ -642,7 +647,6 @@ int main(void) {
       vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(95 * b)));
       heart(W / 2, H / 2, 40 + 30 * b, RGBA(255, 120, 170, (int)(170 * b)));
     } else beat_at = 0;
-    speed_poll();
     rear_sign_draw();
     ev_sign_draw();
     PT("the screen");

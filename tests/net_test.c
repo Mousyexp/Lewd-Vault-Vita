@@ -26,6 +26,7 @@ int sceSysmoduleLoadModule(int m) { return 0; }
 int sceNetInit(SceNetInitParam *p) { return 0; }
 int sceNetCtlInit(void) { return 0; }
 int sceNetCtlInetGetState(int *st) { *st = online ? SCE_NETCTL_STATE_CONNECTED : 0; return 0; }
+int sceNetCtlInetGetInfo(int code, SceNetCtlInfo *i) { i->rssi_percentage = 71; return code == SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE ? 0 : -1; }
 SceUID sceIoOpen(const char *path, int flags, int mode) { return -1; } // (no certificates: plain HTTP here)
 int sceIoClose(SceUID f) { return 0; }
 int sceIoRead(SceUID f, void *b, SceSize n) { return -1; }
@@ -254,6 +255,16 @@ static void t_later(void) { // (a save's, or a sync's, beside a video being watc
   }
   lv_net_watching = 0;
 }
+static void t_counted(void) { // (what the Wi-Fi check goes by: all that comes and all that's sent, whatever it's for)
+  uint8_t *b = NULL, *mem = calloc(1, 200000); size_t n = 0;
+  unsigned i = lv_net_in, o = lv_net_out;
+  CHECK(stream(at("plain", N), 0) == 200 && lv_net_in - i == (unsigned)N && lv_net_out == o, "came: %u of %d, sent %u", lv_net_in - i, (int)N, lv_net_out - o);
+  here(1000000); o = lv_net_out;
+  CHECK(lv_http_req(h, at("take", 700000), &(LvReq){.method = "PUT", .body_path = path, .body_off = 300000, .body_n = 700000}, &b, &n, 100, &cancel, &err) == 200 && lv_net_out - o == 700000, "a file sent: %u of 700000", lv_net_out - o);
+  free(b); o = lv_net_out;
+  CHECK(lv_http_req(h, at("take", 200000), &(LvReq){.body = mem, .body_len = 200000}, &b, &n, 100, &cancel, &err) == 200 && lv_net_out - o == 200000, "from memory: %u of 200000", lv_net_out - o);
+  free(b); free(mem);
+}
 static void t_cut(void) { // (it breaks off three times, two fifths of the rest further each time)
   CHECK(stream(at("cut", N), 0) == 200 && have == N && total == N && file_right(N), "%lld of %lld, %s", (long long)have, (long long)total, err);
 }
@@ -323,7 +334,7 @@ static void t_cancel(void) {
 // (net_test SITE DIR [its name]: one of them, or all; net_test list: their names)
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {
-    {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
+    {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"counted", t_counted}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
     {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"cancel", t_cancel}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);

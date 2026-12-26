@@ -89,6 +89,7 @@ int sceSysmoduleLoadModule(int m) { return 0; }
 int sceNetInit(SceNetInitParam *p) { return 0; }
 int sceNetCtlInit(void) { return 0; }
 int sceNetCtlInetGetState(int *st) { *st = sceKernelGetProcessTimeWide() < wifi_back ? 0 : SCE_NETCTL_STATE_CONNECTED; return 0; }
+int sceNetCtlInetGetInfo(int code, SceNetCtlInfo *i) { i->rssi_percentage = 71; return code == SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE ? 0 : -1; }
 SceUID sceIoOpen(const char *path, int flags, int mode) { return -1; } // (no certificates: plain HTTP here)
 int sceIoClose(SceUID f) { return 0; }
 int sceIoRead(SceUID f, void *b, SceSize n) { return -1; }

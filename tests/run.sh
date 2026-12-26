@@ -61,6 +61,8 @@ build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 build motion -std=gnu11 -I"$sdk" && "$out-motion"
 # (the fingers on the screen: every tap found, and nothing else taken for one)
 build touch && "$out-touch"
+# (what the Wi-Fi check goes by)
+build speed -lpthread && "$out-speed"
 # (the Library's moving previews, as the GPU reads them)
 build blocks src/media/blocks.c && "$out-blocks"
 # (the memory card's own upkeep)

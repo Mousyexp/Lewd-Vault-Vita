@@ -427,7 +427,9 @@ static void *mg_main(void *arg) {
         int got_img = 0;
         for (int c = 0; c < 8 && !got_img; c++) if (pc[c].b && !strncmp(pc[c].url, j.url, sizeof pc[c].url - 1)) { if (j.b & PG_AHEAD) break; b = malloc(pc[c].n); if (b) { memcpy(b, pc[c].b, pc[c].n); n = pc[c].n; got_img = 1; } }
         if (!got_img && (!(j.b & PG_AHEAD) || heap_room(32u << 20))) {
+          const uint64_t since = sceKernelGetProcessTimeWide();
           got_img = mg_fetch_page(h, j.src, j.url, &mg_off, &b, &n, &err);
+          if (got_img) load_took(LD_COMIC, since);
           if (got_img && n < (8u << 20) && heap_room(n + (24u << 20))) {
             int c = pc_next; pc_next = (pc_next + 1) % 8;
             free(pc[c].b); pc[c].b = NULL;

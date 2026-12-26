@@ -255,7 +255,7 @@ static void *np_main(void *arg) {
       LvGot g;
       if (lv_many_next(m, took ? 0 : 40, &g)) {
         PicAsk *q = g.tag;
-        if (q && g.st == 200 && g.b && g.n) np_came(q, g.b, g.n, 1);
+        if (q && g.st == 200 && g.b && g.n) { const uint64_t since = q->at; np_came(q, g.b, g.n, 1); load_took(LD_PREVIEW, since); }
         else if (q) np_failed(q, g.st == 200 ? 404 : g.st);
         free(g.b);
       }

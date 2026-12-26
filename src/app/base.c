@@ -246,6 +246,7 @@ static int heap_room(size_t need) {
   return used + need <= most;
 }
 
+#define NO_MEMORY "There isn't enough memory just now"
 #define W 960
 #define H 544
 #define POOL_SIZE (4 * 1024 * 1024) // (vita2d's per-frame vertex pool: three frames' thirds, main())

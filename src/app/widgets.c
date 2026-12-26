@@ -132,43 +132,15 @@ static int online_now(void) {
   if (net_state_cached < 0 || frame_no - net_state_at > 90) { net_state_cached = lv_net_online(); net_state_at = frame_no; }
   return net_state_cached;
 }
-// The connection's speed, measured when a Wi-Fi button is tapped: about 2 MB from Cloudflare's speed
-// test (a thread), timed; the answer as a notice. Only while online, one at a time.
 static void ev_notice(const char *ic, unsigned col, const char *fmt, ...);
 static char otag_list[40][48], otag_pick[40]; // (your own tags, newest first, and which are picked for a save: screens/own_tags.c)
 static int otag_n;
 static void otag_load(void), otag_save(void), otag_add(const char *t);
-static volatile int speed_state; // 0 idle, 1 measuring, 2 done, 3 failed
-static volatile float speed_mbit;
-static void *speed_main(void *arg) {
-  (void)arg;
-  LvHttp *h = lv_http_new();
-  uint8_t *b = NULL; size_t n = 0; const char *err = NULL;
-  uint64_t t0 = sceKernelGetProcessTimeWide();
-  int st = h ? lv_http_get(h, "https://speed.cloudflare.com/__down?bytes=2000000", &b, &n, 3u << 20, NULL, NULL, &err) : -1;
-  uint64_t dt = sceKernelGetProcessTimeWide() - t0;
-  if (h) lv_http_free(h);
-  free(b);
-  if (st == 200 && n > 100000 && dt > 0) { speed_mbit = n * 8.0f / (dt / 1e6f) / 1e6f; flag_set(speed_state, 2); } else flag_set(speed_state, 3);
-  return NULL;
-}
-static void speed_tap(int on) {
-  sfx(SFX_TICK); net_state_cached = -1;
-  if (!on) { say("Offline: turn on Wi-Fi in the Vita's settings (the Library still works)"); return; }
-  if (speed_state == 1) { say("Still measuring\u2026"); return; }
-  pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 128 * 1024);
-  speed_state = 1;
-  if (pthread_create(&t, &at, speed_main, NULL) == 0) { pthread_detach(t); say("Online \u00b7 measuring the speed\u2026"); } else { speed_state = 0; say("Online"); }
-}
-static void speed_poll(void) { // (each frame: the answer, once)
-  const int st = flag_get(speed_state);
-  if (st == 2) { speed_state = 0; ev_notice("wifi", RGBA(90, 214, 120, 255), "Connection: %.1f Mbit/s (%.1f MB/s)", speed_mbit, speed_mbit / 8); }
-  else if (st == 3) { speed_state = 0; ev_notice("wifi", ACC2, "The speed couldn't be measured"); }
-}
 // The Wi-Fi button's bubble (the Library's and the Browser's): two choices under it, Wi-Fi transfer
-// (its own screen, an address to open from a phone or a PC) and the speed test. It takes the input
+// (its own screen, an address to open from a phone or a PC) and the Wi-Fi check (screens/wifi_check.c). It takes the input
 // before the screen under it does (wm_input, each frame before the screens draw) and is drawn over
 // everything (wm_draw, after them).
+static void wc_open(void); // (screens/wifi_check.c)
 static unsigned wm_at;
 static Spring wm_sp; // (how far open it is, 0 to 1)
 static int wm_open_, wm_sel, wm_online;
@@ -187,7 +159,7 @@ static void wm_box(float *x, float *y) {
 static void wm_do(int k) {
   wm_open_ = 0;
   if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; screen = S_WIFI; }
-  else speed_tap(wm_online);
+  else wc_open();
 }
 static void wm_input(void) {
   if (!wm_open_) return;
@@ -231,9 +203,9 @@ static void wm_draw(void) {
   rrect_round(bx, by, w, hh, 20, with_alpha(SURF, a));
   // (its point, up at the button)
   for (int i = 0; i < 9; i++) vita2d_draw_rectangle(wm_x - i, by - 9 + i, 2 * i + 1, 1, with_alpha(SURF, a));
-  static const char *const IC[2] = {"sec_wifi", "hourglass"};
-  static const char *const T1[2] = {"Transfer over Wi-Fi", "Speed test"};
-  const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "How fast this Wi-Fi is" : "Offline: turn Wi-Fi on first"};
+  static const char *const IC[2] = {"sec_wifi", "pulse"};
+  static const char *const T1[2] = {"Transfer over Wi-Fi", "Wi-Fi check"};
+  const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "Live speed, load times, Wi-Fi Turbo" : "Offline just now: what's known of it"};
   unsigned cols[2] = {RGBA(80, 160, 255, 255), RGBA(70, 200, 110, 255)};
   const float sy_ = follow(key_of(2, 0, 0), wm_sel); // (the chosen one's place, going from one to the other)
   SOFT(sy_ != wm_sel);
@@ -418,7 +390,6 @@ static int online_inset(int right) {
   inset_well(cx, cy, d * sc, c);
   { static int mark = -2; if (mark == -2) mark = icon_find("sec_wifi"); icon_at(mark, 0, cx, cy - 1, 30 * sc, c); }
   if (hit(x - 4, y - 6, d + 8, d + 12)) { in.tap = 0; pop_hit(0); wm_open(cx, y + d + 4, on); }
-  if (speed_state == 1) { SOFT(1); const float an = turning(42) * 6.2831853f; circle(cx + cosf(an) * 18, cy + sinf(an) * 18, 2.2f, c); } // (measuring: a dot going round)
   return d;
 }
 // The Library's corner: a quarter circle in the screen's top right, Your stats behind it (its bars),

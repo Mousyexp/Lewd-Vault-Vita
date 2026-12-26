@@ -177,6 +177,19 @@ static void ribbon(const Rib *p, int n, unsigned c) {
   }
   vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)(v - m));
 }
+// (what lies under it, down to `foot`: the colour `high` as far up as `tall` above that, `low` at the foot, in between by how high it is)
+static void area_under(const Rib *p, int n, float foot, float tall, unsigned high, unsigned low) {
+  high = grp_col(high); low = grp_col(low);
+  vita2d_color_vertex *m = n < 2 ? NULL : vita2d_pool_memalign((unsigned)n * 2 * sizeof *m, 16);
+  if (!m) return;
+  const int ah = high >> 24, al = low >> 24;
+  for (int k = 0; k < n; k++) {
+    const float up = fminf(1, fmaxf(0, (foot - p[k].y) / tall));
+    m[k * 2] = (vita2d_color_vertex){p[k].x, p[k].y, 0.5f, with_alpha(high, al + (int)((ah - al) * up))};
+    m[k * 2 + 1] = (vita2d_color_vertex){p[k].x, foot, 0.5f, low};
+  }
+  vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)n * 2);
+}
 enum { RIB_CAP = 5, RIB_MOST = 160 };
 // (a round end: narrower and narrower across, half its width further on along tx, ty)
 static int rib_cap(Rib *p, int n, Rib at, float tx, float ty, int first) {

@@ -71,6 +71,9 @@ enum { SCE_NETCTL_STATE_CONNECTED = 3 };
 int sceNetInit(SceNetInitParam *p);
 int sceNetCtlInit(void);
 int sceNetCtlInetGetState(int *state);
+typedef struct { unsigned rssi_percentage; } SceNetCtlInfo;
+enum { SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE = 8 };
+int sceNetCtlInetGetInfo(int code, SceNetCtlInfo *info);
 
 // ---- the sound ----
 enum { SCE_AUDIO_OUT_PORT_TYPE_MAIN, SCE_AUDIO_OUT_PORT_TYPE_BGM, SCE_AUDIO_OUT_MODE_MONO = 0, SCE_AUDIO_OUT_MODE_STEREO = 1 };

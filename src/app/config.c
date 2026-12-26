@@ -1,6 +1,7 @@
 // The app's own settings (DATA/config.txt).
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ---------- the app's own settings (ux0:data/LWDV00001/config.txt) ----------
+enum { LD_VIDEO, LD_PICTURE, LD_PREVIEW, LD_LIST, LD_COMIC, LD_DOWN, LD_UP, LD_PING, LD_N }; // (what's loaded; and the connection's checks)
 static struct {
   char vault[512];
   int sort, kind, interval, shuffle, volume;
@@ -39,6 +40,7 @@ static struct {
   int rdim, rwarm; // the comic reader's dimming (0-6: tenths) and warmth (0-5: fifths)
   int cspread; // the comic reader, landscape: two pages side by side (0 off, 1 on, 2 on with the cover alone)
   int streak_day, streak_n, streak_best; // days the app was opened in a row (day number, count, longest)
+  int load_n[LD_N]; float load_ms[LD_N]; // how long things take to load over the Wi-Fi, on average, and what its checks said (speed.c)
   int eco;     // the battery saver: the clocks at the system's usual, no decorations, lighter (off unless chosen)
   int cel;     // the milestones already celebrated (a bit each; 1 << 30: those reached before there were any, marked)
   int owl;     // opened between midnight and five once (Night owl)
@@ -111,6 +113,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "view")) sscanf(eq, "%d,%d,%d,%d", &cfg.ifit, &cfg.iorient, &cfg.vfit, &cfg.vorient);
     else if (!strcmp(line, "cintro")) cfg.cintro = atoi(eq) != 0;
     else if (!strcmp(line, "eco")) cfg.eco = atoi(eq) != 0;
+    else if (!strcmp(line, "loads")) { for (int k = 0, n, v, used; k < LD_N && sscanf(eq, "%d:%d%n", &n, &v, &used) == 2; k++, eq += used + (eq[used] == ',')) if (n > 0 && v > 0) { cfg.load_n[k] = n; cfg.load_ms[k] = v / 100.0f; } }
     else if (!strcmp(line, "cel")) cfg.cel = atoi(eq);
     else if (!strcmp(line, "owl")) cfg.owl = atoi(eq) != 0;
     else if (!strcmp(line, "bsetup")) cfg.bsetup = atoi(eq) != 0;
@@ -162,7 +165,8 @@ static void cfg_write(void) {
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.autorot, cfg.nodecor, cfg.notags);
   mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
-  mf_printf(&f, "cspread=%d\n", cfg.cspread);
+  mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
+  for (int k = 0; k < LD_N; k++) mf_printf(&f, "%d:%d%s", cfg.load_n[k], (int)(cfg.load_ms[k] * 100 + 0.5f), k < LD_N - 1 ? "," : "\n");
   mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic);
   mf_printf(&f, "datediv=%d\nreader_light=%d,%d\nstreak=%d,%d,%d\n", cfg.datediv, cfg.rdim, cfg.rwarm, cfg.streak_day, cfg.streak_n, cfg.streak_best);
   file_save(DATA "/config.txt", &f);

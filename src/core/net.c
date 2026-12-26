@@ -302,6 +302,19 @@ int lv_net_online(void) {
   return on;
 }
 
+int lv_net_signal(void) {
+  static volatile uint64_t at;
+  static volatile int last = -1;
+  if (!base_up) return -1;
+  const uint64_t now = sceKernelGetProcessTimeWide();
+  if (at && now - at < 1000000) return last;
+  at = now;
+  SceNetCtlInfo i;
+  memset(&i, 0, sizeof i);
+  return last = sceNetCtlInetGetInfo(SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE, &i) < 0 || i.rssi_percentage > 100 ? -1 : (int)i.rssi_percentage;
+}
+volatile unsigned lv_net_in, lv_net_out;
+
 // ---- the lanes: who has which connection ----
 // A request goes out on one of these, a thread's only for as long as that takes. The next, whichever
 // thread's, is given one that's connected to where it goes already: a new connection costs three round
@@ -477,6 +490,7 @@ typedef struct {
   uint64_t came;                   // (all that came this time, passed over or not)
   int wait;                        // (busy: in how many seconds it said to ask again, 0: it didn't)
   const LvReq *rq;                 // (what was asked for, if it was more than an address)
+  curl_off_t went;                 // (what's sent with it, as far as it's gone)
 } Sink;
 
 static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
@@ -544,6 +558,7 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
 //  comes 16 KB at a time at most: a cancel never waits long)
 static size_t on_data(char *p, size_t sz, size_t nm, void *u) {
   Sink *s = u;
+  __atomic_fetch_add(&lv_net_in, (unsigned)(sz * nm), __ATOMIC_RELAXED);
   size_t r = take(p, sz, nm, s);
   int us = s->later && lv_net_watching ? 4 : s->flow && s->flow->ease && *s->flow->ease ? 2 : 0;
   if (r && us) sceKernelDelayThread((unsigned)(r * us));
@@ -570,6 +585,7 @@ void lv_http_progress_say(volatile float *p, int64_t now, int64_t total) {
 }
 static int on_progress(void *u, curl_off_t total, curl_off_t now, curl_off_t ut, curl_off_t un) {
   Sink *s = u;
+  if (un != s->went) { __atomic_fetch_add(&lv_net_out, (unsigned)(un > s->went ? un - s->went : un), __ATOMIC_RELAXED); s->went = un; }
   // (a file picked up part way: all of it, whichever part this request is for; never an error page's size)
   if (s->total) { now = (curl_off_t)s->n; total = (curl_off_t)*s->total; }
   lv_http_progress_say(s->progress, now, total);
@@ -858,7 +874,7 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   curl_easy_setopt(c, CURLOPT_WRITEDATA, s);
   curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, on_header);
   curl_easy_setopt(c, CURLOPT_HEADERDATA, a);
-  if (s->progress) {
+  if (s->progress || (rq && (rq->body || rq->body_path))) { // (and to count what's sent)
     curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, s);
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);

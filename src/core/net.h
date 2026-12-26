@@ -10,6 +10,8 @@ int lv_net_base(void);
 // The base started on a thread of its own, now; returns at once (the drawing thread never waits for it).
 void lv_net_warm(void); // the Vita's network only (quick): the online light, the Wi-Fi page's server
 int lv_net_online(void); // 1 when connected (Wi-Fi)
+int lv_net_signal(void); // (how well it's heard, in percent; below 0: not known)
+extern volatile unsigned lv_net_in, lv_net_out; // (all the bytes that came, and that went, since the start: they go round at 4 GB, only a difference of two says anything)
 // How the certificate list went ('certificates: all 140 read', or what failed): the log and reports
 const char *lv_net_ca_status(void);
 // The bytes of the transfer that reports through progress: how far, and of how many (0: not known)
