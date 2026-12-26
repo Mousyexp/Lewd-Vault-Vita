@@ -14,10 +14,14 @@ typedef struct {
   // (these from within f)
   int (*room)(void *u, int n);   // the app has room for a vault of n items: 1
   void (*news)(void *u, int what, int i, const char *was); // it has changed:
+  void (*brought)(void *u, const char *rel, const char *text); // this file of the vault's is another now, with that in it: LV_STORAGE or LV_SETTINGS (lv_vault_told), or LV_RESUME, that the app has in hand: it takes that in, and writes it ("t": 0, that one was let go of. One of its own that's later stays)
+  // (this one from whatever thread)
+  int (*in_use)(void *u, const char *path); // 1: that file's open (a video that's playing): it stays where it is
 } LvHost;
 // (items from i on are new; some have gone; i, which had the id `was`, has another number; a file of i's is here now, or
 //  has another path, -1: of any; details or counts are others)
 enum { LV_GREW = 1, LV_SHRANK, LV_NUMBERED, LV_CAME, LV_CHANGED };
+#define LV_RESUME "_app/kv/resume.json" // (where videos were left)
 
 typedef struct {
   char root[600];

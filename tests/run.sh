@@ -3,7 +3,7 @@
 # sites' readers against saved answers, both fed broken input (fuzz_test.c); the GIF decoder
 # (gif_test.c) and the picture decoder (src/media/image.c, image_test.c) against saved files and broken
 # copies of them; the video player and the Browser's downloads (src/media, src/core/net.c); the Google
-# Drive sync (src/core/drive.c).
+# Drive sync (src/core/drive.c, drive_files.c, drive_sync.c) and how it puts two devices' lists together (fold.c, lists.c).
 set -e
 cd "$(dirname "$0")/.."
 out="${TMPDIR:-/tmp}/lv-vita-test"
@@ -94,13 +94,25 @@ if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
     rm -rf "$d"; [ $r = 0 ]
     port=$((port + n))
   done
-  # (the Google Drive sync, against a Drive that goes wrong now and then)
-  build drive -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" src/core/net.c src/core/json.c src/core/favmerge.c src/core/vault.c src/core/lvcrypt.c -lcurl -lssl -lcrypto -lpthread
-  d=$(mktemp -d)
-  python3 -I tests/drive_mock.py $port "$d/pc" "$d/drive" --quiet & srv=$!
-  sleep 1
-  r=0; "$out-drive" "http://127.0.0.1:$port" "$d" || r=$?
-  kill $srv; rm -rf "$d"; [ $r = 0 ]
+  # (the Google Drive sync, against a Drive that goes wrong now and then: its parts four at a time as well. Memory, the card and
+  #  the connection fail where the test says; small pieces, so that a big file needn't be big)
+  wrap=; for f in malloc calloc realloc strdup fopen fread fwrite fclose rename remove lv_http_req lv_http_req_file lv_many_req; do wrap="$wrap -Wl,--wrap=$f"; done
+  build drive -std=gnu11 -D_GNU_SOURCE -DCHUNK=524288u -DSMALL=262144u -fno-builtin-strdup -Wno-incompatible-pointer-types -Wno-format-truncation -I"$sdk" \
+    src/core/drive_files.c src/core/drive_sync.c src/core/md5.c src/core/fold.c src/core/lists.c src/core/lists_card.c \
+    src/core/net.c src/core/json.c src/core/favmerge.c src/core/vault.c src/core/lvcrypt.c $wrap -lcurl -lssl -lcrypto -lpthread
+  d=$(mktemp -d); n=0; r=0; run=
+  for k in $("$out-drive" list); do
+    ( mkdir "$d/$k"
+      python3 -I tests/drive_mock.py $((port + n)) "$d/$k/pc" "$d/$k/drive" --quiet & srv=$!
+      sleep 1; r=0
+      "$out-drive" "http://127.0.0.1:$((port + n))" "$d/$k" $k >"$d/$k.txt" 2>&1 || r=$?
+      kill $srv; exit $r ) & run="$run $!"
+    n=$((n + 1))
+    [ $((n % 4)) != 0 ] || { for p in $run; do wait $p || r=1; done; run=; }
+  done
+  for p in $run; do wait $p || r=1; done
+  [ $r = 0 ] && echo "drive: ok ($n parts)" || cat "$d"/*.txt
+  rm -rf "$d"; [ $r = 0 ]
 else
   echo "net, stream, drive: skipped (no python3 or libcurl here)"
 fi

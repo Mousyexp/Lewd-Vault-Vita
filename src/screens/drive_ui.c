@@ -16,6 +16,7 @@ static void open_drive(int from) {
   drive_sel = 0;
   screen = S_DRIVE;
 }
+static void sync_begin(const char *root, const char *folder, int flags); // (app/synced.c)
 static const char *drive_folder_of_vault(void) { return vault.untraceable ? "Lewd Vault (encrypted)" : "Lewd Vault"; }
 
 // The QR code, made once per address, in the app's colours: rounded modules of deep plum on a blush
@@ -83,25 +84,7 @@ static void draw_qr(const char *text, int x, int y, int size) {
   heart(hx, hy + hr * 0.08f, hr * 0.82f, with_alpha(ACC, 255));
 }
 
-// After a sync of the open vault: Drive's copies folded in and the vault read again.
-static void reopen_after_sync(void) {
-  uint8_t key[32];
-  int has = vault.has_key;
-  memcpy(key, vault.key, 32);
-  char root[512];
-  snprintf(root, sizeof root, "%s", vault.root);
-  vault.views_dirty = 0; // (written before the sync; Drive's may be newer now)
-  const int untraceable = vault.untraceable;
-  close_vault();
-  pthread_mutex_lock(&vmx);
-  lv_vault_name(&vault, root, untraceable);
-  if (has) { memcpy(vault.key, key, 32); vault.has_key = 1; }
-  pthread_mutex_unlock(&vmx);
-  memset(key, 0, sizeof key);
-  load_first = LOAD_FOLD;
-  load_state = 0;
-  screen = S_UNLOCKING;
-}
+
 
 // (the page's buttons are the vault picker's 3D ones (ob_press3d), one ObBtn each in the order drawn;
 //  ✕ presses the chosen one, which then counts once its press has played out)
@@ -143,7 +126,6 @@ static void draw_drive(void) {
       if (lv_is_vault(drive_fetch_root)) { find_vaults_soon(0); say(message); open_vault(drive_fetch_root); drive_was = now; return; }
     } else if (loaded_vault) {
       sfx(now == DRV_DONE ? SFX_DONE : SFX_ERROR);
-      if (drive.down || drive.conflicts || drive.here) { say(message); drive_was = now; reopen_after_sync(); return; }
     }
   }
   if (drive_was == DRV_CODE && now == DRV_DONE) sfx(SFX_DONE);
@@ -258,19 +240,15 @@ static void draw_drive(void) {
     text(506, y + 80, DIM, 14, "Nothing is deleted on a first sync.");
     if (go == sign_out) { sfx(SFX_CLOSE); drive_sign_out(); drive_sel = 0; }
     else if (go >= 0 && !fetch) {
-      // everything written first, then nothing more until it's done
       undo_commit();
-      save_edits_now();
-      views_save_async();
-      resume_save();
-      sfx(SFX_START); // (all of it on the card before the sync looks: drive_before)
-      drive_sync(vault.root, drive_folder_of_vault(), 1);
+      sfx(SFX_START);
+      sync_begin(vault.root, drive_folder_of_vault(), DRIVE_MAKE);
     } else if (go >= 0) {
       const char *folder = go == 0 ? "Lewd Vault" : "Lewd Vault (encrypted)";
       snprintf(drive_fetch_root, sizeof drive_fetch_root, "ux0:data/LewdVault/%s (Drive)", go == 0 ? "Lewd Vault" : "Encrypted vault");
       drive_fetching = 1;
       sfx(SFX_START);
-      drive_sync(drive_fetch_root, folder, 0);
+      sync_begin(drive_fetch_root, folder, 0);
     }
   }
   if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);

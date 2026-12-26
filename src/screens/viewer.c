@@ -5,7 +5,7 @@ static int vk;           // position in shown
 static int slideshow;
 static int slide_next_k(void) {
   if (nshown < 2 || vk < 0 || vk >= nshown) return -1;
-  if (ss.on) return ss.qstage == stage_now() && ss.qpos < ss.qn ? ss.q[ss.qpos] : -1; // (session_pick's next, unless the stage changes first)
+  if (ss.on) return ss.qstage == stage_now() && ss.qpos < ss.qn && ss.q[ss.qpos] < nshown ? ss.q[ss.qpos] : -1; // (session_pick's next, unless the stage changes first)
   if (cfg.shuffle) {
     if (ss_pre_for != vk || ss_pre_k < 0 || ss_pre_k >= nshown || ss_pre_k == vk) { do ss_pre_k = (int)(rnd() % nshown); while (ss_pre_k == vk); ss_pre_for = vk; }
     return ss_pre_k;

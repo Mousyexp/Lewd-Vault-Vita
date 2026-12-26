@@ -3,7 +3,8 @@
 // And the health check: what's wrong in the vault and what can be put right. Compiled inside main.c.
 
 static int *cl_order, cl_n, cl_k;   // the items to look at (never opened first, then the least seen)
-static unsigned char *cl_gone;      // per item: let go
+static unsigned char *cl_gone;      // per item: let go (of those there were as it was opened: one saved since isn't)
+static int cl_of;                   // (how many those are)
 static int cl_ngone, cl_kept;
 static int cl_hist[64], cl_nhist;   // (for undo)
 static signed char cl_hway[64];     // (and the way each went: 0 kept, 1 let go, 2 hearted)
@@ -25,6 +26,7 @@ static void clean_open(void) {
   free(cl_order); free(cl_gone); free(cl_score);
   cl_order = malloc((nshown + 1) * sizeof *cl_order);
   cl_gone = calloc(vault.n + 1, 1);
+  cl_of = vault.n;
   cl_score = malloc((vault.n + 1) * sizeof *cl_score);
   cl_n = cl_k = cl_ngone = cl_kept = cl_nhist = cl_confirm = 0;
   cl_sx = cl_sy = (Spring){0, 0}; cl_up = (Spring){0, 0};
@@ -60,10 +62,32 @@ static void clean_next(int gone) {
   cl_sx = cl_sy = (Spring){0, 0};
   if (cl_k < cl_n) ask_big(cl_order[cl_k]);
 }
+// (some of the vault's items have gone meanwhile, deleted on another device: to[] has where each is now, -1 gone)
+static void clean_moved(const int *to, int n0) {
+  if (!cl_order || !cl_gone || !cl_score) return;
+  unsigned char *g = to ? calloc(vault.n + 1, 1) : NULL;
+  if (!g || cl_of > n0) { free(g); cl_n = cl_k = cl_ngone = cl_nhist = 0; cl_fly.at = 0; cl_fly.item = -1; return; } // (not known: all looked at)
+  int w = 0, k = 0;
+  cl_ngone = cl_nhist = 0; // (what's decided stays, without its undo)
+  for (int j = 0; j < cl_n; j++) {
+    const int was = cl_order[j], i = to[was];
+    if (j == cl_k) k = w;
+    if (i < 0) continue;
+    cl_order[w++] = i;
+    if (cl_gone[was]) { g[i] = 1; cl_ngone++; }
+  }
+  cl_k = cl_k >= cl_n ? w : k; cl_n = w;
+  cl_fly.at = 0; cl_fly.item = -1;
+  free(cl_gone);
+  cl_gone = g; cl_of = vault.n;
+}
 // the ones let go, into _trash (from the end, so the numbers of the rest don't move under it)
 static void clean_finish(void) {
   // (the list closed up at once; the index and the files by the saving thread)
-  const int n = cl_gone ? vault_drop_undo(cl_gone) : 0; // (a pill says how many, with an Undo)
+  unsigned char *drop = calloc(vault.n + 1, 1);
+  if (drop && cl_gone) memcpy(drop, cl_gone, cl_of < vault.n ? cl_of : vault.n);
+  const int n = !cl_gone ? 0 : drop ? vault_drop_undo(drop) : no_memory(); // (a pill says how many, with an Undo)
+  free(drop);
   if (n < 0) return; // (still to be let go)
   sfx(SFX_DONE);
   if (n) library_shrank();

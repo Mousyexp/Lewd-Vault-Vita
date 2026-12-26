@@ -410,7 +410,7 @@ void lv_vault_name(LvVault *v, const char *root, int untraceable) {
   v->untraceable = untraceable;
 }
 void lv_vault_mend(const char *root) {
-  static const char *files[] = {"index.csv", "views.csv", "_app/state.json", "_app/settings.json", "_app/deleted.csv", "_app/edits.csv", "_app/key.check"};
+  static const char *files[] = {"index.csv", "views.csv", "_app/state.json", "_app/settings.json", "_app/deleted.csv", "_app/edits.csv", "_app/key.check", "_app/kv/resume.json"};
   for (size_t k = 0; k < sizeof files / sizeof *files; k++) {
     char f[700];
     snprintf(f, sizeof f, "%s/%s", root, files[k]);
@@ -640,6 +640,23 @@ static int cmp_cats(const void *a, const void *b) {
 }
 
 static int grow_cats(LvVault *v, const char *name); // (below)
+int lv_vault_told(LvVault *v, const char *rel, const char *text) {
+  if (!strcmp(rel, LV_STORAGE)) {
+    const int was = v->discreet;
+    v->discreet = text && strstr(text, "\"discreet\":true");
+    return v->discreet != was;
+  }
+  if (strcmp(rel, LV_SETTINGS)) return 0;
+  char was[sizeof v->theme];
+  memcpy(was, v->theme, sizeof was);
+  v->theme[0] = 0;
+  const char *t = text ? strstr(text, "\"theme\"") : NULL;
+  if (t && (t = strchr(t + 7, '"'))) {
+    const char *e = strchr(t + 1, '"');
+    if (e && e - t - 1 < (long)sizeof v->theme) { memcpy(v->theme, t + 1, e - t - 1); v->theme[e - t - 1] = 0; }
+  }
+  return strcmp(was, v->theme) != 0;
+}
 // (no two lists of items ever have the same number)
 int lv_vault_load(LvVault *v, const char **why) {
   static const char *msg;
@@ -649,20 +666,13 @@ int lv_vault_load(LvVault *v, const char **why) {
   char *text = read_text(v, "index.csv", NULL);
   if (!text) { msg = "index.csv could not be read"; if (why) *why = msg; return -1; }
   // Discreet names (_app/kv/storage.json {"discreet":true}) and the theme (_app/settings.json)
-  char *kv = read_text(v, "_app/kv/storage.json", &lost);
+  char *kv = read_text(v, LV_STORAGE, &lost);
   if (lost) { free(text); msg = "The vault's settings could not be read"; if (why) *why = msg; return -1; } // (saved into, it'd give its names away)
-  v->discreet = kv && strstr(kv, "\"discreet\":true");
+  lv_vault_told(v, LV_STORAGE, kv);
   free(kv);
-  char *settings = read_text(v, "_app/settings.json", NULL);
-  v->theme[0] = 0;
-  if (settings) {
-    char *t = strstr(settings, "\"theme\"");
-    if (t && (t = strchr(t + 7, '"'))) {
-      char *e = strchr(t + 1, '"');
-      if (e && e - t - 1 < (long)sizeof v->theme) { memcpy(v->theme, t + 1, e - t - 1); v->theme[e - t - 1] = 0; }
-    }
-    free(settings);
-  }
+  char *settings = read_text(v, LV_SETTINGS, NULL);
+  lv_vault_told(v, LV_SETTINGS, settings);
+  free(settings);
 
   LvCsv c;
   lv_csv_take(text, &c);
@@ -678,7 +688,7 @@ int lv_vault_load(LvVault *v, const char **why) {
   v->head = h;
   v->nhead = hn;
 
-  Map by_path = map_new(c.nrows), by_uid = map_new(c.nrows);
+  Map by_path = map_new(c.nrows), by_uid = map_new(c.nrows), by_name = {0};
   v->unlisted = list_files(v->root, &by_path, &by_uid) != 0;
 
   v->items = calloc(c.nrows, sizeof(LvItem));
@@ -707,17 +717,26 @@ int lv_vault_load(LvVault *v, const char **why) {
     it->cover = !strcmp(F(17), "1");
 #undef F
     it->view = -1;
-    // its file: where the index says (Media/ with Discreet names), else by its number anywhere
+    // its file: where the index says (Media/ with Discreet names). Else the one with its name in another folder (its
+    // category was changed), else whichever has its number
     char dir[256], rel[1024];
     if (v->discreet) snprintf(dir, sizeof dir, "Media");
     else safe_name(it->category, dir, sizeof dir);
     snprintf(rel, sizeof rel, "%s/%s", dir, it->file);
     const char *found = map_get(&by_path, rel);
-    if (!found && it->uid[0]) found = map_get(&by_uid, it->uid);
+    if (!found && it->uid[0]) {
+      if (!by_name.cap && (by_name = map_new((int)by_path.n)).cap)
+        for (size_t k = 0; k < by_path.cap; k++) {
+          const char *name = by_path.keys[k] ? strrchr(by_path.keys[k], '/') : NULL; // (one there was no memory for is "")
+          if (name) map_put(&by_name, name + 1, by_path.vals[k]);
+        }
+      if (!(found = map_get(&by_name, it->file))) found = map_get(&by_uid, it->uid);
+    }
     it->path = found ? arena_dup(&v->arena, found) : NULL;
   }
   map_free(&by_path);
   map_free(&by_uid);
+  map_free(&by_name);
   lv_csv_free(&c);
 
   // categories, most items first
@@ -1545,20 +1564,21 @@ int lv_vault_save_index(LvVault *v) {
 }
 
 int lv_delete_for_good; // (1: a deleted item's files are removed, not kept in _trash)
-static void trash_in(const char *root, const char *path, int for_good) {
-  if (!path || !path[0]) return;
+volatile unsigned lv_trashed;
+int lv_trash(const char *root, const char *path, int for_good) {
+  if (!path || !path[0]) return 0;
   struct stat st;
-  if (stat(path, &st) != 0) return;
-  if (for_good) { remove(path); return; }
+  if (stat(path, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+  if (for_good) return remove(path) == 0 ? 0 : -1;
   char bin[700], to[1400];
   snprintf(bin, sizeof bin, "%s/_trash", root);
   mkdir(bin, 0777);
   const char *name = strrchr(path, '/');
   snprintf(to, sizeof to, "%s/%s", bin, name ? name + 1 : path);
   remove(to);
-  if (rename(path, to) != 0 && lv_copy_file(path, to, NULL) == 0) remove(path);
+  return rename(path, to) == 0 || (lv_copy_file(path, to, NULL) == 0 && remove(path) == 0) ? 0 : -1;
 }
-static void to_trash(LvVault *v, const char *path) { trash_in(v->root, path, lv_delete_for_good); }
+static void to_trash(LvVault *v, const char *path) { lv_trashed++; lv_trash(v->root, path, lv_delete_for_good); }
 
 // Many items out at once: the list closed up in one pass (one lv_vault_delete each moved the whole
 // list along once per item), the files not touched; their paths noted in *trash (its first line "1"
@@ -1622,7 +1642,8 @@ void lv_trash_lines(const char *root, char *lines) {
   while (p && *++p) {
     char *e = strchr(p, '\n');
     if (e) *e = 0;
-    trash_in(root, p, for_good);
+    lv_trashed++;
+    lv_trash(root, p, for_good);
     if (lv_trash_left > 0) lv_trash_left--;
     if (!e) break;
     p = e;
@@ -1871,6 +1892,11 @@ static char *read_or_stop(LvVault *v, const char *name) {
   return t;
 }
 // id -> when deleted (the latest; older than TOMBSTONE_DAYS left out)
+// (1: the item with that number, added then, was deleted: not another that has its number since, added days after. As fold.c)
+static int its_tomb(const Map *tomb, const char *id, const char *added) {
+  const char *at = map_get(tomb, id);
+  return at && !(*at && *added && lv_time_key(added, 8) > lv_time_key(at, 8) + 1);
+}
 static Map read_tombstones(LvVault *v, int *count) {
   *count = 0;
   char *t = read_or_stop(v, "_app/deleted.csv");
@@ -1953,21 +1979,30 @@ static int fold_log_copies(LvVault *v) {
     char *t = (char *)lv_read_there(p, lv_key(v), NULL, &gone);
     lost |= gone;
     if (!t) continue;
-    LvCsv c;
+    LvCsv c, own = {0};
     lv_csv_take(t, &c);
+    char *mine = read_or_stop(v, LOGS[del ? 0 : 1].name);
+    if (mine) lv_csv_take(mine, &own);
+    Map had = map_new(own.nrows + c.nrows + 8); // (a row that's in ours already isn't put there again)
     Buf rows = {0};
     static const char *dh[] = {"id", "uid", "deleted_at"}, *eh[] = {"id", "column", "value", "at"};
     const char **h = del ? dh : eh;
     int nh = del ? 3 : 4;
-    if (c.nrows) {
+    for (int its = 0; its < 2; its++) {
+      const LvCsv *l = its ? &c : &own;
       int map[4];
-      for (int j = 0; j < nh; j++) map[j] = col(c.rows[0], c.ncells[0], h[j]);
-      for (int r = 1; r < c.nrows; r++) {
+      for (int j = 0; j < nh && l->nrows; j++) map[j] = col(l->rows[0], l->ncells[0], h[j]);
+      for (int r = 1; r < l->nrows && !lv_oom; r++) {
         const char *cells[4];
-        for (int j = 0; j < nh; j++) cells[j] = cell(c.rows[r], c.ncells[r], map[j]);
-        if (*cells[0]) log_row(&rows, cells, nh);
+        Buf one = {0};
+        for (int j = 0; j < nh; j++) { cells[j] = cell(l->rows[r], l->ncells[r], map[j]); bstr(&one, cells[j]); bstr(&one, "\x01"); }
+        if (one.bad) lv_oom = 1;
+        else if (*cells[0] && !map_get(&had, one.s)) { map_put(&had, one.s, ""); if (its && log_row(&rows, cells, nh) != 0) lv_oom = 1; }
+        free(one.s);
       }
     }
+    map_free(&had);
+    lv_csv_free(&own);
     lv_csv_free(&c);
     int ok = !lv_oom && (!rows.n || log_add(v->root, lv_key(v), del ? 0 : 1, rows.s, rows.n) == 0);
     free(rows.s);
@@ -2079,7 +2114,7 @@ static int merge_index(LvVault *v, char **ours_text, const char *theirs_text, in
           char **br = b.rows[r];
           int bn = b.ncells[r];
           const char *id = cell(br, bn, idb), *u = cell(br, bn, uidb);
-          if (!*id || map_get(tomb, id)) continue;
+          if (!*id || its_tomb(tomb, id, cell(br, bn, col(hb, nb, "added")))) continue;
           char **row = malloc((na + 1) * sizeof *row);
           if (!row) { lv_oom = 1; break; }
           for (int c = 0; c < na; c++) row[c] = (char *)cell(br, bn, map[c]);
@@ -2341,7 +2376,7 @@ static void park_copy(LvVault *v, const char *from, const char *name) {
 // What another copy deleted, out of index.csv and views.csv here (the files to _trash). How many. (With no memory for
 // it, or the card not to be read: not now. They're still in deleted.csv the next time.)
 // (views.csv without them first, index.csv last: stopped in between, the next time finds them there still, and does it all)
-static int sweep_views(LvVault *v, const Map *tomb) {
+static int sweep_views(LvVault *v, const Map *tomb, const Map *others) { // (others: numbers that others have since)
   char *t = read_or_stop(v, "views.csv");
   if (!t) return !lv_oom; // (none)
   LvCsv c;
@@ -2350,7 +2385,7 @@ static int sweep_views(LvVault *v, const Map *tomb) {
   int *kn = c.nrows ? malloc(c.nrows * sizeof *kn) : NULL;
   int w = 0, ok = !lv_oom && (!c.nrows || (kept && kn));
   for (int r = 0; ok && r < c.nrows; r++) {
-    if (r && c.ncells[r] && map_get(tomb, c.rows[r][0])) continue;
+    if (r && c.ncells[r] && map_get(tomb, c.rows[r][0]) && !map_get(others, c.rows[r][0])) continue;
     kept[w] = c.rows[r]; kn[w++] = c.ncells[r];
   }
   if (ok && w < c.nrows) {
@@ -2372,16 +2407,21 @@ static int sweep_tombstones(LvVault *v, const Map *tomb) {
     lv_csv_take(t, &c);
     if (c.nrows && !lv_oom) {
       char **h = c.rows[0];
-      int nh = c.ncells[0], ci = col(h, nh, "id"), cf = col(h, nh, "file"), cc = col(h, nh, "category");
+      int nh = c.ncells[0], ci = col(h, nh, "id"), cf = col(h, nh, "file"), cc = col(h, nh, "category"), ca = col(h, nh, "added");
       static const char *helpers[] = {"thumb", "preview_id", "stream_id"};
+      Map others = map_new(8);
       char ***kept = malloc(c.nrows * sizeof *kept);
       int *kn = malloc(c.nrows * sizeof *kn);
-      if (!kept || !kn) { free(kept); free(kn); lv_csv_free(&c); return 0; }
+      if (!kept || !kn) { free(kept); free(kn); map_free(&others); lv_csv_free(&c); return 0; }
       kept[0] = c.rows[0]; kn[0] = c.ncells[0];
       int w = 1;
       for (int r = 1; r < c.nrows; r++) {
         const char *id = cell(c.rows[r], c.ncells[r], ci);
-        if (!*id || !map_get(tomb, id)) { kept[w] = c.rows[r]; kn[w++] = c.ncells[r]; continue; }
+        if (!*id || !its_tomb(tomb, id, cell(c.rows[r], c.ncells[r], ca))) {
+          if (*id && map_get(tomb, id)) map_put(&others, id, "");
+          kept[w] = c.rows[r]; kn[w++] = c.ncells[r];
+          continue;
+        }
         char d[256], p[1300];
         item_dir(v, cell(c.rows[r], c.ncells[r], cc), d, sizeof d);
         snprintf(p, sizeof p, "%s/%s/%s", v->root, d, cell(c.rows[r], c.ncells[r], cf));
@@ -2394,31 +2434,50 @@ static int sweep_tombstones(LvVault *v, const Map *tomb) {
       }
       if (gone) {
         backup_today(v);
-        char *out = sweep_views(v, tomb) ? lv_csv_text(kept, kn, w) : NULL;
+        char *out = !lv_oom && sweep_views(v, tomb, &others) ? lv_csv_text(kept, kn, w) : NULL;
         char p[700];
         snprintf(p, sizeof p, "%s/index.csv", v->root);
         if (out) lv_write_all(p, lv_key(v), out, strlen(out));
         free(out);
       }
       free(kept); free(kn);
+      map_free(&others);
     }
     lv_csv_free(&c);
   }
   return gone;
 }
 
-// Conflict copies of index.csv, views.csv and the two logs (what a Drive sync leaves when both sides
-// changed one) folded into the real ones, as vaultsync.rs folds them, then what another copy deleted
+int lv_vault_copies(const LvVault *v) {
+  static const char *const OF[2][2] = {{"index", "views"}, {"deleted", "edits"}};
+  int n = 0, lost = 0;
+  for (int k = 0; k < 2; k++) {
+    char p[700];
+    snprintf(p, sizeof p, "%s%s", v->root, k ? "/_app" : "");
+    DIR *d = opendir(p);
+    struct dirent *e;
+    while (d && (e = next_in(d, &lost))) n += is_conflict_copy(e->d_name, OF[k][0]) || is_conflict_copy(e->d_name, OF[k][1]);
+    if (d) closedir(d);
+  }
+  return n;
+}
+// Conflict copies of index.csv, views.csv and the two logs (what the PC's Drive sync leaves when both sides
+// changed one, and this app's did up to 1.0) folded into the real ones, as vaultsync.rs folds them, then what another copy deleted
 // taken out. How many copies were handled. Each one is folded in whole or, with no memory for it or a card that can't be
 // read or written just then, left there for the next time, everything as it was.
 int lv_vault_merge_conflicts(LvVault *v, int *added, int *counts) {
   int a0 = 0, c0 = 0;
+  int lost = 0;
   if (!added) added = &a0;
   if (!counts) counts = &c0;
   lv_oom = 0;
+  char *kv = read_text(v, LV_STORAGE, &lost);
+  if (lost) return -1;
+  lv_vault_told(v, LV_STORAGE, kv); // (where its files are)
+  free(kv);
   if (lv_vault_flush_logs(v) != 0) return -1;
   moves_settle(v);
-  int done = lv_oom ? -1 : fold_log_copies(v), lost = 0;
+  int done = lv_oom ? -1 : fold_log_copies(v);
   if (done < 0) { lv_oom = 0; return -1; } // (who deleted and changed what isn't all known yet)
   DIR *d = opendir(v->root);
   if (!d) return done ? done : -1;

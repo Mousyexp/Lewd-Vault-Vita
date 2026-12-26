@@ -1231,6 +1231,7 @@ static int *lib_moves(void) {
   if (to && same < (n0 < n1 ? n0 : n1)) { free(to); to = NULL; }
   return to;
 }
+static void items_moved(const int *to, int n0); // (synced.c)
 static void library_shrank(void) {
   pthread_mutex_lock(&mx);
   vgen++;
@@ -1269,6 +1270,8 @@ static void library_shrank(void) {
     nshown = 0;
   }
   comics_moved(to, n0);
+  items_moved(to, n0);
+  picks_moved(to, n0);
   const int known = to != NULL && comic_n >= 0;
   free(to);
   item_keys(0);
@@ -1276,7 +1279,6 @@ static void library_shrank(void) {
   for (int c = 0; c < 2; c++) if (bigc_item[c] < 0) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; }
   stage_drop(&big_in.s); fine_drop(&vfine);
   if (big_item < 0) { release_tex(big_tex); big_tex = NULL; }
-  picks_clear();
   // (only gone ones: what's left is in its order as it was. Not when a book may need another cover, or one's back)
   if (n1 < n0 && known && !comic_due && !book_shelf && !shown_custom) { lhero_build(); lgrid_build(); if (sel >= nshown) sel = nshown ? nshown - 1 : 0; }
   else lib_after_change();

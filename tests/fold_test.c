@@ -166,6 +166,20 @@ static void rules(void) {
   known = FOLD_THERE;
   FOLD({w, 0, DH "item-000002,000002,2026-12-05T10:00:00.000Z\r\n"}, {b, 0, DH}, {w});
   CHECK(rows_in(o.text[0]) == 2 && !o.there[0] && rows_in(o.text[2]) == 0 && o.here[2] && !o.there[2], "theirs stays: %s", o.text[2]); lv_fold_free(&o);
+  // both knew that it was deleted, and another device's log went over that one: it's said again
+  known = 0;
+  FOLD({w, 0, DH "item-000002,000002,2026-12-05T10:00:00.000Z\r\n"}, {w, 0, DH}, {w, 0, DH "item-000002,000002,2026-12-05T10:00:00.000Z\r\n"});
+  CHECK(rows_in(o.text[2]) == 1 && !o.here[2] && o.there[2], "it stays deleted: %s", o.text[2]); lv_fold_free(&o);
+  // a detail changed and changed back here, after it was changed there
+#define ED(v, at) "item-000001,tags," v "," at "\r\n"
+  J(a, IH, row(r1, 1, "one", "Photos", 5, T1, "x"));
+  J(b, IH, row(r2, 1, "one", "Photos", 5, T1, "y"));
+  FOLD({a, 0, 0, EH ED("z", "2026-12-05T12:00:00.000Z") ED("x", "2026-12-05T12:00:01.000Z")}, {b, 0, 0, EH ED("y", "2026-12-05T11:00:00.000Z")}, {a});
+  CHECK(!strcmp(at(o.text[0], "item-000001", "tags"), "x") && !o.here[0] && o.there[0], "the later word, ours: %s", o.text[0]); lv_fold_free(&o);
+  FOLD({b, 0, 0, EH ED("y", "2026-12-05T11:00:00.000Z")}, {a, 0, 0, EH ED("z", "2026-12-05T12:00:00.000Z") ED("x", "2026-12-05T12:00:01.000Z")}, {a});
+  CHECK(!strcmp(at(o.text[0], "item-000001", "tags"), "x") && o.here[0] && !o.there[0], "the later word, theirs: %s", o.text[0]); lv_fold_free(&o);
+  FOLD({a, 0, 0, EH ED("z", "2026-12-05T10:00:00.000Z") ED("x", "2026-12-05T10:00:01.000Z")}, {b, 0, 0, EH ED("y", "2026-12-05T11:00:00.000Z")}, {a});
+  CHECK(!strcmp(at(o.text[0], "item-000001", "tags"), "y") && o.here[0] && !o.there[0], "theirs was the later one: %s", o.text[0]); lv_fold_free(&o);
   // counts: what each side counted since; not known what it was, the larger; never less
   J(a, IH, row(r1, 1, "one", "Photos", 5, T1, "x"));
 #define V(n, last, l, s) VH "item-000001,000001," n "," last "," l ",," s "\r\n"

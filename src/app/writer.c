@@ -27,8 +27,9 @@ typedef struct {
 static SaveJob *sjobs;
 static int nsjobs, capsjobs;
 static volatile int saver_busy;
+static char saver_root[512]; // (whose file it's at: smx held)
 static pthread_mutex_t smx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t ixmx = PTHREAD_MUTEX_INITIALIZER; // (index.csv on the card: written whole, a row added, or read. Taken before vmx, never after; the drawing thread never takes it)
+static pthread_mutex_t ixmx = PTHREAD_MUTEX_INITIALIZER; // (a vault's lists on the card: written, a row added, read, or in a sync's hands (synced.c). Taken before vmx, never after; the drawing thread never takes it)
 static pthread_cond_t scv = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t scv_done = PTHREAD_COND_INITIALIZER; // (the saver: a job finished, or all written)
 static int saver_started;
@@ -190,17 +191,17 @@ static void job_write(SaveJob *j) {
     return;
   }
   if (!j->name[0]) { file_write(j); job_drop(j); return; }
-  logs_write(j, key);
+  if (j->logs[0] || j->logs[1]) { pthread_mutex_lock(&ixmx); logs_write(j, key); pthread_mutex_unlock(&ixmx); }
   if (j->name[0] == JOB_TRASH) { // (deleted items' files, moved after the index that left them out. That one not on the card yet: with it)
     if ((unwritten & MISS_INDEX) && missed_in == j->which) job_keep(j); else lv_trash_lines(j->root, j->data);
   } else if (j->name[0] != JOB_LOGS) {
-    // (index.csv: never at the same moment as a save's row going on its end)
+    // (never at the same moment as a save's row going on the index's end, or while a sync has the lists)
     const int ix = !strcmp(j->name, "index.csv"), what = ix ? MISS_INDEX : MISS_VIEWS;
     snprintf(p, sizeof p, "%s/%s", j->root, j->name);
     if (j->data) lv_backup_today_root(j->root);
-    if (ix) pthread_mutex_lock(&ixmx);
+    pthread_mutex_lock(&ixmx);
     const int ok = j->data && (!ix || rows_onto(j)) && lv_write_all(p, key, j->data, j->n) == 0;
-    if (ix) pthread_mutex_unlock(&ixmx);
+    pthread_mutex_unlock(&ixmx);
     if (ok) { __atomic_fetch_and(&unwritten, ~what, __ATOMIC_RELEASE); if (ix) trash_kept(j->which); } else saver_missed(what, j->which);
   }
   job_drop(j);
@@ -216,6 +217,7 @@ static void *saver_main(void *arg) {
     saver_busy = 1;
     saver_snap = j.rows || j.views;
     saver_index = !strcmp(j.name, "index.csv");
+    memcpy(saver_root, j.root, sizeof saver_root);
     pthread_mutex_unlock(&smx);
     if (j.rows || j.views) { // (the text, made here)
       snap_text(&j);

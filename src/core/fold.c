@@ -423,14 +423,15 @@ static int helper_gone(const Fold *f, int c, const char *v, const char *uid) { /
 static int take_theirs(const Fold *f, int c, const char *name, int r, int q, const char *o, const char *t, const char *v, int thumb, int folder) {
   const int ours_as_was = v && !strcmp(v, o), theirs_as_was = v && !strcmp(v, t);
   if (c >= 0 && by_hand(c)) {
-    if (theirs_as_was) return 0;
     const char *id = get(&f->a, r, ID);
     const int ko = edit_in(&f->ea, id, name), kt = edit_in(&f->eb, id, name);
     const char *vo = ko >= 0 ? cell(&f->ea.c, ko, f->ea.val) : NULL, *ao = ko >= 0 ? cell(&f->ea.c, ko, f->ea.at) : "";
     const char *vt = kt >= 0 ? cell(&f->eb.c, kt, f->eb.val) : NULL, *at = kt >= 0 ? cell(&f->eb.c, kt, f->eb.at) : "";
     const char *last = !vo ? vt : !vt ? vo : strcmp(at, ao) > 0 ? vt : vo;
-    // (theirs changed it since; or their list is an older one that went over ours: the PC does that, and folds ours in after)
-    if (ours_as_was) return !last || strcmp(last, o) || new_edit(&f->ea, &f->eb, id, name, t);
+    // (one side has changed it. The other may have too, and back again, after that. Or theirs is an older list that went
+    //  over ours: the PC does that, and folds ours in after)
+    if (theirs_as_was) return last && !strcmp(last, t) && new_edit(&f->ea, &f->eb, id, name, t);
+    if (ours_as_was) return !last || strcmp(last, o) || (new_edit(&f->ea, &f->eb, id, name, t) && !new_edit(&f->eb, &f->ea, id, name, o));
     return last && !strcmp(last, t);
   }
   if (c == FILE_) { // (it's renamed with its category and levels)
@@ -652,7 +653,7 @@ static void fold_deleted(Fold *f, LvFolded *out) {
     if (q >= 0 && strcmp(cell(&b->c, q, b->at), at) >= 0) continue;
     // (one that never was anywhere else: nobody needs to know, and another device may have given its number to something:
     //  that one's file may even be here, by a sync that ended before the lists were)
-    if (q < 0 && row_of(&f->w, id) < 0 && row_of(&f->b, id) < 0) {
+    if (q < 0 && row_of(&f->w, id) < 0 && row_of(&f->b, id) < 0 && smap_get(&f->dw.ids, id) < 0) {
       const int bits = f->in->file && *uid ? f->in->file(f->in->u, "", uid) : 0;
       if (!(bits & FOLD_STEP) || (bits & FOLD_HERE)) { *here = 1; continue; }
     }
@@ -663,7 +664,9 @@ static void fold_deleted(Fold *f, LvFolded *out) {
   if (!f->oom) out->text[LV_DELETED] = !*here && a->c.nrows ? again(f, o) : !*there && b->c.nrows ? again(f, t) : text_of(f);
   heads_free(&f->H);
 }
-static int dead(const Fold *f, const char *id) { return smap_get(&f->alive, id) < 0 && (smap_get(&f->da.ids, id) >= 0 || smap_get(&f->db.ids, id) >= 0); }
+static int dead(const Fold *f, const char *id) { // (an edit of what neither side has: it says nothing any more)
+  return smap_get(&f->alive, id) < 0 && (f->a.c.nrows || f->b.c.nrows || smap_get(&f->da.ids, id) >= 0 || smap_get(&f->db.ids, id) >= 0);
+}
 static void fold_edits(Fold *f, LvFolded *out) {
   const Log *a = &f->ea, *b = &f->eb;
   int *here = &out->here[LV_EDITS], *there = &out->there[LV_EDITS];
@@ -743,6 +746,7 @@ int lv_fold(const LvFoldIn *in, LvFolded *out) {
       if (q >= 0 && *get(&f->a, k, ID)) { if (same_item(&f->a, k, &f->b, q)) same++; else other++; }
     }
     f->kin = same > other;
+    out->had = f->a.ids.n; out->t_had = f->b.ids.n;
     f->taken = calloc((size_t)f->b.c.nrows + 1, 1);
     if (!f->taken || smap_init(&f->alive, f->a.c.nrows + f->b.c.nrows, 0) != 0) f->oom = 1;
     if (!f->oom && clashes(f, out) == 0 && !f->oom) {

@@ -479,19 +479,27 @@ real Vita never passed their links on to the app, so they're gone.)
 
 Settings → Google Drive keeps the vault in step with the **Lewd Vault** folder the PC syncs to Google
 Drive (Settings → Storage → Google Drive over the web): both ways, with `src-tauri/src/gdrive.rs`'s
-rules (`src/core/drive.c`). Changes go to the other side; a file is only deleted on one side when the other
-deleted it and it hadn't changed since, never on a first sync, and a sync that would delete more than
-half of a side stops. When both sides changed a file, the Vita's copy wins and Drive's is kept beside
-it; for `index.csv` and `views.csv` that copy is folded in straight after (new rows, the larger counts),
-as the PC does. An Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same
+rules (`src/core/drive_sync.c`). Changes go to the other side; a file is only deleted on one side when the other
+deleted it and it hadn't changed since, and never on a first sync. More than twenty, and more than half of a side:
+it's asked about first. When both sides changed a loose file, the later one to sync keeps Drive's beside its own
+as `<name> (from Drive)`. An Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same
 password. On a Vita with no vault yet, □ in the picker gets one from Drive.
+
+**The lists** (`index.csv`, `views.csv`, the two logs, where videos were left) are never copied over one another
+(`src/core/fold.c`): ours, Drive's and what both had after the last sync are put together, row by row and detail by
+detail: the later edit of each counts, views of both sides add up, a deletion takes the item it was meant for, and
+two new items with one number each get their own (a number is claimed in Drive before anything goes up under it). Drive's
+are looked at again right before ours go up, and the whole is done over if they changed. `src/core/lists_card.c` puts
+the outcome on the card in steps, noted beforehand (`_app/cache/drive/`), so that the power may go at any moment.
+An open vault stays open: what came is put into it a few items a frame (`src/app/synced.c`).
 
 What can't be seen isn't gone: with too little memory, a card that doesn't read, an answer cut off or
 changes of ours not on the card yet, the sync stops before it does anything ("Nothing was changed").
-A file it replaces steps aside as `<name>.drive.old` until the new one is in its place, and is put back if the
-power went in between. Small files go in one request each, up to four at a time, each with an id asked for
-beforehand, so that one whose answer got lost isn't there twice; a big download goes on where it broke off.
-Folders more than eleven deep are left alone.
+Every transfer is checked by its md5 before it counts, up and down; a big one goes on where it broke off, even after
+the app was closed. Small files go in one request each, up to four at a time, each with an id asked for beforehand, so
+that one whose answer got lost isn't there twice. A file that was only renamed or moved isn't sent again. No Wi-Fi, or
+a Google that's too busy, is waited out for ten minutes. A file it replaces steps aside until the new one is in its place.
+Its transfers make way for a video being watched. Folders more than eleven deep are left alone.
 
 **Signing in** is Google's sign-in for TVs: the Vita shows a QR code and a short code; scan it with a
 phone, type the code, allow it. **The key**: the `drive.file` scope only shows a key the files made by
@@ -898,7 +906,9 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/net.c` | libcurl over the Vita's network |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
-| `core/drive.c`, `core/favmerge.c` | Google Drive: the sign-in and the sync; two-way Favourites (two lists and the last agreed one made one) |
+| `core/drive.c`, `core/drive_files.c`, `core/drive_sync.c`, `core/md5.c` | Google Drive: the sign-in; its files and folders, transfers checked and gone on with; the sync |
+| `core/fold.c`, `core/lists.c`, `core/lists_card.c`, `core/smap.h` | Two devices' lists made one, against what both had last; that with a Drive that others write to as well; its outcome put on the card in steps, whatever happens |
+| `core/favmerge.c` | Two-way Favourites (two lists and the last agreed one made one) |
 | `core/pcsync.c` | What the desktop app sends in a sync, read and made a few changes at a time |
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
@@ -936,13 +946,14 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
-| `screens/wifi.c`, `screens/wifi_sync.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; the Google Drive screen; the LiveArea's frames |
+| `screens/wifi.c`, `screens/wifi_sync.c`, `app/synced.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; what a Drive sync brings put into the open vault, a few items a frame; the Google Drive screen; the LiveArea's frames |
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
-| `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too) |
+| `tests/fold_test.c` | Two devices' lists put together: made-up histories of up to three devices, on lists alone and on a real folder; memory and card failing |
+| `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too): what goes wrong at Google, Wi-Fi, memory, card and power gone at any moment, made-up weeks of two and three devices (`LV_ALL=1`: at every place) |
 | `tests/scarce_test.c`, `tests/scarce_read_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn; the site readers with every allocation |
 | `tests/blocks_test.c`, `tests/mediainfo_test.c` | Pictures compressed for the GPU and back; videos' lengths and sizes from their headers |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |

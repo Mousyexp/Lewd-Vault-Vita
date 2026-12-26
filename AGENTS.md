@@ -17,7 +17,8 @@ so order matters there.
   the main repository's golden vaults byte for byte (`-text` in `.gitattributes`); when they change
   there, copy them here again. The main repository's `docs/VAULT_FORMAT.md` is the contract; the
   sync logs (`_app/deleted.csv`, `_app/edits.csv`) and the fold of a Drive sync's copies follow its
-  `vaultsync.rs` (here: `lv_vault_merge_conflicts` in `src/core/vault.c`).
+  `vaultsync.rs` (here: `src/core/fold.c` during a sync; `lv_vault_merge_conflicts` in `src/core/vault.c`
+  for copies left beside the lists).
 - **The drawing thread opens no file, starts no connection and waits for no job**; it alone changes the
   loaded vault, holding `vmx`. How threads tell each other things: `docs/GUIDE.md`, "On a real Vita".
 - No secrets in the repository, and none in a build: for Google Drive everyone puts their own Google Cloud
@@ -31,7 +32,8 @@ so order matters there.
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
   (`tests/buffer_test.c`), the video player on a made-up Vita
-  (`tests/player_test.c`; needs FFmpeg and its libraries), the downloads against
+  (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
+  (`tests/fold_test.c`), the downloads against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the Wi-Fi
   page in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped,
   and said.

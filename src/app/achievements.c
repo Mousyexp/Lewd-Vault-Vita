@@ -409,10 +409,12 @@ static void cel_draw(void) {
 }
 
 static void wf_stop(void); // (screens/wifi.c)
+static void save_edits_now(void); // (library_tools.c)
 static void close_vault(void) {
   if (!loaded_vault) return;
   wf_stop(); // (nothing still coming in over Wi-Fi)
   undo_commit(); // (a delete still held for its Undo: made now, before the vault's strings go)
+  save_edits_now(); // (and what's been changed and isn't written)
   pthread_mutex_lock(&mx);
   vgen++; // (the thumbnail thread's work for this vault is dropped from now on)
   nwant = 0;
@@ -434,10 +436,9 @@ static int decoy_session; // (opened with the decoy PIN: nothing about the lock,
 static int is_drive_vault(const char *root); // (livearea.c)
 static void open_start_vault(void);
 static void la_update_stats(void);
-static void save_edits_now(void); // (library_tools.c)
 static void comics_scan(void);
 static void resume_load(void); static void resume_marks(void); // (slideshow.c)
-enum { LOAD_FOLD = 1, LOAD_MAKE }; // (before it's read: what a sync brought folded in; or it's a new one, to be made)
+enum { LOAD_MAKE = 1 }; // (before it's read: it's a new one, to be made)
 static int load_first;
 static volatile int load_state; // 0 idle, 1 working, 2 done, 3 failed, 4 wrong password, 5 no check file
 // (one still being read when another's wanted (a sleep in the middle of it, then the decoy's PIN): to its end, then let go of)
@@ -449,7 +450,6 @@ static void load_drop(void) {
 static void open_vault(const char *path_in) {
   char path[512];
   snprintf(path, sizeof path, "%s", path_in);
-  if (loaded_vault) { undo_commit(); save_edits_now(); }
   close_vault();
   load_drop();
   static char last[512];
@@ -482,13 +482,14 @@ static void *load_main(void *arg) {
   load_why = NULL;
   if (first == LOAD_MAKE && lv_vault_create(vault.root, &load_why) != 0) { if (!load_why) load_why = "It couldn't be made"; st = 3; }
   lv_vault_mend(vault.root);
-  if (first == LOAD_FOLD) lv_vault_merge_conflicts(&vault, NULL, NULL);
   if (st == 2 && unlock) {
     int ok = lv_vault_unlock(&vault, password);
     memset(password, 0, sizeof password);
     if (ok != 1) st = ok == 0 ? 4 : 5;
   }
   index_reads++;
+  if (st == 2) lv_card_mend(vault.root, lv_key(&vault)); // (items that a sync was giving their new numbers as it was cut short)
+  if (st == 2 && lv_vault_copies(&vault)) lv_vault_merge_conflicts(&vault, NULL, NULL);
   if (st == 2 && lv_vault_load(&vault, &load_why) != 0) st = 3;
   pthread_mutex_lock(&smx);
   rows_drop(fnv(vault.root), 1); // (all in it)

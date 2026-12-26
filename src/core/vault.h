@@ -84,6 +84,11 @@ void lv_vault_mend(const char *root);
 void lv_vault_init(LvVault *v, const char *root);
 // 0 on success; *why gets a message otherwise.
 int lv_vault_load(LvVault *v, const char **why);
+// What the vault goes by of its settings (Discreet names; the theme), from a file of its own, rel, with that text in it (NULL:
+// there's none). An open vault is told when a sync has brought another. 1: it goes by something else now
+#define LV_STORAGE "_app/kv/storage.json"
+#define LV_SETTINGS "_app/settings.json"
+int lv_vault_told(LvVault *v, const char *rel, const char *text);
 void lv_vault_free(LvVault *v);
 
 const uint8_t *lv_key(const LvVault *v);
@@ -160,6 +165,8 @@ int lv_vault_delete(LvVault *v, int i, int save); // (save 0: several in a row, 
 int lv_vault_remove(LvVault *v, const unsigned char *drop, char **trash, char **noted); // (drop[i]: out; files left for lv_trash_lines. How many, or -1: no memory for it, nothing's changed)
 // (noted: the sync's log isn't told yet, for a delete that may still be taken back; told with this, once it can't be: noted's let go of)
 void lv_vault_removed(char *noted);
+int lv_trash(const char *root, const char *path, int for_good); // (one file. 0: it isn't there any more)
+extern volatile unsigned lv_trashed; // (how many files the app has let go of: what someone else knew of where they are may be old)
 void lv_trash_lines(const char *root, char *lines); // (lv_vault_remove's list: each file moved to _trash, or deleted)
 extern volatile int lv_trash_left, lv_trash_good; // (lv_trash_lines at work: the files still to go; 1: deleted, not moved)
 char *lv_index_csv(const LvVault *v); // (malloc'd)
@@ -176,7 +183,10 @@ int lv_sync_uncount(LvVault *v, const char *const *ids, int n); // (rows of coun
 typedef struct { const char *id, *uid, *file, *thumb, *clip, *stream; } LvNumber;
 int lv_vault_renumber(LvVault *v, int i, const LvNumber *to, const char *path);
 
-// After a sync with Google Drive: "index (from Drive).csv", "views (from Drive).csv" and the logs' copies
+// Copies of the lists that a Google Drive sync left beside them (the PC's does, when both sides changed one, and so did
+// this app's up to 1.0; now it's core/lists.h): "index (from Drive).csv", "views (from Drive).csv" and the logs'. How many
+// there are (a look at two folders), and
+int lv_vault_copies(const LvVault *v);
 // folded in, as the PC's merge_conflicts (vaultsync.rs) does: deleted items stay out, each detail takes
 // the change made last, an item numbered like a different one of ours gets a new number, counts take
 // the larger; the copies kept in _app/backups/conflicts. Before the vault is loaded. Returns the copies

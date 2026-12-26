@@ -626,6 +626,7 @@ static int resumable(int code) {
     case -1: case CURLE_PARTIAL_FILE: case CURLE_RECV_ERROR: case CURLE_SEND_ERROR: case CURLE_OPERATION_TIMEDOUT:
     case CURLE_GOT_NOTHING: case CURLE_SSL_CONNECT_ERROR: case CURLE_COULDNT_CONNECT: case CURLE_COULDNT_RESOLVE_HOST:
     case CURLE_HTTP2: case CURLE_HTTP2_STREAM:
+    case CURLE_SEND_FAIL_REWIND: // (a connection from before that had been closed: curl would send the file anew by itself. Whoever sends it knows best how it goes on)
       return 1;
   }
   return 0;
@@ -641,6 +642,7 @@ static int resumable(int code) {
 int lv_http_req_file(LvHttp *h, const char *url, const LvReq *rq, const char *path, size_t *n, volatile int *cancel,
                      volatile float *progress, const char **err) {
   int64_t from = (int64_t)*n, total = 0;
+  if (h) h->passing = 0;
   Sink s = {.f = fopen(path, from > 0 ? "r+b" : "wb"), .max = (size_t)-1, .cancel = cancel, .progress = progress, .total = &total};
   if (s.f && from > 0 && (fseeko(s.f, 0, SEEK_END) != 0 || ftello(s.f) < (off_t)from || fseeko(s.f, (off_t)from, SEEK_SET) != 0)) { fclose(s.f); s.f = NULL; }
   if (!s.f) { if (err) *err = from > 0 ? "What was there of it is gone" : "No room on the memory card"; return from > 0 ? -2 : -1; }

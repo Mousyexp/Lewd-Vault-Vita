@@ -136,6 +136,7 @@
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
 #include "screens/wifi_sync.c"
+#include "app/synced.c"
 #include "screens/browser_setup.c"
 #include "app/accent.c"
 #include "app/memory.c"
@@ -427,6 +428,7 @@ int main(void) {
     PT("web_take_results");
     if (loaded_vault) wf_take();
     wf_sync_tick();
+    synced_tick();
     msave_take();
     conv_take();
     favs_drive_take();
@@ -435,7 +437,7 @@ int main(void) {
     //  coming in, at most every 3/4 s: a big vault's sort isn't done frame after frame)
     static unsigned refilter_last;
     search_step();
-    if (refilter_wanted && loaded_vault && !search_on && (screen == S_LIBRARY || screen == S_VIEWER || frame_no - refilter_last >= 45)) {
+    if (refilter_wanted && loaded_vault && !search_on && ((!synced_pours() && (screen == S_LIBRARY || screen == S_VIEWER)) || frame_no - refilter_last >= 45)) {
       refilter_wanted = 0;
       refilter_last = frame_no;
       int keep = sel >= 0 && sel < nshown ? shown[sel] : -1; // (the card chosen stays chosen)
@@ -443,6 +445,7 @@ int main(void) {
       refilter();
       for (int k = 0; k < nshown; k++) { if (shown[k] == keep) sel = k; if (shown[k] == keep_v) vk = k; }
       if (vk >= nshown) vk = nshown ? nshown - 1 : 0;
+      if (lmove.from > nshown) lmove.from = 0;
       if (sel >= nshown) sel = nshown ? nshown - 1 : 0;
     }
     if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;

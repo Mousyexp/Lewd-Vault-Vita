@@ -212,6 +212,15 @@ static int pick_start(int i) {
   return 1;
 }
 static void picks_clear(void) { if (picked) memset(picked, 0, tcap + 1); npicked = 0; }
+static void picks_moved(const int *to, int n0) { // (the vault's items moved, or some went: those chosen stay chosen. Each goes to a place at or before its own, or, some back, at or after it)
+  if (!npicked) return;
+  unsigned char *p = to ? calloc(tcap + 1, 1) : NULL;
+  if (!p) { picks_clear(); return; }
+  npicked = 0;
+  for (int j = 0; j < n0; j++) if (picked[j] && to[j] >= 0) { p[to[j]] = 1; npicked++; }
+  free(picked);
+  picked = p;
+}
 // The full view's picture: on its way into its texture, and there (t NULL: it couldn't be read)
 static struct { Stage s; int item, gen, vgen; } big_in;
 static Fine *big_fine; static int big_fine_w, big_fine_h; // (whose finer copy ask_big was asked for last, and how big)

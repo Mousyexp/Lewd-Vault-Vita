@@ -37,6 +37,7 @@ typedef struct {
   char *text[LV_LISTS];                // (as each is to be on both sides. NULL: there's none on either)
   int here[LV_LISTS], there[LV_LISTS]; // (1: ours isn't that yet; theirs isn't)
   int added, gone, changed, counts;    // (what's new for us: items that come, go, have other details, other counts)
+  int had, t_had;                      // (how many we had, and they)
   int t_added, t_gone, t_changed;      // (and for them)
   LvRenum *num; int nnum;              // (these are to have their new numbers first: then nothing else is told, and it's asked again)
 } LvFolded;

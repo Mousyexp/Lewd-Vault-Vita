@@ -593,6 +593,30 @@ int main(int argc, char **argv) {
       CHECK(renum >= 0 && strcmp(e.items[renum].id, keep_id) && e.items[renum].path, "one number on two devices: both kept, theirs renumbered (%d)", renum);
       CHECK(access(theirpath, F_OK) != 0, "their file renamed");
       CHECK(e.n == n0, "the count: one out, one in: %d (was %d)", e.n, n0);
+      // the same copies once more: a row that's in our logs already isn't put there again; and an item that came long after
+      // another with its number was deleted isn't that one
+      snprintf(p, sizeof p, "%s/_app/edits.csv", tmp);
+      size_t elen = 0, elen2 = 0;
+      char *el = slurp(p, &elen);
+      char p2[700];
+      snprintf(p2, sizeof p2, "%s/_app/edits (from Drive 2).csv", tmp);
+      f = fopen(p2, "wb"); fwrite(el, 1, elen, f); fclose(f);
+      snprintf(p2, sizeof p2, "%s/_app/deleted (from Drive).csv", tmp);
+      f = fopen(p2, "wb"); fprintf(f, "\xEF\xBB\xBFid,uid,deleted_at\r\n%s,,2025-12-01T00:00:00.000Z", keep_id); fclose(f);
+      const int n1 = e.n;
+      const long long seen = lv_views_of(&e, &e.items[first]);
+      char *ad = strdup(e.items[first].added);
+      lv_vault_free(&e);
+      lv_vault_init(&e, tmp);
+      CHECK(lv_vault_copies(&e) == 2, "%d copies there", lv_vault_copies(&e));
+      CHECK(lv_vault_merge_conflicts(&e, NULL, NULL) == 2 && !lv_vault_copies(&e), "two more handled");
+      char *el2 = slurp(p, &elen2);
+      CHECK(el2 && elen == elen2 && !memcmp(el, el2, elen), "the log of edits: %d bytes, now %d", (int)elen, (int)elen2);
+      free(el); free(el2);
+      CHECK(lv_vault_load(&e, &why) == 0 && e.n == n1, "%d items, now %d (it came %s)", n1, e.n, ad);
+      for (first = 0; first < e.n && strcmp(e.items[first].id, keep_id); first++) {}
+      CHECK(first < e.n && lv_views_of(&e, &e.items[first]) == seen, "another with that number, deleted a year before it came, took it along");
+      free(ad);
       lv_vault_free(&e);
     }
     // searching
