@@ -582,7 +582,7 @@ static void draw_settings(void) {
   }
   // (the girl with the peace sign, all of her in the title row at the right, her animation playing)
   clip_to(0, 0, W, top - 4);
-  decor_draw(DEC_PEACE, W - 104, top - 4, 106, 235);
+  decor_draw(DEC_PEACE, W - 104, top - 4, PEACE_H, 255);
   clip_off();
   // (a scroll bar beside the rows, the sections' starts marked on it. A finger on it drags it, a light
   //  pull onto each section's mark as it passes, the section's name in a bubble beside it; let go, it

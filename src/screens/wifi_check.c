@@ -213,7 +213,7 @@ static void wc_draw(void) {
     GROUP(0, (1 - e) * 12, 1, 0, 0, e);
     wc_graph(x + 20, y + 148, WC_W - 40, 152);
   }
-  if (her) { const float e = win_item(4); GROUP(0, (1 - e) * 30, 1, 0, 0, e); decor_draw(DEC_PEACE, x + 646, y + 149, 104, 255); }
+  if (her) { const float e = win_item(4); GROUP(0, (1 - e) * 30, 1, 0, 0, e); decor_draw(DEC_PEACE, x + 646, y + 149, PEACE_H, 255); }
 
   // how long things take
   static const struct { int kind; const char *ic, *what; } LOADS[5] = {

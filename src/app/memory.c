@@ -146,7 +146,7 @@ static void janitor(void) {
   else if (!made) { made = drawn_no | 1; release_hidden("making room for a video", 1); if (mem_short(wants)) shed_here(); }
   else if (drawn_no - made >= 5) { made = 0; lv_video_made_room(); }
   if (!every(10)) return; // (six times a second)
-  drive_reap();
+  drive_reap(); decor_rest();
   if (!mem_short(24u << 20)) return;
   release_hidden("memory short", 1);
   // (still short with the rest let go: the screen shown keeps only what it draws, and lean for a while)

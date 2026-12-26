@@ -67,7 +67,8 @@ girls of the PC (`decor/`, from `art/decor` by `tools/make-decor.py`; the welcom
 page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art by noezero (gym,
 devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
-Decorations). The sign at the top left also says when a save starts, ends or fails, and Google Drive
+Decorations). The one in Settings swings her arm up to her eye and back: `tools/make-girl.py` made a picture for each of
+the screen's, by moving the arm at its joints between her ten drawings, at the very size she's shown. The sign at the top left also says when a save starts, ends or fails, and Google Drive
 syncs. Corners are rounder; the header buttons, messages, Settings'
 chosen row and the edge tabs are glass, and Settings' rows slide in.
 
