@@ -3,7 +3,7 @@
 #include <vita2d.h>
 
 typedef struct LvVideo LvVideo;
-// MP4/M4V/MOV play in hardware, WebM/MKV (VP8/VP9) and AVI in software (video.c).
+// Any kind FFmpeg reads: H.264 decoded by the Vita's own hardware, the rest in software (video.c).
 // key: the vault's (NULL for a normal vault). loop: played round and round, without a stop.
 LvVideo *lv_video_open(const char *path, const uint8_t *key, int loop);
 // The same file through the system player (sceAvPlayer) only: when lv_video_failed for an MP4
@@ -18,6 +18,8 @@ typedef struct LvGrow {
   volatile int whole;           // (the site only sends it from its start on: what hasn't come yet comes in its turn)
   volatile int stop;            // (whoever asked for the player doesn't want it any more: its reads give up, so it doesn't open)
   volatile int held;            // (the players on it: the file and all this stay as they are while there are any)
+  int made;                     // (it isn't a download, it's being made here (ready.h): played once the rest of it will be there in time, however long that takes)
+  uint64_t name;                // (which video it is, the same each time: 0 not said)
   // what its player says of itself, for the download to go by
   volatile int look;            // (it's only looking, the bar being dragged: nothing's fetched for where it reads now)
   volatile int ease;            // (what's here will last, and it needs the processor for the pictures: the rest may come slower)
@@ -37,7 +39,21 @@ typedef struct LvGrow {
 static inline int lv_grow_over(const LvGrow *g) { return g->done || (g->failed && !g->again); } // (no more of it will come)
 // sys: by the system player (as lv_video_open_sys)
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys);
+// Either (g: NULL, it's all there), how: 0 as it's set (lv_video_sys_only); 1 by the system player; 2 by our own, without the
+// H.264 hardware; 3 only if it plays as it is, soon (a preview)
+LvVideo *lv_video_open_as(const char *path, const uint8_t *key, LvGrow *g, int loop, int how);
 // Any thread may open and close them; the rest is the drawing thread's.
+
+// A video that's more than the Vita can decode in time (4K, HEVC in full HD, 1440p of sixty pictures a second) is made into
+// one that isn't as it's first opened, and played from when the rest of that will be done in time (ready.h). Opening takes
+// a few seconds then, and gives up when it's told that nobody wants it any more (lv_video_unwanted(1), and 0 before the next)
+struct LvKeep;
+extern const struct LvKeep *lv_video_ready; // (where those are kept (core/card.h); NULL: none is made)
+extern volatile int lv_video_secret;        // (one that's only looked at isn't kept, and can't be read by anyone meanwhile)
+void lv_video_unwanted(int on);
+int lv_video_making(const LvVideo *v);      // 1: it stands still because it's being made (lv_video_waits says how near that is to being over); 2: and that isn't kept
+const char *lv_video_why(int *ever);        // (none could be opened: why, "" where that isn't known. Follows "...can't be played: "; *ever: 1 it never will be)
+void lv_video_forget(const char *path);     // (that file is about to go: what was made of it goes too)
 
 // Each one opened has its own, never 0 (0: no video). To tell two apart: the next one opened often gets
 // the address of the one just closed.
@@ -71,6 +87,7 @@ int lv_video_anywhere(const LvVideo *v);       // 1: it can go to where nothing 
 int lv_video_in_turn(LvVideo *v, int64_t ms);  // 1: there it has to wait until all before that is here (the site only sends it from its start on)
 int lv_video_waits(const LvVideo *v);          // how near a wait for its download is to being over, in percent; below 0: it doesn't wait for that
 int lv_video_ended(const LvVideo *v);
+int lv_video_sys(const LvVideo *v);    // (1: it's the system's player)
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)
 // 1: waiting on its download (the picture still, a spinner over it), or a start or seek taking a moment
 int lv_video_buffering(const LvVideo *v);

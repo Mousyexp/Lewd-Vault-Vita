@@ -34,6 +34,7 @@ typedef struct {
   int need;           // (bytes of it a second takes: over the next half a minute, or all that's left, whichever is more)
   int64_t later;      // (LvGrow's)
   int again, waited;  // (the caller's: how often it has run dry already; for how long it's been waiting now, ms)
+  int made;           // (it's being made here (ready.h), not downloaded: it's only a matter of time)
 } LvAhead;
 
 static inline int64_t lv_missing(int64_t (*ab)[2], int n, int64_t from, int64_t to) { // (of those bytes, so many aren't here)
@@ -88,10 +89,14 @@ static inline void lv_ahead_look(LvAhead *a, LvGrow *g, const LvPlaces *pl, int 
 // each time it has run dry, and where it comes by fits and starts. When it can't come in time (it's slower than
 // the video plays) it's waited for as long as that helps, or until it plays for a good while, and never for too
 // long: then it's played on what there is
+// (one that's being made waits until the rest will be there in time, however long that takes: it's worked out how long,
+//  some to spare in case what's left is harder. So much ahead of time the last of it has to be, ms)
+static inline int64_t lv_ahead_goal(const LvAhead *a) { const int64_t g = 800 + a->left * 13 / 100; return a->again ? g * 2 : g; }
 static inline int lv_ahead_long(int again) { return again > 2 ? 26000 : 8000 + 6000 * again; } // (that long at most: longer each time, rather than ever so often)
 static inline int lv_ahead_enough(const LvAhead *a) {
   const int n = a->again > 4 ? 4 : a->again, gap = a->gap > 3000 ? 3000 : a->gap;
   if (a->lead >= a->left) return 1; // (all the rest)
+  if (a->made) return a->speed > 0 && a->left < INT64_MAX && a->lead >= 1500 && a->spare >= lv_ahead_goal(a);
   if (a->speed <= 0) return a->lead >= (n ? 3000 : 1500);
   if (a->lead < 500 + 1000 * n + (n ? gap : gap / 2)) return 0;
   if (a->spare >= 500 + 400 * n || a->lead >= 20000 || (a->spare < -12000 && a->dry >= (n ? 60000 : 20000))) return 1;
@@ -103,6 +108,7 @@ static inline float lv_ahead_share(const LvAhead *a, int64_t spare) {
   const float least = 500 + 1000 * n + (n ? gap : gap / 2), goal = 500 + 400 * n, waited = (float)a->waited / lv_ahead_long(n);
   float u = a->speed > 0 ? a->lead / least : a->lead / (n ? 3000.0f : 1500.0f), w = a->lead / 20000.0f;
   if (a->lead >= a->left) return 1;
+  if (a->made) { const double rest = (double)(lv_ahead_goal(a) - a->spare); return a->speed <= 0 ? 0 : rest <= 0 ? 1 : (float)(a->waited / (a->waited + rest)); }
   if (a->speed > 0) {
     if (a->spare >= goal) w = 1; else if (goal > spare && a->spare > spare && (a->spare - spare) / (goal - spare) > w) w = (a->spare - spare) / (goal - spare);
     if (a->spare < -12000 && a->dry / (n ? 60000.0f : 20000.0f) > w) w = a->dry / (n ? 60000.0f : 20000.0f);

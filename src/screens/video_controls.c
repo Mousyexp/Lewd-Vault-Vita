@@ -303,15 +303,58 @@ static void vs_draw(const LvVideo *v, float y, float f, int a) {
     if (in_ > 0) vita2d_draw_texture_tint(vs_tex[j], x, y, RGBA(255, 255, 255, (int)(in_ * a * (0.67f + 0.33f * on_off(key_of(30, 2 + j, 1), j == cur)))));
   }
 }
-// (sound for a while and still no picture: its picture is in a format the Vita's player can't show)
-static void no_picture_note(const LvVideo *v) {
-  if (lv_video_pos(v) < 4000 || lv_video_paused(v)) return;
-  const char *l1 = "This video's picture can't be shown on the Vita", *l2 = "Only its sound plays: its format is one the Vita's player doesn't have (Video conversion makes a 480p copy that plays)";
-  int bw = text_w(15, l2) + 40; if (bw > W - 40) bw = W - 40;
-  glass(W / 2 - bw / 2, H / 2 - 44, bw, 76, 0);
-  text_center(W / 2, H / 2 - 16, TEXT, 17, l1);
-  text_fit(W / 2 - bw / 2 + 20, H / 2 + 12, DIM, 13, l2, bw - 40);
-} // (the video's picture this frame: the scrub preview shows it small)
+// It plays, and no picture comes: three seconds of that, and it's no better than one that failed
+static int vc_blind(LvVideo *v, int pic) {
+  static unsigned since, of;
+  if (!v || pic || of != lv_video_id(v) || !lv_video_pos(v) || lv_video_paused(v) || lv_video_seeking(v) || lv_video_buffering(v)) { since = now_at(); of = lv_video_id(v); return 0; }
+  return now_at() - since > 180;
+}
+// One that failed, or shows nothing: how it's played next (viewer.c, OPEN_...), from where it was: by the system's player, then
+// by ours without the hardware; or the same way again, where it has played for a good while (the network left it stuck).
+// 0: none is left; below 0: not just yet
+static int vc_other_way(const LvVideo *v) {
+  static unsigned of, at; static int how;
+  const int went = lv_video_pos(v) > 0, first = of != show_no;
+  if (first) how = lv_video_sys(v) && !went ? OPEN_SOFT : OPEN_SYS;
+  else if (went && now_at() - at > 300) ;
+  else if (how != OPEN_SOFT) how = OPEN_SOFT;
+  else return went ? -1 : 0;
+  of = show_no; at = now_at();
+  return how;
+}
+// (why the last one can't be played, for a line of its own)
+static void vc_cant(char *to, size_t cap, const char *then) {
+  const char *why = lv_video_why(NULL);
+  snprintf(to, cap, "This video can't be played on the Vita%s%s%s", why[0] ? ": " : "", why, then);
+}
+// Waiting for more of a video, or for it to be made ready (media/ready.h): the ring comes up over the picture, its dots lit one
+// after another as there's more of what it needs, and goes as it plays on. Under it what it waits for: `said`, or after a
+// second how far that is
+static void vc_waits_draw(LvVideo *v, int on, int shown_, float cy, const char *said) {
+  static Spring hold, plate; static unsigned since; static float near_; static char w[64], w2[64];
+  const int at = v ? lv_video_waits(v) : -1, making = v ? lv_video_making(v) : 0;
+  if (!on) since = 0; else if (!since) { since = now_at(); near_ = 0; }
+  if (on && at >= 0) glide(&near_, at / 100.0f, 0.18f, 0.002f);
+  const int told = on && (said || making || (at >= 0 && now_at() - since > 72));
+  if (told) w2[0] = 0;
+  if (on && said) snprintf(w, sizeof w, "%s", said);
+  else if (on && making) {
+    snprintf(w, sizeof w, "Getting it ready for the Vita \u00b7 %d%%", (int)(near_ * 100));
+    snprintf(w2, sizeof w2, making == 1 ? "It's too heavy as it is. Next time it starts at once" : "It's too heavy as it is");
+  } else if (told) snprintf(w, sizeof w, "Buffering %d%%", (int)(near_ * 100));
+  const float u = spring(&hold, on, 0.24f, 1, 0.004f), pu = spring(&plate, told, 0.24f, 0.8f, 0.004f);
+  if (u <= 0.01f || !shown_) return;
+  GROUP(0, 0, 0.8f + 0.2f * u, W / 2, cy, u);
+  dot_ring_part(W / 2, cy, 26, 8, near_);
+  if (pu > 0.01f) { // (on a dark plate: read on any picture. Two lines of it over the ring, where the filmstrip isn't)
+    const int two = w2[0] != 0, to = two ? -1 : 1;
+    const float tw = fmaxf(text_w(15, w), two ? text_w(13, w2) : 0) + 28, h = two ? 50 : 28, y = two ? cy - 46 - h : cy + 43;
+    GROUP(0, to * 8 * (1 - pu), 0.85f + 0.15f * pu, W / 2, y + h / 2, cv_01(pu));
+    rrect_round(W / 2 - tw / 2, y, tw, h, 14, RGBA(0, 0, 0, 160));
+    text_center(W / 2, y + 19 + two, TEXT, 15, w);
+    if (two) text_center(W / 2, y + 39, DIM, 13, w2);
+  }
+}
 static int vc_locked, vctl_can_lock; static unsigned vc_lock_seen; // (the lock: the screen's touches do nothing)
 static float vc_dim; // (darker, from a drag on the left: 0 to 0.7)
 #define VC_PILL_X (W / 2 - 44)

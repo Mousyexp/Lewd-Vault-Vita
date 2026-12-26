@@ -2,7 +2,8 @@
 // Where the app's threads run, and which goes first (threads.c); and what one tells another without a lock.
 #define LV_PRIO 0x10000100 // (the drawing thread's: the system's usual. Less goes first)
 
-// 1: the threads the calling thread makes from here on decode pictures (FFmpeg makes its own); 0: no longer
+// 1: the threads the calling thread makes from here on decode pictures (FFmpeg makes its own); 2: they do, but
+// after everything else there is; 0: no longer
 void lv_threads_decode(int on);
 
 // A number or a pointer one thread sets and another looks at without a lock, and what it stands for: whatever was

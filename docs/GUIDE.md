@@ -523,13 +523,19 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 ## What plays
 
 - Pictures: WebP, JPEG, PNG (decoded at screen size; zoom goes to 1920 px).
-- Videos: **MP4/M4V/MOV, MKV and AVI with H.264** are read by FFmpeg and decoded by the Vita's hardware
+- Videos with **H.264** (MP4/M4V/MOV, MKV, AVI, FLV, TS) are read by FFmpeg and decoded by the Vita's hardware
   (sceAvcdec, as the open-source Vita players do it), up to 1080p, wide or upright; an MP4 that can't be
-  played so, or a build without the app's own FFmpeg, uses the system player (sceAvPlayer). **WebM/MKV** (VP8/VP9) and **MPEG-4 Part 2 / H.263** (DivX/Xvid
-  AVIs, old 3GPs) play in software, three pictures at a time on all three cores, with Opus/Vorbis/AAC/MP3
-  sound: smoothly up to about 480p; a VP9 of 720p is about as much as they can do (by its instructions
-  counted on a PC, not timed on a Vita), so in busy parts its pictures get rougher, then fewer. GIFs and
-  videos the Vita can't play show their preview clip (`_app/clips`).
+  played so, or a build without the app's own FFmpeg, uses the system player (sceAvPlayer).
+- Every other kind the sites have is decoded in software, on all three cores: **VP8, VP9 and AV1** (WebM, MKV, MP4),
+  **HEVC**, H.264 the hardware doesn't take (ten bits, bigger than 1080p), and the older ones: MPEG-4 (DivX, Xvid),
+  H.263, MPEG-1 and -2, WMV, VC-1, VP6, Theora, Motion JPEG. With AAC, MP3, Opus, Vorbis, FLAC, AC-3 and WMA
+  sound. Smooth as it is up to about 480p (by its instructions counted on a PC, not timed on a Vita).
+- What's **too heavy** for that (4K, HEVC in full HD, sixty big pictures a second) is made ready first: decoded
+  once as fast as that goes, each picture made as big as the screen shows it, and put on the card as a light file, which
+  plays from when the rest will be made in time ("Getting it ready for the Vita · 40%"). It's kept in
+  `ux0:data/LWDV00001/ready` (256 MB at most, the oldest go first), so the next time it starts at once. Of a vault
+  with a password it's encrypted with that vault's key; with an Untraceable one open nothing browsed is kept.
+- GIFs, and a video that can't be played at all (its reason is said), show their preview clip (`_app/clips`).
 - An Untraceable vault's files, videos included, are decrypted as they're read and never written
   out plain. Copies saved for offline go into it encrypted; a Browser video that plays while it
   downloads has to be a plain file on the card, so with an Untraceable vault open it's deleted as
@@ -799,6 +805,12 @@ makes each at exactly the size it draws.
   tried for the first time there's a note of it on the card (`video.txt`): if the app went down with it, that way isn't used
   again, until Settings › Video player is switched. A decoder of that size needs some 20 MB of video memory,
   which the app makes room for (`lv_video_wants`).
+- **Too heavy to decode in time.** How long a picture takes is guessed from its kind and size, measured on its first ones, and
+  weighed against how long it's up (`LvLoad` in `media/pace.h`): it's played as it is, or with every other picture where
+  leaving those out is enough, or made ready first (`media/ready.c`), which is a player's download like any other
+  (`LvGrow`): what's made is played while the rest comes. The biggest pieces of a decoder's memory come from beside the
+  app's heap (`media/bigmem.c`): a 4K picture is 12 MB, and eight of them are kept. Which pictures nothing else is
+  decoded from is read from the file (`media/spare.h`).
 - **Whose time a picture has:** a video with B-frames is sent to the H.264 hardware in another order than it's
   shown in, and how the hardware hands its pictures back isn't written down anywhere: in the order they're shown or
   as they're decoded, with their own times on them or not. Taken for the wrong one, a video jumps ahead, back and
@@ -925,6 +937,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
+| `media/ready.c`, `media/spare.h`, `media/halve.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made half its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
@@ -991,6 +1004,8 @@ The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't cha
 ## Building FFmpeg
 
 `sh tools/build-ffmpeg.sh` (with `VITASDK` set) builds VitaSDK's FFmpeg 9.0.2, with the same options
-and the MP4/MOV reader and the VP8 and VP9 decoders added, into `deps/ffmpeg` (not in the repository).
-CMake uses it when it's there (MP4s then play through FFmpeg and the H.264 hardware), else VitaSDK's own
-(MP4s through the system player, no WebMs). The CI workflow builds it once and keeps it.
+and the MP4/MOV reader and the other kinds of video added, into `deps/ffmpeg` (not in the repository). FFmpeg
+has no AV1 decoder of its own: `tools/build-dav1d.sh`, which it calls, builds dav1d 1.4.1 for it (its source from
+Ubuntu's archive, checked by its hash; or put `dav1d-1.4.1.tar.xz` into `deps`). CMake uses it when it's there (MP4s
+then play through FFmpeg and the H.264 hardware), else VitaSDK's own (MP4s through the system player, no WebMs). The
+CI workflow builds it once and keeps it.

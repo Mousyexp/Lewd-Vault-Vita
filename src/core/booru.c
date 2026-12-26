@@ -1605,27 +1605,8 @@ static LvPost *image_site_parse(const LvSite *s, const char *text, size_t len, i
   return out;
 }
 
-static LvPost *booru_parse_all(const LvSite *s, const char *text, size_t len, int ratings, int *n);
-// A page's posts, without the videos bigger than 720p: the Vita plays up to 1280 x 720 smoothly, so
-// bigger ones aren't offered at all (sizes the page doesn't give are kept)
+// A page's posts. (Videos of any size: the player takes them as they are, or makes them ready first)
 LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int ratings, int *n) {
-  LvPost *out = booru_parse_all(s, text, len, ratings, n);
-  if (!out) return NULL;
-  int kept = 0;
-  for (int k = 0; k < *n; k++) {
-    LvPost *q = &out[k];
-    int sh = q->width < q->height ? q->width : q->height;
-    if (lv_post_is_video(q) && q->width > 0 && q->height > 0 && (sh > 720 || (q->width > 1280 && q->height > 1280))) {
-      free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags);
-      continue;
-    }
-    if (kept != k) out[kept] = *q;
-    kept++;
-  }
-  *n = kept;
-  return out;
-}
-static LvPost *booru_parse_all(const LvSite *s, const char *text, size_t len, int ratings, int *n) {
   *n = 0;
   if (s->kind == BK_KVS) return kvs_parse(text, len, n);
   if (s->kind == BK_XV) return xv_parse(text, len, n);

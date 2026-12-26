@@ -241,6 +241,27 @@ static void thin_all(void) {
   printf("at the edge and in hard stretches: %d changes in five minutes\n", h.changes);
 }
 
+// ---- what's played as it is, and what's made ready first ----
+static void load_all(void) {
+  // (one: what a picture of it took to decode on one core of a Vita, counted; three share it, so about 0.65 of that)
+  static const struct { const char *name; double w, h, fps, one, eased, share, secs; int ready; double wait; } M[] = {
+    {"480p VP9", 854, 480, 30, 40, 0.87, 0, 30, 0, 0}, {"1080p AV1", 1920, 1080, 30, 44, 0.66, 0.1, 30, 0, 0}, {"1080p AV1 of sixty, upright", 1080, 1920, 60, 28, 0.75, 0.1, 15, 0, 0},
+    {"720p HEVC, an episode", 1280, 720, 24, 50, 0.7, 0.5, 1440, 0, 0}, {"1080p HEVC, an episode", 1920, 1080, 24, 109, 0.7, 0.5, 1440, 0, 0},
+    {"1440p VP9 of sixty", 1440, 2072, 60, 90, 0.87, 0, 6, 1, 35}, {"4K VP9 of sixty", 3808, 2108, 60, 272, 0.87, 0, 5.5, 1, 75}, {"1080p HEVC", 1920, 1080, 30, 109, 0.7, 0.5, 30, 1, 70},
+    {"1440p H.264 of sixty", 2214, 1510, 60, 142, 0.65, 0.5, 8, 1, 30}, {"4K H.264 of sixty", 2160, 3840, 60, 242, 0.65, 0.5, 6, 1, 35}, {"4K H.264, two minutes", 2160, 3840, 30, 242, 0.65, 0.5, 120, 0, 0}};
+  for (unsigned k = 0; k < sizeof M / sizeof *M; k++) {
+    LvLoad l = {.px = M[k].w * M[k].h, .step = 1000 / M[k].fps, .each = M[k].one * 0.65, .eased = M[k].eased, .share = M[k].share, .dur = M[k].secs * 1000};
+    const int ready = lv_load_ready(&l);
+    CHECK(ready == M[k].ready, "%s, %.0f s: %s", M[k].name, M[k].secs, ready ? "made ready first" : "played as it is");
+    if (ready) CHECK(lv_load_wait(&l) < M[k].wait * 1000, "%s: %.0f s to wait", M[k].name, lv_load_wait(&l) / 1000);
+    // (one that's done in time never is, nor one that isn't said how long it is; and a longer one is never waited for less)
+    LvLoad e = l; e.each = l.step * 0.8 / l.eased; CHECK(!lv_load_ready(&e), "%s: made ready where there's time for it", M[k].name);
+    e = l; e.dur = 0; CHECK(!lv_load_ready(&e), "%s: made ready with no end in sight", M[k].name);
+    e = l; e.dur = l.dur * 1.1; e.share = 0; l.share = 0; CHECK(lv_load_wait(&e) >= lv_load_wait(&l) * 0.6, "%s: a longer one's done sooner", M[k].name);
+    for (int half = 0; half < 2; half++) CHECK(lv_load_make(&l, half) > 0 && lv_load_make(&l, half) <= lv_load_make(&l, 0) + 1e-9, "%s: every other one takes longer than all", M[k].name);
+  }
+}
+
 int main(void) {
   static const struct { double fps; int rep; } RATES[] = {{23.976, 2}, {24, 2}, {25, 5}, {29.97, 1}, {30, 1}, {50, 5}, {59.94, 1}, {60, 1}};
   const double secs = 60;
@@ -323,6 +344,7 @@ int main(void) {
   }
   avc_all();
   thin_all();
+  load_all();
   printf(bad ? "pace: FAILED\n" : "pace: ok\n");
   return bad;
 }

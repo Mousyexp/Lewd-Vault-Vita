@@ -166,6 +166,7 @@ int lv_vault_remove(LvVault *v, const unsigned char *drop, char **trash, char **
 // (noted: the sync's log isn't told yet, for a delete that may still be taken back; told with this, once it can't be: noted's let go of)
 void lv_vault_removed(char *noted);
 int lv_trash(const char *root, const char *path, int for_good); // (one file. 0: it isn't there any more)
+extern void (*lv_trash_first)(const char *path); // (the app's: told of each before it goes)
 extern volatile unsigned lv_trashed; // (how many files the app has let go of: what someone else knew of where they are may be old)
 void lv_trash_lines(const char *root, char *lines); // (lv_vault_remove's list: each file moved to _trash, or deleted)
 extern volatile int lv_trash_left, lv_trash_good; // (lv_trash_lines at work: the files still to go; 1: deleted, not moved)

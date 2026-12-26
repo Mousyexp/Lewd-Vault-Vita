@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "../core/card.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -289,6 +290,7 @@ static int slot_take(const LvWant *w, volatile int *cancel) {
         snprintf(was, sizeof was, "%s", sl[s].path);
         snprintf(sl[s].path, sizeof sl[s].path, "%s/play%d.%s", dir, s, w->ext && w->ext[0] ? w->ext : "mp4");
         sl[s].key = copy(w->key);
+        sl[s].g.name = lv_keep_name(w->key, NULL, NULL); // (what's made of it is kept by that)
         sl[s].page = copy(w->page);
       }
     }

@@ -41,18 +41,19 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--gc-sections -Wl,--al
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
   src/core/discover.c src/core/conv.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/pcsync.c src/core/md5.c src/core/drive.c src/core/drive_files.c src/core/drive_sync.c src/core/mediainfo.c src/core/cond.c
-  src/core/card.c src/core/threads.c src/media/image.c src/media/resize.c src/media/blocks.c src/media/video.c src/media/vmem.c src/media/stream.c src/media/sfx.c src/media/quiet.c
+  src/core/card.c src/core/threads.c src/media/image.c src/media/resize.c src/media/blocks.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/sfx.c src/media/quiet.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
 target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
-# The app's own FFmpeg (tools/build-ffmpeg.sh: VitaSDK's, with the MP4 reader and VP8 and VP9), when
-# built: MP4s then play through FFmpeg and the H.264 hardware instead of the system player, and WebMs do
+# The app's own FFmpeg (tools/build-ffmpeg.sh: VitaSDK's, with the MP4 reader and every kind of video the
+# sites have), when built: MP4s then play through FFmpeg and the H.264 hardware instead of the system
+# player, and all the others play at all
 set(LV_FF "${CMAKE_CURRENT_SOURCE_DIR}/deps/ffmpeg")
 if(EXISTS "${LV_FF}/lib/libavformat.a")
   target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${LV_FF}/include")
   target_compile_definitions(${PROJECT_NAME} PRIVATE LV_FF_MOV)
-  set(LV_FFLIBS "${LV_FF}/lib/libavformat.a" "${LV_FF}/lib/libavcodec.a" "${LV_FF}/lib/libswresample.a" "${LV_FF}/lib/libswscale.a" "${LV_FF}/lib/libavutil.a")
-  message(STATUS "FFmpeg: the app's own, with the MP4 reader, VP8 and VP9")
+  set(LV_FFLIBS "${LV_FF}/lib/libavformat.a" "${LV_FF}/lib/libavcodec.a" "${LV_FF}/lib/libdav1d.a" "${LV_FF}/lib/libswresample.a" "${LV_FF}/lib/libswscale.a" "${LV_FF}/lib/libavutil.a")
+  message(STATUS "FFmpeg: the app's own, with the MP4 reader, HEVC, VP8, VP9 and AV1")
 else()
   set(LV_FFLIBS avformat avcodec swresample swscale avutil)
   message(STATUS "FFmpeg: VitaSDK's (MP4s through the system player, no WebMs; run tools/build-ffmpeg.sh)")

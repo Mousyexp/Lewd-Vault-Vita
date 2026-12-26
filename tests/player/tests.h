@@ -660,10 +660,13 @@ static void t_too_many_refs(void) {
   close_it();
   hw_most_refs = 16;
 }
-static void t_not_for_the_hardware(void) { // (ten bits a colour: said at once, not found out after ten seconds of nothing)
+static void t_not_for_the_hardware(void) { // (ten bits a colour: known at once, not found out after ten seconds of nothing, and played in software)
   int64_t t = vtime;
-  V = lv_video_open(media("ten.mov"), NULL, 0);
-  CHECK(!V && vtime - t < 500000, "ten bits a colour: opened, or turned down after %d ms", (int)((vtime - t) / 1000));
+  if (!open_it("ten.mov", 30, 0)) return;
+  CHECK(V->sw && !V->hw && !hw.lib && vtime - t < 500000, "ten bits a colour: %s, after %d ms", V->hw ? "in the hardware" : V->sw ? "in software" : "the system's", (int)((vtime - t) / 1000));
+  play(2.5);
+  in_sync(first_shot(0) + 2, 100, "ten bits a colour"); smooth(first_shot(0) + 6, 100, 3, "ten bits a colour");
+  close_it();
 }
 // ---- big pictures, and sixty of them a second ----
 // (1080p, wide and upright: by the ways the system's own programs have into the hardware, where one of them does it)
@@ -682,12 +685,22 @@ static void t_big(void) {
     CHECK(!look(a + 30, nshot).back && abs(shot[nshot - 1].num - (int)(1.9 * m[k].fps)) < m[k].fps / 4, "%s: on picture %d 1.5 s after a seek to 0.5", m[k].name, shot[nshot - 1].num);
     close_it();
   }
+  // (none of the ways does it: in software, and never by the system's player, which takes it and shows nothing)
   hw_unknown(); hw_big = 0; sys_takes = 1;
   int64_t t = vtime;
-  V = lv_video_open(media("wide.mov"), NULL, 0);
-  CHECK(V && !V->sw && vtime - t < 600000, "1080p, and none of the ways does it: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
-  CHECK(!hw.lib && !hw.c, "the H.264 hardware kept from the system player");
-  if (V) close_it();
+  if (!open_it("wide.mov", 30, 0)) return;
+  CHECK(V->sw && !V->hw && vtime - t < 600000, "1080p, and none of the ways does it: %s, after %d ms", V->sw ? "ours" : "the system's", (int)((vtime - t) / 1000));
+  CHECK(!hw.lib && !hw.c, "the H.264 hardware kept");
+  play(3); smooth(first_shot(0) + 6, nshot, 3, "1080p in software");
+  close_it();
+  // (nor where it's set to be the one that plays)
+  lv_video_sys_only = 1;
+  for (int k = 0; k < 2; k++) {
+    if (!open_it(k ? "ten.mov" : "wide.mov", 30, 0)) return;
+    CHECK(V->sw && !V->hw, "%s with the system's player set: %s", k ? "ten bits" : "1080p", V->sw ? "in the hardware" : "the system's");
+    close_it();
+  }
+  lv_video_sys_only = 0;
   hw_big = 3; sys_takes = 0;
 }
 // (a big one's decoder needs more video memory than there is: the app's asked to let go of some)
@@ -703,21 +716,20 @@ static void t_noted(void) {
   static char at[300];
   snprintf(at, sizeof at, "/tmp/player-note-%d", (int)getpid());
   lv_video_notes = at;
-  static const struct { const char *was; int way; const char *is; } m[] = {{NULL, 1, "-+----"}, {"-+----", 1, "-+----"}, {"-?----", 2, "-x+---"}, {"-x?---", -1, NULL}, {"-x", 1, "-+----"}, {"-+?-xx", 1, "-+?-xx"}};
+  static const struct { const char *was; int way; const char *is; } m[] = {{NULL, 1, "-+----"}, {"-+----", 1, "-+----"}, {"-?----", 2, "-x+---"}, {"-x?---", 9, NULL}, {"-x", 1, "-+----"}, {"-+?-xx", 1, "-+?-xx"}};
   for (int k = 0; k < 6; k++) {
     remove(at);
     if (m[k].was) { FILE *f = fopen(at, "w"); fputs(m[k].was, f); fclose(f); }
     hw_unknown();
-    sys_takes = m[k].way < 0;
     memset(hw_tried, 0, sizeof hw_tried);
     room_was = room[1];
     V = lv_video_open(media("wide.mov"), NULL, 0);
-    CHECK(V && (m[k].way < 0 ? !V->sw : V->hw && V->avc.way == m[k].way), "noted %s: %s, way %d", m[k].was ? m[k].was : "nothing", !V ? "not opened" : V->sw ? "ours" : "the system's", V && V->sw ? V->avc.way : -1);
-    CHECK(m[k].way > 0 || !(hw_tried[1] | hw_tried[2]), "one that took the app down was tried again");
+    CHECK(V && V->sw && (m[k].way == 9 ? !V->hw : V->hw && V->avc.way == m[k].way), "noted %s: %s, way %d", m[k].was ? m[k].was : "nothing", !V ? "not opened" : V->hw ? "in the hardware" : V->sw ? "in software" : "the system's", V && V->hw ? V->avc.way : -1);
+    CHECK(m[k].way < 9 || !(hw_tried[1] | hw_tried[2]), "one that took the app down was tried again");
     char is[16] = "";
     FILE *f = fopen(at, "r"); if (f) { if (!fgets(is, sizeof is, f)) is[0] = 0; fclose(f); }
     if (m[k].is && strcmp(is, m[k].is)) fail("noted %s, then %s, not %s", m[k].was ? m[k].was : "nothing", is, m[k].is);
-    if (V) { V->sw ? play(0.5) : (void)0; close_it(); }
+    if (V) { play(0.5); close_it(); }
   }
   // (both down: asked for again in Settings, they're tried again)
   sys_takes = 0;
@@ -725,11 +737,11 @@ static void t_noted(void) {
   hw_unknown(); lv_video_retry();
   if (open_it("wide.mov", 30, 0)) { CHECK(V->hw && V->avc.way == 1, "tried again when it's asked for: way %d", V->avc.way); play(0.5); close_it(); }
   // (a card that can't be written: nothing new is tried without a note of it)
-  hw_unknown(); lv_video_notes = "/nowhere/at/all"; sys_takes = 1; memset(hw_tried, 0, sizeof hw_tried);
+  hw_unknown(); lv_video_notes = "/nowhere/at/all"; memset(hw_tried, 0, sizeof hw_tried);
   V = lv_video_open(media("wide.mov"), NULL, 0);
-  CHECK(V && !V->sw && !hw_tried[1], "tried with no note of it on the card");
+  CHECK(V && !V->hw && !hw_tried[1], "tried with no note of it on the card");
   if (V) close_it();
-  remove(at); lv_video_notes = NULL; sys_takes = 0;
+  remove(at); lv_video_notes = NULL;
 }
 // (1080p of sixty a second says level 4.2, more than some hardware takes: then it's said to be 4.1. And where only what the file
 //  says will do, that)
@@ -1118,9 +1130,9 @@ static void t_grow_unwanted(void) { // (nothing comes, and nobody wants it any m
   dl.stop_at = 0; dl.stop_for = 30;
   pthread_create(&t, NULL, stop_soon, NULL);
   int64_t t0 = vtime;
-  unwanted = 1;
+  no_opening = 1;
   CHECK(!grow_it("a.mov", 30, 12, 1, 0, 0), "it opened");
-  unwanted = 0;
+  no_opening = 0;
   CHECK(vtime - t0 < 1200000, "it gave up after %d ms", (int)((vtime - t0) / 1000));
   pthread_join(t, NULL);
   grow_end();
@@ -1258,7 +1270,261 @@ static void t_sys_offline(void) { // (the network's gone in the middle: back to 
   grow_end();
 }
 
+// ---- in software, more than there's time for ----
+static void t_kinds(void) { // (every kind of video there is: seen and heard, by FFmpeg)
+  static const char *const names[] = {"hevc.mp4", "av1.webm", "ms.avi", "wm.mkv", "m2.mkv", "flv.mkv", "mj.avi", "h263.mkv", "flv.flv", "mpeg.mpg", "wm.wmv", "h264.ts", "h264.flv"};
+  int n = 0;
+  for (int k = 0; k < 13; k++) {
+    if (access(media(names[k]), F_OK)) continue; // (this ffmpeg can't make it)
+    if (!open_it(names[k], 30, 0)) continue;
+    play(3);
+    const int s = first_shot(0);
+    CHECK(V->sw && V->hw == !strncmp(names[k], "h264", 4) && V->as >= 0 && s < 30, "%s: by ours %d, by the chip %d, its sound %d, began after %d screens", names[k], V->sw, V->hw, V->as, s);
+    smooth(s + 6, nshot, 4, names[k]);
+    CHECK(abs(shot[nshot - 1].num - (int)((nshot - s) * 30 / 59.94)) < 6, "%s: on picture %d after %d screens", names[k], shot[nshot - 1].num, nshot - s);
+    const int a = nshot;
+    lv_video_seek(V, 1000); play(1);
+    CHECK(!look(a + 30, nshot).back && shot[nshot - 1].num > 44 && shot[nshot - 1].num < 62, "%s: on picture %d a second after a seek to 1.0", names[k], shot[nshot - 1].num);
+    close_it();
+    n++;
+  }
+  CHECK(n >= 4, "only %d kinds tried", n);
+}
+static void t_halved(void) { // (1440p: more than a frame holds, so half of it each way)
+  if (!open_it("four.mkv", 30, 0)) return;
+  CHECK(V->pic_cap <= 1920 * 1088 * 3 / 2, "a frame of %u bytes", V->pic_cap);
+  play(2.5);
+  CHECK(lv_video_width(V) == 1280 && lv_video_height(V) == 720, "2560x1440 shown as %dx%d", lv_video_width(V), lv_video_height(V));
+  in_sync(first_shot(0) + 2, nshot, "1440p"); smooth(first_shot(0) + 6, nshot, 3, "1440p");
+  close_it();
+}
+// (sixty a second that take longer than there is: every other one, evenly, whether the others can be left out or not)
+static void t_sixty_soft(void) {
+  static const struct { const char *name; int secs, us, half; } m[] = {{"v60.mkv", 8, 12000, 0}, {"v60.mkv", 8, 15500, 0}, {"sixty.mov", 16, 12000, 0}, {"sixty.mov", 16, 19000, 1}, {"sixty.mov", 16, 23000, 1}};
+  for (int k = 0; k < 5; k++) {
+    soft_us = m[k].us;
+    fps = 60; nshot = nheard = 0; room_was = room[1];
+    V = lv_video_open_as(media(m[k].name), NULL, NULL, 0, 2);
+    CHECK(V && V->sw && !V->hw, "%s in software", m[k].name);
+    if (!V) return;
+    play(m[k].secs);
+    const int a = nshot - 240, b = nshot - 30;
+    int n = 0, back = 0, odd = 0, run = 0;
+    for (int q = a; q < b; q++) {
+      if (shot[q].num == shot[q - 1].num) { run++; continue; }
+      n++; back += shot[q].num < shot[q - 1].num; odd += m[k].half && run != 1; run = 0;
+    }
+    if (getenv("LV_SHOW")) printf("%s: %s at %d us: %d pictures in %d screens, %d odd, %d back; by %d\n", test, m[k].name, m[k].us, n, b - a, odd, back, V->thin.by);
+    CHECK(!back && (m[k].half ? n >= (b - a) / 2 - 4 && n <= (b - a) / 2 + 4 && odd < 8 : n > (b - a) * 9 / 10), "%s, %d us a picture: %d of them in %d screens, %d odd, %d backward", m[k].name, m[k].us, n, b - a, odd, back);
+    close_it();
+  }
+}
+
+// ---- made ready first ----
+static LvKeep kept_at = {NULL, 1, 1 << 28};
+static char kept_dir[300];
+static int kept_files(int64_t *size, int *locked) { // (what's there now; how big the last of it, and whether it's encrypted)
+  char cmd[700], line[600];
+  int n = 0;
+  snprintf(cmd, sizeof cmd, "ls -d %s/*/* 2>/dev/null", kept_dir);
+  FILE *p = popen(cmd, "r");
+  while (p && fgets(line, sizeof line, p)) {
+    line[strcspn(line, "\n")] = 0;
+    FILE *f = fopen(line, "r"); char h[4] = "";
+    if (f) { if (fread(h, 1, 4, f) == 4 && locked) *locked = !memcmp(h, "LVX1", 4); fseek(f, 0, SEEK_END); if (size) *size = ftell(f); fclose(f); }
+    n++;
+  }
+  if (p) pclose(p);
+  return n;
+}
+static void kept_begin(void) {
+  snprintf(kept_dir, sizeof kept_dir, "/tmp/player-ready-%d", (int)getpid());
+  kept_at.dir = kept_dir; lv_video_ready = &kept_at;
+  soft_us = 60000; easy_us = 5000; make_us = 50000; code_us = 10000;
+}
+static void kept_end(void) {
+  char cmd[400];
+  snprintf(cmd, sizeof cmd, "rm -r /tmp/player-ready-%d 2>/dev/null", (int)getpid());
+  if (system(cmd)) {}
+  lv_video_ready = NULL;
+}
+static int kept_gone(void) { for (int t = 0; t < 400 && lv_video_reap(); t++) sleep_us(10000); return !lv_video_reap(); }
+static void t_ready(void) { // (it takes twice as long as it lasts: waited for, once, then played as any other; and there at once the next time)
+  kept_begin();
+  int64_t t = vtime, size = 0;
+  if (!open_it("big.mkv", 30, 0)) { kept_end(); return; }
+  CHECK(V->maker && lv_video_making(V) && vtime - t < 3500000, "made ready: %d, after %d ms", V->maker != NULL, (int)((vtime - t) / 1000));
+  int waits = 0;
+  for (int w; lv_video_making(V) && nshot < 1200; waits = w) { screen_goes_by(); w = lv_video_waits(V); CHECK(!lv_video_making(V) || (w >= waits - 3 && w <= 100), "%d %% of the wait, after %d", w, waits); if (!lv_video_making(V)) break; }
+  const int s = nshot; // (its first picture's there already, and stands still)
+  CHECK(first_shot(0) < 80 && shot[s - 1].num == 0, "the first picture is there after %d screens, %d as it begins", first_shot(0), shot[s - 1].num);
+  if (getenv("LV_SHOW")) printf("%s: began after %.1f s, %d pictures made by then; %s\n", test, (double)(vtime - t) / 1e6, made_now, V->was);
+  CHECK(waits > 50, "it said %d %% at most", waits);
+  play(7);
+  in_sync(s + 2, s + 330, "made ready"); smooth(s + 6, s + 330, 3, "made ready");
+  CHECK(!waits_from(s + 1, NULL) && lv_video_ended(V) && shot[nshot - 1].num == 179, "it waited %d times, ended on picture %d", waits_from(s + 1, NULL), shot[nshot - 1].num);
+  CHECK(llabs((int64_t)lv_video_duration(V) - 6000) < 60 && lv_video_width(V) * 720 / 1300 / 4 == lv_video_height(V) / 4, "%d ms long, %d x %d", (int)lv_video_duration(V), lv_video_width(V), lv_video_height(V));
+  close_it();
+  CHECK(strstr(lv_video_told(), "vp8 1300x720 30 fps") && strstr(lv_video_told(), "made ready"), "said of it: %s", lv_video_told());
+  CHECK(kept_files(&size, NULL) == 1 && size > 50000, "%d files kept, of %d KB", kept_files(NULL, NULL), (int)(size >> 10));
+  const int made = made_now;
+  t = vtime;
+  if (open_it("big.mkv", 30, 1)) {
+    CHECK(!V->maker && vtime - t < 400000 && made_now == made, "the next time: made again %d, after %d ms", V->maker != NULL, (int)((vtime - t) / 1000));
+    play(8); smooth(first_shot(0) + 6, 300, 3, "made ready before");
+    CHECK(shot[nshot - 1].num > 30 && shot[nshot - 1].num < 80 && !lv_video_ended(V), "it doesn't loop: on picture %d", shot[nshot - 1].num);
+    close_it();
+  }
+  // (what's kept can't be read: made anew)
+  char cmd[600];
+  snprintf(cmd, sizeof cmd, "for f in %s/*/*; do echo nothing > \"$f\"; done", kept_dir);
+  if (system(cmd)) {}
+  if (open_it("big.mkv", 30, 0)) { CHECK(V->maker != NULL, "what couldn't be read is still played"); close_it(); }
+  CHECK(kept_gone() && !kept_files(NULL, NULL), "%d files left of one that was closed while it was made", kept_files(NULL, NULL));
+  kept_end();
+}
+static void t_ready_skips(void) { // (sent past what's made: it waits, and is there; and back at once)
+  kept_begin();
+  if (!open_it("big.mkv", 30, 0)) { kept_end(); return; }
+  play(3);
+  int a = nshot;
+  lv_video_seek(V, 5000); play(10);
+  while (a < nshot && shot[a].num < 145) a++;
+  CHECK(a < nshot && lv_video_ended(V), "sent to 5.0 s: at %d ms, on picture %d, ended %d", (int)lv_video_pos(V), shot[nshot - 1].num, lv_video_ended(V));
+  a = nshot;
+  lv_video_seek(V, 1000); play(1);
+  CHECK(abs(shot[nshot - 1].num - 59) < 6 && !look(a + 25, nshot).back, "back to 1.0 s: on picture %d a second later", shot[nshot - 1].num);
+  close_it();
+  kept_end();
+}
+static void t_ready_locked(void) { // (a vault's own, encrypted: what's made of it is too, with the same key)
+  static uint8_t key[32] = {5, 4, 3, 2, 1};
+  char at[600];
+  size_t n;
+  int locked = 0;
+  kept_begin();
+  uint8_t *all = lv_read_all(media("big.mkv"), NULL, &n);
+  snprintf(at, sizeof at, "%s-locked.mkv", kept_dir);
+  CHECK(all && lv_write_all(at, key, all, n) == 0, "the encrypted one couldn't be made");
+  free(all);
+  for (int k = 0; k < 2; k++) {
+    fps = 30; nshot = nheard = 0; room_was = room[1];
+    V = lv_video_open(at, key, 0);
+    CHECK(V && (V->maker == NULL) == k, "the encrypted one: %s", V ? k ? "made twice" : "not made ready" : "not opened");
+    if (!V) break;
+    CHECK(kept_files(NULL, &locked) == 1 && locked, "what's made of an encrypted one can be read by anyone");
+    play(k ? 3 : 14); smooth(first_shot(0) + 6, first_shot(0) + 150, 3, "encrypted");
+    close_it();
+  }
+  remove(at);
+  kept_end();
+}
+static void t_ready_comes(void) { // (while it's still coming; and where nothing that's looked at may stay)
+  for (int k = 0; k < 2; k++) {
+    int locked = 0;
+    kept_begin();
+    lv_video_secret = k;
+    dl.asks = 0.2; grow_name = 77;
+    if (!grow_it("big.mkv", 30, 6, 1.5, 0, 0)) break;
+    CHECK(V->maker != NULL, "%s: not made ready", k ? "secret" : "coming");
+    CHECK(kept_files(NULL, &locked) == 1 && locked == k, "%s: encrypted %d", k ? "secret" : "coming", locked);
+    play(16);
+    CHECK(lv_video_ended(V) && shot[nshot - 1].num == 179, "%s: ended on picture %d", k ? "secret" : "coming", shot[nshot - 1].num);
+    smooth(first_shot(0) + 6, first_shot(0) + 330, 3, k ? "secret" : "coming");
+    grow_end();
+    CHECK(kept_gone() && kept_files(NULL, NULL) == !k, "%s: %d files kept", k ? "secret" : "coming", kept_files(NULL, NULL));
+    kept_end();
+  }
+  lv_video_secret = 0; grow_name = 0;
+}
+// (whoever asked for it no longer wants it: at once, whatever it's at, and nothing's left behind)
+static volatile int64_t unwant_at;
+static void *unwant_main(void *p) { sleep_until(unwant_at); lv_video_unwanted(1); return NULL; }
+static void t_ready_unwanted(void) {
+  kept_begin();
+  static const int after[] = {30, 400, 900, 1500, 1700, 1900, 2100, 2300, 2600, 3200};
+  for (int k = 0; k < 10; k++) {
+    pthread_t th;
+    unwant_at = vtime + after[k] * 1000;
+    pthread_create(&th, NULL, unwant_main, NULL);
+    room_was = room[1];
+    V = lv_video_open(media("big.mkv"), NULL, 0);
+    const int64_t took = vtime - unwant_at;
+    CHECK(took < 700000, "unwanted after %d ms: %d ms more", after[k], (int)(took / 1000));
+    if (!V) CHECK(!lv_video_reap() || kept_gone(), "unwanted after %d ms: its threads stay", after[k]);
+    while (vtime < unwant_at) sleep_us(10000);
+    sleep_us(100000);
+    pthread_join(th, NULL);
+    if (V) close_it();
+    lv_video_unwanted(0);
+    lv_video_pool_trim();
+    CHECK(kept_gone() && !kept_files(NULL, NULL), "unwanted after %d ms: %d files left", after[k], kept_files(NULL, NULL));
+    CHECK(!nthreads && room[1] == room_was, "unwanted after %d ms: %d threads, %d KB left", after[k], nthreads, (room_was - room[1]) / 1024);
+  }
+  kept_end();
+}
+static void t_ready_full(void) { // (no room on the card, or none halfway: as it is, or as far as it got; nothing hangs)
+  kept_begin();
+  card_free = 50 << 20;
+  if (open_it("big.mkv", 30, 0)) { CHECK(!V->maker, "made ready with no room for it"); play(3); close_it(); }
+  card_free = 4000000000ll;
+  for (int k = 0; k < 3; k++) {
+    card_takes = k * 60000;
+    V = NULL;
+    fps = 30; nshot = nheard = 0; room_was = room[1];
+    V = lv_video_open(media("big.mkv"), NULL, k == 2);
+    CHECK(V != NULL, "the card's full after %d KB: not opened", k * 60);
+    if (V) { play(8); CHECK(first_shot(0) < nshot, "the card's full after %d KB: nothing shown", k * 60); close_it(); }
+    CHECK(kept_gone() && !kept_files(NULL, NULL), "the card's full after %d KB: %d files left", k * 60, kept_files(NULL, NULL));
+  }
+  card_takes = -1;
+  kept_end();
+}
+static void t_ready_forget(void) { // (a deleted video: what was made of it goes too, as soon as no player has it open. And what a crash left half made goes before the next)
+  char cmd[1200];
+  kept_begin();
+  snprintf(cmd, sizeof cmd, "mkdir -p %s/00 && echo half > %s/00/0123456789abcdef.part.mkv && echo half > %s/00/1123456789abcdef.now.mkv", kept_dir, kept_dir, kept_dir);
+  CHECK(!system(cmd) && kept_files(NULL, NULL) == 2, "no halves put there");
+  if (!open_it("big.mkv", 30, 0)) { kept_end(); return; }
+  CHECK(kept_files(NULL, NULL) == 1, "%d files as the first is made", kept_files(NULL, NULL));
+  while (lv_video_making(V) && nshot < 1200) screen_goes_by();
+  play(8);
+  close_it();
+  CHECK(kept_gone() && kept_files(NULL, NULL) == 1, "%d kept", kept_files(NULL, NULL));
+  if (open_it("big.mkv", 30, 0)) {
+    CHECK(!V->maker, "made again");
+    play(1);
+    lv_video_forget(media("big.mkv"));
+    lv_video_forget(media("four.mkv")); // (nothing was made of that)
+    play(1);
+    CHECK(kept_files(NULL, NULL) == 1, "gone while it plays");
+    close_it();
+    CHECK(kept_gone() && !kept_files(NULL, NULL), "%d left of one that was deleted", kept_files(NULL, NULL));
+  }
+  kept_end();
+}
+static void t_why(void) { // (one that can't be played: why, and whether it never will)
+  char dir[200], cmd[1200], f[300];
+  int ever = -1;
+  snprintf(dir, sizeof dir, "/tmp/player-why-%d", (int)getpid());
+  snprintf(cmd, sizeof cmd, "mkdir %s && cd %s && head -c 200000 /dev/urandom > noise.mkv && cp noise.mkv noise.mp4 && : > empty.webm && sed 's#V_VP9#V_XP9#' '%s' > kind.mkv", dir, dir, media("four.mkv"));
+  CHECK(!system(cmd), "no such files made");
+  static const struct { const char *f, *why; int ever; } y[] = {{"noise.mkv", "damaged", 0}, {"noise.mp4", "damaged", 0}, {"empty.webm", "damaged", 0}, {"kind.mkv", "a kind the app doesn't know", 1}, {"none.mkv", "", 0}};
+  for (int k = 0; k < 5; k++) {
+    snprintf(f, sizeof f, "%s/%s", dir, y[k].f);
+    LvVideo *v = lv_video_open(f, NULL, 0);
+    const char *why = lv_video_why(&ever);
+    CHECK(!v && strstr(why, y[k].why) && ever == y[k].ever, "%s: %s '%s', never %d", y[k].f, v ? "plays?" : "said", why, ever);
+    if (v) lv_video_close(v);
+  }
+  if (open_it("four.mkv", 30, 0)) { CHECK(!lv_video_why(&ever)[0] && !ever, "one that plays: '%s'", lv_video_why(NULL)); play(1); close_it(); }
+  snprintf(cmd, sizeof cmd, "rm -r /tmp/player-why-%d", (int)getpid());
+  if (system(cmd)) {}
+}
+
 const struct { const char *name; void (*f)(void); } tests[] = { // (the longest first)
+  {"kinds", t_kinds}, {"halved", t_halved}, {"sixty_soft", t_sixty_soft}, {"ready", t_ready}, {"ready_skips", t_ready_skips}, {"ready_locked", t_ready_locked}, {"ready_comes", t_ready_comes},
+  {"ready_unwanted", t_ready_unwanted}, {"ready_full", t_ready_full}, {"ready_forget", t_ready_forget}, {"why", t_why},
   {"sys_skips", t_sys_skips}, {"sys_grow", t_sys_grow}, {"sys_offline", t_sys_offline},
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},

@@ -7,6 +7,7 @@
 // bars) and in the sound: so what's on the screen is checked against what's heard then.
 #define _GNU_SOURCE
 #include "../src/core/lvcrypt.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
@@ -65,6 +66,8 @@ static int sim_cond_wait(pthread_cond_t *c, pthread_mutex_t *m) {
   pthread_mutex_unlock(&G);
   return pthread_mutex_lock(m);
 }
+// (for a time at most: woken before that or not, whoever waits looks again)
+static int sim_cond_timedwait(pthread_cond_t *c, pthread_mutex_t *m, const struct timespec *t) { pthread_mutex_unlock(m); sleep_us(5000); return pthread_mutex_lock(m); }
 static int sim_cond_broadcast(pthread_cond_t *c) {
   pthread_mutex_lock(&G);
   for (Wait **p = &waits; *p;) {
@@ -106,6 +109,11 @@ static int64_t dec_us = 7000, dec_key_us = 15000, soft_us = 9000; // (a picture 
 static double nolf_as = 1;                     // (how much of that it takes with its edges not smoothed)
 static volatile double beside = 1;             // (and how much longer with a download beside it)
 static int room[4] = {0, 60 << 20, 26 << 20, 40 << 20}; // (memory left: of video, of main memory in one piece, of main memory)
+#define ROOM(type) room[(type) == SCE_KERNEL_MEMBLOCK_TYPE_USER_RW ? 3 : (type)]
+static int64_t make_us = 9000, code_us = 9000; // (a video made ready first: a picture decoded for that, and put down again)
+static volatile int made_now;                  // (pictures made ready)
+static int64_t card_free = 4000000000ll;       // (room on the card)
+static int64_t card_takes = -1;                // (so much more can be written to it, whatever it says; -1: all there is)
 static int hw_times = 1;                       // (the time the hardware puts on its pictures: 1 each one's own, 0 none, 2 the one of what was sent last)
 static int hw_sent;                            // (it hands each picture over as soon as it's decoded, not in the order they're shown)
 static int hw_mute;                            // (and nothing at all of the greys it's tried on: avc_steps.h)
@@ -123,10 +131,15 @@ static size_t sim_read_at(LvFile *lf, uint64_t off, void *buf, size_t n) {
   sleep_us(card_us + (int64_t)got / card_rate);
   return got;
 }
+static int64_t easy_us;                        // (a made ready one's picture decoded, where that's not as much as any other's: MPEG-4)
 static int sim_send_packet(AVCodecContext *c, const AVPacket *p) {
-  if (c->codec_type == AVMEDIA_TYPE_VIDEO && p) sleep_us((int64_t)((double)soft_us * beside * (c->skip_loop_filter >= AVDISCARD_ALL ? nolf_as : 1)));
+  const int64_t us = easy_us && c->codec_id == AV_CODEC_ID_MPEG4 ? easy_us : soft_us;
+  if (c->codec_type == AVMEDIA_TYPE_VIDEO && p) sleep_us((int64_t)((double)us * beside * (c->skip_loop_filter >= AVDISCARD_ALL ? nolf_as : 1)));
   return avcodec_send_packet(c, p);
 }
+static int sim_make_packet(AVCodecContext *c, const AVPacket *p) { if (p) sleep_us(make_us); return avcodec_send_packet(c, p); }
+static int sim_make_frame(AVCodecContext *c, const AVFrame *f) { if (f) { sleep_us(code_us); made_now++; } return avcodec_send_frame(c, f); }
+#define pthread_cond_timedwait sim_cond_timedwait
 #define pthread_cond_wait sim_cond_wait
 #define pthread_cond_broadcast sim_cond_broadcast
 #define pthread_cond_init sim_cond_init
@@ -142,6 +155,20 @@ static double fps;
 #define V_wide 338 // (the pictures of the films it's tried on)
 #include "../src/media/video.c"
 #undef avcodec_send_packet
+#undef LOG
+#undef HEAD
+#define avcodec_send_packet sim_make_packet
+#define avcodec_send_frame sim_make_frame
+#define now_us ready_now_us // (both have some of a kind)
+#define tell ready_tell
+#define MS READY_MS
+#include "../src/media/ready.c"
+#undef avcodec_send_packet
+#undef avcodec_send_frame
+#undef now_us
+#undef tell
+#undef MS
+#undef MOST
 #undef lv_read_at
 
 uint64_t sceKernelGetProcessTimeWide(void) { return (uint64_t)vtime; }
@@ -182,12 +209,12 @@ static struct { uint8_t *p; int size, type, mapped; } blocks[24];
 static int nblocks;
 SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) {
   CHECK(size % (type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW ? 1u << 20 : type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 1u << 18 : 4096u) == 0, "a block of %u bytes", size);
-  if (room[type] < (int)size) return -1;
-  for (int k = 1; k < 24; k++) if (!blocks[k].p) { room[type] -= (int)size; blocks[k].p = malloc(size); blocks[k].size = (int)size; blocks[k].type = type; nblocks++; return k; }
+  if (ROOM(type) < (int)size) return -1;
+  for (int k = 1; k < 24; k++) if (!blocks[k].p) { ROOM(type) -= (int)size; blocks[k].p = malloc(size); blocks[k].size = (int)size; blocks[k].type = type; nblocks++; return k; }
   return -1;
 }
 int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m].p; return 0; }
-int sceKernelFreeMemBlock(SceUID m) { CHECK(!blocks[m].mapped, "memory freed that the GPU still has"); room[blocks[m].type] += blocks[m].size; free(blocks[m].p); blocks[m].p = NULL; nblocks--; return 0; }
+int sceKernelFreeMemBlock(SceUID m) { CHECK(!blocks[m].mapped, "memory freed that the GPU still has"); ROOM(blocks[m].type) += blocks[m].size; free(blocks[m].p); blocks[m].p = NULL; nblocks--; return 0; }
 static int block_of(const void *p) { for (int k = 1; k < 24; k++) if (blocks[k].p && (const uint8_t *)p >= blocks[k].p && (const uint8_t *)p < blocks[k].p + blocks[k].size) return k; return 0; }
 SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { int b = block_of(p); return b ? b : -1; }
 int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = room[1]; i->size_phycont = room[2]; i->size_user = room[3]; return 0; }
@@ -197,6 +224,31 @@ int sceIoRead(SceUID f, void *buf, SceSize n) { return (int)read(f, buf, n); }
 int sceIoWrite(SceUID f, const void *buf, SceSize n) { return (int)write(f, buf, n); }
 int sceIoSyncByFd(SceUID f, int flag) { return 0; }
 int sceIoPread(SceUID f, void *buf, SceSize n, SceOff at) { int r = (int)pread(f, buf, n, at); sleep_us(card_us + r / card_rate); return r; }
+int sceIoPwrite(SceUID f, const void *buf, SceSize n, SceOff at) {
+  if (card_takes >= 0 && (card_takes -= n) < 0) { card_takes = 0; return -1; }
+  int r = (int)pwrite(f, buf, n, at);
+  sleep_us(card_us + r / card_rate);
+  return r;
+}
+int sceIoRemove(const char *path) { // (not while it's open, as on the Vita)
+  struct stat a, b;
+  char l[300];
+  int used = 0;
+  if (stat(path, &a)) return -1;
+  DIR *d = opendir("/proc/self/fd");
+  for (struct dirent *e; d && (e = readdir(d));) { snprintf(l, sizeof l, "/proc/self/fd/%s", e->d_name); used |= !stat(l, &b) && a.st_ino == b.st_ino && a.st_dev == b.st_dev; }
+  if (d) closedir(d);
+  return used ? -1 : unlink(path);
+}
+int sceIoRename(const char *from, const char *to) { return access(to, F_OK) ? rename(from, to) : -1; } // (never over another)
+int sceIoMkdir(const char *path, int mode) { return mkdir(path, 0700); }
+int sceIoGetstat(const char *path, SceIoStat *st) { struct stat s; if (stat(path, &s)) return -1; memset(st, 0, sizeof *st); st->st_size = s.st_size; return 0; }
+int sceIoDevctl(const char *dev, unsigned cmd, const void *in, int inlen, void *out, int outlen) { ((SceIoDevInfo *)out)->free_size = card_free; return 0; }
+static DIR *folder[8];
+SceUID sceIoDopen(const char *path) { for (int k = 1; k < 8; k++) if (!folder[k]) return (folder[k] = opendir(path)) ? k : -1; return -1; }
+int sceIoDread(SceUID d, SceIoDirent *e) { struct dirent *f = readdir(folder[d]); if (f) snprintf(e->d_name, sizeof e->d_name, "%s", f->d_name); return f != NULL; }
+int sceIoDclose(SceUID d) { closedir(folder[d]); folder[d] = NULL; return 0; }
+int sceIoRmdir(const char *path) { return -1; }
 int sceSysmoduleLoadModule(int m) { return 0; }
 
 void vita2d_wait_rendering_done(void) {}
@@ -633,14 +685,15 @@ static void *down_main(void *p) {
   return NULL;
 }
 static pthread_t dl_thread;
-static int unwanted; // (it's not to open)
+static int no_opening; // (it's not to open)
 static int by_system; // (by the system's player)
+static uint64_t grow_name; // (what a made ready one of it is kept by; 0: none is made)
 // (speed: of the download, times as fast as it plays; head: bytes there before it's opened)
 static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
   size_t n;
   snprintf(dl.from, sizeof dl.from, "%s", media(name));
   dl.all = lv_read_all(dl.from, NULL, &n);
-  dl.g = (LvGrow){.total = (int64_t)n, .whole = dl.whole, .again = dl.g.again, .read = dl_read, .wait = dl_wait, .wake = dl_wake, .jump = dl_jump, .reach = dl_reach, .here = dl_here, .lead = -1};
+  dl.g = (LvGrow){.total = (int64_t)n, .name = grow_name, .whole = dl.whole, .again = dl.g.again, .read = dl_read, .wait = dl_wait, .wake = dl_wake, .jump = dl_jump, .reach = dl_reach, .here = dl_here, .lead = -1};
   dl.n = dl.jumps = dl.woken = 0;
   dl.rate = (double)n / secs * speed;
   dl.quit = dl.over = 0;
@@ -651,7 +704,7 @@ static int grow_it(const char *name, double f, double secs, double speed, int64_
   room_was = room[1];
   V = lv_video_open_growing(dl.from, &dl.g, loop, by_system); // (its file's opened, and read by dl_read)
   step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
-  CHECK(V != NULL || dl.fail_at > 0 || unwanted, "%s didn't open while it came", name);
+  CHECK(V != NULL || dl.fail_at > 0 || no_opening, "%s didn't open while it came", name);
   return V != NULL;
 }
 static void grow_end(void) {

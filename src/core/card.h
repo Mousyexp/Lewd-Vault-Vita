@@ -16,8 +16,17 @@ typedef void (*LvRest)(int ms); // (waits: ms at least)
 
 // The copies kept: up to `most` bytes (as the card counts them) in `parts` folders in `dir`, whose own
 // folder is there already
-typedef struct { const char *dir; int parts; int64_t most; } LvKeep;
-uint64_t lv_keep_name(const char *a, const char *b, const char *c); // (one name for the three; NULL: nothing)
+typedef struct LvKeep { const char *dir; int parts; int64_t most; } LvKeep;
+// (one name for the three; NULL: nothing)
+static inline uint64_t lv_keep_name(const char *a, const char *b, const char *c) {
+  const char *of[3] = {a, b, c};
+  uint64_t h = 1469598103934665603ull;
+  for (int k = 0; k < 3; k++) {
+    for (const char *s = of[k]; s && *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
+    h = (h ^ 0x100) * 1099511628211ull; // (where one ends and the next begins)
+  }
+  return h;
+}
 void lv_keep_path(const LvKeep *k, uint64_t name, const char *end, char *out, size_t cap);
 void lv_keep_folder(const LvKeep *k, uint64_t name); // (made, for a file going there)
 int lv_keep_trim(const LvKeep *k, LvRest rest);      // (how many files went)

@@ -18,15 +18,6 @@ static int next_in(SceUID d, SceIoDirent *e) {
 }
 
 // ---------- the copies kept ----------
-uint64_t lv_keep_name(const char *a, const char *b, const char *c) {
-  const char *of[3] = {a, b, c};
-  uint64_t h = 1469598103934665603ull;
-  for (int k = 0; k < 3; k++) {
-    for (const char *s = of[k]; s && *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ull;
-    h = (h ^ 0x100) * 1099511628211ull; // (where one ends and the next begins)
-  }
-  return h;
-}
 void lv_keep_path(const LvKeep *k, uint64_t name, const char *end, char *out, size_t cap) {
   snprintf(out, cap, "%s/%02x/%016llx%s", k->dir, (unsigned)(name % (unsigned)k->parts), (unsigned long long)name, end ? end : "");
 }

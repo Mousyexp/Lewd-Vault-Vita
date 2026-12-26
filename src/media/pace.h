@@ -123,6 +123,7 @@ typedef struct {
   double load, busy; int64_t t0; int in; // (the decoder's time against the video's; this stretch's, from t0 on)
   int64_t top; int itop;  // (the latest shown of those that came, and which one it is, counted from the start)
   int show, from;         // (which of two is shown, the even or the odd ones; up to `from` it was the others)
+  double ease;            // (the caller's: what would be left of that time by easing the decoder first, 0 to 1; 0: there's no such way)
 } LvThin;
 enum { LV_SHOW, LV_LEAVE_OUT, LV_UNSEEN }; // (what's done with one. LV_UNSEEN: decoded, not shown)
 #define LV_THIN_STAY 8000000
@@ -179,7 +180,7 @@ static inline void lv_thin_look(LvThin *t, int64_t now, int64_t ms, double speed
     t->load = t->busy / (lasts * 100.0 / speed);
     t->t0 = t->top; t->busy = 0; t->in = 0;
   }
-  const double each = t->step * 100.0 / speed, all = lv_thin_all(t);
+  const double each = t->step * 100.0 / speed, all = lv_thin_all(t) * (t->ease > 0 ? t->ease : 1);
   if (t->n < 24 || each <= 0 || all <= 0) return;
   const int behind = more && lead < each * 1.5;
   int by = t->by;
@@ -191,4 +192,37 @@ static inline void lv_thin_look(LvThin *t, int64_t now, int64_t ms, double speed
   if (by > t->by && t->at) t->stay = now - t->at < 20000000 ? (t->stay < 75000000 ? t->stay * 4 : 300000000) : LV_THIN_STAY;
   if (by == 1 && !t->by) { t->show = t->odd <= 0.5; t->from = -1; }
   t->by = by; t->at = now;
+}
+
+// ---------- and one that can't, whatever's left out ----------
+// Some videos are more than a Vita can decode in time: 4K, 1440p of sixty pictures a second, HEVC in full HD. Those
+// are made ready first (ready.h): decoded once, as fast as that goes, each picture made as big as the screen shows it,
+// and put down again as something that's played easily. That's waited for, once, so it's done where it's worth it.
+typedef struct {
+  double px, step;      // (how many pixels a picture has; from one to the next, ms)
+  double each, eased;   // (how long one takes to decode, all told, ms; and what's left of that without the smoothing of its blocks' edges, 0 to 1)
+  double share;         // (how many of them none is decoded from, 0 to 1)
+  double dur;           // (how long it is, ms)
+} LvLoad;
+#define LV_SCREENFUL (960 * 544)
+// (what decoding takes of what it takes in full, with so many of all the pictures left out that none is decoded from:
+//  one of those takes three quarters of what another does)
+static inline double lv_load_without(const LvLoad *l, double out) { return 1 - 0.75 * out / (1 - 0.25 * l->share); }
+// (made ready, half: every other one of them: from one picture to the next, ms. It's decoded on all cores; made smaller;
+//  and put down on one of them, beside the decoding of the next)
+static inline double lv_load_make(const LvLoad *l, int half) {
+  const double small = l->px < LV_SCREENFUL ? l->px : LV_SCREENFUL, out = half ? l->share < 0.5 ? l->share : 0.5 : 0;
+  return l->each * (l->px >= LV_SCREENFUL * 3.0 ? l->eased : 1) * lv_load_without(l, out) + (l->px * 1.2e-6 + small * 85e-6) * (half ? 0.5 : 1);
+}
+// (sixty a second and more: every other one is as smooth on a Vita as most videos are, where all of them would take
+//  long. Sooner so where the others needn't be decoded, which is half the work)
+static inline int lv_load_half(const LvLoad *l) { return l->step > 0 && l->step < 21 && l->dur / l->step * lv_load_make(l, 0) > (l->share > 0.3 ? 30000 : 90000); }
+static inline double lv_load_wait(const LvLoad *l) { const double w = l->dur / l->step * lv_load_make(l, lv_load_half(l)) - l->dur; return w > 0 ? w : 0; } // (before it plays, about; ms)
+// 1: it's made ready; 0: it's played as it is
+static inline int lv_load_ready(const LvLoad *l) {
+  const double e = l->each * l->eased, wait = l->step > 0 && l->dur > 0 ? lv_load_wait(l) : 0;
+  if (l->step <= 0 || l->dur <= 0 || e <= l->step * 0.9) return 0;
+  if (l->step < 21 && l->share > 0.3 && e * lv_load_without(l, l->share < 0.5 ? l->share : 0.5) <= l->step * 0.9) return 0; // (thirty even ones a second: LvThin)
+  // (a long one is played as it is, with fewer pictures, where there are some that can be left out and enough are left)
+  return wait <= (l->share < 0.1 || e * lv_load_without(l, l->share) * 0.35 > l->step ? 360000 : 90000);
 }

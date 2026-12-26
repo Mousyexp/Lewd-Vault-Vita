@@ -1565,7 +1565,9 @@ int lv_vault_save_index(LvVault *v) {
 
 int lv_delete_for_good; // (1: a deleted item's files are removed, not kept in _trash)
 volatile unsigned lv_trashed;
+void (*lv_trash_first)(const char *path);
 int lv_trash(const char *root, const char *path, int for_good) {
+  if (lv_trash_first) lv_trash_first(path);
   if (!path || !path[0]) return 0;
   struct stat st;
   if (stat(path, &st) != 0) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;

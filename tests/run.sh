@@ -67,7 +67,7 @@ build blocks src/media/blocks.c && "$out-blocks"
 build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
 if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h; then
-  build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c src/media/vmem.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lpthread
+  build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c src/core/card.c src/media/bigmem.c src/media/vmem.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lpthread
   d=$(mktemp -d); sh tests/player_media.sh "$d"
   # (what FFmpeg says of a download broken off is no news)
   r=0; "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }

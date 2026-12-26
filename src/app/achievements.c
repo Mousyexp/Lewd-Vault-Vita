@@ -456,7 +456,7 @@ static void open_vault(const char *path_in) {
   pthread_mutex_lock(&vmx);
   if (strcmp(last, path)) { vault_no++; snprintf(last, sizeof last, "%s", path); }
   lv_vault_name(&vault, path, vault_locked(path));
-  no_traces = vault.untraceable;
+  no_traces = lv_video_secret = vault.untraceable;
   pthread_mutex_unlock(&vmx);
   if (!decoy_session) {
     snprintf(cfg.vault, sizeof cfg.vault, "%s", path);

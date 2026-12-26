@@ -103,21 +103,27 @@ static void draw_viewer(void) {
   //     fading slideshow, the one before until this one is ready) ---
   vita2d_texture *t = NULL;
   int is_frame = 0;
-  if (vid && !vid_clip && lv_video_failed(vid) && it->path) {
-    // (the hardware turned its picture down: the same file again through the system player, once)
-    static int rescued = -1;
-    if (rescued != shown[vk]) {
-      rescued = shown[vk];
+  static char vno[200]; static unsigned vno_of; // (none can play it, and why)
+  if (vno_of != show_no) { vno_of = show_no; vno[0] = 0; }
+  if (vid) { t = lv_video_frame(vid); is_frame = t != NULL; }
+  const int blind = vc_blind(vid_clip ? NULL : vid, is_frame);
+  if (vid && !vid_clip && it->path && (blind || lv_video_failed(vid))) {
+    // (no picture of it comes: the same file again, played another way, while there is one)
+    const int how = vc_other_way(vid);
+    if (how >= 0) {
       if (lv_video_pos(vid) > 10000) resume_to = (int64_t)lv_video_pos(vid); // (on from here)
       video_close_later(vid);
-      vid = NULL;
-      vopen_sys_next = 1; // (opened on the closer's thread, as any video: never on this one)
-      video_open_async(it->path, NULL, 1);
+      vid = NULL; t = NULL; is_frame = 0;
+      char clip[800];
+      const int has_clip = how != OPEN_SYS && lv_clip_name(&vault, it, clip, sizeof clip);
+      vopen_how_next = how; // (opened on the closer's thread, as any video: never on this one)
+      if (how || has_clip) video_open_async(how ? it->path : NULL, has_clip ? clip : NULL, 1);
+      else { vopen_how_next = 0; video_open_cancel(); vopen_fail_gen = vopen_gen; }
     }
   }
-  if (vid) { t = lv_video_frame(vid); is_frame = t != NULL; }
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
   int no_open = is_video(it) && !vid && !vopen_ready && vopen_fail_gen == vopen_gen; // (no player takes it: said, not a spinner for good)
+  if (no_open && !vno[0]) vc_cant(vno, sizeof vno, "");
   if (!t) t = big_item == shown[vk] ? big_tex : NULL;
   if (!t && xfade_wanted && big_tex && big_item >= 0 && !vid) t = big_tex;
   if (!t) t = th_now;
@@ -212,13 +218,12 @@ static void draw_viewer(void) {
     if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
   } else {
     lfly.phase = FLY_NONE; lfly.was = (Place){0};
-    if (big_failed || no_open) text_center(W / 2, avail_h / 2, DIM, 18, it->path ? "This file can't be shown on the Vita" : "This file isn't on the memory card");
+    if (no_open || (big_failed && !is_video(it))) text_center(W / 2, avail_h / 2, DIM, 18, !it->path ? "This file isn't on the memory card" : no_open ? vno : "This file can't be shown on the Vita");
     else spinner(W / 2, avail_h / 2, 24);
   }
-  if (vid && !vid_clip && !is_frame) no_picture_note(vid);
   if (vid && !vid_clip && vc_dim > 0.01f) vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(255 * vc_dim))); // (dimmed by a drag on the left)
   if (t && (!it->path || no_open)) // (over the filmstrip, while that's there)
-    text_center(W / 2, avail_h - 30 - (nshown > 1 && !slideshow ? 72 * cv_01(view_chrome.x) * cv_01(1 - details_y * 4) : 0), ACC2, 16, it->path ? "The Vita can't play this video" : "This file isn't on the memory card (only its thumbnail)");
+    text_center(W / 2, avail_h - 30 - (nshown > 1 && !slideshow ? 72 * cv_01(view_chrome.x) * cv_01(1 - details_y * 4) : 0), ACC2, 16, it->path ? vno : "This file isn't on the memory card (only its thumbnail)");
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   // (only once it's been a moment: one that's there at once never shows it)
   static unsigned waits_from;
@@ -541,7 +546,11 @@ static void draw_viewer(void) {
     if (ha > 0) text_center(W / 2, H - 52, with_alpha(DIM, ha), 13, hint);
   }
 
-  if (vid && !vid_clip && is_frame && lv_video_buffering(vid)) dot_ring(W / 2, avail_h / 2, 26, 8); // (a seek taking a moment)
+  { // (a seek taking a moment, or it's being made ready)
+    LvVideo *v = vid_clip ? NULL : vid;
+    const int seen = v && (is_frame || lv_video_making(v));
+    vc_waits_draw(v, seen && lv_video_buffering(v), seen, avail_h / 2, NULL);
+  }
   if (vid && !vid_clip) vctl_flash_draw();
   // --- the filmstrip: the ones either side, to jump to (with the controls; not over a video's bar) ---
   // (a video: the strip rides higher, over its title and bar, sliding up and back down as it goes. It goes along with

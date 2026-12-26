@@ -44,12 +44,12 @@ jobs:
       - name: Vault core, player and download tests
         timeout-minutes: 10
         run: sh tests/run.sh
-      # the app's own FFmpeg (VitaSDK's version and options, with the MP4 reader added: MP4s then play
-      # through FFmpeg and the Vita's H.264 hardware); built once, kept between runs
+      # the app's own FFmpeg (VitaSDK's version and options, with the MP4 reader and the other kinds of
+      # video added: MP4s then play through FFmpeg and the Vita's H.264 hardware); built once, kept between runs
       - uses: actions/cache@v4
         with:
           path: deps/ffmpeg
-          key: vita-ffmpeg-${{ hashFiles('tools/build-ffmpeg.sh') }}
+          key: vita-ffmpeg-${{ hashFiles('tools/build-ffmpeg.sh', 'tools/build-dav1d.sh') }}
       - name: Build the app's FFmpeg
         run: |
           docker run --rm -v "$PWD":/w -w /w vitasdk/vitasdk:latest \

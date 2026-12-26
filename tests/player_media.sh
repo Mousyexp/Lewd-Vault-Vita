@@ -54,3 +54,27 @@ wait
 f -f lavfi -i "$(pic 30 4 720:1280)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/up720.mov" &
 f -f lavfi -i "$(pic 60 16 416:240)" -f lavfi -i "$(snd 16)" -c:v libx264 -preset veryfast -bf 3 -x264-params scenecut=0:b-adapt=0:b-pyramid=normal -g 120 $pcm "$d/sixty.mov" &
 wait
+# (in software: sixty a second, with none that could be left out; bigger than any frame of the player's; and the other
+#  kinds of video there are, those this ffmpeg can make)
+f -f lavfi -i "$(pic 60 8 416:240)" -f lavfi -i "$(snd 8)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 120 $pcm "$d/v60.mkv" &
+f -f lavfi -i "$(pic 30 3 2560:1440)" -f lavfi -i "$(snd 3)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -b:v 1M -g 60 $pcm "$d/four.mkv" &
+has() { ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " $1 "; }
+kind() { n=$1; c=$2; shift 2; ! has $c || f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(beep 48000)" -t 4 -c:v $c "$@" "$d/$n"; }
+wait
+kind hevc.mp4 libx265 -preset ultrafast -x265-params log-level=error:keyint=60 -tag:v hvc1 -c:a aac &
+kind av1.webm libsvtav1 -preset 12 -g 60 -svtav1-params film-grain=0 -c:a libopus 2>/dev/null &
+kind ms.avi msmpeg4v2 -q:v 4 -g 60 -c:a mp2 &
+kind wm.mkv wmv2 -q:v 4 -g 60 -c:a wmav2 &
+wait
+kind m2.mkv mpeg2video -q:v 4 -bf 2 -g 30 -c:a mp2 &
+kind flv.mkv flv -q:v 4 -g 60 -c:a aac &
+kind mj.avi mjpeg -q:v 4 -c:a pcm_s16le &
+kind h263.mkv h263 -s 352x288 -q:v 4 -g 60 -c:a aac &
+wait
+# (and the older files, whose header doesn't say what's in them)
+kind flv.flv flv -q:v 4 -g 60 -c:a aac &
+kind mpeg.mpg mpeg1video -q:v 4 -bf 2 -g 30 -c:a mp2 &
+kind wm.wmv wmv2 -q:v 4 -g 60 -c:a wmav2 &
+f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(snd 4)" $x264 -g 60 -c:a aac "$d/h264.ts" &
+wait
+f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(snd 4)" $x264 -g 60 -c:a aac "$d/h264.flv"

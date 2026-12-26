@@ -1145,7 +1145,7 @@ static int wv_back = S_WEB;  // (where the full view goes back to: the grid, or 
 static vita2d_texture *wv_tex;
 static Stage wv_in; static int wv_in_fine; // (it, or its copy at another size (wfine), on its way into its texture)
 static int wv_tex_post = -1, wv_loading, wv_failed;
-static char wv_err[96];
+static char wv_err[200];
 static uint8_t *wv_raw;      // the sample's bytes (for a save)
 static size_t wv_rawn;
 static int wv_raw_post = -1;
@@ -1162,7 +1162,7 @@ static LvGrow *wv_stream; // (the player's download)
 //  yet, 1 as it comes, 2 with all of it here, 3 the system player)
 static LvGrow *wv_grow;
 static char wv_path[160];
-static int wv_asked;
+static int wv_asked, wv_how; // (wv_how: another way than the usual (viewer.c, OPEN_...), where that one failed)
 static int wv_dir = 1; // (which way the last swipe went: the next picture that way is fetched ahead)
 static float wzoom = 1, wpan_x, wpan_y;
 static int wdetails;
@@ -1354,6 +1354,7 @@ static void wv_show(int k) {
   wv_drop();
   wv_dir = k == wv - 1 ? -1 : 1;
   wv = (k % nposts + nposts) % nposts;
+  wv_how = 0; show_no++;
   wzoom = 1; wpan_x = wpan_y = 0;
   page_rest(&wmove);
   memset(&wv_broke, 0, sizeof wv_broke);
@@ -4541,13 +4542,15 @@ static int wv_similar(const LvPost *p) {
   say(m);
   return 1;
 }
+static void wv_cant(void) { vc_cant(wv_err, sizeof wv_err, " (it can still be saved)"); }
 // The video's player: asked for as soon as any of its file is here, and opened on the closer's thread,
 // where it waits for what it needs. One that didn't open as it came (its index is still to come, and the
 // site doesn't send parts of files) is tried once more when all of it is here, before it's given up.
 static void wv_video_ask(void) {
-  int failed = vopen_fail_gen == vopen_gen && vopen_fail_web; // (the last one asked for)
+  int failed = vopen_fail_gen == vopen_gen && vopen_fail_web, never = 0; // (the last one asked for)
   if (wv_err[0] || (wv_asked && !failed)) return;
-  if (wv_asked >= 2) { snprintf(wv_err, sizeof wv_err, "This video can't be played on the Vita (it can still be saved)"); return; }
+  if (wv_asked) lv_video_why(&never);
+  if (wv_asked >= 2 || never) { wv_cant(); return; }
   char path[sizeof wv_path];
   LvGrow *g = lv_stream_look(wres_key(&posts[wv]), path, sizeof path);
   if (!g) return;
@@ -4560,7 +4563,7 @@ static void wv_video_ask(void) {
   wv_grow = g;
   snprintf(wv_path, sizeof wv_path, "%s", path);
   wv_asked = all ? 2 : 1;
-  web_video_open_async(wv_path, g, !wv_is_long(), wv, 0);
+  web_video_open_async(wv_path, g, !wv_is_long(), wv, wv_how);
 }
 // The Save pill: big, at the foot on the right, always there for a picture or a GIF (its own ✕□ too),
 // dimmer while the controls are hidden. Not for an episode (its ♥ Favorite and ↓ Offline) or a video
@@ -4689,25 +4692,6 @@ static void draw_webview(void) {
   zoom_run(&wmove, &wzoom, &wpan_x, &wpan_y, in.touching);
   vita2d_texture *t = NULL;
   int is_frame = 0;
-  // (one that can't go on: on from there in the system's player. That one, stuck where the network left it: opened
-  //  anew. And if it can't even begin, nothing here plays it)
-  if (wv_vid && lv_video_failed(wv_vid)) {
-    static int rescued = -1; static unsigned rescued_gen, rescued_at;
-    const int64_t at = (int64_t)lv_video_pos(wv_vid);
-    if (rescued != wv || rescued_gen != wgen || (at > 0 && now_at() - rescued_at > 300)) {
-      rescued = wv; rescued_gen = wgen; rescued_at = now_at();
-      vid_trail("the player stalled (pos %lld ms): the system player instead", (long long)at);
-      wres_note(wres_key(p), at, lv_video_duration(wv_vid));
-      ep_watched(wv, at, lv_video_duration(wv_vid));
-      video_close_later(wv_vid); wv_vid = NULL;
-      wv_asked = 3;
-      wv_on_from = at > 0 ? at : -1;
-      web_video_open_async(wv_path, wv_grow, !wv_is_long(), wv, 1);
-    } else if (!at) {
-      video_close_later(wv_vid); wv_vid = NULL;
-      snprintf(wv_err, sizeof wv_err, "This video can't be played on the Vita (it can still be saved)");
-    }
-  }
   // (a clip goes round and round: if its player stopped at the end anyway (the system's player), it's
   //  opened again from the start, once it's all here)
   if (wv_vid && !wv_is_long() && !lv_video_paused(wv_vid) && lv_video_ended(wv_vid) && (!wv_stream || lv_grow_over(wv_stream))) {
@@ -4717,26 +4701,29 @@ static void draw_webview(void) {
       vid_trail("clip ended: round again");
       video_close_later(wv_vid); wv_vid = NULL;
       wv_asked = 2;
-      web_video_open_async(wv_path, wv_grow, 1, wv, 0);
+      web_video_open_async(wv_path, wv_grow, 1, wv, wv_how);
     }
   }
   if (wv_vid) { t = lv_video_frame(wv_vid); is_frame = t != NULL; }
+  // (one that can't go on, or shows nothing: on from there another way, while there is one. The system's player, stuck
+  //  where the network left it: opened anew)
+  const int blind = vc_blind(wv_vid, is_frame);
+  if (wv_vid && (blind || lv_video_failed(wv_vid))) {
+    const int64_t at = (int64_t)lv_video_pos(wv_vid);
+    const int how = vc_other_way(wv_vid);
+    if (how >= 0) {
+      vid_trail("the player stalled (pos %lld ms%s): way %d next", (long long)at, blind ? ", no picture" : "", how);
+      wres_note(wres_key(p), at, lv_video_duration(wv_vid));
+      ep_watched(wv, at, lv_video_duration(wv_vid));
+      video_close_later(wv_vid); wv_vid = NULL; t = NULL; is_frame = 0;
+      wv_asked = 3; wv_how = how;
+      wv_on_from = at > 0 ? at : -1;
+      if (how) web_video_open_async(wv_path, wv_grow, !wv_is_long(), wv, how); else wv_cant();
+    }
+  }
   int buffering = wv_vid && lv_video_buffering(wv_vid); // (a spinner over it, drawn below)
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(wv_vid); vc_fh = lv_video_height(wv_vid); vs_feed(wv_vid, t, vc_fw, vc_fh); } // (the scrub preview's: this video's, never one closed before)
   if (!t && wv_gif) t = gif_play_frame(wv_gif);
-  // (a video playing with no picture after a few seconds: say why, where it's known: the Vita's
-  //  hardware shows up to 1920 x 1088; bigger ones play only their sound)
-  {
-    static unsigned nopic_since;
-    if (wv_vid && !is_frame && lv_video_pos(wv_vid) > 0 && !lv_video_seeking(wv_vid) && !buffering) { // (not while a seek or the download is awaited: the position is where it goes then)
-      if (!nopic_since) nopic_since = frame_no;
-      if (frame_no - nopic_since > 180 && !wv_err[0]) {
-        if ((long)p->width * p->height > 1920L * 1088) snprintf(wv_err, sizeof wv_err, "This video is %d x %d: bigger than the Vita can show (1920 x 1080), so only its sound plays", p->width, p->height);
-        else snprintf(wv_err, sizeof wv_err, "The Vita can't show this video's picture (only its sound plays)");
-        LOG("video without a picture: %s %dx%d\n", p->ext, p->width, p->height);
-      }
-    } else nopic_since = 0;
-  }
   if (is_frame && p->guess && lv_video_width(wv_vid) > 0) post_sized(wv, lv_video_width(wv_vid), lv_video_height(wv_vid), 0); // (its card's shape, for when it's back there)
   // (picked up where it was left: once its length is known, and while downloading once that far is here)
   if (wv_vid && wv_resume_to >= 0 && lv_video_duration(wv_vid) > 0) {
@@ -4826,7 +4813,6 @@ static void draw_webview(void) {
     wfly.phase = FLY_NONE; wfly.was = (Place){0};
     spring(&dark, waits, 0.17f, 1, 0.004f);
   }
-  if (wv_vid && !is_frame) no_picture_note(wv_vid);
   if (dark.x > 0.01f && !is_frame) {
     GROUP(wv_por ? 0 : go, wv_por ? go : 0, 0.8f + 0.2f * dark.x, W / 2, avail_h / 2, cv_part(dark.x, 0.35f, 1));
     dot_ring(W / 2, avail_h / 2, 34, 10);
@@ -4838,11 +4824,11 @@ static void draw_webview(void) {
     static unsigned said, at; if (fresh(&said)) at = now_at();
     const float u = cv_out3(run(at, 16));
     GROUP(0, 10 * (1 - u), 1, 0, 0, u);
-    char m[160]; snprintf(m, sizeof m, "%s", wv_err);
+    char m[sizeof wv_err + 40]; snprintf(m, sizeof m, "%s", wv_err);
     if (wv_broke.in > 0) snprintf(m, sizeof m, "%s \u00b7 trying again in %d s", wv_err, wv_broke.in);
-    const float tw = text_w(15, m) + 30;
+    const float tw = fminf(W - 24, text_w(15, m) + 30);
     rrect_round(W / 2 - tw / 2, (int)avail_h - 69, tw, 28, 14, RGBA(0, 0, 0, 160)); // (on a dark plate: read on any picture)
-    text_center(W / 2, (int)avail_h - 50, ACC2, 15, m);
+    text_fit(W / 2 - tw / 2 + 15, (int)avail_h - 50, ACC2, 15, m, (int)tw - 30);
   }
 
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over it)
@@ -4952,29 +4938,11 @@ static void draw_webview(void) {
     }
   }
   wv_again();
-  { // (waiting for more of it: the ring comes up over the picture, its dots lit one after another as there's more
-    //  of what it needs, and goes as it plays on. After a second of it, how far that is)
-    static Spring hold, plate; static unsigned since; static float near_; static char w[40];
-    const int on = is_frame && buffering, at = wv_vid ? lv_video_waits(wv_vid) : -1;
-    if (!on) since = 0; else if (!since) { since = now_at(); near_ = 0; }
-    if (on && at >= 0) glide(&near_, at / 100.0f, 0.18f, 0.002f);
-    const int off = on && wv_stream && !wv_stream->done && !lv_net_online(), broke = on && !off && wv_broke.in >= 0, told = off || broke || (on && at >= 0 && frame_no - since > 72);
-    if (off) snprintf(w, sizeof w, "Waiting for Wi-Fi\u2026");
-    else if (broke && wv_broke.in) snprintf(w, sizeof w, "Trying again in %d s", wv_broke.in);
-    else if (broke) snprintf(w, sizeof w, "Trying again\u2026");
-    else if (told) snprintf(w, sizeof w, "Buffering %d%%", (int)(near_ * 100));
-    const float u = spring(&hold, on, 0.24f, 1, 0.004f), pu = spring(&plate, told, 0.24f, 0.8f, 0.004f);
-    if (u > 0.01f && is_frame) {
-      const float cy = avail_h / 2;
-      GROUP(0, 0, 0.8f + 0.2f * u, W / 2, cy, u);
-      dot_ring_part(W / 2, cy, 26, 8, near_);
-      if (pu > 0.01f) { // (on a dark plate: read on any picture)
-        const float tw = text_w(15, w) + 28;
-        GROUP(0, 8 * (1 - pu), 0.85f + 0.15f * pu, W / 2, cy + 57, cv_01(pu));
-        rrect_round(W / 2 - tw / 2, cy + 43, tw, 28, 14, RGBA(0, 0, 0, 160));
-        text_center(W / 2, cy + 62, TEXT, 15, w);
-      }
-    }
+  { // (waiting for more of it)
+    const int seen = is_frame || (wv_vid && lv_video_making(wv_vid)), on = seen && buffering, off = on && wv_stream && !wv_stream->done && !lv_net_online(), broke = on && !off && wv_broke.in >= 0;
+    char m[40];
+    if (broke && wv_broke.in) snprintf(m, sizeof m, "Trying again in %d s", wv_broke.in);
+    vc_waits_draw(wv_vid, on, seen, avail_h / 2, off ? "Waiting for Wi-Fi\u2026" : !broke ? NULL : wv_broke.in ? m : "Trying again\u2026");
   }
   const float vcu = cu * cv_01(1 - wdetails_y * 2); // (not under its details)
   if (vcu > 0.01f && wv_vid) {

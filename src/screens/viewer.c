@@ -21,6 +21,7 @@ static unsigned chrome_until;
 static LvVideo *vid;
 static int vid_item = -1, vid_clip;
 static int64_t ab_a = -1, ab_b = -1; // the A-B loop (ms; -1: not set)
+static unsigned show_no;             // (one more each time something's opened in a full view, or gone on to)
 static int64_t resume_to = -1;       // Continue watching: where to go once the video is open
 static float mo_x, mo_y;             // the slide's motion: which way it drifts (-1..1)
 static unsigned heart_at;            // (a double tap's heart, shown big for a moment)
@@ -47,7 +48,8 @@ static pthread_cond_t ccv = PTHREAD_COND_INITIALIZER;
 // ...and videos are opened there too (opening a file, reading its streams, starting its decoder: too
 // slow for the drawing thread): the full view asks, shows the thumbnail meanwhile, and takes the player
 // when it's ready, if it's still for the same picture (vopen_gen).
-static struct { char path[800], clip[800]; int loop, sys, web, post; uint8_t key[32]; int has_key, gen; LvGrow *grow; } vopen_job; // (sys: the system player only; grow: a Browser video's download, played as it comes)
+static struct { char path[800], clip[800]; int loop, how, web, post; uint8_t key[32]; int has_key, gen; LvGrow *grow; } vopen_job; // (how: as lv_video_open_as; grow: a Browser video's download, played as it comes)
+enum { OPEN_USUAL, OPEN_SYS, OPEN_SOFT, OPEN_QUICK };
 static LvGrow *vopen_on; // (the one being opened now: it can be waiting for its first bytes, until it's told to stop)
 static volatile int vopen_want, vopen_gen, vopen_ready_gen = -1, vopen_ready_clip, vopen_ready_web, vopen_ready_post = -1, vopen_fail_gen = -1, vopen_fail_web;
 static LvVideo *volatile vopen_ready;
@@ -81,13 +83,15 @@ static void *closer_main(void *arg) {
     }
     typeof(vopen_job) j = vopen_job;
     vopen_want = 0;
+    lv_video_unwanted(0);
     vopen_on = j.grow;
     if (j.grow) j.grow->stop = 0;
     pthread_mutex_unlock(&cmx);
     int clip = 0;
-    LvVideo *v = j.grow ? lv_video_open_growing(j.path, j.grow, j.loop, j.sys) : on_card(j.path) ? (j.sys ? lv_video_open_sys : lv_video_open)(j.path, j.has_key ? j.key : NULL, j.loop) : NULL;
-    if (!v && on_card(j.clip)) { v = lv_video_open(j.clip, j.has_key ? j.key : NULL, 1); clip = 1; }
-    if (j.web) vid_trail("open %s (%s): %s %dx%d", j.path, j.sys ? "system player" : "ours", v ? "ok" : "FAILED", v ? lv_video_width(v) : 0, v ? lv_video_height(v) : 0);
+    const uint8_t *key = j.has_key ? j.key : NULL;
+    LvVideo *v = j.grow || on_card(j.path) ? lv_video_open_as(j.path, key, j.grow, j.loop, j.how) : NULL;
+    if (!v && on_card(j.clip)) { v = lv_video_open_as(j.clip, key, NULL, 1, j.how); clip = 1; }
+    if (j.web) vid_trail("open %s (way %d): %s %dx%d", j.path, j.how, v ? "ok" : "FAILED", v ? lv_video_width(v) : 0, v ? lv_video_height(v) : 0);
     memset(j.key, 0, sizeof j.key);
     pthread_mutex_lock(&cmx);
     vopen_on = NULL;
@@ -98,26 +102,27 @@ static void *closer_main(void *arg) {
   }
   return NULL;
 }
-static int vopen_sys_next; // (the next open: through the system player)
+static int vopen_how_next; // (the next open: in one of the other ways)
 static void videos_close_now(void);
 static void closer_start(void);
 static void lib_preview_drop(void);
 static void loops_yield(void); // (app/loops.c)
 static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
-static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int sys, LvGrow *grow) {
+static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int how, LvGrow *grow) {
   if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
   loops_yield();
   flights_let_go();                    // (and one still on its way home with its picture)
-  { uint32_t need = lv_video_room(sys); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
+  { uint32_t need = lv_video_room(how == OPEN_SYS); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
   pthread_mutex_lock(&cmx);
   vopen_gen++;
   if (vopen_on) vopen_on->stop = 1;
+  lv_video_unwanted(1); // (the one being opened, if one is)
   snprintf(vopen_job.path, sizeof vopen_job.path, "%s", path ? path : "");
   snprintf(vopen_job.clip, sizeof vopen_job.clip, "%s", clip ? clip : "");
   vopen_job.loop = loop;
-  vopen_job.sys = sys;
+  vopen_job.how = how;
   vopen_job.web = web;
   vopen_job.grow = grow;
   vopen_job.post = post;
@@ -129,12 +134,12 @@ static void video_open_async_ex(const char *path, const char *clip, int loop, in
   pthread_mutex_unlock(&cmx);
 }
 static void video_open_async(const char *path, const char *clip, int loop) {
-  int sys = vopen_sys_next;
-  vopen_sys_next = 0;
-  video_open_async_ex(path, clip, loop, 0, -1, sys, NULL);
+  const int how = vopen_how_next;
+  vopen_how_next = 0;
+  video_open_async_ex(path, clip, loop, 0, -1, how, NULL);
 }
-static void web_video_open_async(const char *path, LvGrow *g, int loop, int post, int sys) {
-  video_open_async_ex(path, NULL, loop, 1, post, sys, g);
+static void web_video_open_async(const char *path, LvGrow *g, int loop, int post, int how) {
+  video_open_async_ex(path, NULL, loop, 1, post, how, g);
 }
 // (a player opened for a picture no longer shown, or not yet taken: let go)
 static void video_open_cancel(void) {
@@ -142,6 +147,7 @@ static void video_open_cancel(void) {
   vopen_gen++;
   vopen_want = 0;
   if (vopen_on) vopen_on->stop = 1;
+  lv_video_unwanted(1);
   LvVideo *v = vopen_ready;
   vopen_ready = NULL;
   pthread_mutex_unlock(&cmx);
@@ -183,11 +189,11 @@ static void lib_preview_tick(int item) {
   if (lp_item >= 0 && lp_gen == -1 && !lp_vid && !lp_old && frame_no - lp_since >= 30) {
     LvItem *it = &vault.items[lp_item];
     char clip[800];
-    const char *own = it->path && ext_is(it->path, "mp4", "m4v", "mov") ? it->path : NULL;
+    const char *own = is_video(it) ? it->path : NULL;
     lp_clip = lv_clip_name(&vault, it, clip, sizeof clip); // (the clip first; if it isn't there after all, the video itself)
     if (lp_clip || own) {
       lp_opening = 1;
-      video_open_async_ex(lp_clip ? clip : own, lp_clip ? own : NULL, 1, 0, -1, 0, NULL);
+      video_open_async_ex(lp_clip ? clip : own, lp_clip ? own : NULL, 1, 0, -1, OPEN_QUICK, NULL); // (as it is, or not at all: nothing's made ready for a look)
       lp_opening = 0;
       lp_gen = vopen_gen; lp_start = -1;
     } else lp_gen = -2;
@@ -287,7 +293,7 @@ static void show_item(int k) {
   k = (k % nshown + nshown) % nshown;
   for (int n = 0; n < nshown && is_locked(shown[k]); n++) k = ((k + dir) % nshown + nshown) % nshown;
   if (is_locked(shown[k])) return;
-  vk = k;
+  vk = k; show_no++;
   LvItem *it = &vault.items[shown[vk]];
   zoom = 1; pan_x = pan_y = 0;
   tall_top = 1; tall_v = 0;
@@ -298,10 +304,10 @@ static void show_item(int k) {
   lv_viewed(&vault, it, now);
   view_started = frame_no;
   slide_at = frame_no;
-  // a video: its own file if the Vita can play it (MP4), else its preview clip; a GIF: its clip
+  // a video: its own file, or if that can't be played its preview clip; a GIF: its clip
   if (is_video(it) || is_gif(it)) {
     char clip[800];
-    int can = is_video(it) && it->path && (ext_is(it->path, "mp4", "m4v", "mov") || ext_is(it->path, "webm", "mkv", NULL));
+    int can = is_video(it) && it->path;
     int has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
     else vopen_fail_gen = vopen_gen; // (nothing here plays it)
