@@ -447,7 +447,7 @@ static void *mg_main(void *arg) {
           d.total = iw;
           if (!j.fine) rd_box(j.b, tall, &bw, &bh);
           if (!heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (keeping the heap under 95%)
-          if (lv_decode_lowmem(b, n, bw, bh, &d.px) != 0) d.px.rgba = NULL; // (a big page: in bands)
+          if (lv_decode(b, n, bw, bh, &d.px) != 0) d.px.rgba = NULL;
         }
         if (!d.px.rgba) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "This page couldn't be loaded");
         break;

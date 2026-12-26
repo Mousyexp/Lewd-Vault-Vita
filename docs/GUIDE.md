@@ -563,7 +563,8 @@ Not on the Vita: adding your own files, Reddit/Bing, Chat.
 ## Building it
 
 With VitaSDK (`$VITASDK` set) and its packages (vita2d, libwebp, libjpeg-turbo, libpng, FFmpeg; the
-`vitasdk/vitasdk` Docker image has them all; for smooth video, FFmpeg as the app wants it: below):
+`vitasdk/vitasdk` Docker image has them all; for smooth video and quick pictures, FFmpeg and libjpeg-turbo as the
+app wants them: below):
 
 ```bash
 cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake
@@ -1019,7 +1020,11 @@ The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't cha
 - **The PS Vita in the README's banner**: Evan-Amos's photo `PlayStation-Vita-1101-FL.png` from Wikimedia
   Commons (public domain), with the vault picker put on its screen.
 
-## Building FFmpeg
+## Building FFmpeg and the JPEG library
+
+`sh tools/build-jpeg.sh` builds libjpeg-turbo 2.1.5 with its NEON code into `deps/jpeg`: VitaSDK's own is built
+without it, and takes about half as long again for each picture. (Its source comes from Ubuntu's archive, checked by
+its hash, or from `deps/libjpeg-turbo-2.1.5.tar.gz`.) CMake uses it when it's there.
 
 `sh tools/build-ffmpeg.sh` (with `VITASDK` set) builds VitaSDK's FFmpeg 9.0.2, with the same options
 and the MP4/MOV reader and the other kinds of video added, into `deps/ffmpeg` (not in the repository). FFmpeg

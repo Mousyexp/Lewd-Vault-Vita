@@ -2,14 +2,18 @@
 // WebP (lossy and lossless) come out the right size, the right way round and the right colours, at
 // their own size and fitted smaller; a tall strip read as rows and as bands; a JPEG made from pixels
 // reads back. Shrunk, a plain colour stays that colour, a slope stays the slope and fine lines keep their
-// weight, wherever they fall. Then broken copies of every file (cut short, bytes changed) through every reader: none
-// may read or write out of bounds (run it under ASan). Needs libpng, libjpeg-turbo and libwebp.
-//   cc tests/image_test.c src/media/image.c src/media/resize.c -lm -lpng -lturbojpeg -ljpeg -lwebp -o image_test && ./image_test tests/image
+// weight, wherever they fall. Every way a JPEG can keep its colour (in half, a quarter as many pixels, one plane, four
+// inks) and odd sizes come out as what was put in. Then broken copies of every file (cut short, bytes changed) through
+// every reader: none may read or write out of bounds (run it under ASan). Needs libpng, libjpeg-turbo and libwebp.
+//   cc tests/image_test.c src/media/image.c src/media/resize.c -lm -lpng -ljpeg -lwebp -o image_test && ./image_test tests/image
 #include "../src/media/image.h"
 #include "../src/media/resize.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <jpeglib.h>
+#include <png.h>
+#include <webp/encode.h>
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -63,7 +67,7 @@ static void all_readers(const uint8_t *b, size_t n) {
   LvPixels p;
   int w, h, nb = 0;
   memset(&p, 0, sizeof p); if (lv_decode(b, n, 64, 64, &p) == 0) free(p.rgba);
-  memset(&p, 0, sizeof p); if (lv_decode_lowmem(b, n, 64, 64, &p) == 0) free(p.rgba);
+  memset(&p, 0, sizeof p); if (lv_decode(b, n, 1000, 1000, &p) == 0) free(p.rgba);
   memset(&p, 0, sizeof p); if (lv_decode_rows(b, n, 3, 40, 64, 64, &p) == 0) free(p.rgba);
   lv_decode_bands(b, n, 32, 64, on_band_quiet, &nb);
   lv_image_size(b, n, &w, &h);
@@ -140,6 +144,109 @@ static long line_colours(int card) {
   return off;
 }
 
+// ---------- every way a picture keeps its colour ----------
+// (what's in it: a slope across in red, one down in green, one both ways in blue: a plane that's shifted or stretched shows)
+static void slopes(uint8_t *c, double x, double y) { c[0] = (uint8_t)(30 + 190 * x); c[1] = (uint8_t)(30 + 190 * y); c[2] = (uint8_t)(220 - 95 * (x + y)); }
+static uint8_t *slopes_of(int w, int h, int ch) { // (ch: 3 its colours, 1 grey, 4 the inks, as Adobe's programs write them)
+  uint8_t *b = malloc((size_t)w * h * ch), c[3];
+  for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+    uint8_t *o = b + ((size_t)y * w + x) * ch;
+    slopes(c, (x + 0.5) / w, (y + 0.5) / h);
+    if (ch == 1) o[0] = c[0]; else memcpy(o, c, 3);
+    if (ch == 4) { const int k = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : c[1] > c[2] ? c[1] : c[2]; for (int i = 0; i < 3; i++) o[i] = (uint8_t)(c[i] * 255 / k); o[3] = (uint8_t)k; }
+  }
+  return b;
+}
+typedef struct { const char *what; int parts, h[3], v[3], prog, restart, space; } Kind; // (parts: 1, 3, 4; space: 0 the usual one, 1 RGB as it is)
+static uint8_t *jpeg_of(const Kind *k, int w, int h, size_t *n) {
+  struct jpeg_compress_struct c;
+  struct jpeg_error_mgr e;
+  unsigned char *o = NULL;
+  unsigned long len = 0;
+  uint8_t *b = slopes_of(w, h, k->parts);
+  c.err = jpeg_std_error(&e);
+  jpeg_create_compress(&c);
+  jpeg_mem_dest(&c, &o, &len);
+  c.image_width = (unsigned)w; c.image_height = (unsigned)h; c.input_components = k->parts;
+  c.in_color_space = k->parts == 1 ? JCS_GRAYSCALE : k->parts == 4 ? JCS_CMYK : JCS_RGB;
+  jpeg_set_defaults(&c);
+  if (k->space) jpeg_set_colorspace(&c, JCS_RGB);
+  jpeg_set_quality(&c, 95, TRUE);
+  if (k->parts == 3) for (int i = 0; i < 3; i++) { c.comp_info[i].h_samp_factor = k->h[i]; c.comp_info[i].v_samp_factor = k->v[i]; }
+  if (k->prog) jpeg_simple_progression(&c);
+  c.restart_interval = (unsigned)k->restart;
+  c.write_Adobe_marker = k->parts == 4;
+  jpeg_start_compress(&c, TRUE);
+  while (c.next_scanline < c.image_height) { JSAMPROW r = b + (size_t)c.next_scanline * w * k->parts; jpeg_write_scanlines(&c, &r, 1); }
+  jpeg_finish_compress(&c); jpeg_destroy_compress(&c);
+  free(b);
+  *n = len;
+  return o;
+}
+// (as the slopes are, at p's size: how far its worst pixel is off, its outermost ones apart)
+static int slopes_off(const LvPixels *p, int grey) {
+  int most = 0;
+  for (int y = 1; y < p->h - 1; y++) for (int x = 1; x < p->w - 1; x++) {
+    uint8_t c[3];
+    slopes(c, (x + 0.5) / p->w, (y + 0.5) / p->h);
+    if (grey) c[1] = c[2] = c[0];
+    for (int i = 0; i < 3; i++) { const int d = abs(c[i] - p->rgba[((size_t)y * p->w + x) * 4 + i]); if (d > most) most = d; }
+    if (p->rgba[((size_t)y * p->w + x) * 4 + 3] != 255) most = 999;
+  }
+  return most;
+}
+static void kinds(void) {
+  static const Kind K[] = {
+    {"4:4:4", 3, {1, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"4:2:2", 3, {2, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"4:2:0", 3, {2, 1, 1}, {2, 1, 1}, 0, 0, 0}, {"4:4:0", 3, {1, 1, 1}, {2, 1, 1}, 0, 0, 0},
+    {"4:1:1", 3, {4, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"its two colours unlike", 3, {2, 1, 2}, {2, 2, 1}, 0, 0, 0}, {"progressive", 3, {2, 1, 1}, {2, 1, 1}, 1, 0, 0}, {"with restarts", 3, {2, 1, 1}, {2, 1, 1}, 0, 3, 0},
+    {"grey", 1, {1, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"grey, progressive", 1, {1, 1, 1}, {1, 1, 1}, 1, 0, 0}, {"RGB", 3, {1, 1, 1}, {1, 1, 1}, 0, 0, 1}, {"four inks", 4, {1, 1, 1}, {1, 1, 1}, 0, 0, 0}};
+  static const int S[][2] = {{320, 240}, {333, 251}, {97, 610}, {1201, 33}}, B[] = {4000, 200, 151, 64, 31};
+  for (unsigned k = 0; k < sizeof K / sizeof *K; k++) for (int s = 0; s < 4; s++) {
+    size_t n = 0;
+    uint8_t *b = jpeg_of(&K[k], S[s][0], S[s][1], &n);
+    int w = 0, h = 0;
+    CHECK(lv_jpeg_size(b, n, &w, &h) && w == S[s][0] && h == S[s][1], "a JPEG %s: %dx%d, not %dx%d", K[k].what, w, h, S[s][0], S[s][1]);
+    for (int j = 0; j < 5; j++) {
+      LvPixels p = {0};
+      CHECK(lv_decode(b, n, B[j], B[j], &p) == 0 && p.w <= B[j] && p.h <= B[j], "a JPEG %s, %dx%d, in %d: not read", K[k].what, w, h, B[j]);
+      if (!p.rgba) continue;
+      const int off = slopes_off(&p, K[k].parts == 1), may = p.w < 12 || p.h < 12 ? 32 : 9; // (a few pixels across: each stands for a long stretch of the slope)
+      CHECK(off <= may, "a JPEG %s, %dx%d, at %dx%d: %d off", K[k].what, w, h, p.w, p.h, off);
+      free(p.rgba);
+    }
+    // (half of it missing: not a picture; its very end: still one)
+    if (h > 100) {
+      LvPixels p = {0};
+      CHECK(lv_decode(b, n / 2, 4000, 4000, &p) != 0, "a JPEG %s: half a file is taken for a picture", K[k].what);
+      free(p.rgba); memset(&p, 0, sizeof p);
+      CHECK(lv_decode(b, n - 2, 100, 100, &p) == 0, "a JPEG %s: without its last mark it isn't read", K[k].what);
+      free(p.rgba);
+    }
+    free(b);
+  }
+  for (int s = 0; s < 4; s++) {
+    const int w = S[s][0], h = S[s][1];
+    uint8_t *px = slopes_of(w, h, 3), *g = slopes_of(w, h, 1), *b = NULL;
+    size_t n = WebPEncodeRGB(px, w, h, w * 3, 92, &b);
+    for (int j = 0; j < 5; j++) {
+      LvPixels p = {0};
+      CHECK(lv_decode(b, n, B[j], B[j], &p) == 0 && p.w <= B[j] && p.h <= B[j], "a WebP, %dx%d, in %d: not read", w, h, B[j]);
+      if (p.rgba) { const int off = slopes_off(&p, 0); CHECK(off <= (p.w < 12 || p.h < 12 ? 22 : 12), "a WebP, %dx%d, at %dx%d: %d off", w, h, p.w, p.h, off); }
+      free(p.rgba);
+    }
+    WebPFree(b);
+    png_image im = {.version = PNG_IMAGE_VERSION, .width = (unsigned)w, .height = (unsigned)h, .format = PNG_FORMAT_GRAY};
+    png_alloc_size_t pn = 0;
+    if (png_image_write_to_memory(&im, NULL, &pn, 0, g, 0, NULL) && (b = malloc(pn)) && png_image_write_to_memory(&im, b, &pn, 0, g, 0, NULL)) for (int j = 0; j < 5; j++) {
+      LvPixels p = {0};
+      CHECK(lv_decode(b, pn, B[j], B[j], &p) == 0 && p.w <= B[j] && p.h <= B[j], "a grey PNG, %dx%d, in %d: not read", w, h, B[j]);
+      if (p.rgba) { const int off = slopes_off(&p, 1); CHECK(off <= (p.w < 12 || p.h < 12 ? 22 : 3), "a grey PNG, %dx%d, at %dx%d: %d off", w, h, p.w, p.h, off); }
+      free(p.rgba);
+    }
+    free(b); free(px); free(g);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "tests/image";
   int iters = argc > 2 ? atoi(argv[2]) : 600;
@@ -170,7 +277,7 @@ int main(int argc, char **argv) {
     if (p.rgba) quarters(&p, pics[k]);
     free(p.rgba);
     memset(&p, 0, sizeof p);
-    CHECK(lv_decode_lowmem(b, n, 80, 80, &p) == 0 && p.w <= 80 && p.h <= 80 && p.w >= 78, "%s: lowmem in 80x80: %dx%d", pics[k], p.w, p.h);
+    CHECK(lv_decode(b, n, 80, 80, &p) == 0 && p.w <= 80 && p.h <= 80 && p.w >= 78, "%s: fitted in 80x80: %dx%d", pics[k], p.w, p.h);
     if (p.rgba) quarters(&p, pics[k]);
     free(p.rgba);
     free(b);
@@ -187,6 +294,7 @@ int main(int argc, char **argv) {
     free(p.rgba); free(g); free(b);
   }
   shrinking();
+  kinds();
   { long card = line_colours(1), half = line_colours(0);
     CHECK(card >= 0 && half > 0 && card * 5 < half, "thin coloured lines are off by %ld kept whole, %ld at half the size", card, half); }
   // the tall strip: rows 500 to 700 (greys 60 then 72), and bands of 300 rows

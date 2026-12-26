@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <turbojpeg.h>
 #include <jpeglib.h>
 #include <jerror.h>
 #include <webp/decode.h>
@@ -54,15 +53,34 @@ static int webp(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out)
   fit(w, h, max_w, max_h, &ow, &oh);
   if (ow <= 0 || oh <= 0 || (long long)ow * oh > 24ll * 1000 * 1000) return -1; // (as for a JPEG: absurd sizes refused, not tried)
   // (its own shrinking is a plain average: good enough far down, soft when it's only a little smaller, as a
-  //  comic's page is. So a card is asked for at twice its size and a page whole, and made the size here)
+  //  comic's page is. So a card is asked for at twice its size and a page whole, and made the size here. A lossy
+  //  one is brightness and colour in planes, colour in half as many pixels: twice the size then has all of it)
+  const int planes = c.input.format == 1 && !c.input.has_alpha;
   int gw = ow, gh = oh; // (what it's asked for)
-  if (is_card(ow, oh)) { gw = ow * 2; gh = oh * 2; }
-  if (gw >= w || gh >= h || w * 2 < ow * 3) { gw = w; gh = h; }
+  if (planes || is_card(ow, oh)) { gw = ow * 2; gh = oh * 2; }
+  if (gw >= w || gh >= h || w * 2 < ow * 3 || (planes && (long long)w * h <= 6000000)) { gw = w; gh = h; } // (planes: ours is quicker than its own)
   if (gw != w || gh != h) { c.options.use_scaling = 1; c.options.scaled_width = gw; c.options.scaled_height = gh; }
   // (a thumbnail doesn't need the finest filtering)
   if (ow * oh < 300 * 300) { c.options.bypass_filtering = 1; c.options.no_fancy_upsampling = 1; }
-  c.output.colorspace = MODE_RGBA;
   c.output.is_external_memory = 1;
+  if (planes) {
+    const int cw = (gw + 1) / 2, ch = (gh + 1) / 2;
+    const size_t ln = (size_t)gw * gh, cn = (size_t)cw * ch;
+    uint8_t *b = malloc(ln + 2 * cn), *o = malloc((size_t)ow * oh * 4);
+    c.output.colorspace = MODE_YUV;
+    c.output.u.YUVA = (WebPYUVABuffer){.y = b, .u = b + ln, .v = b + ln + cn, .y_stride = gw, .u_stride = cw, .v_stride = cw, .y_size = ln, .u_size = cn, .v_size = cn};
+    const LvPlane p[3] = {{gw, gh, gw, gh, 16}, {cw, ch, gw / 2.0, gh / 2.0, 8}, {cw, ch, gw / 2.0, gh / 2.0, 8}};
+    LvPlanes *s = b && o && WebPDecode(d, n, &c) == VP8_STATUS_OK ? lv_planes_new(3, p, 1, ow, oh, o, (size_t)ow * 4) : NULL;
+    for (int y = 0; s && y < gh; y += 16) {
+      const int l = gh - y < 16 ? gh - y : 16, cl = ch - y / 2 < 8 ? ch - y / 2 : 8;
+      lv_planes_feed(s, (const uint8_t *const[3]){b + (size_t)y * gw, b + ln + (size_t)(y / 2) * cw, b + ln + cn + (size_t)(y / 2) * cw}, (const size_t[3]){gw, cw, cw}, (const int[3]){l, cl, cl});
+    }
+    free(b);
+    if (lv_planes_end(s) != oh) { free(o); return -1; }
+    *out = (LvPixels){o, ow, oh};
+    return 0;
+  }
+  c.output.colorspace = MODE_RGBA;
   uint8_t *b = malloc((size_t)gw * gh * 4);
   if (!b) return -1;
   c.output.u.RGBA.rgba = b;
@@ -71,32 +89,7 @@ static int webp(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out)
   if (WebPDecode(d, n, &c) != VP8_STATUS_OK) { free(b); return -1; }
   return sized(b, gw, gh, ow, oh, out);
 }
-
-static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
-  tjhandle t = tjInitDecompress();
-  if (!t) return -1;
-  int w, h, sub, cs;
-  if (tjDecompressHeader3(t, d, (unsigned long)n, &w, &h, &sub, &cs) != 0) { tjDestroy(t); return -1; }
-  int ow, oh;
-  fit(w, h, max_w, max_h, &ow, &oh);
-  // the decoder shrinks by 1/2, 1/4, 1/8 for free: the smallest one still at least the size wanted, half
-  // again as big for a small one (cheap, and the last step then makes it crisp). Not its 3/8, 5/8, 7/8...:
-  // slower than they look, and lettering comes out of them with rims
-  const int card = is_card(ow, oh);
-  int dw = w, dh = h;
-  for (int den = 2; den <= 8; den *= 2) {
-    int sw = (w + den - 1) / den, sh = (h + den - 1) / den;
-    if (card ? sw * 2 < ow * 3 || sh * 2 < oh * 3 : sw < ow || sh < oh) break;
-    dw = sw; dh = sh;
-  }
-  if ((long long)dw * dh > 24ll * 1000 * 1000) { tjDestroy(t); return -1; } // (absurd even at 1/8: refused, not tried)
-  uint8_t *buf = malloc((size_t)dw * dh * 4);
-  if (!buf || tjDecompress2(t, d, (unsigned long)n, buf, dw, 0, dh, TJPF_RGBA, TJFLAG_FASTDCT) != 0) {
-    free(buf); tjDestroy(t); return -1;
-  }
-  tjDestroy(t);
-  return sized(buf, dw, dh, ow, oh, out);
-}
+static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out);
 
 // A big PNG made small (a preview, a thumbnail) a row at a time: never the whole picture in memory.
 // -2: not this way (interlaced, or no shrinking needed): the whole-picture way below.
@@ -112,7 +105,8 @@ static int png_small(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels 
   if (!info) { if (p) png_destroy_read_struct(&p, NULL, NULL); return -1; }
   uint8_t *volatile row = NULL, *volatile ob = NULL;
   LvShrink *volatile sh = NULL;
-  if (setjmp(png_jmpbuf(p))) { free(row); lv_shrink_end(sh); free(ob); png_destroy_read_struct(&p, &info, NULL); return -1; }
+  LvPlanes *volatile ps = NULL;
+  if (setjmp(png_jmpbuf(p))) { free(row); lv_shrink_end(sh); lv_planes_end(ps); free(ob); png_destroy_read_struct(&p, &info, NULL); return -1; }
   PngMem m = {d, n, 0};
   png_set_read_fn(p, &m, png_mem_read);
   png_read_info(p, info);
@@ -125,17 +119,24 @@ static int png_small(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels 
   if (ct == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(p);
   if (ct == PNG_COLOR_TYPE_GRAY && bd < 8) png_set_expand_gray_1_2_4_to_8(p);
   if (png_get_valid(p, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(p);
-  if (ct == PNG_COLOR_TYPE_GRAY || ct == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(p);
-  png_set_filler(p, 0xFF, PNG_FILLER_AFTER);
+  const int grey = ct == PNG_COLOR_TYPE_GRAY && !png_get_valid(p, info, PNG_INFO_tRNS); // (one plane, a quarter of the work)
+  if (!grey) {
+    if (ct == PNG_COLOR_TYPE_GRAY || ct == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(p);
+    png_set_filler(p, 0xFF, PNG_FILLER_AFTER);
+  }
   png_read_update_info(p, info);
-  if (png_get_rowbytes(p, info) != (png_size_t)w * 4) png_error(p, "layout");
+  if (png_get_rowbytes(p, info) != (png_size_t)w * (grey ? 1 : 4)) png_error(p, "layout");
   row = malloc((size_t)w * 4);
   ob = malloc((size_t)ow * oh * 4);
-  sh = lv_shrink_new((int)w, (int)h, ow, oh, ob, (size_t)ow * 4);
-  if (!row || !ob || !sh) png_error(p, "memory");
-  for (png_uint_32 y = 0; y < h; y++) { png_read_row(p, row, NULL); lv_shrink_row(sh, row); }
+  if (grey) ps = lv_planes_new(1, &(LvPlane){(int)w, (int)h, w, h, 1}, 0, ow, oh, ob, (size_t)ow * 4);
+  else sh = lv_shrink_new((int)w, (int)h, ow, oh, ob, (size_t)ow * 4);
+  if (!row || !ob || (!sh && !ps)) png_error(p, "memory");
+  for (png_uint_32 y = 0; y < h; y++) {
+    png_read_row(p, row, NULL);
+    if (grey) lv_planes_feed(ps, (const uint8_t *const[3]){row}, (const size_t[3]){w}, (const int[3]){1}); else lv_shrink_row(sh, row);
+  }
   png_destroy_read_struct(&p, &info, NULL);
-  lv_shrink_end(sh);
+  lv_shrink_end(sh); lv_planes_end(ps);
   free(row);
   out->rgba = ob; out->w = ow; out->h = oh;
   return 0;
@@ -175,32 +176,72 @@ int lv_decode(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   return -1;
 }
 
-static uint8_t *encode(const LvPixels *p, int quality, int colour, size_t *n) {
-  tjhandle t = tjInitCompress();
-  if (!t) return NULL;
+struct jerr { struct jpeg_error_mgr m; jmp_buf jb; int cut; }; // (cut: the file ended well before its picture did)
+static void jerr_exit(j_common_ptr c) { longjmp(((struct jerr *)c->err)->jb, 1); }
+static void jerr_quiet(j_common_ptr c) { (void)c; }
+static void jerr_note(j_common_ptr c, int level) { // (of all it could complain about, only this: no more data. The last rows missing is fine, or its last mark)
+  if (level >= 0 || !c->is_decompressor || c->err->msg_code != JWRN_JPEG_EOF) return;
+  const j_decompress_ptr d = (j_decompress_ptr)c;
+  int cut = !d->input_scan_number || ((long long)d->input_iMCU_row + 1) * 50 < (long long)d->total_iMCU_rows * 49;
+  // (a progressive one, in a scan's last rows or between two of them: are there finer ones still to come?)
+  if (d->progressive_mode && d->coef_bits) for (int k = 0; k < d->num_components && !cut; k++) for (int i = 0; i < DCTSIZE2 && !cut; i++) cut = d->coef_bits[k][i] != 0;
+  if (cut) ((struct jerr *)c->err)->cut = 1;
+}
+static struct jpeg_error_mgr *jerr_new(struct jerr *e) {
+  jpeg_std_error(&e->m);
+  e->m.error_exit = jerr_exit; e->m.output_message = jerr_quiet; e->m.emit_message = jerr_note;
+  e->cut = 0;
+  return &e->m;
+}
+
+static uint8_t *encode(const LvPixels *p, int quality, int whole, size_t *n) { // (whole: its colour not in half as many pixels)
+  struct jpeg_compress_struct c;
+  struct jerr e;
   unsigned char *o = NULL;
   unsigned long len = 0;
-  int r = tjCompress2(t, p->rgba, p->w, p->w * 4, p->h, TJPF_RGBA, &o, &len, colour, quality, TJFLAG_FASTDCT);
-  tjDestroy(t);
-  if (r != 0 || !o) { if (o) tjFree(o); return NULL; }
-  // (turbojpeg's own allocation: copied so the caller frees it with free())
-  uint8_t *b = malloc(len);
-  if (b) memcpy(b, o, len);
-  tjFree(o);
+  c.err = jerr_new(&e);
+  if (setjmp(e.jb)) { jpeg_destroy_compress(&c); free(o); return NULL; }
+  jpeg_create_compress(&c);
+  jpeg_mem_dest(&c, &o, &len);
+  c.image_width = (JDIMENSION)p->w; c.image_height = (JDIMENSION)p->h;
+  c.input_components = 4; c.in_color_space = JCS_EXT_RGBA;
+  jpeg_set_defaults(&c);
+  jpeg_set_quality(&c, quality, TRUE);
+  c.dct_method = JDCT_IFAST;
+  c.comp_info[0].h_samp_factor = c.comp_info[0].v_samp_factor = whole ? 1 : 2;
+  jpeg_start_compress(&c, TRUE);
+  while (c.next_scanline < c.image_height) {
+    JSAMPROW r[16];
+    int k = 0;
+    for (; k < 16 && (int)c.next_scanline + k < p->h; k++) r[k] = p->rgba + (size_t)((int)c.next_scanline + k) * p->w * 4;
+    jpeg_write_scanlines(&c, r, (JDIMENSION)k);
+  }
+  jpeg_finish_compress(&c);
+  jpeg_destroy_compress(&c);
+  uint8_t *b = realloc(o, len); // (its buffer was twice as big at times)
   *n = len;
-  return b;
+  return b ? b : o;
 }
-uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) { return encode(p, quality, TJSAMP_420, n); }
-uint8_t *lv_encode_card(const LvPixels *p, size_t *n) { return encode(p, 88, TJSAMP_444, n); }
+uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) { return encode(p, quality, 0, n); }
+uint8_t *lv_encode_card(const LvPixels *p, size_t *n) { return encode(p, 88, 1, n); }
 
-int lv_jpeg_size(const uint8_t *d, size_t n, int *w, int *h) {
-  if (n < 3 || d[0] != 0xFF || d[1] != 0xD8) return 0;
-  tjhandle t = tjInitDecompress();
-  if (!t) return 0;
-  int sub, cs;
-  int ok = tjDecompressHeader3(t, d, (unsigned long)n, w, h, &sub, &cs) == 0;
-  tjDestroy(t);
-  return ok;
+int lv_jpeg_size(const uint8_t *d, size_t n, int *w, int *h) { // (its frame's header, looked for from marker to marker)
+  if (n < 4 || d[0] != 0xFF || d[1] != 0xD8) return 0;
+  for (size_t i = 2; i + 9 < n;) {
+    if (d[i] != 0xFF) { i++; continue; }
+    const int m = d[i + 1];
+    if (m == 0xFF) { i++; continue; }
+    if (m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7) || !m) { i += 2; continue; }
+    if (m == 0xD9 || m == 0xDA) return 0;
+    const size_t len = (size_t)d[i + 2] << 8 | d[i + 3];
+    if (m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+      *h = d[i + 5] << 8 | d[i + 6]; *w = d[i + 7] << 8 | d[i + 8];
+      return len >= 8 && *w > 0 && *h > 0;
+    }
+    if (len < 2) return 0;
+    i += 2 + len;
+  }
+  return 0;
 }
 
 int lv_image_size(const uint8_t *d, size_t n, int *w, int *h) {
@@ -342,18 +383,126 @@ void jpeg_open_backing_store(j_common_ptr cinfo, struct backing_store_struct *in
 #define JPEG_PROG_BUDGET (1l << 20)
 size_t lv_jpeg_store_peak(void) { size_t p = cs_peak; cs_peak = 0; return p; }
 
+// ----- a whole JPEG, made the size wanted as it's read: never all of it in memory -----
+#if JPEG_LIB_VERSION >= 70
+#define DCT_W(c) ((c)->DCT_h_scaled_size)
+#define DCT_H(c) ((c)->DCT_v_scaled_size)
+#define DCT_MIN(c) ((c)->min_DCT_v_scaled_size)
+#else
+#define DCT_W(c) ((c)->DCT_scaled_size)
+#define DCT_H(c) ((c)->DCT_scaled_size)
+#define DCT_MIN(c) ((c)->min_DCT_scaled_size)
+#endif
+// (print's four inks, as Adobe's programs write them: how much of each is left out)
+static void inks_rgba(uint8_t *p, int n, int adobe) {
+  for (; n > 0; n--, p += 4) {
+    const int k = adobe ? p[3] : 255 - p[3];
+    for (int i = 0; i < 3; i++) p[i] = (uint8_t)((adobe ? p[i] : 255 - p[i]) * k / 255);
+    p[3] = 255;
+  }
+}
+typedef struct { // (what's being used: let go in one place, however it ends)
+  struct jpeg_decompress_struct c;
+  struct jerr e;
+  uint8_t *px, *buf;
+  LvPlanes *ps;
+  LvShrink *sh;
+} JRead;
+// (its own planes, brightness and colour. How many rows were made)
+static int jpeg_planes(JRead *r, int ow, int oh) {
+  struct jpeg_decompress_struct *c = &r->c;
+  c->out_color_space = c->jpeg_color_space;
+  c->raw_data_out = TRUE;
+  jpeg_start_decompress(c);
+  LvPlane p[3];
+  JSAMPROW row[3][8 * MAX_SAMP_FACTOR];
+  JSAMPARRAY rows[3] = {row[0], row[1], row[2]};
+  size_t at[3] = {0}, stride[3] = {0}, all = 0;
+  int left[3];
+  const int np = c->num_components;
+  for (int k = 0; k < np; k++) {
+    const jpeg_component_info *ci = &c->comp_info[k];
+    p[k].w = (int)ci->downsampled_width; p[k].h = left[k] = (int)ci->downsampled_height;
+    p[k].sw = p[k].w == ow ? ow : (double)c->image_width * ci->h_samp_factor * DCT_W(ci) / (c->max_h_samp_factor * 8);
+    p[k].sh = p[k].h == oh ? oh : (double)c->image_height * ci->v_samp_factor * DCT_H(ci) / (c->max_v_samp_factor * 8);
+    p[k].step = ci->v_samp_factor * DCT_H(ci);
+    stride[k] = (size_t)ci->width_in_blocks * DCT_W(ci); at[k] = all; all += stride[k] * p[k].step;
+  }
+  if (!(r->buf = malloc(all)) || !(r->ps = lv_planes_new(np, p, 0, ow, oh, r->px, (size_t)ow * 4))) return -1;
+  for (int k = 0; k < np; k++) for (int y = 0; y < p[k].step; y++) row[k][y] = r->buf + at[k] + (size_t)y * stride[k];
+  const uint8_t *const from[3] = {r->buf + at[0], r->buf + at[1], r->buf + at[2]};
+  while (c->output_scanline < c->output_height && jpeg_read_raw_data(c, rows, (JDIMENSION)(c->max_v_samp_factor * DCT_MIN(c)))) {
+    if (r->e.cut) return -1; // (half a picture isn't one)
+    int have[3] = {0};
+    for (int k = 0; k < np; k++) { have[k] = left[k] < p[k].step ? left[k] : p[k].step; left[k] -= have[k]; }
+    lv_planes_feed(r->ps, from, stride, have);
+  }
+  const int done = lv_planes_end(r->ps);
+  r->ps = NULL;
+  return done;
+}
+// (any other, as RGBA)
+static int jpeg_rgba(JRead *r, int ow, int oh) {
+  struct jpeg_decompress_struct *c = &r->c;
+  const int inks = c->num_components == 4;
+  c->out_color_space = inks ? JCS_CMYK : JCS_EXT_RGBA;
+  jpeg_start_decompress(c);
+  const int dw = (int)c->output_width, dh = (int)c->output_height, same = dw == ow && dh == oh;
+  if (!same && (!(r->buf = malloc((size_t)dw * 4)) || !(r->sh = lv_shrink_new(dw, dh, ow, oh, r->px, (size_t)ow * 4)))) return -1;
+  while (c->output_scanline < c->output_height) {
+    JSAMPROW to = same ? r->px + (size_t)c->output_scanline * ow * 4 : r->buf;
+    if (jpeg_read_scanlines(c, &to, 1) != 1) break;
+    if (r->e.cut) return -1;
+    if (inks) inks_rgba(to, dw, c->saw_Adobe_marker);
+    if (!same) lv_shrink_row(r->sh, to);
+  }
+  const int done = same ? (int)c->output_scanline : lv_shrink_end(r->sh);
+  r->sh = NULL;
+  return done;
+}
+static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
+  JRead r;
+  memset(&r, 0, sizeof r);
+  r.c.err = jerr_new(&r.e);
+  int ok = 0;
+  if (!setjmp(r.e.jb)) {
+    jpeg_create_decompress(&r.c);
+    jpeg_mem_src(&r.c, (unsigned char *)d, (unsigned long)n);
+    jpeg_read_header(&r.c, TRUE);
+    const int w = (int)r.c.image_width, h = (int)r.c.image_height;
+    if (r.c.progressive_mode && (long long)w * h > 3000000) r.c.mem->max_memory_to_use = JPEG_PROG_BUDGET;
+    int ow, oh, den = 1;
+    fit(w, h, max_w, max_h, &ow, &oh);
+    // the decoder shrinks by 1/2, 1/4, 1/8 for free: the smallest one still at least the size wanted, half
+    // again as big for a small one (cheap, and the last step then makes it crisp). Not its 3/8, 5/8, 7/8...:
+    // slower than they look, and lettering comes out of them with rims
+    const int card = is_card(ow, oh);
+    for (int k = 2; k <= 8; k *= 2) {
+      const int sw = (w + k - 1) / k, sh = (h + k - 1) / k;
+      if (card ? sw * 2 < ow * 3 || sh * 2 < oh * 3 : sw < ow || sh < oh) break;
+      den = k;
+    }
+    r.c.scale_num = 1; r.c.scale_denom = (unsigned)den;
+    r.c.dct_method = JDCT_IFAST;
+    const int planes = (r.c.num_components == 1 && r.c.jpeg_color_space == JCS_GRAYSCALE) || (r.c.num_components == 3 && r.c.jpeg_color_space == JCS_YCbCr);
+    // (absurd even at 1/8: refused, not tried)
+    if ((long long)((w + den - 1) / den) * ((h + den - 1) / den) <= 24ll * 1000 * 1000 && (r.px = malloc((size_t)ow * oh * 4))) ok = (planes ? jpeg_planes : jpeg_rgba)(&r, ow, oh) == oh;
+    if (ok) *out = (LvPixels){r.px, ow, oh};
+  }
+  jpeg_destroy_decompress(&r.c);
+  lv_planes_end(r.ps); lv_shrink_end(r.sh);
+  free(r.buf);
+  if (!ok) free(r.px);
+  return ok ? 0 : -1;
+}
+
 // ----- a band of rows: a slice of a webtoon's strip (700 x 22000 and more), never decoded whole -----
-struct jerr { struct jpeg_error_mgr m; jmp_buf jb; };
-static void jerr_exit(j_common_ptr c) { longjmp(((struct jerr *)c->err)->jb, 1); }
-static void jerr_quiet(j_common_ptr c) { (void)c; }
 // (JPEG: the rows above are skipped, not turned into pixels; those below never read)
 static int jpeg_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int max_h, LvPixels *out) {
   struct jpeg_decompress_struct c;
   struct jerr e;
   uint8_t *volatile buf = NULL;
-  c.err = jpeg_std_error(&e.m);
-  e.m.error_exit = jerr_exit;
-  e.m.output_message = jerr_quiet;
+  c.err = jerr_new(&e);
   if (setjmp(e.jb)) { jpeg_destroy_decompress(&c); free(buf); return -1; }
   jpeg_create_decompress(&c);
   jpeg_mem_src(&c, (unsigned char *)d, (unsigned long)n);
@@ -526,9 +675,7 @@ int lv_decode_bands(const uint8_t *d, size_t n, int band_h, int max_w, int (*cb)
   struct jerr e;
   uint8_t *volatile buf = NULL;
   volatile int done = 0;
-  c.err = jpeg_std_error(&e.m);
-  e.m.error_exit = jerr_exit;
-  e.m.output_message = jerr_quiet;
+  c.err = jerr_new(&e);
   if (setjmp(e.jb)) { jpeg_destroy_decompress(&c); free(buf); return done ? done : -1; }
   jpeg_create_decompress(&c);
   jpeg_mem_src(&c, (unsigned char *)d, (unsigned long)n);
@@ -561,37 +708,4 @@ int lv_decode_bands(const uint8_t *d, size_t n, int band_h, int max_w, int (*cb)
   jpeg_abort_decompress(&c);
   jpeg_destroy_decompress(&c);
   return done ? done : -1;
-}
-
-// A big picture at most max_w x max_h without its full size ever in memory: a JPEG of more than ~3
-// million pixels is read in bands of rows, each shrunk into its place in the result (a 1200 x 6000
-// page was 29 MB decoded whole first); anything else as lv_decode does.
-typedef struct { LvPixels *out; int y; } LowMem;
-static int lowmem_band(void *ctx, int k, LvPixels *px) {
-  (void)k;
-  LowMem *m = ctx;
-  int rows = px->h;
-  if (m->y + rows > m->out->h) rows = m->out->h - m->y;
-  int w = px->w < m->out->w ? px->w : m->out->w;
-  for (int y = 0; y < rows; y++) memcpy(m->out->rgba + (size_t)(m->y + y) * m->out->w * 4, px->rgba + (size_t)y * px->w * 4, (size_t)w * 4);
-  m->y += rows > 0 ? rows : 0;
-  free(px->rgba);
-  return m->y >= m->out->h;
-}
-int lv_decode_lowmem(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
-  memset(out, 0, sizeof *out);
-  int w = 0, h = 0;
-  if (!(n >= 3 && d[0] == 0xFF && d[1] == 0xD8) || !lv_image_size(d, n, &w, &h) || (long long)w * h <= 3000000) return lv_decode(d, n, max_w, max_h, out);
-  int ow, oh;
-  fit(w, h, max_w, max_h, &ow, &oh);
-  out->rgba = calloc((size_t)ow * oh, 4);
-  if (!out->rgba) return -1;
-  out->w = ow; out->h = oh;
-  LowMem m = {out, 0};
-  // (bands of about 256 rows of the result: each shrunk to the result's width, so to its share of rows)
-  int band = (int)((long long)256 * h / oh);
-  if (band < 16) band = 16;
-  if (lv_decode_bands(d, n, band, ow, lowmem_band, &m) < 0 || m.y < oh / 2) { free(out->rgba); memset(out, 0, sizeof *out); return lv_decode(d, n, max_w, max_h, out); }
-  for (int y = m.y; y < oh && y > 0; y++) memcpy(out->rgba + (size_t)y * ow * 4, out->rgba + (size_t)(m.y - 1) * ow * 4, (size_t)ow * 4); // (a row short at the end: the last one again)
-  return 0;
 }

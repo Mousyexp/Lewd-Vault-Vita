@@ -10,7 +10,8 @@ typedef struct {
   int w, h;
 } LvPixels;
 
-// Fits inside max_w x max_h (never larger than the picture itself). 0 on success.
+// Fits inside max_w x max_h (never larger than the picture itself). A JPEG is made that size as it's read: however
+// big it is, it's never whole in memory. 0 on success.
 int lv_decode(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out);
 // A grey PNG's pixels as they are, a byte each (the app's icons: how much of each pixel is covered).
 // malloc'd, w * h, or NULL.
@@ -33,5 +34,3 @@ int lv_decode_rows(const uint8_t *data, size_t n, int y0, int y1, int max_w, int
 int lv_decode_bands(const uint8_t *data, size_t n, int band_h, int max_w, int (*cb)(void *ctx, int k, LvPixels *px), void *ctx);
 // The most a progressive JPEG's compressed coefficients took since the last ask (and reset).
 size_t lv_jpeg_store_peak(void);
-// As lv_decode, but a big JPEG is read in bands, never whole at its own size (a tall comic page).
-int lv_decode_lowmem(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out);

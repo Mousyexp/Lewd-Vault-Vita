@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
-            libpng-dev libturbojpeg0-dev libjpeg-turbo8-dev libwebp-dev ffmpeg libavformat-dev libavcodec-dev \
+            libpng-dev libjpeg-turbo8-dev libwebp-dev ffmpeg libavformat-dev libavcodec-dev \
             libswresample-dev libswscale-dev libavutil-dev libcurl4-openssl-dev libssl-dev
       # the vault core on the runner's own compiler first: the format must match the PC byte for byte
       - name: Vault core, player and download tests
@@ -54,6 +54,15 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/w -w /w vitasdk/vitasdk:latest \
             sh -c 'command -v xz >/dev/null || (apt-get update -qq && apt-get install -y -qq xz-utils curl) || apk add --no-cache xz curl; sh tools/build-ffmpeg.sh; chown -R '"$(id -u):$(id -g)"' deps'
+      # libjpeg-turbo with its NEON code (VitaSDK's has none): pictures and comics decode quicker; kept too
+      - uses: actions/cache@v4
+        with:
+          path: deps/jpeg
+          key: vita-jpeg-${{ hashFiles('tools/build-jpeg.sh') }}
+      - name: Build the app's JPEG library
+        run: |
+          docker run --rm -v "$PWD":/w -w /w vitasdk/vitasdk:latest \
+            sh -c 'command -v curl >/dev/null || (apt-get update -qq && apt-get install -y -qq curl) || apk add --no-cache curl; sh tools/build-jpeg.sh; chown -R '"$(id -u):$(id -g)"' deps'
       - name: Build the VPK
         run: |
           docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" vitasdk/vitasdk:latest \

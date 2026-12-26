@@ -58,8 +58,19 @@ else()
   set(LV_FFLIBS avformat avcodec swresample swscale avutil)
   message(STATUS "FFmpeg: VitaSDK's (MP4s through the system player, no WebMs; run tools/build-ffmpeg.sh)")
 endif()
+# libjpeg-turbo with its NEON code (tools/build-jpeg.sh), when built: VitaSDK's has none of it, and nearly every
+# picture is a JPEG
+set(LV_JPEG "${CMAKE_CURRENT_SOURCE_DIR}/deps/jpeg")
+if(EXISTS "${LV_JPEG}/lib/libjpeg.a")
+  target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${LV_JPEG}/include")
+  set(LV_JPEGLIB "${LV_JPEG}/lib/libjpeg.a")
+  message(STATUS "libjpeg-turbo: the app's own, with NEON")
+else()
+  set(LV_JPEGLIB jpeg)
+  message(STATUS "libjpeg-turbo: VitaSDK's (slower; run tools/build-jpeg.sh)")
+endif()
 target_link_libraries(${PROJECT_NAME}
-  vita2d freetype png turbojpeg webp sharpyuv
+  vita2d freetype png ${LV_JPEGLIB} webp sharpyuv
   ${LV_FFLIBS} mp3lame mpg123 opus vorbis ogg
   curl ssl crypto bz2 z zstd pthread m
   SceAvPlayer_stub SceVideodec_stub_weak SceCodecEngine_stub SceAudio_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceCtrl_stub

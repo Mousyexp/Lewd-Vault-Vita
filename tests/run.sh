@@ -35,9 +35,9 @@ build fuzz src/core/booru.c src/core/manga.c src/core/json.c src/core/vault.c sr
 build mediainfo src/core/mediainfo.c && "$out-mediainfo" tests/media tests/media/front.mp4 3.5 32 24 tests/media/short.webm 12.25 32 24 tests/media/upright.mp4 1 90 160 tests/media/turned.mp4 1 90 160
 build gif && "$out-gif" tests/gif
 # (the picture decoder needs libpng, libjpeg-turbo and libwebp's headers: skipped, and said, without them)
-if printf '#include <png.h>\n#include <turbojpeg.h>\n#include <webp/decode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
+if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include <webp/encode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
   # (the libraries' own complaints about the broken copies, thousands of lines, aren't shown)
-  build image src/media/image.c src/media/resize.c -lpng -lturbojpeg -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
+  build image src/media/image.c src/media/resize.c -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
 else
   echo "image: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi
