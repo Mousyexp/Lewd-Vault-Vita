@@ -169,50 +169,100 @@ static void fl_crest(float ox, float oy, float sc, float y0, float amp, float k,
   }
   if (n > 1) ribbon(p, n, c);
 }
+// (the launch picture's and the LiveArea poster's colours: a deep plum fading to near-black, the liquid their rose, so
+//  moving from one to the other isn't a jump)
+#define SP_TOP RGBA(64, 26, 50, 255)
+#define SP_BOT RGBA(22, 12, 22, 255)
+#define SP_ROSE RGBA(208, 104, 125, 255)
+#define SP_DEEP RGBA(125, 48, 84, 255)
+#define SP_TEXT RGBA(255, 226, 234, 255)
+static float splash_f; // (how full it is: the bar and, with the icon, the heart)
+// Its ground: with the picker's stripes, barely there
+static void splash_ground(float a) {
+  vita2d_draw_rectangle(0, 0, W, H, with_alpha(SP_BOT, (int)(255 * a)));
+  grad(0, 0, W, H, SP_TOP, (int)(255 * a), 0, 0);
+  pk_stripes_over(frame_no / 60.0f, with_alpha(SP_ROSE, (int)(9 * a)));
+}
+// The icon filling up: the middle of its picture at cx, cy, sc times its size
+static void splash_heart(float cx, float cy, float sc, float a, float lit) {
+  const float t = frame_no / 60.0f, beat = fmaxf(0, sinf(t * 2.4f)), bs = sc * (1 + 0.015f * beat * beat * beat);
+  const int fa = (int)(255 * a);
+  if (fa <= 0) return;
+  const float fx = cx - FL_W * bs / 2, fy = cy - FL_H * bs / 2;
+  // (a glow of the rose behind it, breathing)
+  glow(cx, cy + (fl_tip * 0.55f - FL_H / 2.0f) * sc, 190 * bs, with_alpha(SP_ROSE, (int)(255 * lit * (0.22f + 0.08f * beat))));
+  // empty: the icon dark, as glass with nothing in it
+  vita2d_draw_texture_tint_scale(fl_tex, fx, fy, bs, bs, RGBA(70, 34, 54, fa * 230 / 255));
+  // the fill: the icon in its own colours below the wave, a darker wave just behind it
+  const float level = fl_tip - (fl_tip - fl_top_y) * (0.08f + 0.92f * splash_f), tilt = 0.06f * sinf(t * 1.7f);
+  fl_fill(fx, fy, bs, level - 6, 5, 0.040f, 1.3f - t * 2.6f, tilt * 0.7f, with_alpha(mix_col(SP_DEEP, SP_TEXT, 0.15f), fa));
+  fl_fill(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 255, 255, fa));
+  fl_crest(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 230, 238, fa * 170 / 255));
+  // bubbles rising through the filled part
+  for (int k = 0; k < 7; k++) {
+    const float sp = 0.32f + 0.08f * k, ph = fmodf(t * sp + k * 0.37f, 1.0f);
+    const float bx = sinf(k * 2.1f) * 50 + sinf(t * 2 + k) * 4, by = fl_tip - 20 - ph * (fl_tip - level - 10);
+    if (by > level + 6) circle(cx + bx * bs, cy + (by - FL_H / 2.0f) * bs, (2.5f + (k % 3)) * bs, RGBA(255, 255, 255, (int)(fa * 0.35f * sinf(ph * 3.14159f))));
+  }
+}
+#define SP_OY 74.0f           // (the heart's picture, the bar and the line together, centred down the screen: its top,
+#define SP_BAR_W 360.0f       //  the bar's width
+#define SP_BAR_H 14.0f        //  and height,
+#define SP_BAR_Y (SP_OY + FL_H + 26) // and top)
+// The bar, its top at py: a slim glass track, the fill running from the deep rose to the light pink, a bright head glowing
+// at its end, a glint sweeping along it now and then
+static void splash_bar(float py, int ta) {
+  const float t = frame_no / 60.0f;
+  const float pw = SP_BAR_W, ph = SP_BAR_H, px = W / 2.0f - pw / 2;
+  rrect_round(px - 3, py - 3, pw + 6, ph + 6, ph / 2 + 3, with_alpha(SP_ROSE, ta * 30 / 255));
+  rrect_round(px, py, pw, ph, ph / 2, RGBA(14, 6, 12, ta * 220 / 255));
+  rrect_round(px + 1, py + ph - 2, pw - 2, 1.5f, 0.75f, RGBA(255, 220, 232, ta * 30 / 255));
+  float fw = fmaxf(ph, pw * fminf(1, splash_f));
+  rrect_round(px, py, fw, ph, ph / 2, with_alpha(SP_ROSE, ta));
+  grad(px + ph / 2, py, fw - ph, ph, RGBA(255, 196, 216, 255), 0, ta * 200 / 255, 1); // (lighter towards its head)
+  sheen(px, py, fw, ph, ph / 2, 0, 0.6f, ta * 90 / 255);
+  float gl = fmodf(t * 0.55f, 1.6f);
+  if (gl < 1 && fw > 40) rrect_round(px + 4 + gl * (fw - 30), py + 2, 22, ph - 4, (ph - 4) / 2, RGBA(255, 255, 255, (int)(ta * 0.35f * sinf(gl * 3.14159f))));
+  float hx = px + fw - ph / 2, hy = py + ph / 2, hb = 0.5f + 0.5f * sinf(t * 5);
+  glow(hx, hy, ph / 2 + 12 + 6 * hb, RGBA(255, 196, 216, ta * 150 / 255));
+  circle(hx, hy, ph / 2 - 1, RGBA(255, 236, 242, ta));
+  }
+// (how far along, beside the bar, and the line under it; `by` lower than they rest)
+static void splash_words(const char *line, float by, int ta) {
+  char pc[8], msg[96];
+  if (ta <= 0) return;
+  snprintf(pc, sizeof pc, "%d%%", (int)(fminf(1, splash_f) * 100 + 0.5f));
+  text(roundf(W / 2.0f + SP_BAR_W / 2 + 14), roundf(SP_BAR_Y + by + 12), with_alpha(SP_TEXT, ta * 180 / 255), 15, pc);
+  snprintf(msg, sizeof msg, "%s", line);
+  size_t n = strlen(msg);
+  if (n >= 3 && !strcmp(msg + n - 3, "\u2026")) msg[n - 3] = 0;
+  const int w = text_w(24, msg);
+  const float lx = W / 2.0f - (w + 40) / 2.0f, ly = SP_OY + FL_H + 88 + by;
+  text(roundf(lx), roundf(ly), with_alpha(SP_TEXT, ta), 24, msg);
+  for (int k = 0; k < 3; k++) { // (three dots, each hopping up and lighting in its turn)
+    const float on = cv_bump(cv_part(fmodf(frame_no / 60.0f * 0.9f, 1), k * 0.16f, 0.42f + k * 0.16f));
+    circle(lx + w + 12 + k * 13, ly - 7 - 5 * on, 4.0f, with_alpha(SP_TEXT, (int)(ta * (0.3f + 0.7f * on))));
+  }
+}
 // (done: the vault is open, the bar goes all the way; the whole of it fades with its group)
 static void draw_splash(const char *line, int done) {
   enum { alpha = 255 };
   make_flask();
   live();
   float t = frame_no / 60.0f;
-  // (the launch picture's and the LiveArea poster's colours: a deep plum fading to near-black, the
-  //  liquid their rose, so moving from one to the other isn't a jump)
-  const unsigned SP_TOP = RGBA(64, 26, 50, 255), SP_BOT = RGBA(22, 12, 22, 255), SP_ROSE = RGBA(208, 104, 125, 255), SP_DEEP = RGBA(125, 48, 84, 255);
-  unsigned keep_acc = ACC, keep_text = TEXT; ACC = SP_ROSE; TEXT = RGBA(255, 226, 234, 255); // (everything on it in those colours, the bar too)
-  vita2d_draw_rectangle(0, 0, W, H, with_alpha(SP_BOT, alpha));
-  grad(0, 0, W, H, SP_TOP, alpha, 0, 0);
+  unsigned keep_acc = ACC, keep_text = TEXT; ACC = SP_ROSE; TEXT = SP_TEXT; // (everything on it in those colours, the bar too)
+  splash_ground(1);
   // the heart comes in (rising, a little spring), then beats now and then, softly
   float in_t = fminf(1.0f, frame_no / 30.0f);
   SOFT(1);
   float spring = 1.0f - expf(-5.0f * in_t) * cosf(7.0f * in_t);
-  // (the heart, the pill and the line together, centred down the screen)
-  float ox = W / 2.0f - FL_W / 2.0f, oy = 74 + (1 - spring) * 30;
+  float ox = W / 2.0f - FL_W / 2.0f, oy = SP_OY + (1 - spring) * 30;
   int fa = (int)(alpha * fminf(1, in_t * 1.6f));
-  // (how far along: the bar and, with the icon, how full it is. It eases towards full while the vault
-  //  opens, and goes all the way once it's open)
-  static float shown_f;
+  // (how far along: it eases towards full while the vault opens, and goes all the way once it's open)
   { float target = done ? 1.0f : 0.92f * (1 - expf(-t / 1.4f));
-    shown_f += (target - shown_f) * ease(done ? 0.25f : 0.08f); }
-  pk_stripes_over(t, with_alpha(SP_ROSE, 9 * alpha / 255)); // (the picker's stripes, barely there)
+    splash_f += (target - splash_f) * ease(done ? 0.25f : 0.08f); }
   if (fl_tex && fl_logo) {
-    float cx = ox + FL_W / 2.0f;
-    float beat = fmaxf(0, sinf(t * 2.4f)), bs = 1 + 0.015f * beat * beat * beat;
-    // (a glow of the rose behind it, breathing)
-    glow(cx, oy + fl_tip * 0.55f, 190 * bs, with_alpha(SP_ROSE, (int)(fa * (0.22f + 0.08f * beat))));
-    // empty: the icon dark, as glass with nothing in it
-    vita2d_draw_texture_tint_scale(fl_tex, cx - FL_W * bs / 2, oy + FL_H / 2.0f - FL_H * bs / 2, bs, bs, RGBA(70, 34, 54, fa * 230 / 255));
-    // the fill: the icon in its own colours below the wave, a darker wave just behind it
-    float span = fl_tip - fl_top_y, level = fl_tip - span * (0.08f + 0.92f * shown_f);
-    const float tilt = 0.06f * sinf(t * 1.7f), fx = cx - FL_W * bs / 2, fy = oy + FL_H / 2.0f - FL_H * bs / 2;
-    fl_fill(fx, fy, bs, level - 6, 5, 0.040f, 1.3f - t * 2.6f, tilt * 0.7f, with_alpha(mix_col(SP_DEEP, TEXT, 0.15f), fa));
-    fl_fill(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 255, 255, fa));
-    fl_crest(fx, fy, bs, level, 6, 0.034f, t * 3.1f, -tilt, RGBA(255, 230, 238, fa * 170 / 255));
-    // bubbles rising through the filled part
-    for (int k = 0; k < 7; k++) {
-      float sp = 0.32f + 0.08f * k, ph = fmodf(t * sp + k * 0.37f, 1.0f);
-      float bx = cx + sinf(k * 2.1f) * 50 + sinf(t * 2 + k) * 4, by = oy + fl_tip - 20 - ph * (fl_tip - level - 10);
-      if (by > oy + level + 6) circle(bx, by, 2.5f + (k % 3), RGBA(255, 255, 255, (int)(fa * 0.35f * sinf(ph * 3.14159f))));
-    }
+    splash_heart(ox + FL_W / 2.0f, oy + FL_H / 2.0f, 1, fa / 255.0f, fa / 255.0f);
   } else if (fl_tex) {
     // the liquid: a darker wave behind, the accent in front; both slosh, tilting against each other
     float tilt = 0.09f * sinf(t * 1.7f), level = fl_tip - 112 + 4 * sinf(t * 1.1f);
@@ -239,38 +289,12 @@ static void draw_splash(const char *line, int done) {
   // a big striped pill under the heart, filling as the vault opens (it eases towards full while it
   //  works, and goes all the way once it's open), and the line under it, larger
   const int ta = (int)(alpha * cv_01(((int)frame_no - 12) / 20.0f));
-  { // the bar: a slim glass track, the fill running from the deep rose to the light pink, a bright
-    //  head glowing at its end, a glint sweeping along it now and then
-    float pw = 360, ph = 14, px = W / 2.0f - pw / 2, py = oy + FL_H + 26;
-    rrect_round(px - 3, py - 3, pw + 6, ph + 6, ph / 2 + 3, with_alpha(SP_ROSE, ta * 30 / 255));
-    rrect_round(px, py, pw, ph, ph / 2, RGBA(14, 6, 12, ta * 220 / 255));
-    rrect_round(px + 1, py + ph - 2, pw - 2, 1.5f, 0.75f, RGBA(255, 220, 232, ta * 30 / 255));
-    float fw = fmaxf(ph, pw * fminf(1, shown_f));
-    rrect_round(px, py, fw, ph, ph / 2, with_alpha(SP_ROSE, ta));
-    grad(px + ph / 2, py, fw - ph, ph, RGBA(255, 196, 216, 255), 0, ta * 200 / 255, 1); // (lighter towards its head)
-    sheen(px, py, fw, ph, ph / 2, 0, 0.6f, ta * 90 / 255);
-    float gl = fmodf(t * 0.55f, 1.6f);
-    if (gl < 1 && fw > 40) rrect_round(px + 4 + gl * (fw - 30), py + 2, 22, ph - 4, (ph - 4) / 2, RGBA(255, 255, 255, (int)(ta * 0.35f * sinf(gl * 3.14159f))));
-    float hx = px + fw - ph / 2, hy = py + ph / 2, hb = 0.5f + 0.5f * sinf(t * 5);
-    glow(hx, hy, ph / 2 + 12 + 6 * hb, RGBA(255, 196, 216, ta * 150 / 255));
-    circle(hx, hy, ph / 2 - 1, RGBA(255, 236, 242, ta));
-    char pc[8]; snprintf(pc, sizeof pc, "%d%%", (int)(fminf(1, shown_f) * 100 + 0.5f));
-    text(roundf(px + pw + 14), roundf(py + 12), with_alpha(TEXT, ta * 180 / 255), 15, pc);
-  }
+  splash_bar(oy + FL_H + 26, ta);
   splash_restore_acc = keep_acc; splash_restore_text = keep_text;
-  char msg[96];
-  snprintf(msg, sizeof msg, "%s", line);
-  size_t n = strlen(msg);
-  if (n >= 3 && !strcmp(msg + n - 3, "\u2026")) msg[n - 3] = 0;
-  const int w = text_w(24, msg);
-  float lx = W / 2.0f - (w + 40) / 2.0f, ly = oy + FL_H + 88;
-  text(roundf(lx), roundf(ly), with_alpha(TEXT, ta), 24, msg);
-  for (int k = 0; k < 3; k++) { // (three dots, each hopping up and lighting in its turn)
-    const float on = cv_bump(cv_part(fmodf(t * 0.9f, 1), k * 0.16f, 0.42f + k * 0.16f));
-    circle(lx + w + 12 + k * 13, ly - 7 - 5 * on, 4.0f, with_alpha(TEXT, (int)(ta * (0.3f + 0.7f * on))));
-  }
+  splash_words(line, oy - SP_OY, ta);
   ACC = splash_restore_acc; TEXT = splash_restore_text; // (the app's own colours back)
 }
+
 static void spinner(float cx, float cy, float r);
 static int pin_was_shown; // (the PIN pad has been on screen: the heart's loading screen isn't shown again)
 static void draw_unlocking(int stage) {

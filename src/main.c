@@ -349,6 +349,12 @@ int main(void) {
     {
       static const short WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, FACED(TITLE, 22), FACED(TITLE, 15), 22, FACED(TITLE, 28), 10}; // (every size used more than a few times)
       static unsigned warmed;
+      if (pin_after_load && frame_no < splash_until && frame_no > 20 && frame_no < 25) { // (the PIN screen's own, if it's next)
+        if (frame_no == 21) pin_make_keys();
+        else if (frame_no == 22) face_w_raw(TITLE, 30, "Enter your PINot hamkWlcsi");
+        else if (frame_no == 23) face_w_raw(0, 40, "0123456789");
+        else face_w_raw(0, 24, "OK\u232b");
+      }
       if (warmed < COUNT(WARM) && frame_no < splash_until && frame_no > 2)
         face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&"), warmed++;
     }
@@ -437,7 +443,11 @@ int main(void) {
       if (screen == S_WEB && scr_prev != S_WEB && scr_prev != S_WEBVIEW && scr_prev != S_VIDEOS && scr_prev != S_PIN && wq_hidden && wvgrid < 0) { wq_unhide(); web_search(); }
       scr_prev = screen;
     }
-    if (pin_after_load && screen != S_UNLOCKING && load_state != 1 && frame_no >= splash_until) { pin_after_load = 0; pin_lock(screen); }
+    if (pin_after_load && screen != S_UNLOCKING && load_state != 1 && frame_no >= splash_until) { // (the loading screen, still up, turns into the PIN screen)
+      const int up = splash_until && frame_no < splash_until + 2 && screen != S_PIN;
+      pin_after_load = 0; pin_lock(screen);
+      if (up && screen == S_PIN) pin_from_loading();
+    }
     // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
     if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || drive.state == DRV_SYNCING || drive.state == DRV_CODE || wf_run ||
         lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)

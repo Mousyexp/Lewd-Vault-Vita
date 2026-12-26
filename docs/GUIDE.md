@@ -123,8 +123,8 @@ pixel while it moves and on whole pixels at rest.
 - **Pages:** tabs go over sideways; a page opened comes up as the one before grows past it and fades, and
   going back is the same the other way round; Your stats opens from its button in a circle, slowly off and
   gliding to its end, its parts carried in by it, and closes back into the button, which springs; the loading
-  screen is gone through, the cover lifts off, and after the PIN pad or the calculator the page rises out
-  of the dark. Windows spring in over their page, which blurs, what's in them one thing after another, and
+  screen is gone through, or its full heart flies over and becomes the PIN screen's, its bar breaking into the
+  PIN's dots; the cover lifts off, and after the PIN pad or the calculator the page rises out of the dark. Windows spring in over their page, which blurs, what's in them one thing after another, and
   leave the way they came.
 - **Grids** (Library, Browser, videos, favourites, comics): cards glide to their new places after a delete,
   an Undo, another order, filter or card size; new ones come in, gone ones shrink away; a pressed one sinks,

@@ -20,6 +20,7 @@ static int pin_sel = 4;       // (the key the D-pad is on: 0-9 are the digits' k
 static int pin_return = -1;   // (the screen behind the lock; -1: the app starting)
 static unsigned pin_wait_until;
 // (the animations: when the lock went up, when each dot and key last changed, the last wrong try, the unlock's start)
+static unsigned pin_out; // (when the loading screen began to turn into the PIN screen; 0: it came up some other way)
 static unsigned pin_shown, pin_dot_at[6], pin_dot_gone_at[6], pin_key_at[12], pin_fail_at, pin_ok_at;
 static int pin_ok_kind; // (0 none; 1 the PIN, 2 the decoy's: what happens once the unlock has played)
 static float pin_kx[12], pin_ky[12]; // (where each key is drawn: a digit flies from it to its dot)
@@ -126,7 +127,7 @@ static void pin_lock(int from) {
   if (from == S_PIN) from = -1;
   pin_return = from;
   pin_forget();
-  pin_shown = now_at(); pin_fail_at = pin_ok_at = 0; pin_ok_kind = 0;
+  pin_shown = now_at(); pin_out = 0; pin_fail_at = pin_ok_at = 0; pin_ok_kind = 0;
   memset(pin_dot_at, 0, sizeof pin_dot_at); memset(pin_dot_gone_at, 0, sizeof pin_dot_gone_at); memset(pin_key_at, 0, sizeof pin_key_at);
   pin_sel = 4;
   // (five wrong already, the last under 30 s ago: the wait carries on, a restart doesn't skip it; a
@@ -239,7 +240,21 @@ static void pin_tex_at(vita2d_texture *t, float cx, float cy, float sc, unsigned
   float S = vita2d_texture_get_width(t);
   vita2d_draw_texture_tint_scale(t, cx - S * sc / 2, cy - S * sc / 2, sc, sc, col);
 }
-// (what's drifting for ever, `by` a frame, round and round every `round`)
+// Out of the loading screen, the PIN screen comes as that turned into it: the heart, full now, flies over to its place
+// here, ever smaller, and is this screen's heart by the time it's there; the bar breaks into the dots; the keys glide in
+// one after another, and the plum ground thins away. Its frames: when the heart sets off, and how long it takes; when it's
+// there for the first time (and then a little past)
+enum { PO_GO = 9, PO_LONG = 62, PO_THERE = PO_GO + 24, PO_END = 110 };
+static void pin_from_loading(void) { pin_out = pin_shown; splash_until = 0; turn_stop(); turn_own = 1; } // (the loading screen's done with; no turn of the pages)
+// (the icon on its way, over the ground: e, how far; back: how much of it is this screen's heart)
+static float pin_out_heart(float cx, float hy, float *px, float *py, float *size) {
+  const float f = (float)(frame_no - pin_out), e = cv_spring(cv_part(f, PO_GO, PO_GO + PO_LONG)), wind = cv_bump(cv_part(f, 0, PO_GO + 7)); // (a breath in before it goes)
+  splash_f += (1 - splash_f) * ease(0.25f); // (full, on its way)
+  *px = cv_mix(W / 2.0f, cx, e) + 10 * wind;
+  *py = cv_mix(SP_OY + FL_H / 2.0f + 6, hy + 8, e) - 64 * sinf(3.1415927f * cv_01(e));
+  *size = cv_mix(3.43f, 1, e) * (1 + 0.05f * wind);
+  return cv_soft(cv_part(e, 0.45f, 0.86f));
+}
 static void draw_pin(void) {
   enum { OPEN = 26 }; // (the unlock, in frames: quick)
   static const char *const keys[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "\u232b", "0", "OK"};
@@ -261,7 +276,15 @@ static void draw_pin(void) {
       heart(W * (0.06f + 0.11f * k) + wave(0.012f, k * 1.3f) * 26, H + 60 - yy, 9 + (k % 3) * 6, with_alpha(ACC, (int)(30 * sinf(yy / span * 3.14159f))));
     }
   }
-  const float in_t = cv_out3(run(pin_shown, 24)), gone = cv_in2(cv_part(ok_t, 0.5f, 1)); // (the page coming in; and going as it opens)
+  if (pin_out && (frame_no - pin_out >= PO_END || screen != S_PIN)) pin_out = 0;
+  const unsigned out = pin_out;
+  if (out) {
+    const float u = run(out, 14);
+    live();
+    splash_ground(1 - cv_soft(run(out + 6, 40)));
+    splash_words("Opening the vault\u2026", 18 * cv_in2(u), (int)(255 * (1 - u)));
+  }
+  const float in_t = out ? cv_glide(run(out + PO_THERE - 10, 44), 6) : cv_out3(run(pin_shown, 24)), gone = cv_in2(cv_part(ok_t, 0.5f, 1)); // (the page coming in; and going as it opens)
   const float bad = pin_fail_at ? 1 - run(pin_fail_at, 32) : 0, red = cv_01(bad * 2); // (a wrong one: 1 down to 0)
   const float shake = bad > 0 ? sinf((1 - bad) * 32 * 0.62f) * 15 * bad * bad : 0;
   const int n = (int)strlen(pin_typed), waits = frame_no < pin_wait_until;
@@ -272,7 +295,21 @@ static void draw_pin(void) {
     for (int k = 0; k < 6; k++) if (pin_dot_at[k]) hit_ = fmaxf(hit_, 1 - run(pin_dot_at[k] + 9, 14));
     for (int k = 0; k < 6 && pin_ok_at; k++) hit_ = fmaxf(hit_, cv_bump(cv_part(ok_t * OPEN, 7 + k * 1.5f, 15 + k * 1.5f)));
     const float sc = 1 + 0.05f * wave(0.06f, 0) + 0.18f * cv_soft(hit_) + 0.9f * cv_in2(cv_part(ok_t, 0.35f, 1));
-    GROUP(shake * 0.3f, (1 - in_t) * 24, sc, cx, hy, in_t * (1 - gone));
+    float px = cx, py = hy + 8, size = 1, own = 1; // (out of the loading screen: where it is, how large, and how much of it is this one by now)
+    if (out) {
+      own = pin_out_heart(cx, hy, &px, &py, &size);
+      if (fl_tex && fl_logo && own < 1) splash_heart(px, py - 7 * size / 3.43f, size / 3.43f, 1 - cv_part(own, 0.7f, 1), 1 - own);
+      const float land = run(out + PO_THERE, 34), far = cv_out3(land); // (there: a ring goes out from it, and a few little hearts)
+      if (land > 0 && land < 1) {
+        pop_ring_at(out + PO_THERE, cx, hy + 6, 40, ACC);
+        SOFT(1);
+        for (int k = 0; k < 8; k++) {
+          const float an = k * 0.785f + 0.3f;
+          heart(cx + cosf(an) * (34 + 62 * far), hy + 6 + sinf(an) * (30 + 54 * far) - 10 * far, (4 + k % 3 * 1.6f) * (1 - land * land), with_alpha(k & 1 ? ACC : mix_col(ACC, TEXT, 0.45f), (int)(230 * (1 - land))));
+        }
+      }
+    }
+    GROUP(shake * 0.3f + px - cx, out ? py - hy - 8 : (1 - in_t) * 24, sc * size, cx, hy + (out ? 8 : 0), own * (out ? 1 : in_t) * (1 - gone));
     SOFT(1);
     glow(cx, hy, 96, with_alpha(ACC, (int)(70 + 90 * hit_)));
     heart(cx, hy, 34, ACC);
@@ -296,6 +333,19 @@ static void draw_pin(void) {
     const float wide = follow(key_of(41, 2, 0), nd); // (one more: they move apart for it)
     for (int k = 0; k < nd && k < 6; k++) {
       const float dx = cx - dgap * (wide - 1) / 2.0f + k * dgap;
+      if (out && frame_no - out < 64 && !(k < n)) { // (a piece of the loading bar, on its way to being a ring)
+        GROUP_NONE();
+        const float f = (float)(frame_no - out), w = SP_BAR_W / nd, part = cv_soft(cv_part(f, 5, 17)), e = cv_spring(cv_part(f, 13 + k * 2, 53 + k * 2)), round_ = cv_part(e, 0.5f, 1);
+        const float len = cv_mix(cv_mix(w, 30, part), 20, e), hi = cv_mix(cv_mix(SP_BAR_H, 18, part), 20, e), r = hi / 2;
+        const float mx = cv_mix(cv_mix(W / 2.0f - SP_BAR_W / 2 + w * (k + 0.5f), W / 2.0f + (k - (nd - 1) / 2.0f) * 46, part), dx, e), my = cv_mix(SP_BAR_Y + SP_BAR_H / 2, dy0, e) - 26 * sinf(3.1415927f * cv_01(e));
+        SOFT(1);
+        // (as the bar was, its fill over its track, till its pieces are apart)
+        const float fill = cv_01(splash_f * nd - k), whole = 1 - part;
+        if (whole > 0) rrect_round(mx - len / 2, my - r, len, hi, r, with_alpha(RGBA(14, 6, 12, 255), (int)(220 * whole)));
+        rrect_round(mx - len / 2, my - r, fmaxf(hi, len * cv_mix(fill, 1, part)), hi, r, with_alpha(mix_col(mix_col(SP_ROSE, RGBA(255, 196, 216, 255), (k + 0.5f) / nd * 0.7f), TEXT, round_), (int)cv_mix(255, 70, round_)));
+        if (round_ > 0) circle(mx, my, 8 * cv_out2(round_), with_alpha(BG, (int)(255 * cv_out2(round_))));
+        continue;
+      }
       const float FLY = 11, went = pin_ok_at ? cv_soft(cv_part(ok_t * OPEN, 1 + k * 1.5f, 11 + k * 1.5f)) : 0;
       SOFT(1);
       circle(dx, dy0, 10, with_alpha(TEXT, (int)(70 * (1 - went))));
@@ -320,6 +370,7 @@ static void draw_pin(void) {
         else pin_dot_gone_at[k] = 0;
       }
     }
+    if (out) { GROUP_NONE(); SOFT(1); splash_bar(SP_BAR_Y, (int)(255 * (1 - run(out + 2, 9)))); } // (the bar itself, thinning away over its pieces)
     if (waits) { // (a bar running down the wait, under the dots)
       const unsigned left = pin_wait_until - frame_no;
       const float in_ = cv_out3(run(pin_fail_at, 24));
@@ -341,14 +392,16 @@ static void draw_pin(void) {
   spring(&lx, sx, 0.42f, 0.85f, 0.1f); spring(&ly, sy, 0.42f, 0.85f, 0.1f);
   Group at[12]; float near[12], pressed[12], sunk[12];
   for (int k = 0; k < 12; k++) {
-    const float bx = padx + (k % 3 - 1) * colx, by = top + k / 3 * rowy, in_ = cv_out3(run(pin_shown + (unsigned)(k % 3 * 2 + k / 3 * 3), 18));
+    const float bx = padx + (k % 3 - 1) * colx, by = top + k / 3 * rowy;
+    const unsigned from = out ? out + 16 + (unsigned)(k % 3 * 4 + k / 3 * 5) : pin_shown + (unsigned)(k % 3 * 2 + k / 3 * 3);
+    const float in_ = out ? cv_glide(run(from, 50), 6.5f) : cv_out3(run(from, 18));
     const float d = pin_ok_at ? cv_out3(cv_part(ok_t * 1.5f - (k * 7 % 12) * 0.035f, 0, 1)) : 0;
     const int held = !pin_ok_at && ((in.touching && !in.moved && hypotf(in.down_x - bx, in.down_y - by) < 56) || (k == pin_sel && (in.now & SCE_CTRL_CROSS)));
     pin_kx[k] = bx; pin_ky[k] = by;
     pressed[k] = pin_key_at[k] ? 1 - run(pin_key_at[k], 20) : 0; // (1 just pressed, down to 0)
     near[k] = cv_01(1 - hypotf(lx.x - bx, ly.x - by) / 78);
     sunk[k] = sink(key_of(41, 10 + k, 0), held);
-    at[k] = grp_with((k % 3 - 1) * 70 * d, (1 - in_) * 36 + (k / 3 - 1.5f) * 50 * d, sunk[k] * (1 - 0.4f * d), bx, by, in_ * (1 - d));
+    at[k] = grp_with((k % 3 - 1) * 70 * d + (out ? (1 - in_) * 190 : 0), (1 - in_) * (out ? 14 : 36) + (k / 3 - 1.5f) * 50 * d, sunk[k] * (1 - 0.4f * d) * (out ? 0.6f + 0.4f * in_ : 1), bx, by, (out ? cv_out2(run(from, 22)) : in_) * (1 - d));
     GROUP_TO(at[k]);
     if (pressed[k] > 0) { // (a ripple from the key, and little hearts thrown out round it)
       const float e = cv_out3(1 - pressed[k]);
@@ -365,8 +418,9 @@ static void draw_pin(void) {
     pin_tex_at(pin_rim_tex, bx, by, 1, with_alpha(TEXT, 64));
   }
   if (!pin_ok_at) { // (the light, over the glass and under the digits: a little smaller the faster it goes)
-    const float in_ = cv_out3(run(pin_shown + 14, 18)), v = fminf(0.16f, hypotf(lx.v, ly.v) * 0.006f);
-    GROUP(0, 0, sunk[pin_sel] * (1 - v), lx.x, ly.x, in_);
+    const float in_ = cv_out3(run(out ? out + 46 : pin_shown + 14, 18)), v = fminf(0.16f, hypotf(lx.v, ly.v) * 0.006f);
+    GROUP_AS(along, out ? at[pin_sel] : grp); // (it comes in with its key)
+    GROUP(0, 0, (out ? 1 : sunk[pin_sel]) * (1 - v), lx.x, ly.x, in_);
     pin_tex_at(pin_key_tex, lx.x, ly.x, 1.12f, with_alpha(ACC, 51));
     pin_tex_at(pin_key_tex, lx.x, ly.x, 1, with_alpha(mix_col(mix_col(SURF2, ACC, 0.85f), TEXT, 0.25f * pressed[pin_sel]), 235));
     pin_tex_at(pin_sheen_tex, lx.x, ly.x, 1, with_alpha(TEXT, 28));
