@@ -63,7 +63,6 @@ int lv_video_height(const LvVideo *v);
 uint64_t lv_video_pos(const LvVideo *v);      // ms (during a seek: where it goes)
 int64_t lv_video_shown(const LvVideo *v);     // ms: when the picture on the screen is from (during a seek: still the one before), -1 with none
 uint64_t lv_video_duration(const LvVideo *v); // ms, 0 until known
-uint64_t lv_video_here(LvVideo *v);            // ms: how far it's here from where it plays on, without a gap (all of it: its length)
 // What's here of it, for the bar: so many pieces, in order, each from ms[k][0] to ms[k][1]. 0: all of it;
 // below 0: just now that can't be said (what it was the last time still goes). LV_PIECES at most, mostly one or two
 enum { LV_PIECES = 64 };
@@ -75,8 +74,6 @@ int lv_video_ended(const LvVideo *v);
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)
 // 1: waiting on its download (the picture still, a spinner over it), or a start or seek taking a moment
 int lv_video_buffering(const LvVideo *v);
-// 1: it waits on its download by itself (0, the system player: the caller pauses it ahead of the download)
-int lv_video_buffers_itself(const LvVideo *v);
 // 1 while a seek's asked or no picture from it is shown yet (the frame on screen is from before it)
 int lv_video_seeking(const LvVideo *v);
 

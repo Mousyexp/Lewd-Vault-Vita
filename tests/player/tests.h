@@ -963,11 +963,19 @@ static void t_grow_eases(void) { // (a picture takes 29 ms of the 33 there are, 
   CHECK(!dl.eased, "asked to come slower with time to spare, %d times", dl.eased);
   grow_end();
 }
+static int64_t is_here(void) { // (how far it's here from where it plays on, without a gap)
+  if (V->grow->done) return (int64_t)V->duration;
+  pthread_mutex_lock(&V->mx);
+  sw_look(V, now_us());
+  const int64_t ms = sw_clock(V) - V->loop_at + V->ahead.lead;
+  pthread_mutex_unlock(&V->mx);
+  return ms < (int64_t)V->duration ? ms : (int64_t)V->duration;
+}
 static void t_grow_here(void) { // (how far it plays is what it says, however unevenly its bytes lie: the last third is ten times as big)
   dl.stop_at = 4; dl.stop_for = 60;
   if (!grow_it("uneven.mov", 30, 12, 1.5, 0, 0)) return;
   play(14);
-  int here = (int)lv_video_here(V), share = (int)((double)dl.g.have * 12000 / (double)dl.g.total);
+  int here = (int)is_here(), share = (int)((double)dl.g.have * 12000 / (double)dl.g.total);
   CHECK(lv_video_buffering(V), "it isn't waiting at %d of %d ms", (int)lv_video_pos(V), here);
   if (getenv("LV_SHOW")) printf("%s: stands at %d ms; it said %d; by its share of the bytes %d\n", test, (int)lv_video_pos(V), here, share);
   CHECK(here - (int)lv_video_pos(V) > -200 && here - (int)lv_video_pos(V) < 700, "stands at %d ms, and it said %d", (int)lv_video_pos(V), here);
@@ -975,7 +983,7 @@ static void t_grow_here(void) { // (how far it plays is what it says, however un
   grow_end();
   if (!grow_it("a.mov", 30, 12, 8, 0, 0)) return;
   play(3);
-  CHECK(dl.g.done && lv_video_here(V) == lv_video_duration(V), "all here, and it says %d", (int)lv_video_here(V));
+  CHECK(dl.g.done && is_here() == (int64_t)lv_video_duration(V), "all here, and it says %d", (int)is_here());
   grow_end();
 }
 static void *stop_soon(void *a) { sleep_us(1000000); dl.g.stop = 1; return NULL; }
@@ -1042,7 +1050,90 @@ static void t_any(void) {
   }
 }
 
+
+// ---- the system's player, on a file that's still coming ----
+// (skipped to ms: the screens until it plays from there, no further off than `near` ms; -1: it doesn't)
+static int sys_skip(int64_t ms, double secs, int near, const char *what) {
+  const int a = nshot, jumps = sys.jumps;
+  lv_video_seek(V, ms);
+  play(secs);
+  int k = a + 1, there = -1;
+  for (; k < nshot && there < 0; k++) if (!shot[k].buf && shot[k].num >= 0 && fabs(pic_ms(shot[k].num) - (double)ms) < near && shot[k].num != shot[k - 1].num) there = k - a;
+  // (the drawing thread waits for none of it)
+  for (k = a + 1; k < nshot; k++) if (shot[k].at - shot[k - 1].at > 2.5 * SCREEN) { fail("%s: to %d ms: the screen stood still for %d ms", what, (int)ms, (int)((shot[k].at - shot[k - 1].at) / 1000)); break; }
+  if (getenv("LV_SHOW")) printf("%s: %s: to %d ms: after %d screens, at %d ms, sent %d times, first read at %lld\n", test, what, (int)ms, there, (int)lv_video_pos(V), sys.jumps - jumps, sys.nfrom ? (long long)sys.from[0] : -1);
+  CHECK(there >= 0, "%s: to %d ms: not there after %.1f s: at %d ms, on picture %d%s", what, (int)ms, secs, (int)lv_video_pos(V), shot[nshot - 1].num, lv_video_buffering(V) ? ", waiting" : "");
+  if (there >= 0) CHECK(llabs((int64_t)lv_video_pos(V) - ms) < near + (int64_t)(secs * 1000), "%s: to %d ms: it says it's at %d", what, (int)ms, (int)lv_video_pos(V));
+  return there;
+}
+static void by_the_system(int on) { sys_takes = by_system = on; }
+static void t_sys_grow(void) { // (it comes slower than it plays: it stands still before there's nothing left, and plays on by itself; every picture of it is shown, in order)
+  static const char *const names[] = {"a.mov", "end.mov", "refs9.mov", "frag.mp4"};
+  by_the_system(1);
+  for (int m = 0; m < 4; m++) {
+    const double len = m < 2 ? 12 : m == 2 ? 6 : 20;
+    sys_lazy = m & 1;
+    dl.asks = 0.2;
+    if (!grow_it(names[m], 30, len, 0.8, m == 1 ? 0 : 100000, 0)) return;
+    play(len * 1.25 + 9);
+    const int s = first_shot(0);
+    int screens = 0, back = 0, left = 0;
+    const int waits = waits_from(s, &screens);
+    for (int k = s + 1; k < nshot; k++) { back += shot[k].num < shot[k - 1].num; left += shot[k].num > shot[k - 1].num + 1; }
+    if (getenv("LV_SHOW")) printf("%s: %s: began after %d screens, waited %d times, %d screens; at %d ms, picture %d; %s index\n", test, names[m], s, waits, screens, (int)lv_video_pos(V), shot[nshot - 1].num, V->found ? "its" : "no");
+    CHECK(!V->sw && (m == 3 || V->found), "%s: not by the system's player, or without its index", names[m]);
+    CHECK(!back && left < 3, "%s: %d backward, %d left out", names[m], back, left);
+    CHECK(s < (m == 3 ? 300 : 60) && waits < 6, "%s: began after %d screens, waited %d times", names[m], s, waits);
+    CHECK(shot[nshot - 1].num >= (int)(len * 30) - 4 && lv_video_ended(V), "%s: it ends on picture %d", names[m], shot[nshot - 1].num);
+    grow_end();
+  }
+}
+static void t_sys_skips(void) { // (sent far past what's here, and back, and somewhere else before it's there: whatever it reads meanwhile)
+  static const char *const names[] = {"a.mov", "end.mov", "longgop.mov", "long60.mov", "frag.mp4"};
+  by_the_system(1);
+  for (int m = 0; m < 10; m++) {
+    const char *const name = names[m % 5];
+    const int len = m % 5 == 3 ? 50000 : m % 5 == 4 ? 20000 : 12000, key = m % 5 == 2 ? 12000 : 2100;
+    char what[80];
+    sys_exact = m & 1; sys_lazy = m >> 1 & 1; sys_piece = m < 5 ? 64 * 1024 : 16 * 1024;
+    snprintf(what, sizeof what, "%s, %d", name, m);
+    dl.asks = 0.25;
+    if (!grow_it(name, m % 5 == 3 ? 60 : 30, len / 1000.0, 1.3, 60000, 0)) return;
+    play(1.5);
+    if (m % 5 == 2) { sys_skip(8000, 6, 8100, what); grow_end(); continue; } // (one key frame in all of it: only back to that)
+    if (m % 5 == 4) play(1.5); // (it has to look for its times all over the file first)
+    int n = sys_skip(len * 3 / 4, 4, key, what);
+    CHECK(n < (m % 5 == 4 ? 240 : 110), "%s: far on: after %d screens", what, n);
+    n = sys_skip(len / 3, 4, key, what);
+    CHECK(n < (m % 5 == 4 ? 240 : 110), "%s: back: after %d screens", what, n);
+    lv_video_seek(V, len * 9 / 10); play(0.1);
+    lv_video_seek(V, len / 5); play(0.15);
+    n = sys_skip(len * 6 / 10, 4, key, what);
+    CHECK(n < (m % 5 == 4 ? 240 : 130), "%s: the last of three: after %d screens", what, n);
+    lv_video_pause(V, 1); play(0.3);
+    lv_video_seek(V, len / 2); play(4);
+    CHECK(lv_video_paused(V) && llabs((int64_t)lv_video_pos(V) - len / 2) < key + 100 && fabs(pic_ms(shot[nshot - 1].num) - len / 2) < key + 100, "%s: sent on while paused: at %d ms, on picture %d", what, (int)lv_video_pos(V), shot[nshot - 1].num);
+    CHECK(shot[nshot - 1].num == shot[nshot - 40].num, "%s: it plays while it's paused", what);
+    lv_video_pause(V, 0); play(1);
+    CHECK(shot[nshot - 1].num != shot[nshot - 40].num, "%s: it stands still after a pause", what);
+    grow_end();
+  }
+  sys_exact = sys_lazy = 0; sys_piece = 64 * 1024;
+}
+static void t_sys_offline(void) { // (the network's gone in the middle: back to what's here, which it can't be sent to as it is: said to have failed, so it's opened anew)
+  by_the_system(1);
+  dl.fail_at = 6; dl.back_at = 60; dl.g.again = 1;
+  if (!grow_it("a.mov", 30, 12, 0.9, 60000, 0)) return;
+  play(11);
+  CHECK(lv_video_buffering(V) && !lv_video_failed(V), "the network's gone: it doesn't wait");
+  lv_video_seek(V, 200);
+  play(9);
+  CHECK(lv_video_failed(V) || (!lv_video_buffering(V) && lv_video_pos(V) < 2500), "sent back to what's here: at %d ms, neither playing nor said to be stuck", (int)lv_video_pos(V));
+  grow_end();
+}
+
 const struct { const char *name; void (*f)(void); } tests[] = { // (the longest first)
+  {"sys_skips", t_sys_skips}, {"sys_grow", t_sys_grow}, {"sys_offline", t_sys_offline},
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
   {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},

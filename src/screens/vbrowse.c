@@ -12,7 +12,7 @@ static const VSource VSRC_BUILTIN[] = {
   {"HentaiCity", "HentaiCity", "", "hentaicity", "Hentai episodes, 8 min+", 0},
   {"HentaiOcean", "HentaiOcean", "", "hentaiocean", "Hentai episodes, new each day", 0},
   {"HentaiCloud", "HentaiCloud", "", "hentaicloud", "Hentai episodes, English subs", 0},
-  {"HentaiWorld", "HentaiWorld", "", "hentaiworld", "Hentai episodes, 480p", 0},
+  {"HentaiWorld", "HentaiWorld", "", "hentaiworld", "Hentai episodes, 1080p", 0},
   {"Hentai Moon", "Hentai Moon", "", "hentaimoon", "Hentai episodes, new each week", 0},
   {"Hentaigasm", "Hentaigasm", "", "hentaigasm", "Hentai episodes and 3D, 720p", 0},
   {"MioHentai", "MioHentai", "", "miohentai", "Hentai episodes, 720p", 0},

@@ -150,9 +150,28 @@ int sceKernelDelayThread(unsigned us) { sleep_us(us); hw_ink_dry(0); return 0; }
 int sceKernelGetThreadId(void) { return 1; }
 int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask) { return 0; }
 int sceKernelChangeThreadPriority(SceUID t, int prio) { return 0; }
-SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt) { return -1; }
-int sceKernelStartThread(SceUID t, SceSize n, void *arg) { return -1; }
+static struct { int (*f)(SceSize, void *); char arg[16]; SceSize n; int used; } kthreads[16];
+static void *kthread_main(void *p) { const int k = (int)(intptr_t)p; kthreads[k].f(kthreads[k].n, kthreads[k].arg); kthreads[k].used = 0; return NULL; }
+SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt) {
+  for (int k = 0; k < 16; k++) if (!kthreads[k].used) { kthreads[k].used = 1; kthreads[k].f = f; return k; }
+  return -1;
+}
+int sceKernelStartThread(SceUID t, SceSize n, void *arg) {
+  pthread_t p;
+  memcpy(kthreads[t].arg, arg, n); kthreads[t].n = n;
+  sim_create(&p, NULL, kthread_main, (void *)(intptr_t)t);
+  return pthread_detach(p);
+}
 int sceKernelExitDeleteThread(int r) { return r; }
+static int semas[8]; // (what's in each, and one more; 0: there's none)
+SceUID sceKernelCreateSema(const char *name, SceUInt attr, int val, int max, void *opt) { for (int k = 1; k < 8; k++) if (!semas[k]) { semas[k] = val + 1; return k; } return -1; }
+int sceKernelDeleteSema(SceUID s) { semas[s] = 0; return 0; }
+int sceKernelSignalSema(SceUID s, int n) { semas[s] += n; return 0; }
+int sceKernelWaitSema(SceUID s, int n, SceUInt *us) {
+  for (int64_t until = vtime + (us ? *us : 1000000000); semas[s] <= n; sleep_us(1000)) if (vtime >= until) return -1;
+  semas[s] -= n;
+  return 0;
+}
 static struct { uint8_t *p; int size, type, mapped; } blocks[24];
 static int nblocks;
 SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) {
@@ -163,8 +182,8 @@ SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKern
 }
 int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m].p; return 0; }
 int sceKernelFreeMemBlock(SceUID m) { CHECK(!blocks[m].mapped, "memory freed that the GPU still has"); room[blocks[m].type] += blocks[m].size; free(blocks[m].p); blocks[m].p = NULL; nblocks--; return 0; }
-SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { return -1; }
 static int block_of(const void *p) { for (int k = 1; k < 24; k++) if (blocks[k].p && (const uint8_t *)p >= blocks[k].p && (const uint8_t *)p < blocks[k].p + blocks[k].size) return k; return 0; }
+SceUID sceKernelFindMemBlockByAddr(const void *p, unsigned n) { int b = block_of(p); return b ? b : -1; }
 int sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo *i) { i->size_cdram = room[1]; i->size_phycont = room[2]; i->size_user = room[3]; return 0; }
 SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, O_RDONLY); }
 int sceIoClose(SceUID f) { return close(f); }
@@ -190,24 +209,6 @@ int sceGxmSetYuvProfile(SceGxmContext *c, unsigned index, int profile) { yuv_is[
 int sceGxmMapMemory(void *p, SceSize n, int attr) { int b = block_of(p); CHECK(b && !blocks[b].mapped, "mapped twice"); blocks[b].mapped = 1; return 0; }
 int sceGxmUnmapMemory(void *p) { int b = block_of(p); CHECK(b && blocks[b].mapped, "unmapped, and not mapped"); blocks[b].mapped = 0; return 0; }
 
-static int sys_takes; // (the system player opens what it's given)
-SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i) { return sys_takes; }
-int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path) { return sys_takes ? 0 : -1; }
-int sceAvPlayerSetLooping(SceAvPlayerHandle h, int on) { return 0; }
-int sceAvPlayerStreamCount(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerEnableStream(SceAvPlayerHandle h, uint32_t s) { return 0; }
-int sceAvPlayerGetStreamInfo(SceAvPlayerHandle h, uint32_t k, SceAvPlayerStreamInfo *i) { return -1; }
-int sceAvPlayerStart(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerStop(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerClose(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerIsActive(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerGetAudioData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) { return 0; }
-int sceAvPlayerGetVideoData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) { return 0; }
-uint64_t sceAvPlayerCurrentTime(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerJumpToTime(SceAvPlayerHandle h, uint64_t ms) { return 0; }
-int sceAvPlayerPause(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerResume(SceAvPlayerHandle h) { return 0; }
-int sceAvPlayerSetTrickSpeed(SceAvPlayerHandle h, int pct) { return 0; }
 
 // ---- the H.264 hardware: libavcodec, a picture in, at most one out, as late as its B-frames need ----
 // (one decoder at a time, its memory in one piece: 5 pictures of 1280 x 720 looked back at take 10.5 MB)
@@ -405,6 +406,7 @@ static void screen_goes_by(void) {
   lv_video_vsync_us = vtime;
   sleep_us(1000 + rand_to(8000));                            // (what's drawn before the video)
   hw_ink_dry(0);
+  if (lv_video_needs_gpu_sync(V)) memset(was, 0, sizeof was); // (main.c waits for the GPU to be done with them)
   vita2d_texture *t = lv_video_frame(V);
   int w = lv_video_width(V), h = lv_video_height(V), n = t ? num_of(&t->gxm_tex, w, h) : -1;
   if (t) CHECK(w <= t->gxm_tex.w && h <= t->gxm_tex.h && w > t->gxm_tex.w - 16 && h > t->gxm_tex.h - 16, "a picture of %d x %d in a frame of %d x %d", w, h, t->gxm_tex.w, t->gxm_tex.h);
@@ -588,6 +590,7 @@ static void *down_main(void *p) {
 }
 static pthread_t dl_thread;
 static int unwanted; // (it's not to open)
+static int by_system; // (by the system's player)
 // (speed: of the download, times as fast as it plays; head: bytes there before it's opened)
 static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
   size_t n;
@@ -602,7 +605,7 @@ static int grow_it(const char *name, double f, double secs, double speed, int64_
   fps = f;
   nshot = nheard = 0;
   room_was = room[1];
-  V = lv_video_open_growing(dl.from, &dl.g, loop, 0); // (its file's opened, and read by dl_read)
+  V = lv_video_open_growing(dl.from, &dl.g, loop, by_system); // (its file's opened, and read by dl_read)
   step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
   CHECK(V != NULL || dl.fail_at > 0 || unwanted, "%s didn't open while it came", name);
   return V != NULL;
@@ -625,6 +628,7 @@ static int waits_from(int a, int *screens) {
   return n;
 }
 
+#include "player/system.h"
 #include "player/tests.h"
 
 int main(int argc, char **argv) {

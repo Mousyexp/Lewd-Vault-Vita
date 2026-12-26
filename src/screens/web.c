@@ -1181,6 +1181,7 @@ static int wres_ver = 1; // (changed when a place is noted: what shows them, wor
 static WResume *wres;
 static int nwres, wres_loaded;
 static int64_t wv_resume_to = -1; // (the open video: where to go once its length is known)
+static int64_t wv_on_from = -1;   // (it's opened anew: on from there)
 static const char *wres_key(const LvPost *p) { return p->page && p->page[0] ? p->page : p->file ? p->file : ""; }
 static void wres_load(void) {
   if (wres_loaded) return;
@@ -1270,7 +1271,7 @@ static void wv_drop(void) {
   if (big_job.post >= 0) { big_job.post = -1; free(big_job.raw); big_job.raw = NULL; big_job.fine = 0; }
   pthread_mutex_unlock(&wmx);
   wv_note();
-  wv_resume_to = -1;
+  wv_resume_to = wv_on_from = -1;
   video_open_cancel();
   if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
   wv_vid_post = -1;
@@ -4665,6 +4666,8 @@ static void draw_webview(void) {
       wv_loading = 0;
       lv_video_set_volume(wv_vid, cfg.volume * 32768 / 100);
       wres_arm();
+      if (wv_on_from >= 0) wv_resume_to = wv_on_from;
+      wv_on_from = -1;
     }
     pthread_mutex_unlock(&cmx);
   }
@@ -4686,16 +4689,23 @@ static void draw_webview(void) {
   zoom_run(&wmove, &wzoom, &wpan_x, &wpan_y, in.touching);
   vita2d_texture *t = NULL;
   int is_frame = 0;
+  // (one that can't go on: on from there in the system's player. That one, stuck where the network left it: opened
+  //  anew. And if it can't even begin, nothing here plays it)
   if (wv_vid && lv_video_failed(wv_vid)) {
-    static int rescued = -1; static unsigned rescued_gen;
-    if (rescued != wv || rescued_gen != wgen) {
-      rescued = wv; rescued_gen = wgen;
-      vid_trail("our player stalled (pos %llu ms): the system player instead", (unsigned long long)lv_video_pos(wv_vid));
-      wres_note(wres_key(p), lv_video_pos(wv_vid), lv_video_duration(wv_vid)); // (on from here)
-      ep_watched(wv, lv_video_pos(wv_vid), lv_video_duration(wv_vid));
+    static int rescued = -1; static unsigned rescued_gen, rescued_at;
+    const int64_t at = (int64_t)lv_video_pos(wv_vid);
+    if (rescued != wv || rescued_gen != wgen || (at > 0 && now_at() - rescued_at > 300)) {
+      rescued = wv; rescued_gen = wgen; rescued_at = now_at();
+      vid_trail("the player stalled (pos %lld ms): the system player instead", (long long)at);
+      wres_note(wres_key(p), at, lv_video_duration(wv_vid));
+      ep_watched(wv, at, lv_video_duration(wv_vid));
       video_close_later(wv_vid); wv_vid = NULL;
       wv_asked = 3;
+      wv_on_from = at > 0 ? at : -1;
       web_video_open_async(wv_path, wv_grow, !wv_is_long(), wv, 1);
+    } else if (!at) {
+      video_close_later(wv_vid); wv_vid = NULL;
+      snprintf(wv_err, sizeof wv_err, "This video can't be played on the Vita (it can still be saved)");
     }
   }
   // (a clip goes round and round: if its player stopped at the end anyway (the system's player), it's
@@ -4900,8 +4910,7 @@ static void draw_webview(void) {
   if (vseek != INT64_MIN && wv_vid) { wv_seek(vseek < 0 ? 0 : vseek); wchrome_until = frame_no + 150; }
 
   // (paused by hand: the whole of the controls stays, the top row too, so they come and go together)
-  static int auto_paused;
-  if (wv_vid && lv_video_paused(wv_vid) && !auto_paused && (int)(wchrome_until - frame_no) < 40) wchrome_until = frame_no + 40;
+  if (wv_vid && lv_video_paused(wv_vid) && (int)(wchrome_until - frame_no) < 40) wchrome_until = frame_no + 40;
   // --- the controls on top: in from the screen's edges, and away to them again ---
   const int landing = wfly.phase == FLY_HELD || (wfly.phase == FLY_OUT && wfly.u.x < 0.8f), show = (frame_no < wchrome_until || wdetails) && !landing;
   const float cu = spring(&wchrome, show, show ? 0.36f : 0.25f, 1, 0.004f), off = 1 - cu;
@@ -4942,27 +4951,11 @@ static void draw_webview(void) {
       text_center(W - 38, 36, with_alpha(TEXT, a), 15, "i");
     }
   }
-  // a video playing as it downloads: paused when it catches up with the download, until there's a
-  // margin again ("Buffering"), so the player never reads past what has come (auto_paused: above)
-  static unsigned paused_vid;
-  if (paused_vid != lv_video_id(wv_vid)) { auto_paused = 0; paused_vid = lv_video_id(wv_vid); } // (another video: its own state)
-  if (auto_paused == 1 && wv_vid && (!wv_stream || wv_stream->done)) { lv_video_pause(wv_vid, 0); auto_paused = 0; } // (all here now)
-  // (no more pausing here when the picture fell behind the sound: it waited for a queue that never fills
-  //  (frames are kept back for the GPU), so each time stood still two and a half seconds; and the
-  //  position it went back to was still the one from before a seek, so seeks and the resume point were
-  //  undone. The H.264 player holds by itself now while it has too little to play)
-  // (our own players wait for a download by themselves (lv_video_buffers_itself): paused here only for the
-  //  system's, with less than two and a half seconds to go, until there are six)
-  if (wv_vid && wv_stream && !wv_stream->done && wv_stream->total > 0 && lv_video_duration(wv_vid) > 0 && !lv_video_buffers_itself(wv_vid)) {
-    const int64_t here = (int64_t)lv_video_here(wv_vid), lead = here >= (int64_t)lv_video_duration(wv_vid) ? INT64_MAX : here - (int64_t)lv_video_pos(wv_vid);
-    if (!lv_video_paused(wv_vid) && lead < 2500 && !lv_grow_over(wv_stream)) { lv_video_pause(wv_vid, 1); auto_paused = 1; }
-    else if (auto_paused == 1 && (lead > 6000 || lv_grow_over(wv_stream))) { lv_video_pause(wv_vid, 0); auto_paused = 0; }
-  }
   wv_again();
   { // (waiting for more of it: the ring comes up over the picture, its dots lit one after another as there's more
     //  of what it needs, and goes as it plays on. After a second of it, how far that is)
     static Spring hold, plate; static unsigned since; static float near_; static char w[40];
-    const int on = is_frame && (buffering || auto_paused == 1), at = wv_vid ? lv_video_waits(wv_vid) : -1;
+    const int on = is_frame && buffering, at = wv_vid ? lv_video_waits(wv_vid) : -1;
     if (!on) since = 0; else if (!since) { since = now_at(); near_ = 0; }
     if (on && at >= 0) glide(&near_, at / 100.0f, 0.18f, 0.002f);
     const int off = on && wv_stream && !wv_stream->done && !lv_net_online(), broke = on && !off && wv_broke.in >= 0, told = off || broke || (on && at >= 0 && frame_no - since > 72);
@@ -4984,7 +4977,7 @@ static void draw_webview(void) {
     }
   }
   const float vcu = cu * cv_01(1 - wdetails_y * 2); // (not under its details)
-  if (vcu > 0.01f && wv_vid && !auto_paused) {
+  if (vcu > 0.01f && wv_vid) {
     // (its name from its page's address: "/videos/some-title-episode-1" as "Some title episode 1")
     const char *pg = p->page ? p->page : "";
     size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;

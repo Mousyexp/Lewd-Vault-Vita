@@ -410,7 +410,8 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
   good line, later when it comes slower than it plays or in bursts. When it does run dry, sound and picture
   stop together under a ring that fills ("Buffering 40%"), and the next start is a little more careful.
 - **Anywhere at once:** a jump asks for what's missing there, from the nearest key frame on; the bar shows
-  every part that's here. An MP4 whose index is at its end has that fetched first.
+  every part that's here. An MP4 whose index is at its end has that fetched first. The Vita's own player jumps
+  like that too: it's only sent on once what it will ask for is here (`av_step` in `src/media/video.c`).
 - **Connections:** one, and a second only where it's needed and brings more. One that falls silent is
   replaced after 1.5 to 6 seconds, the sooner the less there's left to play.
 - **Broken off:** it's asked for again by itself, after 5 seconds, 10, 20 … ("Trying again in 4 s"), or as
