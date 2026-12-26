@@ -142,6 +142,7 @@ static struct {
   int nst, st_lo[10], st_hi[10];
   int stage;      // (the one last seen: a change is said out loud)
   int *q, qn, qpos, qstage; // the stage's items, shuffled, as positions in shown
+  unsigned qof;   // (which list that was)
   uint64_t last_us, saved_us;
   double play_ms; // the slideshow playing: for the sleep timer
 } ss;
@@ -189,6 +190,17 @@ static int stage_now(void) {
   if (!ss.on || !ss.nst) return 0;
   int k = (int)(ss.ms / level_ms());
   return k >= ss.nst ? ss.nst - 1 : k;
+}
+// (as it runs on the screen: slide_bar.c)
+static int slide_stop;                      // (stopped with ✕: the session's clock too)
+static unsigned lvl_at; static int lvl_was; // (a level just reached: when, and the one before it)
+// The next level (0: this is the last, or there's no session), and on to it at once
+static int level_next(void) { return ss.on && ss.nst > 0 && stage_now() < ss.nst - 1 ? ss.st_hi[stage_now() + 1] : 0; }
+static int level_skip(void) {
+  if (!level_next()) return 0;
+  ss.ms = (stage_now() + 1) * level_ms() + 1;
+  show_save();
+  return 1;
 }
 // The highest level open now (10 with no session, or with the lock off)
 static int unlocked_level(void) { return ss.on && so.lock && ss.nst ? ss.st_hi[stage_now()] : 10; }
@@ -316,6 +328,10 @@ static float pace_now(void) {
 // The next slide, as a position in shown: the stage's items, shuffled, round and round (-1: none)
 static int session_pick(int now_k) {
   int k = stage_now();
+  if (nshown < 1) return -1;
+  // (its places are in what's shown: another list, another order)
+  const unsigned of = (((unsigned)nshown * 31u + shown[0]) * 31u + shown[nshown / 2]) * 31u + shown[nshown - 1];
+  if (ss.qof != of) { ss.qof = of; ss.qn = 0; }
   if (ss.qstage != k || ss.qpos >= ss.qn) {
     free(ss.q);
     ss.q = malloc((nshown + 1) * sizeof *ss.q);
@@ -338,16 +354,16 @@ static int show_tick(int playing) {
   if (d > 1000000) d = 1000000; // (asleep, or a long load: not counted)
   ss.play_ms = playing ? ss.play_ms + d / 1000.0 : 0;
   if (ss.on) {
-    ss.ms += d / 1000.0;
+    if (!(playing && slide_stop)) ss.ms += d / 1000.0;
     if (!ss.nst) make_stages();
     int k = stage_now();
     if (k != ss.stage) {
-      if (ss.stage >= 0 && ss.nst) {
+      if (ss.stage >= 0 && ss.stage < ss.nst) {
         char m[64];
         if (ss.st_lo[k] == ss.st_hi[k]) snprintf(m, sizeof m, "Level %d unlocked", ss.st_hi[k]);
         else snprintf(m, sizeof m, "Levels %d to %d", ss.st_lo[k], ss.st_hi[k]);
         sfx(SFX_MORE);
-        say(m);
+        if (playing) { lvl_at = now_at(); lvl_was = ss.st_hi[ss.stage]; } else say(m); // (over a slide it's shown, not said)
       }
       ss.stage = k;
     }

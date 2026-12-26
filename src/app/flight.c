@@ -54,12 +54,44 @@ static float fly_behind(const Flight *f) {
   if (f->phase != FLY_OUT && f->phase != FLY_HELD) return 0;
   return fmaxf(1 - cv_01(f->u.x), fminf(0.85f, fabsf(f->py.x) / 300));
 }
+// A part of a picture, (u0, v0) to (u1, v1) of it, filling a box whose edges may lie between pixels; quarter: turned a
+// quarter clockwise. The rows and columns the box covers only partly are drawn as strips of their own, as much as it covers
+// of them. (In one piece, an edge steps from one pixel to the next while the picture itself glides, the left one at one
+// moment and the right one at another: on one that drifts or grows slowly it's seen as a twitch)
+static void draw_edged(vita2d_texture *t, Rect b, float u0, float v0, float u1, float v1, int quarter, unsigned tint) {
+  const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  const float x0 = grp.x + grp.sc * b.x, y0 = grp.y + grp.sc * b.y, w = b.w * grp.sc, h = b.h * grp.sc, x1 = x0 + w, y1 = y0 + h; // (as it lies on the screen)
+  const float l = ceilf(x0 - 0.004f), r = floorf(x1 + 0.004f), o = ceilf(y0 - 0.004f), u = floorf(y1 + 0.004f); // (its whole pixels)
+  for (int part = 0; part < 5; part++) { // (those, then the left, right, upper and lower strip)
+    float x[2] = {l, r}, y[2] = {o, u}, much = 1;
+    if (part == 1) { much = l - x0; x[0] = l - 1; x[1] = l; }
+    if (part == 2) { much = x1 - r; x[0] = r; x[1] = r + 1; }
+    if (part == 3) { much = o - y0; y[0] = o - 1; y[1] = o; }
+    if (part == 4) { much = y1 - u; y[0] = u; y[1] = u + 1; }
+    if (much < 0.02f || x[1] <= x[0] || y[1] <= y[0]) continue;
+    float fx[2] = {(x[0] - x0) / w, (x[1] - x0) / w}, fy[2] = {(y[0] - y0) / h, (y[1] - y0) / h}; // (where in the picture: a strip, its edge's own colours)
+    if (part == 1 || part == 2) fx[0] = fx[1] = part == 1 ? much / 2 / w : 1 - much / 2 / w;
+    if (part > 2) fy[0] = fy[1] = part == 3 ? much / 2 / h : 1 - much / 2 / h;
+    vita2d_texture_vertex *m = vita2d_pool_memalign(4 * sizeof *m, 16);
+    if (!m) return;
+    for (int k = 0; k < 4; k++) {
+      const float at = quarter ? fy[k >> 1] : fx[k & 1], down = quarter ? 1 - fx[k & 1] : fy[k >> 1];
+      m[k] = (vita2d_texture_vertex){(x[k & 1] - grp.x) / grp.sc, (y[k >> 1] - grp.y) / grp.sc, 0.5f, (u0 + (u1 - u0) * at) / tw, (v0 + (v1 - v0) * down) / th};
+    }
+    vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, 4, with_alpha(tint, (int)((tint >> 24) * fminf(1, much) + 0.5f)));
+  }
+}
 // A picture, tw x th of its texture, in its place: as much of it as fits the box's shape (cover: 1), or all of it (0)
 static void draw_place(vita2d_texture *t, float tw, float th, const Place *p, float cover, unsigned tint) {
   DRAW_GUARD(tw, th, p->x, p->y, p->w, p->h, p->q, p->turn, cover);
   if (tw < 1 || th < 1 || p->w < 1 || p->h < 1 || p->q <= 0) return;
   const float vw = tw * p->q, sc = fminf(p->w / vw, p->h / th), sv = fmaxf(p->w / vw, p->h / th), s = sc + (sv - sc) * cover;
   const float pw = fminf(vw, p->w / s) / p->q, ph = fminf(th, p->h / s);
+  if (p->turn == 0 || p->turn == 1) {
+    const float w = pw * s * p->q, h = ph * s, bw = p->turn == 1 ? h : w, bh = p->turn == 1 ? w : h;
+    draw_edged(t, (Rect){p->x + (p->w - bw) / 2, p->y + (p->h - bh) / 2, bw, bh}, (tw - pw) / 2, (th - ph) / 2, (tw + pw) / 2, (th + ph) / 2, p->turn == 1, tint);
+    return;
+  }
   vita2d_draw_texture_part_tint_scale_rotate(t, p->x + p->w / 2, p->y + p->h / 2, (tw - pw) / 2, (th - ph) / 2, pw, ph, s * p->q, s, p->turn * 1.5707963f, tint);
 }
 static Place place_mix(const Place *a, const Place *b, float u) {

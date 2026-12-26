@@ -132,22 +132,26 @@ static void draw_viewer(void) {
   if (t && (vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1)) t = NULL;
   view_filmed = is_frame;
   float avail_h = H - details_y * 300;
-  // the slide's motion (pictures in a slideshow): a slow pan, a slow zoom, or breathing
+  // the slide's motion (pictures in a slideshow): a slow pan, a slow zoom, or breathing. It begins as the picture
+  // itself is there; until then its thumbnail waits where it begins, or the slide before drifts to rest
+  const int own = t && t == big_tex && big_item == shown[vk], before = slideshow && t && !is_frame && t == big_tex && !own, moves = slideshow && so.motion && !is_video(it) && !is_gif(it);
+  if (slideshow) slide_run(own || is_frame || big_failed || no_open || !it->path);
   float ms = 1, mdx = 0, mdy = 0;
-  if (slideshow && so.motion && !is_frame && t != th_now) {
-    float p = (frame_no - slide_at) / (pace_now() * 60.0f);
-    p = p < 0 ? 0 : p > 1 ? 1 : p;
-    float e = p * p * (3 - 2 * p);
+  if (moves) {
+    const float p = own ? cv_01(slide_t / (slide_len * 60)) : 0, e = cv_soft(p);
     if (so.motion == 1) { ms = 1.08f; mdx = mo_x * W * 0.03f * (1 - 2 * e); mdy = mo_y * H * 0.02f * (1 - 2 * e); }
     else if (so.motion == 2) { ms = 1 + 0.12f * (1 - (1 - p) * (1 - p)); mdx = mo_x * W * 0.02f * p; mdy = mo_y * H * 0.02f * p; }
-    else { ms = 1 + 0.015f * (1 - cosf((frame_no - slide_at) * 6.2832f / 252)); }
+    else ms = 1 + 0.015f * (1 - cosf((own ? slide_t : 0) * 6.2832f / 252));
   }
   // (the picture before, fading out under this one, still drifting the way it was)
   float fade = 1;
-  static Place was_then; // (this one's place in the frame before the last)
+  static Place was_then, go_on; static unsigned go_of; // (this one's place in the frame before the last; the slide before, going on alone)
+  Place by = {lfly.was.x - was_then.x, lfly.was.y - was_then.y, lfly.was.w - was_then.w, lfly.was.h - was_then.h, 0, 0}; // (how it moves)
+  if (hypotf(by.x, by.y) > 3 || fabsf(by.w) > 3) by = (Place){0};
+  if (before && go_of != show_no) { go_of = show_no; go_on = by; }
   if (fade_tex) {
     static unsigned fading; static Place f_at, f_by;
-    if (fading != fade_at) { fading = fade_at; f_at = lfly.was; f_by = (Place){lfly.was.x - was_then.x, lfly.was.y - was_then.y, lfly.was.w - was_then.w, lfly.was.h - was_then.h, 0, 0}; if (hypotf(f_by.x, f_by.y) > 3 || fabsf(f_by.w) > 3) f_by = (Place){0}; }
+    if (fading != fade_at) { fading = fade_at; f_at = lfly.was; f_by = by; }
     fade = cv_soft(run(fade_at, 40));
     if (fade >= 1 || !slideshow) { release_tex(fade_tex); fade_tex = NULL; fade = 1; }
     else if (f_at.w > 1) {
@@ -188,7 +192,7 @@ static void draw_viewer(void) {
       t = big_exact(t, dw, dh);
       tw = vita2d_texture_get_width(t); th = vita2d_texture_get_height(t); sx = dw / tw; sy = dh / th;
     }
-    if (ms == 1 && own_size(tw, th, dw, dh)) { sx = sy = 1; dw = tw; dh = th; } // (each of its pixels one of the screen's)
+    if (!moves && own_size(tw, th, dw, dh)) { sx = sy = 1; dw = tw; dh = th; } // (each of its pixels one of the screen's)
     // keep a zoomed (or bigger than the screen) picture's edges on screen
     float mx = fmaxf(0, (dw - lv_aw) / 2), my = fmaxf(0, (dh - lv_ah) / 2);
     lv_mx = mx; lv_my = my;
@@ -198,11 +202,16 @@ static void draw_viewer(void) {
     pan_y = fminf(my, fmaxf(-my, pan_y));
     // (its box, about its middle: across the screen, or lengthwise with it turned)
     Place p = {(W - dw) / 2 + pan_x + mdx, (avail_h - dh) / 2 + pan_y + mdy, dw, dh, 0, sx / sy};
-    if (sx == 1 && sy == 1) { p.x = roundf(p.x); p.y = roundf(p.y); }
+    if (!moves && sx == 1 && sy == 1) { p.x = roundf(p.x); p.y = roundf(p.y); }
     if (por) { p.x = W / 2.0f - (pan_y + mdy) - dw / 2; p.y = avail_h / 2 + pan_x + mdx - dh / 2; p.turn = 1; }
     if (turned != por) { // (between the two ways round: from the one's size to the other's)
       const float sL = fminf(W / tw, avail_h / th), sP = fminf(avail_h / tw, W / th), sc = sL + (sP - sL) * cv_01(turned);
       p = (Place){(W - tw * sc) / 2, (avail_h - th * sc) / 2, tw * sc, th * sc, turned, 1};
+    }
+    if (before && lfly.was.w > 1) { // (the slide before: from where it was, slower and slower)
+      p = lfly.was;
+      p.x += go_on.x * ft; p.y += go_on.y * ft; p.w += go_on.w * ft; p.h += go_on.h * ft;
+      const float d = decay(0.97f); go_on.x *= d; go_on.y *= d; go_on.w *= d; go_on.h *= d;
     }
     GROUP(por ? 0 : go, por ? go : 0, 1, 0, 0, 1);
     const float cover = fly_place(&lfly, &p);
@@ -213,7 +222,7 @@ static void draw_viewer(void) {
       draw_place(th_now, ow, oh, &u, cover, 0xFFFFFFFFu);
     }
     const unsigned tint = RGBA(255, 255, 255, (int)(255 * fminf(fade, here) + 0.5f));
-    if (!still || cover > 0 || lfly.phase) draw_place(t, tw, th, &p, cover, tint);
+    if (!still || cover > 0 || lfly.phase || moves || before) draw_place(t, tw, th, &p, cover, tint);
     else if (por) view_draw(t, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h, tint);
     else vita2d_draw_texture_tint_part_scale(t, p.x, p.y, 0, 0, tw, th, sx, sy, tint);
     if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
@@ -236,9 +245,9 @@ static void draw_viewer(void) {
   static unsigned waits_from;
   if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && vopen_fail_gen != vopen_gen)))) waits_from = 0;
   else {
-    if (!waits_from) waits_from = now_at() + 14;
-    const float u = run(waits_from, 12);
-    if (u > 0) { GROUP(0, 0, 0.7f + 0.3f * u, W - 34, H - 34, u); spinner(W - 34, H - 34, 12); }
+    if (!waits_from) waits_from = now_at() + (slideshow ? 90 : 14); // (a slide: the one before stays meanwhile)
+    const float u = run(waits_from, 12), y = slideshow ? H - 120 : H - 34;
+    if (u > 0) { GROUP(0, 0, 0.7f + 0.3f * u, W - 34, y, u); spinner(W - 34, y, 12); }
   }
   // (a video saved without its length (the site didn't say): written once the player knows it, so its
   //  card shows it, not 0:00)
@@ -343,7 +352,8 @@ static void draw_viewer(void) {
     if (sd == 1) { circle(px, py + ph + 22, 5 + lv, TEXT); for (int r2 = 0; r2 < 8; r2++) { float an = r2 * 0.785f + lv * 1.5f, rr = 9 + 3 * lv; circle(px + cosf(an) * rr, py + ph + 22 + sinf(an) * rr, 1.6f, TEXT); } } // (a sun, its rays out as it brightens)
     else text_center((int)px, (int)(py + ph + 30), ACC, 20, "\u266a");
   }
-  const int mine = !side_drag && !film.held && !(vid && !vid_clip && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's, the strip's or the controls': they stay while it's held)
+  const int player = vid && !vid_clip && !slideshow; // (a video's own controls are there for it; a slide has the slideshow's)
+  const int mine = !side_drag && !film.held && !(player && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's, the strip's or the controls': they stay while it's held)
   if (!mine) { vtouch.paging = 0; chrome_until = frame_no + 360; }
   else if (!(in.touching && details_y > 0.5f && dial_held(W - 105, H - 208, 62))) {
     float vel;
@@ -351,10 +361,15 @@ static void draw_viewer(void) {
     const int what = view_touch(&vtouch, &(ViewNow){lv_por, tall_fit, nshown > 1 && !slideshow, !slideshow && !tall_fit, !slideshow, lv_aw, lv_ah, lv_mx, lv_my}, &vel);
     if (lfly.pulled && !held) lfly.id = view_home(); // (its card brought into sight behind it, as it's first seen)
     if (what == T_HOME) { view_leave(); return; }
-    if (what != T_NONE) { sfx(SFX_TICK); view_go(what == T_NEXT ? vk + 1 : vk - 1, what == T_NEXT ? 1 : -1, vel); }
+    if (what != T_NONE && slideshow) { sfx(SFX_TICK); slide_go(what == T_NEXT ? 1 : -1); }
+    else if (what != T_NONE) { sfx(SFX_TICK); view_go(what == T_NEXT ? vk + 1 : vk - 1, what == T_NEXT ? 1 : -1, vel); }
   }
   int64_t vseek = INT64_MIN;
-  if (in.dbl && vid && !vid_clip && details_y < 0.5f && vctl_dbl_side(in.tap_x)) {
+  // (the slideshow's own buttons, on the screen: each as its button on the pad)
+  const unsigned slid = slideshow && (in.tap || in.dbl) && details_y < 0.5f && frame_no < chrome_until ? slide_tapped() : 0;
+  if (slid == SCE_CTRL_TRIANGLE && ss.on) { if (level_skip()) slide_go(0); }
+  else if (slid) in.pressed |= slid;
+  else if (in.dbl && vid && !vid_clip && details_y < 0.5f && vctl_dbl_side(in.tap_x)) {
     // (a double tap at a side of a video: ten seconds back or on)
     int s = vctl_dbl_side(in.tap_x);
     vseek = (int64_t)lv_video_pos(vid) + s * 10000;
@@ -363,8 +378,8 @@ static void draw_viewer(void) {
   else if (in.dbl && cfg.dbltap && details_y < 0.5f) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; heart_at = frame_no ? frame_no : 1; }
   else if (in.dbl) { float ox, oy; view_tap_off(lv_por, lv_aw, lv_ah, &ox, &oy); if (zoom > 1.5f) zoom_go(&lmove, zoom, pan_x, pan_y, 1, 0, 0); else zoom_go(&lmove, zoom, pan_x, pan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
   else if (in.tap && details_y < 0.5f) {
-    int chrome_on = frame_no < chrome_until || (vid && !vid_clip && lv_video_paused(vid));
-    if (vid && !vid_clip && chrome_on && vctl_tap(vid, in.tap_x, in.tap_y, &vseek)) chrome_until = frame_no + 360;
+    int chrome_on = frame_no < chrome_until || (player && lv_video_paused(vid));
+    if (player && chrome_on && vctl_tap(vid, in.tap_x, in.tap_y, &vseek)) chrome_until = frame_no + 360;
     else if (frame_no < chrome_until && res_info_tap()) chrome_until = frame_no + 1200; // (the controls stay while it's read)
     else if (frame_no < chrome_until && fv_back_hit()) { view_leave(); return; }
     else if (frame_no < chrome_until && in.tap_x > W - 70 && in.tap_y < 60) { details = 1; }
@@ -378,29 +393,35 @@ static void draw_viewer(void) {
   {
     static float back_sw;
     if (in.back_on) back_sw += in.bdx; else back_sw = 0;
-    if (back_sw < -160 || back_sw > 160) { int dir = back_sw < 0 ? 1 : -1; back_sw = 0; sfx(SFX_TICK); view_go(dir > 0 && ss.on && slideshow ? session_pick(vk) : vk + dir, dir, 0); }
+    if (back_sw < -160 || back_sw > 160) { int dir = back_sw < 0 ? 1 : -1; back_sw = 0; sfx(SFX_TICK); if (slideshow) slide_go(dir); else view_go(vk + dir, dir, 0); }
   }
   // --- buttons ---
   int playing_real = vid && !vid_clip;
   (void)playing_real; // (←→ go to the next or previous one, a video too: skipping is on the screen's buttons)
   unsigned next_b = details ? SCE_CTRL_RTRIGGER : (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER);
   unsigned prev_b = details ? SCE_CTRL_LTRIGGER : (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER);
-  if ((in.pressed & next_b) && !(in.now & SCE_CTRL_LTRIGGER)) { sfx(SFX_TICK); view_go(ss.on && slideshow ? session_pick(vk) : vk + 1, 1, 0); }
-  if ((in.pressed & prev_b) && !(in.now & SCE_CTRL_RTRIGGER)) { sfx(SFX_TICK); view_go(vk - 1, -1, 0); }
+  if ((in.pressed & next_b) && !(in.now & SCE_CTRL_LTRIGGER)) { sfx(SFX_TICK); if (slideshow) slide_go(1); else view_go(vk + 1, 1, 0); }
+  if ((in.pressed & prev_b) && !(in.now & SCE_CTRL_RTRIGGER)) { sfx(SFX_TICK); if (slideshow) slide_go(-1); else view_go(vk - 1, -1, 0); }
   if (!details && zoom < 1.01f && !(in.now & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) { // (the left stick across: the same)
     const int st = stick_step_past(view_dx(lv_por, in.lx, in.ly), view_dy(lv_por, in.lx, in.ly), pan_x, vid && !vid_clip ? 0 : lv_mx);
-    if (st) { sfx(SFX_TICK); view_go(st > 0 && ss.on && slideshow ? session_pick(vk) : vk + st, st, 0); }
+    if (st) { sfx(SFX_TICK); if (slideshow) slide_go(st); else view_go(vk + st, st, 0); }
   }
   if (in.pressed & SCE_CTRL_CIRCLE) { if (details) details = 0; else { view_leave(); return; } }
-  if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(details ? SFX_CLOSE : SFX_OPEN); details = !details; }
+  if (slideshow && ss.on && !details) { // (△ held: the next level; its details are under the i)
+    if (in.pressed & SCE_CTRL_TRIANGLE) chrome_until = frame_no + 240;
+    if (skip_run()) slide_go(0);
+  }
+  else if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(details ? SFX_CLOSE : SFX_OPEN); details = !details; }
   if (in.pressed & SCE_CTRL_SQUARE) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = heart_at = frame_no ? frame_no : 1; chrome_until = frame_no + 240; } // (the big heart, as a double tap shows)
   if (in.pressed & SCE_CTRL_START) {
     // (a slideshow goes through its own list: from here, if this one's in it, else from its start)
     if (!slideshow && !show_pool) { int was = shown[vk], k = show_pool_on(was); if (!nshown) { show_pool = 0; refilter(); say("No pictures, GIFs or short clips to show"); return; } if (shown[k] != was) { show_item(k); } else vk = k; }
-    sfx(SFX_SLIDESHOW); slideshow = !slideshow; slide_at = frame_no; say(slideshow ? "Slideshow" : "Slideshow stopped");
+    slideshow = !slideshow; slide_begin();
+    if (slideshow) chrome_until = frame_no + 300; else { if (vid && lv_video_paused(vid)) lv_video_pause(vid, 0); say("Slideshow stopped"); }
   }
   if ((in.pressed & SCE_CTRL_CROSS) && !details) {
-    if (vid && !vid_clip) lv_video_pause(vid, !lv_video_paused(vid));
+    if (slideshow) slide_pause();
+    else if (vid && !vid_clip) lv_video_pause(vid, !lv_video_paused(vid));
     else if (zoom > 1.5f) zoom_go(&lmove, zoom, pan_x, pan_y, 1, 0, 0);
     else zoom_go(&lmove, zoom, pan_x, pan_y, 2.5f, 0, 0);
   }
@@ -433,32 +454,8 @@ static void draw_viewer(void) {
   }
   if (in.now & SCE_CTRL_RTRIGGER && in.ly) { zoom = fminf(6, fmaxf(1, zoom - in.ly * 0.05f * ft)); lmove.zooming = 0; }
 
-  // --- the slideshow moves on by itself: pictures after the interval, videos when they end ---
-  if (slideshow) {
-    int is_moving = vid && !vid_clip;
-    // (in a session, videos and GIFs stay half as long again as a picture, as the PC's 1.5x)
-    float secs = ss.on ? pace_now() * (is_moving || vid ? 1.5f : 1) : (float)cfg.interval;
-    int over = ss.on ? (is_moving && lv_video_ended(vid)) || frame_no - slide_at > (unsigned)(secs * 60)
-                     : (is_moving && lv_video_ended(vid)) || (!is_moving && frame_no - slide_at > (unsigned)(secs * 60));
-    if (over && !view_to.on) {
-      if (ss.on) {
-        int n = session_pick(vk);
-        if (n < 0) { slideshow = 0; say("Nothing more at this level"); }
-        else view_go(n, 0, 0);
-      } else if (cfg.shuffle && nshown > 1) { int n = slide_next_k(); ss_pre_k = -1; view_go(n >= 0 ? n : (vk + 1) % nshown, 0, 0); }
-      else view_go(vk + 1, 0, 0);
-    }
-    float p = is_moving && !ss.on ? 0 : (frame_no - slide_at) / (secs * 60);
-    vita2d_draw_rectangle(0, H - 3, W * fminf(1, p), 3, with_alpha(ACC, 200));
-    // the session: how far it's come, a heart at the tip
-    if (ss.on && ss.nst) {
-      float q = (float)(ss.ms / (ss.nst * level_ms()));
-      q = q > 1 ? 1 : q;
-      vita2d_draw_rectangle(0, H - 9, W, 2, with_alpha(TEXT, 30));
-      vita2d_draw_rectangle(0, H - 9, W * q, 2, with_alpha(ACC, 150));
-      heart(fmaxf(8, W * q), H - 9, 5, ACC);
-    }
-  }
+  // --- the slideshow moves on by itself: pictures after the interval, clips when they've been round ---
+  if (slideshow && !view_to.on && go == 0 && !slide_waits() && slide_part() >= 1) slide_go(0);
   // (a double tap's heart)
   if (heart_at && frame_no - heart_at < 50) {
     const float u = run(heart_at, 50), a = 1 - cv_in2(cv_part(u, 0.45f, 1)), e = cv_out3(cv_part(u, 0.04f, 0.8f));
@@ -473,7 +470,7 @@ static void draw_viewer(void) {
   if (vseek != INT64_MIN && vid && !vid_clip) { lv_video_seek(vid, vseek < 0 ? 0 : vseek); chrome_until = frame_no + 300; }
   // --- the controls on top: in from the screen's edges, and away to them again ---
   const int landing = lfly.phase == FLY_HELD || (lfly.phase == FLY_OUT && lfly.u.x < 0.8f);
-  const int show = (frame_no < chrome_until || details || (vid && !vid_clip && lv_video_paused(vid))) && !landing;
+  const int show = (frame_no < chrome_until || details || (player && lv_video_paused(vid))) && !landing;
   const float cu = spring(&view_chrome, show, show ? 0.36f : 0.25f, 1, 0.004f), off = 1 - cu;
   const int chrome = cu > 0.01f;
   if (chrome) {
@@ -483,9 +480,11 @@ static void draw_viewer(void) {
     // back
     fv_back_draw(a);
     res_rel = !cfg.wfull; res_badge(it->width, it->height, a); res_rel = 0; // (its rank: by its resolution when saves are originals; else against the vault's biggest)
-    char pos[48];
-    snprintf(pos, sizeof pos, "%d of %d", vk + 1, nshown);
-    roll_text(key_of(20, 1, 1), W / 2, 36, with_alpha(TEXT, a), 17, pos, 0.5f);
+    if (!slideshow || (!ss.on && !cfg.shuffle)) { // (in no order: nothing to say)
+      char pos[48];
+      snprintf(pos, sizeof pos, "%d of %d", vk + 1, nshown);
+      roll_text(key_of(20, 1, 1), W / 2, 36, with_alpha(TEXT, a), 17, pos, 0.5f);
+    }
     // heart and details
     view_btn_draw(is_video(it), a, VH_VIEW_RX);
     { // (the heart: how many times, and a pop with a +1 rising when it's given another)
@@ -526,7 +525,7 @@ static void draw_viewer(void) {
     }
   }
   const float vcu = cu * cv_01(1 - details_y * 2) * follow_from(key_of(20, 4, 1), 0, !film.on, 0.3f); // (a video's own controls: not under its details, nor while the strip's on the move)
-  if (vcu > 0.01f && vid && !vid_clip) {
+  if (vcu > 0.01f && player) {
     const int a = 240;
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : "");
@@ -552,6 +551,7 @@ static void draw_viewer(void) {
     vc_waits_draw(v, seen && lv_video_buffering(v), seen, avail_h / 2, NULL);
   }
   if (vid && !vid_clip) vctl_flash_draw();
+  if (slideshow) slide_draw(cu);
   // --- the filmstrip: the ones either side, to jump to, or to go through with a finger (filmstrip.c) ---
   film_place(lmove.go.x / span, is_video(it) && !vid && !no_open);
   if (chrome && details_y < 0.05f && nshown > 1 && !slideshow) film_draw(cu, off, show);

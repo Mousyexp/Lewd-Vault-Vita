@@ -21,6 +21,7 @@ static uintptr_t view_home(void) {
   lib_bring(vk);
   return key;
 }
+static void slide_begin(void); // (slide_bar.c)
 static void open_viewer(int k, int show) {
   LOG("open_viewer %d show=%d\n", k, show);
   if (k >= 0 && k < nshown && is_locked(shown[k]) && !show) {
@@ -39,6 +40,7 @@ static void open_viewer(int k, int show) {
   screen = S_VIEWER;
   PT("open_viewer start");
   show_item(k);
+  if (show) slide_begin();
   PT("show_item");
   fly_end(&lfly);
   view_chrome = (Spring){0, 0};

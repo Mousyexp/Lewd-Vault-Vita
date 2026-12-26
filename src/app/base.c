@@ -182,6 +182,9 @@ static int mem_free(int *user, int *cdram) {
 // (as vita2d makes one, and vita2d_free_texture lets go of it as of any other, but for the clearing: that's the
 //  processor's, 2 to 3 ms for a picture as big as the screen and more than 6 for a comic's page as wide as it, of
 //  a frame's 16. Only where something's drawn before every pixel is written, `clear`)
+// (what's past a picture's edge is its edge again, not its other side: drawn between pixels, or bigger than it is, its
+//  outermost row was mixed with the one from over there, a line that flickered as it moved)
+static void tex_ends(vita2d_texture *t) { sceGxmTextureSetUAddrMode(&t->gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(&t->gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP); }
 static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h, int clear) {
   if (!w || !h || w > 4096 || h > 4096) return NULL;
   const unsigned grain = type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256u << 10 : 4096, stride = (w + 7) & ~7u;
@@ -194,6 +197,7 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
   if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
   if (clear) memset(p, 0, n);
   sceGxmTextureInitLinear(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, 0);
+  tex_ends(t);
   return t;
 }
 // (one of `side` by `side` in the GPU's own compressed blocks, for media/blocks.h to have filled)
@@ -206,6 +210,7 @@ static vita2d_texture *tex_blocks(SceKernelMemBlockType type, unsigned side) {
   if (t->data_UID < 0) { free(t); return NULL; }
   if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
   sceGxmTextureInitSwizzled(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR, side, side, 0);
+  tex_ends(t);
   vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   return t;
 }

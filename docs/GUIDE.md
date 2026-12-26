@@ -67,14 +67,15 @@ girls of the PC (`decor/`, from `art/decor` by `tools/make-decor.py`; the welcom
 page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art by noezero (gym,
 devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
-Decorations). The sign at the top left also says when a save starts, ends or fails, a slideshow
-starts or ends, and Google Drive syncs. Corners are rounder; the header buttons, messages, Settings'
+Decorations). The sign at the top left also says when a save starts, ends or fails, and Google Drive
+syncs. Corners are rounder; the header buttons, messages, Settings'
 chosen row and the edge tabs are glass, and Settings' rows slide in.
 
 | | Touch | Buttons |
 |---|---|---|
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
 | Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
+| A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ heart; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
 | A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s in the Browser, the next in the Library; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
@@ -196,6 +197,15 @@ left for six hours ends. Simple is the old one (a few seconds each, shuffled or 
 screen: a card on the left (a few of the pictures, the kind as a four-way switch, what it will do, the
 levels as a bar, Start), the settings as tiles on the right, two across, each value big with ‹ ›.
 ↑↓ go through them, ←→ change one (tap a tile's left or right half), ✕ or START starts.
+As it runs (`src/screens/slide_bar.c`) the picture has the screen: a thin line at its foot is the slide's time, and in
+a session a small disc in the corner says the level, its ring the level's time. A tap or a button brings up the rest
+for a few seconds: all the levels as one bar with a heart where the time is, when the next one comes, and what the
+buttons do, as they look on the pad (they can be tapped): **✕** stops all of its time and lets it go on, **□** a heart,
+**△** held for half a second goes on to the next level (with no session: the details, else under the i), **○** leaves,
+← brings back the slides seen before. A new level comes to the middle and goes back to its corner. The time waits as
+well while the picture is zoomed in or its details are open; a clip stays for whole rounds of itself. A moving slide's
+edges are drawn by how much of each pixel they cover (`draw_place` in `src/app/flight.c`): they glide as the picture does,
+instead of going a pixel at a time.
 
 **Reading comics** (`src/screens/reader.c`): a book from the Library and a chapter from the Comics tab are read
 the same way, as the reading options say. They're in Settings (Comics) and in the reader (△, or Options
@@ -1004,7 +1014,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/library.c`, `screens/library_tools.c` | The Library: its rows and grid; its modes, filters, tags panel, saved filters, quick actions, selecting many, editing |
 | `screens/viewer.c`, `viewer_nav.c`, `viewer_draw.c`, `filmstrip.c`, `video_controls.c` | The full view: opening, the hero card, drawing and input, the strip of previews under it, the video controls and scrub strip |
 | `screens/viewopt.c`, `screens/reader.c`, `screens/comic_pages.c` | Viewing options (fit, fill, original, fit width, stretch; orientation); the comic reader; its pages, fetched, read and decoded ahead |
-| `screens/slideshow.c` | The slideshow's sessions and plan; Continue watching |
+| `screens/slideshow.c`, `slide_bar.c` | The slideshow's sessions and plan, Continue watching; its time and controls as it runs |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
 | `screens/web.c`, `screens/own_tags.c` | The Browser's screens and threads; your own tags (picked on the save page) |
 | `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page |

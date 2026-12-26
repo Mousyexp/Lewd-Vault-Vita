@@ -12,7 +12,6 @@ static int slide_next_k(void) {
   }
   return (vk + 1) % nshown;
 }
-static unsigned slide_at;
 static float zoom = 1, pan_x, pan_y;
 static int details;      // the details sheet, pulled up like the phone's
 static float details_y;  // 0 hidden .. 1 up
@@ -307,7 +306,6 @@ static void show_item(int k) {
   now_iso(now, sizeof now);
   lv_viewed(&vault, it, now);
   view_started = frame_no;
-  slide_at = frame_no;
   // a video: its own file, or if that can't be played its preview clip; a GIF: its clip
   if (is_video(it) || is_gif(it)) {
     char clip[800];

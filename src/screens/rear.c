@@ -233,7 +233,7 @@ static void draw_rear_window(void) {
 }
 
 // ---------- the same sign for the app's events ----------
-// A save starting, done or failed; a slideshow starting or ending; Google Drive syncing and done;
+// A save starting, done or failed; Google Drive syncing and done;
 // Favourites from Drive. Under the rear touchpad's sign when both show; the newest replaces the one
 // before. Two and a half seconds at least, fading in and out.
 static char ev_text[96];
@@ -248,9 +248,7 @@ static void ev_notice(const char *ic, unsigned col, const char *fmt, ...) {
 }
 // (each frame: what changed, said)
 static void ev_watch(void) {
-  static int was_slide = -1, was_drive = -1;
-  if (was_slide >= 0 && slideshow != was_slide) ev_notice("play", ACC, slideshow ? "Slideshow started" : "Slideshow ended");
-  was_slide = slideshow;
+  static int was_drive = -1;
   int ds = drive.state;
   if (was_drive >= 0 && ds != was_drive && !drive.signing) {
     if (ds == DRV_SYNCING) ev_notice("refresh", ACC, "Google Drive: syncing\u2026");
