@@ -553,7 +553,7 @@ static void draw_favs(void) {
     { GROUP(0, 0, sink(key_of(1, 10, 6), touch_on(10, 6, 48, 48)), 34, 30, 1); rrect(10, 10, 48, 40, 20, SURF2); icon("back", 34, 30, TEXT); }
     leave = hit(10, 6, 48, 48);
     heart(84, 30, 9, ACC);
-    text(100, 38, TEXT, 22, "Favourites");
+    title(100, 38, TEXT, 24, "Favourites");
     static const char *tabs[2] = {"Videos", "Comics"};
     static const char *ticons[2] = {"film", "book"};
     const int segw = 300, tw2 = segw / 2, segx = W - segw - 14;

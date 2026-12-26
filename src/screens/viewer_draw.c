@@ -66,7 +66,7 @@ static void draw_viewer(void) {
       vid = vopen_ready; vid_clip = vopen_ready_clip; vopen_ready = NULL;
       vid_item = shown[vk];
       lv_video_set_volume(vid, cfg.volume * 32768 / 100);
-      if (!vid_clip && !slideshow) { int t = resume_of(it); if (t > 0) resume_to = (int64_t)t * 1000; }
+      if (!vid_clip && !slideshow) { const int t = resume_of(it); if (t > 0 && (it->duration <= 0 || goes_on_len(it->duration))) resume_to = (int64_t)t * 1000; }
     }
     pthread_mutex_unlock(&cmx);
   }

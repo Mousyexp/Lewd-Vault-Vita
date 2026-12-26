@@ -20,7 +20,7 @@ static void draw_locked(void) {
     rrect(cx - 22, 162, 44, 36, 6, c);
     circle(cx, 177, 4.5f, with_alpha(BG, 230)); rrect_round(cx - 1.75f, 178, 3.5f, 11, 1.7f, with_alpha(BG, 230));
   }
-  { const float e = LK_IN(5); GROUP(0, 16 * (1 - e), 1, 0, 0, e); text_center(cx, 260, TEXT, 26, "This vault is Untraceable"); text_center(cx, 292, DIM, 17, "Its files stay encrypted on the card. Enter its password to open it."); }
+  { const float e = LK_IN(5); GROUP(0, 16 * (1 - e), 1, 0, 0, e); title_center(cx, 260, TEXT, 28, "This vault is Untraceable"); text_center(cx, 292, DIM, 17, "Its files stay encrypted on the card. Enter its password to open it."); }
   for (int b = 0; b < 2; b++) {
     const int y = b ? 396 : 330, h = b ? 44 : 52, down = in.touching && !in.moved && in.down_x >= cx - 140 && in.down_x < cx + 140 && in.down_y >= y && in.down_y < y + h;
     const float e = LK_IN(10 + b * 4);

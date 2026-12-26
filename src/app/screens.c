@@ -13,6 +13,23 @@ static unsigned message_at, err_at; static int err_kind; // (when it was said; t
 static float foot_h; static unsigned foot_no; // (a page with something of its own over the tab bar, this frame: what's said goes above it)
 static void foot_is(float h) { foot_h = h; foot_no = drawn_no; }
 static void say(const char *m) { snprintf(message, sizeof message, "%s", m); lv_utf8_whole(message); message_until = frame_no + 150; message_at = now_at(); }
+// Something that goes on for a while, said until it's over (a list being asked for anew): `how` is looked at every
+// frame, 0: still at it, 1: done, and then it says `done` with a check, 2: it isn't any more, and it just goes.
+static struct { int (*how)(void); const char *done; unsigned at, over; } going; // (at: when it was said, 0: nothing's going on; over: when it was done)
+static void say_going(const char *m, const char *done, int (*how)(void)) { say(m); going.how = how; going.done = done; going.at = message_at; going.over = 0; }
+static void going_look(void) {
+  if (!going.at) return;
+  if (message_at != going.at) { going.at = 0; return; } // (something else has been said over it)
+  if (going.over) return;
+  const int st = going.how();
+  message_until = frame_no + 60;
+  if (!st || frame_no - going.at < 34) return; // (long enough to be seen for what it is)
+  if (st != 1) { message_until = frame_no + 8; going.at = 0; return; }
+  going.over = now_at();
+  snprintf(message, sizeof message, "%s", going.done);
+  message_until = frame_no + 100;
+  sfx(SFX_DONE);
+}
 // (an error or a refusal heard: the message said with it, in the same frame or the next, gets its mark)
 static void err_watch(void) {
   static unsigned e0, n0;
@@ -76,7 +93,7 @@ static void batt_draw(void) {
   rrect_round(ix + 5, iy + 5, 9, 12, 3, with_alpha(warm, (int)(a * br)));
   char t[48];
   snprintf(t, sizeof t, "Battery low \u00b7 %d%%", batt_pc);
-  text_center(W / 2, by + 84, with_alpha(TEXT, a), 22, t);
+  title_center(W / 2, by + 84, with_alpha(TEXT, a), 24, t);
   text_center(W / 2, by + 114, with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, eco_on ? "Plug the Vita in soon to keep going." : "Plug it in soon, or turn on Battery saver in Settings.");
   // (the time it stays, a thin accent line running down)
   float left = 1 - run(batt_at, 420);

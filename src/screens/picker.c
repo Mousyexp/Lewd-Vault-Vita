@@ -277,7 +277,7 @@ static void draw_pick(void) {
   if (nfound == 0) {
     // the first start: a new vault here (nothing else needed), or the PC's copied over, or Drive's
     float e0 = PK_IN(6);
-    { GROUP((1 - e0) * 30, 0, 1, 0, 0, e0); text(40, 160, TEXT, 22, "No vault on this Vita yet"); text(40, 188, DIM, 16, "A vault is where your saved pictures, videos and comics go."); }
+    { GROUP((1 - e0) * 30, 0, 1, 0, 0, e0); title(40, 160, TEXT, 24, "No vault on this Vita yet"); text(40, 188, DIM, 16, "A vault is where your saved pictures, videos and comics go."); }
     int bx = 40, by = 206, bw = W - 80;
     int go_new = 0, go_pc = 0, go_drive = 0;
     if (in.pressed & SCE_CTRL_CROSS) ob_btn_kick(&b_new);

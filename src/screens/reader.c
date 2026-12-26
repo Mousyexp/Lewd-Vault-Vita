@@ -115,7 +115,7 @@ static void draw_reading_options(void) {
   popup_alone(110, win_up);
   rrect(x, y, w, h, 22, SURF);
   icon("book", x + 30, y + 30, ACC);
-  text(x + 50, y + 37, TEXT, 20, "Reading comics");
+  title(x + 50, y + 38, TEXT, 22, "Reading comics");
   text(x + w - 24 - text_w(13, "←→ change  ·  ○ done"), y + 36, FAINT, 13, "←→ change  ·  ○ done");
   int d = 0;
   row_light(31, x + 10, y + 56 + ro_sel * rh, 0, w - 20, rh - 6, 14, SURF2);
@@ -623,7 +623,7 @@ static void comic_intro(void) {
     for (int q = 0; q < 4; q++) { float px2 = pts[q][0], py2 = pts[q][1]; pts[q][0] = ix + px2 * ca - py2 * sa; pts[q][1] = iy + px2 * sa + py2 * ca; }
     for (int q = 0; q < 4; q++) { const float *p = pts[q], *t = pts[(q + 1) % 4]; line(p[0], p[1], t[0], t[1], k ? 1.0f : 1.6f, k ? TEXT : ACC); }
   }
-  text(x + 86, y + 44, TEXT, 22, "Before you read");
+  title(x + 86, y + 44, TEXT, 24, "Before you read");
   text(x + 86, y + 66, DIM, 13, "Three things, set once. They're in the reading options too.");
   static const char *lab[3] = {"Hold the Vita", "Read", "Pages go"};
   int *vals[3] = {&cfg.corient, &cfg.cmode, &cfg.cdir};

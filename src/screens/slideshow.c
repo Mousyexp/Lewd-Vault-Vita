@@ -53,6 +53,7 @@ static int resume_find(const char *id) {
   for (int k = 0; k < nresume; k++) if (!strcmp(resumes[k].id, id)) return k;
   return -1;
 }
+static double resume_at(const LvItem *it) { const int k = resume_find(it->id); return k < 0 ? 0 : resumes[k].at; } // (when)
 static int resume_of(const LvItem *it) { int k = vault.hot[it - vault.items].left ? resume_find(it->id) : -1; return k < 0 ? 0 : resumes[k].t; }
 // (whose they are, marked in the items' hot records: a filter or the row over the grid asks of thousands)
 static void resume_marks(void) {
@@ -87,8 +88,9 @@ static int resume_put(const char *id, int secs, double at) {
   resumes[k].at = at;
   return resume_dirty = 1;
 }
+static int rows_due; // (what was left part way isn't what it was: the row over the Library's grid made again as it's gone back to: library.c)
 static void resume_set(const LvItem *it, int secs) {
-  resume_put(it->id, secs, (double)time(NULL) * 1000.0);
+  if (resume_put(it->id, secs, (double)time(NULL) * 1000.0)) rows_due = 1;
   vault.hot[it - vault.items].left = resume_find(it->id) >= 0;
 }
 static void resume_save(void) {

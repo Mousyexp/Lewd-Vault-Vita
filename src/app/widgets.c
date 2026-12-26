@@ -2,6 +2,16 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ---------- gradients: one stretched, tinted ramp each (not a rectangle per line) ----------
 // ramps[0] alpha 0->255 down, [1] 255->0 down, [2] 0->255 across, [3] 255->0 across (white)
+// A section's heading, the same on every page: its icon, its name in the titles' face, how many there are (n < 0: not
+// said). y: the letters' foot. Where it ends across
+#define HEAD_SZ 22
+static float section_head(float x, float y, const char *ic, const char *name, int n) {
+  icon_at(icon_find(ic), 0, x + 10, roundf(y - 7.5f * text_pct / 100), 20, ACC);
+  title(x + 27, y, TEXT, HEAD_SZ, name);
+  float e = x + 27 + title_w(HEAD_SZ, name);
+  if (n >= 0) { char nb[16]; snprintf(nb, sizeof nb, "%d", n); title(e + 9, y, FAINT, 17, nb); e += 9 + title_w(17, nb); }
+  return e;
+}
 static vita2d_texture *ramps[4];
 static void ramps_init(void) {
   for (int k = 0; k < 4; k++) {
@@ -68,8 +78,8 @@ static void head_pop(const char *ic) { hpop_ic = ic; hpop_at = now_at(); }
 // fixed_w: the width it always has (0: as wide as its label), a label too long for it cut short with
 // an ellipsis, so a long name never moves the buttons beside it
 static int head_button_w(int right, const char *ic, const char *label, unsigned bg, int fixed_w, int *hit_out) {
-  // (the Library's row: 46 tall, a bigger icon; others 40)
-  int big = screen == S_LIBRARY, bh = big ? 46 : 40, ts = big ? 17 : 16;
+  // (the Library's row: taller, a bigger icon; others 40)
+  int big = screen == S_LIBRARY, bh = big ? LB_H : 40, ts = big ? 17 : 16;
   int pad = ic ? (big ? 58 : 50) : 32;
   int w = fixed_w > 0 ? fixed_w : text_w(ts, label) + pad;
   int x = right - w, y = HDR_Y + (TOP_FULL - bh) / 2 - 8;
@@ -342,28 +352,31 @@ static void pop_ring_at(unsigned at, float cx, float cy, float r, unsigned c) {
   circle(cx, cy, r * (0.6f + 0.4f * e), with_alpha(c, (int)(50 * (1 - p))));
 }
 static void pop_ring(int id, float cx, float cy, float r, unsigned c) { pop_ring_at(pop_at[id], cx, cy, r, c); }
-// (the Library's small round buttons: 42 across in its taller row, pressed in; pressed, they pop)
-#define INSET_D 42
+// (the Library's small round buttons: up to 46 across in its taller row, pressed in; pressed, they pop)
+#define INSET_D 46
 static void inset_well(float cx, float cy, float d, unsigned c) {
   circle(cx, cy, d / 2 + 1, RGBA(0, 0, 0, 80));
   circle(cx, cy, d / 2, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
   shade_box(cx - d / 2 + 0.5f, cy - d / 2 + 0.5f, d - 1, d - 1, d, 0, d * 0.6f, RGBA(0, 0, 0, 100), 0); // (shadow inside its top)
   glow(cx, cy, d * 0.5f, with_alpha(c, 70));                                         // (its colour glowing in it)
 }
-static int online_inset(int right) {
-  int on = online_now(), d = INSET_D, x = right - d, y = HDR_Y + HDR_PAD + 7;
-  unsigned c = on ? RGBA(90, 214, 120, 255) : RGBA(240, 84, 84, 255);
-  float sc = pop_sc(0), cx = x + d / 2.0f, cy = y + d / 2.0f;
-  pop_ring(0, cx, cy, d / 2.0f, c);
+// (one in the Library's row, d across, its middle at cx: its icon px across; which: whose pop. 1: tapped)
+static int inset_button(int which, const char *ic, float cx, float d, float px, unsigned c) {
+  const float sc = pop_sc(which) * sink(key_of(1, 9000 + which, 1), in.touching && !in.moved && fabsf(in.down_x - cx) < d / 2 + 4 && in.down_y < LB_C + d / 2 + 6), cy = LB_C;
+  pop_ring(which, cx, cy, d / 2.0f, c);
   inset_well(cx, cy, d * sc, c);
-  { static int mark = -2; if (mark == -2) mark = icon_find("sec_wifi"); icon_at(mark, 0, cx, cy - 1, 30 * sc, c); }
-  if (hit(x - 4, y - 6, d + 8, d + 12)) { in.tap = 0; pop_hit(0); wm_open(cx, y + d + 4, on); }
-  return d;
+  icon_at(icon_find(ic), 0, cx, cy, px * sc * d / INSET_D, c);
+  return hit(cx - d / 2 - 4, cy - d / 2 - 6, d + 8, d + 12);
+}
+static void online_inset(float cx, float d) {
+  const int on = online_now();
+  if (!inset_button(0, "sec_wifi", cx, d, 33, on ? RGBA(90, 214, 120, 255) : RGBA(240, 84, 84, 255))) return;
+  in.tap = 0; pop_hit(0); wm_open(cx, LB_C + d / 2 + 4, on);
 }
 // The Library's corner: a quarter circle in the screen's top right, Your stats behind it (its bars),
 // and the connection's light on it, green or red, so the corner does both in the room of one button
 static int stats_corner(void) {
-  const float R = 64; // (the taller row: the corner grows with it)
+  const float R = 69 * pop_sc_at(turn.shut); // (the taller row: the corner grows with it; Your stats closed into it: it springs)
   int y0 = HDR_Y - 2; // (the header's top: tucked away with it)
   int on = online_now();
   circle(W, y0, R + 2, with_alpha(BG, 200));
@@ -374,11 +387,14 @@ static int stats_corner(void) {
   glow(W, y0, R - 4, with_alpha(mix_col(SURF2, BG, 0.5f), 80));
   glow(W - R * 0.58f, y0 + R * 0.24f, R * 0.36f, RGBA(255, 255, 255, 46)); // (the shine)
   (void)on;
+  pop_ring_at(turn.shut, W, y0, R, ACC);
+  SOFT(R != 69);
   { // (three rounded bars, rising: the stats)
     unsigned ink = mix_col(ACC, RGBA(255, 255, 255, 255), 0.12f);
-    float bx0 = W - 36, base = y0 + 36.5f, bw = 6.8f, sp = 9.5f; // (centred on what shows of the corner: higher and to the right of its middle)
-    static const float bh[3] = {12, 24, 17.5f};
+    float bx0 = W - 39, base = y0 + 39.5f, bw = 7.3f, sp = 10.3f; // (centred on what shows of the corner: higher and to the right of its middle)
+    float bh[3] = {13, 26, 19};
     for (int k = 0; k < 3; k++) {
+      bh[k] *= turn.shut ? 0.35f + 0.65f * cv_back(run(turn.shut + (unsigned)(4 + k * 5), 26)) : 1; // (one after another, up again)
       rrect_round(bx0 + k * sp, base - bh[k], bw, bh[k], bw / 2, ink);
       sheen(bx0 + k * sp, base - bh[k], bw, bh[k], bw / 2, 0, 0.7f, 100); // (each bar's gloss)
     }
@@ -387,7 +403,7 @@ static int stats_corner(void) {
   if (in.tap && in.tap_x >= W - R - 4 && in.tap_y < y0 + R + 4 && hypotf(W - in.tap_x, in.tap_y - y0) < R + 8) {
     sfx(SFX_OPEN); stats_back = S_LIBRARY; screen = S_STATS; in.tap = 0;
   }
-  return (int)R + 2;
+  return 69 + 2;
 }
 static int cats_x; // (where the categories' list opens)
 static void favs_open(int tab); // (favs.c)

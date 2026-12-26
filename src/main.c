@@ -152,8 +152,26 @@
 
 // What's said (say()), a glass pill over the tab bar: it springs up and opens to its words' width, goes over to
 // another message without closing, and sinks back when it has been read
+// What goes on, at the end of its words: three little balls jumping one after another, flattened a touch as they land.
+// Over, they roll into one, and that's its check: it pops, with a ring and sparks (u: frames since)
+static void going_mark(float cx, float cy, unsigned over) {
+  const float in_ = over ? cv_out3(run(over, 13)) : 0, t = turning(40);
+  SOFT(1);
+  if (in_ < 1) for (int k = 0; k < 3; k++) {
+    float u = t - k * 0.17f; u -= floorf(u);
+    const float air = 0.72f, v = u / air, up = u < air ? 4 * v * (1 - v) : 0, land = u < air ? 0 : sinf((u - air) / (1 - air) * 3.14159f), fast = u < air ? fabsf(1 - 2 * v) : 0;
+    const float sx = 1 + 0.2f * land - 0.12f * fast, sy = 1 - 0.24f * land + 0.16f * fast, r = 4 + 2 * in_, still = 1 - in_;
+    const float x = cx + (k - 1) * 11 * still, y = cy + 4.5f - 11 * up * still - 4.5f * in_ + (1 - sy) * r;
+    rrect_round(x - r * sx, y - r * sy, 2 * r * sx, 2 * r * sy, r * fminf(sx, sy), with_alpha(mix_col(ACC, RGBA(255, 228, 236, 255), k * 0.24f), 250));
+  }
+  if (!over || in_ <= 0.35f) return;
+  const float w = run(over, 30), pop = cv_back(cv_part(w, 0.12f, 0.62f));
+  if (pop > 0.01f) circle(cx, cy, 11.5f * pop, ACC);
+  { GROUP(0, 0, 0.4f + 0.6f * pop, cx, cy, cv_part(w, 0.2f, 0.5f)); icon("check", cx, cy, RGBA(20, 12, 16, 255)); }
+}
 static void message_draw(void) {
   static Spring up_sp; static unsigned was_at;
+  going_look();
   const int on = frame_no + 8 < message_until && screen != S_COVER && screen != S_CALC;
   if (screen == S_COVER || screen == S_CALC || undo_t > 0.01f) up_sp = (Spring){0}; // (a delete's pill, in the same place: only that)
   const float up = undo_t > 0.01f ? 0 : spring(&up_sp, on, on ? 0.27f : 0.3f, on ? 0.7f : 1, 0.004f);
@@ -170,21 +188,34 @@ static void message_draw(void) {
   else if (strstr(message, "can't") || strstr(message, "couldn't") || strstr(message, "isn't") || strstr(message, "ailed") || strstr(message, "Still no") || strstr(message, "No ") == message || strstr(message, "rror")) mi = "info";
   else if (strstr(message, "Favourites") && !strstr(message, "out of")) mi = "heart_fill";
   else if (strstr(message, "Saved") || strstr(message, "Deleted") || strstr(message, "Moved") || strstr(message, "ready") || strstr(message, "Unlocked") || strstr(message, "Done") || strstr(message, "done")) mi = "check";
-  const float room = W - 100 - (mi ? 28 : 0), wide = text_w(16, message), want = fminf(wide, room) + 44 + (mi ? 28 : 0); // (a long title in it: cut to fit)
+  const int goes = going.at != 0; // (what goes on: its mark after the words, not one before them)
+  if (goes) mi = NULL;
+  const float room = W - 100 - (mi ? 28 : 0), wide = text_w(16, message), want = fminf(wide, room) + 44 + (mi ? 28 : 0) + (goes ? 48 : 0); // (a long title in it: cut to fit)
   // (from two thirds of its width as it comes up; from the last one's, when that's still there)
   const float w = roundf(follow_from(key_of(16, 1, 1), want * 0.66f, want, 0.36f)), x = floorf(W / 2 - w / 2), y = H - BAR - 58 - roundf(follow(key_of(16, 2, 1), foot_no == drawn_no ? foot_h : 0));
   const unsigned said = was_at && was_at != message_at ? message_at : 0; // (another one, while this one's up: its words come in alone)
   if (!was_at) was_at = message_at;
-  const float words = said ? cv_out2(run(said, 14)) : 1, sa = errk == 2 ? run(message_at, 26) : 1; // (went wrong: a little shake, as a no)
+  const float words = goes ? 1 : said ? cv_out2(run(said, 14)) : 1, sa = errk == 2 ? run(message_at, 26) : 1; // (went wrong: a little shake, as a no)
   GROUP((sa < 1 ? sinf(sa * 38) * 6 * (1 - sa) : 0), (1 - up) * 30, 0.88f + 0.12f * up, W / 2, y + 20, up * 1.3f);
   rrect_round(x, y + 3, w, 40, 20, RGBA(0, 0, 0, 80));
   rrect_round(x, y, w, 40, 20, with_alpha(mix_col(SURF2, RGBA(0, 0, 0, 255), 0.35f), 221));
   rrect_round(x + 1, y, w - 2, 40, 20, with_alpha(TEXT, 26));
   rrect_round(x + 2, y + 1, w - 4, 38, 19, with_alpha(mix_col(SURF2, ACC, 0.2f), 221));
   rrect_round(x + 8, y + 2, w - 16, 15, 7.5f, with_alpha(TEXT, 15));
+  if (goes) {
+    const float cx = x + w - 38;
+    if (going.over) {
+      const float pu = run(going.over + 5, 30);
+      if (frame_no >= going.over + 5) pop_ring_at(going.over + 5, cx, y + 20, 12, ACC);
+      if (frame_no >= going.over + 5 && pu < 1) { SOFT(1); const float e = cv_out3(pu); for (int k = 0; k < 8; k++) { const float an = k * 0.7854f + 0.4f, d = 12 + e * (16 + (k & 1) * 8); circle(cx + cosf(an) * d, y + 20 + sinf(an) * d, 2.6f * (1 - pu), with_alpha(k & 1 ? ACC : TEXT, (int)(230 * (1 - cv_in2(pu))))); } }
+    }
+    GROUP(0, 0, going.over ? 1 + (pop_sc_at(going.over + 5) - 1) * 0.6f : 1, cx, y + 20, 1);
+    going_mark(cx, y + 20, going.over);
+  }
   CLIP(x + 6, y - 10, x + w - 6, y + 50);
+  if (goes) { roll_text(key_of(16, 3, 1), x + 22, y + 26, with_alpha(TEXT, 240), 16, message, 0); return; } // (only the letters that differ go over)
   if (mi) icon_pop(mi, x + 26, y + 20, cv_back(run(message_at, 20)), with_alpha(errk == 2 ? RGBA(255, 110, 110, 255) : mi[0] == 'i' ? ACC2 : ACC, 240));
-  { GROUP(0, (1 - words) * 12, 1, 0, 0, words); text_fit(floorf(W / 2 + (mi ? 14 : 0) - fminf(wide, room) / 2), y + 26, with_alpha(TEXT, 240), 16, message, (int)room); }
+  { GROUP(0, (1 - words) * 12, 1, 0, 0, words); text_fit(floorf(W / 2 + (mi ? 14 : 0) - (goes ? 24 : 0) - fminf(wide, room) / 2), y + 26, with_alpha(TEXT, 240), 16, message, (int)room); }
 }
 static void janitor(void);
 static void warm_icons(void);
@@ -316,10 +347,10 @@ int main(void) {
     // (under the loading screen, a size a frame: the letters the screens use most drawn into their sheet
     //  now, so the first time a screen shows text at that size it isn't drawing them then)
     {
-      static const unsigned char WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, 22, 26, 24, 10, 28}; // (every size used more than a few times)
+      static const short WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, FACED(TITLE, 22), FACED(TITLE, 15), 22, FACED(TITLE, 28), 10}; // (every size used more than a few times)
       static unsigned warmed;
-      if (warmed < sizeof WARM && frame_no < splash_until && frame_no > 2)
-        text_w_raw(WARM[warmed++], "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&");
+      if (warmed < COUNT(WARM) && frame_no < splash_until && frame_no > 2)
+        face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&"), warmed++;
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();

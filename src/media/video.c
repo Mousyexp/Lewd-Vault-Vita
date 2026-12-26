@@ -2890,6 +2890,11 @@ int lv_video_ended(const LvVideo *v) {
   if (v->sw) return v->ended;
   return v->ready && v->has_frame && !av_away(v) && now_us() - v->av_asked > 1000000 && !sceAvPlayerIsActive(v->h_av);
 }
+void lv_video_set_loop(LvVideo *v, int on) {
+  if (!v || !on == !v->loop) return;
+  v->loop = !!on;
+  if (!v->sw && v->h_av) sceAvPlayerSetLooping(v->h_av, on ? SCE_TRUE : SCE_FALSE);
+}
 int lv_video_paused(const LvVideo *v) { return v && v->paused; }
 void lv_video_pause(LvVideo *v, int on) {
   if (!v || on == v->paused) return;

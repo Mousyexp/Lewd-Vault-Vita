@@ -457,13 +457,14 @@ int lv_net_idle(const char *url) {
   return n;
 }
 
-struct LvHttp { int later, passing; char referer[512], why[LV_WHY]; };
+struct LvHttp { int later, passing; void (*comes)(void *u, const uint8_t *b, size_t n, size_t all); void *comes_u; char referer[512], why[LV_WHY]; };
 char *lv_http_why(LvHttp *h) { static char none[LV_WHY]; return h ? h->why : none; }
 int lv_http_passing(const LvHttp *h) { return h && h->passing; }
 void lv_http_set_referer(LvHttp *h, const char *url) { if (h) snprintf(h->referer, sizeof h->referer, "%s", url ? url : ""); }
 volatile int lv_net_watching;
 void lv_http_set_later(LvHttp *h, int on) { if (h) h->later = on; }
 int lv_http_later(const LvHttp *h) { return h && h->later; }
+void lv_http_set_comes(LvHttp *h, void (*comes)(void *u, const uint8_t *b, size_t n, size_t all), void *u) { if (h) { h->comes = comes; h->comes_u = u; } }
 static volatile int no_compress;
 LvHttp *lv_http_new(void) {
   lv_net_init(); // (libcurl ready before its first request: on the worker that asks)
@@ -491,6 +492,9 @@ typedef struct {
   int wait;                        // (busy: in how many seconds it said to ask again, 0: it didn't)
   const LvReq *rq;                 // (what was asked for, if it was more than an address)
   curl_off_t went;                 // (what's sent with it, as far as it's gone)
+  void (*comes)(void *u, const uint8_t *b, size_t n, size_t all); // (lv_http_set_comes; whole: all of it, 0: not told)
+  void *comes_u;
+  size_t whole;
 } Sink;
 
 static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
@@ -532,6 +536,21 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
     s->n += n;
     return sz * nm;
   }
+  if (s->comes && !s->n) { // (told as it comes: a place for all of it first, that it stays in)
+    long code = 0;
+    curl_off_t len = -1;
+    curl_easy_getinfo(s->curl, CURLINFO_RESPONSE_CODE, &code);
+    s->whole = 0;
+    if (code == 200 && curl_easy_getinfo(s->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &len) == CURLE_OK && len > 0 && (size_t)len < s->max) {
+      if (s->cap <= (size_t)len) {
+        uint8_t *b = realloc(s->b, (size_t)len + 1);
+        if (!b) return 0;
+        s->b = b; s->cap = (size_t)len + 1;
+      }
+      s->whole = (size_t)len;
+    }
+  }
+  if (s->whole && s->n + n > s->whole) { s->whole = 0; s->comes(s->comes_u, NULL, 0, 0); } // (longer than it said, unpacked on the way: it may have to move)
   if (s->n + n + 1 > s->cap) {
     size_t cap = s->cap ? s->cap : 64 * 1024;
     // (the first time, room for all of it when the server said how much: one allocation, not a
@@ -552,6 +571,7 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
   }
   memcpy(s->b + s->n, p, n);
   s->n += n;
+  if (s->whole) s->comes(s->comes_u, s->b, s->n, s->whole);
   return sz * nm;
 }
 // (what comes, taken; then, where it's to come slower, a rest as long as that much should have lasted. It
@@ -597,6 +617,7 @@ static int busy(int st) { return st == 429 || st == 500 || st == 502 || st == 50
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,
                 volatile float *progress, const char **err) {
   Sink s = {NULL, NULL, 0, 0, max, cancel, progress, 0};
+  if (h) { s.comes = h->comes; s.comes_u = h->comes_u; }
   *out = NULL;
   *n = 0;
   int st = perform(h, url, &s, err, NULL);
@@ -607,7 +628,7 @@ int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max
     for (int w = 10 * (s.wait > 0 ? s.wait : 1); w > 0 && !(cancel && *cancel); w--) sceKernelDelayThread(100000);
     st = perform(h, url, &s, err, NULL);
   }
-  if (st < 0) { free(s.b); return st; }
+  if (st < 0) { if (s.whole) s.comes(s.comes_u, NULL, 0, 0); free(s.b); return st; }
   if (!s.b) { s.b = malloc(1); if (!s.b) return -1; s.cap = 1; }
   s.b[s.n] = 0;
   *out = s.b;

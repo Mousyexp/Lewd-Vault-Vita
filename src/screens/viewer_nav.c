@@ -14,6 +14,7 @@ static void lib_bring(int k) {
 }
 // Which card the one shown goes home to: the row's it was opened from, or its own in the grid, in sight
 static uintptr_t view_home(void) {
+  rows_again(); // (library.c)
   const uintptr_t key = item_key(shown[vk]);
   if (row_key == key) return key + 1; // (keys are places in memory: this one's nobody else's)
   row_key = 0;

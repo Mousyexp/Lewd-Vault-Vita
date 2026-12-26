@@ -161,7 +161,6 @@ static vita2d_texture *blur_snap(void) {
   pthread_mutex_unlock(&blur_job.m);
   return t;
 }
-static int backdrop_light; // (set by a window for one call: half the blur, a third of the dim; the filter and sort menus)
 static struct { int dim; float blur; } back; // (as it was drawn last: a window going away takes it along)
 static void backdrop_draw(float a) {
   const float in_ = blur_at ? cv_soft(run(blur_at, 12)) : 0;
@@ -174,8 +173,7 @@ static void popup_backdrop(int a, float fade) {
   GROUP_NONE();
   if (drawn_no - blur_last > 3) blur_snap(); // (just opened: what's behind it now. The display can be three frames behind: a window closed since then could still be on it)
   blur_last = drawn_no;
-  back.dim = backdrop_light ? a / 3 : a; back.blur = backdrop_light ? 0.45f : 1;
-  backdrop_light = 0;
+  back.dim = a; back.blur = 1;
   backdrop_draw(cv_01(fade));
 }
 // (a window with nothing drawn under it, its page left out for being hidden: that page as it was stands in for it
@@ -191,7 +189,9 @@ static void popup_alone(int a, float fade) {
   if (still) { GROUP_NONE(); vita2d_draw_texture(still, 0, 0); grab_drawn(still); }
   popup_backdrop(a, fade);
 }
-// (over a video that plays on, or a full picture: only darker)
+// (over a video that plays on, or a full picture: only darker. And over a list the window's about, which stays in sight
+//  behind it: as dark as the Library's tags and the Browser's saves have it)
+#define SIDE_DIM 120
 static void popup_dim(int a, float fade) {
   GROUP_NONE();
   dim_last = drawn_no;
@@ -288,7 +288,7 @@ enum { TURN_NONE, TURN_SIDE, TURN_IN, TURN_OUT, TURN_CIRCLE, TURN_CIRCLE_BACK, T
 #define TURN_LONG 20
 typedef struct { float x, y, w, h; } Pill;
 static Pill bar_now; // (the tab bar's pill, where it was drawn last: tabbar.c)
-static struct { int kind, dir, bar, bare; unsigned at, over; vita2d_texture *old; Pill pill; } turn; // (over: the frame the old page was drawn in last; pill: the bar's in it)
+static struct { int kind, dir, bar, bare; unsigned at, over, shut; vita2d_texture *old; Pill pill; } turn; // (over: the frame the old page was drawn in last; pill: the bar's in it; shut: when Your stats last closed into its button)
 static int turn_own; // (set before a change of page: the next page has a way in of its own)
 static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_LOCKED; }
 static int page_depth(int s) {
@@ -321,7 +321,13 @@ static void turn_start(int from, int to) {
 }
 // (the loading screen over it goes: the page comes up from behind, nothing else over it)
 static void turn_rise(void) { turn.kind = TURN_THROUGH; turn.old = NULL; turn.bare = 1; turn.at = now_at(); }
-static float turn_u(void) { return turn.at ? run(turn.at, TURN_LONG) : 1; }
+// (Your stats opens in a circle about its button in the Library's corner, from rest, with some way on it, and a long
+//  glide to its end; and goes back into it. The rim's distance from that corner, u of the way)
+enum { ROUND_LONG = 62, ROUND_BACK = 46, ROUND_R0 = 69, ROUND_R1 = 1120 };
+static float round_go(float u, int back) { return cv_glide(u, back ? 5 : 6.6f); }
+static float round_r(float u, int back) { const float e = round_go(u, back); return ROUND_R0 + (ROUND_R1 - ROUND_R0) * (back ? 1 - e : e); }
+static int round_when(float d) { int f = 0; while (f < ROUND_LONG && round_r((float)f / ROUND_LONG, 0) < d) f++; return f; } // (in how many frames it gets that far, opening)
+static float turn_u(void) { return turn.at ? run(turn.at, turn.kind == TURN_CIRCLE ? ROUND_LONG : turn.kind == TURN_CIRCLE_BACK ? ROUND_BACK : TURN_LONG) : 1; }
 // The new page's place, for the whole of its drawing
 static Group turn_page(void) {
   const float u = turn_u();
@@ -332,6 +338,8 @@ static Group turn_page(void) {
     case TURN_IN: return grp_with(0, 0, 1 - 0.045f * left, W / 2, H / 2, 1);
     case TURN_LIFT: case TURN_THROUGH: return grp_with(0, 0, 1 - 0.07f * left, W / 2, H / 2, 1);
     case TURN_OUT: return grp_with(0, 0, 1 + 0.035f * left, W / 2, H / 2, 1);
+    case TURN_CIRCLE: return grp_with(0, 0, 1 - 0.08f * (1 - round_go(u, 0)), W, 0, 1);      // (it spreads out from the corner as it opens...
+    case TURN_CIRCLE_BACK: return grp_with(0, 0, 1 + 0.07f * (1 - round_go(u, 1)), W, 0, 1); //  ...and what was pushed aside comes back)
   }
   return grp;
 }
@@ -356,32 +364,43 @@ static void turn_picture(float a, float d) {
   for (int j = 0; j < 4; j++) vita2d_draw_array_textured(turn.old, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v + j * ROW, ROW, tint);
   if (foot < H) vita2d_draw_texture_tint_part(turn.old, 0, foot, 0, foot, W, H - foot, tint);
 }
-// The old page outside a circle (back: inside it) about the Library's corner, from which Your stats opens
-static void turn_circle(float r, int back, float a) {
-  enum { N = 40 };
-  const float cx = W, cy = -2, far = back ? 0 : 1300;
-  vita2d_texture_vertex *v = vita2d_pool_memalign((N + 1) * 2 * sizeof *v, 16);
-  if (!v) return;
+// The old page outside a circle (back: inside it, and drawn in with it as it closes: less and less towards the tab bar,
+// which stays where it is, the one in the old page too) about the Library's corner; the circle's shadow on what's
+// around it, its bright rim, and a fainter one following it
+static void turn_circle(float u, int back) {
+  enum { N = 56, RINGS = 7, SHADE = 84 };
+  const float cx = W, cy = -2, r = round_r(u, back), e = round_go(u, back), a = back ? 0 : r, b = back ? r : fmaxf(1120, r + 60), much = back ? -0.1f * e : 0;
+  const int lum = back ? 255 : 255 - (int)(80 * e);
+  vita2d_texture_vertex *v = vita2d_pool_memalign((N + 1) * 2 * RINGS * sizeof *v, 16);
+  vita2d_color_vertex *dim = vita2d_pool_memalign((N + 1) * 2 * sizeof *dim, 16);
+  if (!v || !dim) return;
   for (int k = 0; k <= N; k++) {
     const float an = 1.5607963f + 1.5907963f * k / N, co = cosf(an), s = sinf(an);
-    for (int j = 0; j < 2; j++) { const float q = j ? far : r, x = cx + co * q, y = cy + s * q; v[k * 2 + j] = (vita2d_texture_vertex){x, y, 0.5f, x / W, y / H}; }
+    for (int j = 0; j <= RINGS; j++) {
+      const float q = a + (b - a) * j / RINGS, sc = 1 + much * (1 - cv_soft((cy + s * q - 290) / 175));
+      const vita2d_texture_vertex p = {cx + co * q, cy + s * q, 0.5f, (cx + co * q / sc) / W, (cy + s * q / sc) / H};
+      if (j < RINGS) v[(j * (N + 1) + k) * 2] = p;
+      if (j) v[((j - 1) * (N + 1) + k) * 2 + 1] = p;
+    }
+    for (int j = 0; j < 2; j++) { const float z = r + j * SHADE; dim[k * 2 + j] = (vita2d_color_vertex){cx + co * z, cy + s * z, 0.5f, RGBA(0, 0, 0, j ? 0 : 120)}; }
   }
-  vita2d_draw_array_textured(turn.old, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, (N + 1) * 2, RGBA(255, 255, 255, (int)(255 * a)));
+  for (int j = 0; j < RINGS; j++) vita2d_draw_array_textured(turn.old, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v + j * (N + 1) * 2, (N + 1) * 2, RGBA(lum, lum, lum, 255));
+  vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, dim, (N + 1) * 2);
   SOFT(1);
-  arc(cx, cy, r, 3, 0.49f, 0.76f, with_alpha(ACC, (int)(200 * a)));
+  arc(cx, cy, r, 3, 0.49f, 0.76f, with_alpha(ACC, 215));
+  if (!back && u < 0.6f) arc(cx, cy, r * (0.82f + 0.1f * u), 1.6f, 0.49f, 0.76f, with_alpha(ACC, (int)(90 * (1 - u / 0.6f))));
 }
 // The old page over the new one: called where the tab bar's about to be drawn, or at the end of the page
 static void turn_old(void) {
   if (!turn.at || turn.over == drawn_no || turn.kind == TURN_OWN || turn.bare) return;
   const float u = turn_u();
   turn.over = drawn_no;
-  if (u >= 1) { turn.at = 0; turn.old = NULL; return; }
+  if (u >= 1) { if (turn.kind == TURN_CIRCLE_BACK) turn.shut = now_at(); turn.at = 0; turn.old = NULL; return; }
   GROUP_NONE();
   if (!turn.old) { vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(255 * (1 - cv_out3(u))))); return; } // (no copy to be had: the new page comes up out of the background)
   const float e = cv_out5(u);
   if (turn.kind == TURN_CIRCLE || turn.kind == TURN_CIRCLE_BACK) {
-    const int back = turn.kind == TURN_CIRCLE_BACK;
-    turn_circle(back ? 1120 - 1070 * cv_soft(u) : 50 + 1070 * cv_soft(u), back, 1);
+    turn_circle(u, turn.kind == TURN_CIRCLE_BACK);
   } else if (turn.kind == TURN_LIFT) { // (up and away, the page under it dark at first)
     const float up = H * cv_mix(cv_soft(u), cv_out3(u), 0.6f);
     vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(150 * (1 - cv_out2(u)))));

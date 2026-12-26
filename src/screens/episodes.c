@@ -700,6 +700,7 @@ enum { EZ_HERO, EZ_TABS, EZ_ROWS };
 static int ep_zone, ep_btn, ep_row, ep_open = 1, ep_catb; // (ep_catb: on the button before the sections; where the buttons are; ep_open: the chosen card is opened: not while a finger moves the page)
 static float ep_y, ep_vy, ep_tx, ep_tvx; static Spring ep_go, ep_txs; static int ep_free, ep_tfree, ep_fresh_list = 1; // (how far down; the sections, how far along)
 static const char *sec_name(int code) { return code == SEC_HOME ? "Continue watching" : code == SEC_FOUND ? ep_words : code == SEC_NEW ? "New episodes" : code == SEC_POP ? "Popular" : code == SEC_FAVS ? "Your favourites" : code == SEC_TAG ? ep_tag_name : LV_SECTION[code - SEC_GENRE].name; }
+static const char *sec_icon(int code) { return code == SEC_HOME ? "sec_play" : code == SEC_FOUND ? "search" : code == SEC_NEW ? "newest" : code == SEC_POP ? "flame" : code == SEC_FAVS ? "sec_heart" : "tag"; }
 static int sec_at(int code) { for (int k = 0; k < nep_secs; k++) if (ep_secs[k].code == code) return k; return 0; }
 static int sec_list(int code, int *o, int most) { // (its shows, in its order)
   int n = 0;
@@ -824,16 +825,16 @@ static void ep_hero_go(int to, int dir) {
 }
 
 // ---------- words and small things ----------
-static void bold(float x, float y, unsigned c, int size, const char *s, int w) { text_fit(x, y, c, size, s, w); text_fit(x + 1, y, c, size, s, w); }
+static void bold(float x, float y, unsigned c, int size, const char *s, int w) { title_fit(x, y, c, size, s, w); }
 // (lines of it, at most, each at most so wide: ends[k], where the k-th ends. How many)
-static int in_lines(const char *s, int size, int w, int most, short *ends) {
+static int in_lines(int f, const char *s, int size, int w, int most, short *ends) { // (f: the text's face, or TITLE)
   int n = 0; const char *from = s, *cut = NULL;
   for (const char *p = s; n < most; p++) {
     if (*p && *p != ' ') continue;
     char t[256];
     if (p - from >= (int)sizeof t) break;
     snprintf(t, sizeof t, "%.*s", (int)(p - from), from);
-    if (text_w(size, t) > w && cut && cut > from) { ends[n++] = (short)(cut - s); from = cut + 1; if (n == most) break; snprintf(t, sizeof t, "%.*s", (int)(p - from), from); }
+    if (face_w(f, size, t) > w && cut && cut > from) { ends[n++] = (short)(cut - s); from = cut + 1; if (n == most) break; snprintf(t, sizeof t, "%.*s", (int)(p - from), from); }
     cut = p;
     if (!*p) { if (n < most) ends[n++] = (short)(p - s); break; }
   }
@@ -913,7 +914,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
     } else if (p && p->st != 3) skeleton(x, y, w, h, r);
     else { // (no poster: its name)
       rrect_round(x, y, w, h, r, SURF);
-      if (L < 0.5f) { short e[5]; const int n = in_lines(s->title, 13, (int)w - 16, 5, e); for (int i = 0, at = 0; i < n; at = e[i++] + 1) { char l[80]; snprintf(l, sizeof l, "%.*s", e[i] - at, s->title + at); text_center(x + w / 2, y + h / 2 - n * 8 + 12 + i * 17, DIM, 13, l); } }
+      if (L < 0.5f) { short e[5]; const int n = in_lines(0, s->title, 13, (int)w - 16, 5, e); for (int i = 0, at = 0; i < n; at = e[i++] + 1) { char l[80]; snprintf(l, sizeof l, "%.*s", e[i] - at, s->title + at); text_center(x + w / 2, y + h / 2 - n * 8 + 12 + i * 17, DIM, 13, l); } }
     }
   }
   if (full > 0) draw_cover_round(wt, x, y, w, h, r, RGBA(255, 255, 255, (int)(255 * full)));
@@ -927,7 +928,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   const float px = x + 38, py = y + h - 126, bx = x + w - 34, b2 = y + h - 34, b1 = b2 - 52;
   white_play(px, py, 22, sink(key_of(28, 7, 1), touch_disc(px, py, 22)));
   const char *title = info && info->title[0] ? info->title : s->title;
-  short e[2]; const int n = in_lines(title, 20, (int)w - 90, 2, e); // (two lines if it needs them)
+  short e[2]; const int n = in_lines(TITLE, title, 20, (int)w - 90, 2, e); // (two lines if it needs them)
   char l[200], f[64];
   if (n == 2) { snprintf(l, sizeof l, "%.*s", e[0], title); bold(x + 16, y + h - 78, TEXT, 20, l, (int)w - 84); bold(x + 16, y + h - 54, TEXT, 20, title + e[0] + 1, (int)w - 84); }
   else bold(x + 16, y + h - 58, TEXT, 20, title, (int)w - 84);
@@ -1021,9 +1022,9 @@ static void er_draw(int ri, float y, int lock) {
   const char *nm = sec_name(r->code);
   const float off = spring(&r->off, 0, 0.25f, 1, 0.0015f);
   GROUP(0, r->from * off, 1, 0, 0, r->from == 40 ? 1 - cv_01(off) : 1);
-  bold(ER_AT, y + 22, mix_col(DIM, TEXT, 0.35f + 0.65f * lit), 20, nm, 600);
+  const float he = section_head(ER_AT, y + 22, sec_icon(r->code), nm, -1);
   if (r->more) {
-    const float hx = ER_AT + text_w(20, nm) + 14;
+    const float hx = he + 14;
     icon_sc("chev_r", hx + 2 * lit, y + 15, 0.66f, mix_col(FAINT, TEXT, lit));
     if (ep_tap(ER_AT, y - 4, hx + 14 - ER_AT, 34)) { in.tap = 0; ep_ask(DO_SEC, r->code); }
   }
@@ -1272,7 +1273,7 @@ static void sp_act(int b) {
 }
 static void sp_story(float x, float y, float w, float foot) { // (as many lines as there's room for, the last one going out if there's more)
   static short e[24]; static int n; static unsigned of; static const char *was;
-  if (of != sp.at || was != sp.story || (n == 0 && sp.story[0])) { of = sp.at; was = sp.story; n = in_lines(sp.story, 14, (int)w, COUNT(e), e); }
+  if (of != sp.at || was != sp.story || (n == 0 && sp.story[0])) { of = sp.at; was = sp.story; n = in_lines(0, sp.story, 14, (int)w, COUNT(e), e); }
   const int fit = (int)((foot - y) / 19) + 1;
   for (int i = 0, at = 0; i < n && i < fit; at = e[i++] + 1) {
     char l[200]; snprintf(l, sizeof l, "%.*s", e[i] - at, sp.story + at);
@@ -1366,7 +1367,7 @@ static void draw_show(float u) {
     GROUP(-50 * (1 - u), 0, 1, 0, 0, u);
     const int x = 24, w = 272;
     { const float s = sink(key_of(30, 1, 40), touch_on(10, 8, 56, 56)); GROUP(0, 0, s, 40, 36, 1); circle(40, 36, 20, with_alpha(SURF2, 220)); icon("back", 40, 36, TEXT); }
-    short e[3]; const int n = in_lines(sp.name, 24, w, 3, e);
+    short e[3]; const int n = in_lines(TITLE, sp.name, 24, w, 3, e);
     float y = 96;
     for (int i = 0, a = 0; i < n; a = e[i++] + 1, y += 29) { char l[200]; if (i == n - 1) snprintf(l, sizeof l, "%s", sp.name + a); else snprintf(l, sizeof l, "%.*s", e[i] - a, sp.name + a); bold(x, y, TEXT, 24, l, w); }
     const LvShow *info = cat_info(sp.k);
@@ -1754,8 +1755,8 @@ static void ep_draw_hero(float at) { // (it goes away with the page, its picture
   const int x = 28, maxw = 560, wk = watch_of(s->slug);
   GROUP(ep_hero_dir * 40 * (1 - e), -at, 1, 0, 0, e * (1 - cv_01((at - 60) / 200)));
   // its name, as large as fits; two lines of the smallest
-  const int px = text_w(40, title) <= maxw ? 40 : text_w(32, title) <= maxw ? 32 : 26;
-  short en[2]; const int n = px > 26 ? 1 : in_lines(title, 26, maxw, 2, en);
+  const int px = title_w(40, title) <= maxw ? 40 : title_w(32, title) <= maxw ? 32 : 26;
+  short en[2]; const int n = px > 26 ? 1 : in_lines(TITLE, title, 26, maxw, 2, en);
   float y = 120;
   if (n == 2) { char l[200]; snprintf(l, sizeof l, "%.*s", en[0], title); bold(x, y - 14, TEXT, 26, l, maxw); bold(x, y + 16, TEXT, 26, title + en[0] + 1, maxw); y += 16; }
   else bold(x, y, TEXT, px, title, maxw);

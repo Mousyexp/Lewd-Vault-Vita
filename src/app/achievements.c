@@ -399,7 +399,7 @@ static void cel_draw(void) {
   int kw = text_w(13, ACH[cel_k].kick) + 30;
   rrect_round(cx - kw / 2, by + 52, kw, 26, 13, with_alpha(mix_col(SURF2, ACC, 0.3f), ka * 220 / 255));
   text_center(cx, by + 70, with_alpha(ACC, ka), 13, ACH[cel_k].kick);
-  text_center(cx, by + 116, with_alpha(TEXT, a), 26, ACH[cel_k].name);
+  title_center(cx, by + 116, with_alpha(TEXT, a), 28, ACH[cel_k].name);
   text_center(cx, by + 148, with_alpha(mix_col(TEXT, SURF2, 0.35f), a), 16, ACH[cel_k].sub);
   text_center(cx, by + 200, with_alpha(FAINT, a), 13, ACH[cel_k].page ? "In Your stats  \xc2\xb7  tap to carry on" : "Tap to carry on");
   // (the time it stays: a thin accent line running down)

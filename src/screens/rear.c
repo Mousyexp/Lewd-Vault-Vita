@@ -157,7 +157,7 @@ static void draw_rear_window(void) {
   popup_alone(120, win_up);
   rrect(px, py, pw, ph, 24, SURF);
   icon("touchpad", px + 34, py + 32, ACC);
-  text(px + 56, py + 40, TEXT, 22, "Rear touchpad");
+  title(px + 56, py + 41, TEXT, 24, "Rear touchpad");
   text(px + pw - 24 - text_w(13, "←→ half  ·  ↑↓ choose  ·  ○ done"), py + 38, FAINT, 13, "←→ half  ·  ↑↓ choose  ·  ○ done");
   // the Vita's back, as it is: the body, the camera, the touchpad with its two finger grips
   const float bx = px + 30, by = py + 70, bw = 420, bh = 236;

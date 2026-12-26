@@ -119,7 +119,7 @@ static void draw_browser_setup(void) {
   old_part(&bs_was, su, -bs_dir * 80, wx + 8, segy + segh + 8, ww - 16, wh - 78 - segh - (segy - wy));
   {
     GROUP((1 - se) * 70 * bs_dir, 0, 1, 0, 0, se);
-    text(wx + 28, ty, TEXT, 22, ask[bs_step]);
+    title(wx + 28, ty, TEXT, 24, ask[bs_step]);
     text(wx + 28, ty + 24, DIM, 14, sub[bs_step]);
   }
   // the choices: pills in rows, the chosen one glass with the accent's ring

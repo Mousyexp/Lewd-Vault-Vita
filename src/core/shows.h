@@ -31,6 +31,9 @@ typedef struct {
 // "Some Show Episode 3 English Subbed" -> "some show", *ep 3 (0: it says none; a bare number at its end is one
 // only with `bare`). 0: nothing's left to look for.
 int lv_show_key(const char *title, int bare, char *key, size_t cap, int *ep);
+// A video's name in two, for a card: the show, as it's written, without the file's ending and what's said of the file;
+// and which episode it is (0: it doesn't say)
+int lv_show_split(const char *name, char *show, size_t cap);
 // How alike two names are, 0 to 1; from LV_SHOW_SAME on they're taken for the same show
 #define LV_SHOW_SAME 0.84f
 float lv_show_alike(const char *a, const char *b);

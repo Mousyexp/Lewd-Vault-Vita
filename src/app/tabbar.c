@@ -114,7 +114,7 @@ static void draw_bar(void) {
   if (in.touching && !in.moved && !long_fired && frame_no - in.down_frame > 32 && in.down_y >= py - 10 && in.down_x >= px && in.down_x < px + 2 * tw) {
     long_fired = 1; touch_used();
     sfx(SFX_OPEN);
-    if (in.down_x < px + tw) { screen = S_LIBRARY; set_mode(3); say("Comics"); }
+    if (in.down_x < px + tw) { screen = S_LIBRARY; set_mode(3); }
     else { favs_open(0); }
   }
   if (long_fired) in.tap = 0;

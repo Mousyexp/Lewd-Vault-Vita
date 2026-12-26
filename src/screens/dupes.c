@@ -108,7 +108,7 @@ static void dp_group_up(void) {
 static void draw_dupes(void) {
   vita2d_draw_rectangle(0, 0, W, H, BG);
   icon("stack", 44, 36, ACC);
-  text(66, 44, TEXT, 26, "Find duplicates");
+  title(66, 45, TEXT, 28, "Find duplicates");
   if (dp_state == 0 || dp_gen != vgen) dp_start();
   const int st = flag_get(dp_state); // (and with 2 what was worked out)
   if (st == 1) {
@@ -123,7 +123,7 @@ static void draw_dupes(void) {
     if (!dp_group) dp_group_up();
     if (!dp_ngroups || dp_at >= dp_ngroups) {
       empty_mark(dp_ngroups ? "big_check" : "big_stack", W / 2, H / 2 - 70, ACC);
-      text_center(W / 2, H / 2 + 14, TEXT, 20, dp_ngroups ? "That's every group." : "No duplicates found.");
+      title_center(W / 2, H / 2 + 14, TEXT, 22, dp_ngroups ? "That's every group." : "No duplicates found.");
       text_center(W / 2, H / 2 + 42, DIM, 15, dp_ngroups ? "○ goes back" : "Every picture in the vault is only here once");
     } else {
       int g = dp_at, st = dp_gstart[g], len = dp_glen[g];

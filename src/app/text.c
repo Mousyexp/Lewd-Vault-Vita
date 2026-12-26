@@ -10,36 +10,44 @@ static int has_wide(const char *s) {
 // chips), and measuring walks the font's glyphs. A small table by the text and its size.
 #define TW_CACHE 512
 static struct { unsigned h; short size, w; char s[160]; } tw_cache[TW_CACHE]; // (hints are long: kept too)
+// Two faces: the text's (0), and the titles', rounded and bold (TITLE: every page's name, every section's, every window's)
+#define TITLE 2
+#define FACED(f, size) ((size) + (f) * 1000) // (a face and a size, as one number)
 // Text size (Settings: 90% to 125%): every size the screens ask for, scaled here, where it's measured
 // and drawn
 static int text_pct = 100;
 #define TS(size) (((size) * text_pct + 50) / 100)
-static int text_w_raw(int size, const char *s) {
+static int face_w_raw(int f, int size, const char *s) {
   size = TS(size);
   if (pgf && has_wide(s)) return vita2d_pgf_text_width(pgf, size / 17.0f, s);
-  return ink_text_w(0, size, s);
+  return ink_text_w(f, size, s);
 }
-static int text_w(int size, const char *s) {
+static int face_w(int f, int size, const char *s) {
   size_t n = strlen(s);
-  if (n >= 160) return text_w_raw(size, s);
-  unsigned h = 2166136261u ^ (unsigned)size ^ ((unsigned)text_pct << 20); // (another text size: measured anew)
+  if (n >= 160) return face_w_raw(f, size, s);
+  const int of = FACED(f, size);
+  unsigned h = 2166136261u ^ (unsigned)of ^ ((unsigned)text_pct << 20); // (another text size: measured anew)
   for (size_t k = 0; k < n; k++) h = (h ^ (unsigned char)s[k]) * 16777619u;
   int at = h & (TW_CACHE - 1);
-  if (tw_cache[at].h == h && tw_cache[at].size == size && !strcmp(tw_cache[at].s, s)) return tw_cache[at].w;
-  int w = text_w_raw(size, s);
-  tw_cache[at].h = h; tw_cache[at].size = (short)size; tw_cache[at].w = (short)w;
+  if (tw_cache[at].h == h && tw_cache[at].size == of && !strcmp(tw_cache[at].s, s)) return tw_cache[at].w;
+  int w = face_w_raw(f, size, s);
+  tw_cache[at].h = h; tw_cache[at].size = (short)of; tw_cache[at].w = (short)w;
   memcpy(tw_cache[at].s, s, n + 1);
   return w;
 }
+static int text_w(int size, const char *s) { return face_w(0, size, s); }
+static int title_w(int size, const char *s) { return face_w(TITLE, size, s); }
 // (on whole pixels; between them only as it moves, SOFT)
-static void text(float x, float y, unsigned col, int size, const char *s) {
+static void face_text(int f, float x, float y, unsigned col, int size, const char *s) {
   if (!(x > -4000 && x < 4000 && y > -4000 && y < 4000) || !s) return; // (off anywhere sensible: a bad number)
   if (!soft_on) { x = (int)x; y = (int)y; }
   if (y < -100 || y > H + 100 || x > W + 4 || !*s) return; // (off the screen: its glyphs not walked, as long lists scroll)
   size = TS(size);
   if (pgf && has_wide(s)) vita2d_pgf_draw_text(pgf, x, y, col, size / 17.0f, s);
-  else ink_text(0, x, y, col, size, s);
+  else ink_text(f, x, y, col, size, s);
 }
+static void text(float x, float y, unsigned col, int size, const char *s) { face_text(0, x, y, col, size, s); }
+static void title(float x, float y, unsigned col, int size, const char *s) { face_text(TITLE, x, y, col, size, s); }
 static void textf(float x, float y, unsigned col, int size, const char *fmt, ...) {
   char b[512];
   va_list a;
@@ -49,35 +57,23 @@ static void textf(float x, float y, unsigned col, int size, const char *fmt, ...
   text(x, y, col, size, b);
 }
 static void grad(float x, float y, float w, float h, unsigned c, int a0, int a1, int horiz);
-// one line cut at max_w, its end fading into the colour behind it (bg), no "…"; passes: drawn that
-// many times a pixel apart (1 plain, 3 the bold look of the big titles)
-static int text_w(int size, const char *s);
-static void text_fade(float x, float y, unsigned col, int size, const char *s, int max_w, unsigned bg, int passes) {
-  int fits = text_w(size, s) <= max_w;
-  if (!fits) clip_to(x, y - size - 6, x + max_w, y + size / 2 + 6);
-  for (int o = 0; o < passes; o++) text(x + (o == 1), y + (o == 2), col, size, s);
-  if (!fits) {
-    clip_off();
-    int fw = size * 2 + 10;
-    grad(x + max_w - fw, y - size - 4, fw, size + size / 2 + 8, bg, 0, 255, 1);
-  }
-}
 // cut to fit max_w, with an ellipsis
-static void text_fit(float x, float y, unsigned col, int size, const char *s, int max_w) {
-  if (text_w(size, s) <= max_w) { text(x, y, col, size, s); return; }
+static void face_fit(int f, float x, float y, unsigned col, int size, const char *s, int max_w) {
+  if (face_w(f, size, s) <= max_w) { face_text(f, x, y, col, size, s); return; }
+  const int of = FACED(f, size);
   char b[512];
   size_t n = strlen(s);
   // (where it's cut, remembered: the same line cut the same way every frame was measured anew)
   static struct { unsigned h; short size, maxw, cut; } fit_cache[64];
-  unsigned h = 2166136261u ^ (unsigned)size * 31u ^ (unsigned)max_w * 131u ^ ((unsigned)text_pct << 22);
+  unsigned h = 2166136261u ^ (unsigned)of * 31u ^ (unsigned)max_w * 131u ^ ((unsigned)text_pct << 22);
   for (size_t k = 0; k < n; k++) h = (h ^ (unsigned char)s[k]) * 16777619u;
   int slot = h & 63;
-  if (fit_cache[slot].h == h && fit_cache[slot].size == size && fit_cache[slot].maxw == max_w && (size_t)fit_cache[slot].cut <= n) {
+  if (fit_cache[slot].h == h && fit_cache[slot].size == of && fit_cache[slot].maxw == max_w && (size_t)fit_cache[slot].cut <= n) {
     size_t lo = (size_t)fit_cache[slot].cut;
     if (lo > sizeof b - 4) lo = sizeof b - 4;
     memcpy(b, s, lo);
     memcpy(b + lo, "\u2026", 4);
-    text(x, y, col, size, b);
+    face_text(f, x, y, col, size, b);
     return;
   }
   if (n > sizeof b - 4) n = sizeof b - 4;
@@ -89,18 +85,22 @@ static void text_fit(float x, float y, unsigned col, int size, const char *s, in
     while (m > 0 && ((unsigned char)s[m] & 0xC0) == 0x80) m--;
     memcpy(b, s, m);
     memcpy(b + m, "…", 4);
-    if (text_w_raw(size, b) <= max_w) lo = mid; else hi = mid - 1;
+    if (face_w_raw(f, size, b) <= max_w) lo = mid; else hi = mid - 1;
   }
   while (lo > 0 && ((unsigned char)s[lo] & 0xC0) == 0x80) lo--;
-  fit_cache[slot].h = h; fit_cache[slot].size = (short)size; fit_cache[slot].maxw = (short)max_w; fit_cache[slot].cut = (short)lo;
+  fit_cache[slot].h = h; fit_cache[slot].size = (short)of; fit_cache[slot].maxw = (short)max_w; fit_cache[slot].cut = (short)lo;
   memcpy(b, s, lo);
   memcpy(b + lo, "…", 4);
-  text(x, y, col, size, b);
+  face_text(f, x, y, col, size, b);
 }
-static void text_center(float cx, float y, unsigned col, int size, const char *s) {
+static void text_fit(float x, float y, unsigned col, int size, const char *s, int max_w) { face_fit(0, x, y, col, size, s, max_w); }
+static void title_fit(float x, float y, unsigned col, int size, const char *s, int max_w) { face_fit(TITLE, x, y, col, size, s, max_w); }
+static void face_center(int f, float cx, float y, unsigned col, int size, const char *s) {
   if (!soft_on) cx = (int)cx;
-  text(cx - text_w(size, s) / 2, y, col, size, s);
+  face_text(f, cx - face_w(f, size, s) / 2, y, col, size, s);
 }
+static void text_center(float cx, float y, unsigned col, int size, const char *s) { face_center(0, cx, y, col, size, s); }
+static void title_center(float cx, float y, unsigned col, int size, const char *s) { face_center(TITLE, cx, y, col, size, s); }
 
 // Lean: for ~10 s after memory was still short with every part off screen already let go (janitor,
 // below), nothing is fetched ahead and the screen shown keeps only what it draws.

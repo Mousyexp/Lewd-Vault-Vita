@@ -148,6 +148,7 @@ static void marks_make(void) {
 }
 static void vc_tri(float cx, float cy, float s, unsigned c) { mark_sized(M_PLAY, COUNT(M_PLAY), cx, cy, s, c); } // (a play triangle, pointing right)
 static void round_tri(float cx, float cy, float s, unsigned c) { mark_sized(M_RPLAY, COUNT(M_RPLAY), cx, cy, s, c); } // (the same with round corners: s is its half height)
+static void round_tip(float cx, float cy, float s, unsigned c) { Mark *m = &M_RPLAY[0]; mark(m, cx, cy, s / m->s, s / m->s, -1.5708f, c); } // (the same, pointing up: a bubble's tip)
 // (a round arrow, open at the top, its head on the side it turns to, "10" inside: as the system players)
 static float vc_spin(int dir); // (a skip just tapped: its arrow goes round once)
 // Play (0) and pause (1), and all that's between: the two steps next to it, one over the other

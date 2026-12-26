@@ -837,6 +837,8 @@ static void mg_search(void) {
   mg_more = (MoreAgain){0, 0}; mg_again = 0;
   mg_list_more();
 }
+static int mg_again_gen; // (the list a refresh began)
+static int mg_again_how(void) { return screen != S_MANGA || mg_again_gen != mg_gen ? 2 : mg.loading ? 0 : mg.nbooks ? 1 : 2; }
 static void manga_open(int src) {
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
   mg_start_thread();
@@ -1475,7 +1477,7 @@ static void draw_manga(void) {
   const int rows = (mg.nbooks + cols - 1) / cols;
   // the Continue row: the books left part way, from any source (not while searching)
   prog_load();
-  const int ncont = !mg.query[0] ? (nprog < 8 ? nprog : 8) : 0, cont_h = ncont ? PC_H + 74 : 0;
+  const int ncont = !mg.query[0] ? (nprog < 8 ? nprog : 8) : 0, cont_h = ncont ? PC_H + 80 : 0;
   const float view_h = H - TOP - BAR + 40, max_scroll = fmaxf(0, rows * rowh + MG_PAD + 10 + cont_h - view_h);
   const int anew = cards_gen != mg_gen;
   if (anew) { cards_gen = mg_gen; v = 0; glide.on = 0; }
@@ -1521,7 +1523,7 @@ static void draw_manga(void) {
   }
   if (!glide_run(&glide, &mg.scroll, &v, max_scroll) && !in.touching && !in.bdy) scroll_run(&mg.scroll, &v, max_scroll);
   // pulled down past the top, and let go once the ring goes round: the list again
-  if (pull_down(mg.scroll, TOP, mg.nbooks > 0)) { sfx(SFX_OPEN); say("Refreshing\u2026"); mg_search(); }
+  if (pull_down(mg.scroll, TOP, mg.nbooks > 0)) { sfx(SFX_OPEN); mg_search(); mg_again_gen = mg_gen; say_going("Refreshing", "Refreshed", mg_again_how); }
   const float at = floorf(mg.scroll + 0.5f);
   int last = 0, open_ = -1, cont = -1; // (tapped: a card, one in the Continue row)
   {
@@ -1531,11 +1533,10 @@ static void draw_manga(void) {
       // the books left part way: their covers, how far along each is, the chapter or page under
       const float cy = TOP + 8 - at;
       if (cy + cont_h > TOP) {
-        icon_sc("book", x0 + 12, cy + 9, 0.8f, FAINT);
-        text(x0 + 26, cy + 14, FAINT, 13, "Continue reading");
+        section_head(x0, cy + 19, "sec_book", "Continue reading", -1);
         const int step = PC_W + 14;
         for (int k = 0; k < ncont; k++) {
-          const float x = x0 + k * step, y = cy + 26;
+          const float x = x0 + k * step, y = cy + 32;
           if (x + PC_W > W - 4) break;
           const int on = mg.sel == -1 - k && !in.touching;
           if (mg_from_cont && fly_card(&bfly, addr_key(prog[k].id), x, y, PC_W, PC_H)) continue;
@@ -1627,7 +1628,7 @@ static void draw_manga(void) {
     const int failed = mg.nbooks && !mg.loading && mg.lerr[0];
     const float a = follow_from(key_of(52, 1, 5), 0, waits && !off && frame_no - load_at > 8, 0.2f), more = follow_from(key_of(52, 2, 5), 0, mg.nbooks && (mg.loading || failed) && last + cols >= mg.nbooks, 0.3f);
     if (a > 0.01f && (waits || !mg.nbooks)) mg_ghosts(a, TOP + MG_PAD + cont_h);
-    if (off) { empty_mark("wifi", W / 2, TOP + 92 + cont_h / 2, DIM); text_center(W / 2, TOP + 166 + cont_h / 2, TEXT, 20, "Not connected"); text_center(W / 2, TOP + 192 + cont_h / 2, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
+    if (off) { empty_mark("wifi", W / 2, TOP + 92 + cont_h / 2, DIM); title_center(W / 2, TOP + 166 + cont_h / 2, TEXT, 22, "Not connected"); text_center(W / 2, TOP + 192 + cont_h / 2, DIM, 14, "Turn on Wi-Fi in the Vita's settings"); }
     else if (waits) { spinner(W / 2, pull_ring_y(TOP + 150), 22); again_note(3, -1, TOP + 206, mg_again); }
     else if (!mg.nbooks) {
       if (!mg.lerr[0]) empty_mark("big_search", W / 2, TOP + 80 + cont_h / 2, ACC);
@@ -1715,8 +1716,7 @@ static void draw_book(void) {
       glass(276, 62, pw, 24, 0);
       text(287, 79, DIM, 12, sk);
     }
-    text_fit(277, 112, TEXT, 24, b->title, W - 300);
-    text_fit(276, 112, TEXT, 24, b->title, W - 300);
+    title_fit(276, 112, TEXT, 25, b->title, W - 300);
   }
   {
     GROUP((1 - BK_IN(5)) * 30, 0, 1, 0, 0, BK_IN(5));
@@ -1773,7 +1773,7 @@ static void draw_book(void) {
     // (nothing with its pages here, in any language: said, with the way on)
     rrect(276, listy + 6, W - 306, 170, 18, SURF);
     icon("book", 310, listy + 44, ACC);
-    text(334, listy + 51, TEXT, 20, "No chapters to read here yet");
+    title(334, listy + 51, TEXT, 21, "No chapters to read here yet");
     text_fit(300, listy + 86, DIM, 15, "None of its chapters has its pages on this site, in any language.", W - 350);
     int next = mg.book + 1 < mg.nbooks ? mg.book + 1 : -1;
     int bx = 300, by = listy + 106;
@@ -2055,7 +2055,7 @@ static void draw_reader(void) {
     const float in_ = pt ? cv_soft(run(pic_at, 14)) : 0;
     if (in_ < 1) skeleton(wx + 24, wy + 66, 110, 156, 10);
     if (pt) draw_cover_round(pt, wx + 24, wy + 66, 110, 156, 10, RGBA(255, 255, 255, (int)(255 * in_)));
-    text(wx + 24, wy + 36, TEXT, 18, msave_on ? "Saving for offline" : "Saved for offline");
+    title(wx + 24, wy + 37, TEXT, 21, msave_on ? "Saving for offline" : "Saved for offline");
     // the ring, and the count in it
     float rcx = wx + 210, rcy = wy + 128, rr = 40;
     ring(rcx, rcy, rr, 3, with_alpha(TEXT, 30));

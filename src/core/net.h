@@ -44,6 +44,10 @@ void lv_net_reset(void);
 // *progress (0..1) follows the download when the size is known.
 int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *cancel,
                 volatile float *progress, const char **err);
+// What h's next lv_http_gets bring, told as it comes (NULL: no more of that): b is where it all goes, n of its `all`
+// bytes are there. Not an answer that doesn't say how long it is, nor one that isn't a 200. b NULL: those bytes are
+// about to go, don't read them once this is back. On whichever thread reads that server; quick, please.
+void lv_http_set_comes(LvHttp *h, void (*comes)(void *u, const uint8_t *b, size_t n, size_t all), void *u);
 // The same into a file (big ones never have to fit in memory); *n gets its size.
 int lv_http_get_file(LvHttp *h, const char *url, const char *path, size_t *n, size_t max, volatile int *cancel,
                      volatile float *progress, const char **err);

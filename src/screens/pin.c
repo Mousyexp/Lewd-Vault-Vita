@@ -286,9 +286,9 @@ static void draw_pin(void) {
       if (t != now) { was = now && in_t >= 1 ? now : NULL; now = t; at = now_at(); }
       const float u = was ? cv_out3(run(at, 16)) : 1;
       const unsigned tc = red > 0 ? mix_col(TEXT, RED, red) : TEXT;
-      if (u < 1) { GROUP(0, -14 * u, 1, 0, 0, 1 - u); text_center(cx, ty, TEXT, 28, was); }
+      if (u < 1) { GROUP(0, -14 * u, 1, 0, 0, 1 - u); title_center(cx, ty, TEXT, 30, was); }
       GROUP(0, 14 * (1 - u), 1, 0, 0, u);
-      text_center(cx, ty, tc, 28, t);
+      title_center(cx, ty, tc, 30, t);
     }
     // the dots: each pops in when typed, drops away when taken back or wrong; into the heart, one after another, when right
     int nd = pin.len && !(pin_ok_at && n > pin.len) ? pin.len : n > 4 ? n : 4; // (as many as the PIN has; not known: as typed, at least four)
@@ -408,8 +408,20 @@ static void draw_pin(void) {
   if (pin_right(h) || tn == 6 || (longest && tn >= longest)) pin_try(); // (right; or as long as any can be: wrong)
 }
 // ---------- stats ----------
+// Your stats' parts come in from the corner the page opens from, each as the circle's rim gets to it (opened otherwise:
+// one after another): carried along by it, off with some way on them and a long glide into their places
+static unsigned st_from; // (when the page opened)
+static int st_wide;      // (in a circle)
+static unsigned st_at(int k, float x, float y) { // (a part at x, y, the k-th: when it sets off)
+  return st_from + (unsigned)(!st_wide ? k * 3 : frame_no - st_from > 200 ? 0 : (int)fmaxf(0, round_when(hypotf(W - x, y)) - 9));
+}
+static Group st_way(unsigned at, float x, float y, float far) {
+  const float e = cv_glide(run(at, 58), 7), d = fmaxf(1, hypotf(W - x, y));
+  return grp_with(far * (1 - e) * (W - x) / d, -far * (1 - e) * y / d, 0.93f + 0.07f * e, x, y, cv_out2(run(at, 20)));
+}
+static float st_grow(unsigned at, float n) { return cv_glide(run(at, n), 6); } // (a number counting up, a bar growing)
 static void draw_stats(void) {
-  text(30, 44, TEXT, 26, "Your stats");
+  title(30, 45, TEXT, 28, "Your stats");
   // (the totals: worked out on opening, and again only if the vault changed, not every frame over
   //  every item)
   static long long views, hearts;
@@ -417,7 +429,7 @@ static void draw_stats(void) {
   static int kinds[3], never, top[5], months[12], month_lbl[12], s_n = -1, s_nviews = -1, s_vgen = -1;
   static unsigned s_frame, opened_at, flip_at;
   int came = fresh(&s_frame), anew = came || s_n != vault.n || s_nviews != vault.nviews || s_vgen != vgen;
-  if (came) { opened_at = now_at(); flip_at = 0; }
+  if (came) { opened_at = st_from = now_at(); flip_at = 0; st_wide = turn.at && turn.kind == TURN_CIRCLE; }
   if (anew) {
     s_n = vault.n; s_nviews = vault.nviews; s_vgen = vgen;
     views = hearts = 0; secs = 0; never = 0; kinds[0] = kinds[1] = kinds[2] = 0;
@@ -447,9 +459,7 @@ static void draw_stats(void) {
       if (y > 1900 && m >= 1 && m <= 12 && idx >= 0 && idx < 12) months[idx]++;
     }
   }
-  // (its parts come in one after another, the numbers counting up and the bars rising as they do)
-  #define ST_IN(k) cv_out3(run(opened_at + (unsigned)((k) * 3), 20))
-  const float grow = cv_out3(run(opened_at + 6, 42));
+  const float grow = st_grow(opened_at + 6, 70);
   char b[160];
   // two pages: the numbers, and the achievements (a glass switch at the top right; L / R)
   static int ach_page; static Slide lens; static vita2d_texture *was;
@@ -468,16 +478,16 @@ static void draw_stats(void) {
     int flip = (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) != 0;
     if (hit(sx, sy, sw / 2, 38) && ach_page) flip = 1;
     if (hit(sx + sw / 2, sy, sw / 2, 38) && !ach_page) flip = 1;
-    if (flip) { ach_page = !ach_page; sfx(SFX_TAB); opened_at = flip_at = now_at(); was = grab_rows(ST_Y0, ST_Y1); }
+    if (flip) { ach_page = !ach_page; sfx(SFX_TAB); opened_at = st_from = flip_at = now_at(); st_wide = 0; was = grab_rows(ST_Y0, ST_Y1); }
   }
   // (from the one to the other: sideways, the way the switch goes)
-  const float fu = flip_at ? run(flip_at, 18) : 1, dir = ach_page ? 1 : -1;
+  const float fu = flip_at ? run(flip_at, 34) : 1, fe = cv_glide(fu, 6), dir = ach_page ? 1 : -1;
   if (fu < 1 && was) {
-    GROUP(-dir * 60 * cv_out3(fu), 0, 1, 0, 0, 1 - cv_out3(cv_part(fu, 0, 0.7f)));
+    GROUP(-dir * 90 * fe, 0, 1, 0, 0, 1 - cv_out2(cv_part(fu, 0, 0.45f)));
     vita2d_draw_texture_tint_part(was, 0, ST_Y0, 0, ST_Y0, W, ST_Y1 - ST_Y0, 0xFFFFFFFFu);
     grab_drawn(was);
   } else was = NULL;
-  GROUP_AS(flipping, grp_with(dir * 60 * (1 - cv_out3(fu)), 0, 1, 0, 0, cv_out2(fu)));
+  GROUP_AS(flipping, grp_with(dir * 90 * (1 - fe), 0, 1, 0, 0, cv_out2(cv_part(fu, 0.1f, 0.7f))));
   if (ach_page) {
     // the achievements (app/achievements.c's list: those it shows here), a badge each, lit once reached, else a bar to it
     if (loaded_vault && (aw.on || ach_stale())) ach_step(3000); // (a big vault's take a few frames)
@@ -490,9 +500,11 @@ static void draw_stats(void) {
     text(30 + text_w(26, "Your stats") + 16, 44, FAINT, 13, b);
     for (int j = 0; j < NA; j++) {
       int k = idx[j];
-      const float e = cv_out3(run(opened_at + (unsigned)(j * 2), 18)), x = gx + (j % cols) * (cw + 10), y = gy + (j / cols) * (chh + 8);
-      if (e <= 0) continue;
-      GROUP(0, (1 - e) * 22, 0.94f + 0.06f * e, x + cw / 2.0f, y + chh / 2.0f, e);
+      const float x = gx + (j % cols) * (cw + 10), y = gy + (j / cols) * (chh + 8);
+      const unsigned at = st_at(j, x + cw / 2.0f, y + chh / 2.0f);
+      const float grow = st_grow(at + 8, 60);
+      if (run(at, 20) <= 0) continue;
+      GROUP_TO(st_way(at, x + cw / 2.0f, y + chh / 2.0f, 44));
       double have = ach_have(k), goal = ach_goal(k);
       int done = have >= goal;
       float f = (float)fmin(1, have / goal);
@@ -500,7 +512,7 @@ static void draw_stats(void) {
       if (done) shade_box(x, y, cw, chh, 18 * 1.25f, 1, chh * 0.6f, with_alpha(ACC, 52), with_alpha(ACC, 0)); // (lit by its badge)
       // (the badge at the left, its name beside it; what it takes under, then a bar or Done)
       float bx = x + 34, by = y + 36;
-      const float pop = cv_back(run(opened_at + (unsigned)(j * 2 + 5), 16)); // (the badge pops in as its card comes)
+      const float pop = cv_back(run(at + 9, 26)); // (the badge pops in as its card comes)
       if (done) { SOFT(1); circle(bx, by, (28.5f + 1.5f * wave(0.05f, k)) * pop, with_alpha(ACC, 40)); }
       {
         GROUP(0, 0, 0.5f + 0.5f * pop, bx, by, 1);
@@ -526,15 +538,17 @@ static void draw_stats(void) {
   {
     char v[4][48];
     const char *nm[4] = {"items", "times opened", "hearts", "spent looking"};
-    const double up = grow, sp = secs * up;
-    snprintf(v[0], 48, "%d", (int)(vault.n * up + 0.5));
-    snprintf(v[1], 48, "%lld", (long long)(views * up + 0.5));
-    snprintf(v[2], 48, "%lld", (long long)(hearts * up + 0.5));
+    unsigned at[4];
+    double up[4];
+    for (int k = 0; k < 4; k++) { at[k] = st_at(k, 138 + k * 228, 91); up[k] = st_grow(at[k] + 5, 72); }
+    const double sp = secs * up[3];
+    snprintf(v[0], 48, "%d", (int)(vault.n * up[0] + 0.5));
+    snprintf(v[1], 48, "%lld", (long long)(views * up[1] + 0.5));
+    snprintf(v[2], 48, "%lld", (long long)(hearts * up[2] + 0.5));
     if (secs >= 3600) snprintf(v[3], 48, "%d h %d min", (int)(sp / 3600), (int)sp % 3600 / 60);
     else snprintf(v[3], 48, "%d min", (int)(sp / 60));
     for (int k = 0; k < 4; k++) {
-      const float e = ST_IN(k);
-      GROUP(0, 18 * (1 - e), 1, 0, 0, e);
+      GROUP_TO(st_way(at[k], 138 + k * 228, 91, 40));
       int x = 30 + k * 228, ty = 60;
       rrect(x, ty, 216, 62, 16, SURF);
       text(x + 16, ty + 32, ACC, 22, v[k]);
@@ -544,8 +558,8 @@ static void draw_stats(void) {
   // added, month by month: twelve bars
   {
     int x0 = 30, y0 = 134, pw = 560, ph = 186;
-    const float e = ST_IN(4);
-    GROUP(0, 18 * (1 - e), 1, 0, 0, e);
+    const unsigned at = st_at(4, x0 + pw / 2.0f, y0 + ph / 2.0f);
+    GROUP_TO(st_way(at, x0 + pw / 2.0f, y0 + ph / 2.0f, 52));
     rrect(x0, y0, pw, ph, 18, SURF);
     icon_sc("calendar", x0 + 26, y0 + 22, 0.85f, ACC);
     text(x0 + 42, y0 + 28, TEXT, 16, "Added, month by month");
@@ -554,7 +568,7 @@ static void draw_stats(void) {
     static const char *const MON = "JFMAMJJASOND";
     float bw = (pw - 32 - 11 * 10) / 12.0f, base = y0 + ph - 26, hmax = ph - 74;
     for (int k = 0; k < 12; k++) {
-      const float up = cv_back(run(opened_at + (unsigned)(14 + k * 2), 26)); // (one after another, each a little past its height and back)
+      const float up = cv_back(run(at + (unsigned)(9 + (st_wide ? 11 - k : k) * 3), 42)); // (one after another, each a little past its height and back)
       float bx = x0 + 16 + k * (bw + 10), bh = months[k] ? fmaxf(6, hmax * months[k] / mx * fminf(up, 1.06f)) : 3;
       SOFT(up != 1);
       rrect_round(bx, base - hmax, bw, hmax, 6, with_alpha(TEXT, 10));
@@ -567,8 +581,9 @@ static void draw_stats(void) {
   // pictures, GIFs, videos: a ring
   {
     int x0 = 602, y0 = 134, pw = 328, ph = 186;
-    const float e = ST_IN(6), round_ = cv_soft(run(opened_at + 16, 40)); // (swept round, one part after another)
-    GROUP(0, 18 * (1 - e), 1, 0, 0, e);
+    const unsigned at = st_at(6, x0 + pw / 2.0f, y0 + ph / 2.0f);
+    const float round_ = cv_glide(run(at + 8, 76), 5), grow = st_grow(at + 8, 72); // (swept round, one part after another)
+    GROUP_TO(st_way(at, x0 + pw / 2.0f, y0 + ph / 2.0f, 46));
     rrect(x0, y0, pw, ph, 18, SURF);
     icon_sc("image", x0 + 26, y0 + 22, 0.85f, ACC);
     text(x0 + 42, y0 + 28, TEXT, 16, "What's in it");
@@ -588,8 +603,8 @@ static void draw_stats(void) {
     text_center((int)ccx, (int)ccy + 22, FAINT, 11, "in all");
     for (int k = 0; k < 3; k++) {
       int ly = y0 + 62 + k * 34;
-      const float in_ = cv_out3(run(opened_at + (unsigned)(24 + k * 5), 16));
-      GROUP(10 * (1 - in_), 0, 1, 0, 0, in_);
+      const float in_ = cv_glide(run(at + (unsigned)(14 + k * 6), 40), 6);
+      GROUP(18 * (1 - in_), 0, 1, 0, 0, cv_01(in_ * 1.3f));
       circle(x0 + 172, ly - 5, 6, col[k]);
       snprintf(b, sizeof b, "%s  %d", nm[k], kinds[k]);
       text(x0 + 186, ly, TEXT, 14, b);
@@ -599,30 +614,37 @@ static void draw_stats(void) {
   }
   // the most opened, and the categories
   int y = 344;
-  icon_sc("eye", 40, y - 6, 0.8f, DIM);
-  text(56, y, DIM, 16, "Most opened");
+  {
+    GROUP_TO(st_way(st_at(8, 120, y), 120, y, 40));
+    icon_sc("eye", 40, y - 6, 0.8f, DIM);
+    text(56, y, DIM, 16, "Most opened");
+  }
   for (int k = 0; k < 5 && top[k] >= 0; k++) {
     const LvItem *it = &vault.items[top[k]];
-    const float e = ST_IN(8 + k);
-    GROUP(-14 * (1 - e), 0, 1, 0, 0, e);
+    const float ry = y + 20 + k * 24;
+    GROUP_TO(st_way(st_at(9 + k, 240, ry) + (unsigned)k * 2, 240, ry, 46));
     snprintf(b, sizeof b, "%lld×", lv_views_of(&vault, it));
     text(30, y + 26 + k * 24, ACC, 14, b);
     text_fit(80, y + 26 + k * 24, TEXT, 14, it->name[0] ? it->name : it->file, 380);
   }
-  icon_sc("tag", 500, y - 6, 0.8f, DIM);
-  text(516, y, DIM, 16, "Categories");
+  {
+    GROUP_TO(st_way(st_at(8, 560, y), 560, y, 40));
+    icon_sc("tag", 500, y - 6, 0.8f, DIM);
+    text(516, y, DIM, 16, "Categories");
+  }
   int cmax = 1;
   for (int k = 0; k < vault.ncats && k < 5; k++) if (vault.cat_counts[k] > cmax) cmax = vault.cat_counts[k];
   for (int k = 0; k < vault.ncats && k < 5; k++) {
-    const float e = ST_IN(8 + k), f = vault.cat_counts[k] / (float)cmax * cv_out3(run(opened_at + (unsigned)(26 + k * 3), 28));
-    GROUP(14 * (1 - e), 0, 1, 0, 0, e);
-    SOFT(grow < 1);
+    const float ry = y + 21 + k * 24;
+    const unsigned at = st_at(9 + k, 710, ry) + (unsigned)k * 2;
+    const float up = st_grow(at + 8, 64), f = vault.cat_counts[k] / (float)cmax * up;
+    GROUP_TO(st_way(at, 710, ry, 46));
+    SOFT(up < 1);
     rrect_round(490, y + 12 + k * 24, 440, 18, 9, with_alpha(TEXT, 10));
     rrect_round(490, y + 12 + k * 24, fmaxf(18, 440 * f), 18, 9, with_alpha(ACC, 150));
     snprintf(b, sizeof b, "%s  %d", vault.cats[k], vault.cat_counts[k]);
     text(500, y + 26 + k * 24, TEXT, 13, b);
   }
-  #undef ST_IN
   grp_back_to(&flipping);
   if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_BACK); screen = stats_back; }
   draw_bar();

@@ -10,7 +10,7 @@
 #ifndef INK_PX
 #define INK_PX 1024
 #endif
-enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ };
+enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ, INK_TITLE };
 typedef struct { uint32_t key; short x, y, w, h, left, top, adv; uint8_t page; } Ink; // (left, top, adv: a letter's place by the pen, and how far on the next one is)
 #define INK_KINDS 4096
 static Ink ink_table[INK_KINDS]; // (found by a hash of what it is; key 0: free)
@@ -99,14 +99,14 @@ static vita2d_texture_vertex *ink_quad(vita2d_texture_vertex *v, float x0, float
 // sharp in one letter and smeared over two pixels in the next). Whole pixels alone would make small text thin
 // and some sizes bold: what a stroke has lost by it, or gained, is put back or taken off on its right side.
 static FT_Library ink_ft; static int ink_fitted;
-static struct { const char *path; FT_Face face; int size, tried; float weight; uint8_t *mem; size_t n; int st; } ink_font[2] = {{"app0:font.ttf"}, {"app0:script.ttf"}}; // (DejaVu Sans; Great Vibes, for the titles in script. st: 1 its file's being read, 2 it's in mem)
+static struct { const char *path; FT_Face face; int size, tried; float weight; uint8_t *mem; size_t n; int st; } ink_font[3] = {{"app0:font.ttf"}, {"app0:script.ttf"}, {"app0:title.ttf"}}; // (DejaVu Sans; Great Vibes, for the titles in script; Nunito, rounded and bold, for every other title. st: 1 its file's being read, 2 it's in mem)
 static void ink_read(int f) { // (kept: the letters are read from there. One thread reads it, another that wants it waits)
   int none = 0;
   if (!__atomic_compare_exchange_n(&ink_font[f].st, &none, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { while (flag_get(ink_font[f].st) != 2) sceKernelDelayThread(500); return; }
   ink_font[f].mem = lv_read_all(ink_font[f].path, NULL, &ink_font[f].n);
   flag_set(ink_font[f].st, 2);
 }
-static void ink_ahead(void) { ink_read(1); } // (as the app starts, off the drawing thread: the titles')
+static void ink_ahead(void) { ink_read(2); ink_read(1); } // (as the app starts, off the drawing thread: the titles')
 static FT_Face ink_face(int f, int size) {
   if (!ink_font[f].tried) {
     ink_font[f].tried = 1;
@@ -127,10 +127,16 @@ static FT_Face ink_face(int f, int size) {
   return face;
 }
 static Ink ink_letter(int f, int size, unsigned code) {
-  uint32_t key = ink_key(INK_FONT + f, size, code);
+  static const uint8_t KIND[3] = {INK_FONT, INK_SCRIPT, INK_TITLE};
+  uint32_t key = ink_key(KIND[f], size, code);
   Ink *i = ink_find(key);
   if (i->key) return *i;
   FT_Face face = ink_face(f, size);
+  if (f == 2 && (!face || !FT_Get_Char_Index(face, code))) { // (one the titles' face hasn't: the text's, known as its own from then on)
+    Ink o = ink_letter(0, size, code);
+    if (o.key && ink_n <= INK_KINDS * 3 / 4) { o.key = key; *ink_find(key) = o; ink_n++; }
+    return o;
+  }
   if (!face || FT_Load_Char(face, code, FT_LOAD_RENDER)) return (Ink){0};
   const FT_GlyphSlot g = face->glyph;
   const int w = (int)g->bitmap.width, h = (int)g->bitmap.rows, k = (int)(ink_font[f].weight * 256);

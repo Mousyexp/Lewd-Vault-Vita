@@ -112,7 +112,7 @@ static void draw_clean(void) {
     const float e = cv_out3(run(at, 22));
     GROUP(0, 16 * (1 - e), 1, 0, 0, e);
     empty_mark(cl_n ? "big_check" : "big_tray", CX, H / 2 - 100, ACC);
-    text_center(CX, H / 2 - 20, TEXT, 22, cl_n ? "That's all of them" : "Nothing to look at here");
+    title_center(CX, H / 2 - 20, TEXT, 24, cl_n ? "That's all of them" : "Nothing to look at here");
     char m[96];
     snprintf(m, sizeof m, "%d kept, %d to let go  ·  ✕ done  ·  △ undo", cl_kept, cl_ngone);
     text_center(CX, H / 2 + 14, DIM, 16, m);
@@ -218,7 +218,7 @@ static void draw_clean(void) {
   rrect(wx, wy, ww, wh, 24, SURF);
   char m[120];
   snprintf(m, sizeof m, "Let %d go? They go into the vault's _trash", cl_ngone);
-  text_center(CX, wy + 44, TEXT, 20, m);
+  title_center(CX, wy + 44, TEXT, 21, m);
   text_center(CX, wy + 68, DIM, 14, "(the PC can restore them)");
   const int yes = (in.pressed & SCE_CTRL_CROSS) || hit(CX - 230, wy + 96, 220, 48), no = (in.pressed & SCE_CTRL_CIRCLE) || hit(CX + 10, wy + 96, 220, 48);
   for (int b = 0; b < 2; b++) {
@@ -309,7 +309,7 @@ static int health_look(void) {
 static void health_again(void) { hc_has = 0; if (hj.st) hj.stop = 1; }
 static int hc_sel;
 static void draw_health(void) {
-  text(30, 44, TEXT, 26, "Health check");
+  title(30, 45, TEXT, 28, "Health check");
   if (!health_look()) {
     // (its rings only once it's been a moment: a small vault is through at once)
     static unsigned seen, from;

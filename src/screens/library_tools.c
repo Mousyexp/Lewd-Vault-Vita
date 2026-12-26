@@ -34,22 +34,74 @@ static unsigned edits_at;       // (an edit waiting to be written: when the last
 static void side_set(int open);
 static void edited(void) { edits_at = frame_no ? frame_no : 1; }
 // Videos without a length (sent from the PC or a phone, or saved from a site that didn't say), and those whose size
-// may be made up (a video site doesn't say it: its videos were all saved as 1280 x 720, and a portrait one had a
-// landscape card): both read from their headers in the background, a batch at a time.
+// may be made up (a video site doesn't say it: its videos were all saved as 1280 x 720, or as what that is made to fit
+// the Vita, and a portrait one had a landscape card): both read from their headers in the background, a batch at a time.
+// Then each of the others, once: a size is taken from whatever wrote it, and only the file itself knows.
 #define DUR_BATCH 24
 static struct { char uid[16]; char path[1024]; uint8_t key[32]; int has_key; LvMedia m; int item; } dur_job[DUR_BATCH];
 static volatile int dur_state; // 0 idle, 1 reading, 2 done (results waiting)
-static int dur_n, dur_from, dur_vgen = -1, dur_of_vgen; // (dur_of_vgen: the vault the batch is from)
+static int dur_n, dur_from, dur_pass, dur_vgen = -1, dur_of_vgen; // (dur_of_vgen: the vault the batch is from; dur_pass: 0 those that need it, 1 the others)
 static uint64_t dur_seen[1024]; static unsigned dur_nseen; // (those looked at since the app started)
+// Those whose header has been read, with the size the list has since: not read again. A table of their hashes; kept on
+// the card between runs, except an Untraceable vault's. The drawing thread's; the job's while it runs (dur_state 1)
+#define SIZES_KEPT DATA "/video_sizes.bin"
+static struct { uint64_t *k; int n, cap, on_card, read; } szs;
+static int szs_put(uint64_t h) { // (1: it's new)
+  if (!h) h = 1;
+  if (szs.n * 2 >= szs.cap) {
+    const int cap = szs.cap ? szs.cap * 2 : 1024;
+    uint64_t *t = cap <= 65536 ? calloc((size_t)cap, sizeof *t) : NULL;
+    if (!t && szs.n + 1 >= szs.cap) return 0;
+    if (t) {
+      for (int i = 0; i < szs.cap; i++) if (szs.k[i]) { unsigned at = (unsigned)(szs.k[i] >> 20) & (cap - 1); while (t[at]) at = (at + 1) & (cap - 1); t[at] = szs.k[i]; }
+      free(szs.k); szs.k = t; szs.cap = cap;
+    }
+  }
+  unsigned at = (unsigned)(h >> 20) & (szs.cap - 1);
+  while (szs.k[at] && szs.k[at] != h) at = (at + 1) & (szs.cap - 1);
+  if (szs.k[at]) return 0;
+  szs.k[at] = h; szs.n++;
+  return 1;
+}
+static int szs_has(uint64_t h) {
+  if (!szs.cap) return 0;
+  if (!h) h = 1;
+  unsigned at = (unsigned)(h >> 20) & (szs.cap - 1);
+  while (szs.k[at] && szs.k[at] != h) at = (at + 1) & (szs.cap - 1);
+  return szs.k[at] != 0;
+}
+static uint64_t size_key(const LvItem *it) { return (lv_hash64(it->uid) ^ ((uint64_t)(unsigned)it->width << 32 | (unsigned)it->height)) * 0x9E3779B97F4A7C15ull; }
+static void szs_card(void) { // (the job's thread: read once, and written when there's more of it)
+  if (no_traces) return;
+  if (!szs.read) {
+    szs.read = 1;
+    size_t n = 0;
+    uint8_t *b = lv_read_all(SIZES_KEPT, NULL, &n);
+    uint64_t h;
+    for (size_t at = 0; b && at + 8 <= n; at += 8) { memcpy(&h, b + at, 8); szs_put(h); }
+    free(b);
+    szs.on_card = szs.n;
+  } else if (szs.n != szs.on_card) {
+    uint64_t *o = malloc((size_t)szs.n * 8);
+    int n = 0;
+    for (int i = 0; o && i < szs.cap; i++) if (szs.k[i]) o[n++] = szs.k[i];
+    if (o) lv_write_all(SIZES_KEPT, NULL, o, (size_t)n * 8);
+    free(o);
+    szs.on_card = szs.n; // (one that couldn't be written: with the next)
+  }
+}
 static int made_up(const LvItem *it) {
-  static const short S[][2] = {{1280, 720}, {854, 480}, {852, 480}, {320, 180}, {640, 360}};
+  static const short S[][2] = {{1280, 720}, {960, 540}, {854, 480}, {852, 480}, {320, 180}, {640, 360}, {268, 394}, {276, 460}};
   if (it->width <= 0 || it->height <= 0) return 1;
-  for (int k = 0; k < 5; k++) if (it->width == S[k][0] && it->height == S[k][1]) return 1;
+  for (int k = 0; k < (int)(sizeof S / sizeof *S); k++) if (it->width == S[k][0] && it->height == S[k][1]) return 1;
   return 0;
 }
+// The list's size is of quite another shape than the file's (an upright video down as a wide one)
+static int shape_off(const LvItem *it, int w, int h) { return it->width <= 0 || it->height <= 0 || fabsf(logf((float)it->width / it->height / ((float)w / h))) > 0.12f; }
 static long dur_read(void *u, int64_t at, void *b, size_t n) { return (long)lv_read_at(u, (uint64_t)at, b, n); }
 static void *dur_main(void *arg) {
   (void)arg;
+  if (!dur_n) szs_card();
   for (int k = 0; k < dur_n; k++) {
     LvFile f;
     memset(&dur_job[k].m, 0, sizeof dur_job[k].m);
@@ -69,7 +121,7 @@ static void dur_fill_tick(void) {
     static int waited;
     for (int k = 0; k < dur_n && waited < 300; k++) {
       const int i = dur_job[k].item;
-      if (dur_job[k].m.w > 0 && i < vault.n && tstate[i] == 1 && made_up(&vault.items[i])) { waited++; return; }
+      if (dur_job[k].m.w > 0 && i < vault.n && tstate[i] == 1 && (made_up(&vault.items[i]) || shape_off(&vault.items[i], dur_job[k].m.w, dur_job[k].m.h))) { waited++; return; }
     }
     if (!lock_now(&vmx)) return;
     waited = 0;
@@ -82,7 +134,7 @@ static void dur_fill_tick(void) {
       const LvItem *it = &vault.items[i];
       char v[32];
       if (m->secs > 0 && !(it->duration > 0)) { lv_num_or_empty(round(m->secs * 10) / 10, v, sizeof v); if (lv_item_set(&vault, i, "duration", v) == 0) edited(); }
-      if (m->w > 0 && made_up(it) && (it->width != m->w || it->height != m->h)) {
+      if (m->w > 0 && ((made_up(it) && (it->width != m->w || it->height != m->h)) || shape_off(it, m->w, m->h))) {
         const int same = it->width > 0 && it->height > 0 && fabsf((float)it->width / it->height / ((float)m->w / m->h) - 1) < 0.02f;
         const int w0 = it->width;
         snprintf(v, sizeof v, "%d", m->w);
@@ -90,10 +142,9 @@ static void dur_fill_tick(void) {
         snprintf(v, sizeof v, "%d", m->h);
         if (lv_item_set(&vault, i, "height", v) != 0) { snprintf(v, sizeof v, "%d", w0); lv_item_set(&vault, i, "width", v); continue; } // (no room for both: neither)
         edited();
-        if (same) continue;
-        shapes++;
-        tstate[i] = tstate[i] == 1 ? 1 : 0; // (its picture cut to the old shape: made again)
+        if (!same) { shapes++; tstate[i] = tstate[i] == 1 ? 1 : 0; } // (its picture cut to the old shape: made again)
       }
+      if (m->w > 0 && !no_traces) szs_put(size_key(it));
     }
     pthread_mutex_unlock(&vmx);
     if (shapes) refilter_wanted = 1; // (the cards laid out anew, gliding to their places)
@@ -101,14 +152,20 @@ static void dur_fill_tick(void) {
     return;
   }
   if (!every(30)) return; // (looked for twice a second)
-  if (dur_vgen != (int)vgen) { dur_vgen = (int)vgen; dur_from = 0; }
-  if (dur_from >= vault.n) return;
+  if (dur_vgen != (int)vgen) { dur_vgen = (int)vgen; dur_from = dur_pass = 0; }
+  if (dur_from >= vault.n && dur_pass) {
+    if (szs.n == szs.on_card || no_traces) return;
+    dur_from = vault.n; // (through: what it has read is kept, below, with nothing to read)
+  } else if (dur_from >= vault.n) { dur_from = 0; dur_pass = 1; }
+  if (dur_pass && dur_from < vault.n && (in.touching || lv_video_any())) return; // (there's no hurry for these)
   dur_n = 0; dur_of_vgen = (int)vgen;
   const uint8_t *key = lv_key(&vault);
-  int i = dur_from;
-  for (; i < vault.n && dur_n < DUR_BATCH; i++) {
+  int i = szs.read || no_traces ? dur_from : 0;
+  for (int most = 400; i < vault.n && dur_n < DUR_BATCH && (szs.read || no_traces) && most; i++) {
     const LvItem *it = &vault.items[i];
-    if (vault.hot[i].kind != LV_VIDEO || (it->duration > 0 && !made_up(it)) || !it->path || !it->uid[0]) continue;
+    if (vault.hot[i].kind != LV_VIDEO || (!dur_pass && it->duration > 0 && !made_up(it)) || !it->path || !it->uid[0]) continue;
+    most--;
+    if (szs_has(size_key(it))) continue;
     const uint64_t id = lv_hash64(it->path);
     int seen = 0;
     for (int k = 0; k < 1024 && !seen; k++) seen = dur_seen[k] == id;
@@ -119,8 +176,9 @@ static void dur_fill_tick(void) {
     if ((dur_job[dur_n].has_key = key != NULL)) memcpy(dur_job[dur_n].key, key, 32);
     dur_job[dur_n++].item = i;
   }
+  const int kept_too = !no_traces && (!szs.read || (i >= vault.n && dur_pass && szs.n != szs.on_card)); // (the table read, or written: the job does it when it has no videos)
   dur_from = i;
-  if (!dur_n) return;
+  if (!dur_n && !kept_too) return;
   pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64 * 1024);
   dur_state = 1;
   if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; dur_nseen = 0; memset(dur_seen, 0, sizeof dur_seen); dur_from = 0; }
@@ -236,6 +294,7 @@ static const char *LMODE_ICONS[LMODE_N] = {"all", "image", "clip", "book", "came
 static const int MODE_ORDER[LMODE_N] = {0, 1, 2, 4, 3};
 static int mode_pos(int m) { for (int p = 0; p < LMODE_N; p++) if (MODE_ORDER[p] == m) return p; return 0; }
 static int is_episode_len(double secs) { return secs >= EPISODE_SECS; }
+static int goes_on_len(double secs) { return secs > 60; } // (longer than a minute: taken up where it was left; shorter ones start at their start)
 // (which items are its pages: vault.c, hot_page, as an item comes or is edited)
 static unsigned char *comic_flag; // per item: 1 a comic's page, 2 its book's cover (its first page)
 static int *cover_pages;          // per item (a cover): its book's pages
@@ -501,6 +560,8 @@ static void close_book(void) {
   sel = shelf_sel < nshown ? shelf_sel : 0;
   scroll = shelf_scroll;
 }
+static int mode_said = -1; static unsigned mode_said_at; // (the one just chosen, and when)
+static void round_tip(float cx, float cy, float s, unsigned c); // (video_controls.c)
 static void set_mode(int m) {
   if (m == cfg.lmode) return;
   sfx(SFX_TAB);
@@ -509,33 +570,68 @@ static void set_mode(int m) {
   cfg_save();
   refilter();
   sel = 0; scroll = 0; scroll_v = 0;
-  if (m >= 0 && m < LMODE_N) say(LMODES[m]); // (the control shows icons: the name, said as it's chosen)
+  mode_said = m; mode_said_at = now_at();
 }
 // The modes, as one control: an icon each (as the Browser's kinds), every one the same width, so the
-// row beside it never moves; the chosen one's name is said as it's chosen. Returns its width.
-#define MODE_SEG 44
+// row beside it never moves; the chosen one's name hangs under it for a moment (mode_name). Returns its width.
+#define MODE_SEG 45
 static int draw_modes(int x, int y) {
-  int x0 = x, tot = LMODE_N * MODE_SEG;
-  rrect(x, y, tot + 8, 46, 23, SURF2);
+  const int x0 = x, tot = LMODE_N * MODE_SEG, to = mode_pos(cfg.lmode);
+  const float cy = y + LB_H / 2.0f;
+  rrect(x, y, tot + 8, LB_H, LB_H / 2.0f, SURF2);
   x += 4;
+  const int down = in.touching && !in.moved && in.down_y >= y && in.down_y < y + LB_H && in.down_x >= x && in.down_x < x + tot ? (in.down_x - x) / MODE_SEG : -1;
   { // (the glass under the chosen mode slides over to a new one)
-    // (on two springs, the edge in front quicker: it stretches on the way, and draws itself in again)
+    // (on two springs, the edge in front quicker: it stretches on the way, as much lower as it's longer, and draws itself
+    //  in again a little too far, as jelly does)
     static Spring edge[2]; static int was = -1;
-    const float tx = x + mode_pos(cfg.lmode) * MODE_SEG;
+    const float tx = x + to * MODE_SEG;
     if (was < 0) { edge[0].x = tx; edge[1].x = tx + MODE_SEG; }
     was = cfg.lmode;
     const int right = tx + MODE_SEG > edge[1].x;
-    const float l = spring(&edge[0], tx, right ? 0.26f : 0.44f, 0.9f, 0.1f), r = spring(&edge[1], tx + MODE_SEG, right ? 0.44f : 0.26f, 0.9f, 0.1f);
+    const float l = spring(&edge[0], tx, right ? 0.27f : 0.46f, 0.72f, 0.1f), r = spring(&edge[1], tx + MODE_SEG, right ? 0.46f : 0.27f, 0.72f, 0.1f);
     SOFT(l != tx || r != tx + MODE_SEG);
-    glass(l, y + 4, fmaxf(20, r - l), 38, 0);
+    const float w = fmaxf(20, r - l), h = fminf(LB_H - 3, (LB_H - 8) / (1 + 0.42f * (w / MODE_SEG - 1)));
+    const float press = sink(key_of(15, 90, 1), down == to);
+    GROUP(0, 0, press, l + w / 2, cy, 1);
+    glass(l, cy - h / 2, w, h, 0);
   }
+  pop_ring_at(mode_said_at, x + (to + 0.5f) * MODE_SEG, cy, 15, ACC);
   for (int p = 0; p < LMODE_N; p++) {
-    int k = MODE_ORDER[p], on = k == cfg.lmode;
-    const float lit = follow(key_of(14, p, y), on), cx = x + p * MODE_SEG + MODE_SEG / 2;
-    icon_sc(LMODE_ICONS[k], cx, y + 23, 1.2f * (1 + 0.16f * cv_bump(lit)) * sink(key_of(15, p, y), in.touching && !in.moved && in.down_y >= y && in.down_y < y + 46 && fabsf(in.down_x - cx) < MODE_SEG / 2), mix_col(DIM, TEXT, lit));
-    if (hit(x + p * MODE_SEG, y, MODE_SEG, 46)) set_mode(k);
+    const int k = MODE_ORDER[p], on = k == cfg.lmode, far_ = p - to;
+    const float lit = follow(key_of(14, p, y), on), cx = x + p * MODE_SEG + MODE_SEG / 2.0f, held = on_off(key_of(15, 40 + p, y), down == p && !on);
+    if (held > 0) rrect(cx - MODE_SEG / 2.0f + 2, y + 5, MODE_SEG - 4, LB_H - 10, 15, with_alpha(TEXT, (int)(22 * held)));
+    // (the chosen one pops; the others make room for it, one after another, and come back)
+    const float shove = far_ && mode_said_at ? 4.5f * cv_bump(run(mode_said_at + 3 * (unsigned)abs(far_), 18)) * (far_ > 0 ? 1.0f : -1) / abs(far_) : 0;
+    const float sc = (on ? pop_sc_at(mode_said_at) : 1) * sink(key_of(15, p, y), down == p);
+    icon_sc(LMODE_ICONS[k], cx + shove, cy, (1.2f + 0.14f * lit) * sc, mix_col(DIM, TEXT, lit));
+    if (hit(x + p * MODE_SEG, y, MODE_SEG, LB_H)) set_mode(k);
   }
   return x + tot + 4 - x0;
+}
+// The name of the one just chosen, for a moment, on a small glass that hangs from the switch under its icon: another
+// chosen meanwhile, it goes along to that one, the old name out ahead of the new. x, y: where the switch is
+static void mode_name(int x, int y) {
+  enum { STAY = 66, AWAY = 12 };
+  static Spring at, wide, drop; static int was = -1, old = -1, dir; static unsigned seen, new_at;
+  if (mode_said < 0 || !mode_said_at) return;
+  const int a = (int)(frame_no - mode_said_at);
+  if (a >= STAY + AWAY) { mode_said = -1; return; }
+  live();
+  const char *nm = LMODES[mode_said];
+  const float cx = x + 4 + (mode_pos(mode_said) + 0.5f) * MODE_SEG, w = title_w(17, nm) + 34, h = 33;
+  if (fresh(&seen)) { at = (Spring){cx, 0}; wide = (Spring){w, 0}; drop = (Spring){0, 0}; was = mode_said; old = -1; }
+  else if (was != mode_said) { old = was; dir = mode_pos(mode_said) > mode_pos(was) ? 1 : -1; was = mode_said; new_at = now_at(); }
+  spring(&at, cx, 0.34f, 0.78f, 0.2f); spring(&wide, w, 0.36f, 0.86f, 0.3f); spring(&drop, 1, 0.34f, 0.62f, 0.004f);
+  const float gone = cv_in2(cv_part(a, STAY, STAY + AWAY)), u = drop.x, px = fmaxf(x + 1, at.x - wide.x / 2), py = y + LB_H + 11;
+  SOFT(1);
+  GROUP(0, -9 * (1 - u) - 7 * gone, (0.6f + 0.4f * u) * (1 - 0.12f * gone), at.x, y + LB_H, cv_01(u * 1.6f) * (1 - gone));
+  rrect_round(px - 2, py, wide.x + 4, h + 4, h / 2 + 2, RGBA(0, 0, 0, 90));
+  round_tip(at.x, py - 1.5f, 7.5f, mix_col(mix_col(SURF2, ACC, 0.32f), TEXT, 0.1f)); // (up at its icon)
+  glass_ex(px, py, wide.x, h, 1, h / 2);
+  const float in_ = old >= 0 ? cv_out3(run(new_at, 13)) : 1, mid = px + wide.x / 2;
+  if (in_ < 1) { GROUP(-dir * 26 * in_, 0, 1, 0, 0, cv_01(1 - in_ * 1.8f)); title_center(mid, py + 22.5f, TEXT, 17, LMODES[old]); }
+  { GROUP(dir * 26 * (1 - in_), 0, 1, 0, 0, in_); title_center(mid, py + 22.5f, TEXT, 17, nm); }
 }
 // the next mode along, as the control shows them (dir: 1 the one to the right, -1 the left), round
 static int mode_step(int dir) { return MODE_ORDER[(mode_pos(cfg.lmode) + dir + LMODE_N) % LMODE_N]; }
@@ -630,7 +726,7 @@ static void draw_cats_sheet(void) {
   int ph = y + 56;
   if (ph > H - y0 - 20) ph = H - y0 - 20;
   WINDOW(100 + LS_CATS, GO_UP, x0, y0, pw, ph);
-  popup_backdrop(90, win_up);
+  popup_dim(SIDE_DIM, win_up);
   rrect(x0, y0, pw, ph, 22, SURF);
   if (lsheet_sel >= n) lsheet_sel = n - 1;
   for (int k = 0; k < n && k < 65; k++) {
@@ -681,7 +777,7 @@ static void lib_after_change(void) { refilter(); if (sel >= nshown) sel = nshown
 
 // A sheet's backdrop and body (inside its WINDOW)
 static void sheet_frame(int x, int y, int w, int h) {
-  popup_backdrop(110, win_up);
+  popup_dim(SIDE_DIM, win_up);
   rrect(x, y, w, h, 16, SURF);
 }
 // The chosen row's light, going from one row to the next (key: whose)
@@ -713,7 +809,7 @@ static void draw_sort_sheet(void) {
   const int cols = 2, cw = 116, ch = 82, pad = 12, rows = (NSORTS + cols - 1) / cols;
   const int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12, y = (H - h) / 2;
   WINDOW(100 + LS_SORT, GO_RIGHT, x, y, w, h);
-  backdrop_light = 1; popup_backdrop(110, win_up); // (light: the Library stays in sight behind it)
+  popup_dim(SIDE_DIM, win_up);
   strip_frame(x, y, w, h);
   if (lsheet_sel < 0 || lsheet_sel >= NSORTS) lsheet_sel = cfg.sort;
   for (int k = 0; k < NSORTS; k++) {
@@ -786,9 +882,9 @@ static void draw_colls_sheet(void) {
   WINDOW(100 + LS_COLLS, GO_BACK, 0, 0, W, H);
   popup_backdrop(120, win_up);
   { GROUP_NONE(); vita2d_draw_rectangle(0, 0, W, H, with_alpha(BG, (int)(235 * win_up))); }
-  text(x0, 52, TEXT, 26, "Collections");
+  title(x0, 53, TEXT, 28, "Collections");
   char sub[48]; snprintf(sub, sizeof sub, "%d", ncolls);
-  text(x0 + text_w(26, "Collections") + 12, 52, ACC, 18, sub);
+  title(x0 + title_w(28, "Collections") + 12, 53, ACC, 20, sub);
   text(W - x0 - text_w(13, "✕ open  ·  ○ close"), 50, FAINT, 13, "✕ open  ·  ○ close");
   if (!ncolls) { text_center(W / 2, H / 2, DIM, 18, "No collections yet: choose some items, then Collection"); }
   // (the chosen card kept in sight)
@@ -878,7 +974,7 @@ static void draw_filters_sheet(void) {
   const int cols = 2, cw = 116, ch = 102, pad = 12, rows = (F_N + cols - 1) / cols;
   int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12, y = (H - h) / 2;
   WINDOW(100 + LS_FILTERS, GO_RIGHT, x, y, w, h);
-  backdrop_light = 1; popup_backdrop(110, win_up); // (light: the Library stays in sight behind it)
+  popup_dim(SIDE_DIM, win_up);
   strip_frame(x, y, w, h);
   if (lsheet_sel < 0 || lsheet_sel >= F_N) lsheet_sel = 0;
   char v[160];
@@ -1060,12 +1156,12 @@ static void draw_side(void) {
   tags_step();
   const int pw = 340;
   const int x = W - pw;
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(120 * side_t)));
+  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(SIDE_DIM * side_t)));
   GROUP((1 - side_t) * pw, 0, 1, 0, 0, 1);
   vita2d_draw_rectangle(x, 0, pw, H, SURF);
   vita2d_draw_rectangle(x, 0, 2, H, with_alpha(TEXT, 20));
   icon("tag", x + 28, 30, ACC);
-  text(x + 48, 37, TEXT, 20, "Tags");
+  title(x + 48, 38, TEXT, 22, "Tags");
   // the close arrow
   rrect(x + pw - 58, 10, 48, 40, 20, SURF2);
   icon("chev_r", x + pw - 34, 30, TEXT);
@@ -1426,7 +1522,7 @@ static void draw_batch_sheet(void) {
   sheet_frame(x, y, w, B_N * rh + 60);
   char t[80];
   snprintf(t, sizeof t, "%d chosen", npicked);
-  text(x + 20, y + 32, TEXT, 18, t);
+  title(x + 20, y + 32, TEXT, 20, t);
   char v[96];
   for (int k = 0; k < B_N; k++) {
     int ry = y + 46 + k * rh;

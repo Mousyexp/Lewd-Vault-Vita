@@ -102,6 +102,8 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE font.ttf font.ttf
   FILE tools/fonts/GreatVibes-Regular.ttf script.ttf
   FILE tools/fonts/GreatVibes-OFL.txt script-OFL.txt
+  FILE tools/fonts/Nunito-ExtraBold.ttf title.ttf
+  FILE tools/fonts/Nunito-OFL.txt title-OFL.txt
   FILE certs.bin certs.bin
   FILE decor/bikini.webp decor/bikini.webp
   FILE decor/corset.webp decor/corset.webp

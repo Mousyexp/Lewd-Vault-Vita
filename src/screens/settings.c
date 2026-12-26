@@ -53,8 +53,8 @@ static void draw_wheel(void) {
       }
     vita2d_texture_set_filters(wheel_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   }
-  text(38, 56, TEXT, 26, "Your colour");
-  text(38 + text_w(26, "Your colour") + 16, 56, FAINT, 13, "Touch the wheel  \u00b7  \u2190\u2192 hue  \u00b7  \u2191\u2193 colourfulness  \u00b7  L R brightness  \u00b7  \u25cb done");
+  title(38, 56, TEXT, 28, "Your colour");
+  text(38 + title_w(28, "Your colour") + 16, 56, FAINT, 13, "Touch the wheel  \u00b7  \u2190\u2192 hue  \u00b7  \u2191\u2193 colourfulness  \u00b7  L R brightness  \u00b7  \u25cb done");
   const float cx = 250, cy = 290, R = D / 2.f, turn_in = win_item(0);
   if (wheel_tex) { // (it turns into its place as the window opens)
     const float s = 0.82f + 0.18f * turn_in;
@@ -85,7 +85,7 @@ static void draw_wheel(void) {
   const float look = win_item(3);
   GROUP(30 * (1 - look), 0, 1, 0, 0, look);
   rrect(px, py, 380, 260, 20, SURF2);
-  text(px + 24, py + 40, TEXT, 20, "How it looks");
+  title(px + 24, py + 40, TEXT, 22, "How it looks");
   rrect(px + 24, py + 64, 150, 40, 20, ACC);
   text_center(px + 99, py + 90, BG, 16, "\u2665 Favorite");
   rrect(px + 190, py + 64, 150, 40, 20, mix_col(SURF2, TEXT, 0.08f));
@@ -470,9 +470,9 @@ static void draw_settings(void) {
         float gy = y + hh - 16;
         glow(46, gy, 24, with_alpha(ACC, (int)(24 + 34 * g)));
         icon(SECT_ICON[sct], 46, gy, ACC); }
-      { // (its name in the accent, bold: drawn twice, a pixel apart)
-        int sw = text_w(17, SECT[sct]) + 1;
-        text(70, y + hh - 8, ACC, 17, SECT[sct]); text(71, y + hh - 8, ACC, 17, SECT[sct]);
+      { // (its name, as every section's in the app)
+        const int sw = title_w(21, SECT[sct]);
+        title(70, y + hh - 8, TEXT, 21, SECT[sct]);
         vita2d_draw_rectangle(70 + sw + 12, y + hh - 15, 30 + RW - (82 + sw), 1, with_alpha(ACC, 60));
       }
       continue;

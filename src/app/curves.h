@@ -14,6 +14,8 @@ static inline float cv_out5(float u) { u = 1 - cv_01(u); return 1 - u * u * u * 
 static inline float cv_in2(float u) { u = cv_01(u); return u * u; }
 // Slow at both ends: what stays in sight all the way
 static inline float cv_soft(float u) { u = cv_01(u); return u * u * (3 - 2 * u); }
+// From rest, off, and a long glide to its stop, as something pushed (k: how much of a glide: 4 a short one, 7 a long one)
+static inline float cv_glide(float u, float k) { u = cv_01(u); return (1 - (1 + k * u) * expf(-k * u)) / (1 - (1 + k) * expf(-k)); }
 // A little past its place (a tenth), and back
 static inline float cv_back(float u) { u = cv_01(u) - 1; return 1 + 2.7f * u * u * u + 1.7f * u * u; }
 // Up and back down, from 0 to 1 to 0

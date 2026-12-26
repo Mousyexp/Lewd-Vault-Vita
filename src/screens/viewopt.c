@@ -121,7 +121,7 @@ static void draw_view_options(void) {
   if (screen == S_SETTINGS) popup_alone(110, win_up); else popup_dim(160, win_up);
   rrect(x, y, w, h, 22, SURF);
   icon("image", x + 30, y + 30, ACC);
-  text(x + 50, y + 37, TEXT, 20, "Viewing");
+  title(x + 50, y + 38, TEXT, 22, "Viewing");
   text(x + w - 24 - text_w(13, "←→ change  ·  ○ done"), y + 36, FAINT, 13, "←→ change  ·  ○ done");
   int d = 0;
   static unsigned set_at; static int set_k, set_d; // (a choice changed: its new name comes in from the side it was turned to)

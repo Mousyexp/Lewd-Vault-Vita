@@ -259,11 +259,14 @@ static void videos_close_now(void) {
   pthread_mutex_unlock(&cmx);
 }
 static void video_open_cancel(void);
-// Continue watching: a real video left part-way (as the PC: after 20 s; forgotten near the end)
+// Where a real video was left, for next time (as the PC: after 20 s; forgotten near the end). None for one of a minute
+// or less
+static int goes_on_len(double secs); // (library_tools.c)
 static void resume_note(void) {
   if (!vid || vid_clip || vid_item < 0 || vid_item >= vault.n || resume_to >= 0) return;
   uint64_t pos = lv_video_pos(vid), dur = lv_video_duration(vid);
-  if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
+  if (dur > 0 && !goes_on_len(dur / 1000.0)) { if (resume_of(&vault.items[vid_item])) resume_set(&vault.items[vid_item], 0); }
+  else if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
   else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
 }
 static void stop_video(void) {

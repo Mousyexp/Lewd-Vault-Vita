@@ -171,7 +171,7 @@ static void wc_draw(void) {
   // its name, what she says, and the way out
   char m[160], a[16], b[16];
   icon("wifi", x + 36, y + 33, on ? WC_GOOD : ACC2);
-  text(x + 56, y + 40, TEXT, 22, "Wi-Fi check");
+  title(x + 56, y + 41, TEXT, 24, "Wi-Fi check");
   if (!on) snprintf(m, sizeof m, "There's no Wi-Fi just now. Turn it on in the Vita's settings.");
   else if (stage == SPD_DONE) wc_verdict(m, sizeof m);
   else if (stage == SPD_FAILED) snprintf(m, sizeof m, "That didn't work: %.90s", spd.why);

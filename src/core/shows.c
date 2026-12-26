@@ -41,10 +41,10 @@ static size_t last_word(const char *s, size_t n) { while (n && s[n - 1] != ' ') 
 static int is_num(const char *w, size_t n) { if (!n || n > 3) return 0; for (size_t k = 0; k < n; k++) if (!isdigit((unsigned char)w[k])) return 0; return 1; }
 static int one_of(const char *w, size_t n, const char *const *l) { for (; *l; l++) if (strlen(*l) == n && !strncmp(*l, w, n)) return 1; return 0; }
 
+static const char *const NOISE[] = {"english", "eng", "en", "sub", "subs", "subbed", "subtitled", "subtitles", "dub", "dubbed", "raw", "uncensored", "censored", "hd", "fhd",
+                                    "4k", "1080p", "720p", "480p", "online", "free", "hentai", "video", "preview", "ova", "oad", "special", NULL};
+static const char *const WORD[] = {"episode", "ep", "eps", "part", "vol", "volume", NULL};
 int lv_show_key(const char *title, int bare, char *key, size_t cap, int *ep) {
-  static const char *const NOISE[] = {"english", "eng", "en", "sub", "subs", "subbed", "subtitled", "subtitles", "dub", "dubbed", "raw", "uncensored", "censored", "hd", "fhd",
-                                      "4k", "1080p", "720p", "480p", "online", "free", "hentai", "video", "preview", "ova", "oad", "special", NULL};
-  static const char *const WORD[] = {"episode", "ep", "eps", "part", "vol", "volume", NULL};
   char t[256];
   *ep = 0;
   if (cap) key[0] = 0;
@@ -76,6 +76,58 @@ int lv_show_key(const char *title, int bare, char *key, size_t cap, int *ep) {
   if (n < 3 || n >= cap) return 0;
   memcpy(key, t, n + 1);
   return 1;
+}
+
+// (one of a name's letters, or of several bytes that make one: not a space, a dash, a bracket. How many bytes; 0: it isn't)
+static int in_word(const char *s) {
+  const unsigned char c = (unsigned char)s[0];
+  if (c < 0x80) return isalnum(c) || c == '\'';
+  return c == 0xE2 && (unsigned char)s[1] == 0x80 && (unsigned char)s[2] != 0x99 ? 0 : 1; // (U+2010 to U+203F: dashes, quotes, dots; but U+2019's an apostrophe)
+}
+static int low_word(const char *t, int a, int b, char *o, int cap) { int n = 0; while (a < b && n + 1 < cap) o[n++] = (char)tolower((unsigned char)t[a++]); o[n] = 0; return n; }
+int lv_show_split(const char *name, char *show, size_t cap) {
+  static const char *const FILES[] = {"mp4", "webm", "mkv", "m4v", "mov", "avi", NULL};
+  char t[256], lw[32];
+  if (!cap) return 0;
+  snprintf(t, sizeof t, "%s", name);
+  char *dot = strrchr(t, '.');
+  if (dot && dot > t) { const int l = low_word(dot, 1, (int)strlen(dot), lw, sizeof lw); if (one_of(lw, (size_t)l, FILES)) *dot = 0; }
+  for (char *c = t; *c; c++) if (*c == '_') *c = ' ';
+  int from = 0;
+  if (t[0] == '[') { const char *e = strchr(t, ']'); if (e && e[1] && e[2]) from = (int)(e - t) + 1; } // ("[who made it] ...")
+  struct { short a, b; } w[48];
+  int n = 0, ep = 0;
+  for (int i = from; t[i] && n < 48; ) {
+    if (!in_word(t + i)) { i += (unsigned char)t[i] == 0xE2 && t[i + 1] && t[i + 2] ? 3 : 1; continue; }
+    w[n].a = (short)i;
+    while (t[i] && in_word(t + i)) i++;
+    w[n++].b = (short)i;
+  }
+  int keep = n;
+  for (int k = 1; k < n && !ep; k++) { // ("Episode 3", "Ep.3", "E03", "S01E03": what's before it is the show)
+    const int l = low_word(t, w[k].a, w[k].b, lw, sizeof lw);
+    if (k + 1 < n && one_of(lw, (size_t)l, WORD) && is_num(t + w[k + 1].a, (size_t)(w[k + 1].b - w[k + 1].a))) { ep = atoi(t + w[k + 1].a); keep = k; break; }
+    int c = 0;
+    if (lw[0] == 's' && isdigit((unsigned char)lw[1])) { c = 2; while (isdigit((unsigned char)lw[c])) c++; }
+    if (lw[c] != 'e') continue;
+    c += lw[c + 1] == 'p' ? 2 : 1;
+    if (is_num(lw + c, (size_t)(l - c))) { ep = atoi(lw + c); keep = k; }
+  }
+  for (int again = 1; again && keep > 1; ) { // (words about the file at its end, then its number, then more of them)
+    const int l = low_word(t, w[keep - 1].a, w[keep - 1].b, lw, sizeof lw);
+    char before[32]; low_word(t, w[keep - 2].a, w[keep - 2].b, before, sizeof before);
+    again = 0;
+    if (one_of(lw, (size_t)l, NOISE)) { keep--; again = 1; }
+    else if (!ep && is_num(lw, (size_t)l) && strcmp(before, "season")) { ep = atoi(lw); keep--; again = 1; }
+  }
+  int a = n ? w[0].a : 0, b = n ? w[keep - 1].b : 0;
+  if (keep == 1 && ep) { const int l = low_word(t, a, b, lw, sizeof lw); if (one_of(lw, (size_t)l, WORD)) { ep = 0; b = w[n - 1].b; } } // (all it says is "Episode 4")
+  while (b > a && (t[b] == '!' || t[b] == '?')) b++;
+  if (b - a < 2) { a = 0; b = (int)strlen(t); ep = 0; }
+  if ((size_t)(b - a) >= cap) { b = a + (int)cap - 1; while (b > a && ((unsigned char)t[b] & 0xC0) == 0x80) b--; }
+  memcpy(show, t + a, (size_t)(b - a));
+  show[b - a] = 0;
+  return ep;
 }
 
 // ("... the animation", as half of these are called in one place and not in the other)

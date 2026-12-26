@@ -827,7 +827,7 @@ static void tk_diag_run(void) {
 }
 static void tk_diag_draw(void) {
   vita2d_draw_rectangle(0, 0, W, H, BG);
-  text(30, 44, TEXT, 26, "Diagnostics");
+  title(30, 45, TEXT, 28, "Diagnostics");
   text(30, 70, FAINT, 14, "What the app could and couldn't do on this Vita (a photo of this is a report too)  ·  ○ back  ✕ again");
   for (int k = 0; k < tk_ndiag; k++) {
     unsigned c = strstr(tk_diag[k], "NOT") || strstr(tk_diag[k], " not ") || strstr(tk_diag[k], "couldn't") ? ACC2 : TEXT;
@@ -936,7 +936,7 @@ static void tk_boot(void) {
 static void draw_test_menu(void) {
   if (tk_diag_open) { tk_diag_draw(); return; }
   vita2d_draw_rectangle(0, 0, W, H, BG);
-  text(30, 44, TEXT, 26, "Lewd Vault test kit");
+  title(30, 45, TEXT, 28, "Lewd Vault test kit");
   text(30, 70, FAINT, 14, "Runs the app through its paces and writes what it measured to ux0:data/LWDV00001/reports");
   const int cols = 3, tw = 290, th = 76, gx = 30, gy = 92, gap = 10;
   for (int k = 0; k < TK_N; k++) {

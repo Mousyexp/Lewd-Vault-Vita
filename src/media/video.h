@@ -87,6 +87,7 @@ int lv_video_anywhere(const LvVideo *v);       // 1: it can go to where nothing 
 int lv_video_in_turn(LvVideo *v, int64_t ms);  // 1: there it has to wait until all before that is here (the site only sends it from its start on)
 int lv_video_waits(const LvVideo *v);          // how near a wait for its download is to being over, in percent; below 0: it doesn't wait for that
 int lv_video_ended(const LvVideo *v);
+void lv_video_set_loop(LvVideo *v, int on); // (round and round, or to its end: said before it gets there)
 int lv_video_sys(const LvVideo *v);    // (1: it's the system's player)
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)
 // 1: waiting on its download (the picture still, a spinner over it), or a start or seek taking a moment

@@ -177,6 +177,26 @@ static void ribbon(const Rib *p, int n, unsigned c) {
   }
   vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)(v - m));
 }
+// How far something is, along the foot of a box with round corners (r) and inside it: th high, its ends cut as the
+// corners are. f: 0 to 1
+static void foot_bar(float x, float y, float w, float h, float r, float th, float f, unsigned track, unsigned fill) {
+  DRAW_GUARD(x, y, w, h, r, th, f);
+  enum { N = 6 };
+  track = grp_col(track); fill = grp_col(fill);
+  vita2d_color_vertex *m = vita2d_pool_memalign((N * 2 + 1) * 2 * sizeof *m, 16), *v = m;
+  if (!m) return;
+  f = fminf(1, fmaxf(0, f));
+  for (int part = 0; part < 2; part++) {
+    for (int k = 0; k < N; k++) {
+      const float up = th * (1 - k / (float)(N - 1)), d = r - up, in_ = up >= r ? 0 : r + 0.4f - sqrtf(fmaxf(0, r * r - d * d)); // (how far in the corner is, so high up)
+      const float x0 = x + in_, x1 = x + w - in_, xe = part ? fmaxf(x0, fminf(x1, x + w * f)) : x1, yy = y + h - up;
+      const vita2d_color_vertex a = {x0, yy, 0.5f, part ? fill : track}, b = {xe, yy, 0.5f, part ? fill : track};
+      if (part && !k) { v[0] = v[-1]; v[1] = a; v += 2; } // (from one to the other: triangles of no size)
+      *v++ = a; *v++ = b;
+    }
+  }
+  vita2d_draw_array(SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)(v - m));
+}
 // (what lies under it, down to `foot`: the colour `high` as far up as `tall` above that, `low` at the foot, in between by how high it is)
 static void area_under(const Rib *p, int n, float foot, float tall, unsigned high, unsigned low) {
   high = grp_col(high); low = grp_col(low);

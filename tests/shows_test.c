@@ -13,6 +13,10 @@ static void key(const char *t, int bare, const char *want, int ep) {
   const int r = lv_show_key(t, bare, k, sizeof k, &e);
   CHECK(r == (want[0] != 0) && !strcmp(k, want) && e == ep, "%s: \"%s\" %d", t, k, e);
 }
+static void split(const char *t, const char *want, int ep) {
+  char s[64]; const int e = lv_show_split(t, s, sizeof s);
+  CHECK(!strcmp(s, want) && e == ep, "%s: \"%s\" %d", t, s, e);
+}
 static void alike(const char *a, const char *b, int same) {
   const float x = lv_show_alike(a, b), y = lv_show_alike(b, a);
   CHECK((x >= LV_SHOW_SAME) == same && x == y, "%s / %s: %.3f %.3f", a, b, x, y);
@@ -55,6 +59,24 @@ int main(void) {
   key("golden hour ova episode 2", 1, "golden hour", 2);
   key("", 1, "", 0);
   key("episode 4", 1, "episode", 4);
+  split("Amber Lake Episode 8.mp4", "Amber Lake", 8);
+  split("Amber-Lake no Uta \xe2\x80\x93 Episode 12 [1080p].mp4", "Amber-Lake no Uta", 12);
+  split("Golden hour! Ep.3 English Subbed", "Golden hour!", 3);
+  split("[Someone] Dawn Chorus - 02 [720p].mkv", "Dawn Chorus", 2);
+  split("dawn_chorus_S01E04.webm", "dawn chorus", 4);
+  split("Dawn Chorus EP05 HD", "Dawn Chorus", 5);
+  split("Dawn Chorus (Uncensored)", "Dawn Chorus", 0);
+  split("wide nine.mp4", "wide nine", 0);
+  split("Iron Gate Season 2.mp4", "Iron Gate Season 2", 0);
+  split("Iron Gate Season 2 Episode 3", "Iron Gate Season 2", 3);
+  split("Sh\xc5\x8djo\xe2\x80\x99s Ram\xc3\xba" "ne 2", "Sh\xc5\x8djo\xe2\x80\x99s Ram\xc3\xba" "ne", 2);
+  split("Episode 4", "Episode 4", 0);
+  split("12.mp4", "12", 0);
+  split("Summer 2019", "Summer 2019", 0);
+  split("v1.5 final cut", "v1.5 final cut", 0);
+  split("", "", 0);
+  split("[x]", "[x]", 0);
+  { char s[8]; const int e = lv_show_split("Sh\xc5\x8d Sh\xc5\x8d Sh\xc5\x8d Episode 9", s, sizeof s); CHECK(e == 9 && strlen(s) <= 7 && !strncmp(s, "Sh\xc5\x8d", 4), "cut: \"%s\" %d", s, e); }
   alike("amber lake", "Amber Lake", 1);
   alike("amber lake", "Amber Lake THE ANIMATION", 1);
   alike("amber lake", "Amber Lake: The Long Night", 1);
@@ -188,7 +210,7 @@ int main(void) {
     char *x = malloc(l + 1); memcpy(x, from, l + 1);
     for (int m = rand() % 4; m >= 0; m--) x[rand() % l] = (char)(1 + rand() % 255);
     if (t & 1) lv_anilist_read(x, l, k, 3, s); else lv_hmama_show_read(x, "dawn chorus", s);
-    char o[128]; int e; lv_show_key(x + rand() % l, t >> 1 & 1, o, sizeof o, &e); lv_show_alike(x, o);
+    char o[128]; int e; lv_show_key(x + rand() % l, t >> 1 & 1, o, sizeof o, &e); lv_show_split(x + rand() % l, o, 1 + (size_t)(rand() % 128)); lv_show_alike(x, o);
     free(x);
   }
   printf(fails ? "shows: %d FAILED\n" : "shows: all passed\n", fails);

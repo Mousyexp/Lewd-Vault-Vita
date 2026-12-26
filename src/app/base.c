@@ -254,7 +254,9 @@ static int heap_room(size_t need) {
 // The header (one row of large buttons) and the floating tab bar tuck away while the Library or the
 // Browser is scrolled down, and come back on the way up: chrome_hide goes 0 (shown) to 1 (tucked).
 static float chrome_hide, chrome_target;
-#define TOP_FULL (screen == S_WEB || screen == S_MANGA || screen == S_LIBRARY ? 64 : 56) // (the Browser's and the Library's rows 15% taller: room for bigger icons)
+#define TOP_FULL (screen == S_LIBRARY ? 69 : screen == S_WEB || screen == S_MANGA ? 64 : 56) // (the Browser's and the Library's rows taller: room for bigger icons)
+#define LB_H 51                                                   // (the Library's buttons in it: how high, and where their middle is)
+#define LB_C (HDR_Y + 34.5f)
 #define HDR_PAD ((TOP_FULL - 56) / 2) // (the 40 px buttons kept in the middle of a taller row)
 #define TOP ((int)(TOP_FULL * (1 - chrome_hide) + 0.5f)) // (where the content starts)
 #define HDR_Y (TOP - TOP_FULL)                            // (the header's own top: 0, or above the screen)

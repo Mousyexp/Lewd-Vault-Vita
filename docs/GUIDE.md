@@ -95,7 +95,9 @@ video down to close it: it follows the finger, smaller, and flies back into its 
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
 
-In **All**, a row over the grid: **Continue watching** (episodes stopped part way, with how far; no clips); it scrolls away with the page, ↑ from the first row goes into it. Pinch the
+In **All**, a row over the grid: **Continue watching** (episodes stopped part way, the last watched first: each as wide as its
+picture's shape makes it, its show and episode under it, how far as a bar along its foot; no clips). It scrolls away with the
+page, ↑ from the first row goes into it. Pinch the
 Library with two fingers to make the cards a size bigger or smaller (the three sizes of Filters' Card
 size). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
 
@@ -119,7 +121,8 @@ after another.
 **What moves, and how.** Everything goes by the screen's own 60 pictures a second, at fractions of a
 pixel while it moves and on whole pixels at rest.
 - **Pages:** tabs go over sideways; a page opened comes up as the one before grows past it and fades, and
-  going back is the same the other way round; Your stats opens from the Library in a circle; the loading
+  going back is the same the other way round; Your stats opens from its button in a circle, slowly off and
+  gliding to its end, its parts carried in by it, and closes back into the button, which springs; the loading
   screen is gone through, the cover lifts off, and after the PIN pad or the calculator the page rises out
   of the dark. Windows spring in over their page, which blurs, what's in them one thing after another, and
   leave the way they came.
@@ -132,6 +135,7 @@ pixel while it moves and on whole pixels at rest.
   one; the filmstrip and the header follow. The videos' page, Favourites and comics do the same.
 - **The player:** play is drawn out into pause; skips add up in one sign; bar, volume and speed are on
   springs; buffering is a ring that fills; the seek preview goes dark, with a ring, where nothing's here yet.
+- **A page asked for anew** says so in a pill: three balls hop until it's here, then they're drawn into a check.
 - **Settings:** the chosen row's light glides, switches stretch, values roll, the storage ring is swept
   round, a row that asks twice turns red with a line running out. Theme and background glide between colours.
 - **And:** a heart bursts into small ones and its count rolls up; PIN digits fly into their dots, and those
@@ -248,8 +252,9 @@ undo (△); the ones let go go into the vault's `_trash` at the end, after askin
 items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
 screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
 
-**Continue watching**: a video left part-way starts where it stopped; its row and its smart album have only
-episodes (10 minutes or more, as the Library tells them from clips). The places are kept in the
+**Continue watching**: a video left part-way starts where it stopped; one of a minute or less always starts from its
+beginning. Its row and its smart album have only episodes (10 minutes or more, as the Library tells them from clips);
+clips go round and round, here and in the Browser. The places are kept in the
 vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it carries on across the two.
 
 ## The Browser
@@ -393,8 +398,8 @@ opens, with its ↻ button or SELECT, and after each vault sync. It's kept as `f
 change), merged with the list both last agreed on (`src/core/favmerge.c`): one added on either side is
 kept, one removed on either side goes; up to 2,000 of them.
 
-**Picking up where you left off.** A Browser video closed more than 10 seconds in (and more than 10
-from its end) starts there next time (`ux0:data/LWDV00001/web_resume.tsv`, by the post's address, the
+**Picking up where you left off.** A Browser video of over a minute closed more than 10 seconds in (and more
+than 10 from its end) starts there next time (`ux0:data/LWDV00001/web_resume.tsv`, by the post's address, the
 last 200, each with the video's length for the catalogue's progress bars); while it's still
 downloading, once that far has come.
 
@@ -648,7 +653,8 @@ previews**: all in sight, or only the chosen one, and why one couldn't be made; 
 (`guess` in `src/core/booru.h`): the Browser, the Videos page and the favourites take it from its preview, black or
 blurred bars at the sides cut off (`side_bars` in `src/app/netpics.c`), and lay the page out anew with what's looked
 at staying where it is. In the Library it's read from the file (`src/core/mediainfo.c`), for new saves and, in the
-background, for those saved with a made-up size (`dur_fill_tick` in `src/screens/library_tools.c`).
+background, once for every video, since older saves have a made-up size (`dur_fill_tick` in
+`src/screens/library_tools.c`; `video_sizes.bin` says which have been read).
 
 **Smart collections** (first in the categories' list): Unseen, Hearted this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
@@ -805,6 +811,9 @@ makes each at exactly the size it draws.
   too. The app's jobs run on the second and third cores, after everything else; FFmpeg's decoders on all
   three, after the drawing; a video's sound first of all, then its pictures. VitaSDK's pthreads start each
   one ahead of the drawing, on any core.
+- **A picture is on its way from the touch:** a finger resting on a card (or the ring, for a third of a second) has its
+  picture fetched in the Browser and read in the Library, before the full view opens; never a video. In the Browser a
+  JPEG is decoded while it's still arriving (`pic_get` in `screens/web.c`).
 - **What threads share:** the vault is only changed on the drawing thread, with its lock (`vmx`) held; the
   others hold it to read, a few dozen items at a time (`Walk` in `app/vault_state.c`). The drawing thread
   doesn't wait for a job's lock frame after frame: held just then, it's the next frame's (`lock_now`). Taken
@@ -1019,6 +1028,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
 | `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |
+| `tools/fonts/` | Nunito ExtraBold (`title.ttf`), what titles and headings are set in (`title()` in `src/app/text.c`; a letter it hasn't is DejaVu's), and Great Vibes (`script.ttf`), the logo's; both SIL OFL |
 | `cacert.pem`, `intermediates.pem`, `certs.bin` | Mozilla's roots and intermediates (MPL-2.0); `certs.bin` made from them by `tools/make-certs.py` |
 
 The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't change it.
