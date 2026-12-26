@@ -195,6 +195,12 @@ static int slopes_off(const LvPixels *p, int grey) {
   }
   return most;
 }
+typedef struct { const uint8_t *b; size_t n, at, step, stop; } Drip; // (a file that comes a step at a time, and no further than stop)
+static size_t drip(void *u, size_t have) {
+  Drip *d = u;
+  if (d->at <= have) d->at = have + d->step < d->n ? have + d->step : d->n;
+  return d->at > d->stop ? (d->stop > have ? d->stop : 0) : d->at;
+}
 static void kinds(void) {
   static const Kind K[] = {
     {"4:4:4", 3, {1, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"4:2:2", 3, {2, 1, 1}, {1, 1, 1}, 0, 0, 0}, {"4:2:0", 3, {2, 1, 1}, {2, 1, 1}, 0, 0, 0}, {"4:4:0", 3, {1, 1, 1}, {2, 1, 1}, 0, 0, 0},
@@ -213,6 +219,18 @@ static void kinds(void) {
       const int off = slopes_off(&p, K[k].parts == 1), may = p.w < 12 || p.h < 12 ? 32 : 9; // (a few pixels across: each stands for a long stretch of the slope)
       CHECK(off <= may, "a JPEG %s, %dx%d, at %dx%d: %d off", K[k].what, w, h, p.w, p.h, off);
       free(p.rgba);
+    }
+    { // (come a bit at a time, all of it: the same picture; broken off half way: none)
+      LvPixels p = {0}, q = {0};
+      Drip dr = {b, n, 0, 1 + n / 37, n};
+      const LvComing c = {b, n, drip, &dr};
+      const int whole = lv_decode(b, n, 151, 151, &p), came = lv_decode_coming(&c, 151, 151, &q);
+      CHECK(!whole && !came && p.w == q.w && p.h == q.h && !memcmp(p.rgba, q.rgba, (size_t)p.w * p.h * 4), "a JPEG %s, %dx%d: another picture as it comes", K[k].what, w, h);
+      CHECK(lv_jpeg_flows(b, n) == !K[k].prog && lv_jpeg_flows(b, 20) == -1, "a JPEG %s: whether it's read as it comes", K[k].what);
+      free(q.rgba); memset(&q, 0, sizeof q);
+      dr = (Drip){b, n, 0, 1 + n / 11, n / 2};
+      if (h > 100) CHECK(lv_decode_coming(&c, 151, 151, &q) != 0, "a JPEG %s: broken off, it's taken for a picture", K[k].what);
+      free(p.rgba); free(q.rgba);
     }
     // (half of it missing: not a picture; its very end: still one)
     if (h > 100) {

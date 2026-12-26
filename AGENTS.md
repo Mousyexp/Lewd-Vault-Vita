@@ -27,7 +27,7 @@ so order matters there.
 ## Checking your work
 
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, the GIF
-  and picture decoders (the picture test needs libpng, libjpeg-turbo and libwebp's headers), what the
+  and picture decoders and the loading of a comic's pages (both need libpng, libjpeg-turbo and libwebp's headers), what the
   interface moves by, the fingers on the screen, what the Wi-Fi check goes by, the app's condition variables, the memory card's upkeep, the vault and the syncs with
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops

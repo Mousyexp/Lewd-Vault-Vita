@@ -607,6 +607,17 @@ static int num_at(const char *p) {
   for (; isdigit((unsigned char)*p) || (*p == ',' && isdigit((unsigned char)p[1])); p++) if (*p != ',') n = n * 10 + (*p - '0');
   return n;
 }
+// (the first page's thumbnail, ".../1t.jpg": where its "1t." is)
+static const char *first_thumb(const char *html) {
+  for (const char *p = strstr(html, "1t."); p; p = strstr(p + 3, "1t.")) if (p != html && p[-1] == '/') return p;
+  return NULL;
+}
+void lv_ms_small_end(const char *html, char *out, size_t cap) {
+  const char *t = first_thumb(html);
+  size_t n = 0;
+  while (t && n + 1 < cap && t[3 + n] >= 'a' && t[3 + n] <= 'z') { out[n] = t[3 + n]; n++; }
+  if (cap) out[n] = 0;
+}
 int lv_ms_parse_gallery(int src, const char *html, char ***urls) {
   (void)src;
   *urls = NULL;
@@ -614,8 +625,7 @@ int lv_ms_parse_gallery(int src, const char *html, char ***urls) {
   page_tags(html, tags, sizeof tags);
   if (lv_manga_never(tags)) return -2;
   // the first page's thumbnail: ".../1t.jpg"; its pages are the same address without the t
-  const char *t1 = NULL;
-  for (const char *p = strstr(html, "1t."); p; p = strstr(p + 3, "1t.")) if (p[-1] == '/') { t1 = p; break; }
+  const char *t1 = first_thumb(html);
   if (!t1) return -1;
   const char *st = t1;
   while (st > html && st[-1] != '"' && st[-1] != '\'') st--;

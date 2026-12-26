@@ -738,52 +738,110 @@ static int comic_reader(ComicSrc *s) {
   return 0;
 }
 // ===== the Library's books =====
-// Their pages are the Library's list (a book open); the full-size pictures come one at a time from
-// the thumbnail thread (ask_big), four kept: the page shown, the next two and the one before it (in a strip
-// it still shows its foot), or the next spread's. The one wanted least makes way for a new one.
-#define LC_KEPT 4
-static const int LC_AT[2][LC_KEPT] = {{0, 1, -1, 2}, {0, 1, 2, 3}}; // (the pages wanted, from the one shown, the soonest first; [1]: two side by side)
-static struct { int item; vita2d_texture *t; } lc_cache[LC_KEPT];
-static int lc_asked = -1;
-static int lc_bad[4], lc_nbad; // (the last pages whose file couldn't be read, from 1: their thumbnail stays, and the others are asked for)
-static int lc_cant(int item) { for (int k = 0; k < 4; k++) if (lc_bad[k] == item + 1) return 1; return 0; }
-static unsigned lc_asked_gen, lc_asked_at;
+// Their pages are the Library's list (a book open); their pictures are made from the files on the card by comic_pages.c's
+// two threads, and kept: the page shown and those around it (pg_around). The one wanted least makes way for a new one.
+static struct { int item; vita2d_texture *t; } lc_cache[PG_KEPT];
+static struct { Stage s; int item; } lc_in; // (one on its way into its texture, a slice a frame)
+static int lc_dir = 1, lc_on;               // (which way it's read; there's something asked for)
+static int lc_bad[8], lc_nbad;              // (the last pages whose file couldn't be read, from 1: their thumbnail stays, and the others are asked for)
+static unsigned lc_short;                   // (no memory for a page's picture then: tried again in a second)
+static int lc_cant(int item) { for (int k = 0; k < 8; k++) if (lc_bad[k] == item + 1) return 1; return 0; }
 static vita2d_texture *lc_find(int item) {
   vita2d_texture *t = NULL;
-  for (int k = 0; k < LC_KEPT; k++) if (lc_cache[k].item == item && lc_cache[k].t) t = lc_cache[k].t;
+  for (int k = 0; k < PG_KEPT; k++) if (lc_cache[k].item == item && lc_cache[k].t) t = lc_cache[k].t;
   return t;
 }
-static int lc_coming(int item) { return lc_find(item) || lc_asked == item; } // (here, or on its way: not asked for again as it's turned to)
 static int lc_rank(int item) { // (how soon it's wanted: 0 the page shown; 9 not at all)
-  for (int j = 0; j < LC_KEPT; j++) { int k = vk + LC_AT[rd_two(0)][j]; if (k >= 0 && k < nshown && shown[k] == item) return j; }
+  const signed char *at = pg_around(rd_two(0), lc_dir);
+  for (int j = 0; j < PG_KEPT; j++) { const int k = vk + at[j]; if (k >= 0 && k < nshown && shown[k] == item) return j; }
   return 9;
 }
+static int lc_file(const PgWant *w, uint8_t **b, size_t *n) { // (on comic_pages.c's threads)
+  ThumbSnap ts;
+  pthread_mutex_lock(&vmx);
+  const int there = w->seq == vgen && loaded_vault && w->page >= 0 && w->page < vault.n; // (else that vault is gone)
+  if (there) thumb_snap(w->page, &ts, 0);
+  pthread_mutex_unlock(&vmx);
+  if (!there) return 0;
+  const uint8_t *key = ts.has_key ? ts.key : NULL;
+  *b = ts.moving ? ts.has_th ? lv_thumb_read(&ts.th, key, n) : NULL : ts.path ? lv_read_all(ts.path, key, n) : NULL; // (a video's or a GIF's own file is no picture)
+  free(ts.path);
+  memset(ts.key, 0, sizeof ts.key);
+  return *b != NULL;
+}
+static int lc_pre = -1; // (the page made ahead, from its card: see lc_ahead)
 static void lc_take(void) {
-  // (a full picture come for the viewer: kept here)
-  if (big_tex && big_item >= 0) {
-    int k = 0, most = -1;
-    for (int j = 0; j < LC_KEPT; j++) {
-      int d = lc_cache[j].item == big_item ? 11 : !lc_cache[j].t ? 10 : lc_rank(lc_cache[j].item); // (its own place, or an empty one)
-      if (d > most) { most = d; k = j; }
+  if (lc_in.s.t) {
+    vita2d_texture *t = stage_step(&lc_in.s, sceKernelGetProcessTimeWide(), lc_pre < 0 && (lc_in.item == shown[vk] || !lc_find(shown[vk])) ? 4000 : 2000);
+    if (t) {
+      int k = 0, most = -1;
+      for (int j = 0; j < PG_KEPT; j++) {
+        const int d = lc_cache[j].item == lc_in.item ? 11 : !lc_cache[j].t ? 10 : lc_rank(lc_cache[j].item); // (its own place, or an empty one)
+        if (d > most) { most = d; k = j; }
+      }
+      release_tex(lc_cache[k].t);
+      lc_cache[k].item = lc_in.item; lc_cache[k].t = t;
     }
-    if (lc_cache[k].t && lc_cache[k].t != big_tex) release_tex(lc_cache[k].t);
-    lc_cache[k].item = big_item; lc_cache[k].t = big_tex;
-    big_tex = NULL; // (the reader's now: not let go when the next comes)
-    if (lc_asked == big_item) lc_asked = -1;
   }
-  if (lc_asked >= 0 && big_failed && lc_asked_gen == (unsigned)big_gen) { lc_bad[lc_nbad++ & 3] = lc_asked + 1; lc_asked = -1; }
-  else if (lc_asked >= 0 && frame_no - lc_asked_at > 1200) lc_asked = -1; // (lost)
+  for (PgDone d; !lc_in.s.t && !frame_busy() && pg_take(&d);) { // (a page at a time)
+    if (d.of.src == PG_CARD && d.of.seq == vgen) {
+      if (!d.px.rgba) lc_bad[lc_nbad++ & 7] = d.of.page + 1;
+      else if (stage_put(&lc_in.s, tex_raw(d.px.w, d.px.h), &d.px)) lc_in.item = d.of.page;
+      else lc_short = frame_no;
+    }
+    free(d.px.rgba);
+  }
+}
+static void lc_ask(void) {
+  static PgWant w[PG_WANTS];
+  const int how = rd_how(0), on = rd_two(0) || how & 2 ? 2 : 1; // (on: how many are on the screen; read as a strip, the next one's top too)
+  const signed char *at = pg_around(rd_two(0), lc_dir);
+  const LvItem *it = &vault.items[shown[vk]];
+  int n = 0, seen = 0;
+  if (lc_short && frame_no - lc_short < 60) return;
+  memset(w, 0, sizeof w);
+  for (int j = 0, kept = pg_kept(how, it->width > 0 ? (float)it->height / it->width : 0); j < kept; j++) {
+    const int k = vk + at[j];
+    if (k < 0 || k >= nshown || lc_find(shown[k]) || lc_cant(shown[k]) || (lc_in.s.t && lc_in.item == shown[k])) continue;
+    w[n].page = shown[k]; w[n].how = how; w[n].seq = vgen; w[n].src = PG_CARD; w[n].pic = 1;
+    if (j < on && n == seen) seen++;
+    n++;
+  }
+  lc_on |= n > 0;
+  pg_want(w, n, seen);
 }
 static void lc_forget(void) {
-  for (int k = 0; k < LC_KEPT; k++) { if (lc_cache[k].t) release_tex(lc_cache[k].t); lc_cache[k].t = NULL; lc_cache[k].item = -1; }
-  lc_asked = -1;
+  if (lc_on) { lc_on = 0; pg_want(NULL, 0, 0); }
+  stage_drop(&lc_in.s);
+  for (int k = 0; k < PG_KEPT; k++) { release_tex(lc_cache[k].t); lc_cache[k].t = NULL; lc_cache[k].item = -1; }
   memset(lc_bad, 0, sizeof lc_bad);
+}
+static void lc_shut(void) { lc_forget(); lc_pre = -1; } // (the vault's closing)
+// A comic's card rested on or touched in the Library (its item; -1: none): the page it opens at made ahead, there at once then
+static void lc_ahead(int item) {
+  static int of = -1, page;
+  static unsigned vg;
+  if (item < 0) { if (lc_pre >= 0 && (lc_on || lc_in.s.t)) lc_take(); return; } // (what's there is kept, for the next one chosen)
+  if (item != of || vg != (unsigned)vgen || lc_pre != page) {
+    of = item; vg = (unsigned)vgen;
+    page = book_shelf || is_cover_in_all(item) ? book_opens_at(item) : item;
+    if (lc_pre != page) lc_forget();
+    lc_pre = page;
+    bk_open(vault.items[item].collection);
+    if (!bk_own) { bk.cmode = cfg.cmode; bk.cdir = cfg.cdir; bk.cspread = cfg.cspread; }
+  }
+  lc_take();
+  if (lc_find(page) || lc_cant(page) || (lc_in.s.t && lc_in.item == page) || !ahead_ok() || (lc_short && frame_no - lc_short < 60)) return;
+  PgWant w;
+  memset(&w, 0, sizeof w);
+  w.page = page; w.how = rd_how(0); w.seq = vgen; w.src = PG_CARD; w.pic = 1;
+  lc_on = 1;
+  pg_want(&w, 1, 1);
 }
 static vita2d_texture *lc_tex(int k) {
   if (k < 0 || k >= nshown) return NULL;
   vita2d_texture *t = lc_find(shown[k]);
-  if (t) { scr_stamp(t); return t; } // (drawn: its buffer not written over meanwhile)
-  return thumb_of(shown[k]);
+  return t ? t : thumb_of(shown[k]);
 }
 static float lc_aspect(int k) {
   if (k < 0 || k >= nshown) return 0;
@@ -792,9 +850,8 @@ static float lc_aspect(int k) {
 }
 static void lc_go(int k) {
   if (k < 0 || k >= nshown || k == vk) return;
-  int asks = !lc_coming(shown[k]);
-  show_item(k); // (counted as looked at, as any page; it asks for its picture)
-  if (asks) { lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no; }
+  lc_dir = k < vk ? -1 : 1;
+  show_item(k); // (counted as looked at, as any page)
 }
 // The page read comes out of its card in the book's pages, or out of the book's cover, on the shelf or in All; and goes
 // back into its own, or, a book opened from All, into its cover there.
@@ -825,7 +882,7 @@ static void lc_close(void) {
   const int all = book_from_all ? from_all_item : -1;
   if (nshown && vk < nshown && lfly.was.w > 1) {
     vita2d_texture *t = NULL; // (its picture goes with it)
-    for (int k = 0; k < LC_KEPT && !t; k++) if (lc_cache[k].t && lc_cache[k].item == shown[vk]) { t = lc_cache[k].t; lc_cache[k].t = NULL; lc_cache[k].item = -1; }
+    for (int k = 0; k < PG_KEPT && !t; k++) if (lc_cache[k].t && lc_cache[k].item == shown[vk]) { t = lc_cache[k].t; lc_cache[k].t = NULL; lc_cache[k].item = -1; }
     if (t && lfly.was.w > 0 && lfly.was.h > 0) lfly.was.q = lfly.was.w / vita2d_texture_get_width(t) * vita2d_texture_get_height(t) / lfly.was.h;
     fly_home(&lfly, all < 0 ? view_home() : item_key(all), t, NULL);
     lfly.ghost = bk.cmode == 1 || rd_two(0); lfly.veil = cfg.rdim * 0.1f;
@@ -838,27 +895,20 @@ static vita2d_texture *lc_low(int k) { return k >= 0 && k < nshown ? thumb_of(sh
 static int lc_own(int k) { return k >= 0 && k < nshown ? vault.items[shown[k]].width : 0; }
 static const char *lc_why(int k) { return k >= 0 && k < nshown && lc_cant(shown[k]) ? "This page can't be read" : NULL; }
 static void lc_finer(int k, int w, int h) {
-  if (k < 0 || k >= nshown || !lc_find(shown[k]) || lc_asked >= 0) { vfine.w = 0; return; } // (the pages on their way first)
+  if (k < 0 || k >= nshown || !lc_find(shown[k])) { vfine.w = 0; return; } // (itself first)
   make_room((size_t)w * h * 4);
   ask_fine(&vfine, shown[k], w, h);
 }
 static int lib_reading_comic(void) { return !slideshow && vk >= 0 && vk < nshown && is_comic(shown[vk]); }
 static void draw_lib_comic(void) {
-  // (back after being away: what's kept may have been drawn over in the shared buffers since)
   static unsigned last_drawn;
-  static int how; // (and read another way since: every page at another size)
-  if (drawn_no - last_drawn > 1 || how != rd_how(0)) lc_forget();
+  static int how; // (read another way since: every page at another size)
+  if (drawn_no - last_drawn > 1) { if (lc_pre != shown[vk]) lc_forget(); lc_dir = 1; how = rd_how(0); } // (another book, maybe)
+  else if (how != rd_how(0)) lc_forget();
+  lc_pre = -1;
   last_drawn = drawn_no; how = rd_how(0);
   lc_take();
-  // the pictures wanted, one at a time
-  if (lc_asked < 0 && !fine_busy(&vfine)) {
-    for (int j = 0; j < LC_KEPT; j++) {
-      int k = vk + LC_AT[rd_two(0)][j];
-      if (k < 0 || k >= nshown || lc_find(shown[k]) || lc_cant(shown[k])) continue;
-      ask_big(shown[k]); lc_asked = shown[k]; lc_asked_gen = big_gen; lc_asked_at = frame_no;
-      break;
-    }
-  }
+  lc_ask();
   // (and the thumbnails of those around, to show meanwhile)
   int want[6], nw = 0;
   for (int d = -1; d <= 3 && nw < 6; d++) { int k = vk + d; if (k >= 0 && k < nshown && !thumb_of(shown[k]) && tstate[shown[k]] != 3) want[nw++] = shown[k]; }

@@ -119,6 +119,7 @@
 #include "app/loops.c"
 #include "screens/video_controls.c"
 #include "screens/viewer_nav.c"
+#include "screens/comic_pages.c"
 #include "screens/reader.c"
 #include "screens/viewopt.c"
 #include "screens/filmstrip.c"

@@ -284,7 +284,7 @@ static void account_time(void) {
   }
   view_started = 0;
 }
-static int lib_reading_comic(void), lc_coming(int item), lc_comes(void); // (reader.c)
+static int lib_reading_comic(void), lc_comes(void); // (reader.c)
 static void film_opens(int k); // (filmstrip.c)
 static void view_anew(void) { zoom = 1; pan_x = pan_y = 0; tall_top = 1; tall_v = 0; fine_drop(&vfine); } // (another one: whole, from its top)
 static void show_item(int k) {
@@ -313,7 +313,7 @@ static void show_item(int k) {
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
     else vopen_fail_gen = vopen_gen; // (nothing here plays it)
   }
-  if (!lib_reading_comic() || !lc_coming(shown[vk])) ask_big(shown[vk]);
+  if (!lib_reading_comic()) ask_big(shown[vk]); else big_lost = 1; // (a comic's page: the reader asks for it; should it be shown here after all, it's asked for then)
 }
 // The full views' back button (the Library's and the Browser's): a round glass button with the back
 // arrow, big enough for a thumb, the whole corner answering a tap

@@ -206,6 +206,14 @@ finger (landscape, a page that fits the screen) or pinched small. In the Browser
 page until it's here. A tall page starts at its top; in a strip L and R go from page top to page top; two
 pages are zoomed as one; a tap while zoomed shows the controls; a line at the foot says how far it is.
 
+Pages are there when they're turned to (`src/screens/comic_pages.c`): the page shown and up to six round it, more of
+them the way it's read, are kept as pictures, made by two threads. A book's page (its card rested on or touched for a
+moment) is made before it's opened. From a site, up to three pages come at once over connections that stay open. The
+page shown goes first: until it's nearly here it has the Wi-Fi to itself, and it's drawn from the top as it comes. Its
+small picture, where the site has one, stands in for it meanwhile. A page that broke off goes on where it stopped, and a
+page turned past is let go of. The list of a book's pages is asked for while its page is looked at, the next chapter's
+near the end of this one. Saving a chapter fetches three pages at a time, one while you read or watch something.
+
 **Viewing pictures and videos** (`src/screens/viewopt.c`): how the full views (the Library's and the Browser's)
 show what's open. **Size** (one for pictures and one for videos; over either, only its own is offered): fit to the screen, fill it (cropped),
 its original size (each of its pixels a screen pixel; the sharper copy is loaded), or fit the width;
@@ -982,7 +990,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/picker.c`, `screens/unlock.c`, `screens/onboarding.c` | The vault picker and look chooser; the password and loading screen; the welcome cards |
 | `screens/library.c`, `screens/library_tools.c` | The Library: its rows and grid; its modes, filters, tags panel, saved filters, quick actions, selecting many, editing |
 | `screens/viewer.c`, `viewer_nav.c`, `viewer_draw.c`, `filmstrip.c`, `video_controls.c` | The full view: opening, the hero card, drawing and input, the strip of previews under it, the video controls and scrub strip |
-| `screens/viewopt.c`, `screens/reader.c` | Viewing options (fit, fill, original, fit width, stretch; orientation); the comic reader |
+| `screens/viewopt.c`, `screens/reader.c`, `screens/comic_pages.c` | Viewing options (fit, fill, original, fit width, stretch; orientation); the comic reader; its pages, fetched, read and decoded ahead |
 | `screens/slideshow.c` | The slideshow's sessions and plan; Continue watching |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
 | `screens/web.c`, `screens/own_tags.c` | The Browser's screens and threads; your own tags (picked on the save page) |
@@ -994,6 +1002,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
+| `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
 | `tests/fold_test.c` | Two devices' lists put together: made-up histories of up to three devices, on lists alone and on a real folder; memory and card failing |

@@ -431,22 +431,30 @@ static int lib_books(void) {
 // Opening a book from the shelf: its pages, at the one after the page last looked at (unless that was
 // the last).
 static int shelf_sel; static float shelf_scroll;
+static int book_carry(const int *at, int n) { // (which of its pages it opens at)
+  int j = 0;
+  const char *best = "";
+  for (int k = 0; k < n; k++) {
+    const LvItem *p = &vault.items[at[k]];
+    if (p->view >= 0 && vault.views[p->view].last && strcmp(vault.views[p->view].last, best) > 0) { best = vault.views[p->view].last; j = k; }
+  }
+  return best[0] && j < n - 1 ? j : 0;
+}
+static int book_opens_at(int cover) { // (from its card: that page's item)
+  for (int k = 0; k < comic_m; k++) if (comic_at[k] == cover) return comic_at[k + book_carry(comic_at + k, cover_pages[cover])];
+  return cover;
+}
 static void open_book(int k) {
   const LvItem *it = &vault.items[shown[k]];
   shelf_sel = k; shelf_scroll = scroll;
   snprintf(lf.coll, sizeof lf.coll, "%s", it->collection);
   refilter();
-  int at = 0;
-  const char *best = "";
-  for (int j = 0; j < nshown; j++) {
-    const LvItem *p = &vault.items[shown[j]];
-    if (p->view >= 0 && vault.views[p->view].last && strcmp(vault.views[p->view].last, best) > 0) { best = vault.views[p->view].last; at = j; }
-  }
-  if (best[0] && at > 0 && at < nshown - 1) {
+  const int at = book_carry(shown, nshown);
+  if (at) {
     char m[64];
     snprintf(m, sizeof m, "Carrying on at page %d of %d", at + 1, nshown);
     say(m);
-  } else at = 0;
+  }
   sel = at; scroll = 0;
   if (nshown) open_viewer(at, 0);
 }

@@ -410,6 +410,7 @@ static void cel_draw(void) {
 
 static void wf_stop(void); // (screens/wifi.c)
 static void save_edits_now(void); // (library_tools.c)
+static void lc_shut(void); // (screens/reader.c)
 static void close_vault(void) {
   if (!loaded_vault) return;
   wf_stop(); // (nothing still coming in over Wi-Fi)
@@ -424,6 +425,7 @@ static void close_vault(void) {
   views_save_async(); // (written by the writer: whoever reads a vault next waits for it, load_main)
   snap_settle();
   pthread_mutex_lock(&vmx);
+  lc_shut();
   drop_textures();
   loaded_vault = 0;
   vault_reads++;

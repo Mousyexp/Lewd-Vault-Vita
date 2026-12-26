@@ -89,7 +89,7 @@ static int webp(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out)
   if (WebPDecode(d, n, &c) != VP8_STATUS_OK) { free(b); return -1; }
   return sized(b, gw, gh, ow, oh, out);
 }
-static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out);
+static int jpeg(const uint8_t *d, size_t n, const LvComing *of, int max_w, int max_h, LvPixels *out);
 
 // A big PNG made small (a preview, a thumbnail) a row at a time: never the whole picture in memory.
 // -2: not this way (interlaced, or no shrinking needed): the whole-picture way below.
@@ -171,9 +171,35 @@ static int png(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) 
 int lv_decode(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   memset(out, 0, sizeof *out);
   if (n >= 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4)) return webp(d, n, max_w, max_h, out);
-  if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) return jpeg(d, n, max_w, max_h, out);
+  if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) return jpeg(d, n, NULL, max_w, max_h, out);
   if (n >= 8 && !memcmp(d, "\x89PNG", 4)) return png(d, n, max_w, max_h, out);
   return -1;
+}
+
+int lv_jpeg_flows(const uint8_t *d, size_t n) {
+  if (n < 4) return -1;
+  if (d[0] != 0xFF || d[1] != 0xD8) return 0;
+  for (size_t i = 2; i + 4 <= n;) {
+    if (d[i] != 0xFF) return 0;
+    const int m = d[i + 1];
+    if (m == 0xFF) { i++; continue; }
+    if (m == 0xC0 || m == 0xC1) return 1;
+    if (m == 0xDA || m == 0xD9 || (m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)) return 0; // (in several goes, or none this reads)
+    i += m == 0x01 || (m >= 0xD0 && m <= 0xD8) ? 2 : 2 + ((size_t)d[i + 2] << 8 | d[i + 3]);
+  }
+  return -1;
+}
+int lv_decode_coming(const LvComing *c, int max_w, int max_h, LvPixels *out) {
+  memset(out, 0, sizeof *out);
+  size_t n = 0;
+  int flows = -1;
+  while (n < c->all && flows != 1) { // (one that doesn't: all of it first)
+    const size_t m = c->more(c->u, n);
+    if (m <= n) return -1;
+    n = m;
+    if (flows < 0) flows = lv_jpeg_flows(c->data, n);
+  }
+  return flows == 1 && n < c->all ? jpeg(c->data, 0, c, max_w, max_h, out) : lv_decode(c->data, n, max_w, max_h, out);
 }
 
 struct jerr { struct jpeg_error_mgr m; jmp_buf jb; int cut; }; // (cut: the file ended well before its picture did)
@@ -460,14 +486,33 @@ static int jpeg_rgba(JRead *r, int ow, int oh) {
   r->sh = NULL;
   return done;
 }
-static int jpeg(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
+// (a file that's still coming: its bytes as they do. None any more: as jpeg_mem_src says it, a warning and an end)
+typedef struct { struct jpeg_source_mgr m; const LvComing *of; size_t n; } JFrom;
+static void jfrom_none(j_decompress_ptr c) { (void)c; }
+static boolean jfrom_more(j_decompress_ptr c) {
+  static const JOCTET END[2] = {0xFF, JPEG_EOI};
+  JFrom *s = (JFrom *)c->src;
+  const size_t n = s->n < s->of->all ? s->of->more(s->of->u, s->n) : 0;
+  if (n > s->n) { s->m.next_input_byte = s->of->data + s->n; s->m.bytes_in_buffer = n - s->n; s->n = n; return TRUE; }
+  c->err->msg_code = JWRN_JPEG_EOF;
+  c->err->emit_message((j_common_ptr)c, -1);
+  s->m.next_input_byte = END; s->m.bytes_in_buffer = 2;
+  return TRUE;
+}
+static void jfrom_skip(j_decompress_ptr c, long n) {
+  struct jpeg_source_mgr *m = c->src;
+  for (; n > (long)m->bytes_in_buffer; n -= (long)m->bytes_in_buffer, jfrom_more(c)) if (((JFrom *)m)->n >= ((JFrom *)m)->of->all) { n = (long)m->bytes_in_buffer; break; }
+  if (n > 0) { m->next_input_byte += n; m->bytes_in_buffer -= (size_t)n; }
+}
+static int jpeg(const uint8_t *d, size_t n, const LvComing *of, int max_w, int max_h, LvPixels *out) {
+  JFrom from = {{NULL, 0, jfrom_none, jfrom_more, jfrom_skip, jpeg_resync_to_restart, jfrom_none}, of, 0};
   JRead r;
   memset(&r, 0, sizeof r);
   r.c.err = jerr_new(&r.e);
   int ok = 0;
   if (!setjmp(r.e.jb)) {
     jpeg_create_decompress(&r.c);
-    jpeg_mem_src(&r.c, (unsigned char *)d, (unsigned long)n);
+    if (of) r.c.src = &from.m; else jpeg_mem_src(&r.c, (unsigned char *)d, (unsigned long)n);
     jpeg_read_header(&r.c, TRUE);
     const int w = (int)r.c.image_width, h = (int)r.c.image_height;
     if (r.c.progressive_mode && (long long)w * h > 3000000) r.c.mem->max_memory_to_use = JPEG_PROG_BUDGET;

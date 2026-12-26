@@ -1,8 +1,8 @@
 // Manga: the covers of a source (MangaDex or E-Hentai), a book's page (its chapters), and the reader.
-// Opened from the Manga tab of the sites window. Its lists, chapters and pages come on one worker thread,
-// newest wish first, the covers from app/netpics.c; the screen shows a spinner meanwhile. Covers are decoded to exactly a card's size, pages to exactly the screen's (twice that
-// only when zoomed in). Compiled inside main.c, after vbrowse.c.
-#include "../core/manga.h"
+// Opened from the Manga tab of the sites window. Its lists, chapters and lists of pages come on one worker thread,
+// newest wish first, the covers from app/netpics.c, the pages from comic_pages.c; the screen shows a spinner
+// meanwhile. Covers are decoded to exactly a card's size, pages to exactly the screen's (twice that only when
+// zoomed in). Compiled inside main.c, after vbrowse.c.
 
 #define MG_CW 148
 #define MG_CH 210
@@ -37,11 +37,11 @@ static struct {
   int chapter;          // (MangaDex: which; E-Hentai: 0)
   char **pages;         // their addresses (E-Hentai: the picture pages', looked at as they're read)
   int npages, pages_total, pages_loading, gallery_p;
+  char list_url[600], small[8]; // (where that list came from; a gallery's: how its small pictures' addresses end)
   int page;
-#define MG_KEPT 4
-  vita2d_texture *ptex[MG_KEPT]; // the page shown, the next two, and the one before (a strip still shows its foot), or the next spread's: mg_place
-  int ptex_page[MG_KEPT], ptex_how[MG_KEPT]; // (whose, and made for which way of reading: rd_how)
-  struct { float tall; short w; short got; } *pinfo; // each page's height over its width, and its own width, once seen (0 till then); got: its file fetched ahead
+  vita2d_texture *ptex[PG_KEPT]; // the page shown, and those around it: mg_place
+  int ptex_page[PG_KEPT], ptex_how[PG_KEPT]; // (whose, and made for which way of reading: rd_how)
+  struct { float tall; short w; } *pinfo; // each page's height over its width, and its own width, once seen (0 till then)
   float tall;           // (the last tall one's shape: a guess at those not seen yet)
 } mg = {.book = -1};
 static int manga_back = S_WEB;
@@ -56,36 +56,34 @@ static int mg_chapters(int src) { return src == MS_MANGADEX || (LV_MSRC[src].fam
 static int mg_src_now(void) { return mg.src; }
 
 // ---------- the worker ----------
-enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_PAGE, MJ_PCOVER };
+enum { MJ_NONE, MJ_LIST, MJ_COVER, MJ_BIGCOVER, MJ_CHAPTERS, MJ_PAGES, MJ_AHEAD, MJ_PCOVER, MJ_LOW }; // (ahead: a list of pages before it's needed, mg_lists; low: a page's small picture)
 #define PC_W 100 // (the Continue row's covers)
 #define PC_H 142
-// (moved: mg_moved when a, the book, was right. A page's: a its number, b how it's read (rd_how), or PG_AHEAD,
-//  seq: which reading it's of; fine: vfine's ask, for it again made to fit w x h)
-typedef struct { int kind, a, b, gen, src, moved, seq, w, h, fine; char url[600]; } MJob;
-enum { PG_AHEAD = 4 }; // (its file only, kept in memory for when it's turned to)
+// (moved: mg_moved when a, the book, was right; seq: which reading it's for)
+typedef struct { int kind, a, b, gen, src, moved, seq; char url[600]; } MJob;
 static MJob mjobs[32], mcov[32]; // (mcov: the covers, app/netpics.c's to fetch)
 static volatile int nmjobs, nmcov; // (looked at without the lock: whether there's anything)
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
 static int mg_thread_on;
-typedef struct { int kind, a, b, gen, moved, seq, fine; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
+typedef struct { int kind, a, b, gen, moved, seq; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
 enum { MDONE = 24 };
 static MDone mdone[MDONE];
 static volatile int nmdone;
 static const NetPics mg_pics;
-static int mg_on = -1, mg_on_b, mg_on_seq, mg_on_kind; // (the page being fetched now, and what kind of job is; under mgmx, as the two lists)
+static int mg_on_kind; // (what kind of job is being done; under mgmx, as the two lists)
 static volatile int mg_off; // (that one isn't wanted any more: it stops at once, and the next begins)
 static int mg_seq; // (a new one for each chapter opened: a page still on its way from the last isn't taken for this one's)
 
-static int mg_is_cover(int kind) { return kind == MJ_COVER || kind == MJ_BIGCOVER || kind == MJ_PCOVER; }
+static int mg_is_cover(int kind) { return kind == MJ_COVER || kind == MJ_BIGCOVER || kind == MJ_PCOVER || kind == MJ_LOW; }
 static MJob *mg_put(int kind, int a, int b, const char *url) { // (mgmx held; NULL: no room)
   // (the newest wish goes first; the oldest cover goes if there are too many)
   const int cover = mg_is_cover(kind);
   if (cover && nmcov == 32) { for (int k = 0; k < nmcov; k++) if (mcov[k].kind == MJ_COVER) { memmove(&mcov[k], &mcov[k + 1], (--nmcov - k) * sizeof *mcov); break; } }
   if (cover ? nmcov >= 32 : nmjobs >= 32) return NULL;
   MJob *j = cover ? &mcov[nmcov++] : &mjobs[nmjobs++];
-  j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved; j->seq = mg_seq; j->w = j->h = j->fine = 0;
+  j->kind = kind; j->a = a; j->b = b; j->gen = mg_gen; j->src = mg.src; j->moved = mg_moved; j->seq = mg_seq;
   snprintf(j->url, sizeof j->url, "%s", url ? url : "");
   return j;
 }
@@ -140,14 +138,7 @@ static void mg_done(MDone *d) {
   pthread_mutex_lock(&mgmx);
   while (nmdone == MDONE && worker_run) pthread_cond_wait(&mgcv, &mgmx); // (woken when some are taken, not looking every 5 ms)
   mdone[nmdone++] = *d;
-  mg_on = -1;
   pthread_mutex_unlock(&mgmx);
-}
-static const char *const MG_UA[] = {"User-Agent: LewdVaultVita/1.0 (PS Vita)", NULL};
-// (off: isn't wanted any more once it's 1, or NULL)
-static int mg_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max, volatile int *off, const char **err) {
-  LvReq rq = {.headers = MG_UA};
-  return lv_http_req(h, url, &rq, b, n, max, off, err);
 }
 // (a list of books, of chapters or of pages: asked for again by itself, web.c's list_ask, as long as nothing else waits
 //  for this thread. rq: more than a plain GET, or NULL)
@@ -168,6 +159,7 @@ static int mg_next(PicAsk *a) {
     a->kind = j->kind; a->a = j->a; a->b = j->b; a->c = j->moved; a->gen = j->gen;
     a->w = j->kind == MJ_COVER ? MG_CW + 2 * CARD_GROW : j->kind == MJ_PCOVER ? PC_W : MG_BIG_W;
     a->h = j->kind == MJ_COVER ? MG_CH + 2 * CARD_GROW : j->kind == MJ_PCOVER ? PC_H : MG_BIG_H;
+    if (j->kind == MJ_LOW) { a->h = 352; a->shape = 2; a->least = 100; a->most = 520; }
     got = 1;
   }
   pthread_mutex_unlock(&mgmx);
@@ -184,7 +176,7 @@ static void mg_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_unlock(&mgmx);
   free(px->rgba);
 }
-static int mg_wanted(const PicAsk *a) { return a->gen == mg_gen; }
+static int mg_wanted(const PicAsk *a) { return a->gen == mg_gen && (a->kind != MJ_LOW || a->b == mg_seq); }
 // (a source's first list on its way: mg_first, whose; -1, none. Its number in pics_from: after the Browser's)
 static volatile int mg_first = -1;
 static int mg_warm(int me, char *url, size_t cap) {
@@ -196,128 +188,6 @@ static int mg_warm(int me, char *url, size_t cap) {
 }
 static const LvReq MG_ASK = {.headers = MG_UA};
 static const NetPics mg_pics = {.next = mg_next, .here = mg_here, .wanted = mg_wanted, .warm = mg_warm, .rq = &MG_ASK};
-// A page's picture. E-Hentai: the picture page first, for the picture's address; a picture server
-// that doesn't answer: the page again, asking for another server (its "reload"), twice at most.
-// Stops as soon as *off is 1.
-// ----- a webtoon's strip (700 x 23000, a chapter in three or four): cut into page-sized bands once,
-//       top to bottom, each kept as a small JPEG; the reader and Save ask for one band at a time -----
-typedef struct { char url[640]; int nb; uint8_t **jpg; size_t *len; } Strip;
-static Strip strips[2];   // (the last two strips cut: a chapter's pages go strip by strip)
-static int strip_next;
-static pthread_mutex_t strip_mx = PTHREAD_MUTEX_INITIALIZER;     // (the two above)
-static pthread_mutex_t strip_cut_mx = PTHREAD_MUTEX_INITIALIZER; // (one strip cut at a time: the most memory it takes)
-// (how the cutting has gone: the test kit's report)
-static struct { int cuts; float ms, ms_max; unsigned store_kb; } strip_stats;
-#ifdef LV_TESTKIT
-static void strip_stats_reset(void) { memset(&strip_stats, 0, sizeof strip_stats); }
-#endif
-static void strip_free(Strip *s) {
-  for (int k = 0; k < s->nb && s->jpg; k++) free(s->jpg[k]);
-  free(s->jpg); free(s->len);
-  memset(s, 0, sizeof *s);
-}
-// band k of a strip cut already: 1 copied, -1 the strip's here without it, 0 not cut
-static int strip_copy(const char *url, int k, uint8_t **b, size_t *n) {
-  int r = 0;
-  pthread_mutex_lock(&strip_mx);
-  for (int i = 0; i < 2 && !r; i++) {
-    Strip *s = &strips[i];
-    if (!s->jpg || strcmp(s->url, url)) continue;
-    r = -1;
-    if (k < s->nb && s->jpg[k] && (*b = malloc(s->len[k]))) { memcpy(*b, s->jpg[k], s->len[k]); *n = s->len[k]; r = 1; }
-  }
-  pthread_mutex_unlock(&strip_mx);
-  return r;
-}
-static int strip_band(void *ctx, int k, LvPixels *px) {
-  Strip *s = ctx;
-  if (k < s->nb) s->jpg[k] = lv_encode_jpeg(px, 90, &s->len[k]);
-  free(px->rgba);
-  return k + 1 >= s->nb;
-}
-static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total, volatile int *off, uint8_t **b, size_t *n, const char **err) {
-  int r = strip_copy(url, k, b, n);
-  if (r) return r > 0;
-  pthread_mutex_lock(&strip_cut_mx);
-  r = strip_copy(url, k, b, n); // (cut while this waited: the other thread asked for the same strip)
-  if (r) { pthread_mutex_unlock(&strip_cut_mx); return r > 0; }
-  uint8_t *raw = NULL; size_t rn = 0;
-  int iw = 0, ih = 0;
-  if (mg_get(h, url, &raw, &rn, 24u << 20, off, err) != 200 || !lv_image_size(raw, rn, &iw, &ih) || iw < 1 || ih < 1) {
-    free(raw); pthread_mutex_unlock(&strip_cut_mx); return 0;
-  }
-  // (cut a few bands at a time: never the whole strip's pixels; a progressive JPEG's coefficients
-  //  kept compressed, ~a quarter of a byte a pixel, image.c)
-  if (!heap_room((size_t)iw * ih / 2 + (12u << 20))) {
-    free(raw); pthread_mutex_unlock(&strip_cut_mx); *err = "Not enough memory for this strip"; return 0;
-  }
-  // (the bands as the page measured them, in the file's own rows)
-  int br = total > 0 ? (int)(((long long)rows * ih + total - 1) / total) : rows;
-  if (br < 16) br = 16;
-  Strip s;
-  memset(&s, 0, sizeof s);
-  snprintf(s.url, sizeof s.url, "%s", url);
-  s.nb = (ih + br - 1) / br;
-  s.jpg = calloc(s.nb, sizeof *s.jpg);
-  s.len = calloc(s.nb, sizeof *s.len);
-  uint64_t cut0 = sceKernelGetProcessTimeWide();
-  int got = s.jpg && s.len ? lv_decode_bands(raw, rn, br, W, strip_band, &s) : -1;
-  free(raw);
-  {
-    float ms = (sceKernelGetProcessTimeWide() - cut0) / 1000.0f;
-    unsigned kb = (unsigned)(lv_jpeg_store_peak() >> 10);
-    strip_stats.cuts++; strip_stats.ms += ms; if (ms > strip_stats.ms_max) strip_stats.ms_max = ms;
-    if (kb > strip_stats.store_kb) strip_stats.store_kb = kb;
-  }
-  LOG("strip %s: %dx%d, %d bands of %d rows -> %d (coefficients held %u KB)\n", url, iw, ih, s.nb, br, got, strip_stats.store_kb);
-  if (got <= 0) { strip_free(&s); pthread_mutex_unlock(&strip_cut_mx); *err = "This strip couldn't be read"; return 0; }
-  pthread_mutex_lock(&strip_mx);
-  strip_free(&strips[strip_next]);
-  strips[strip_next] = s;
-  strip_next ^= 1;
-  pthread_mutex_unlock(&strip_mx);
-  pthread_mutex_unlock(&strip_cut_mx);
-  return strip_copy(url, k, b, n) > 0;
-}
-
-static int mg_fetch_page(LvHttp *h, int src, const char *url, volatile int *off, uint8_t **b, size_t *n, const char **err) {
-  *b = NULL; *n = 0;
-  {
-    char base[700];
-    int bk, brows, btot;
-    if (lv_band_of(url, base, sizeof base, &bk, &brows, &btot)) return mg_fetch_band(h, base, bk, brows, btot, off, b, n, err);
-  }
-  if (src != MS_EHENTAI) {
-    if (mg_get(h, url, b, n, 16u << 20, off, err) == 200) return 1;
-    // (a gallery site's page that isn't the kind its thumbnail was: the others tried)
-    if (LV_MSRC[src].family != MF_GALLERY || (off && *off)) return 0;
-    static const char *const EXT[] = {"webp", "jpg", "png", "gif"};
-    char alt[700];
-    const char *dot = strrchr(url, '.');
-    if (!dot) return 0;
-    for (int k = 0; k < 4 && !(off && *off); k++) {
-      if (!strcmp(dot + 1, EXT[k])) continue;
-      free(*b); *b = NULL;
-      snprintf(alt, sizeof alt, "%.*s.%s", (int)(dot - url), url, EXT[k]);
-      if (mg_get(h, alt, b, n, 16u << 20, off, err) == 200) return 1;
-    }
-    return 0;
-  }
-  char img[600], page_url[700];
-  snprintf(page_url, sizeof page_url, "%s", url);
-  for (int attempt = 0; attempt < 3 && !(off && *off); attempt++) {
-    img[0] = 0;
-    char nl[64] = "";
-    if (mg_get(h, page_url, b, n, 1u << 20, off, err) == 200) { lv_eh_parse_page((char *)*b, img, sizeof img); lv_eh_parse_reload((char *)*b, nl, sizeof nl); }
-    free(*b); *b = NULL;
-    if (img[0] && mg_get(h, img, b, n, 16u << 20, off, err) == 200) return 1;
-    free(*b); *b = NULL;
-    if (!nl[0]) break;
-    snprintf(page_url, sizeof page_url, "%s%snl=%s", url, strchr(url, '?') ? "&" : "?", nl);
-  }
-  return 0;
-}
-
 static void *mg_main(void *arg) {
   (void)arg;
   pin_to_core(2);
@@ -326,16 +196,14 @@ static void *mg_main(void *arg) {
     pthread_mutex_lock(&mgmx);
     while (worker_run && !nmjobs) pthread_cond_wait(&mgcv, &mgmx);
     if (!worker_run) { pthread_mutex_unlock(&mgmx); break; }
-    // newest first (the reader's page before the rest)
-    MJob j = mjobs[--nmjobs];
-    for (int k = nmjobs - 1; k >= 0; k--) if (mjobs[k].kind == MJ_PAGE && j.kind != MJ_PAGE) { MJob t = mjobs[k]; mjobs[k] = j; j = t; break; }
-    mg_on = j.kind == MJ_PAGE && !j.fine && j.gen == mg_gen ? j.a : -1; mg_on_b = j.b; mg_on_seq = j.seq; mg_on_kind = j.kind;
+    MJob j = mjobs[--nmjobs]; // (the newest first)
+    mg_on_kind = j.kind;
     mg_off = 0;
     pthread_mutex_unlock(&mgmx);
     if (j.gen != mg_gen) continue;
     MDone d;
     memset(&d, 0, sizeof d);
-    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen; d.moved = j.moved; d.seq = j.seq; d.fine = j.fine;
+    d.kind = j.kind; d.a = j.a; d.b = j.b; d.gen = j.gen; d.moved = j.moved; d.seq = j.seq;
     uint8_t *b = NULL;
     size_t n = 0;
     const char *err = NULL;
@@ -403,7 +271,7 @@ static void *mg_main(void *arg) {
         }
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The chapters couldn't be read");
         break;
-      case MJ_PAGES:
+      case MJ_PAGES: case MJ_AHEAD:
         st = mg_ask(h, j.url, NULL, &b, &n, 8u << 20, j.gen, &err);
         if (st == 200 && j.src == MS_MANGADEX) d.n = lv_md_parse_pages((char *)b, n, &d.urls);
         else if (st == 200 && LV_MSRC[j.src].family == MF_GALLERY) d.n = lv_ms_parse_gallery(j.src, (char *)b, &d.urls);
@@ -419,45 +287,13 @@ static void *mg_main(void *arg) {
         else d.n = -1;
         if (d.n == -2) { d.n = -1; err = "Not shown here: tagged as something never shown"; }
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The pages couldn't be read");
+        else if (LV_MSRC[j.src].family == MF_GALLERY) lv_ms_small_end((char *)b, d.err, 8); // (how its small pictures' addresses end)
         break;
-      case MJ_PAGE: {
-        // (the last eight pages' files kept in memory, 20 MB of them at most: turning back, or on to one fetched
-        //  ahead, needs no download. Memory short: none fetched ahead only to be thrown away)
-        static struct { char url[300]; uint8_t *b; size_t n; } pc[8]; static int pc_next;
-        int got_img = 0;
-        for (int c = 0; c < 8 && !got_img; c++) if (pc[c].b && !strncmp(pc[c].url, j.url, sizeof pc[c].url - 1)) { if (j.b & PG_AHEAD) break; b = malloc(pc[c].n); if (b) { memcpy(b, pc[c].b, pc[c].n); n = pc[c].n; got_img = 1; } }
-        if (!got_img && (!(j.b & PG_AHEAD) || heap_room(32u << 20))) {
-          const uint64_t since = sceKernelGetProcessTimeWide();
-          got_img = mg_fetch_page(h, j.src, j.url, &mg_off, &b, &n, &err);
-          if (got_img) load_took(LD_COMIC, since);
-          if (got_img && n < (8u << 20) && heap_room(n + (24u << 20))) {
-            int c = pc_next; pc_next = (pc_next + 1) % 8;
-            free(pc[c].b); pc[c].b = NULL;
-            size_t all = n;
-            for (int i = 0; i < 8; i++) if (pc[i].b) all += pc[i].n;
-            for (int i = 1; i < 8 && all > (20u << 20); i++) { int o = (c + i) % 8; if (pc[o].b) { all -= pc[o].n; free(pc[o].b); pc[o].b = NULL; } } // (the oldest first)
-            pc[c].b = malloc(n);
-            if (pc[c].b) { memcpy(pc[c].b, b, n); pc[c].n = n; snprintf(pc[c].url, sizeof pc[c].url, "%s", j.url); }
-          }
-        }
-        if (got_img && !(j.b & PG_AHEAD)) {
-          // (as big as it's shown, however it's read: rd_box; or as big as asked for, zoomed in)
-          int iw = 0, ih = 0, bw = j.w, bh = j.h;
-          float tall = lv_image_size(b, n, &iw, &ih) && iw > 0 ? (float)ih / iw : 0;
-          d.total = iw;
-          if (!j.fine) rd_box(j.b, tall, &bw, &bh);
-          if (!heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (keeping the heap under 95%)
-          if (lv_decode(b, n, bw, bh, &d.px) != 0) d.px.rgba = NULL;
-        }
-        if (!d.px.rgba) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "This page couldn't be loaded");
-        break;
-      }
     }
     free(b);
     if (j.gen == mg_gen && !mg_off) mg_done(&d);
     else { // (nobody waits for it now)
       free(d.px.rgba); free(d.books); free(d.ch); lv_strings_free(d.urls, d.n);
-      pthread_mutex_lock(&mgmx); mg_on = -1; pthread_mutex_unlock(&mgmx);
     }
   }
   lv_http_free(h);
@@ -506,41 +342,42 @@ static const char *pic_ext(const uint8_t *b, size_t n) {
   if (n >= 6 && !memcmp(b, "GIF8", 4)) return "gif";
   return NULL;
 }
-// (its pages' files, one after another on a thread of their own: the next one comes while one is made into its
-//  thumbnail and written. No further: two of them in memory at most)
-typedef struct {
-  LvHttp *h;
-  int src, n, on;
+// (its pages' files, some at once, each on a thread of its own: they come while one is made into its thumbnail and
+//  written. MS_AHEAD of them in memory at most; one at a time while a video's watched, the page that's read is still
+//  coming or memory's short)
+enum { MS_FEEDERS = 3, MS_AHEAD = 5 };
+typedef struct MsFeed_ {
+  int src, n, on;       // (on: so many threads)
   char **urls;
-  pthread_t t;
+  struct MsFeeder { struct MsFeed_ *f; LvHttp *h; pthread_t t; } by[MS_FEEDERS]; // (the first one's h is the caller's)
   pthread_mutex_t mx;
   pthread_cond_t cv;
-  volatile int off; // (no more are wanted)
-  int here, ok;     // (one waits to be taken; and it's a picture)
-  uint8_t *b;
-  size_t len;
+  volatile int off;     // (no more are wanted)
+  int next, taken;      // (the page to be fetched next; the one to be taken next)
+  struct { int here, ok; uint8_t *b; size_t len; } page[MS_AHEAD]; // (page k's place: k % MS_AHEAD. ok: it's a picture)
 } MsFeed;
 // (before a save's request: without Wi-Fi it's waited for, two minutes at most, as a video's save does; after that long
 //  without, not again for each page left. And what may be over in a moment is tried again 1, 2 and 4 seconds later; once
 //  three in a row never came just once more, and after six the site's taken for gone: nothing more is asked for)
-static int ms_gone, ms_miss; // (the saving thread's, and its feed's while that runs: one of them asks at a time)
+static volatile int ms_gone, ms_miss;
 static int ms_again(int soon, int t, volatile int *off) { // (soon: what went wrong may be over in a moment; t: tried so far. 1: try, or try again)
-  if (ms_miss > 5 || (t && (t > 3 || ((!soon || ms_miss > 2) && t > 1)))) return 0; // (not a passing thing: once more)
+  const int miss = flag_get(ms_miss);
+  if (miss > 5 || (t && (t > 3 || ((!soon || miss > 2) && t > 1)))) return 0; // (not a passing thing: once more)
   for (int w = t && soon ? 5 << t : 0; w > 0 && !*off && worker_run; w--) sceKernelDelayThread(100000);
-  for (int w = 0; !lv_net_online() && !*off && worker_run; w++) { if (ms_gone || w == 1200) { ms_gone = 1; return 0; } sceKernelDelayThread(100000); }
+  for (int w = 0; !lv_net_online() && !*off && worker_run; w++) { if (flag_get(ms_gone) || w == 1200) { flag_set(ms_gone, 1); return 0; } sceKernelDelayThread(100000); }
   return !*off && worker_run;
 }
-static int ms_fetch(const MsFeed *f, int k, volatile int *off, uint8_t **b, size_t *n) {
+static int ms_fetch(MsFeed *f, LvHttp *by, int k, uint8_t **b, size_t *n) {
   const char *err = NULL;
   int ok = 0, soon = 0, w = 0, h = 0, t = 0;
   *b = NULL; *n = 0;
-  for (; !ok && ms_again(soon, t, off); t++) {
+  for (; !ok && ms_again(soon, t, &f->off); t++) {
     free(*b);
-    ok = mg_fetch_page(f->h, f->src, f->urls[k], off, b, n, &err);
-    soon = ok || lv_http_passing(f->h);
+    ok = mg_fetch_page(by, f->src, f->urls[k], &f->off, b, n, &err);
+    soon = ok || lv_http_passing(by);
     ok = ok && pic_ext(*b, *n) && lv_image_size(*b, *n, &w, &h); // (a page of the site's in its place: it has a moment, too)
   }
-  if (t) ms_miss = ok || !soon ? 0 : ms_miss + 1;
+  if (t) flag_set(ms_miss, ok || !soon ? 0 : flag_get(ms_miss) + 1);
   return ok;
 }
 static int ms_get(LvHttp *h, const char *url, uint8_t **b, size_t *n) { // (a list of pages: 1, or 0)
@@ -549,55 +386,73 @@ static int ms_get(LvHttp *h, const char *url, uint8_t **b, size_t *n) { // (a li
   int ok = 0, t = 0;
   *b = NULL; *n = 0;
   for (; !ok && ms_again(lv_http_passing(h), t, &off); t++) { free(*b); ok = mg_get(h, url, b, n, 8u << 20, NULL, &err) == 200; }
-  if (t) ms_miss = ok || !lv_http_passing(h) ? 0 : ms_miss + 1;
+  if (t) flag_set(ms_miss, ok || !lv_http_passing(h) ? 0 : flag_get(ms_miss) + 1);
   return ok;
 }
 static void *ms_feed_main(void *arg) {
-  MsFeed *f = arg;
+  struct MsFeeder *me = arg;
+  MsFeed *f = me->f;
   pin_to_core(2);
-  for (int k = 0; k < f->n && !f->off; k++) {
+  pthread_mutex_lock(&f->mx);
+  while (!f->off && f->next < f->n) {
+    if (f->next >= f->taken + MS_AHEAD) { pthread_cond_wait(&f->cv, &f->mx); continue; }
+    if (f->next > f->taken && (lv_net_watching || flag_get(pg_waited) || !heap_room(24u << 20))) { // (a moment)
+      pthread_mutex_unlock(&f->mx);
+      sceKernelDelayThread(100000);
+      pthread_mutex_lock(&f->mx);
+      continue;
+    }
+    const int k = f->next++, at = k % MS_AHEAD;
+    pthread_mutex_unlock(&f->mx);
     uint8_t *b;
     size_t n;
-    const int ok = ms_fetch(f, k, &f->off, &b, &n);
+    const int ok = ms_fetch(f, me->h, k, &b, &n);
     pthread_mutex_lock(&f->mx);
-    f->b = b; f->len = n; f->ok = ok; f->here = 1;
+    f->page[at].b = b; f->page[at].len = n; f->page[at].ok = ok; f->page[at].here = 1;
     pthread_cond_broadcast(&f->cv);
-    while (f->here && !f->off) pthread_cond_wait(&f->cv, &f->mx);
-    pthread_mutex_unlock(&f->mx);
   }
+  pthread_mutex_unlock(&f->mx);
   return NULL;
 }
 static void ms_feed_begin(MsFeed *f, LvHttp *h, int src, char **urls, int n) {
   memset(f, 0, sizeof *f);
-  f->h = h; f->src = src; f->urls = urls; f->n = n;
+  f->src = src; f->urls = urls; f->n = n;
+  f->by[0].h = h;
   pthread_mutex_init(&f->mx, NULL);
   pthread_cond_init(&f->cv, NULL);
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 256 * 1024);
-  f->on = n > 1 && pthread_create(&f->t, &at, ms_feed_main, f) == 0;
+  const int most = LV_MSRC[src].family == MF_EHENTAI ? 1 : MS_FEEDERS; // (it doesn't like more)
+  for (int k = 0; k < most && k < n && n > 1; k++) {
+    struct MsFeeder *w = &f->by[k];
+    w->f = f;
+    if (k) { w->h = lv_http_new(); lv_http_set_later(w->h, 1); }
+    if (!w->h || pthread_create(&w->t, &at, ms_feed_main, w) != 0) { if (k) { lv_http_free(w->h); w->h = NULL; } break; }
+    f->on++;
+  }
   pthread_attr_destroy(&at);
 }
 static int ms_feed_next(MsFeed *f, int k, uint8_t **b, size_t *n) { // (page k: 1 and its file. In their order, each once)
-  if (!f->on) return ms_fetch(f, k, &f->off, b, n);
+  if (!f->on) return ms_fetch(f, f->by[0].h, k, b, n);
+  const int at = k % MS_AHEAD;
   pthread_mutex_lock(&f->mx);
-  while (!f->here) pthread_cond_wait(&f->cv, &f->mx);
-  *b = f->b; *n = f->len;
-  const int ok = f->ok;
-  f->b = NULL; f->here = 0;
+  while (!f->page[at].here) pthread_cond_wait(&f->cv, &f->mx);
+  *b = f->page[at].b; *n = f->page[at].len;
+  const int ok = f->page[at].ok;
+  f->page[at].b = NULL; f->page[at].here = 0;
+  f->taken = k + 1;
   pthread_cond_broadcast(&f->cv);
   pthread_mutex_unlock(&f->mx);
   return ok;
 }
 static void ms_feed_end(MsFeed *f) {
-  if (f->on) {
-    pthread_mutex_lock(&f->mx);
-    f->off = 1;
-    pthread_cond_broadcast(&f->cv);
-    pthread_mutex_unlock(&f->mx);
-    pthread_join(f->t, NULL);
-  }
-  free(f->b);
+  pthread_mutex_lock(&f->mx);
+  flag_set(f->off, 1);
+  pthread_cond_broadcast(&f->cv);
+  pthread_mutex_unlock(&f->mx);
+  for (int k = 0; k < f->on; k++) { pthread_join(f->by[k].t, NULL); if (k) lv_http_free(f->by[k].h); }
+  for (int k = 0; k < MS_AHEAD; k++) free(f->page[k].b);
   pthread_mutex_destroy(&f->mx);
   pthread_cond_destroy(&f->cv);
 }
@@ -917,8 +772,9 @@ static void mg_start_thread(void) {
 
 // ---------- the lists ----------
 static int mg_look = 1; // (the pages wanted looked over on the next frame; 2: a chapter just begun)
+static uint64_t mg_pages_at; // (when the list of them came)
 static void mg_drop_pages(void) {
-  for (int k = 0; k < MG_KEPT; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  for (int k = 0; k < PG_KEPT; k++) { release_tex(mg.ptex[k]); mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
   if (!mg_look) mg_look = 1;
 }
 static void mg_drop_textures(void) {
@@ -990,23 +846,70 @@ static void manga_open(int src) {
 }
 static struct { Stage s; int page, how, fine; } mg_in; // (a page on its way into its texture, a slice a frame)
 static struct { int page, tries; uint64_t at; char err[120]; } mg_bad[4]; // (the pages that couldn't be had: tried again later)
-static void mg_free_pages(void) {
+static struct { int page, w, h, ask; } mg_fine; // (the page zoomed in on, asked for again as big as that: vfine's)
+// ----- lists of pages asked for before they're needed (a book's own while its page is looked at, the next chapter's
+//       towards the end of this one), and the last ones read, for when they're opened again -----
+typedef struct { char url[600], small[8]; char **urls; int n, parts, gen, state; uint64_t at; } MList; // (state: 0 none, 1 asked for, 2 here, 3 not to be had for now. parts: of how many of its gallery pages, E-Hentai)
+static MList mg_lists[3];
+static void mg_list_drop(MList *l) { lv_strings_free(l->urls, l->n); memset(l, 0, sizeof *l); }
+static int mg_list_ok(const MList *l) { // (a site's addresses run out: ten minutes. A bad one: ten seconds)
+  const uint64_t age = sceKernelGetProcessTimeWide() - l->at;
+  return l->state == 1 ? l->gen == mg_gen && age < 60000000 : l->state == 2 ? age < 600000000 : l->state == 3 && age < 10000000;
+}
+static MList *mg_list_of(const char *url) {
+  for (int k = 0; k < 3; k++) if (mg_lists[k].state && !strcmp(mg_lists[k].url, url)) { if (mg_list_ok(&mg_lists[k])) return &mg_lists[k]; mg_list_drop(&mg_lists[k]); }
+  return NULL;
+}
+static MList *mg_list_room(void) { // (the oldest goes, not one that's on its way)
+  MList *l = NULL;
+  for (int k = 0; k < 3; k++) if (!(mg_lists[k].state == 1 && mg_list_ok(&mg_lists[k])) && (!l || (l->state && (!mg_lists[k].state || mg_lists[k].at < l->at)))) l = &mg_lists[k];
+  if (l) mg_list_drop(l);
+  return l;
+}
+// ----- the pages' small pictures (the gallery sites have them), shown until the pages themselves are here -----
+enum { MG_LOWS = 12 };
+static struct { int page, state; vita2d_texture *t; } mg_lows[MG_LOWS]; // (page k's place: k % MG_LOWS. state: 0 none, 1 asked for, 2 here, 3 there's none)
+static vita2d_texture *mg_rd_low(int k) { return k >= 0 && mg_lows[k % MG_LOWS].page == k ? mg_lows[k % MG_LOWS].t : NULL; }
+static void mg_low_drop(void) { for (int k = 0; k < MG_LOWS; k++) { release_tex(mg_lows[k].t); mg_lows[k].t = NULL; mg_lows[k].state = 0; mg_lows[k].page = -1; } }
+static void mg_low_ask(int page) {
+  if (!mg.small[0] || page < 0 || page >= mg.npages) return;
+  const int k = page % MG_LOWS;
+  if (mg_lows[k].page == page && mg_lows[k].state) return;
+  release_tex(mg_lows[k].t);
+  mg_lows[k].t = NULL; mg_lows[k].page = page; mg_lows[k].state = 1;
+  char url[600];
+  const char *dot = strrchr(mg.pages[page], '.');
+  if (!dot || (size_t)(dot - mg.pages[page]) + 12 > sizeof url) { mg_lows[k].state = 3; return; }
+  snprintf(url, sizeof url, "%.*st.%s", (int)(dot - mg.pages[page]), mg.pages[page], mg.small);
+  mg_push(MJ_LOW, page, mg_seq, url);
+}
+static void mg_free_pages(int on) { // (on: into another one, whose files may be on their way already)
   pthread_mutex_lock(&mgmx);
   mg_seq++;
-  if (mg_on_kind == MJ_PAGE || mg_on_kind == MJ_PAGES) mg_off = 1;
+  if (mg_on_kind == MJ_PAGES) mg_off = 1;
   int n = 0;
-  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_PAGE && mjobs[k].kind != MJ_PAGES) mjobs[n++] = mjobs[k];
+  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_PAGES) mjobs[n++] = mjobs[k];
   nmjobs = n;
+  n = 0;
+  for (int k = 0; k < nmcov; k++) if (mcov[k].kind != MJ_LOW) mcov[n++] = mcov[k];
+  nmcov = n;
   pthread_mutex_unlock(&mgmx);
+  if (!on) pg_want(NULL, 0, 0);
   stage_drop(&mg_in.s);
   fine_drop(&vfine);
-  lv_strings_free(mg.pages, mg.npages);
+  mg_fine.ask = 0;
+  MList *l = mg.npages && mg.list_url[0] && !mg_list_of(mg.list_url) ? mg_list_room() : NULL;
+  if (l) { // (kept for a while: opened again, it's there at once)
+    snprintf(l->url, sizeof l->url, "%s", mg.list_url); snprintf(l->small, sizeof l->small, "%s", mg.small);
+    l->urls = mg.pages; l->n = mg.npages; l->parts = mg.gallery_p; l->state = 2; l->at = mg_pages_at;
+  } else lv_strings_free(mg.pages, mg.npages);
   mg.pages = NULL;
   free(mg.pinfo); mg.pinfo = NULL;
-  mg.npages = 0;
+  mg.npages = 0; mg.small[0] = mg.list_url[0] = 0;
   mg.tall = 0;
   memset(mg_bad, 0, sizeof mg_bad);
   mg_drop_pages();
+  mg_low_drop();
   mg_look = 2;
 }
 static void mg_ask_chapters(int k) { // (the open book's)
@@ -1031,30 +934,95 @@ static void mg_open_book(int k) {
   mg_ask_chapters(k);
   screen = S_BOOK;
 }
+static int mg_dir = 1; // (which way the pages are turned: +1, -1)
+static void mg_ahead_stop(void) { // (another one's wanted now: those asked for ahead are let go of)
+  pthread_mutex_lock(&mgmx);
+  int n = 0;
+  for (int k = 0; k < nmjobs; k++) if (mjobs[k].kind != MJ_AHEAD) mjobs[n++] = mjobs[k];
+  nmjobs = n;
+  if (mg_on_kind == MJ_AHEAD) mg_off = 1;
+  pthread_mutex_unlock(&mgmx);
+  for (int k = 0; k < 3; k++) if (mg_lists[k].state == 1) mg_list_drop(&mg_lists[k]);
+}
+static void msave_start(void);
+// (a list of pages, come: the reader's. E-Hentai: a gallery page adds its share of the picture pages)
+static void mg_pages_come(char **urls, int n, const char *small) {
+  mg.pages_loading = 0;
+  char **np = realloc(mg.pages, (mg.npages + n) * sizeof *np);
+  if (np) mg.pages = np;
+  void *ni = np ? realloc(mg.pinfo, (mg.npages + n) * sizeof *mg.pinfo) : NULL;
+  if (ni) {
+    mg.pinfo = ni; memset(mg.pinfo + mg.npages, 0, n * sizeof *mg.pinfo);
+    memcpy(mg.pages + mg.npages, urls, n * sizeof *np); mg.npages += n; free(urls);
+    mg.gallery_p++;
+    snprintf(mg.small, sizeof mg.small, "%s", small);
+  } else { lv_strings_free(urls, n); snprintf(mg.err, sizeof mg.err, NO_MEMORY); }
+  if (!mg_look) mg_look = 1;
+  // (opened to be made available offline: saved now there's a list of pages)
+  if (mg_offline_pending && mg.npages) { mg_offline_pending = 0; msave_from_book = 1; msave_start(); }
+}
+// Where a chapter's list of pages is (or the book's, when it has none); how many there are, 0 not said yet
+static int mg_pages_url(int chapter, char *url, size_t cap) {
+  const LvMSrc *ms = &LV_MSRC[mg.src];
+  if (mg.src == MS_MANGADEX) { lv_md_pages_url(mg.ch[chapter].id, url, cap); return mg.ch[chapter].pages; }
+  if (mg.src == MS_EHENTAI) { lv_eh_gallery_url(&mg.books[mg.book], 0, url, cap); return mg.books[mg.book].pages; }
+  // the others: a gallery's page, HentaiHand's API, a series' chapter or a single gallery's page
+  if (ms->family == MF_HHAND) snprintf(url, cap, "%s/api/comics/%s/images", ms->base, mg.books[mg.book].id);
+  else lv_ms_url(mg.src, mg_chapters(mg.src) && mg.ch && chapter < mg.nch ? mg.ch[chapter].id : mg.books[mg.book].id, url, cap);
+  return 0; // (counted when they come)
+}
+static int mg_list_take(const char *url, MList *l) { // (it's here: 1, and it's the caller's)
+  MList *at = mg_list_of(url);
+  if (!at || at->state != 2) return 0;
+  *l = *at; memset(at, 0, sizeof *at);
+  return 1;
+}
 static void mg_read(int chapter) {
   if (screen == S_BOOK && cfg.cintro && !mg_offline_pending && !msave_from_book && mg.book >= 0 && mg.book < mg.nbooks) { // (out of its cover)
     fly_end(&bfly);
     fly_out(&rfly, addr_key(mg.books[mg.book].id));
     turn_own = mg_front = 1;
   } else if (screen == S_BOOK || chapter != mg.chapter) mg_front = 0;
-  mg_free_pages();
+  char url[600];
+  const int total = mg_pages_url(chapter, url, sizeof url);
+  MList l;
+  int here = mg_list_take(url, &l);
+  mg_free_pages(here);
+  if (!here) here = mg_list_take(url, &l); // (read again: what was just let go of)
+  snprintf(mg.list_url, sizeof mg.list_url, "%s", url);
   mg.chapter = chapter;
-  mg.page = 0;
+  mg.page = 0; mg_dir = 1;
   mg.err[0] = 0;
   mg.gallery_p = 0;
   mg.pages_loading = 1;
-  char url[600];
-  if (mg.src == MS_MANGADEX) { lv_md_pages_url(mg.ch[chapter].id, url, sizeof url); mg.pages_total = mg.ch[chapter].pages; }
-  else if (mg.src == MS_EHENTAI) { lv_eh_gallery_url(&mg.books[mg.book], 0, url, sizeof url); mg.pages_total = mg.books[mg.book].pages; }
-  else {
-    // the others: a gallery's page, HentaiHand's API, a series' chapter or a single gallery's page
-    const LvMSrc *ms = &LV_MSRC[mg.src];
-    if (ms->family == MF_HHAND) snprintf(url, sizeof url, "%s/api/comics/%s/images", ms->base, mg.books[mg.book].id);
-    else lv_ms_url(mg.src, mg_chapters(mg.src) && mg.ch && chapter < mg.nch ? mg.ch[chapter].id : mg.books[mg.book].id, url, sizeof url);
-    mg.pages_total = 0; // (counted when they come)
-  }
-  mg_push(MJ_PAGES, mg.book, chapter, url);
+  mg.pages_total = total;
   screen = S_READER;
+  if (here) {
+    mg_pages_at = l.at;
+    mg.gallery_p = l.parts > 1 ? l.parts - 1 : 0;
+    mg_pages_come(l.urls, l.n, l.small);
+  } else if (!mg_list_of(url) || mg_list_of(url)->state == 3) { mg_ahead_stop(); mg_push(MJ_PAGES, mg.book, chapter, url); } // (else it's on its way: MJ_AHEAD)
+}
+// A list of pages asked for before it's needed: 1 it's here, *l
+static int mg_ahead(int chapter, MList **l) {
+  char url[600];
+  mg_pages_url(chapter, url, sizeof url);
+  if ((*l = mg_list_of(url))) return (*l)->state == 2;
+  if (!(*l = mg_list_room())) return 0;
+  snprintf((*l)->url, sizeof (*l)->url, "%s", url);
+  (*l)->state = 1; (*l)->gen = mg_gen; (*l)->at = sceKernelGetProcessTimeWide();
+  mg_push(MJ_AHEAD, (int)(*l - mg_lists), pc_hash(url), url);
+  return 0;
+}
+static void mg_file_want(PgWant *w, const char *url) { memset(w, 0, sizeof *w); w->src = mg.src; w->page = -1; snprintf(w->url, sizeof w->url, "%s", url); }
+// The book whose page is looked at, a moment after it's opened: its list of pages, and the files of the two it opens at
+static void mg_book_ahead(int chapter, int page) {
+  MList *l;
+  if (!mg_ahead(chapter, &l)) return;
+  PgWant w[2];
+  int n = 0;
+  for (int k = page < l->n ? page : 0; k < l->n && n < 2; k++) mg_file_want(&w[n++], l->urls[k]);
+  pg_want(w, n, 1); // (the one it opens at first, then the other)
 }
 // The next strip, cut ahead: while the pages of this one are read, the next one (a few pages on) is
 // downloaded and cut on a thread of its own, so turning onto it doesn't wait seconds for the cut
@@ -1098,21 +1066,28 @@ static void strip_prefetch(int page) {
     return;
   }
 }
-// Where a page is kept: 0 the one shown, 1-2 the next two, 3 the one before (two side by side: the third after); -1 nowhere.
+// Where a page is kept: 0 the one shown, then those around it (pg_around); -1: nowhere
 static int mg_two;
-static int mg_place(int page) { int d = page - mg.page; return d >= 0 && d <= 2 ? d : d == (mg_two ? 3 : -1) ? 3 : -1; }
+static const signed char *mg_around(void) { return pg_around(mg_two, mg_dir); }
+static int mg_kept(void) { return pg_kept(rd_how(LV_MSRC[mg.src].kind == MK_HWEBTOON), mg.tall); }
+static int mg_place(int page) {
+  const signed char *at = mg_around();
+  for (int k = 0, n = mg_kept(); k < n; k++) if (mg.page + at[k] == page) return k;
+  return -1;
+}
 // (another page is shown: those kept each to its place from there, the others let go)
 static void mg_replace(void) {
-  vita2d_texture *t[MG_KEPT];
-  int page[MG_KEPT], how[MG_KEPT];
+  vita2d_texture *t[PG_KEPT];
+  int page[PG_KEPT], how[PG_KEPT];
   memcpy(t, mg.ptex, sizeof t); memcpy(page, mg.ptex_page, sizeof page); memcpy(how, mg.ptex_how, sizeof how);
-  for (int k = 0; k < MG_KEPT; k++) { mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
-  for (int j = 0; j < MG_KEPT; j++) {
+  for (int k = 0; k < PG_KEPT; k++) { mg.ptex[k] = NULL; mg.ptex_page[k] = -1; }
+  for (int j = 0; j < PG_KEPT; j++) {
     int k = t[j] ? mg_place(page[j]) : -1;
     if (k < 0) release_tex(t[j]);
     else { mg.ptex[k] = t[j]; mg.ptex_page[k] = page[j]; mg.ptex_how[k] = how[j]; }
   }
 }
+static vita2d_texture *mg_rd_full(int k) { const int p = mg_place(k); return p >= 0 && mg.ptex_page[p] == k ? mg.ptex[p] : NULL; }
 static int mg_bad_of(int page) { for (int k = 0; k < 4; k++) if (mg_bad[k].tries && mg_bad[k].page == page) return k; return -1; }
 static void mg_failed(int page, const char *err) {
   int k = mg_bad_of(page);
@@ -1120,51 +1095,77 @@ static void mg_failed(int page, const char *err) {
   mg_bad[k].tries++; mg_bad[k].at = sceKernelGetProcessTimeWide();
   snprintf(mg_bad[k].err, sizeof mg_bad[k].err, "%s", err);
 }
-// (here, on its way, or it failed a moment ago: not asked for. mgmx held)
-static int mg_coming(int page, int b) {
-  int k = mg_place(page), bad = mg_bad_of(page), ahead = b == PG_AHEAD;
-  if (ahead ? mg.pinfo[page].got : k >= 0 && mg.ptex[k] && mg.ptex_page[k] == page && mg.ptex_how[k] == b) return 1;
-  if (bad >= 0 && sceKernelGetProcessTimeWide() - mg_bad[bad].at < 3000000ull << (mg_bad[bad].tries < 5 ? mg_bad[bad].tries - 1 : 4)) return 1; // (3 s, 6, 12, .. 48)
-  if (mg_in.s.t && !mg_in.fine && mg_in.page == page && (ahead || mg_in.how == b)) return 1;
-  if (mg_on == page && !mg_off && mg_on_seq == mg_seq && (ahead || mg_on_b == b)) return 1;
-  for (int j = 0; j < nmdone; j++) if (mdone[j].kind == MJ_PAGE && !mdone[j].fine && mdone[j].a == page && mdone[j].seq == mg_seq && (ahead || mdone[j].b == b)) return 1;
-  return 0;
+// (here, going into its texture, or it failed a moment ago: not asked for)
+static int mg_has(int page, int how) {
+  const int k = mg_place(page), bad = mg_bad_of(page);
+  if (k >= 0 && mg.ptex[k] && mg.ptex_page[k] == page && mg.ptex_how[k] == how) return 1;
+  if (mg_in.s.t && !mg_in.fine && mg_in.page == page && mg_in.how == how) return 1;
+  return bad >= 0 && sceKernelGetProcessTimeWide() - mg_bad[bad].at < 3000000ull << (mg_bad[bad].tries < 5 ? mg_bad[bad].tries - 1 : 4); // (3 s, 6, 12, .. 48)
 }
-// The pages wanted asked for, those not here nor coming: the one shown first, the next two, the one before, then
-// the files of the three after those. Worked out afresh each time, so one turned past isn't fetched any more.
+// The pages wanted (comic_pages.c fetches and makes them): the one shown first, then those around it, then the files of
+// those further on. Worked out afresh each time, so one turned past isn't fetched any more.
 static void mg_ask_pages(int how) {
-  const int AT[] = {0, 1, 2, mg_two ? 3 : -1, mg_two ? -1 : 3, 4, 5};
-  MJob fine = {0};
-  pthread_mutex_lock(&mgmx);
-  // (the one being fetched is none of these any more: turned past)
-  int on = mg_on < 0 || mg_on_seq != mg_seq;
-  for (int j = 0; j < 7 && !on; j++) on = AT[j] >= 0 && mg.page + AT[j] == mg_on;
-  if (!on) mg_off = 1;
-  int n = 0;
-  for (int k = 0; k < nmjobs; k++) {
-    if (mjobs[k].kind != MJ_PAGE) mjobs[n++] = mjobs[k];
-    else if (mjobs[k].fine && mjobs[k].fine == vfine.ask) fine = mjobs[k];
+  enum { FILES = 8 }; // (that many pages on)
+  static PgWant w[PG_WANTS];
+  const signed char *at = mg_around();
+  const int kept = mg_kept(), on = mg_two || how & 2 ? 2 : 1; // (on: how many are on the screen; read as a strip, the next one's top too)
+  int n = 0, shown = 0, last = mg.page;
+  memset(w, 0, sizeof w);
+  for (int k = 0; k < PG_KEPT + FILES + 1 && n < PG_WANTS - 1; k++) {
+    if (k == on && mg_fine.ask && mg_fine.ask == vfine.ask && mg_fine.page < mg.npages) { // (its file's here already: before the pages to come)
+      mg_file_want(&w[n], mg.pages[mg_fine.page]);
+      w[n].page = mg_fine.page; w[n].how = how; w[n].seq = mg_seq; w[n].pic = 1; w[n].w = mg_fine.w; w[n].h = mg_fine.h; w[n++].fine = mg_fine.ask;
+    }
+    const int pic = k < kept, p = pic ? mg.page + at[k] : last + mg_dir;
+    if (pic ? mg_dir > 0 ? p > last : p < last : 1) last = p;
+    if (p < 0 || p >= mg.npages || (p - mg.page) * mg_dir > FILES || (pic && mg_has(p, how))) continue;
+    mg_file_want(&w[n], mg.pages[p]);
+    if (pic) { w[n].page = p; w[n].how = how; w[n].seq = mg_seq; w[n].pic = 1; if (k < on && n == shown) shown++; }
+    n++;
   }
-  nmjobs = n;
-  for (int j = 6; j >= 0; j--) { // (the last one in is the first one out)
-    int p = mg.page + AT[j], b = j > 3 ? PG_AHEAD : how;
-    if (p >= 0 && p < mg.npages && !mg_coming(p, b)) mg_put(MJ_PAGE, p, b, mg.pages[p]);
+  // (near its end: the next chapter's first page)
+  MList *l;
+  if (mg_chapters(mg.src) && mg.chapter + 1 < mg.nch && mg.npages && mg.page + 5 >= mg.npages && mg.npages >= mg.pages_total && mg_ahead(mg.chapter + 1, &l) && l->n) mg_file_want(&w[n++], l->urls[0]);
+  pg_want(w, n, shown);
+  // (their small ones: the page shown's at once, the others' once it's here)
+  if (mg.small[0]) {
+    if (mg_rd_full(mg.page)) for (int d = 8; d >= -2; d--) mg_low_ask(mg.page + d * mg_dir);
+    mg_low_ask(mg.page);
   }
-  if (fine.fine && nmjobs < 32) mjobs[nmjobs++] = fine; // (its file's here already: before the pages to come)
-  pthread_cond_signal(&mgcv);
-  pthread_mutex_unlock(&mgmx);
+}
+// (a page's picture, or the word that it can't be had)
+static void mg_page_come(PgDone *d) {
+  const PgWant *w = &d->of;
+  if (!mg_look) mg_look = 1;
+  if (w->seq == mg_seq && w->page >= 0 && w->page < mg.npages && (!w->fine || w->fine == vfine.ask)) { // (else another chapter's)
+    int bad = mg_bad_of(w->page), here = d->px.rgba != NULL;
+    if (w->fine) mg_fine.ask = 0;
+    else if (here) {
+      const float tall = mg.pinfo[w->page].tall = (float)d->px.h / d->px.w;
+      if (tall > 0.9f) mg.tall = tall;
+      mg.pinfo[w->page].w = d->own < 32767 ? d->own : 32767;
+      if (bad >= 0) mg_bad[bad].tries = 0;
+    }
+    if (here && (w->fine || mg_place(w->page) >= 0)) {
+      here = stage_put(&mg_in.s, tex_raw(d->px.w, d->px.h), &d->px);
+      mg_in.page = w->page; mg_in.how = w->how; mg_in.fine = w->fine;
+    }
+    if (!here && w->fine) fine_take(&vfine, NULL);
+    else if (!here) mg_failed(w->page, d->px.rgba ? "No memory for this page" : d->err);
+  }
+  free(d->px.rgba);
 }
 static void mg_take(void) {
   if (mg_in.s.t) { // (the page shown gets more of the frame than one to come)
-    vita2d_texture *t = stage_step(&mg_in.s, sceKernelGetProcessTimeWide(), mg_in.page == mg.page && !mg_in.fine ? 4000 : 2000);
+    vita2d_texture *t = stage_step(&mg_in.s, sceKernelGetProcessTimeWide(), !mg_in.fine && (mg_in.page == mg.page || !mg_rd_full(mg.page)) ? 4000 : 2000);
     int k = mg_place(mg_in.page);
     if (t && mg_in.fine && mg_in.fine == vfine.ask) fine_take(&vfine, t);
     else if (t && (mg_in.fine || k < 0)) release_tex(t); // (turned past meanwhile)
     else if (t) { release_tex(mg.ptex[k]); mg.ptex[k] = t; mg.ptex_page[k] = mg_in.page; mg.ptex_how[k] = mg_in.how; }
   }
+  for (PgDone d; !mg_in.s.t && !frame_busy() && pg_take(&d);) mg_page_come(&d); // (a page at a time)
   if (!nmdone || !lock_now(&mgmx)) return; // (nothing come: no lock)
   int n = nmdone < 6 ? nmdone : 6;
-  for (int k = 0, page = mg_in.s.t != NULL; k < n; k++) if (mdone[k].kind == MJ_PAGE && mdone[k].px.rgba && page++) n = k; // (a page at a time)
   MDone got[16];
   memcpy(got, mdone, n * sizeof *got);
   memmove(mdone, mdone + n, (nmdone - n) * sizeof *mdone);
@@ -1250,44 +1251,29 @@ static void mg_take(void) {
         break;
       case MJ_PAGES:
         if (d->seq != mg_seq || d->a != mg.book || d->b != mg.chapter || screen != S_READER) { lv_strings_free(d->urls, d->n); break; }
-        mg.pages_loading = 0;
-        if (d->n <= 0) { snprintf(mg.err, sizeof mg.err, "%s", d->n < 0 ? d->err : "No pages"); lv_strings_free(d->urls, d->n); break; }
-        // (E-Hentai: a gallery page adds its share of the picture pages)
-        {
-          char **np = realloc(mg.pages, (mg.npages + d->n) * sizeof *np);
-          if (np) mg.pages = np;
-          void *ni = np ? realloc(mg.pinfo, (mg.npages + d->n) * sizeof *mg.pinfo) : NULL;
-          if (ni) {
-            mg.pinfo = ni; memset(mg.pinfo + mg.npages, 0, d->n * sizeof *mg.pinfo);
-            memcpy(mg.pages + mg.npages, d->urls, d->n * sizeof *np); mg.npages += d->n; free(d->urls);
-            mg.gallery_p++;
-          } else { lv_strings_free(d->urls, d->n); snprintf(mg.err, sizeof mg.err, NO_MEMORY); }
-          if (!mg_look) mg_look = 1;
-        }
-        // (opened to be made available offline: saved now there's a list of pages)
-        if (mg_offline_pending && mg.npages) { mg_offline_pending = 0; msave_from_book = 1; msave_start(); }
+        if (d->n <= 0) { mg.pages_loading = 0; snprintf(mg.err, sizeof mg.err, "%s", d->n < 0 ? d->err : "No pages"); lv_strings_free(d->urls, d->n); break; }
+        if (!mg.npages) mg_pages_at = sceKernelGetProcessTimeWide();
+        mg_pages_come(d->urls, d->n, d->err);
         break;
-      case MJ_PAGE:
-        if (!mg_look) mg_look = 1;
-        if (d->seq != mg_seq || d->a >= mg.npages) {} // (another chapter's)
-        else if (d->fine ? d->fine != vfine.ask : d->b == PG_AHEAD) { if (!d->fine) mg.pinfo[d->a].got = 1; }
-        else {
-          if (!d->fine && d->px.rgba) {
-            float tall = mg.pinfo[d->a].tall = (float)d->px.h / d->px.w;
-            if (tall > 0.9f) mg.tall = tall;
-            mg.pinfo[d->a].w = d->total < 32767 ? d->total : 32767;
-          }
-          int bad = mg_bad_of(d->a), here = d->px.rgba != NULL;
-          if (!d->fine && here && bad >= 0) mg_bad[bad].tries = 0;
-          if (here && (d->fine || mg_place(d->a) >= 0)) {
-            here = stage_put(&mg_in.s, tex_raw(d->px.w, d->px.h), &d->px);
-            mg_in.page = d->a; mg_in.how = d->b; mg_in.fine = d->fine;
-          }
-          if (!here && d->fine) fine_take(&vfine, NULL);
-          else if (!here) mg_failed(d->a, d->px.rgba ? "No memory for this page" : d->err);
+      case MJ_AHEAD: {
+        MList *l = &mg_lists[d->a];
+        if (l->state != 1 || pc_hash(l->url) != d->b) { lv_strings_free(d->urls, d->n); break; }
+        l->at = sceKernelGetProcessTimeWide();
+        l->state = d->n > 0 ? 2 : 3;
+        if (d->n > 0) { l->urls = d->urls; l->n = d->n; l->parts = 1; snprintf(l->small, sizeof l->small, "%.7s", d->err); }
+        else lv_strings_free(d->urls, d->n);
+        if (screen == S_READER && mg.pages_loading && !mg.npages && !strcmp(mg.list_url, l->url)) { // (it's waited for by now)
+          if (l->state == 3) mg_push(MJ_PAGES, mg.book, mg.chapter, mg.list_url);
+          else { mg_pages_at = l->at; memset(l, 0, sizeof *l); mg_pages_come(d->urls, d->n, d->err); }
         }
+        break;
+      }
+      case MJ_LOW: {
+        const int k = d->a % MG_LOWS;
+        if (d->b == mg_seq && mg_lows[k].page == d->a && mg_lows[k].state == 1) { mg_lows[k].t = d->px.rgba ? upload(&d->px) : NULL; mg_lows[k].state = mg_lows[k].t ? 2 : 3; }
         free(d->px.rgba);
         break;
+      }
     }
   }
 }
@@ -1757,6 +1743,15 @@ static void draw_book(void) {
     text(276 + cw + 12, listy + 22, FAINT, 13, "R");
     listy += 50;
   }
+  { // (looked at for a moment: what it opens at is on its way already)
+    static int was; static unsigned at;
+    int c = mg_chapters(mg.src) ? mg.nch && !mg.ch_loading ? mg.ch_sel : -1 : 0, page = 0;
+    if (pk >= 0 && !mg_chapters(mg.src)) page = prog[pk].page;
+    else if (pk >= 0 && c == 0) for (int i = 0; i < mg.nch; i++) if (!strcmp(mg.ch[i].id, prog[pk].chid)) { c = i; page = prog[pk].page; break; } // (none chosen yet: where it was left)
+    const int key = (c + 1) * 8192 + page;
+    if (was != key || run(mg_book_at, 20) < 1) { was = key; at = frame_no; }
+    if (c >= 0 && !page_behind && !msave_on && frame_no - at >= 12 && every(6)) mg_book_ahead(c, page);
+  }
   if (!mg_chapters(mg.src)) {
     char m[64];
     if (b->pages) snprintf(m, sizeof m, "%d pages", b->pages); else snprintf(m, sizeof m, "%s", LV_MK_NAME[LV_MSRC[mg.src].kind]);
@@ -1897,6 +1892,7 @@ static void draw_book(void) {
   }
   if (back) {
     sfx(SFX_BACK);
+    pg_want(NULL, 0, 0);
     if (rfly.phase == FLY_HOME && rfly.now.w > 1) bfly.was = rfly.now; // (not there yet: on from where it is)
     fly_end(&rfly);
     const int to = mg_book_back;
@@ -1916,24 +1912,25 @@ static void mg_turn(int d) {
   }
   if (np >= mg.npages) return; // (still coming)
   sfx(SFX_TICK);
-  mg.page = np; mg_front = 0;
+  mg.page = np; mg_front = 0; mg_dir = d < 0 ? -1 : 1;
   mg_replace();
   fine_drop(&vfine);
 }
 // The Comics tab's chapter, as the reader's pages: the page shown and those around it are kept (ptex)
-static vita2d_texture *mg_rd_tex(int k) { int p = mg_place(k); return p >= 0 && mg.ptex_page[p] == k ? mg.ptex[p] : NULL; }
-static float mg_rd_aspect(int k) { return k >= 0 && k < mg.npages && mg.pinfo[k].tall > 0 ? mg.pinfo[k].tall : mg.tall; }
+static vita2d_texture *mg_rd_tex(int k) { vita2d_texture *t = mg_rd_full(k); return t ? t : mg_rd_low(k); }
+static float mg_rd_aspect(int k) {
+  vita2d_texture *t = k >= 0 && k < mg.npages && !(mg.pinfo[k].tall > 0) ? mg_rd_low(k) : NULL; // (its small one's, else a guess)
+  return t ? vita2d_texture_get_height(t) / fmaxf(1, vita2d_texture_get_width(t)) : k >= 0 && k < mg.npages && mg.pinfo[k].tall > 0 ? mg.pinfo[k].tall : mg.tall;
+}
 static int mg_rd_own(int k) { return k >= 0 && k < mg.npages ? mg.pinfo[k].w : 0; }
 static const char *mg_rd_why(int k) { int b = mg_bad_of(k); return b >= 0 ? mg_bad[b].err : NULL; }
 static void mg_rd_finer(int k, int w, int h) {
   static int asks;
-  if (k < mg.page || k > mg.page + 1 || k >= mg.npages || !mg_rd_tex(k)) { vfine.w = 0; return; } // (itself first)
+  if (k < mg.page || k > mg.page + 1 || k >= mg.npages || !mg_rd_full(k)) { vfine.w = 0; return; } // (itself first)
   make_room((size_t)w * h * 4);
-  pthread_mutex_lock(&mgmx);
-  MJob *j = mg_put(MJ_PAGE, k, rd_how(0), mg.pages[k]);
-  if (j) { j->w = w; j->h = h; j->fine = vfine.ask = --asks; } // (below 0: never one of ask_big's)
-  pthread_cond_signal(&mgcv);
-  pthread_mutex_unlock(&mgmx);
+  vfine.ask = --asks; // (below 0: never one of ask_big's)
+  mg_fine.page = k; mg_fine.w = w; mg_fine.h = h; mg_fine.ask = vfine.ask;
+  if (!mg_look) mg_look = 1;
 }
 static void mg_rd_go(int k) { int d = k - mg.page; if (d) mg_turn(d); }
 static int mg_rd_now(void) { return mg.page; }
@@ -1964,7 +1961,7 @@ static void mg_rd_close(void) {
     turn_own = 1;
   } else fly_end(&rfly);
   mg_offline_pending = msave_from_book = 0; // (its pages wouldn't come: ○ goes back to the book, not round to them again)
-  mg_free_pages(); screen = S_BOOK;
+  mg_free_pages(0); screen = S_BOOK;
 }
 static void draw_reader(void) {
   if (rfly.phase == FLY_NONE && turn.kind == TURN_OWN) turn_stop();
@@ -1985,7 +1982,7 @@ static void draw_reader(void) {
   static unsigned gal_no; // (it couldn't be had: not asked for again at once)
   if (mg.npages && mg.err[0]) { gal_no = now_at(); mg.err[0] = 0; }
   if (gal_no && frame_no - gal_no > 600) gal_no = 0;
-  if (mg.src == MS_EHENTAI && !gal_no && !mg.pages_loading && mg.npages && mg.npages < mg.pages_total && mg.page + 6 >= mg.npages) {
+  if (mg.src == MS_EHENTAI && !gal_no && !mg.pages_loading && mg.npages && mg.npages < mg.pages_total && mg.page + 10 >= mg.npages) {
     char url[600];
     lv_eh_gallery_url(&mg.books[mg.book], mg.gallery_p, url, sizeof url);
     mg.pages_loading = 1;
@@ -2007,7 +2004,7 @@ static void draw_reader(void) {
   src.n = mg.pages_total > mg.npages ? mg.pages_total : mg.npages;
   src.guess = src.n < 1;
   if (src.guess) src.n = 1;
-  src.cur = mg.page; src.tex = mg_rd_tex; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.part = mg_rd_part; src.again = 1;
+  src.cur = mg.page; src.tex = mg_rd_tex; src.low = mg_rd_low; src.aspect = mg_rd_aspect; src.go = mg_rd_go; src.now = mg_rd_now; src.close = mg_rd_close; src.finer = mg_rd_finer; src.own = mg_rd_own; src.why = mg_rd_why; src.part = mg_rd_part; src.again = 1;
   src.fly = &rfly; src.behind = mg_behind; src.front = mg_rd_front;
   src.title = mg.book >= 0 && mg.book < mg.nbooks ? mg.books[mg.book].title : "";
   src.strip = LV_MSRC[mg.src].kind == MK_HWEBTOON; // (webtoons: one long strip, as they're made)

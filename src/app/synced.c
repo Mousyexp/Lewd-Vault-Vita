@@ -208,9 +208,9 @@ static void items_moved(const int *to, int n0) {
   quick_item = MOVED(quick_item);
   locate_item = MOVED(locate_item);
   from_cover.item = MOVED(from_cover.item); lc_out.item = MOVED(lc_out.item);
-  lc_asked = MOVED(lc_asked);
-  for (int k = 0; k < LC_KEPT; k++) lc_cache[k].item = MOVED(lc_cache[k].item);
-  for (int k = 0; k < 4; k++) lc_bad[k] = MOVED(lc_bad[k] - 1) + 1;
+  lc_in.item = MOVED(lc_in.item); lc_pre = MOVED(lc_pre);
+  for (int k = 0; k < PG_KEPT; k++) lc_cache[k].item = MOVED(lc_cache[k].item);
+  for (int k = 0; k < 8; k++) lc_bad[k] = MOVED(lc_bad[k] - 1) + 1;
   if (lmove.whose > 0) lmove.whose = MOVED(lmove.whose - 1) + 1;
   ss.qn = 0; ss_pre_k = ss_pre_for = -1; // (places in what's shown: picked anew)
   clean_moved(to, n0);

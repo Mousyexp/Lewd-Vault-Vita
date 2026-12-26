@@ -8,7 +8,7 @@ typedef struct NetPics NetPics;
 typedef struct {
   char *url;            // (malloc'd)
   int w, h;             // (as big as it's drawn: decode_exact)
-  int shape, iw, ih;    // (its own shape's wanted, whatever w x h says: as high, and as wide as that makes it. And what it was, 0: not known)
+  int shape, iw, ih;    // (its own shape's wanted, whatever w x h says: as high, and as wide as that makes it; 2: with what's at its sides. And what it was, 0: not known)
   int least, most;      // (that wide at least, and at most; 0: as clamp_aspect has it)
   int kind, a, b, c, gen; // (the page's own: which one it is)
   const NetPics *of;
@@ -166,7 +166,7 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   if (b) own_shape(p, b, n);
   const int ok = b && decode_exact(b, n, p->w, p->h, &px) == 0;
   if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
-  else if (p->iw) own_bars(p, &px);
+  else if (p->iw && p->shape == 1) own_bars(p, &px);
   char *url = p->url;
   p->url = NULL;
   np_over(p, &px);

@@ -13,6 +13,13 @@ typedef struct {
 // Fits inside max_w x max_h (never larger than the picture itself). A JPEG is made that size as it's read: however
 // big it is, it's never whole in memory. 0 on success.
 int lv_decode(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out);
+// The same of a file that's still coming, made as it does: a JPEG that can be read from its top down is a picture as
+// soon as its last bytes are in. (Any other is waited for first.) more: waits until there are more of its bytes than
+// `have`; how many there are then, or 0: it won't come. The bytes there are stay where they are.
+typedef struct { const uint8_t *data; size_t all; size_t (*more)(void *u, size_t have); void *u; } LvComing;
+int lv_decode_coming(const LvComing *c, int max_w, int max_h, LvPixels *out);
+// Whether it's worth it: 1 a JPEG that's read from its top down, 0 it isn't one, -1 not known from these bytes yet.
+int lv_jpeg_flows(const uint8_t *data, size_t n);
 // A grey PNG's pixels as they are, a byte each (the app's icons: how much of each pixel is covered).
 // malloc'd, w * h, or NULL.
 uint8_t *lv_decode_grey(const uint8_t *data, size_t n, int *w, int *h);

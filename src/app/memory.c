@@ -3,7 +3,6 @@
 
 // (which of the screen's buffers are in use: see screen_tex)
 static int scr_shown(const vita2d_texture *v) {
-  for (int k = 0; k < LC_KEPT; k++) if (lc_cache[k].t == v) return 1; // (a comic's pages: all four wanted, none taken for another)
   return v == big_tex || v == fade_tex || v == wv_tex || v == waside.t || v == lfly.tex || v == wfly.tex || v == vfine.t || v == wfine.t;
 }
 static int scr_cached(const vita2d_texture *v) { return bigc_tex[0] == v || bigc_tex[1] == v; }
@@ -41,7 +40,7 @@ static void area_release(int a) {
     case A_LIB: // (only when memory is short: the Library's thumbnails, made again as it's scrolled)
       tray_release(&lib_tray); loops_free();
       break;
-    case A_VIEWER: // (the Library's full view: the last picture, those kept either side of it, a comic's pages, and the screen buffers they're in)
+    case A_VIEWER: // (the Library's full view: the last picture, those kept either side of it, and the screen buffers they're in; a comic's pages)
       stage_drop(&big_in.s); fine_drop(&vfine);
       for (int c = 0; c < 2; c++) { release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
       release_tex(big_tex); big_tex = NULL; big_item = -1; big_lost = 1;
@@ -62,6 +61,8 @@ static void area_release(int a) {
     case A_COMICS:
       tray_release(&mg_tray);
       mg_drop_pages();
+      mg_low_drop();
+      pg_shed();
       // (the strips' bands: a few MB of the heap; not while one's being cut: never a wait for it here)
       if (pthread_mutex_trylock(&strip_cut_mx) == 0) {
         pthread_mutex_lock(&strip_mx);

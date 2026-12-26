@@ -6,6 +6,7 @@ static void lib_preview_draw(int i, float x, float y, float w, float h, int roun
 static void loops_tick(const int *seen, int n, int still); // (app/loops.c: all the videos in sight, moving)
 static void loop_draw(int i, float x, float y, float w, float h, float lift, int on);
 static int lib_preview_on(void); // (one playing, or being opened)
+static void lc_ahead(int item);      // (reader.c: the page a comic opens at, made ahead)
 // The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 
@@ -429,7 +430,9 @@ static void draw_library(void) {
     int want = -1;
     if (in.touching && !in.moved && frame_no - in.down_frame >= 2) { int k = lib_card_at(in.down_x, in.down_y); if (k >= 0 && k < nshown) want = shown[k]; }
     else if (!in.touching && sel >= 0 && sel < nshown && frame_no - lib_sel_at > 10 && fabsf(scroll_v) < 1 && !page_behind) want = shown[sel];
-    if (want >= 0 && want != big_item && big_pref_item < 0 && !selecting) big_ahead(want);
+    const int comic = want >= 0 && is_comic(want);
+    if (!page_behind) lc_ahead(comic && !selecting ? want : -1);
+    if (want >= 0 && !comic && want != big_item && big_pref_item < 0 && !selecting) big_ahead(want);
   }
   {
     static float last;

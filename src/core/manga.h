@@ -44,6 +44,8 @@ void lv_ms_list_url(int src, const char *query, int page, char *out, size_t cap)
 int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap);
 // A gallery's pages, from its page (gallery sites): -2 when its tags carry a never-shown word
 int lv_ms_parse_gallery(int src, const char *html, char ***urls);
+// How its small pictures' addresses end ("jpg": page 7's is ".../7t.jpg"); empty: it has none
+void lv_ms_small_end(const char *html, char *out, size_t cap);
 // A series' chapters, first to last, from its page (or its ajax list): -2 when its genres carry one
 int lv_ms_parse_chapters(int src, const char *html, const char *book, LvChapter *out, int cap);
 // A chapter's pictures (or a single gallery's, series sites)
