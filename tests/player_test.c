@@ -304,6 +304,7 @@ static int hw_asks(int way, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoder
 int sceAvcdecQueryDecoderMemSize(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(0, q, d); }
 int sceAvcdecQueryDecoderMemSizeNongameapp(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(1, q, d); }
 int sceAvcdecQueryDecoderMemSizeInternal(int codec, const SceAvcdecQueryDecoderInfo *q, SceAvcdecDecoderInfo *d) { return hw_asks(2, q, d); }
+static int hw_strict;    // (it goes by the level: more to look back at than that has room for, it turns down)
 static int hw_most_refs = 16; // (more to look back at than its level allows: turned down)
 static int hw_mbs; // (how many blocks of 16 x 16 its pictures have)
 static int hw_make(int way, SceAvcdecCtrl *c, const SceAvcdecQueryDecoderInfo *q) {
@@ -388,6 +389,7 @@ static int hw_decode(SceAvcdecCtrl *c, const SceAvcdecAu *au, SceAvcdecArrayPict
   const int steps = es >= avc_steps && es < avc_steps + sizeof avc_steps;
   if (steps && hw_mute) { out->numOfOutput = 0; return 0; }
   if (hw_level && hw_is_key(au) && !hw_is_four(es) && !steps && (hw_level > 0 ? es[7] > hw_level : es[7] != -hw_level)) { out->numOfOutput = 0; return (int)0x80620004; }
+  if (hw_strict && hw_is_key(au) && !hw_is_four(es) && !steps && es[7] < hw_strict) { out->numOfOutput = 0; return (int)0x80620004; }
   static int nth, was_full;
   if (hw_fulls && !was_full && ++nth % hw_fulls == 0) { was_full = 1; out->numOfOutput = 0; return (int)0x8062000A; }
   was_full = 0;

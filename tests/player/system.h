@@ -3,6 +3,7 @@
 // thread of its own; it starts at the key frame before wherever it's sent; it can't be sent anywhere while a read
 // of its is still waited for (the call stays in there meanwhile); and it says nothing of any of it.
 enum { SYS_AHEAD = 48, SYS_FRAMES = 2 };
+static int sys_dumb;      // (it takes it, reads on, and never shows a thing)
 static int sys_takes;     // (it opens what it's given)
 static int sys_exact;     // (it says it's where it was sent, not at the key frame it starts from)
 static int sys_lazy;      // (it reads nothing while it's told to stand still)
@@ -102,6 +103,7 @@ int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path) {
   avcodec_open2(sys.c, c, NULL);
   sys.fr = av_frame_alloc();
   sim_create(&sys.t, NULL, sys_main, NULL);
+  if (sys_dumb) return 0;
   sys.i.eventReplacement.eventCallback(sys.i.eventReplacement.objectPointer, SCE_AVPLAYER_STATE_READY, 0, NULL);
   sys.ready = 1;
   return 0;

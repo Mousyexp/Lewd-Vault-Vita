@@ -813,6 +813,29 @@ static void t_level(void) {
   }
   hw_level = 0; dec_us = 7000;
 }
+// (720p that says level 2.1, as some sites' trailers do, on a chip that goes by it: said to be what it needs)
+static void t_level_low(void) {
+  hw_unknown(); hw_strict = 31;
+  if (open_it("low.mov", 24, 0)) {
+    play(3);
+    CHECK(V->hw && !lv_video_failed(V) && V->has_frame, "720p of level 2.1: %s", V->hw ? "no picture" : "not in the hardware");
+    close_it();
+  }
+  hw_strict = 0;
+}
+// (the system's player takes it and never shows a thing: given up on, not waited for without an end)
+static void t_sys_dumb(void) {
+  sys_takes = sys_dumb = 1; room_was = room[1]; nshot = nheard = 0;
+  V = lv_video_open_as(media("a.mov"), NULL, NULL, 0, 1);
+  CHECK(V && !V->sw, "not in the system's player");
+  if (V) {
+    int k = 0;
+    while (k < 20 && !lv_video_failed(V)) { play(1); k++; }
+    CHECK(k >= 8 && k < 15, "nothing shown for %d s: %s", k, k < 20 ? "given up on" : "still waiting");
+    close_it();
+  }
+  sys_takes = sys_dumb = 0;
+}
 // (its own buffer full for a moment: the packet's sent again, and no picture's lost)
 static void t_full_for_now(void) {
   hw_fulls = 7;
@@ -1606,7 +1629,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
   {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
-  {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
+  {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
   {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},

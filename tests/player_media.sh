@@ -49,6 +49,7 @@ wait
 #  encoders make them: every other picture is one that nothing else is decoded from)
 f -f lavfi -i "$(pic 30 4 1920:1080)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/wide.mov" &
 f -f lavfi -i "$(pic 30 4 1080:1920)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/up.mov" &
+f -f lavfi -i "$(pic 24 6 1280:720)" -f lavfi -i "$(snd 6)" $x264 -refs 4 -level 2.1 -g 48 $pcm "$d/low.mov" & # (says far too low a level)
 f -f lavfi -i "$(pic 60 4 1920:1080)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -level 4.2 -g 120 $pcm "$d/wide60.mov" &
 wait
 f -f lavfi -i "$(pic 30 4 720:1280)" -f lavfi -i "$(snd 4)" $x264 -refs 4 -g 60 $pcm "$d/up720.mov" &

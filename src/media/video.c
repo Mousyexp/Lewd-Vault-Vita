@@ -247,7 +247,8 @@ struct LvVideo {
   Avc avc;
   const AvcAs *chip;           // (what it does)
   int avc_w16, avc_h16, avc_refs;
-  uint8_t *avc_hdr; int avc_hdr_n, avc_level, avc_nal; // (avc_level: as it was, avc_lower; 0 it's as it was)
+  int64_t av_idle;               // (the system player: since when it's had all it asked for, and shown nothing)
+  uint8_t *avc_hdr; int avc_hdr_n, avc_level, avc_nal; // (avc_level: as it was, avc_fit; 0 it's as it was)
   // (SPS and PPS with start codes; the packets' length size: 0 start codes already)
   uint8_t *avc_buf; size_t avc_cap;
   LvAvcTimes avc_t;          // (whose picture each one out of it is)
@@ -609,6 +610,12 @@ static void av_send(LvVideo *v, int64_t t) {
 static void av_step(LvVideo *v) {
   const int64_t t = now_us();
   const int coming = av_coming(v);
+  // (ten seconds with all it asked for and not one picture: it never will. It was waited
+  //  for without an end, its download long over)
+  if (!v->av_shown) {
+    if (!v->av_idle || v->starved || v->paused || flag_get(v->opening)) v->av_idle = t;
+    if (!v->failed && t - v->av_idle > 10000000) { LOG("av: no picture comes\n"); v->failed = 1; }
+  }
   if (!v->ready) return;
   if (v->av_job == 2) {
     __sync_synchronize();
@@ -1705,8 +1712,22 @@ uint32_t lv_video_room(int sys) {
 // The level a video is said to have, in what each of its key frames starts with. More than 4.1, the highest the hardware's
 // known for (1080p of 60 a second is 4.2), is said to be 4.1 where its pictures are no bigger, and made from no more of
 // the ones before, than that has them: all there's more of is pictures a second, and that's seen to (LvThin)
-static void avc_lower(LvVideo *v) {
+// And less than its pictures and those it keeps need (720p said to be 2.1, as some sites' trailers are) is said to be what
+// they do need: hardware that goes by the level has no room for them, and turns them down or shows none
+static int avc_level_for(long mbs, long kept) {
+  static const struct { int level; long most, room; } L[] = {{21, 792, 4752}, {22, 1620, 8100}, {31, 3600, 18000}, {32, 5120, 20480}, {40, 8192, 32768}};
+  for (unsigned k = 0; k < sizeof L / sizeof *L; k++) if (mbs <= L[k].most && mbs * (kept > 0 ? kept : 1) <= L[k].room) return L[k].level;
+  return 0;
+}
+static void avc_fit(LvVideo *v, int kept) {
   uint8_t *h = v->avc_hdr;
+  const int need = avc_level_for((long)v->avc_w16 * v->avc_h16 / 256, kept);
+  if (h && v->avc_hdr_n >= 9 && (h[4] & 0x1f) == 7 && h[7] >= 10 && h[7] < need && need > 21) {
+    LOG("avc: level %d.%d said to be %d.%d\n", h[7] / 10, h[7] % 10, need / 10, need % 10);
+    v->avc_level = h[7];
+    h[7] = (uint8_t)need;
+    return;
+  }
   if (!h || v->avc_hdr_n < 9 || (h[4] & 0x1f) != 7 || h[7] <= 41 || (long)v->avc_refs * v->avc_w16 * v->avc_h16 / 256 > 32768) return;
   LOG("avc: level %d.%d said to be 4.1\n", h[7] / 10, h[7] % 10);
   v->avc_level = h[7];
@@ -1737,7 +1758,7 @@ static int avc_open(LvVideo *v, const AVCodecParameters *cp) {
   int way = 0;
   while (way < AVC_WAYS && avc_by(v, way, big, refs) != 0) way++;
   if (way == AVC_WAYS) return big ? -2 : -1; // (a small one is played by the system's player then, which has the hardware too)
-  avc_lower(v);
+  avc_fit(v, said ? sps.max_num_ref_frames : 1);
   v->hd = is_hd(said && sps.matrix != 2 ? sps.matrix : (int)cp->color_space, w, h);
   v->full = (said && sps.full_range) || cp->color_range == AVCOL_RANGE_JPEG;
   // (RGBA: every frame as big as the biggest, so they fit the next video too)
