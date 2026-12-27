@@ -11,16 +11,18 @@ static pthread_cond_t shcv = PTHREAD_COND_INITIALIZER;
 static Show *shows[SHOWS_MAX];
 static volatile int nshows, shows_read, shows_on; // (shows_read: what was kept is in)
 static volatile int cat_due = 1;                  // (the catalogue's to be looked at)
-static volatile int shows_ver;                    // (one more with each answer: the cards look again)
+static volatile int shows_ver;                    // (one more with each answer, once it's there: the cards look again)
+static void shows_news(void) { flag_set(shows_ver, shows_ver + 1); } // (shmx held)
 
-static int show_find(const char *key) { for (int k = 0; k < nshows; k++) if (!strcmp(shows[k]->key, key)) return k; return -1; }
+static int show_find(const char *key) { for (int k = 0, n = flag_get(nshows); k < n; k++) if (!strcmp(shows[k]->key, key)) return k; return -1; }
 static int show_add(const char *key) { // (shmx held)
   Show *s = nshows < SHOWS_MAX && strlen(key) < sizeof s->key ? calloc(1, sizeof *s) : NULL;
   if (!s) return -1;
   strcpy(s->key, key);
-  shows[nshows] = s;
-  __sync_synchronize();
-  return nshows++;
+  const int k = nshows;
+  shows[k] = s;
+  flag_set(nshows, k + 1);
+  return k;
 }
 static void shows_wake(void) { // (the page is back on screen: those that couldn't be asked for have another go)
   pthread_mutex_lock(&shmx);
@@ -30,12 +32,12 @@ static void shows_wake(void) { // (the page is back on screen: those that couldn
   pthread_mutex_unlock(&shmx);
 }
 // What's known of the i-th, or NULL
-static const LvShow *show_at(int i) { return i >= 0 && i < nshows && !cfg.noshows && shows[i]->state == 2 && shows[i]->s.id > 0 ? &shows[i]->s : NULL; }
-static int show_never(int i) { return i >= 0 && i < nshows && shows[i]->state == 2 && shows[i]->s.id == LV_SHOW_NEVER; } // (a never-shown word among its tags)
+static const LvShow *show_at(int i) { return i >= 0 && i < nshows && !cfg.noshows && flag_get(shows[i]->state) == 2 && shows[i]->s.id > 0 ? &shows[i]->s : NULL; }
+static int show_never(int i) { return i >= 0 && i < nshows && flag_get(shows[i]->state) == 2 && shows[i]->s.id == LV_SHOW_NEVER; } // (a never-shown word among its tags)
 static const char *show_banner(int i) { const LvShow *s = show_at(i); return s && s->banner[0] && !shows[i]->nobanner ? s->banner : NULL; }
 
 // (the setting turned over: the cards look again)
-static void shows_changed(void) { pthread_mutex_lock(&shmx); shows_ver++; pthread_cond_broadcast(&shcv); pthread_mutex_unlock(&shmx); }
+static void shows_changed(void) { pthread_mutex_lock(&shmx); shows_news(); pthread_cond_broadcast(&shcv); pthread_mutex_unlock(&shmx); }
 
 static int show_today(void) { return (int)(time(NULL) / 86400); }
 static void shows_load(void) {
@@ -51,7 +53,8 @@ static void shows_load(void) {
     const int k = show_add(key);
     if (k >= 0) { shows[k]->s = s; shows[k]->day = day; shows[k]->state = 2; }
   }
-  shows_read = 1; shows_ver++;
+  flag_set(shows_read, 1);
+  shows_news();
   pthread_mutex_unlock(&shmx);
   lines_end(&l);
 }
@@ -183,10 +186,10 @@ static void *shows_main(void *arg) {
     pthread_mutex_lock(&shmx);
     for (int k = 0; k < n; k++) {
       Show *s = shows[w[k]];
-      if (known[k]) { s->s = got[k]; s->day = today; __sync_synchronize(); s->state = 2; fresh_n++; }
+      if (known[k]) { s->s = got[k]; s->day = today; flag_set(s->state, 2); fresh_n++; }
       else s->state = (s->tries += asked[k]) < 3 ? 0 : 3; // (no way through: a few times, then without)
     }
-    shows_ver++;
+    shows_news();
     pthread_mutex_unlock(&shmx);
     for (int k = 0; k < 50 && down && worker_run; k++) sceKernelDelayThread(100 * 1000);
   }
@@ -205,7 +208,7 @@ static void shows_start(void) {
 }
 // The place of a show here: asked for if it's new. -1: none; -2: not known yet, to be looked for again. The drawing thread's; it never waits
 static int show_of(const char *key) {
-  if (!shows_read) return shows_on > 0 ? -2 : -1;
+  if (!flag_get(shows_read)) return shows_on > 0 ? -2 : -1;
   int k = show_find(key);
   if (k < 0 && !lock_now(&shmx)) return -2;
   if (k < 0) { k = show_add(key); pthread_cond_broadcast(&shcv); pthread_mutex_unlock(&shmx); }

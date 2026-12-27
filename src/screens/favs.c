@@ -370,8 +370,9 @@ static void fav_play(int at, int offline) {
 // A comic favourite: its book opens (the list holds it alone), as from the Comics tab.
 static void fav_read(int at, int offline) {
   const Fav *v = &favs[at];
-  int src = MS_MANGADEX;
+  int src = v->site[0] ? -1 : MS_MANGADEX;
   for (int k = 0; k < MS_N; k++) if (!strcmp(v->site, LV_MSRC[k].name)) src = k; // (by its name, as kept)
+  if (src < 0) { sfx_nope(); say("That source isn't here any more"); return; }
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
   mg_start_thread();
   mg.src = src;

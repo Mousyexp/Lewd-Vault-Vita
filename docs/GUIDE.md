@@ -540,7 +540,6 @@ and brings it round to the app's rose and plum; it also makes the loading heart 
 logo itself at the loading screen's size, which the screen shows dark and fills from the bottom. The bubble (`icon0.png`) and the
 cover (`pic0.png`) are made from the logo by `tools/make-livearea.py`.
 
-
 The page behind the bubble (`sce_sys/livearea/contents`, drawn by `tools/make-livearea.mjs`): the picture with the
 app's name, and the big heart, which starts the app when it's tapped. It's style `ad0`, the one without a gate, so
 without the system's Start rectangle: it has one frame, 840×414 at the page's foot, and the frame's picture is the
@@ -1076,7 +1075,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/viewopt.c`, `screens/reader.c`, `screens/comic_pages.c` | Viewing options (fit, fill, original, fit width, stretch; orientation); the comic reader; its pages, fetched, read and decoded ahead |
 | `screens/slideshow.c`, `slide_bar.c` | The slideshow's sessions and plan, Continue watching; its time and controls as it runs |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
-| `screens/web.c`, `screens/own_tags.c` | The Browser's screens and threads; your own tags (picked on the save page) |
+| `screens/web.c`, `screens/own_tags.c`, `screens/browser_setup.c` | The Browser's screens and threads; your own tags (picked on the save page); what it asks at its first start |
 | `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page, which the comics share |
 | `screens/comics.c` | The Comics page's rows and sources, and a comic's page |
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |

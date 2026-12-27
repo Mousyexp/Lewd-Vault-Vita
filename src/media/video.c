@@ -689,7 +689,7 @@ static int grow_read(LvVideo *v, uint8_t *buf, int64_t pos, int n, int all) {
     if (k < 0) { v->starved = 0; return -1; }
     got += k;
     if (got == n || (got && !all) || over || (g->total > 0 && pos + got >= g->total)) break;
-    if (!v->run || g->stop || (v->quit ? *v->quit : v->opening && not_wanted) || (v->sw && v->seek_ver != v->seek_seen && !v->seek_by) || (v->seek_by && now_us() > v->seek_by)) { v->starved = 0; return -1; }
+    if (!v->run || g->stop || (v->quit ? *v->quit : flag_get(v->opening) && not_wanted) || (v->sw && v->seek_ver != v->seek_seen && !v->seek_by) || (v->seek_by && now_us() > v->seek_by)) { v->starved = 0; return -1; }
     if (k) continue;
     v->starved = 1;
     g->wait(g, pos + got, 500);
@@ -2572,7 +2572,7 @@ static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow
     if (!coming) { free(v->found); v->found = NULL; }
     if (v->found) v->duration = v->found->ms;
   }
-  if (can && (sw ? sw_open(v, way) : av_open(v)) == 0) { v->opening = 0; return v; }
+  if (can && (sw ? sw_open(v, way) : av_open(v)) == 0) { flag_set(v->opening, 0); return v; }
   LOG("video: %s didn't open in %s\n", path, sw ? "our own player" : "the system player");
   if (sw) { way->x = v->found; v->found = NULL; }
   lv_video_close(v);

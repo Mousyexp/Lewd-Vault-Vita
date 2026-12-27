@@ -473,7 +473,7 @@ static void ep_here(PicAsk *a, LvPixels *px) {
 static int ep_wanted(const PicAsk *a) {
   pthread_mutex_lock(&epmx);
   const EPic *e = &epics[a->a];
-  const int yes = e->key == (unsigned)a->c && e->st == 4 && (screen == S_VIDEOS || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && drawn_no - e->used < 240;
+  const int yes = e->key == (unsigned)a->c && e->st == 4 && (screen == S_VIDEOS || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && (int)(drawn_no - e->used) < 240; // (just drawn anew, it may be a frame ahead)
   pthread_mutex_unlock(&epmx);
   return yes;
 }
@@ -594,7 +594,7 @@ static void cat_take(void) { // (a newer one than the page has, if it's come)
   qsort(w, (size_t)n, sizeof *w, by_day);
   // (what's known already to be never shown isn't, before anything's drawn)
   int nv = 0;
-  for (int i = 0; i < nshows; i++) nv += show_never(i);
+  for (int i = 0, m = flag_get(nshows); i < m; i++) nv += show_never(i);
   for (int k = 0; k < n && nv; k++) { char key[96]; int ep; if (lv_show_key(l[k].title, 0, key, sizeof key, &ep)) { const int i = show_find(key); if (i >= 0 && show_never(i)) sh[k] = i + 2; } }
   ep_stale = 1;
 }
@@ -2166,7 +2166,7 @@ static void draw_cat_page(void) {
   if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else { shows_start(); shows_wake(); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
   else if (!sp.on && sp.u.x <= 0 && !ep_window() && !wfly.phase && !page_behind) cat_take();
-  if (!cp->comics) { if (cp->ep_ver != shows_ver) { cp->ep_ver = shows_ver; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } } } // (what's just been found out of one: not to be shown)
+  if (!cp->comics) { const int news = flag_get(shows_ver); if (cp->ep_ver != news) { cp->ep_ver = news; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } } } // (what's just been found out of one: not to be shown)
   if (!cp->comics) ef_take();
   epics_take(); epics_rest(0);
   if (ep_stale && !eq_on && !ec_on) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; }
