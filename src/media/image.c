@@ -183,7 +183,7 @@ int lv_jpeg_flows(const uint8_t *d, size_t n) {
     if (d[i] != 0xFF) return 0;
     const int m = d[i + 1];
     if (m == 0xFF) { i++; continue; }
-    if (m == 0xC0 || m == 0xC1) return 1;
+    if (m == 0xC0 || m == 0xC1) return i + 9 < n ? 1 : -1; // (once lv_image_size can tell its size, too)
     if (m == 0xDA || m == 0xD9 || (m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)) return 0; // (in several goes, or none this reads)
     i += m == 0x01 || (m >= 0xD0 && m <= 0xD8) ? 2 : 2 + ((size_t)d[i + 2] << 8 | d[i + 3]);
   }

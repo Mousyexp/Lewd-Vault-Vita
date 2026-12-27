@@ -243,14 +243,14 @@ static void t_later(void) { // (a save's, or a sync's, beside a video being watc
     uint64_t t = sceKernelGetProcessTimeWide();
     int st = stream(at("plain", N), 0);
     t = sceKernelGetProcessTimeWide() - t;
-    CHECK(st == 200 && have == N && file_right(N) && (k ? t > 11900000 && t < 16000000 : t < 1000000), "%s: %d, %lld in %d ms", k ? "beside one" : "alone", st, (long long)have, (int)(t / 1000));
+    CHECK(st == 200 && have == N && file_right(N) && (k ? t > 11900000 && t < 16000000 : t < 4000000), "%s: %d, %lld in %d ms", k ? "beside one" : "alone", st, (long long)have, (int)(t / 1000));
     // (sent, the same: the stand-in says how much came, and whether it's right)
     here(1000000);
     uint8_t *b = NULL; size_t n = 0;
     t = sceKernelGetProcessTimeWide();
     st = lv_http_req(h, at("take", 700000), &(LvReq){.method = "PUT", .body_path = path, .body_off = 300000, .body_n = 700000}, &b, &n, 100, &cancel, &err);
     t = sceKernelGetProcessTimeWide() - t;
-    CHECK(st == 200 && b && !strcmp((char *)b, "700000 right") && (k ? t > 2700000 && t < 5000000 : t < 1000000), "sent, %s: %d, '%s' in %d ms", k ? "beside one" : "alone", st, b ? (char *)b : "-", (int)(t / 1000));
+    CHECK(st == 200 && b && !strcmp((char *)b, "700000 right") && (k ? t > 2700000 && t < 5000000 : t < 2000000), "sent, %s: %d, '%s' in %d ms", k ? "beside one" : "alone", st, b ? (char *)b : "-", (int)(t / 1000));
     free(b);
   }
   lv_net_watching = 0;

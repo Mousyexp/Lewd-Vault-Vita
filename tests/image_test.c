@@ -227,6 +227,7 @@ static void kinds(void) {
       const int whole = lv_decode(b, n, 151, 151, &p), came = lv_decode_coming(&c, 151, 151, &q);
       CHECK(!whole && !came && p.w == q.w && p.h == q.h && !memcmp(p.rgba, q.rgba, (size_t)p.w * p.h * 4), "a JPEG %s, %dx%d: another picture as it comes", K[k].what, w, h);
       CHECK(lv_jpeg_flows(b, n) == !K[k].prog && lv_jpeg_flows(b, 20) == -1, "a JPEG %s: whether it's read as it comes", K[k].what);
+      for (size_t m = 0; m <= n; m++) { int jw = 0, jh = 0; if (lv_jpeg_flows(b, m) == 1 && !lv_image_size(b, m, &jw, &jh)) { CHECK(0, "a JPEG %s: %zu bytes of it are enough to begin, not to tell its size", K[k].what, m); break; } } // (cut anywhere)
       free(q.rgba); memset(&q, 0, sizeof q);
       dr = (Drip){b, n, 0, 1 + n / 11, n / 2};
       if (h > 100) CHECK(lv_decode_coming(&c, 151, 151, &q) != 0, "a JPEG %s: broken off, it's taken for a picture", K[k].what);

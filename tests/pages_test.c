@@ -179,10 +179,12 @@ static void take(void) {
     free(d.px.rgba);
   }
 }
-static int wait_for(int p, int ms) { // (until it's here; how long that took, or -1)
+static int wait_for(int p, int ms) { // (until it's here; how long that took, or -1. After three failures the site's better: no page may need luck to come)
   const uint64_t t = sceKernelGetProcessTimeWide();
-  while (!here[p]) { ask(); take(); if (sceKernelGetProcessTimeWide() - t > (uint64_t)ms * 1000) return -1; usleep(300); }
-  return (int)((sceKernelGetProcessTimeWide() - t) / 1000);
+  const int br = breaks, bu = busy, had = failed[p];
+  while (!here[p] && sceKernelGetProcessTimeWide() - t <= (uint64_t)ms * 1000) { ask(); take(); if (failed[p] >= had + 3) { flag_set(breaks, 0); flag_set(busy, 0); } usleep(300); }
+  flag_set(breaks, br); flag_set(busy, bu);
+  return here[p] ? (int)((sceKernelGetProcessTimeWide() - t) / 1000) : -1;
 }
 static void open_at(int s, int p) { site = s; seq++; page = p; dir = 1; memset(here, 0, sizeof here); memset(failed, 0, sizeof failed); }
 static int files(int state) { int n = 0; pthread_mutex_lock(&pgmx); for (int k = 0; k < PG_FILES; k++) n += pg_file[k].state == state; pthread_mutex_unlock(&pgmx); return n; }
@@ -225,6 +227,13 @@ int main(int argc, char **argv) {
     int no = 0, yes = 0; PgDone d;
     for (int k = 0; k < 600; k++) { while (pg_take(&d)) { if (d.px.rgba) yes += d.of.page == 4; else { no += d.of.page == 3; CHECK(!strcmp(d.err, "It isn't there"), "why not: %s", d.err); } free(d.px.rgba); } usleep(500); }
     CHECK(no == 1 && yes == 1, "a page that isn't there: said %d times; the other came %d times", no, yes); }
+  close_it();
+  // handed over and asked for again, by the very same list (the app had no memory for its texture just then): made again, each time
+  open_at(SITE_M, 10);
+  { PgWant w; memset(&w, 0, sizeof w); w.page = 12; w.seq = seq; w.pic = 1; w.src = src_of(SITE_M); url_of(12, w.url, sizeof w.url);
+    int came = 0; PgDone d;
+    for (int k = 0; k < 8000 && came < 3; k++) { pg_want(&w, 1, 1); if (pg_take(&d)) { came += d.px.rgba && d.of.page == 12 && d.own == 64 + 12; free(d.px.rgba); } usleep(500); }
+    CHECK(came == 3, "asked for by the same list again: it came %d times of 3", came); }
   close_it();
   // memory short: only the page shown is fetched
   flag_set(short_of_memory, 1); pg_shed();

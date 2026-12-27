@@ -520,11 +520,14 @@ static int pg_kept(int how, float tall) { // (as many as fit in some megabytes)
   const int kb = w * h / 256;
   return kb < 1500 && !lean() ? PG_KEPT : kb < 3000 && !lean() ? 5 : 4;
 }
-// What's wanted now, the most urgent first, the first `shown` of them on the screen this moment
+static int pg_taken; // (the drawing thread's: one was handed over since the list was last said)
+// What's wanted now, the most urgent first, the first `shown` of them on the screen this moment. One that was handed over and is
+// still in the list couldn't be kept (no memory for its texture just then): it's made again
 static void pg_want(const PgWant *w, int n, int shown) {
   static PgWant was[PG_WANTS];
   static int nwas, swas;
-  if (n == nwas && shown == swas && (!n || !memcmp(w, was, (size_t)n * sizeof *w))) return; // (nothing new: no lock)
+  if (!pg_taken && n == nwas && shown == swas && (!n || !memcmp(w, was, (size_t)n * sizeof *w))) return; // (nothing new: no lock)
+  pg_taken = 0;
   if (n) memcpy(was, w, (size_t)n * sizeof *w);
   nwas = n; swas = shown;
   if (n && pg_threads < 1 + PG_MAKERS) {
@@ -563,7 +566,7 @@ static int pg_take(PgDone *d) {
     free(pg_out[i].px.rgba);
     pg_out[i--] = pg_out[pg_nout - 1]; flag_set(pg_nout, pg_nout - 1);
   }
-  if (best >= 0) { *d = pg_out[best]; pg_out[best] = pg_out[pg_nout - 1]; flag_set(pg_nout, pg_nout - 1); pg_list[at].had = 1; }
+  if (best >= 0) { *d = pg_out[best]; pg_out[best] = pg_out[pg_nout - 1]; flag_set(pg_nout, pg_nout - 1); pg_list[at].had = 1; pg_taken = 1; }
   pthread_cond_broadcast(&pgcv);
   pthread_mutex_unlock(&pgmx);
   return best >= 0;

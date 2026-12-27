@@ -18,7 +18,8 @@ int lv_decode(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out
 // `have`; how many there are then, or 0: it won't come. The bytes there are stay where they are.
 typedef struct { const uint8_t *data; size_t all; size_t (*more)(void *u, size_t have); void *u; } LvComing;
 int lv_decode_coming(const LvComing *c, int max_w, int max_h, LvPixels *out);
-// Whether it's worth it: 1 a JPEG that's read from its top down, 0 it isn't one, -1 not known from these bytes yet.
+// Whether it's worth it: 1 a JPEG that's read from its top down (its size can be told by now), 0 it isn't one, -1 not known
+// from these bytes yet.
 int lv_jpeg_flows(const uint8_t *data, size_t n);
 // A grey PNG's pixels as they are, a byte each (the app's icons: how much of each pixel is covered).
 // malloc'd, w * h, or NULL.
