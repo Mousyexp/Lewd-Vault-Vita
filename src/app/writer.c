@@ -319,7 +319,15 @@ static int saver_wait(int secs) { // (asleep until everything's written, so many
   pthread_mutex_unlock(&smx);
   return all && !__atomic_load_n(&unwritten, __ATOMIC_ACQUIRE);
 }
-static int saver_flush(void) { return saver_wait(4); } // (on the drawing thread: as the app's put away or closed, never else)
+static volatile int put_away; // (one more each time the main loop has put everything on the card for it)
+static volatile int woke;     // (the Vita slept, and is back)
+static int saver_flush(void) { // (4 s in all each time the app's put away, however many ask: one after another they held the first screen after a sleep up)
+  static uint64_t by; static int of = -1;
+  const uint64_t now = sceKernelGetProcessTimeWide();
+  if (of != put_away || now > by + 6000000) { of = put_away; by = now + 4000000; }
+  while (!woke && sceKernelGetProcessTimeWide() < by) if (saver_wait(0) || saver_idle()) break; else sceKernelDelayThread(4000);
+  return saver_wait(0);
+} // (on the drawing thread: as the app's put away or closed, never else)
 static int saver_through(void) { return saver_wait(60); } // (on another)
 // views.csv, when it has changed
 static void views_save_async(void) {

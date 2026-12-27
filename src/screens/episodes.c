@@ -473,7 +473,7 @@ static void ep_here(PicAsk *a, LvPixels *px) {
 static int ep_wanted(const PicAsk *a) {
   pthread_mutex_lock(&epmx);
   const EPic *e = &epics[a->a];
-  const int yes = e->key == (unsigned)a->c && e->st == 4 && (screen == S_VIDEOS || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && (int)(drawn_no - e->used) < 240; // (just drawn anew, it may be a frame ahead)
+  const int yes = e->key == (unsigned)a->c && e->st == 4 && (screen == S_VIDEOS || screen == S_LIBRARY || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && (int)(drawn_no - e->used) < 240; // (just drawn anew, it may be a frame ahead)
   pthread_mutex_unlock(&epmx);
   return yes;
 }
@@ -694,6 +694,7 @@ static void efav_toggle(const char *slug, const char *title, const char *poster)
 typedef struct { char slug[160], title[160], poster[200], site[48], page[400], file[400], still[400]; int ep, eps, secs, dur; } Watch;
 static Watch *watch;
 static int nwatch, watch_read;
+static unsigned watch_ver; // (one more each time they change)
 static void watch_load(void) {
   if (watch_read) return;
   if (!(watch = calloc(WATCH_MAX, sizeof *watch))) return;
@@ -716,6 +717,7 @@ static void watch_load(void) {
   lines_end(&f);
 }
 static void watch_save(void) {
+  watch_ver++;
   if (no_traces) return;
   MemF f = {0};
   for (int k = 0; k < nwatch; k++) {
@@ -733,12 +735,12 @@ static void watch_drop(int k) {
 
 // ---------- the full view's list: a show's episodes that were found, or the one being watched ----------
 #define EPL_MAX 64
-static struct { unsigned gen; int n, from; Watch w[EPL_MAX]; } *epl; // (gen: whose list; from: 0 a show's page, 1 the row of those being watched)
+static struct { unsigned gen; int n, from; Watch w[EPL_MAX]; } *epl; // (gen: whose list; from: 0 a show's page, 1 the row of those being watched, 2 the Library's)
 static int epl_is(int k) { return epl && epl->gen == (unsigned)wgen && k >= 0 && k < epl->n && k < nposts; }
 // (a video of it left, or gone on from: how far it was. Near its end, the next one's what's to be watched)
 static void ep_watched(int k, uint64_t pos, uint64_t dur) {
   cp = &cat_pages[0];
-  if (wv_back != S_VIDEOS || !epl_is(k) || dur < 1000 || no_traces) return;
+  if (!epl_is(k) || dur < 1000 || no_traces) return;
   watch_load();
   if (!watch) return;
   Watch w = epl->w[k];
@@ -813,7 +815,7 @@ static int ep_play_list(Watch *w, const LvPost *const *src, int n, int k, int fr
   epl->gen = (unsigned)wgen; epl->n = n; epl->from = from;
   memmove(epl->w, w, (size_t)n * sizeof *w);
   wsel = k;
-  web_view(k, S_VIDEOS);
+  web_view(k, from == 2 ? S_LIBRARY : S_VIDEOS);
   return 1;
 }
 
@@ -2265,7 +2267,7 @@ static vita2d_texture *ep_pic_of(int k) { // (its picture till the video's here:
   cp = &cat_pages[0];
   if (!epl_is(k)) return NULL;
   const Watch *w = &epl->w[k];
-  const int size = epl->from ? EP_CONT : EP_STILL;
+  const int size = epl->from == 1 ? EP_CONT : EP_STILL;
   EPic *e = w->still[0] ? epic(w->still, size, 0, 0) : NULL;
   if (!epic_tex(e)) e = ep_wide(cat_slug(w->slug), w->poster, size, 0);
   return epic_tex(e);

@@ -47,6 +47,16 @@ static void view_fit(int mode, float tw, float th, float ow, float oh, float aw,
   }
   *sx = *sy = s;
 }
+// A video's preview is at times another shape than the video: an upright one's as wide as the screen, itself blurred at
+// its sides. It's cut to the video's shape, never shown so, nor squeezed into it. tw x th: the preview's size, and that
+// of what's left of it; 1 when it's cut
+static int view_cut(int video, float *tw, float *th, float iw, float ih) {
+  if (!video || iw < 1 || ih < 1 || *tw < 1 || *th < 1) return 0;
+  const float a = iw / ih, b = *tw / *th;
+  if (b < a * 1.05f && b > a * 0.95f) return 0;
+  if (b > a) *tw = *th * a; else *th = *tw / a;
+  return 1;
+}
 // The size a picture of iw x ih of its own pixels (0: not known) is made at: as big as it's shown, so each of
 // its pixels is one of the screen's. (It's never made bigger than it is.)
 static void view_box(int video, int iw, int ih, int *w, int *h) {
@@ -296,10 +306,13 @@ static void view_aside(vita2d_texture *t, int video, int iw, int ih, int tall, f
   GROUP(por ? 0 : off, por ? off : 0, 1, 0, 0, 1);
   if (!t || vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1) { spinner(W / 2, H / 2, 20); return; }
   scr_stamp(t);
-  const float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  float tw = vita2d_texture_get_width(t), th = vita2d_texture_get_height(t);
+  const float fw = tw, fh = th;
   const int turned = view_turned(video, iw > 0 && ih > 0 ? ih > iw * 1.15f : th > tw * 1.15f) && !(tall && view_long(video, iw, ih));
   float sx, sy, oy = 0;
+  const int cut = view_cut(video, &tw, &th, iw, ih);
   view_fit(view_mode(video), tw, th, iw, ih, turned ? H : W, turned ? W : H, &sx, &sy);
+  if (cut) { draw_place(t, fw, fh, &(Place){(W - tw * sx) / 2, (H - th * sy) / 2, tw * sx, th * sy, turned, 1}, 1, 0xFFFFFFFFu); return; }
   if (tall && !turned && view_mode(video) == VF_FIT && th > tw * 2.2f) { sx = sy = W / tw; oy = (th * sy - H) / 2; }
   if (own_size(tw, th, tw * sx, th * sy)) sx = sy = 1;
   view_draw(t, turned, tw, th, 0, oy, sx, sy, H, 0xFFFFFFFFu);

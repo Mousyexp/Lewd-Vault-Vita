@@ -219,7 +219,10 @@ static int is_cover_in_all(int i); // (library_tools.c)
 static float lib_aspect(int k) {
   if (book_shelf || is_cover_in_all(shown[k])) return 0.7f; // (a book: a cover's shape)
   const int a = vault.hot[shown[k]].shape;
-  return !a ? 0.75f : a < 2048 ? 0.5f : a / 4096.0f; // (a webtoon's strip: a card, not a sliver; the card shows its top)
+  if (!a) return 0.75f;
+  // (drawn towards each other: in a row all are as tall, so a wide one had many times a tall one's room. Cut by a
+  //  sixth of it at most; a webtoon's strip is a card, not a sliver, and shows its top)
+  return fminf(1.6f, fmaxf(0.62f, powf(a / 4096.0f, 0.7f)));
 }
 
 static int cap_shown;

@@ -27,7 +27,7 @@ void lv_log_line(const char *b, int n);
 #endif
 #define CHUNK (256 * 1024)      // (written to the card at a time: it's slow at many small writes)
 #define EVER INT64_MAX
-#define PIECE (1 * MB)          // (of one that only a little is wanted of: asked for at a time, its connection staying open)
+#define PIECE (512 * 1024)        // (of one that only a little is wanted of: asked for at a time, its connection staying open)
 #define AHEAD (256 * 1024)      // (and how near its end whoever reads it is when the next one's asked for)
 enum { SLOTS = 18, FEW = 14, LINES = 2, CHUNKS = 6, SPANS = 64 }; // (FEW of them are for those only a little is wanted of)
 

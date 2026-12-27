@@ -2,8 +2,8 @@
 // bottom in a script face (Great Vibes, SIL OFL: tools/fonts), and heart.png, the logo (logo.png, the zipper
 // heart) that starts the app when it's tapped.
 // Style ad0 has no gate, so no Start rectangle, and one frame, 840 x 414 along the page's foot (from its row 86).
-// The heart's picture is as high as that frame, see-through below the heart: it sits in the frame's middle by
-// itself, whatever the system makes of offsets. Its shadow and its glow are in the background.
+// The heart's picture is no larger than the heart, so that the system's selection goes round just that, and lies at the
+// frame's top, in its middle: no offsets, whichever way the system counts them. Its shadow and its glow are in the background.
 // Rendered by Chromium (Playwright); the system wants 8-bit palette PNGs, made by libimagequant.
 //   pip install pillow imagequant; node tools/make-livearea.mjs
 import { createRequire } from 'node:module';
@@ -26,8 +26,8 @@ const flecks = Array.from({ length: 34 }, () => {
   return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#ffa0c0" opacity="${a.toFixed(2)}"/>`;
 }).join('');
 
-// the frame, and the heart's picture in its middle; the heart drawn 312 wide: 294 x 260 to be seen, its middle where it always was
-const FRAME = { x: 0, y: 86, width: 840, height: 414 }, PIC = { x: 260, y: FRAME.y, width: 320, height: FRAME.height };
+// the frame, and the heart's picture at its top; the heart drawn 312 wide: 294 x 260 to be seen, its middle where it always was
+const FRAME = { x: 0, y: 86, width: 840, height: 414 }, PIC = { x: 268, y: FRAME.y, width: 304, height: 272 };
 const logo = `<image href="${heart}" x="264.3" y="65.4" width="312" height="312"/>`;
 const scene = (layer) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 500" width="840" height="500">
 <defs>

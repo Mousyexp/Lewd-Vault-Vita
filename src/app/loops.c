@@ -1,7 +1,9 @@
 // Videos that move on their cards, all of those in sight at once.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// The Vita decodes one video at a time, so they aren't played: seven and a half seconds of each, some thirty pictures a
-// second, are taken once, as fast as they decode, and shown one and a half times as fast, five seconds round and round.
+// The Vita decodes one video at a time, so they aren't played: twelve seconds of each, some thirty pictures a
+// second, are taken once, as fast as they decode, and shown one and a half times as fast, round and round (the Browser's:
+// seven and a half, they have to be fetched). They go back to a picture that looks like the one after the last: no two of
+// them are ever laid over each other, it goes on as if it were the same shot.
 // They're made as small as the card shows them (media/small.h), compressed the way the GPU reads them, half a byte a
 // pixel (media/blocks.h), and kept on the memory card (media/reel.h; encrypted for an Untraceable vault). From then on a
 // video that moves is a picture or two drawn, no more.
@@ -13,9 +15,9 @@
 // A page's kind says whose cards they are: 0 the Library's, 1 the Browser's, whose videos are fetched first
 // (screens/web_loops.c): each of those whole at once, its pictures taken as they come.
 enum {
-  LOOP_MS = 7500, LOOP_GUESS = 225,    // (so much of a video, and how many pictures that mostly is)
-  LOOP_FIRST = 45, LOOP_LEAST = 8,     // (its first second as it's shown; with fewer than that it doesn't move yet)
-  LOOP_END = 375,                      // (its end runs into its start: a quarter of a second as it's shown)
+  LOOP_MS = 12000, LOOP_GUESS = 360,   // (so much of a video, and how many pictures that mostly is)
+  LOOP_WEB_MS = 7500, LOOP_WEB_GUESS = 225,
+  LOOP_FIRST = 24, LOOP_LEAST = 8,     // (its first moment: half a second as it's shown; with fewer than that it doesn't move yet)
   LOOP_SEEN = 64, LOOP_NEXT = 12, LOOPS_MOST = 96,
   SLAB_N = 8, SLABS = 14, LEAVES = SLABS * SLAB_N, SLAB_BYTES = SLAB_N * LV_LEAF_BYTES,
   LEAF_SOON = -1, LEAF_NONE = -2,
@@ -38,12 +40,14 @@ typedef struct {
   int what, n, ms, whole;     // (n: how many pictures there are of it, 0 not known)
   int guess, have, share;     // (how many there may be; so many in its leaves, from the first on; leaves it may have)
   int vw, vh;                 // (the video's own size, once it's been opened for this; 0: not known)
+  int odd;                    // (it isn't its card's shape, and wasn't made: 1 its own size is vw, vh, 2 only its shape is)
   int heavy, job, dead;       // (it takes long; 1 + the thread that's at it; to be let go of once it isn't)
   unsigned again;             // (LOOP_BAD: tried again then, 0 never)
   unsigned seen, drawn, came; // (when it was last asked for, last drawn, and first shown)
   uint16_t at[LV_REEL_MOST + 1];
-  // (which moment of it is up; the end this round runs to and how much of that runs into its start, once that has begun)
-  double t; unsigned t_at; int end, over, k, k0;
+  uint8_t look[LV_REEL_MOST][LV_REEL_LOOK];
+  // (which moment of it is up; the moment this round ends and the one it goes on at then, with so many pictures there)
+  double t; unsigned t_at; int end, to, seam, k;
   float a;
 } Loop;
 static Loop loops[LOOPS_MOST];
@@ -69,8 +73,10 @@ typedef struct {
   volatile int none;                                           // (no more places than those)
   volatile int have;                                           // (so many are there, from the first on)
   uint16_t at[LV_REEL_MOST + 1];
+  uint8_t look[LV_REEL_MOST][LV_REEL_LOOK];
   int r, n, ms, whole, kept, gif;                              // (gif: its path is a GIF's)
   int vw, vh;                                                  // (the video's own size, or 0)
+  int loose, odd;                                              // (its card's shape is only a guess; Loop's)
   const char *why;
   char path[800], clip[800], file[200];
   uint64_t name;
@@ -83,6 +89,7 @@ typedef struct { float shape, secs; int w, h; } LoopOf; // (its card's shape, ho
 
 // ---------- the Browser's (screens/web_loops.c) ----------
 static LoopOf web_loop_of(int at);
+static int web_loop_loose(int at);                                      // (its card's shape is only guessed)
 static uint64_t web_loop_name(int at);
 static LvVideo *web_loop_open(LoopJob *j);                              // (the maker's thread)
 static void web_loop_took(LoopJob *j);                                  // (the same: it has all it wants of it)
@@ -96,7 +103,7 @@ static int loop_read(LoopJob *j) {
   int r = in.r.cw == j->cw && in.r.ch == j->ch ? LR_OK : LR_NOT;
   uint8_t *blocks = r == LR_OK ? malloc((size_t)j->cw * (size_t)j->ch / 2) : NULL;
   if (r == LR_OK && !blocks) r = LR_LATER;
-  if (r == LR_OK) { j->n = in.r.n; j->ms = in.r.ms; j->whole = in.r.whole; j->vw = in.r.vw; j->vh = in.r.vh; memcpy(j->at, in.r.at, sizeof j->at); }
+  if (r == LR_OK) { j->n = in.r.n; j->ms = in.r.ms; j->whole = in.r.whole; j->vw = in.r.vw; j->vh = in.r.vh; memcpy(j->at, in.r.at, sizeof j->at); memcpy(j->look, in.r.look, sizeof j->look); }
   for (int p = j->from; r == LR_OK && p < in.parts && p < j->parts && j->to[p] && !j->stop; p++) {
     const int m = j->n - p * j->per < j->per ? j->n - p * j->per : j->per;
     size_t n = 0;
@@ -114,6 +121,15 @@ static int loop_read(LoopJob *j) {
   lv_reel_close(&in);
   return j->stop ? LR_STOPPED : r;
 }
+// (a picture's light, in four by four fields)
+static void loop_look(const uint8_t *y, int cw, int ch, uint8_t *look) {
+  for (int f = 0; f < LV_REEL_LOOK; f++) {
+    const int x0 = f % 4 * cw / 4, x1 = (f % 4 + 1) * cw / 4, y0 = f / 4 * ch / 4, y1 = (f / 4 + 1) * ch / 4;
+    unsigned sum = 0, n = 0;
+    for (int b = y0; b < y1; b += 3) for (int a = x0; a < x1; a += 3) { sum += y[b * cw + a]; n++; }
+    look[f] = (uint8_t)(n ? sum / n : 0);
+  }
+}
 // One more picture of it, the n-th from `first` on, made blocks: onto the card, and where it goes in memory while there is a place
 static void loop_put(LoopJob *j, LvLook *look, const LvSmall *s, LvReelOut *o, int hd, int full, int n, int ms, int *into) {
   const int p = n / j->per, q = n % j->per;
@@ -123,6 +139,7 @@ static void loop_put(LoopJob *j, LvLook *look, const LvSmall *s, LvReelOut *o, i
   for (int w = 0; *into && !to && !flag_get(j->none) && !j->stop && w < 15; w++) { sceKernelDelayThread(4000); to = j->to[p]; }
   if (*into && !to) to = j->to[p]; // (given just before that was said)
   j->at[n] = (uint16_t)ms;
+  loop_look(s->y, j->cw, j->ch, j->look[n]);
   if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, lv_look_blocks(look), j->cw, j->ch); flag_set(j->have, n + 1); }
   else *into = 0;
 }
@@ -132,18 +149,24 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   const uint64_t dur = lv_video_duration(v), began = sceKernelGetProcessTimeWide();
   const size_t one = (size_t)j->cw * (size_t)j->ch;
   const LvGrow *g = j->grow;
-  int from = dur > 20000 && !(g && g->whole) ? (int)(dur / 10) : 0;
+  int from = dur > (g ? 90000 : 20000) && !(g && g->whole) ? (int)(dur / 10) : 0; // (one that's fetched: a short one from its start, that's here already)
   uint8_t *yuv = malloc(one * 3);
   LvLook *look = lv_look_new(j->cw, j->ch);
   const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
   int n = 0, r = yuv && look ? LR_OK : LR_LATER, into = 1, ended = 0;
   int64_t first = 0, last = 0, end = 0;
   uint64_t came = began;
+  if (j->get >= 0) { // (an upright one whose card lies down, or the other way: its card is made its shape first, or it's cut to a piece of itself)
+    const int own = j->vw > 0 && j->vh > 0, w = own ? j->vw : lv_video_width(v), h = own ? j->vh : lv_video_height(v);
+    const float off = w > 0 && h > 0 ? clamp_aspect((float)w / (float)h) * (float)j->ch / (float)j->cw : 1;
+    if (off < 0.84f ? own || j->loose : off > 1.19f && own) { j->odd = own ? 1 : 2; j->vw = w; j->vh = h; free(yuv); lv_look_free(look); return LR_STOPPED; }
+  }
   if (from) lv_video_seek(v, from);
   while (r == LR_OK && !j->stop) {
     int64_t at = 0;
     const int got = lv_video_next(v, 30, &at);
     const uint64_t now = sceKernelGetProcessTimeWide();
+    if (from && !n && (got < 0 || now - came > 6000000)) { from = 0; came = now; lv_video_seek(v, 0); continue; } // (nothing comes from there: from its start)
     if (got < 0) { ended = 1; break; }
     if (!got) {
       if (from && !n && g && g->whole) { from = 0; lv_video_seek(v, 0); }
@@ -153,7 +176,7 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
     came = now;
     if (!n) first = at;
     else if (at - last < 28) continue; // (sixty a second: every other one)
-    if (n && (n >= most || at - first >= (most < LV_REEL_MOST ? most * 1000 / 30 : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
+    if (n && (n >= most || at - first >= (most < LV_REEL_MOST ? most * 1000 / 30 : j->get >= 0 ? LOOP_WEB_MS : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
     int hd = 0, full = 0;
     if (lv_video_small(v, &small, &hd, &full) != 0) { r = LR_LATER; break; }
     loop_put(j, look, &small, o, hd, full, n++, (int)(at - first), &into);
@@ -226,13 +249,14 @@ static int loop_make(LoopJob *j) {
   if (j->what != LJ_FIRST && j->file[0] && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
   const uint64_t began = sceKernelGetProcessTimeWide();
   const int most = j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST;
-  const int r = v ? loop_take(j, v, most, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 20, o) : loop_take_gif(j, most, o);
+  const int r = v ? loop_take(j, v, most, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 30, o) : loop_take_gif(j, most, o);
   j->heavy = sceKernelGetProcessTimeWide() - began > (j->what == LJ_FIRST ? 3000000u : 15000000u);
   if (j->get >= 0) web_loop_took(j);
   if (v) lv_video_close(v);
   if (o) {
-    LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, j->vw, j->vh, {0}};
-    memcpy(is.at, j->at, sizeof is.at);
+    static LvReel is; // (the maker's alone)
+    is = (LvReel){.cw = j->cw, .ch = j->ch, .n = j->n, .ms = j->ms, .whole = j->whole, .vw = j->vw, .vh = j->vh};
+    memcpy(is.at, j->at, sizeof is.at); memcpy(is.look, j->look, sizeof is.look);
     j->kept = lv_reel_end(o, r == LR_OK && !j->cut ? &is : NULL) == 0 && !j->cut;
   }
   return r;
@@ -413,12 +437,13 @@ static Loop *loop_want(int kind, const LoopSeen *c, float rowh) {
   if (!to) return NULL;
   loop_drop(to);
   *to = (Loop){.id = ++loop_ids, .kind = kind, .key = c->key, .name = name, .cw = (short)cw, .ch = (short)ch, .cols = (short)lv_reel_cols(cw), .per = (short)lv_reel_per(cw, ch), .seen = drawn_no - 1};
-  to->guess = o.secs > 0 && o.secs * 30 < LOOP_GUESS ? (int)(o.secs * 30) + 1 : LOOP_GUESS;
+  const int most = kind ? LOOP_WEB_GUESS : LOOP_GUESS;
+  to->guess = o.secs > 0 && o.secs * 30 < most ? (int)(o.secs * 30) + 1 : most;
   for (int p = 0; p < LV_REEL_PARTS; p++) to->leaf[p] = -1;
   for (int k = 0; k < 64; k++) if (loop_bad[k].tries && loop_bad[k].name == name) { to->what = LOOP_BAD; to->again = loop_bad[k].again; }
   return to;
 }
-// (not to be had now. After ten seconds it's tried again, after forty, and so on, six times: what was wrong may have been
+// (not to be had now. After three seconds it's tried again, after six, and so on, eight times: what was wrong may have been
 //  the moment, not the video)
 static const char *loop_why; // (the last one that couldn't be made: why. Settings says)
 static void loop_failed(Loop *l, int its_own) {
@@ -428,7 +453,7 @@ static void loop_failed(Loop *l, int its_own) {
   if (k == 64) { k = loop_nbad; loop_nbad = (loop_nbad + 1) & 63; loop_bad[k].name = l->name; loop_bad[k].tries = 0; }
   const int t = loop_bad[k].tries++;
   l->what = LOOP_BAD;
-  l->again = loop_bad[k].again = t < 6 ? (frame_no + (600u << (2 * t))) | 1 : 0;
+  l->again = loop_bad[k].again = t < 8 ? (frame_no + (180u << t)) | 1 : 0;
 }
 static void loop_fine(uint64_t name) { for (int k = 0; k < 64; k++) if (loop_bad[k].name == name) loop_bad[k].tries = 0; }
 static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
@@ -456,6 +481,7 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   j->name = l ? l->name : loop_name(j->kind, at);
   j->stop = j->have = j->n = j->kept = 0; j->none = !l; j->why = "";
   j->vw = l ? l->vw : 0; j->vh = l ? l->vh : 0;
+  j->odd = 0; j->loose = kind && l && web_loop_loose(at);
   j->from = l && what == LJ_READ ? l->have / l->per : 0; j->parts = 0;
   for (int p = 0; p < LV_REEL_PARTS; p++) { j->to[p] = l && l->leaf[p] >= 0 ? leaf_mem(l->leaf[p]) : NULL; if (j->to[p] && j->parts == p) j->parts++; }
   snprintf(j->path, sizeof j->path, "%s", it && it->path ? it->path : "");
@@ -486,8 +512,8 @@ static void loop_follow(LoopJob *j) {
   }
   Loop *l = &loops[j->loop];
   const int have = flag_get(j->have);
-  if (have > l->have) { memcpy(l->at, j->at, (size_t)have * sizeof *l->at); l->have = have; }
-  if (have || st == LJ_OVER) { l->vw = j->vw; l->vh = j->vh; } // (set before its first picture)
+  if (have > l->have) { memcpy(l->at, j->at, (size_t)have * sizeof *l->at); memcpy(l->look, j->look, (size_t)have * sizeof *l->look); l->have = have; }
+  if (have || st == LJ_OVER) { l->vw = j->vw; l->vh = j->vh; l->odd = j->odd; } // (set before its first picture)
   if (st == LJ_ASKED) {
     if (j->what == LJ_READ || l->dead) return;
     if (drawn_no - l->seen > 30 && j->what == LJ_FIRST) { j->stop = 1; return; } // (nobody sees it any more)
@@ -503,13 +529,13 @@ static void loop_follow(LoopJob *j) {
   l->job = 0;
   if (l->dead) { l->dead = 0; loop_drop(l); j->state = LJ_NONE; return; }
   if (j->what == LJ_READ) {
-    if (j->r == LR_OK) { l->what = LOOP_KEPT; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); }
+    if (j->r == LR_OK) { l->what = LOOP_KEPT; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); memcpy(l->look, j->look, sizeof l->look); }
     else if (j->r == LR_NOT) { l->what = LOOP_NOT; l->n = 0; }
     else if (j->r == LR_LATER) loop_failed(l, 0);
   } else if (j->r == LR_OK) {
     loop_fine(l->name);
     l->heavy = j->heavy;
-    if (j->what == LJ_MAKE) { l->what = j->kept ? LOOP_KEPT : LOOP_ALL; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); if (l->have > l->n) l->have = l->n; }
+    if (j->what == LJ_MAKE) { l->what = j->kept ? LOOP_KEPT : LOOP_ALL; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); memcpy(l->look, j->look, sizeof l->look); if (l->have > l->n) l->have = l->n; }
     else if (l->what == LOOP_BAD) l->what = LOOP_NOT;
   } else if (j->r == LR_CANT) { loop_why = j->why; loop_failed(l, 1); LOG("loops: %s %s\n", j->path, j->why); }
   else if (j->r == LR_LATER) loop_failed(l, 0);
@@ -543,7 +569,7 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
   for (int k = 0; k < n; k++) {
     Loop *l = in[k];
     if (l->what == LOOP_NEW) return; // (what's kept first)
-    if (l->job || !l->share || (l->what != LOOP_NOT && !(l->what == LOOP_BAD && l->again && (int)(frame_no - l->again) >= 0))) continue;
+    if (l->job || (l->what != LOOP_NOT && !(l->what == LOOP_BAD && l->again && (int)(frame_no - l->again) >= 0))) continue;
     const int r = l->what == LOOP_BAD ? 3 : l->heavy ? 2 : l->have >= LOOP_LEAST;
     lacking++;
     if (r < rank) { rank = r; best = k; }
@@ -567,7 +593,7 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
   }
 }
 // What a page has in sight as it's drawn: its video cards, the chosen one first, then `next` more that come after them.
-// rowh: how high its rows are meant to be. still: nothing moves the page, and nothing else is waited for
+// rowh: how high its rows are meant to be. still: nothing moves the page, and nothing else is waited for; 2 more: its stills are all there
 static void loops_seen(int kind, const LoopSeen *c, int n, int next, float rowh, int still) {
   if (eco_on || lean()) n = next = 0;
   if (cfg.oneprev) next = 0;
@@ -584,7 +610,11 @@ static void loops_run(void) {
   // (another page now; or since its cards were drawn, in this very frame, a new search was begun, an item deleted, the vault
   //  closed: what's noted is of a list that's gone)
   if (loop_now.frame != drawn_no || loop_now.list != loop_list(loop_now.kind)) loop_now.n = loop_now.next = loop_now.still = 0;
-  quiet = loop_now.still ? quiet + 1 : 0;
+  quiet = loop_now.still & 1 ? quiet + 1 : 0;
+  // (from the Browser to the Library, or back: its memory's the other's at once. Kept, it stood in the way of the stills)
+  static int page = -1, there;
+  if (loop_now.frame == drawn_no && loop_now.kind != page) { if (page >= 0) loops_free(page); page = loop_now.kind; }
+  there = loop_now.still & 2 ? there + 1 : 0;
   loops_vault();
   for (int k = 0; k < loop_now.n; k++) {
     Loop *l = loop_want(loop_now.kind, &loop_now.c[k], loop_now.rowh);
@@ -602,7 +632,7 @@ static void loops_run(void) {
     for (int k = 0; k < n && left > 0; k++) if (loop_parts(in[k]) >= c) { in[k]->share = c; left--; more = 1; }
   }
   for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
-  if (n) loop_read_next(in, at, n);
+  if (n && there > 2) loop_read_next(in, at, n); // (the stills first: both come from the same memory card)
   web_loops_run(in, at, loop_now.kind == 1 ? n : 0, quiet);
   if (n && loop_now.kind == 0) loop_make_next(in, at, n, quiet);
 }
@@ -612,6 +642,24 @@ static int loop_pic_at(const Loop *l, int k, double t) { // (which of its pictur
   if (k >= l->have || l->at[k] > t) k = 0;
   while (k + 1 < l->have && l->at[k + 1] <= t) k++;
   return k;
+}
+// Where it goes round: from one of its last pictures to one of its first, the two of all those that follow each other as if
+// it were one shot (the light in each part of the picture, before and after), the longest way round of those as good. All of a
+// video goes from its end to its start: many are made for it
+static int looks_apart(const uint8_t *a, const uint8_t *b) { int d = 0; for (int f = 0; f < LV_REEL_LOOK; f++) d += abs(a[f] - b[f]); return d; }
+static void loop_seam(Loop *l) {
+  const int n = l->have, all = l->n && n >= l->n, step = n > 90 ? 2 : 1;
+  int best = 1 << 30, last = n - 1, first = 0;
+  l->seam = n;
+  if (all && l->whole) { l->end = l->ms; l->to = 0; return; }
+  const int now = loop_pic_at(l, 0, l->t), from = n * 3 / 5 > now + 1 ? n * 3 / 5 : now + 1;
+  for (int e = n - 1; e >= from; e -= step) for (int s = 0; s <= n * 2 / 5; s += step) {
+    const int a = s ? looks_apart(l->look[e], l->look[s - 1]) : -1, b = e + 1 < n ? looks_apart(l->look[e + 1], l->look[s]) : -1;
+    const int d = (a < 0 && b < 0 ? 2 * looks_apart(l->look[e], l->look[s]) : a < 0 ? 2 * b : b < 0 ? 2 * a : a + b) * 2 + (n - (e - s));
+    if (d < best) { best = d; last = e; first = s; }
+  }
+  l->end = last + 1 < n ? l->at[last + 1] : all ? l->ms : l->at[n - 1] + 33;
+  l->to = l->at[first];
 }
 // A video's card about to be drawn: its loop, on to this frame's moment, or NULL. want: it's to move (0: it fades back to its
 // still). l->a is how much of it shows: at 1 its still needn't be drawn under it
@@ -646,15 +694,9 @@ static Loop *loop_on(int kind, uintptr_t key, int want) {
   const unsigned gone = away ? 1 : frame_no - l->t_at;
   l->t_at = frame_no;
   l->t += (gone > 6 ? 6 : gone) * LOOP_STEP;
-  // (as far as it's there. Its end runs into its start, from a moment before the end: that's settled then. All of a video goes
-  //  straight on at its start)
-  const int all = l->n && l->have >= l->n;
-  if (!l->end || l->end > (all ? l->ms : l->at[l->have - 1])) {
-    const int end = all ? l->ms : l->at[l->have - 1], over = all && l->whole ? 0 : end / 4 < LOOP_END ? end / 4 : LOOP_END;
-    l->end = 0;
-    if (l->t >= end - over) { l->end = end; l->over = over; if (l->t >= end + LOOP_END) l->t = end - over; }
-  }
-  if (l->end && l->t >= l->end) { l->t = l->over ? l->t - (l->end - l->over) : fmod(l->t, l->end); l->end = 0; }
+  // (as far as it's there: where it goes round is settled as it gets there, more may have come by then)
+  if (!l->end || l->seam > l->have || (l->t + LOOP_STEP >= l->end && l->seam != l->have)) loop_seam(l);
+  if (l->t >= l->end) { l->t -= l->end - l->to; if (l->t >= l->end) l->t = l->to; l->k = 0; }
   live();
   return l;
 }
@@ -670,14 +712,10 @@ static void loop_draw(Loop *l, float x, float y, float w, float h, float lift, i
   const int k = l->k = loop_pic_at(l, l->k, l->t);
   loop_pic(l, k, x, y, w, h, lift, on, a);
   // (the next one comes in the middle of this beat of the screen: as much of it as there'd be to see of it)
-  if (!cfg.uneven && k + 1 < l->have) {
-    const float s = (float)((l->t + LOOP_STEP - l->at[k + 1]) / LOOP_STEP);
-    if (s > 0.06f) loop_pic(l, k + 1, x, y, w, h, lift, on, a * fminf(1, s));
-  }
-  if (l->end && l->over && l->t > l->end - l->over) {
-    const double u = l->t - (l->end - l->over);
-    l->k0 = loop_pic_at(l, l->k0, u);
-    loop_pic(l, l->k0, x, y, w, h, lift, on, a * (float)(u / l->over));
+  const int round = k + 1 >= l->have || l->at[k + 1] >= l->end, next = round ? loop_pic_at(l, 0, l->to) : k + 1;
+  if (!cfg.uneven) {
+    const float s = (float)((l->t + LOOP_STEP - (round ? l->end : l->at[k + 1])) / LOOP_STEP);
+    if (s > 0.06f) loop_pic(l, next, x, y, w, h, lift, on, a * fminf(1, s));
   }
 }
 // (Settings' words on it: and how many couldn't be made, and why)

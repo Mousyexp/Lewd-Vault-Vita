@@ -178,6 +178,8 @@ static void draw_viewer(void) {
   if (t) {
     float tw = is_frame ? lv_video_width(vid) : vita2d_texture_get_width(t);
     float th = is_frame ? lv_video_height(vid) : vita2d_texture_get_height(t);
+    const float all_w = tw, all_h = th;
+    const int cut = !is_frame && t == th_now && view_cut(isv, &tw, &th, it->width, it->height);
     // (a tall page, fitted: the screen's width, scrolled down; the thumbnail, cropped, stays whole meanwhile)
     tall_fit = !por && view_mode(isv) == VF_FIT && !is_frame && t != th_now && th > tw * 2.2f;
     float sx, sy;
@@ -215,16 +217,18 @@ static void draw_viewer(void) {
       p.x += go_on.x * ft; p.y += go_on.y * ft; p.w += go_on.w * ft; p.h += go_on.h * ft;
       const float d = decay(0.97f); go_on.x *= d; go_on.y *= d; go_on.w *= d; go_on.h *= d;
     }
+    if (cut) p.q = 1;
     GROUP(por ? 0 : go, por ? go : 0, 1, 0, 0, 1);
     const float cover = fly_place(&lfly, &p);
     if (lfly.phase && p.turn < 0.02f && lfly.py.x > 0) glow_box(p.x, p.y + 4, p.w, p.h, 6, 20, RGBA(0, 0, 0, 110));
     if (here < 1 && th_now) { // (its thumbnail, under it)
       const float ow = vita2d_texture_get_width(th_now), oh = vita2d_texture_get_height(th_now);
-      Place u = p; u.q = p.w / ow * oh / p.h;
-      draw_place(th_now, ow, oh, &u, cover, 0xFFFFFFFFu);
+      Place u = p; u.q = 1; // (filling its place: what's of another shape is cut, not squeezed)
+      draw_place(th_now, ow, oh, &u, 1, 0xFFFFFFFFu);
     }
     const unsigned tint = RGBA(255, 255, 255, (int)(255 * fminf(fade, here) + 0.5f));
-    if (!still || cover > 0 || lfly.phase || moves || before) draw_place(t, tw, th, &p, cover, tint);
+    if (cut) draw_place(t, all_w, all_h, &p, 1, tint);
+    else if (!still || cover > 0 || lfly.phase || moves || before) draw_place(t, tw, th, &p, cover, tint);
     else if (por) view_draw(t, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h, tint);
     else vita2d_draw_texture_tint_part_scale(t, p.x, p.y, 0, 0, tw, th, sx, sy, tint);
     if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
@@ -331,8 +335,9 @@ static void draw_viewer(void) {
     in.touching = 0; in.tap = 0; in.dbl = 0; in.flicked = 0; in.moved = 0;
   }
   // (a video: up and down on its left third darkens or brightens it; on its right third, the volume)
+  const int fast = vc_fast_hold(vid, frame_no >= chrome_until && !slideshow && details_y < 0.05f && zoom < 1.01f && go == 0 && !lfly.phase && !film.on && !side_drag);
   static unsigned side_at;
-  if (vid && !vid_clip && in.touching && !film.held && zoom < 1.01f && !lv_por && details_y < 0.05f) {
+  if (vid && !vid_clip && in.touching && !fast && !film.held && zoom < 1.01f && !lv_por && details_y < 0.05f) {
     float mdy = in.ty - in.down_y, mdx = in.tx - in.down_x;
     if (!side_drag && (in.down_x < W / 3 || in.down_x > W * 2 / 3) && in.down_y > 130 && in.down_y < VC_BAR_Y - 60 && fabsf(mdy) > 14 && fabsf(mdy) > fabsf(mdx) * 1.5f) side_drag = in.down_x < W / 3 ? 1 : 2;
     if (side_drag == 1) vc_dim = fminf(0.7f, fmaxf(0, vc_dim + in.drag_dy / 360.0f));
@@ -355,8 +360,9 @@ static void draw_viewer(void) {
     else text_center((int)px, (int)(py + ph + 30), ACC, 20, "\u266a");
   }
   const int player = vid && !vid_clip && !slideshow; // (a video's own controls are there for it; a slide has the slideshow's)
-  const int mine = !side_drag && !film.held && !(player && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's, the strip's or the controls': they stay while it's held)
-  if (!mine) { vtouch.paging = 0; chrome_until = frame_no + 360; }
+  const int mine = !fast && !side_drag && !film.held && !(player && vctl_owns_touch(frame_no < chrome_until || lv_video_paused(vid))); // (else the side's, the strip's or the controls': they stay while it's held)
+  if (fast) vtouch.paging = 0;
+  else if (!mine) { vtouch.paging = 0; chrome_until = frame_no + 360; }
   else if (!(in.touching && details_y > 0.5f && dial_held(W - 105, H - 208, 62))) {
     float vel;
     const int held = lfly.pulled;

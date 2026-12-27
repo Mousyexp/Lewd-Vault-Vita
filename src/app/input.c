@@ -11,7 +11,7 @@ static void read_input(void) {
   for (int b = 0; b < 32; b++) {
     const unsigned m = 1u << b, was = in.held_ms[b];
     in.held_ms[b] = c.buttons & m ? was + beats * 17 : 0;
-    if ((m & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && in.held_ms[b] > 380 && (was <= 380 || (in.held_ms[b] - 380) / 80 != (was - 380) / 80)) in.pressed |= m;
+    if ((m & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && in.held_ms[b] > 260 && (was <= 260 || (in.held_ms[b] - 260) / 70 != (was - 260) / 70)) in.pressed |= m;
   }
   prev_buttons = c.buttons;
   in.lx = (c.lx - 128) / 128.0f;
@@ -29,14 +29,15 @@ static void read_input(void) {
 
   // the rear touchpad: drags only (it's easily touched by the hands holding the Vita: no taps)
   {
-    static int bprev, bpx, bpy;
+    static int bprev, bpx, bpy, moves; // (moves: it has gone somewhere. One that only rests there, as when the Vita's held, says nothing)
     SceTouchData b;
     in.bdx = in.bdy = 0;
     if (sceTouchPeek(SCE_TOUCH_PORT_BACK, &b, 1) >= 0 && b.reportNum > 0) {
       int x = b.report[0].x / 2, y = b.report[0].y / 2;
-      if (bprev) { in.bdx = x - bpx; in.bdy = y - bpy; } else in.back_x0 = x;
-      bpx = x; bpy = y; bprev = 1;
-      in.back_on = 1;
+      if (!bprev) { in.back_x0 = bpx = x; bpy = y; bprev = 1; moves = 0; }
+      if (!moves && abs(x - bpx) + abs(y - bpy) > 28) { moves = 1; bpx = x; bpy = y; }
+      if (moves) { in.bdx = x - bpx; in.bdy = y - bpy; bpx = x; bpy = y; }
+      in.back_on = moves;
     } else { bprev = 0; in.back_on = 0; }
   }
   touch_front();

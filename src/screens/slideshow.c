@@ -429,8 +429,7 @@ static void draw_show_plan(void) {
     #define SHOW_ITEM(s) (nshown > 0 ? shown[(int)((long long)(s) * 7 % nshown)] : -1)
     if (nshown > 3 && !eco_on) {
       const int coming = SHOW_ITEM(next), k = next % 3;
-      if (!thumb_of(coming)) { int one[1] = {coming}; if (every(20)) ask_thumbs(one, 1); }
-      else if (every(EACH)) { from[k] = step[k]; step[k] = next++; at[k] = now_at(); }
+      if (thumb_of(coming) && every(EACH)) { from[k] = step[k]; step[k] = next++; at[k] = now_at(); }
     }
     for (int k = 0; k < 3; k++) {
       const float w = (cw - 24 - 16) / 3.0f, x = cx + 12 + k * (w + 8), u = cv_soft(run(at[k], 50));
@@ -438,6 +437,12 @@ static void draw_show_plan(void) {
       if (was && th) draw_cover(was, x, cy + 12, w, MH, RGBA(255, 255, 255, 255));
       if (th) draw_cover(th, x, cy + 12, w, MH, RGBA(255, 255, 255, was ? (int)(255 * u) : 255));
       else rrect(x, cy + 12, w, MH, 12, with_alpha(k & 1 ? ACC2 : ACC, 50));
+    }
+    { // (asked for as the page comes up: the three, then the next. They were only there if the Library had shown them)
+      int want[4], n = 0;
+      for (int k = 0; k < 3 && k < nshown; k++) thumb_ask(SHOW_ITEM(step[k]), (cw - 40) / 3.0f, MH, want, &n, 4);
+      if (nshown > 3 && !eco_on) thumb_ask(SHOW_ITEM(next), (cw - 40) / 3.0f, MH, want, &n, 4);
+      ask_thumbs(want, n);
     }
     #undef SHOW_ITEM
     grad(cx + 12, cy + 12 + MH - 60, cw - 24, 60, SURF, 0, 255, 0);

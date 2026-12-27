@@ -77,19 +77,17 @@ static void *dec_main(void *arg) {
   return NULL;
 }
 // The animated one: a sheet of 8 x 8 pictures, one for each of the screen's as she swings her arm up to her eye, made at the
-// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a while, then back the way
-// she came.
-enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_W = 111, PEACE_H = 106, PEACE_WAIT = 26, PEACE_UP = 96 };
+// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a while, then her arm goes
+// down as far as it looks right (PEACE_LOW: in the ones before, it's stretched out past the picture's edge), slows down,
+// and comes straight up again.
+enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_W = 111, PEACE_H = 106, PEACE_LOW = 28, PEACE_WAY = 42, PEACE_UP = 96 };
 static int peace_now(void) { // (which of them now. She begins as her page comes)
   static unsigned seen, from;
   if (fresh(&seen)) from = now_at();
-  const int t = (int)((now_at() - from) % (PEACE_WAIT * 2 + PEACE_N * 2 + PEACE_UP));
+  const int t = (int)((now_at() - from) % (PEACE_WAY * 2 + PEACE_UP));
   float_no = drawn_no; // (every one of the screen's frames, while she's there)
-  if (t < PEACE_WAIT) return 0;
-  if (t < PEACE_WAIT + PEACE_N) return t - PEACE_WAIT;
-  if (t < PEACE_WAIT + PEACE_N + PEACE_UP) return PEACE_N - 1;
-  const int back = PEACE_WAIT + PEACE_N * 2 + PEACE_UP - 1 - t;
-  return back > 0 ? back : 0;
+  const float u = t < PEACE_WAY ? (float)t / PEACE_WAY : t < PEACE_WAY + PEACE_UP ? 1 : (float)(PEACE_WAY * 2 + PEACE_UP - t) / PEACE_WAY;
+  return PEACE_LOW + (int)((PEACE_N - 1 - PEACE_LOW) * u * u * (3 - 2 * u) + 0.5f);
 }
 static vita2d_texture *dec_get(int k) {
   if (k < 0 || k >= DEC_N || dec_failed[k]) return NULL;

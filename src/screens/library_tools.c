@@ -611,27 +611,32 @@ static int draw_modes(int x, int y) {
 }
 // The name of the one just chosen, for a moment, on a small glass that hangs from the switch under its icon: another
 // chosen meanwhile, it goes along to that one, the old name out ahead of the new. x, y: where the switch is
-static void mode_name(int x, int y) {
+typedef struct { Spring at, wide, drop; const char *was, *old; float cx; int dir; unsigned seen, new_at; } SaidName;
+static int said_name(SaidName *s, const char *nm, unsigned said, float cx, float left, float foot) { // (said: when it was chosen; cx: its icon's middle; foot: the switch's. 0: it's gone again)
   enum { STAY = 66, AWAY = 12 };
-  static Spring at, wide, drop; static int was = -1, old = -1, dir; static unsigned seen, new_at;
-  if (mode_said < 0 || !mode_said_at) return;
-  const int a = (int)(frame_no - mode_said_at);
-  if (a >= STAY + AWAY) { mode_said = -1; return; }
+  const int a = (int)(frame_no - said);
+  if (a >= STAY + AWAY) return 0;
   live();
-  const char *nm = LMODES[mode_said];
-  const float cx = x + 4 + (mode_pos(mode_said) + 0.5f) * MODE_SEG, w = title_w(17, nm) + 34, h = 33;
-  if (fresh(&seen)) { at = (Spring){cx, 0}; wide = (Spring){w, 0}; drop = (Spring){0, 0}; was = mode_said; old = -1; }
-  else if (was != mode_said) { old = was; dir = mode_pos(mode_said) > mode_pos(was) ? 1 : -1; was = mode_said; new_at = now_at(); }
-  spring(&at, cx, 0.34f, 0.78f, 0.2f); spring(&wide, w, 0.36f, 0.86f, 0.3f); spring(&drop, 1, 0.34f, 0.62f, 0.004f);
-  const float gone = cv_in2(cv_part(a, STAY, STAY + AWAY)), u = drop.x, px = fmaxf(x + 1, at.x - wide.x / 2), py = y + LB_H + 11;
+  const float w = title_w(17, nm) + 34, h = 33;
+  if (fresh(&s->seen)) { s->at = (Spring){cx, 0}; s->wide = (Spring){w, 0}; s->drop = (Spring){0, 0}; s->was = nm; s->cx = cx; s->old = NULL; }
+  else if (s->was != nm) { s->old = s->was; s->dir = cx > s->cx ? 1 : -1; s->was = nm; s->new_at = now_at(); }
+  s->cx = cx;
+  spring(&s->at, cx, 0.34f, 0.78f, 0.2f); spring(&s->wide, w, 0.36f, 0.86f, 0.3f); spring(&s->drop, 1, 0.34f, 0.62f, 0.004f);
+  const float gone = cv_in2(cv_part(a, STAY, STAY + AWAY)), u = s->drop.x, px = fmaxf(left, s->at.x - s->wide.x / 2), py = foot + 11;
   SOFT(1);
-  GROUP(0, -9 * (1 - u) - 7 * gone, (0.6f + 0.4f * u) * (1 - 0.12f * gone), at.x, y + LB_H, cv_01(u * 1.6f) * (1 - gone));
-  rrect_round(px - 2, py, wide.x + 4, h + 4, h / 2 + 2, RGBA(0, 0, 0, 90));
-  round_tip(at.x, py - 1.5f, 7.5f, mix_col(mix_col(SURF2, ACC, 0.32f), TEXT, 0.1f)); // (up at its icon)
-  glass_ex(px, py, wide.x, h, 1, h / 2);
-  const float in_ = old >= 0 ? cv_out3(run(new_at, 13)) : 1, mid = px + wide.x / 2;
-  if (in_ < 1) { GROUP(-dir * 26 * in_, 0, 1, 0, 0, cv_01(1 - in_ * 1.8f)); title_center(mid, py + 22.5f, TEXT, 17, LMODES[old]); }
-  { GROUP(dir * 26 * (1 - in_), 0, 1, 0, 0, in_); title_center(mid, py + 22.5f, TEXT, 17, nm); }
+  GROUP(0, -9 * (1 - u) - 7 * gone, (0.6f + 0.4f * u) * (1 - 0.12f * gone), s->at.x, foot, cv_01(u * 1.6f) * (1 - gone));
+  rrect_round(px - 2, py, s->wide.x + 4, h + 4, h / 2 + 2, RGBA(0, 0, 0, 90));
+  round_tip(s->at.x, py - 1.5f, 7.5f, mix_col(mix_col(SURF2, ACC, 0.32f), TEXT, 0.1f)); // (up at its icon)
+  glass_ex(px, py, s->wide.x, h, 1, h / 2);
+  const float in_ = s->old ? cv_out3(run(s->new_at, 13)) : 1, mid = px + s->wide.x / 2;
+  if (in_ < 1) { GROUP(-s->dir * 26 * in_, 0, 1, 0, 0, cv_01(1 - in_ * 1.8f)); title_center(mid, py + 22.5f, TEXT, 17, s->old); }
+  { GROUP(s->dir * 26 * (1 - in_), 0, 1, 0, 0, in_); title_center(mid, py + 22.5f, TEXT, 17, nm); }
+  return 1;
+}
+static void mode_name(int x, int y) {
+  static SaidName s;
+  if (mode_said < 0 || !mode_said_at) return;
+  if (!said_name(&s, LMODES[mode_said], mode_said_at, x + 4 + (mode_pos(mode_said) + 0.5f) * MODE_SEG, x + 1, y + LB_H)) mode_said = -1;
 }
 // the next mode along, as the control shows them (dir: 1 the one to the right, -1 the left), round
 static int mode_step(int dir) { return MODE_ORDER[(mode_pos(cfg.lmode) + dir + LMODE_N) % LMODE_N]; }
@@ -1440,60 +1445,6 @@ static void stars(int i, float x, float y, int focus) {
   }
 }
 
-// quick actions on one card (hold ✕, or press and hold it)
-static void draw_quick_sheet(void) {
-  int i = quick_item;
-  if (i < 0 || i >= vault.n) { lsheet = LS_NONE; return; }
-  enum { Q_STARS, Q_LEVEL, Q_CAT, Q_SELECT, Q_DELETE, Q_N };
-  int w = 420, h = 300, x = W / 2 - w / 2, y = H / 2 - h / 2;
-  WINDOW(100 + LS_QUICK, GO_BACK, x, y, w, h);
-  sheet_frame(x, y, w, h);
-  text_fit(x + 20, y + 34, TEXT, 18, vault.items[i].name[0] ? vault.items[i].name : vault.items[i].file, w - 40);
-  if (lsheet_sel == Q_STARS) rrect(x + 10, y + 46, 150, 40, 10, SURF2);
-  stars(i, x + 24, y + 78, lsheet_sel == Q_STARS);
-  if (lsheet_sel == Q_LEVEL) rrect(x + w - 190, y + 46, 180, 100, 10, SURF2);
-  level_dial(i, x + w - 100, y + 126, 66, lsheet_sel == Q_LEVEL);
-  char c[96];
-  snprintf(c, sizeof c, "‹  %s  ›", vault.items[i].category);
-  if (lsheet_sel == Q_CAT) rrect(x + 10, y + 154, w - 20, 36, 10, SURF2);
-  text(x + 24, y + 178, TEXT, 16, "Category");
-  text(x + w - 24 - text_w(16, c), y + 178, ACC, 16, c);
-  if (hit(x, y + 154, w / 2, 36)) set_category(i, -1);
-  if (hit(x + w / 2, y + 154, w / 2, 36)) set_category(i, 1);
-  rrect(x + 20, y + 206, w / 2 - 30, 40, 20, lsheet_sel == Q_SELECT ? ACC : SURF2);
-  text_center(x + 20 + (w / 2 - 30) / 2, y + 232, lsheet_sel == Q_SELECT ? RGBA(20, 12, 16, 255) : TEXT, 16, "Select");
-  rrect(x + w / 2 + 10, y + 206, w / 2 - 30, 40, 20, lsheet_sel == Q_DELETE ? RGBA(220, 70, 80, 255) : SURF2);
-  text_center(x + w / 2 + 10 + (w / 2 - 30) / 2, y + 232, TEXT, 16, "Delete");
-  text_center(W / 2, y + h - 18, FAINT, 12, "↑↓ choose  ←→ change  ○ done");
-  win_done(16);
-  int act = 0;
-  if (hit(x + 20, y + 206, w / 2 - 30, 40)) { lsheet_sel = Q_SELECT; act = 1; }
-  if (hit(x + w / 2 + 10, y + 206, w / 2 - 30, 40)) { lsheet_sel = Q_DELETE; act = 1; }
-  if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) sfx(SFX_TICK);
-  if (in.pressed & SCE_CTRL_DOWN) lsheet_sel = (lsheet_sel + 1) % Q_N;
-  if (in.pressed & SCE_CTRL_UP) lsheet_sel = (lsheet_sel + Q_N - 1) % Q_N;
-  int d = (in.pressed & SCE_CTRL_RIGHT) ? 1 : (in.pressed & SCE_CTRL_LEFT) ? -1 : 0;
-  if (d && lsheet_sel == Q_STARS) { sfx(SFX_TOGGLE); int q = vault.items[i].quality + d; set_int(i, "quality", q < 1 ? 1 : q > 3 ? 3 : q); }
-  if (d && lsheet_sel == Q_LEVEL) { sfx(SFX_TICK); int l = vault.items[i].nsfw + d; set_int(i, "nsfw", l < 1 ? 1 : l > 10 ? 10 : l); }
-  if (d && lsheet_sel == Q_CAT) { sfx(SFX_TOGGLE); set_category(i, d); }
-  if ((in.pressed & SCE_CTRL_CROSS) || act) {
-    if (lsheet_sel == Q_SELECT) {
-      if (pick_start(i)) sfx(SFX_SELECT);
-      lsheet = LS_NONE;
-      save_edits_now();
-    } else if (lsheet_sel == Q_DELETE) {
-      lsheet = LS_NONE;
-      save_edits_now();
-      delete_item(i);
-    }
-  }
-  if ((in.pressed & SCE_CTRL_CIRCLE) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) {
-    sheet_close();
-    if (vault.index_dirty) lib_after_change();
-  }
-  in.pressed = 0; in.tap = 0;
-}
-
 // one value for all the ones chosen, and what became of it
 static void batch_done(int short_of, const char *done) {
   save_edits_now();
@@ -1640,12 +1591,8 @@ static int lib_cross(void) {
   if (cross_down_at && !down) { cross_down_at = 0; charge_end(); return 1; }
   return 0;
 }
-static int peek_k = -1; static unsigned peek_at; // (a card held: its quick peek, library_tools.c)
 static int lib_long_press_card(int k) {
-  // a finger held still on a card for half a second: its peek (big, over the grid; up opens it, down
-  // its actions, let go closes it)
-  // (held: its actions straight away, Delete among them; the peek needed a drag down to reach them,
-  //  which nobody found)
+  // a finger held still on a card: it's lifted out, with all there is to do to it (held.c)
   if (!selecting) charge_at(k >= 0 && k < nshown);
   if (in.touching && !in.moved && just(in.down_frame, 24) && k >= 0 && k < nshown) {
     charge_end(); touch_used();
@@ -1659,40 +1606,6 @@ static int lib_long_press_card(int k) {
     return 1;
   }
   return 0;
-}
-// The peek: the held card big in the middle, its name and what it is under it; dragged up it opens,
-// down its actions (the quick menu); let go, it's put back. Returns 1 while it's up (the grid still).
-static int lib_peek(void) {
-  if (peek_k < 0) return 0;
-  if (peek_k >= nshown) { peek_k = -1; return 0; }
-  int i = shown[peek_k];
-  float dy = in.touching ? in.ty - in.down_y : 0;
-  float e = fminf(1, (frame_no - peek_at) / 12.0f); e = 1 - (1 - e) * (1 - e) * (1 - e);
-  vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(170 * e)));
-  vita2d_texture *t = thumb_of(i);
-  const LvItem *it = &vault.items[i];
-  // (its picture asked for at this size, from the picture itself; the card's own, stretched, until it's there)
-  float asp = pic_aspect(it), bw = fminf(560, 330 * asp), bh = bw / asp;
-  { int one[1], n1 = 0; tfine[i] = 1; thumb_ask(i, bw, bh, one, &n1, 1); if (n1) ask_thumbs(one, 1); }
-  float sc = (0.7f + 0.3f * e) * (1 + fminf(0, dy) / -900.0f);
-  float w = bw * sc, h = bh * sc, x = W / 2 - w / 2, y = H / 2 - h / 2 - 30 + dy * 0.4f;
-  rrect_round(x - 2, y + 8, w + 4, h + 4, 18, RGBA(0, 0, 0, (int)(120 * e)));
-  if (t) draw_cover_round(t, x, y, w, h, 16, RGBA(255, 255, 255, (int)(255 * e))); else rrect_round(x, y, w, h, 16, SURF2);
-  ring_r(x - 2, y - 2, w + 4, h + 4, rrect_r(w, h, 16) + 2, 1, with_alpha(TEXT, (int)(80 * e)));
-  // what it is: its name, its kind (and length), its stars
-  char ln[200]; const char *nm = it->name[0] ? it->name : it->file;
-  text_center(W / 2, (int)(y + h + 30), with_alpha(TEXT, (int)(255 * e)), 18, nm);
-  if (!strcmp(it->kind, "video")) snprintf(ln, sizeof ln, "Video \u00b7 %d:%02d  \u00b7  %s", (int)it->duration / 60, (int)it->duration % 60, it->category);
-  else snprintf(ln, sizeof ln, "%s \u00b7 %d \u00d7 %d  \u00b7  %s", !strcmp(it->kind, "gif") ? "GIF" : "Picture", it->width, it->height, it->category);
-  text_center(W / 2, (int)(y + h + 52), with_alpha(DIM, (int)(255 * e)), 13, ln);
-  // (where a drag takes it: up opens, down its actions)
-  float up = fminf(1, fmaxf(0, -dy / 70.0f)), down = fminf(1, fmaxf(0, dy / 70.0f));
-  text_center(W / 2, 40, with_alpha(up > 0.99f ? ACC : FAINT, (int)(255 * e)), 14, "\u2191 open");
-  text_center(W / 2, H - 20, with_alpha(down > 0.99f ? ACC : FAINT, (int)(255 * e)), 14, "\u2193 actions  \u00b7  let go to put it back");
-  if (in.touching && dy < -70) { int k = peek_k; peek_k = -1; sfx(SFX_SELECT); lib_open(k); return 1; }
-  if (in.touching && dy > 70) { quick_item = i; lsheet = LS_QUICK; lsheet_sel = 0; delete_armed = 0; peek_k = -1; sfx(SFX_OPEN); return 1; }
-  if (!in.touching) { peek_k = -1; sfx(SFX_CLOSE); }
-  return 1;
 }
 // (the Library's date labels: which group an item's day falls in, as words: Today, Yesterday, This
 //  week, the month, or the month and year)

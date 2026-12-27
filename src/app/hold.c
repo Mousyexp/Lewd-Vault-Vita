@@ -1,12 +1,12 @@
-// Going through lists with the left stick or the D-pad: a push is a step; held, it goes on by itself, as it began for two
-// seconds and a bit, then faster and faster, softly.
+// Going through lists with the left stick or the D-pad: a push is a step; held, it goes on by itself, as it began for a
+// second and a half, then faster and faster, softly.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-static float hold_pace(float t) { const float u = cv_01((t - 2.2f) / 5); return 1 + 4.5f * u * u * (3 - 2 * u); } // (t: the seconds it's been held)
+static float hold_pace(float t) { const float u = cv_01((t - 1.6f) / 3.6f); return 1 + 4.5f * u * u * (3 - 2 * u); } // (t: the seconds it's been held)
 
 // The left stick as the D-pad: a push is a press, held it repeats (sooner the further it's pushed), so it moves the
 // selection as the D-pad does. (Asked again in the same frame, it says the same)
 static unsigned stick_dir(void) { // (which way it's pushed: the way it's pushed furthest, if far enough)
-  if (fmaxf(fabsf(in.lx), fabsf(in.ly)) <= 0.5f) return 0;
+  if (fmaxf(fabsf(in.lx), fabsf(in.ly)) <= 0.42f) return 0;
   return fabsf(in.ly) >= fabsf(in.lx) ? (in.ly < 0 ? SCE_CTRL_UP : SCE_CTRL_DOWN) : in.lx < 0 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT;
 }
 static unsigned stick_since; // (when it was pushed; or a grid it had been moving came to an end: hold_run)
@@ -17,8 +17,8 @@ static unsigned stick_press(void) {
   if (!d) { held = 0; return 0; }
   if (d != held) { held = d; stick_since = now_at(); due = 0; return d; }
   const float t = (now_at() - stick_since) / 60.0f, m = fmaxf(fabsf(in.lx), fabsf(in.ly));
-  if (t < 0.27f) return 0;
-  due += (3 + 5 * (m - 0.5f) * 2) * fminf(2.5f, hold_pace(t)) * ft / 60;
+  if (t < 0.2f) return 0;
+  due += (6 + 5 * (m - 0.5f) * 2) * fminf(2.5f, hold_pace(t)) * ft / 60;
   if (due < 1) return 0;
   due = 0;
   return d;
@@ -88,14 +88,14 @@ static int hold_run(Hold *h, const Grid *g, int k, float push, float *pos, float
   if (k < 0 || k >= g->n || in.touching) return k;
   if (!h->on) {
     if (dir != h->dir) { h->dir = dir; h->at = now_at(); return k; }                 // (pushed just now: a step, taken by the list itself)
-    if (!dir || now_at() - h->at < 13 || grid_move(g, k, dir) == k) return k;        // (nothing further that way: what's beyond the grid is the list's too)
+    if (!dir || now_at() - h->at < 10 || grid_move(g, k, dir) == k) return k;        // (nothing further that way: what's beyond the grid is the list's too)
     const Rect r = g->r[k];
     h->on = 1; h->x = r.x + r.w / 2; h->y = r.y + r.h / 2; h->v = fmaxf(0, dir * (gl->on ? gl->s.v : *v));
     gl->on = 0;
   }
   if (dir != h->dir) h->at = now_at(); // (pushed again before it's stopped: on from there, no faster than at first)
-  const float base = 5.5f * (ROW_H + GAP) / 60, want = dir == h->dir ? base * hold_pace((now_at() - h->at) / 60.0f) * (0.4f + 0.6f * (fminf(1, fabsf(push)) - 0.5f) * 2) : 0;
-  h->v += (want - h->v) * ease(want > h->v ? 0.1f : 0.16f);
+  const float base = 8.5f * (ROW_H + GAP) / 60, want = dir == h->dir ? base * hold_pace((now_at() - h->at) / 60.0f) * (0.4f + 0.6f * cv_01((fminf(1, fabsf(push)) - 0.42f) / 0.5f)) : 0;
+  h->v += (want - h->v) * ease(want > h->v ? 0.24f : 0.3f);
   const Rect a = g->r[0], z = g->r[g->n - 1];
   const float y0 = a.y + a.h / 2, y1 = z.y + z.h / 2, was = *pos;
   int over = !want && h->v < 0.8f;

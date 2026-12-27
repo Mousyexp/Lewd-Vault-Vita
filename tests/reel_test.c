@@ -25,7 +25,9 @@ static Made make(int cw, int ch, int n, int share) {
   return m;
 }
 static LvReel reel(int cw, int ch, int n) {
-  LvReel r = {cw, ch, n, 0, n & 1, n & 2 ? 1920 : 0, n & 2 ? 1080 : 0, {0}};
+  static LvReel r;
+  r = (LvReel){.cw = cw, .ch = ch, .n = n, .whole = n & 1, .vw = n & 2 ? 1920 : 0, .vh = n & 2 ? 1080 : 0};
+  for (int k = 0; k < n; k++) for (int f = 0; f < LV_REEL_LOOK; f++) r.look[k][f] = (uint8_t)rand();
   for (int k = 0; k <= n; k++) r.at[k] = (uint16_t)(k * 33 + k / 3);
   r.ms = r.at[n];
   return r;
@@ -41,7 +43,7 @@ static int read_it(const Made *m, const LvReel *r, const uint8_t *key, int from)
   LvReelIn in;
   if (lv_reel_open(&in, path, key) != 0) return -1;
   int same = 0;
-  if (r && (in.r.cw != r->cw || in.r.ch != r->ch || in.r.n != r->n || in.r.ms != r->ms || in.r.whole != r->whole || in.r.vw != r->vw || in.r.vh != r->vh || memcmp(in.r.at, r->at, (size_t)(r->n + 1) * 2))) { lv_reel_close(&in); return -2; }
+  if (r && (in.r.cw != r->cw || in.r.ch != r->ch || in.r.n != r->n || in.r.ms != r->ms || in.r.whole != r->whole || in.r.vw != r->vw || in.r.vh != r->vh || memcmp(in.r.look, r->look, (size_t)r->n * sizeof *r->look) || memcmp(in.r.at, r->at, (size_t)(r->n + 1) * 2))) { lv_reel_close(&in); return -2; }
   const int per = lv_reel_per(in.r.cw, in.r.ch), all = in.r.cw * in.r.ch / 16;
   uint8_t *b = malloc((size_t)all * 8);
   for (int p = from; p < in.parts; p++) {
@@ -88,7 +90,7 @@ int main(void) {
     for (int k = 0; k < 60; k++) {
       size_t to = k < 20 ? len - 1 - (size_t)k * 7 % len : k < 30 ? (size_t)(k - 20) * 5 % len : len;
       memcpy(now, was, len);
-      if (k >= 30) for (int j = 0; j < 1 + k % 5; j++) now[k & 1 && len > 900 ? len - 1 - (size_t)rand() % 700 : (size_t)rand() % len] ^= (uint8_t)(1 + rand() % 255);
+      if (k >= 30) for (int j = 0; j < 1 + k % 5; j++) now[k & 1 && len > 9000 ? len - 1 - (size_t)rand() % 7000 : (size_t)rand() % len] ^= (uint8_t)(1 + rand() % 255);
       f = fopen(path, "wb");
       fwrite(now, 1, to, f);
       fclose(f);

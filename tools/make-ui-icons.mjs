@@ -72,6 +72,7 @@ const ICONS = {
   stack: `<rect x="3" y="8.5" width="14" height="11.5" rx="2.4" ${S}/><path d="M6.5 5.5 h11 a2.5 2.5 0 0 1 2.5 2.5 v9" ${S}/>`,
   grid: `<rect x="3.5" y="3.5" width="7" height="7" rx="1.8" ${S}/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8" ${S}/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8" ${S}/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8" ${S}/>`,
   bookmark: `<path d="M6.5 3.5 h11 v17 l-5.5 -4.2 l-5.5 4.2 Z" ${S}/>`,
+  save_off: `<path d="M12 3.5 V6.6 M12 12.6 V14.5 M7.5 10 L12 14.5 L13.4 13.1 M4.5 17 V20 H18.4 M19.5 17 V17.6 M4 4 L20.6 20.6" ${S}/>`,
   save: `<path d="M12 3.5 V14.5 M7.5 10 L12 14.5 L16.5 10 M4.5 17 V20 H19.5 V17" ${S}/>`,
   eraser: `<path d="M4.2 15.2 L12.8 6.6 a2 2 0 0 1 2.8 0 l3.4 3.4 a2 2 0 0 1 0 2.8 L12 19.8 H8.8 L4.2 15.2 Z M9 10.4 L15.8 17.2 M12 19.8 H20" ${S}/>`,
   newest: `<circle cx="12" cy="12" r="8.6" ${S}/><path d="M12 7.2 V12 L15.2 14" ${S}/><circle cx="19" cy="5" r="2.6" ${F}/>`,

@@ -1191,6 +1191,23 @@ static void t_grow_unwanted(void) { // (nothing comes, and nobody wants it any m
   pthread_join(t, NULL);
   grow_end();
 }
+static void t_grow_round(void) { // (one that's only just here as it ends: no wait as it goes round, in the system's player's stead or not)
+  static const char *const names[] = {"clip.mov", "beeps.mp4", "end.mov", "beeps.webm", "frag.mp4", "sidx.mp4"}; static const double len[] = {2, 20, 12, 20, 20, 20};
+  for (int m = 0; m < 6; m++) for (int f = 0; f < 2; f++) {
+    if (!grow_it(names[m], 30, len[m], f ? 1.12 : 3, 60000, 1)) return;
+    play(len[m] * 2.6 + 4);
+    int back = 0, stood = 0;
+    for (int k = 1; k < nshot; k++) if (shot[k].num >= 0 && shot[k].num < shot[k - 1].num) {
+      int j = k; while (j < nshot && shot[j].num == shot[k].num) j++;
+      int i = k - 1; while (i > 0 && shot[i].num == shot[k - 1].num) i--;
+      if (getenv("LV_SHOW")) printf("%s %d: round from %d to %d, the last stood %d screens, the first %d, buffering %d\n", names[m], f, shot[k - 1].num, shot[k].num, k - 1 - i, j - k, shot[k].buf);
+      back++; if (k - 1 - i > stood) stood = k - 1 - i;
+      CHECK(!shot[k].buf && !shot[k - 1].buf, "%s: it waited as it went round", names[m]);
+    }
+    CHECK(back >= 2 && stood <= (m < 4 ? 4 : 7), "%s: %d rounds, the last picture stood for %d screens", names[m], back, stood);
+    grow_end();
+  }
+}
 static void t_grow_loop(void) { // (a clip that comes slowly: round again whole once it's here)
   if (!grow_it("clip.mov", 30, 2, 0.8, 100000, 1)) return;
   play(12);
@@ -1592,6 +1609,6 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
-  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop},
+  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
   {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

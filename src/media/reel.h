@@ -8,13 +8,14 @@
 #include <stdint.h>
 #include "../core/lvcrypt.h"
 
-enum { LV_LEAF = 1024, LV_LEAF_BYTES = LV_LEAF * LV_LEAF / 2, LV_REEL_MOST = 240, LV_REEL_PARTS = 40 };
+enum { LV_LEAF = 1024, LV_LEAF_BYTES = LV_LEAF * LV_LEAF / 2, LV_REEL_MOST = 372, LV_REEL_PARTS = 62, LV_REEL_LOOK = 16 };
 typedef struct {
   int cw, ch;                    // (a picture's size, in fours)
   int n, ms;                     // (how many, and how long they last together, in the video's time)
   int whole;                     // (that's all of the video: from its end it goes on at its start)
   int vw, vh;                    // (the video's own size; 0: it isn't known)
   uint16_t at[LV_REEL_MOST + 1]; // (when each begins, from the first one on, in ms; the last: ms)
+  uint8_t look[LV_REEL_MOST][LV_REEL_LOOK]; // (each one's light in four by four fields: which two are alike enough to go from one to the other)
 } LvReel;
 static inline int lv_reel_cols(int cw) { return LV_LEAF / cw; }
 static inline int lv_reel_per(int cw, int ch) { return (LV_LEAF / cw) * (LV_LEAF / ch); } // (pictures to a part)

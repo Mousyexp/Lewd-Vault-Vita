@@ -1,7 +1,7 @@
 // The Wi-Fi check: a window over the Library or the Browser, opened from the Wi-Fi button's bubble (app/widgets.c). It
 // measures the connection as it opens (about ten seconds: how soon it's answered, then down, then up), shows what comes
 // and goes from moment to moment on a graph, how long things took to load on average, how well the router is heard and
-// whether the Wi-Fi Turbo plugin is there. One of the girls says what it comes to. (What it shows: app/speed.c)
+// whether the Wi-Fi Turbo plugin is there. (What it shows: app/speed.c)
 // Compiled inside main.c.
 enum { WC_ID = 128, WC_W = 760, WC_H = 452, WC_X = (W - WC_W) / 2, WC_Y = (H - WC_H) / 2, WC_SECS = 20 };
 // (told apart by colour-blind eyes too, on each of the app's backgrounds: the same in every theme)
@@ -12,6 +12,7 @@ enum { WC_ID = 128, WC_W = 760, WC_H = 452, WC_X = (W - WC_W) / 2, WC_Y = (H - W
 static struct {
   int up, begun, stage, used; // (begun: the check has, by itself; stage: the one last seen; used: MB it took)
   unsigned at, said_at, in0, out0;
+  int step; unsigned step_at; // (the numbers beside the graph: which, and since when much less would do)
   float top, down, sent;      // (the graph's top; the two speeds just now, evened out)
   char said[140];
   Input in;                   // (what's pressed and touched, kept from the page under it)
@@ -45,29 +46,13 @@ static void wc_time(char out[16], float ms) {
   else if (ms < 59950) snprintf(out, 16, "%.1f s", ms / 1000);
   else snprintf(out, 16, "%.1f min", ms / 60000);
 }
-// (what this connection is good for, in her words. The app's largest streams: 720p of 2 to 5 Mbit/s, 1080p of 5 to 12)
-static void wc_verdict(char *out, size_t cap) {
-  const int heard = lv_net_signal(), far_ = heard >= 0 && heard < 45, asleep = flag_get(turbo) == TURBO_NONE;
-  const float d = spd.down;
-  snprintf(out, cap, "%s%s",
-           d >= 14 ? "Great! Every video streams and skips here without waiting." :
-           d >= 7 ? "Good! Even most 1080p videos stream fine here." :
-           d >= 3.5f ? "Alright: 720p streams fine, 1080p has to wait now and then." :
-           d >= 1.5f ? "A bit slow: 480p is fine, bigger videos stop to load." : "Very slow: videos will stop to load.",
-           d >= 7 ? "" : far_ ? " The router's far away: go closer." : asleep ? " Wi-Fi Turbo may help." : "");
-}
-// What she says, or the line in her place with her hidden: another one melts in over the last
-static void wc_say(const char *s, float x, float y, float w, float h, int bubble) {
+// What's wrong, beside the window's name: another line melts in over the last
+static void wc_say(const char *s, float x, float y, float w) {
   if (strncmp(s, wc.said, sizeof wc.said - 1)) { snprintf(wc.said, sizeof wc.said, "%s", s); wc.said_at = now_at(); }
+  if (!s[0]) return;
   const float e = cv_out3(run(wc.said_at, 16));
-  if (bubble) {
-    const unsigned c = mix_col(SURF2, TEXT, 0.10f);
-    rrect_round(x, y, w, h, 14, c);
-    round_tri(x + w + 3, y + h / 2, 8, c); // (its point, at her)
-  }
-  const int lines = sign_wrap_lines(s, 14, (int)w - 28);
   GROUP(0, 5 * (1 - e), 1, 0, 0, e);
-  text_wrap((int)x + (bubble ? 14 : 0), (int)(y + h / 2 + (lines > 1 ? -4 : 5)), TEXT, 14, s, (int)w - (bubble ? 28 : 0), 18);
+  text_fit(x, y, DIM, 14, s, (int)w);
 }
 // One of the three figures. key: its line's colour on the graph (0: none); part: how far it's been measured (below 0: it isn't being)
 static void wc_figure(int k, float x, float y, float w, const char *name, unsigned key, const char *big, const char *unit, const char *foot, float part) {
@@ -103,8 +88,14 @@ static void wc_graph(float x, float y, float w, float h) {
   }
   // (three lines across, at round numbers; the scale runs on to a new one, not in a jump)
   static const float STEPS[] = {1, 2, 3, 5, 10, 15, 20, 30, 50, 100, 200, 400};
-  int st = 0;
-  while (st < 11 && STEPS[st] * 3 < most * 1.06f) st++;
+  // (up as soon as it's needed; down only once much less has been enough for three seconds: speeds that sway about one of
+  //  these numbers made the scale jump to and fro)
+  int need = 0;
+  while (need < 11 && STEPS[need] * 3 < most * 1.06f) need++;
+  if (need > wc.step) wc.step = need;
+  if (need >= wc.step || most * 1.5f > STEPS[wc.step - 1] * 3) wc.step_at = now_at();
+  else if (run(wc.step_at, 180) >= 1) { wc.step = need; wc.step_at = now_at(); }
+  const int st = wc.step;
   const float want = STEPS[st] * 3;
   if (wc.top <= 0) wc.top = want;
   glide(&wc.top, want, 0.12f, 0.01f);
@@ -168,15 +159,13 @@ static void wc_draw(void) {
   rrect(x, y + 4, WC_W, WC_H, 26, RGBA(0, 0, 0, 90));
   rrect(x, y, WC_W, WC_H, 26, SURF);
 
-  // its name, what she says, and the way out
-  char m[160], a[16], b[16];
+  // its name, what's wrong if anything is, and the way out
+  char m[160] = "", a[16], b[16];
   icon("wifi", x + 36, y + 33, on ? WC_GOOD : ACC2);
   title(x + 56, y + 41, TEXT, 24, "Wi-Fi check");
   if (!on) snprintf(m, sizeof m, "There's no Wi-Fi just now. Turn it on in the Vita's settings.");
-  else if (stage == SPD_DONE) wc_verdict(m, sizeof m);
   else if (stage == SPD_FAILED) snprintf(m, sizeof m, "That didn't work: %.90s", spd.why);
-  else snprintf(m, sizeof m, "%s", stage == SPD_UP ? "Now the other way: sending as much as I can\u2026" : stage == SPD_DOWN ? "Getting as much as I can\u2026" : "Let's see how quick this Wi-Fi is\u2026");
-  wc_say(m, x + 200, y + 12, her ? 372 : 470, 44, her);
+  wc_say(m, x + 204, y + 40, 470);
   const float xr = 22, xcx = x + WC_W - 18 - xr, xcy = y + 34;
   {
     GROUP(0, 0, sink(key_of(1, xcx, xcy), in.touching && hypotf(in.tx - xcx, in.ty - xcy) < xr + 6), xcx, xcy, 1);

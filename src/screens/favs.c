@@ -670,4 +670,15 @@ static void fav_bring(int k) {
     if (scroll > FROW_CH / 2) scroll = 0;
   }
 }
+static void frow_page(int comic) { favs_open(comic); fav_back = S_LIBRARY; }
+// (how far one was watched or read, 0 to 1: a thin line along its picture's foot)
+static float fav_far(int k) {
+  if (k < 0 || k >= nfavs) return 0;
+  const Fav *v = &favs[k];
+  if (v->kind == FAV_VIDEO) { const int w = wres_find(v->page); return w >= 0 && wres[w].dur > 0 ? fminf(1, wres[w].secs / (float)wres[w].dur) : 0; }
+  const int p = prog_find(v->site[0] ? v->site : LV_MSRC[MS_MANGADEX].name, v->page);
+  if (p < 0) return 0;
+  const int all = prog[p].total > 0 ? prog[p].total : v->length;
+  return all > 0 ? fminf(1, (prog[p].page + 1) / (float)all) : 0.04f;
+}
 static void frow_manage(int k) { favs_open(k >= 0 && k < nfavs && favs[k].kind == FAV_COMIC); fav_back = S_LIBRARY; }

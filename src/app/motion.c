@@ -134,7 +134,7 @@ static void glide_see(Glide *g, float pos, float v, float y0, float y1, float vi
 static int glide_run(Glide *g, float *pos, float *v, float hi) {
   if (g->to > hi) g->on = 0; // (the list's shorter now)
   if (!g->on) return 0;
-  g->s.x = *pos; *pos = spring(&g->s, g->to, 0.24f, 1, 0.12f); *v = 0;
+  g->s.x = *pos; *pos = spring(&g->s, g->to, 0.17f, 1, 0.12f); *v = 0;
   if (*pos == g->to) g->on = 0;
   return 1;
 }

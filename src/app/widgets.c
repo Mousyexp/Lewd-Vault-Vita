@@ -138,9 +138,12 @@ static void chrome_follow(float dscroll, float pos) {
 // The connection's light: green online, red not; a tap says which (and what to do)
 static int net_state_cached = -1;
 static unsigned net_state_at;
+static void *online_look(void *arg) { flag_set(net_state_cached, lv_net_online()); flag_set(*(volatile int *)arg, 0); return NULL; }
 static int online_now(void) {
-  if (net_state_cached < 0 || frame_no - net_state_at > 90) { net_state_cached = lv_net_online(); net_state_at = frame_no; }
-  return net_state_cached;
+  // (asked on a thread of its own: right after a sleep the system can take seconds to answer, and this is the drawing thread)
+  static volatile int asking;
+  if ((net_state_cached < 0 || frame_no - net_state_at > 90) && !flag_get(asking)) { net_state_at = frame_no; asking = 1; if (!aside(online_look, (void *)&asking, 24)) asking = 0; }
+  return net_state_cached != 0; // (not known yet: taken to be there)
 }
 static void ev_notice(const char *ic, unsigned col, const char *fmt, ...);
 static char otag_list[40][48], otag_pick[40]; // (your own tags, newest first, and which are picked for a save: screens/own_tags.c)
@@ -157,7 +160,7 @@ static int wm_open_, wm_sel, wm_online;
 static float wm_x, wm_y; // (the button's foot, its middle)
 static void wm_open(float cx, float foot, int on) {
   if (wm_open_) { wm_open_ = 0; sfx(SFX_CLOSE); return; }
-  wm_open_ = 1; wm_at = now_at(); wm_sel = 0; wm_online = on; wm_x = cx; wm_y = foot;
+  wm_open_ = 1; wm_at = now_at(); wm_sel = touch_mode ? -1 : 0; /* (-1: opened with a finger, none is chosen until a button's used) */ wm_online = on; wm_x = cx; wm_y = foot;
   net_state_cached = -1;
   sfx(SFX_OPEN);
 }
@@ -175,8 +178,8 @@ static void wm_input(void) {
   if (!wm_open_) return;
   if (screen != S_LIBRARY && screen != S_WEB) { wm_open_ = 0; return; }
   float x, y; wm_box(&x, &y);
-  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (k == wm_sel) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
-  if (in.pressed & SCE_CTRL_CROSS) wm_do(wm_sel);
+  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = wm_sel < 0 ? 0 : in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (k == wm_sel) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
+  if (in.pressed & SCE_CTRL_CROSS) { if (wm_sel < 0) wm_sel = 0; else wm_do(wm_sel); }
   else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) { wm_open_ = 0; sfx(SFX_CLOSE); }
   else if (in.tap) {
     int k = -1;
@@ -185,7 +188,7 @@ static void wm_input(void) {
     else { wm_open_ = 0; sfx(SFX_CLOSE); }
   }
   // (nothing else taken while it's up: the screen under it sees no input this frame)
-  in.pressed = 0; in.tap = 0; in.touching = 0; in.moved = 0; in.flicked = 0; in.drag_dx = in.drag_dy = 0;
+  in_none(); in.now = 0;
 }
 // (a glass orb: a deeper rim, the colour, a glow low in it, a gloss on top, the mark white on it)
 static void glass_orb(float cx, float cy, float r, unsigned col, const char *ic, float isc, int a) {
@@ -217,9 +220,9 @@ static void wm_draw(void) {
   static const char *const T1[2] = {"Transfer over Wi-Fi", "Wi-Fi check"};
   const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "Live speed, load times, Wi-Fi Turbo" : "Offline just now: what's known of it"};
   unsigned cols[2] = {RGBA(80, 160, 255, 255), RGBA(70, 200, 110, 255)};
-  const float sy_ = follow(key_of(2, 0, 0), wm_sel); // (the chosen one's place, going from one to the other)
-  SOFT(sy_ != wm_sel);
-  rrect_round(bx + 8, by + 8 + sy_ * WM_RH, w - 16, WM_RH - 4, 16, mix_col(SURF2, ACC, 0.25f));
+  const float sy_ = follow(key_of(2, 0, 0), wm_sel > 0), chosen = on_off(key_of(2, 0, 1), wm_sel >= 0); // (the chosen one's place, going from one to the other)
+  SOFT(sy_ != (wm_sel > 0));
+  if (chosen > 0.01f) rrect_round(bx + 8, by + 8 + sy_ * WM_RH, w - 16, WM_RH - 4, 16, with_alpha(mix_col(SURF2, ACC, 0.25f), (int)(255 * cv_01(chosen))));
   for (int j = 0; j < 2; j++) {
     const float e2 = cv_out3(run(wm_at + 2 + j * 4, 18)), ry = by + 8 + j * WM_RH, ra = a;
     GROUP(0, (1 - e2) * -10, 1, 0, 0, e2); // (one after the other)

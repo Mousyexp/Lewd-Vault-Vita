@@ -40,9 +40,10 @@ static void grid_build(Grid *g, int n, float (*aspect)(int k)) {
     while (k < n) {
       const float a = sh[k];
       if (k > start && (sum + a) * rh + (k - start) * GAP > avail) {
-        // (it doesn't fit. Without it the row may be stretched by a quarter at most, and stop short of the screen's
-        //  edge: then it comes too, and the row is a little lower instead)
-        if ((avail - (k - start - 1) * GAP) / sum > rh * 1.25f) { sum += a; k++; }
+        // (it doesn't fit: the row is stretched without it, or a little lower with it, whichever comes nearer to the
+        //  size asked for, so that rows are about as high as each other)
+        const float less = (avail - (k - start - 1) * GAP) / sum, more = (avail - (k - start) * GAP) / (sum + a);
+        if (less > rh * 1.25f || less * more > rh * rh) { sum += a; k++; }
         break;
       }
       sum += a;

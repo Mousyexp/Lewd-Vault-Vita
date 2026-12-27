@@ -169,9 +169,16 @@ static void vc_skip_icon(float cx, float cy, int dir, int a) {
   text_center(cx, cy + 9, RGBA(0, 0, 0, 110 * a / 240), 18, "10");
   text_center(cx, cy + 7, with_alpha(TEXT, a), 18, "10");
 }
+// (a button's key on the Vita: a small black disc with the green triangle, as on the pad; r its radius)
+static void tri_badge(float bx, float by, float r, int a) {
+  circle(bx, by + 1.5f, r + 1, RGBA(0, 0, 0, a / 2));
+  circle(bx, by, r, RGBA(24, 24, 28, a));
+  circle(bx, by, r, with_alpha(TEXT, a / 10));
+  mark_sized(M_PAD_TRI, COUNT(M_PAD_TRI), bx, by, r, RGBA(64, 214, 160, a)); // (the triangle's own green)
+}
 // (what the controls say: set by the screen that plays before it draws them)
 static char vctl_title[160], vctl_sub[80];
-static int vctl_can_save, vctl_saved; static int vctl_save_tapped; // (a download button: shown, done, tapped)
+static int vctl_can_save, vctl_saved, vctl_save_tri; static int vctl_save_tapped; // (a download button: shown, done, tapped)
 static float vc_spin(int dir) { // (round once for each, a little past the top and back; two quickly: both, one after the other)
   static Spring s[2]; static unsigned seen;
   if (fresh(&seen)) for (int k = 0; k < 2; k++) s[k] = (Spring){vspin_to[k], 0};
@@ -357,6 +364,27 @@ static void vc_waits_draw(LvVideo *v, int on, int shown_, float cy, const char *
   }
 }
 static int vc_locked, vctl_can_lock; static unsigned vc_lock_seen; // (the lock: the screen's touches do nothing)
+// Held on the right half, its controls away: twice as fast for as long as the finger's there. (may: nothing else is going on
+// that a finger could be for.) 1 while it is
+static int vc_fast_hold(LvVideo *v, int may) {
+  static unsigned of, at, gone; static int was = 100;
+  const int one = in.touching && in.tcount == 1;
+  if (of && (!v || of != lv_video_id(v))) of = 0;
+  if (!of && v && may && one && !in.moved && in.down_x > W / 2 && frame_no - in.down_frame >= 13 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
+    was = lv_video_speed(v); lv_video_set_speed(v, 200); of = lv_video_id(v); at = now_at(); touch_used(); sfx(SFX_TICK);
+  }
+  if (of && !in.touching) { lv_video_set_speed(v, was); of = 0; gone = now_at(); in.tap = in.dbl = in.flicked = 0; }
+  static Spring up;
+  const float u = spring(&up, of != 0, of ? 0.32f : 0.4f, of ? 0.72f : 1, 0.004f);
+  if (u > 0.01f && (of || gone)) {
+    GROUP(0, -18 * (1 - u), 0.8f + 0.2f * u, W / 2, 44, cv_01(u));
+    rrect_round(W / 2 - 58, 26, 116, 38, 19, RGBA(0, 0, 0, 165));
+    text(W / 2 - 40, 52, TEXT, 20, "2\u00d7");
+    for (int k = 0; k < 3; k++) mark(&M_RPLAY[0], W / 2 + 6 + k * 15, 45, 0.55f, 0.55f, 0, with_alpha(ACC, (int)(110 + 145 * cv_bump(fmodf((now_at() - at) / 42.0f + 1 - k * 0.22f, 1)))));
+    live();
+  }
+  return of != 0;
+}
 static float vc_dim; // (darker, from a drag on the left: 0 to 0.7)
 #define VC_PILL_X (W / 2 - 44)
 #define VC_PILL_Y (VC_BAR_Y + 18)
@@ -547,6 +575,7 @@ static void vctl_draw(const LvVideo *v, float u) {
     circle(dx, dy, 28, mix_col4(with_alpha(TEXT, a / 5), with_alpha(ACC, a), on));
     if (on < 1) { GROUP(0, 14 * on, 1 - 0.4f * on, dx, dy, 1 - on); icon_sc("save", dx, dy, 1.35f, ink); }
     if (on > 0) { GROUP(0, 0, 0.5f + 0.5f * on, dx, dy, on); icon_sc("check", dx, dy, 1.35f, RGBA(20, 12, 16, a)); }
+    if (vctl_save_tri && on < 1) { GROUP(0, 0, 1 - 0.5f * on, dx + 22, dy + 20, 1 - on); tri_badge(dx + 22, dy + 20, 11, a); } // (the pad's button for it)
   }
   // the bar: thick, the whole, what's here, what's played; under a finger it grows and follows it
   const float bx = VC_BAR_X, bw = VC_BAR_W;

@@ -543,7 +543,7 @@ cover (`pic0.png`) are made from the logo by `tools/make-livearea.py`.
 The page behind the bubble (`sce_sys/livearea/contents`, drawn by `tools/make-livearea.mjs`): the picture with the
 app's name, and the big heart, which starts the app when it's tapped. It's style `ad0`, the one without a gate, so
 without the system's Start rectangle: it has one frame, 840×414 at the page's foot, and the frame's picture is the
-heart with the target `psla:eboot` (`psla:` is the app itself, what follows only a word it's told). A new page shows
+heart, no larger than it's to be seen (the system draws its selection round that picture), with the target `psla:eboot` (`psla:` is the app itself, what follows only a word it's told). A new page shows
 once the VPK was installed again; `content-rev` in `template.xml` goes up with each change. (There were two frames
 that opened a vault straight away, by `psgm:play`; a real Vita never passed those links on, so they're gone.)
 
@@ -697,7 +697,7 @@ high and every touch target has a few pixels of slack.
 seconds of each (from a tenth of the way in; all of a short one), thirty pictures a second, are taken once, as fast as
 they decode, and shown one and a half times as fast, five seconds round and round, each picture as big as its card shows
 it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
-pixel, and `src/media/reel.c` keeps them on the memory card (`loops6`, up to 256 MB, encrypted for an Untraceable vault).
+pixel, and `src/media/reel.c` keeps them on the memory card (`loops7`, up to 256 MB, encrypted for an Untraceable vault).
 A video that moves is then a picture or two drawn; its end runs into its beginning. In memory they lie in leaves,
 textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
 in sight has its share of them (`src/app/loops.c`).
@@ -964,7 +964,7 @@ makes each at exactly the size it draws.
 - **Memory:** a 128 MB heap, kept under 95%. Textures go in video memory while 8 MB of it stays free
   (counted in its 256 KiB granules), else in main memory while 16 MB stays free.
 - **VPK:** TITLEID `LWDV00001`, VERSION `01.00`, an UNSAFE self; `icon0` 128×128, `pic0` 960×544,
-  the LiveArea's `bg` 840×500 and `heart` 320×414 (the only one with see-through colours), all 8-bit indexed PNGs.
+  the LiveArea's `bg` 840×500 and `heart` 304×272 (the only one with see-through colours), all 8-bit indexed PNGs.
 
 ## When it crashes
 

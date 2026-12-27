@@ -125,6 +125,7 @@
 #include "screens/viewer.c"
 #include "screens/video_controls.c"
 #include "screens/viewer_nav.c"
+#include "screens/held.c"
 #include "screens/comic_pages.c"
 #include "screens/reader.c"
 #include "screens/viewopt.c"
@@ -147,6 +148,7 @@
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
 #include "screens/comics.c"
+#include "screens/carry_on.c"
 #include "screens/wifi_sync.c"
 #include "app/synced.c"
 #include "screens/drive_ui.c"
@@ -429,6 +431,10 @@ int main(void) {
     vaults_take();
     if (woke) {
       woke = 0;
+#ifdef LV_TESTKIT
+      if (T.active) {} else // (a test running: it can't type the PIN, and would wait out its time behind it)
+#endif
+      if (pin.on && pin.on_wake && screen != S_PIN) { slideshow = 0; pin_lock(screen == S_COVER ? cover_return : screen); } // (first: it's up in the very next picture)
       apply_power(eco_on);
       loops_yield(); // (the decoder it had is gone)
       lv_net_reset();
@@ -438,15 +444,11 @@ int main(void) {
       if (vid) { stop_video(); say("Paused while the Vita slept"); }
       // (a Browser video playing when it slept: opened again on what's there of it, its download going on
       //  from there, and played on from where it was (wv_drop notes the place, wres_arm takes it up))
-      if (screen == S_WEBVIEW && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
+      if ((screen == S_WEBVIEW || (screen == S_PIN && pin_return == S_WEBVIEW)) && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
       else if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
       // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
       if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(WF_ALL); } // (Drive's page starts its own)
       synced_soon();
-#ifdef LV_TESTKIT
-      if (T.active) {} else // (a test running: it can't type the PIN, and would wait out its time behind it)
-#endif
-      if (pin.on && pin.on_wake && screen != S_PIN) { slideshow = 0; pin_lock(screen == S_COVER ? cover_return : screen); }
     }
     { // (the photo Browser come to from elsewhere (the tabs, the Library): its own search back, not a video row's)
       static int scr_prev = -1;
@@ -553,6 +555,17 @@ int main(void) {
     //  fetched and decoded for nothing in the background)
     {
       static int last_screen = -1;
+      // (back after twenty seconds or more in the Browser, by its tab: everything's shown again, from the top. Not when something was
+      //  opened from its own rows, nor when it was opened to show something)
+      static unsigned lib_left = 0u - 3000; // (when the Browser's pages were gone to; 0: not. As the app starts: long ago)
+      const int browsing = screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA || screen == S_COMICS;
+      if (browsing && !lib_left) lib_left = frame_no | 1;
+      if (screen == S_LIBRARY && loaded_vault) {
+        if (lib_left && frame_no - lib_left >= 20 * 60 && cfg.lmode && !book_inside && locate_item < 0 && mode_said_at != now_at()) {
+          cfg.lmode = 0; mode_said = -1; cfg_save(); refilter(); sel = 0; scroll = 0; scroll_v = 0;
+        }
+        lib_left = 0;
+      }
       if (screen != last_screen && last_screen >= 0) {
         int was = last_screen, now = screen;
         int lib_was = was == S_LIBRARY || was == S_VIEWER || was == S_SHOW || was == S_SETTINGS;
@@ -563,6 +576,7 @@ int main(void) {
         if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
         if ((was == S_VIDEOS && now != S_VIDEOS) || (was == S_COMICS && now != S_COMICS && now != S_BOOK && now != S_READER)) ep_let_go(was == S_COMICS);
         if ((was == S_BOOK || was == S_READER) && now != S_BOOK && now != S_READER && cb_on) cm_find_stop();
+        if (was == S_LIBRARY) held_stop();
         if (was == S_FAVS && now != S_FAVS) fav_drop_wants();
         if (shown_custom && now != S_VIEWER) { shown_custom = 0; refilter(); } // (a slideshow of the chosen ones, done)
         // (the slideshow's list on its page and through a slideshow; the Library's own back after)
@@ -658,6 +672,7 @@ int main(void) {
     }
     } // (its group's)
     clip_reset();
+    kind_name();
     wm_draw(); // (the Wi-Fi button's bubble, over its page)
     wc_draw(); // (and the Wi-Fi check's window, over both)
     if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }

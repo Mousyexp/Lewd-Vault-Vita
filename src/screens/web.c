@@ -2123,7 +2123,7 @@ static vita2d_texture *preview_of(int p) {
 static vita2d_texture *ep_pic_of(int k), *fav_pic_of(int k); // (episodes.c, favs.c)
 static vita2d_texture *small_of(int k) {
   vita2d_texture *t = preview_of(k);
-  if (!t && wv_back == S_VIDEOS) t = ep_pic_of(k);
+  if (!t && wv_back != S_WEB) t = ep_pic_of(k);
   if (!t && wv_back != S_WEB) t = fav_pic_of(k);
   return t;
 }
@@ -2258,7 +2258,15 @@ static void cm_open_page(void), cm_main_from(int k); // (comics.c)
 static int vb_first_of(int want_short); // (vbrowse.c: the first video source of that length)
 static int vsource_short(int k);
 // the Browser's kinds, side by side: Pictures, Clips (short videos), Episodes (long ones), Comics
+static unsigned kind_said_at; static float kind_said_x, kind_said_y; static const char *kind_said; // (the kind just chosen: its name, for a moment, as the Library's modes)
+static void kind_name(void) { // (over the page, once that's drawn)
+  static SaidName s;
+  if (!kind_said || !(screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA || screen == S_COMICS)) { kind_said = NULL; return; }
+  GROUP(0, 0, 1, 0, 0, 1 - chrome_hide);
+  if (!said_name(&s, kind_said, kind_said_at, kind_said_x, 8, kind_said_y)) kind_said = NULL;
+}
 static int kind_buttons(int x, int y, int active) {
+  static const char *const NAMES[4] = {"Pictures", "Clips", "Episodes", "Comics"};
   static const char *ic[4] = {"kind_image", "kind_clip", "kind_camera", "kind_book"}; // (filled, 28 px)
   const int s = 44, gap = 6;
   // (the pressed-in well glides from the kind left to the one chosen; that one pops as it lands,
@@ -2266,7 +2274,8 @@ static int kind_buttons(int x, int y, int active) {
   static Spring wl, wr; static int last = -1; static unsigned land_at; // (its two sides: the one ahead goes faster, so it stretches on the way)
   const float to = x + active * (s + gap);
   if (last < 0 || fabsf(wl.x - to) > 4 * (s + gap)) { wl = (Spring){to, 0}; wr = (Spring){to + s, 0}; }
-  if (active != last) { if (last >= 0) land_at = now_at(); last = active; }
+  if (active != last) { if (last >= 0) { land_at = kind_said_at = now_at(); kind_said = NAMES[active & 3]; } last = active; }
+  if (kind_said) { kind_said_x = x + active * (s + gap) + s / 2.0f; kind_said_y = y + s + 2; }
   { const int right = to > wl.x; spring(&wl, to, right ? 0.26f : 0.42f, 1, 0.2f); spring(&wr, to + s, right ? 0.42f : 0.26f, 1, 0.2f); }
   for (int k = 0; k < 4; k++) { // (the raised buttons)
     int bx = x + k * (s + gap);
@@ -4023,7 +4032,7 @@ static void draw_web(void) {
     for (int k = 1; k < nseen; k++) if (seen[k].at == wsel) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
     lv_stream_rest(flinging || bare || nwwant > 0);
     loops_seen(1, seen, nseen, 0, (float)WSIZE_H[cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1],
-      !in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !flag_get(nwlarge) && !flag_get(wlarge_on) && !wloading);
+      (bare || nwwant ? 0 : 2) | (!in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !wloading));
     // the next page, before the end is reached
     if (last + (last - first + 1) * 2 + 12 >= nposts) web_more(); // (two screens before the end: rarely a wait at the bottom)
   }
@@ -4451,14 +4460,16 @@ static void draw_save_wizard(void) {
       //  picked, which it isn't)
       static int pad_used; static unsigned pad_open;
       if (pad_open != sw_open_at) { pad_open = sw_open_at; pad_used = 0; }
+      static struct { float mid; int row; } lies[42]; int row = 0, laid = 0; // (where each lies: ↑ and ↓ go to the nearest of the row over or under it)
       if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_SQUARE)) pad_used = 1;
       for (int k = -1; k < otag_n; k++) {
         char lab[56];
         if (k < 0) snprintf(lab, sizeof lab, "+ New"); else { snprintf(lab, sizeof lab, "%s", otag_list[k]); for (char *c = lab; *c; c++) if (*c == '_') *c = ' '; }
         int cw = text_w(16, lab) + 34;
-        if (cx + cw > xr) { cx = x0; cy += 50; }
+        if (cx + cw > xr) { cx = x0; cy += 50; row++; }
         if (cy > H - 150) break;
         int place = k + 1, on = place == sw_tagsel;
+        if (place < 42) { lies[place].mid = cx + cw / 2.0f; lies[place].row = row; laid = place + 1; }
         const float picked = cv_01(on_off(key_of(26, 11, place), k >= 0 && otag_pick[k]));
         {
           SW_ITEM(2 + place);
@@ -4470,8 +4481,15 @@ static void draw_save_wizard(void) {
         if (hit(cx, cy, cw, 40)) { sw_tagsel = place; if (place == 0) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); } else { otag_pick[k] ^= 1; sfx_toggle(otag_pick[k]); } }
         cx += cw + 8;
       }
-      if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN)) { sw_tagsel = (sw_tagsel + 1) % nplaces; sfx(SFX_TICK); }
-      if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_UP)) { sw_tagsel = (sw_tagsel + nplaces - 1) % nplaces; sfx(SFX_TICK); }
+      if (laid && sw_tagsel >= laid) sw_tagsel = laid - 1;
+      if (laid && (in.pressed & SCE_CTRL_RIGHT)) { sw_tagsel = (sw_tagsel + 1) % laid; sfx(SFX_TICK); }
+      if (laid && (in.pressed & SCE_CTRL_LEFT)) { sw_tagsel = (sw_tagsel + laid - 1) % laid; sfx(SFX_TICK); }
+      if (laid && (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN))) {
+        const int to = lies[sw_tagsel].row + (in.pressed & SCE_CTRL_DOWN ? 1 : -1);
+        int best = -1;
+        for (int k = 0; k < laid; k++) if (lies[k].row == to && (best < 0 || fabsf(lies[k].mid - lies[sw_tagsel].mid) < fabsf(lies[best].mid - lies[sw_tagsel].mid))) best = k;
+        if (best >= 0) { sw_tagsel = best; sfx(SFX_TICK); } else sfx_bump();
+      }
       if (in.pressed & SCE_CTRL_SQUARE) { // (□ picks or drops the chosen one; ✕ goes on)
         if (sw_tagsel == 0) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); }
         else { otag_pick[sw_tagsel - 1] ^= 1; sfx_toggle(otag_pick[sw_tagsel - 1]); }
@@ -4532,13 +4550,6 @@ static void wv_labels(const char **l1, const char **l2) {
   *l2 = saved ? "\u2713 Offline" : is_saving(p) ? "Saving\u2026" : "\u2193 Offline";
 }
 static int wv_por; static float wv_mx, wv_my, wv_aw = W, wv_ah = H; // (how the full view shows this one: viewopt.c)
-// (a button's key on the Vita: a small black disc with the green triangle, as on the pad; r its radius)
-static void tri_badge(float bx, float by, float r, int a) {
-  circle(bx, by + 1.5f, r + 1, RGBA(0, 0, 0, a / 2));
-  circle(bx, by, r, RGBA(24, 24, 28, a));
-  circle(bx, by, r, with_alpha(TEXT, a / 10));
-  mark_sized(M_PAD_TRI, COUNT(M_PAD_TRI), bx, by, r, RGBA(64, 214, 160, a)); // (the triangle's own green)
-}
 static void wv_btns(int *x1, int *w1, int *x2, int *w2);
 // (the Viewing button's right edge: left of the Save / Favourite buttons)
 static int wv_view_rx(void) { int x1, w1, x2, w2; wv_btns(&x1, &w1, &x2, &w2); return (w1 ? x1 : x2) - 8; }
@@ -4899,7 +4910,7 @@ static void wv_beside(int k, float off, int por) {
   if (nposts < 2) return;
   k = (k % nposts + nposts) % nposts;
   const LvPost *p = &posts[k];
-  view_aside(waside.t && waside.post == k ? waside.t : small_of(k), lv_post_is_video(p), p->width, p->height, 0, off, por);
+  view_aside(waside.t && waside.post == k ? waside.t : small_of(k), lv_post_is_video(p), p->guess ? 0 : p->width, p->guess ? 0 : p->height, 0, off, por);
 }
 static void draw_webview(void) {
   if (!nposts) { fly_end(&wfly); wv_to.on = 0; screen = wv_back; return; }
@@ -4946,7 +4957,8 @@ static void draw_webview(void) {
   if (wv_vid && lv_video_duration(wv_vid) > 0 && wv_rounds != wv_round()) lv_video_set_loop(wv_vid, wv_rounds = wv_round());
   // (a clip goes round and round: if its player stopped at the end anyway (the system's player), it's
   //  opened again from the start, once it's all here)
-  if (wv_vid && wv_round() && !lv_video_paused(wv_vid) && lv_video_ended(wv_vid) && (!wv_stream || lv_grow_over(wv_stream))) {
+  if (wv_vid && wv_round() && !lv_video_sys(wv_vid) && lv_video_ended(wv_vid)) lv_video_seek(wv_vid, 0); // (ours, told it's a clip only once it was read to its end: back at once)
+  else if (wv_vid && wv_round() && !lv_video_paused(wv_vid) && lv_video_ended(wv_vid) && (!wv_stream || lv_grow_over(wv_stream))) {
     static unsigned relooped_at;
     if (frame_no - relooped_at > 90) {
       relooped_at = frame_no;
@@ -5021,6 +5033,8 @@ static void draw_webview(void) {
   if (t) {
     float tw = is_frame ? lv_video_width(wv_vid) : vita2d_texture_get_width(t);
     float th = is_frame ? lv_video_height(wv_vid) : vita2d_texture_get_height(t);
+    const float all_w = tw, all_h = th;
+    const int cut = !is_frame && t == small && !p->guess && view_cut(isv, &tw, &th, p->width, p->height);
     float sx, sy;
     view_fit(view_mode(isv), tw, th, is_frame ? tw : p->width, is_frame ? th : p->height, wv_aw, wv_ah, &sx, &sy);
     sx *= wzoom; sy *= wzoom;
@@ -5051,17 +5065,19 @@ static void draw_webview(void) {
       at = (Place){(W - tw * sc) / 2, (avail_h - th * sc) / 2, tw * sc, th * sc, turned, 1};
     }
     if (still) wv_at = at; // (where the save window takes it from)
+    if (cut) at.q = 1;
     GROUP(wv_por ? 0 : go, wv_por ? go : 0, 1, 0, 0, 1);
     const float cover = fly_place(&wfly, &at);
     if (wfly.phase && at.turn < 0.02f && wfly.py.x > 0) glow_box(at.x, at.y + 4, at.w, at.h, 6, 20, RGBA(0, 0, 0, 110));
     if (here < 1 && small) { // (its preview, under it)
       const float ow = vita2d_texture_get_width(small), oh = vita2d_texture_get_height(small);
-      Place u = at; u.q = at.w / ow * oh / at.h;
-      draw_place(small, ow, oh, &u, cover, RGBA(lum, lum, lum, 255));
+      Place u = at; u.q = 1;
+      draw_place(small, ow, oh, &u, 1, RGBA(lum, lum, lum, 255));
     }
     const int own = t == small ? lum : 255;
     const unsigned tint = RGBA(own, own, own, (int)(255 * here + 0.5f));
-    if (!still || cover > 0) draw_place(t, tw, th, &at, cover, tint);
+    if (cut) draw_place(t, all_w, all_h, &at, 1, tint);
+    else if (!still || cover > 0) draw_place(t, tw, th, &at, cover, tint);
     else if (wv_por) view_draw(t, 1, tw, th, wpan_x, wpan_y, sx, sy, avail_h, tint);
     else if (tint == 0xFFFFFFFFu) vita2d_draw_texture_part_scale(t, at.x, at.y, 0, 0, tw, th, sx, sy);
     else vita2d_draw_texture_tint_part_scale(t, at.x, at.y, 0, 0, tw, th, sx, sy, tint);
@@ -5089,8 +5105,10 @@ static void draw_webview(void) {
   }
 
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over it)
+  const int fast = vc_fast_hold(wv_vid, frame_no >= wchrome_until && wdetails_y < 0.05f && wzoom < 1.01f && go == 0 && !wfly.phase);
   // --- touch: swipe, pinch, drag when zoomed, tap for the controls ---
-  if (wv_vid && vctl_owns_touch(frame_no < wchrome_until || lv_video_paused(wv_vid))) { wtouch.paging = 0; wchrome_until = frame_no + 180; } // (the bar or the volume: theirs alone, and the controls stay while it's held)
+  if (fast) wtouch.paging = 0;
+  else if (wv_vid && vctl_owns_touch(frame_no < wchrome_until || lv_video_paused(wv_vid))) { wtouch.paging = 0; wchrome_until = frame_no + 180; } // (the bar or the volume: theirs alone, and the controls stay while it's held)
   else {
     float vel;
     const int held = wfly.pulled, what = view_touch(&wtouch, &(ViewNow){wv_por, 0, nposts > 1, 1, 1, wv_aw, wv_ah, wv_mx, wv_my}, &vel);
@@ -5216,7 +5234,7 @@ static void draw_webview(void) {
     vctl_title[j] = 0;
     if (vctl_title[0]) vctl_title[0] = (char)toupper((unsigned char)vctl_title[0]);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
-    vctl_can_save = 1; vctl_saved = is_saved(p);
+    vctl_can_save = 1; vctl_saved = is_saved(p); vctl_save_tri = !wv_is_long(); // (△: an episode's is ♥)
     vctl_draw(wv_vid, vcu);
   }
   if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!is_saved(p)) sw_open(); }

@@ -1,14 +1,14 @@
 // The Browser's videos moving on their cards. app/loops.c makes and shows them; here a little of each video is fetched for
 // that: the few seconds its site made for its own cards, where it names them (some hundred KB), else a part of the video
 // itself, no more of it than those pictures take (stream.h, `little`). First a second of each, the chosen card's before the
-// others', then down the page: they all move soon. Then the rest of each, from where its fetch had got to. Two at once: as
+// others', then down the page: they all move soon. Then the rest of each, from where its fetch had got to. Four at once: as
 // soon as something of one is here, its pictures are taken as they come. Nothing is fetched while a video is open, a
 // picture's looked at or something is being saved, nor begun while the page moves or waits for its stills. A loop that's
 // been made is read from the memory card from then on (not with an Untraceable vault: nothing that was browsed stays there).
 //
 // Where a site tells a video's tags on its own page only, that page is read first: one that's never shown doesn't move,
 // and its still goes as well.
-enum { WG_N = 2, WG_QUIET = 20, WG_AWAY = 30 }; // (at once; so many frames nothing has moved; and so many out of sight)
+enum { WG_N = 4, WG_QUIET = 8, WG_AWAY = 30 }; // (at once; so many frames nothing has moved; and so many out of sight)
 #define WG_CLIP (4ll << 20)  // (the most of a site's own few seconds, and of a video)
 #define WG_VIDEO (6ll << 20)
 enum { WG_NONE, WG_ASKED, WG_OVER };
@@ -30,7 +30,7 @@ typedef struct {
   int on;
   pthread_cond_t cv;
 } WebGet;
-static WebGet wget[WG_N] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}};
+static WebGet wget[WG_N] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}};
 static pthread_mutex_t wget_mx = PTHREAD_MUTEX_INITIALIZER;
 // (those whose own page has been read, by name: that they're never shown; that they may be)
 typedef struct { uint64_t name[128]; int n; } WebNames;
@@ -159,6 +159,7 @@ static LoopOf web_loop_of(int at) {
   const LvPost *p = &posts[at];
   return (LoopOf){post_shape(at), (float)p->duration, p->guess ? 0 : p->width, p->guess ? 0 : p->height};
 }
+static int web_loop_loose(int at) { return posts[at].guess == 1 || posts[at].width <= 0; }
 static uint64_t web_loop_name(int at) { return lv_keep_name("web", wres_key(&posts[at]), NULL); }
 static int wget_area(const LvPost *p, float than) { return !p->clip && !p->guess && (float)p->width * (float)p->height > than; }
 static int web_heavy(const Loop *l, const LvPost *p) { return l->heavy || (!p->clip && (!strcmp(p->ext, "webm") || wget_area(p, 1920 * 1200))); } // (decoded by the processor: after the others)
@@ -200,6 +201,12 @@ static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
   for (int k = 0; k < n; k++) {
     if (wstate[at[k]] != 3 && names_has(&wnever, in[k]->name)) web_unshow(at[k]);
     LvPost *p = &posts[at[k]];
+    if (in[k]->odd) { // (upright, and its card isn't, or the other way: the card first)
+      post_sized(at[k], in[k]->vw, in[k]->vh, in[k]->odd == 1 ? 0 : 2);
+      in[k]->odd = 0;
+      if (p->guess == 2 || !p->guess) { if (p->own_w <= 0 && in[k]->what == LOOP_BAD) in[k]->what = LOOP_NOT; }
+      continue;
+    }
     if (in[k]->vw && !p->own_w && (p->guess || p->width <= 0)) { // (beside what its card's shape is by: neither that nor this preview is made anew for it)
       pthread_mutex_lock(&wmx);
       p->own_w = (short)in[k]->vw; p->own_h = (short)in[k]->vh; p->told = now_at();
@@ -245,7 +252,7 @@ static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
     }
     if (best >= 0 && leaf_for(in[who], 0) != LEAF_SOON) {
       Loop *l = in[who];
-      const int first = lacking > 1 && l->have < LOOP_LEAST && l->guess > 2 * LOOP_FIRST && wget_now(&wget[best]) == 2;
+      const int first = lacking > 1 && l->have < LOOP_LEAST && l->guess > 2 * LOOP_FIRST;
       if (loop_ask(1, first ? LJ_FIRST : LJ_MAKE, l, at[who], l->cw, l->ch, best)) wget[best].made = frame_no;
     }
   }
