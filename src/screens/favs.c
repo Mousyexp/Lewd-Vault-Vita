@@ -352,7 +352,7 @@ static void fav_play(int at, int offline) {
     snprintf(p->ext, sizeof p->ext, "mp4");
     p->width = 1280; p->height = 720; p->guess = 1; p->rating = LV_R_EXPLICIT; p->duration = v->length;
     p->site1 = site >= 0 ? site + 1 : 0;
-    if (!p->preview || !p->sample || !p->file || !p->page || !p->source || !p->tags) { free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); memset(p, 0, sizeof *p); continue; }
+    if (!p->preview || !p->sample || !p->file || !p->page || !p->source || !p->tags) { lv_post_let(p); continue; }
     if (list[i] == at) open_at = nposts;
     wstate[nposts] = 0; wslot_of[nposts] = -1;
     nposts++;

@@ -798,12 +798,12 @@ static int ep_play_list(Watch *w, const LvPost *const *src, int n, int k, int fr
       p->file = strdup(w[i].file[0] ? w[i].file : w[i].page); p->tags = strdup(w[i].title);
       snprintf(p->ext, sizeof p->ext, "mp4");
       p->width = 1280; p->height = 720; p->guess = 1; p->rating = LV_R_EXPLICIT; p->duration = w[i].dur;
-      if (!p->preview || !p->sample || !p->file || !p->page || !p->source || !p->tags) { lv_posts_free_one(p); memset(p, 0, sizeof *p); break; }
+      if (!p->preview || !p->sample || !p->file || !p->page || !p->source || !p->tags) { lv_post_let(p); break; }
     }
     p->site1 = site_named(w[i].site) + 1;
     wstate[i] = 0; wslot_of[i] = -1;
   }
-  if (i == n) nposts = n; else while (i > 0) lv_posts_free_one(&posts[--i]);
+  if (i == n) nposts = n; else while (i > 0) lv_post_let(&posts[--i]);
   grid_build(&wgrid, nposts, post_aspect);
   wend = 1; werr[0] = 0; wloading = 0; list_want = 0;
   big_cancel = 1;

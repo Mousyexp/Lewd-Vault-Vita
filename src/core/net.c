@@ -529,6 +529,10 @@ static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
     s->skip -= k; p += k; n -= k;
     if (!n) return sz * nm;
   }
+  if (!s->n && s->curl && s->max && s->max != (size_t)-1) { // (it says how long it is: not the first megabytes of what's too long)
+    curl_off_t len = -1;
+    if (curl_easy_getinfo(s->curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &len) == CURLE_OK && len > (curl_off_t)s->max) { s->too_big = 1; return 0; }
+  }
   if (s->n + n > s->max) { s->too_big = 1; return 0; }
   if (s->f) {
     if (fwrite(p, 1, n, s->f) != n) { s->full = 1; return 0; }
@@ -1142,6 +1146,7 @@ static void many_out(LvMany *m, int k, LvGot *g) {
   g->b = NULL; g->n = 0;
   g->again = busy(g->st) || (g->st < 0 && !s->other && resumable(s->code));
   g->other = s->other;
+  g->big = s->too_big;
   g->wait = s->wait;
   snprintf(g->err, sizeof g->err, "%s", m->q[k].a.why);
   if (s->f) {

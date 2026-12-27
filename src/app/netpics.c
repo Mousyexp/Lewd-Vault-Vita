@@ -11,6 +11,7 @@ typedef struct {
   int shape, iw, ih;    // (its own shape's wanted, whatever w x h says: as high, and as wide as that makes it; 2: with what's at its sides. And what it was, 0: not known)
   int least, most;      // (that wide at least, and at most; 0: as clamp_aspect has it)
   int kind, a, b, c, gen; // (the page's own: which one it is)
+  size_t cap;           // (no more bytes of it than that; 0: 4 MB)
   const NetPics *of;
   volatile int cancel;
   int tries;
@@ -245,7 +246,7 @@ static void *np_main(void *arg) {
       while (k < NP_AT_ONCE - 1 && on[k].of) k++;
       on[k] = p;
       on[k].at = sceKernelGetProcessTimeWide();
-      if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
+      if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
       char url[600];
@@ -256,7 +257,7 @@ static void *np_main(void *arg) {
       if (lv_many_next(m, took ? 0 : 40, &g)) {
         PicAsk *q = g.tag;
         if (q && g.st == 200 && g.b && g.n) { const uint64_t since = q->at; np_came(q, g.b, g.n, 1); load_took(LD_PREVIEW, since); }
-        else if (q) np_failed(q, g.st == 200 ? 404 : g.st);
+        else if (q) np_failed(q, g.st == 200 ? 404 : g.big ? 413 : g.st);
         free(g.b);
       }
       // (another search, another page: what's still on its way for the last one is let go of, unless it's all but here)

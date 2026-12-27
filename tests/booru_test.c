@@ -45,6 +45,8 @@ static void check_kind(const char *file, const LvSite *s, int want) {
     LvPost *q = &posts[i];
     CHECK(q->id > 0, "%s: id", file);
     CHECK(!strncmp(q->preview, "https://", 8) && !strncmp(q->sample, "https://", 8) && !strncmp(q->file, "https://", 8), "%s: urls %s | %s | %s", file, q->preview, q->sample, q->file);
+    // (Danbooru has a size between the preview and the sample, for a big card; the others here don't)
+    CHECK(strcmp(file, "danbooru") ? !q->mid : q->mid && strstr(q->mid, "/720x720/") && !strncmp(q->mid, "https://", 8), "%s: larger: %s", file, q->mid ? q->mid : "none");
     CHECK(q->ext[0], "%s: ext", file);
     CHECK(q->tags[0], "%s: tags", file);
     CHECK(q->rating & LV_R_ALL, "%s: rating", file);
@@ -103,7 +105,7 @@ int main(void) {
     int c = 0;
     LvPost *p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);
     CHECK(p && c >= 20, "hw cards %d", c);
-    for (int k = 0; p && k < c; k++) CHECK(strstr(p[k].preview, "cover-268.webp") && !strncmp(p[k].page, "https://hentaiworld.tv/videos/", 30) && p[k].duration > 60 && lv_is_long(&hw, &p[k]), "hw card %d %s %d", k, p[k].preview, p[k].duration);
+    for (int k = 0; p && k < c; k++) CHECK(strstr(p[k].preview, "cover-268.webp") && p[k].mid && strstr(p[k].mid, "cover-536.webp") && !strncmp(p[k].page, "https://hentaiworld.tv/videos/", 30) && p[k].duration > 60 && lv_is_long(&hw, &p[k]), "hw card %d %s %d", k, p[k].preview, p[k].duration);
     lv_posts_free(p, c);
     free(t);
     t = slurp("tests/booru/hworld_episode.html", &n);
@@ -136,7 +138,7 @@ int main(void) {
       int mc = 0;
       LvPost *mp = lv_booru_parse(&hm, mt, n, LV_R_ALL, &mc);
       CHECK(mp && mc >= 15, "hm cards %d", mc);
-      for (int k = 0; mp && k < mc; k++) CHECK(mp[k].id > 0 && strstr(mp[k].page, "/videos/") && strstr(mp[k].preview, "videos_screenshots") && mp[k].duration > 60 && lv_is_long(&hm, &mp[k]), "hm card %d", k);
+      for (int k = 0; mp && k < mc; k++) CHECK(mp[k].id > 0 && strstr(mp[k].page, "/videos/") && strstr(mp[k].preview, "videos_screenshots") && mp[k].mid && strstr(mp[k].mid, "/preview.jpg") && !strstr(mp[k].mid, "320x181") && mp[k].duration > 60 && lv_is_long(&hm, &mp[k]), "hm card %d", k);
       lv_posts_free(mp, mc);
       free(mt);
       mt = slurp("tests/booru/hmoon_video.html", &n);
@@ -363,7 +365,7 @@ int main(void) {
     p = lv_booru_parse(&bi, t, n, LV_R_ALL, &c);
     CHECK(p && c >= 40, "booruio posts %d", c);
     for (int k = 0; p && k < c; k++) {
-      CHECK(strstr(p[k].preview, "/api/legacy/data/") && strstr(p[k].preview, "300x.jpg") && p[k].tags[0] && !strchr(p[k].tags, '#'), "booruio post %d: %s", k, p[k].preview);
+      CHECK(strstr(p[k].preview, "/api/legacy/data/") && strstr(p[k].preview, "300x.jpg") && p[k].mid && strstr(p[k].mid, "600x.jpg") && p[k].tags[0] && !strchr(p[k].tags, '#'), "booruio post %d: %s", k, p[k].preview);
     }
     lv_posts_free(p, c);
     // (only general: the explicit ones left out by their tags)
@@ -388,7 +390,7 @@ int main(void) {
     CHECK(p && c >= 15, "kvs cards: %d", c);
     for (int k = 0; p && k < c; k++) {
       CHECK(lv_post_is_video(&p[k]) && !strncmp(p[k].file, "https://rule34video.com/video/", 30), "card %d page %s", k, p[k].file);
-      CHECK(!strncmp(p[k].preview, "https://", 8) && strstr(p[k].preview, ".jpg"), "card %d preview %s", k, p[k].preview);
+      CHECK(!strncmp(p[k].preview, "https://", 8) && strstr(p[k].preview, ".jpg") && p[k].mid && strstr(p[k].mid, "/preview.jpg") && !strstr(p[k].mid, "336x189"), "card %d preview %s", k, p[k].preview);
       CHECK(p[k].tags[0] && p[k].id > 0, "card %d tags", k);
     }
     lv_posts_free(p, c);

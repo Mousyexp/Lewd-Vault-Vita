@@ -612,7 +612,6 @@ int lv_show_words(const char *title, int nth, char *out, size_t cap) {
   strcpy(out, key);
   return 1;
 }
-static void post_free(LvPost *p) { free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); memset(p, 0, sizeof *p); }
 // (how much the post is the show's, by one of its names; *ep: which episode, 0 it doesn't say)
 static float is_episode(const char *name, const char *post, int *ep) {
   char k[128], a[256], b[256];
@@ -652,7 +651,7 @@ int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *
   for (int k = 0; k < n; k++) {
     int ok = s && s[k] >= least;
     for (int j = 0; ok && j < kept; j++) if (ep[j] == ep[k]) ok = 0; // (the first of two)
-    if (!ok) { post_free(&p[k]); continue; }
+    if (!ok) { lv_post_let(&p[k]); continue; }
     const LvPost q = p[k];
     const int e = ep[k];
     int at = kept++;

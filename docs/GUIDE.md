@@ -393,7 +393,12 @@ so far (✕ adds one, □ leaves it out), recent searches and bookmarks (on any 
 size.
 
 **Light on the network and the card.** The grid loads each site's small preview (150-360 px), the full
-view its sample (~850-1500 px, made for screens), never the original. Saving keeps a JPEG sample as it
+view its sample (~850-1500 px, made for screens), never the original. Cards that would stretch their small
+preview by more than an eighth in the largest layout (by more than half in the others) get the site's larger one
+once the screen's at rest and every card in sight has its small one (`preview_larger`, `ask_larger` in
+`src/screens/web.c`): the site's middle size where it has one (Danbooru's 720 px, a video site's still from the
+player), else the sample, which the full view then takes from the card. Two at a time, at most 2 MB each, none in
+Battery saver or while memory's short. Saving keeps a JPEG sample as it
 is when it fits 1920 x 1088 (a Vita screen at 2x zoom) and otherwise makes one at that size; PNG and
 WebP become JPEG (the format the Vita decodes fastest). A Konachan wallpaper saved this way is 758 KB
 where the original is 22 MB. Its thumbnail is a JPEG as tall as the largest cards (288 rows), its

@@ -409,6 +409,18 @@ static int post_fill(LvPost *q, const char *img, const char *sample, const char 
   free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags);
   return 0;
 }
+static char *larger(const char *u) { return u[0] ? sdup(u) : NULL; }
+// (a KVS site's still, "…/videos_screenshots/4797000/4797212/336x189/3.jpg": the one its player shows, the video's own size)
+static char *kvs_larger(const char *img) {
+  const char *dir = strstr(img, "/videos_screenshots/"), *e = strrchr(img, '/');
+  if (!dir || !e || e == img) return NULL;
+  const char *d = e - 1;
+  while (d > dir && *d != '/') d--;
+  int w = 0, h = 0;
+  char out[600];
+  if (sscanf(d, "/%dx%d/", &w, &h) != 2 || snprintf(out, sizeof out, "%.*s/preview.jpg", (int)(d - img), img) >= (int)sizeof out) return NULL;
+  return sdup(out);
+}
 static void ext_of(const char *url, char *out) {
   out[0] = 0;
   const char *q = strchr(url, '?');
@@ -548,6 +560,7 @@ static LvPost *kvs_parse(const char *text, size_t len, int *n) {
     // ("m:ss" or "h:mm:ss": seconds)
     { int a = 0, b = 0, c = 0, nf = sscanf(tm, "%d:%d:%d", &a, &b, &c); q.duration = nf == 3 ? a * 3600 + b * 60 + c : nf == 2 ? a * 60 + b : 0; }
     if (!post_fill(&q, img, img, page /* (its video page: lv_kvs_video finds the MP4 there) */, page, tm, tags)) continue;
+    q.mid = kvs_larger(img);
     out[(*n)++] = q;
   }
   return out;
@@ -660,7 +673,7 @@ static void words_of(const char *in, char *out, size_t cap) {
   out[o] = 0;
 }
 static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
-  const char *mark = s->kind == BK_HWORLD ? "<article" : s->kind == BK_HCITY ? "class=\"outer-item\"" : "id=\"playvideo_";
+  const char *mark = s->kind == BK_HCITY ? "class=\"outer-item\"" : "id=\"playvideo_";
   int cap = 0;
   for (const char *p = strstr(text, mark); p; p = strstr(p + 1, mark)) cap++;
   LvPost *out = calloc(cap + 1, sizeof *out);
@@ -684,22 +697,6 @@ static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
       if (d && d < end) { d += 13; size_t k = 0; while (d[k] && d[k] != '<' && k < sizeof dur - 1) { dur[k] = d[k]; k++; } dur[k] = 0; }
       q.duration = dur_of(dur);
       q.width = 320; q.height = 180; q.guess = 1;
-      unsigned long long h = 1469598103934665603ull;
-      for (const char *x = href; *x; x++) h = (h ^ (unsigned char)*x) * 1099511628211ull;
-      q.id = (long long)(h >> 1);
-    } else if (s->kind == BK_HWORLD) {
-      attr(p, end, "aria-label=", title, sizeof title);
-      if (!title[0]) attr(p, end, "alt=", title, sizeof title); // (the site's newer cards: the title on the cover's alt)
-      attr(p, end, "href=", href, sizeof href);
-      attr(p, end, "src=", img, sizeof img);
-      // (the smaller cover: 268 wide, near a card's size)
-      char *c5 = strstr(img, "cover-536.webp");
-      if (c5) memcpy(c5, "cover-268", 9);
-      const char *d = strstr(p, "tabular-nums");
-      if (d && d < end) d = strchr(d, '>'); // (whatever attributes follow it)
-      if (d && d < end) { d += 1; size_t k = 0; while (d[k] && d[k] != '<' && k < sizeof dur - 1) { dur[k] = d[k]; k++; } dur[k] = 0; }
-      q.duration = dur_of(dur);
-      q.width = 268; q.height = 394;
       unsigned long long h = 1469598103934665603ull;
       for (const char *x = href; *x; x++) h = (h ^ (unsigned char)*x) * 1099511628211ull;
       q.id = (long long)(h >> 1);
@@ -785,7 +782,10 @@ static LvPost *hworld_parse(const LvSite *s, const char *text, int *n) {
     q.width = 268; q.height = 394;
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
-    if (post_fill(&q, img, img, page, page, dur, tags)) out[(*n)++] = q;
+    if (!post_fill(&q, img, img, page, page, dur, tags)) continue;
+    const char *c5 = strstr(img, "cover-268.webp"); // (its cover twice as large, for a big card)
+    if (c5 && (q.mid = sdup(img)) != NULL) memcpy(q.mid + (c5 - img), "cover-536", 9);
+    out[(*n)++] = q;
   }
   return out;
 }
@@ -823,7 +823,7 @@ static LvPost *hmoon_parse(const char *text, int *n) {
     q.width = 854; q.height = 480; q.guess = 1;
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
-    if (post_fill(&q, img, img, page, page, dur, tags)) out[(*n)++] = q; // (its video page: lv_kvs_video finds the MP4 there)
+    if (post_fill(&q, img, img, page, page, dur, tags)) { q.mid = kvs_larger(img); out[(*n)++] = q; } // (its video page: lv_kvs_video finds the MP4 there)
   }
   return out;
 }
@@ -1096,7 +1096,7 @@ static LvPost *fourchan_parse(const LvSite *s, const char *text, size_t len, int
         int obj = r == 0 ? th : json_at(&j, reps, r - 1);
         LvPost p;
         if (obj < 0 || !fc_post(s, &j, obj, thread, words, &p)) continue;
-        if (match++ < first) { free(p.preview); free(p.sample); free(p.file); free(p.page); free(p.source); free(p.tags); continue; }
+        if (match++ < first) { lv_post_let(&p); continue; }
         out[(*n)++] = p;
       }
     }
@@ -1538,7 +1538,7 @@ static LvPost *image_site_parse(const LvSite *s, const char *text, size_t len, i
   for (int k = list + 1, i = 0; i < j.t[list].size; i++, k = j.t[k].next) {
     LvPost p;
     memset(&p, 0, sizeof p);
-    char a[600] = "", b[600] = "", c[600] = "", page[600] = "";
+    char a[600] = "", mid[600] = "", b[600] = "", c[600] = "", page[600] = "";
     size_t o = 0;
     tags[0] = 0;
     if (s->kind == BK_ESHUU) {
@@ -1575,13 +1575,15 @@ static LvPost *image_site_parse(const LvSite *s, const char *text, size_t len, i
       p.width = (int)json_gn(&j, at, "width");
       p.height = (int)json_gn(&j, at, "height");
       int tr = json_get(&j, k, "transforms");
-      char t300[200] = "", t900[200] = "", t1500[200] = "", t2400[200] = "";
+      char t300[200] = "", t600[200] = "", t900[200] = "", t1500[200] = "", t2400[200] = "";
       json_gs(&j, tr, "width=300:image/jpeg", t300, sizeof t300);
+      json_gs(&j, tr, "width=600:image/jpeg", t600, sizeof t600);
       json_gs(&j, tr, "width=900:image/jpeg", t900, sizeof t900);
       json_gs(&j, tr, "width=1500:image/jpeg", t1500, sizeof t1500);
       json_gs(&j, tr, "width=2400:image/jpeg", t2400, sizeof t2400);
       if (!t300[0]) continue;
       snprintf(a, sizeof a, "%s/api/legacy/data/%s", s->base, t300);
+      if (t600[0]) snprintf(mid, sizeof mid, "%s/api/legacy/data/%s", s->base, t600);
       snprintf(b, sizeof b, "%s/api/legacy/data/%s", s->base, t1500[0] ? t1500 : t900[0] ? t900 : t300);
       snprintf(c, sizeof c, "%s/api/legacy/data/%s", s->base, t2400[0] ? t2400 : t1500[0] ? t1500 : t900[0] ? t900 : t300);
       snprintf(page, sizeof page, "%s/p/%s", s->base, key);
@@ -1598,6 +1600,7 @@ static LvPost *image_site_parse(const LvSite *s, const char *text, size_t len, i
     p.rating = rating_from_tags(tags);
     if (!(p.rating & ratings)) continue;
     if (!post_fill(&p, a, b, c, page, "", tags)) continue;
+    p.mid = larger(mid);
     out[(*n)++] = p;
   }
   free(tags);
@@ -1630,7 +1633,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   LvPost *out = calloc(count ? count : 1, sizeof *out);
   char *tags = malloc(16384);
   if (!out || !tags) { free(out); free(tags); json_free(&j); return NULL; } // (no memory: no page, not a crash)
-  char a[1024], b[1024], c[1024], r[32];
+  char a[1024], mid[1024], b[1024], c[1024], r[32];
   int k = list + 1;
   for (int i = 0; i < count; i++, k = j.t[k].next) {
     if (j.t[k].type != J_OBJ) continue;
@@ -1639,16 +1642,17 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
     p.id = (long long)json_gn(&j, k, "id");
     const char *page_base = s->page_base ? s->page_base : s->base;
     char page[512];
-    a[0] = b[0] = c[0] = tags[0] = 0;
+    a[0] = mid[0] = b[0] = c[0] = tags[0] = 0;
     switch (s->kind) {
       case BK_DANBOORU: {
-        // (the 360 px variant for the grid; the sample, ~850 px, for the full view)
+        // (the 360 px variant for the grid, the 720 px one for its big cards; the sample, ~850 px, for the full view)
         int vars = json_get(&j, json_get(&j, k, "media_asset"), "variants");
         for (int v = 0; vars >= 0 && v < j.t[vars].size; v++) {
           int x = json_at(&j, vars, v);
           char ty[16];
           json_gs(&j, x, "type", ty, sizeof ty);
           if (!strcmp(ty, "360x360")) json_gs(&j, x, "url", a, sizeof a);
+          else if (!strcmp(ty, "720x720")) json_gs(&j, x, "url", mid, sizeof mid);
         }
         if (!a[0]) json_gs(&j, k, "preview_file_url", a, sizeof a);
         json_gs(&j, k, "large_file_url", b, sizeof b);
@@ -1729,6 +1733,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
     if (!src[0] && s->kind == BK_E621) json_str(&j, json_at(&j, json_get(&j, k, "sources"), 0), src, sizeof src);
     if (!p.ext[0]) ext_of(c, p.ext);
     if (!post_fill(&p, a, b, c, page, src, tags)) continue;
+    p.mid = larger(mid);
     out[(*n)++] = p;
   }
   free(tags);
@@ -1736,8 +1741,12 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   return out;
 }
 
+void lv_post_let(LvPost *p) {
+  free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); free(p->mid);
+  memset(p, 0, sizeof *p);
+}
 void lv_posts_free(LvPost *p, int n) {
-  for (int i = 0; i < n; i++) { free(p[i].preview); free(p[i].sample); free(p[i].file); free(p[i].page); free(p[i].source); free(p[i].tags); }
+  for (int i = 0; i < n; i++) lv_post_let(&p[i]);
   free(p);
 }
 

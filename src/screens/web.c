@@ -72,6 +72,7 @@ typedef struct {
   char why[96]; // (and what that was)
   int seq; // (which save: WSave's)
   int ah;  // (a preview: the height it was asked for at)
+  int larger; // (and the site's larger one of it)
   int fine; // (a sample: made again for wfine, its ask; 0: the one to show)
 } WDone;
 static WDone wdone[24];
@@ -358,7 +359,6 @@ static int hmama_video(LvHttp *h, const char *page, char *mp4, size_t cap, volat
   if (!ok && err) *err = "The episode has no file";
   return ok ? 0 : -1;
 }
-static void post_drop(LvPost *q) { free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); }
 // (what's known of it from before: 1 it passes, -1 it doesn't, 0 not looked at yet)
 static int check_known(LvPost *q) {
   const unsigned long long ph = page_hash(q->page);
@@ -428,7 +428,7 @@ static int check_items(LvMany *m, const LvSite *s, LvPost *p, int n, volatile in
   c.off = 1;
   while (lv_many_running(m)) checks_more(&c, 1);
   int kept = 0;
-  for (int k = 0; k < n; k++) { if (c.ok && c.ok[k] == 1 && *gen == g) p[kept++] = p[k]; else post_drop(&p[k]); }
+  for (int k = 0; k < n; k++) { if (c.ok && c.ok[k] == 1 && *gen == g) p[kept++] = p[k]; else lv_post_let(&p[k]); }
   free(c.ok);
   return kept;
 }
@@ -515,7 +515,7 @@ static void *list_main(void *arg) {
     if (got && hidden[0]) {
       int kept = 0;
       for (int k = 0; k < count; k++) {
-        if (has_hidden(got[k].tags, hidden)) { post_drop(&got[k]); continue; }
+        if (has_hidden(got[k].tags, hidden)) { lv_post_let(&got[k]); continue; }
         got[kept++] = got[k];
       }
       // (a page all hidden still counts as a page: more come)
@@ -564,6 +564,19 @@ static int preview_other(LvPost *p) {
   }
   return 0;
 }
+// A big card's: a preview is 150 to 360 pixels on most sites, and the largest layout stretched it to twice that. Once the
+// screen's at rest and all of its cards have their small one, those it's too small for get the site's larger one: its
+// middle size if it has one, else the sample (kept on the card, so the full view has it at once: pic_get). Two at a time:
+// the small ones of what's scrolled to go first
+static short wlarge[24], wlarge_h[24]; static int nwlarge; // (those wanted, and how high; under wmx)
+static volatile int wlarge_on, wlarge_from, wlarge_to;     // (how many are on their way; the posts in sight)
+static const char *preview_larger(const LvPost *p) {       // (NULL: it hasn't one)
+  if (p->mid) return p->mid;
+  const char *u = p->sample;
+  if (lv_post_is_video(p) || !strcmp(p->ext, "gif") || !u || strncmp(u, "http", 4) || addr_moves(u) || !p->preview || !strcmp(u, p->preview)) return NULL;
+  return p->file && !strcmp(u, p->file) && !p->guess && (float)p->width * p->height > 3e6f ? NULL : u; // (no copy made for screens: not the whole scan)
+}
+static float web_soft(void) { return cfg.wsize == 3 ? 1.12f : 1.5f; } // (stretched by more than that, it's too small)
 static int web_next(PicAsk *a) {
   int got = 0;
   pthread_mutex_lock(&wmx);
@@ -574,25 +587,44 @@ static int web_next(PicAsk *a) {
     memmove(wwant, wwant + 1, --nwwant * sizeof *wwant);
     memmove(wwant_h, wwant_h + 1, nwwant * sizeof *wwant_h);
     if (p >= nposts) continue;
+    // (the larger one was had, and is on the card: straight to it)
+    const char *big = posts[p].larger == 2 && !no_traces && posts[p].pv_h && ah > posts[p].pv_h * web_soft() ? preview_larger(&posts[p]) : NULL;
     // (the address copied whole: signed CDN links run past a fixed buffer, and cut short never loaded)
-    if (!(a->url = strdup(preview_addr(&posts[p], posts[p].pv_alt)))) { wstate[p] = 0; break; } // (asked again later)
-    a->a = p; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p));
+    if (!(a->url = strdup(big ? big : preview_addr(&posts[p], posts[p].pv_alt)))) { wstate[p] = 0; break; } // (asked again later)
+    a->a = p; a->b = big ? 2 : 0; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p));
     a->shape = posts[p].guess || posts[p].width <= 0 || posts[p].height <= 0; // (its site doesn't say its size: its preview does, and may have bars at its sides to cut)
+    got = 1;
+  }
+  while (!got && nwlarge && wlarge_on < 2 && nwdone < 16 && screen == S_WEB && !lv_net_watching) {
+    const int p = wlarge[0], ah = wlarge_h[0];
+    memmove(wlarge, wlarge + 1, (size_t)--nwlarge * sizeof *wlarge);
+    memmove(wlarge_h, wlarge_h + 1, (size_t)nwlarge * sizeof *wlarge_h);
+    if (p >= nposts || posts[p].larger != 1) continue;
+    const char *big = preview_larger(&posts[p]);
+    if (!big) { posts[p].larger = 3; continue; }
+    if (!(a->url = strdup(big))) { posts[p].larger = 0; break; }
+    a->a = p; a->b = 1; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p)); a->cap = 2u << 20;
+    a->shape = posts[p].guess != 0;
+    flag_set(wlarge_on, wlarge_on + 1);
     got = 1;
   }
   pthread_mutex_unlock(&wmx);
   return got;
 }
+static int web_wanted(const PicAsk *a) { return a->gen == wgen && (a->b != 1 || (screen == S_WEB && a->a >= wlarge_from && a->a < wlarge_to)); }
 static void web_here(PicAsk *a, LvPixels *px) {
   pthread_mutex_lock(&wmx);
+  if (a->b == 1) flag_set(wlarge_on, wlarge_on - 1);
   if (a->gen == wgen && a->a < nposts) {
-    if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; if (a->shape) { d.w = a->iw; d.h = a->ih; } wdone[nwdone++] = d; px->rgba = NULL; }
-    else wstate[a->a] = px->rgba || preview_other(&posts[a->a]) ? 0 : 3;
+    LvPost *p = &posts[a->a];
+    if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; d.larger = a->b; if (a->shape && !a->b) { d.w = a->iw; d.h = a->ih; } wdone[nwdone++] = d; px->rgba = NULL; }
+    else if (a->b == 1) p->larger = px->rgba || !web_wanted(a) ? 0 : 3; // (no room for it now, or it was let go of: asked for again)
+    else if (a->b) { p->larger = 0; wstate[a->a] = 0; } // (gone from the card and not to be had now: the small one, then)
+    else wstate[a->a] = px->rgba || preview_other(p) ? 0 : 3;
   }
   pthread_mutex_unlock(&wmx);
   free(px->rgba);
 }
-static int web_wanted(const PicAsk *a) { return a->gen == wgen; }
 // (a search's first page on its way: where its pictures will come from is known from the last time)
 static int web_warm(int me, char *url, size_t cap) {
   static int last[2] = {-1, -1};
@@ -605,7 +637,6 @@ static int web_warm(int me, char *url, size_t cap) {
 static const NetPics web_pics = {.next = web_next, .here = web_here, .wanted = web_wanted, .warm = web_warm};
 
 static char *sdup0(const char *s) { return strdup(s ? s : ""); }
-static void lv_posts_free_one(LvPost *q) { free(q->preview); free(q->sample); free(q->file); free(q->page); free(q->source); free(q->tags); memset(q, 0, sizeof *q); }
 static void push_wdone_locked(WDone *d) {
   if (nwdone < 24) { wdone[nwdone++] = *d; return; }
   if (d->kind != WD_PREVIEW) {
@@ -640,8 +671,9 @@ static int post_copy(const LvPost *s, LvPost *d) {
   *d = *s;
   d->preview = sdup0(s->preview); d->sample = sdup0(s->sample); d->file = sdup0(s->file);
   d->page = sdup0(s->page); d->source = sdup0(s->source); d->tags = sdup0(s->tags);
+  d->mid = s->mid ? strdup(s->mid) : NULL; d->pv_h = 0; d->larger = 0; // (a card's own: its copy starts anew)
   if (d->preview && d->sample && d->file && d->page && d->source && d->tags) return 1;
-  lv_posts_free_one(d);
+  lv_post_let(d);
   return 0;
 }
 
@@ -839,7 +871,7 @@ static void *save_main(void *arg) {
     memset(&d, 0, sizeof d);
     d.kind = WD_SAVE; d.seq = j.seq; d.post = j.post; d.gen = j.gen;
     save_one(h, &j, &d);
-    lv_posts_free_one(&j.p);
+    lv_post_let(&j.p);
     pthread_mutex_lock(&wmx);
     save_inflight = 0;
     push_wdone_locked(&d);
@@ -917,6 +949,12 @@ static void onw_comes(void *u, const uint8_t *b, size_t n, size_t all) {
 }
 // A picture fetched, as lv_http_get does, and made for a box of w x ht if that can be done meanwhile (px->rgba: it is)
 static int pic_get(LvHttp *h, const char *url, int w, int ht, uint8_t **b, size_t *n, LvPixels *px, size_t max, volatile int *cancel, volatile float *progress, const char **err) {
+  int iw, ih;
+  memset(px, 0, sizeof *px);
+  if (pv_cache_get(url, b, n)) { // (its card had it already, being a big one: ask_larger)
+    if (lv_image_size(*b, *n, &iw, &ih)) return 200;
+    free(*b); *b = NULL; *n = 0;
+  }
   pthread_mutex_lock(&onw_mx);
   onw.w = w; onw.h = ht; onw.no = !onw.there || onw.run || !heap_room((size_t)w * ht * 8);
   pthread_mutex_unlock(&onw_mx);
@@ -939,6 +977,7 @@ static void *sample_main(void *arg) {
       // short, not at all: the one shown comes first)
       int q = pf_want, qgen = wgen, qw = pf_w, qh = pf_h; pf_want = -1;
       char *url = q >= 0 && q < nposts && posts[q].sample && !lv_post_is_video(&posts[q]) ? strdup(posts[q].sample) : NULL;
+      const int card_too = url && posts[q].larger < 2 && posts[q].pv_h && cfg.wsize == 3 && preview_larger(&posts[q]) == posts[q].sample; // (its card will want it as well: kept for that)
       pf_busy = url ? q : -1; pf_cancel = 0;
       lv_http_progress_reset(&pf_progress);
       pthread_mutex_unlock(&wmx);
@@ -946,8 +985,9 @@ static void *sample_main(void *arg) {
       uint8_t *b = NULL; size_t n = 0;
       LvPixels px = {0};
       int st = heap_room(40u << 20) ? pic_get(h, url, qw, qh, &b, &n, &px, 16u * 1024 * 1024, &pf_cancel, &pf_progress, NULL) : -1;
-      free(url);
       if (st == 200 && !px.rgba && !pf_cancel && heap_room((size_t)qw * qh * 8 + (24u << 20)) && lv_decode(b, n, qw, qh, &px) != 0) px.rgba = NULL;
+      if (card_too && st == 200 && px.rgba && big_job.post < 0) pv_cache_put(url, b, n);
+      free(url);
       pthread_mutex_lock(&wmx);
       pf_busy = -1;
       if (st == 200 && b && n && qgen == wgen) { pf_drop(); pf_raw = b; pf_n = n; pf_post = q; pf_gen = qgen; b = NULL; pf_px = px; pf_mw = qw; pf_mh = qh; px.rgba = NULL; }
@@ -1038,7 +1078,7 @@ static void *sample_main(void *arg) {
         }
       }
     }
-    if (whole) lv_posts_free_one(&post);
+    if (whole) lv_post_let(&post);
     if (d.err[0] && big_cancel) { free(d.px.rgba); free(d.a); continue; } // (let go of part way: nothing to tell)
     pthread_mutex_lock(&wmx);
     push_wdone_locked(&d);
@@ -1600,7 +1640,7 @@ static void save_start(WSave *j) { // (handed to the saves' thread, its post and
     started = pthread_create(&t, &at, save_main, NULL) == 0;
     if (started) pthread_detach(t);
   }
-  if (!started) { lv_posts_free_one(&j->p); free(j->raw); if (j->thumb) free_later(j->thumb); say("It couldn't be saved: memory is short"); return; }
+  if (!started) { lv_post_let(&j->p); free(j->raw); if (j->thumb) free_later(j->thumb); say("It couldn't be saved: memory is short"); return; }
   snprintf(save_key, sizeof save_key, "%s", wres_key(&j->p));
   saving = 1;
   j->seq = ++save_seq;
@@ -1623,7 +1663,7 @@ static void dlq_next(void) {
 static void dl_cancel(void) { // (the one going, stopped: ✕ in the pane)
   if (!dl_going()) return;
   pthread_mutex_lock(&wmx); save_cancel = 1;
-  if (save_job.pending) { save_job.pending = 0; lv_posts_free_one(&save_job.p); free(save_job.raw); save_job.raw = NULL; save_inflight = 0; } // (not started yet: dropped)
+  if (save_job.pending) { save_job.pending = 0; lv_post_let(&save_job.p); free(save_job.raw); save_job.raw = NULL; save_inflight = 0; } // (not started yet: dropped)
   pthread_mutex_unlock(&wmx);
   dls[0].state = 2; dls[0].t1 = frame_no; snprintf(dls[0].why, sizeof dls[0].why, "Cancelled");
   saving = 0; sfx(SFX_CLOSE);
@@ -1924,7 +1964,7 @@ static void web_take_results(void) {
       if (np && ns && nso) {
         for (int k = 0; k < count; k++) { posts[nposts + k] = got[k]; wstate[nposts + k] = 0; wslot_of[nposts + k] = -1; }
         // (the ones not taken: freed with the array below)
-        if (count < page_ready.count) { for (int k = count; k < page_ready.count; k++) post_drop(&got[k]); }
+        if (count < page_ready.count) { for (int k = count; k < page_ready.count; k++) lv_post_let(&got[k]); }
         nposts += count;
         web_regrid();
 
@@ -1985,9 +2025,13 @@ static void web_take_results(void) {
     }
     if (d->kind == WD_PREVIEW) {
       if (d->post < nposts) {
+        LvPost *p = &posts[d->post];
         if (d->w > 0) post_sized(d->post, d->w, d->h, 2);
-        int s = tray_put(&web_tray, d->post, &d->px, d->ah, 0);
+        const int small = !d->larger && d->px.h + 1 < d->ah; // (a picture smaller than its card stays its own size: decode_exact)
+        if (!d->larger) p->pv_h = small ? (short)d->px.h : 0;
+        int s = tray_put(&web_tray, d->post, &d->px, d->ah, small);
         if (s >= 0) wslot_of[d->post] = (short)s;
+        if (d->larger) p->larger = s >= 0 ? 2 : 0;
         wstate[d->post] = s >= 0 || tray_pic(&web_tray, wslot_of, d->post) ? 2 : web_tray.sheet[0] ? 0 : 3; // (no room this moment: asked for again)
       }
     } else if (d->kind == WD_SAMPLE && d->fine) {
@@ -2114,6 +2158,32 @@ static void ask_previews(const int *list, int n) {
   for (int k = 0; k < n && nwwant < 48; k++)
     if (preview_due(list[k])) { wstate[list[k]] = 1; wwant_h[nwwant] = (short)post_pic_h(list[k]); wwant[nwwant++] = list[k]; }
   if (nwwant) np_wake(&web_pics);
+  pthread_mutex_unlock(&wmx);
+}
+
+// The larger ones for the cards in sight, k first of n: those nearest the middle first, once it's all at rest
+static void ask_larger(const int *list, int n, int from, int to) {
+  static float at; static unsigned still;
+  if (at != wscroll || in.touching || from != wlarge_from || to != wlarge_to) { at = wscroll; still = frame_no; }
+  flag_set(wlarge_from, from); flag_set(wlarge_to, to);
+  const int now = frame_no - still > 18 && !eco_on && !lean() && online_now();
+  if (!n && !nwlarge) return;
+  if (!lock_now(&wmx)) return;
+  for (int k = 0; k < nwlarge; k++) if (wlarge[k] < nposts && posts[wlarge[k]].larger == 1) posts[wlarge[k]].larger = 0;
+  nwlarge = 0;
+  const float mid = wscroll + (H - TOP - BAR) / 2.0f;
+  float far_[24];
+  for (int j = 0; now && !nwwant && j < n && nwlarge < 24; j++) {
+    const int k = list[j];
+    if (k >= wgrid.n || posts[k].larger == 1 || posts[k].larger == 3) continue; // (on its way, or not to be had)
+    if (pf_busy == k && preview_larger(&posts[k]) == posts[k].sample) continue;   // (the full view's fetching it ahead: from the card in a moment)
+    const float d = k == wsel ? -1 : fabsf(wgrid.r[k].y + wgrid.r[k].h / 2 - mid);
+    int i = nwlarge++;
+    for (; i > 0 && far_[i - 1] > d; i--) { far_[i] = far_[i - 1]; wlarge[i] = wlarge[i - 1]; }
+    far_[i] = d; wlarge[i] = (short)k;
+  }
+  for (int i = 0; i < nwlarge; i++) { posts[wlarge[i]].larger = 1; wlarge_h[i] = (short)post_pic_h(wlarge[i]); }
+  if (nwlarge && wlarge_on < 2) np_wake(&web_pics);
   pthread_mutex_unlock(&wmx);
 }
 
@@ -3818,6 +3888,7 @@ static void draw_web(void) {
   int flinging = fabsf(wscroll_v) > 30; // (flung fast: no previews asked for in passing; rings shown)
   float fr_x = -9, fr_y = 0, fr_w = 0, fr_h = 0;
   int better[48], nb = 0; // (those whose picture was made for another size of card, after those with none)
+  int small[24], ns = 0, bare = 0; // (those whose preview's too small for their card and could be had larger; those with none yet)
   static Cards cards; static unsigned cards_gen;
   const int anew = cards_gen != (unsigned)wgen; // (another search: what was there goes, and what's found comes in, one after another)
   cards_gen = wgen;
@@ -3844,6 +3915,8 @@ static void draw_web(void) {
     Card *card = card_here(&cards, web_key(k), x, y, cw, ch, t ? tray_pic(&web_tray, wslot_of, k) : NULL, saved, &go);
     if (!t && wstate[k] != 3 && !flinging && nw < 48) wanted[nw++] = k;
     else if (t && !flinging && nb < 48 && preview_due(k)) better[nb++] = k;
+    bare += !t && wstate[k] != 3;
+    if (t && ns < 24 && p->larger != 3 && p->pv_h) { const Pic *q = tray_pic(&web_tray, wslot_of, k); if (q && q->coarse && q->ah > p->pv_h * web_soft() && preview_larger(p)) small[ns++] = k; }
     // (its picture's in the full view, or on its way there or back, or lifted out by the quick menu: its place is empty)
     if (fly_card(&wfly, web_key(k), x + go.dx, y + go.dy, cw, ch) || qm_has(k)) { card->lift = (Spring){0, 0}; continue; }
     const int on = k == wsel && !in.touching && !sheet_open && !qm_open;
@@ -3915,6 +3988,7 @@ static void draw_web(void) {
       }
     }
     ask_previews(wanted, nw);
+    ask_larger(small, bare || nb || flinging ? 0 : ns, first, last);
     // the next page, before the end is reached
     if (last + (last - first + 1) * 2 + 12 >= nposts) web_more(); // (two screens before the end: rarely a wait at the bottom)
   }

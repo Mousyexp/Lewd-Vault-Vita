@@ -89,6 +89,7 @@ typedef struct {
   char err[96];
   int again, wait;      // (it broke, or was too busy: worth asking once more; in how many seconds, when it said)
   int other;            // (a part of a file: not the one asked for)
+  int big;              // (more than it may be: no less the next time)
 } LvGot;
 LvMany *lv_many_new(int most); // (four at most)
 void lv_many_free(LvMany *m);  // (what's under way is let go of)

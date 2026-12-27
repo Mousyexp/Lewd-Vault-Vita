@@ -103,7 +103,7 @@ static void read_it(const Case *c, const char *t, size_t n, Got *g) {
   } else if (c->how == ITEM) {
     if (!p.preview || !p.sample || !p.file || !p.page || !p.source || !p.tags) SAY("its page read, and a text of it's gone");
     else if (g->r > 0) put(g, "%s %s %s [%s] %d", p.preview, p.sample, p.file, p.tags, p.duration);
-    free(p.preview); free(p.sample); free(p.file); free(p.page); free(p.source); free(p.tags);
+    lv_post_let(&p);
   } else if (all_or_none(c->how)) {
     if (g->r > 0 && !u) SAY("%d pages, and no list of them", g->r);
     if (g->r <= 0 && u) SAY("no pages, it says, and there's a list");

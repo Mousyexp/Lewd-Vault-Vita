@@ -70,6 +70,9 @@ typedef struct {
   int duration; // seconds, where the site says (its videos); 0 unknown
   int pv_alt;   // (its preview wasn't to be had: its sample's shown small instead, 1, or its file, 2)
   int site1;    // (0: the search's site; else its place in LV_SITES + 1: a list of favourites mixes them)
+  char *mid;    // (malloc'd, or NULL: a larger still than the preview, for a big card, where the site has one that's no sample)
+  short pv_h;   // (its preview's own height, once a card wanted it larger than that; 0: not known)
+  signed char larger; // (that larger one: 0 not asked for, 1 asked for, 2 had, 3 not to be had)
 } LvPost;
 
 #define LV_PAGE 40
@@ -86,6 +89,7 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
 // rating isn't in `ratings` (some sites ignore the rating in the search).
 LvPost *lv_booru_parse(const LvSite *s, const char *json, size_t len, int ratings, int *n);
 void lv_posts_free(LvPost *p, int n);
+void lv_post_let(LvPost *p); // (what one holds; it's empty then)
 // Cleans a search: drops the tags that are never searched for. Returns out.
 char *lv_booru_clean(const char *query, char *out, size_t cap);
 int lv_post_is_video(const LvPost *p);
