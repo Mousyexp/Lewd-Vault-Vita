@@ -7,7 +7,7 @@
 enum { TALLY = 256, TALLY_OVER = 6 };
 #define TALLY_US 100000
 static struct { uint64_t t0; float part; unsigned k, in, out, ins[TALLY], outs[TALLY]; } tally; // (k: the last whole tenth; part: how much of the next has gone)
-static int loads_new; // (the averages below have moved since they were written)
+static volatile int loads_new; // (the averages below have moved since they were written)
 static void tally_tick(void) { // (every frame)
   const uint64_t t = sceKernelGetProcessTimeWide();
   const unsigned a = lv_net_in, b = lv_net_out;

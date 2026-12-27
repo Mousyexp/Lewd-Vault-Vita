@@ -61,8 +61,10 @@ unsigned lv_video_id(const LvVideo *v);
 
 // ---- its pictures without playing it (the moving previews: app/loops.c). All of it on one thread of the caller's, any but the
 //      drawing one. Our own player only (NULL: it can't), with no sound, as fast as they're decoded, and at most some 30 of
-//      each second. g: it's a download still coming (NULL: it isn't) ----
-LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g);
+//      each second. g: it's a download still coming (NULL: it isn't). *stop (or NULL): 1 from any thread, and it gives up at
+//      once, wherever it waits; it's closed then as any other ----
+LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g, volatile int *stop);
+int lv_video_soft(const LvVideo *v); // 1: decoded by the processor, not the H.264 hardware
 // The next one, waited for up to ms: 1 and *at its time, 0 none yet, below 0 there are no more
 int lv_video_next(LvVideo *v, int ms, int64_t *at);
 // It, cut to the shape of `to` round its middle and made that size (small.h). hd: its colours are BT.709's; full: they go

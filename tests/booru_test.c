@@ -61,6 +61,18 @@ static void check_kind(const char *file, const LvSite *s, int want) {
   free(t);
 }
 
+// (the sites' own small clips: how many of them have one, each a whole address of a video, no two the same)
+static int clips(const LvPost *p, int c, const char *of) {
+  int n = 0;
+  for (int k = 0; p && k < c; k++) {
+    if (!p[k].clip) continue;
+    n++;
+    CHECK(!strncmp(p[k].clip, "https://", 8) && strstr(p[k].clip, of) && !strpbrk(p[k].clip, " <>\"'") && !strstr(p[k].clip, "&amp;"), "card %d's clip: %s", k, p[k].clip);
+    for (int j = 0; j < k; j++) CHECK(!p[j].clip || strcmp(p[j].clip, p[k].clip), "cards %d and %d have the same clip", j, k);
+  }
+  return n;
+}
+
 int main(void) {
   // every built-in site counted: one added to the list but not to the count was never offered
   CHECK(LV_NSITES == LV_NBUILTIN && LV_SITES[LV_NBUILTIN - 1].name && LV_SITES[LV_NBUILTIN].name == NULL, "built-in count %d", LV_NBUILTIN);
@@ -77,6 +89,7 @@ int main(void) {
     LvPost *p = lv_booru_parse(&hy, t, n, LV_R_ALL, &c);
     CHECK(p && c >= 20, "hcity cards %d", c);
     for (int k = 0; p && k < c; k++) CHECK(!strncmp(p[k].page, "https://www.hentaicity.com/video/", 33) && !strstr(p[k].page, "click") && strstr(p[k].preview, "main.jpg") && p[k].duration >= 480, "hcity card %d %s %d", k, p[k].page, p[k].duration);
+    CHECK(clips(p, c, "/trailer.mp4?nvb=") == c, "hcity: %d clips for %d cards", clips(p, c, "/trailer.mp4?nvb="), c);
     lv_posts_free(p, c);
     free(t);
     t = slurp("tests/booru/hcity_episode.html", &n);
@@ -106,6 +119,7 @@ int main(void) {
     LvPost *p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);
     CHECK(p && c >= 20, "hw cards %d", c);
     for (int k = 0; p && k < c; k++) CHECK(strstr(p[k].preview, "cover-268.webp") && p[k].mid && strstr(p[k].mid, "cover-536.webp") && !strncmp(p[k].page, "https://hentaiworld.tv/videos/", 30) && p[k].duration > 60 && lv_is_long(&hw, &p[k]), "hw card %d %s %d", k, p[k].preview, p[k].duration);
+    CHECK(clips(p, c, "https://cdn.hentaiworld.tv/videos/") == c, "hw: %d clips for %d cards", clips(p, c, "https://cdn.hentaiworld.tv/videos/"), c);
     lv_posts_free(p, c);
     free(t);
     t = slurp("tests/booru/hworld_episode.html", &n);
@@ -322,6 +336,7 @@ int main(void) {
       longs += p[k].duration >= 600 && lv_is_long(&xv, &p[k]);
     }
     CHECK(longs >= c / 2, "xv durations: %d of %d long", longs, c);
+    CHECK(clips(p, c, "/preview.mp4") == c, "xv: %d clips for %d cards", clips(p, c, "/preview.mp4"), c);
     lv_posts_free(p, c);
     free(t);
     t = slurp("tests/booru/xv_video.html", &n);
@@ -393,6 +408,7 @@ int main(void) {
       CHECK(!strncmp(p[k].preview, "https://", 8) && strstr(p[k].preview, ".jpg") && p[k].mid && strstr(p[k].mid, "/preview.jpg") && !strstr(p[k].mid, "336x189"), "card %d preview %s", k, p[k].preview);
       CHECK(p[k].tags[0] && p[k].id > 0, "card %d tags", k);
     }
+    CHECK(clips(p, c, "_preview.mp4") == c, "kvs: %d clips for %d cards", clips(p, c, "_preview.mp4"), c);
     lv_posts_free(p, c);
     free(html);
     html = slurp("tests/booru/kvs_video.html", &n);

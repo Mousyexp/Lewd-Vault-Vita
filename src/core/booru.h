@@ -71,6 +71,7 @@ typedef struct {
   int pv_alt;   // (its preview wasn't to be had: its sample's shown small instead, 1, or its file, 2)
   int site1;    // (0: the search's site; else its place in LV_SITES + 1: a list of favourites mixes them)
   char *mid;    // (malloc'd, or NULL: a larger still than the preview, for a big card, where the site has one that's no sample)
+  char *clip;   // (malloc'd, or NULL: the site's own few seconds of a video, small: what it plays on its own cards)
   short pv_h;   // (its preview's own height, once a card wanted it larger than that; 0: not known)
   signed char larger; // (that larger one: 0 not asked for, 1 asked for, 2 had, 3 not to be had)
 } LvPost;

@@ -10,6 +10,8 @@
 // Two threads do the work. One reads what's kept. The other makes what isn't, while the page is still and nothing plays, and
 // drops it the moment a video's opened: first the first second of each video in sight, then each of them whole. The drawing
 // thread keeps the lists and shares out the leaves; a thread writes into those it was given, and says how far it is.
+// A page's kind says whose cards they are: 0 the Library's, 1 the Browser's, whose videos are fetched first
+// (screens/web_loops.c): each of those whole at once, its pictures taken as they come.
 enum {
   LOOP_MS = 7500, LOOP_GUESS = 225,    // (so much of a video, and how many pictures that mostly is)
   LOOP_FIRST = 45, LOOP_LEAST = 8,     // (its first second as it's shown; with fewer than that it doesn't move yet)
@@ -58,6 +60,7 @@ enum { LR_OK, LR_NOT, LR_CANT, LR_LATER, LR_STOPPED };         // (what came of 
 typedef struct {
   volatile int state, stop;
   int what, loop, kind, heavy;
+  int get; LvGrow *grow; int cut;                              // (the Browser's: which fetch it comes by, or -1; what's here of it; it broke off early)
   int cw, ch, cols, per, from, parts;                          // (READ: from this part up to that one)
   uint8_t *volatile to[LV_REEL_PARTS];                         // (where each part goes)
   volatile int none;                                           // (no more places than those)
@@ -72,11 +75,20 @@ typedef struct {
 } LoopJob;
 static LoopJob lj[2] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}}; // (who reads, who makes)
 static pthread_mutex_t lj_mx = PTHREAD_MUTEX_INITIALIZER;
+typedef struct { float shape, secs; int w, h; } LoopOf; // (its card's shape, how long it is, and how big: 0 where that isn't known)
+
+// ---------- the Browser's (screens/web_loops.c) ----------
+static LoopOf web_loop_of(int at);
+static uint64_t web_loop_name(int at);
+static LvVideo *web_loop_open(LoopJob *j);                              // (the maker's thread)
+static void web_loop_took(LoopJob *j);                                  // (the same: it has all it wants of it)
+static void web_loops_run(Loop **in, const int *at, int n, int quiet);  // (what's fetched, and handed to the maker)
+static void web_gets_stop(void);
 
 // ---------- the threads ----------
 static int loop_read(LoopJob *j) {
   LvReelIn in;
-  if (lv_reel_open(&in, j->file, j->has_pass ? j->pass : NULL) != 0) return LR_NOT;
+  if (!j->file[0] || lv_reel_open(&in, j->file, j->has_pass ? j->pass : NULL) != 0) return LR_NOT;
   int r = in.r.cw == j->cw && in.r.ch == j->ch ? LR_OK : LR_NOT;
   uint8_t *blocks = r == LR_OK ? malloc((size_t)j->cw * (size_t)j->ch / 2) : NULL;
   if (r == LR_OK && !blocks) r = LR_LATER;
@@ -99,11 +111,12 @@ static int loop_read(LoopJob *j) {
   return j->stop ? LR_STOPPED : r;
 }
 // From a tenth of the way in (all of a short one). From the key frame there on, wherever that is: decoded up to the very
-// place, one with few key frames took longer than all the rest
+// place, one with few key frames took longer than all the rest. One whose site only sends it from its start on: from there
 static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   const uint64_t dur = lv_video_duration(v), began = sceKernelGetProcessTimeWide();
   const size_t one = (size_t)j->cw * (size_t)j->ch;
-  const int from = dur > 20000 ? (int)(dur / 10) : 0;
+  const LvGrow *g = j->grow;
+  int from = dur > 20000 && !(g && g->whole) ? (int)(dur / 10) : 0;
   uint8_t *yuv = malloc(one * 3);
   LvLook *look = lv_look_new(j->cw, j->ch);
   const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
@@ -116,7 +129,11 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
     const int got = lv_video_next(v, 30, &at);
     const uint64_t now = sceKernelGetProcessTimeWide();
     if (got < 0) { ended = 1; break; }
-    if (!got) { if (now - came > 10000000) break; continue; }
+    if (!got) {
+      if (from && !n && g && g->whole) { from = 0; lv_video_seek(v, 0); }
+      if (now - came > 10000000) break;
+      continue;
+    }
     came = now;
     if (!n) first = at;
     else if (at - last < 28) continue; // (sixty a second: every other one)
@@ -143,14 +160,12 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   if (n < 2) { j->why = n ? "only one picture came" : "no picture came"; return LR_CANT; }
   j->n = n;
   j->ms = (int)(end - first < last - first + 2000 ? end - first : last - first + 2000);
-  j->whole = ended && !from && first < 100; // (all of it, from its start: many a clip is made to go round)
+  j->whole = ended && !from && first < 100 && (!g || g->done || (g->total > 0 && g->have >= g->total)); // (all of it, from its start: many a clip is made to go round)
   j->at[n] = (uint16_t)j->ms;
   return LR_OK;
 }
-static LvVideo *loop_open(const LoopJob *j, const char *path) { return path[0] && !j->stop ? lv_video_open_pictures(path, j->has_pass ? j->pass : NULL, NULL) : NULL; }
-static int loop_make(LoopJob *j) {
-  const uint8_t *key = j->has_pass ? j->pass : NULL;
-  if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
+static LvVideo *loop_open(LoopJob *j, const char *path) { return path[0] && !j->stop ? lv_video_open_pictures(path, j->has_pass ? j->pass : NULL, NULL, &j->stop) : NULL; }
+static LvVideo *loop_open_item(LoopJob *j) {
   // (the PC's own clip of it, if it's long enough, and as sharp as it's wanted)
   LvVideo *v = j->clip[0] && on_card(j->clip) ? loop_open(j, j->clip) : NULL;
   if (v && j->path[0] && (lv_video_duration(v) < LOOP_MS * 9 / 10 || lv_video_width(v) < j->cw || lv_video_height(v) < j->ch)) {
@@ -158,18 +173,24 @@ static int loop_make(LoopJob *j) {
     v = loop_open(j, j->path);
     if (!v) v = loop_open(j, j->clip);
   }
-  if (!v) v = loop_open(j, j->path);
-  if (!v) { j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
+  return v ? v : loop_open(j, j->path);
+}
+static int loop_make(LoopJob *j) {
+  const uint8_t *key = j->has_pass ? j->pass : NULL;
+  if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
+  LvVideo *v = j->get >= 0 ? web_loop_open(j) : loop_open_item(j);
+  if (!v) { if (!j->why[0]) j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
   LvReelOut *o = NULL;
-  if (j->what != LJ_FIRST && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
+  if (j->what != LJ_FIRST && j->file[0] && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
   const uint64_t began = sceKernelGetProcessTimeWide();
-  const int r = loop_take(j, v, j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST, j->what == LJ_FIRST ? 4 : j->heavy ? 90 : 20, o);
+  const int r = loop_take(j, v, j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 20, o);
   j->heavy = sceKernelGetProcessTimeWide() - began > (j->what == LJ_FIRST ? 3000000u : 15000000u);
+  if (j->get >= 0) web_loop_took(j);
   lv_video_close(v);
   if (o) {
     LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, {0}};
     memcpy(is.at, j->at, sizeof is.at);
-    j->kept = lv_reel_end(o, r == LR_OK ? &is : NULL) == 0;
+    j->kept = lv_reel_end(o, r == LR_OK && !j->cut ? &is : NULL) == 0 && !j->cut;
   }
   return r;
 }
@@ -186,8 +207,8 @@ static void *loop_main(void *arg) {
   }
   return NULL;
 }
-// (a video's about to be opened: there's one decoder. It stops within a picture or two, and whoever opens waits for it)
-static void loops_yield(void) { if (flag_get(lj[1].state) == LJ_ASKED) lj[1].stop = 1; }
+// (a video's about to be opened: there's one decoder, and one Wi-Fi. It stops within a picture or two, and whoever opens waits for it)
+static void loops_yield(void) { if (flag_get(lj[1].state) == LJ_ASKED) lj[1].stop = 1; web_gets_stop(); }
 
 // ---------- the leaves shared out ----------
 static vita2d_texture *leaf_tex(int k) { return &slabs[k / SLAB_N].leaf[k % SLAB_N]; }
@@ -308,13 +329,12 @@ static void loops_vault(void) {
 }
 
 // ---------- what each one is ----------
-typedef struct { float shape, secs; int w, h; } LoopOf; // (its card's shape, how long it is, and how big: 0 where that isn't known)
 static LoopOf loop_of(int kind, int at) {
-  (void)kind;
+  if (kind) return web_loop_of(at);
   const LvItem *it = &vault.items[at];
   return (LoopOf){pic_aspect(it), (float)it->duration, it->width, it->height};
 }
-static uint64_t loop_name(int kind, int at) { (void)kind; const LvItem *it = &vault.items[at]; return lv_keep_name(vault.root, it->path, it->id); }
+static uint64_t loop_name(int kind, int at) { if (kind) return web_loop_name(at); const LvItem *it = &vault.items[at]; return lv_keep_name(vault.root, it->path, it->id); }
 // A picture's size: about as high as the row its card is in, and no more than the video has; of those the one that leaves
 // the least of a leaf empty
 static void loop_cell(const LoopOf *o, float rowh, int *w, int *h) {
@@ -373,7 +393,7 @@ static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
 }
 
 // ---------- asked, and followed ----------
-static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch) {
+static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   LoopJob *j = &lj[t];
   if (!j->on) {
     pthread_t th; pthread_attr_t as;
@@ -383,21 +403,25 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch) {
     if (!j->on) return 0;
     pthread_detach(th);
   }
-  const LvItem *it = &vault.items[at];
-  const uint8_t *k = lv_key(&vault);
+  const int kind = l ? l->kind : loop_now.kind;
+  const LvItem *it = kind ? NULL : &vault.items[at];
+  const uint8_t *k = it ? lv_key(&vault) : NULL;
   char end[32];
-  j->what = what; j->loop = l ? (int)(l - loops) : -1; j->kind = loop_now.kind; j->heavy = l && l->heavy;
+  j->what = what; j->loop = l ? (int)(l - loops) : -1; j->kind = kind; j->heavy = l && l->heavy;
+  j->grow = NULL; j->cut = 0;
   j->cw = cw; j->ch = ch; j->cols = lv_reel_cols(cw); j->per = lv_reel_per(cw, ch);
   j->name = l ? l->name : loop_name(j->kind, at);
   j->stop = j->have = j->n = j->kept = 0; j->none = !l; j->why = "";
   j->from = l && what == LJ_READ ? l->have / l->per : 0; j->parts = 0;
   for (int p = 0; p < LV_REEL_PARTS; p++) { j->to[p] = l && l->leaf[p] >= 0 ? leaf_mem(l->leaf[p]) : NULL; if (j->to[p] && j->parts == p) j->parts++; }
-  snprintf(j->path, sizeof j->path, "%s", it->path ? it->path : "");
-  if (!lv_clip_name(&vault, it, j->clip, sizeof j->clip)) j->clip[0] = 0;
+  snprintf(j->path, sizeof j->path, "%s", it && it->path ? it->path : "");
+  if (!it || !lv_clip_name(&vault, it, j->clip, sizeof j->clip)) j->clip[0] = 0;
   if ((j->has_pass = k != NULL)) memcpy(j->pass, k, 32);
   snprintf(end, sizeof end, "-%dx%d.lvr", cw, ch);
-  lv_keep_path(&LOOPS, j->name, end, j->file, sizeof j->file);
+  if (!it && no_traces) j->file[0] = 0; // (nothing that was browsed is left on the card)
+  else lv_keep_path(&LOOPS, j->name, end, j->file, sizeof j->file);
   if (l) l->job = 1 + t;
+  j->get = get;
   pthread_mutex_lock(&lj_mx);
   j->state = LJ_ASKED;
   pthread_cond_signal(&j->cv);
@@ -452,7 +476,7 @@ static void loop_read_next(Loop **in, const int *at, int n) {
     Loop *l = in[k];
     if (l->what != LOOP_NEW || l->job) continue;
     if (leaf_for(l, 0) == LEAF_SOON) return;
-    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch);
+    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch, -1);
     return;
   }
   for (int k = 0; k < n; k++) {
@@ -462,7 +486,7 @@ static void loop_read_next(Loop **in, const int *at, int n) {
     int p = l->have / l->per, got = 0;
     for (; p < parts; p++, got++) { const int r = leaf_for(l, p); if (r == LEAF_SOON) return; if (r < 0) break; }
     if (!got) continue;
-    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch);
+    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch, -1);
     return;
   }
 }
@@ -481,7 +505,7 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
   if (best >= 0) {
     Loop *l = in[best];
     if (leaf_for(l, 0) == LEAF_SOON) return;
-    loop_ask(1, !rank && lacking > 1 && l->guess > 2 * LOOP_FIRST ? LJ_FIRST : LJ_MAKE, l, at[best], l->cw, l->ch);
+    loop_ask(1, !rank && lacking > 1 && l->guess > 2 * LOOP_FIRST ? LJ_FIRST : LJ_MAKE, l, at[best], l->cw, l->ch, -1);
     return;
   }
   if (quiet <= 60 || cache_broken) return;
@@ -492,7 +516,7 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
     const uint64_t m = loop_mark(loop_name(loop_now.kind, loop_now.c[k].at), cw, ch);
     for (int q = 0; q < 64 && !been; q++) been = loop_done[q] == m;
     if (been) continue;
-    loop_ask(1, LJ_AHEAD, NULL, loop_now.c[k].at, cw, ch);
+    loop_ask(1, LJ_AHEAD, NULL, loop_now.c[k].at, cw, ch, -1);
     return;
   }
 }
@@ -530,9 +554,9 @@ static void loops_run(void) {
     for (int k = 0; k < n && left > 0; k++) if (loop_parts(in[k]) >= c) { in[k]->share = c; left--; more = 1; }
   }
   for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
-  if (!n) return;
-  loop_read_next(in, at, n);
-  loop_make_next(in, at, n, quiet);
+  if (n) loop_read_next(in, at, n);
+  web_loops_run(in, at, loop_now.kind == 1 ? n : 0, quiet);
+  if (n && loop_now.kind == 0) loop_make_next(in, at, n, quiet);
 }
 
 // ---------- on the card ----------
@@ -613,7 +637,7 @@ static const char *loops_say(void) {
   static char b[160];
   int no = 0;
   for (int k = 0; k < 64; k++) no += loop_bad[k].tries > 0;
-  if (!no || !loop_why || cfg.oneprev || cfg.eco) return "In the Library: every video on the screen moves on its card, or only the chosen one";
+  if (!no || !loop_why || cfg.oneprev || cfg.eco) return "Library and Browser: every video on the screen moves on its card, or only the chosen one";
   snprintf(b, sizeof b, "%d video%s can't move on %s card%s yet (the last one %s); tried again later", no, no > 1 ? "s" : "", no > 1 ? "their" : "its", no > 1 ? "s" : "", loop_why);
   return b;
 }

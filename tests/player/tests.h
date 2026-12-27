@@ -619,10 +619,10 @@ static void t_pictures(void) {
     hw_nv12 = way[m].nv12; hw_unknown(); fps = way[m].name[1] == '6' ? 60 : 30;
     const int room_then = room[1], main_then = room[3], opens_then = port_opens, soft = m > 1 && way[m].name[0] != 'a' && way[m].name[0] != 'r';
     if (!strcmp(way[m].name, "four.mkv")) { // (its decoder wants 55 MB: not when the app would be left with nothing)
-      CHECK(!lv_video_open_pictures(media(way[m].name), NULL, NULL) && room[3] == main_then, "%s: opened with %d MB left", way[m].name, main_then >> 20);
+      CHECK(!lv_video_open_pictures(media(way[m].name), NULL, NULL, NULL) && room[3] == main_then, "%s: opened with %d MB left", way[m].name, main_then >> 20);
       room[3] = 100 << 20;
     }
-    LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL, NULL);
+    LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL, NULL, NULL);
     CHECK(v != NULL, "%s didn't open", way[m].name);
     if (!v) continue;
     CHECK(v->as < 0, "%s: it has a sound", way[m].name);
@@ -664,9 +664,10 @@ static void t_pictures_grow(void) {
   static const char *const name[] = {"a.mov", "vp9.mkv", "end.mov"};
   for (int m = 0; m < 3; m++) for (int early = 0; early < 2; early++) {
     grow_begin(name[m], 30, 12, early ? 0.02 : 3, 500);
-    if (early) dl.g.stop = 1;
+    volatile int stop = early;
+    lv_video_unwanted(1); // (said of a video that was to be watched, a while ago: nothing to do with this one)
     const int64_t t0 = vtime;
-    LvVideo *v = lv_video_open_pictures(dl.from, NULL, &dl.g);
+    LvVideo *v = lv_video_open_pictures(dl.from, NULL, &dl.g, &stop);
     int n = 0, last = -1, odd = 0, r = 0;
     int64_t at = 0;
     if (early) CHECK(!v, "%s: opened, though nobody wants it", name[m]);
@@ -677,9 +678,10 @@ static void t_pictures_grow(void) {
       CHECK(vtime - t0 < 6500000, "%s: 200 pictures (6.7 s of it) at three times its speed took %d ms", name[m], (int)((vtime - t0) / 1000));
     }
     const int64_t t1 = vtime;
-    dl.g.stop = 1;
+    stop = 1;
     if (v) lv_video_close(v);
-    CHECK(vtime - t1 < 200000 && (!early || vtime - t0 < 300000), "%s: let go of after %d ms", name[m], (int)((vtime - t1) / 1000));
+    lv_video_unwanted(0);
+    CHECK(!dl.g.stop && vtime - t1 < 200000 && (!early || vtime - t0 < 300000), "%s: let go of after %d ms", name[m], (int)((vtime - t1) / 1000));
     sleep_us(300000);
     CHECK(!dl.g.held && !lv_video_any(), "%s: still held", name[m]);
     grow_end();

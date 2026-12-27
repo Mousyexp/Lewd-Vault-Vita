@@ -410,6 +410,15 @@ static int post_fill(LvPost *q, const char *img, const char *sample, const char 
   return 0;
 }
 static char *larger(const char *u) { return u[0] ? sdup(u) : NULL; }
+// (a site's own clip of a video, an attribute of its card)
+static int attr(const char *p, const char *end, const char *name, char *out, size_t cap);
+static void unent(char *s);
+static char *clip_in(const char *p, const char *end, const char *name) {
+  char u[900];
+  attr(p, end, name, u, sizeof u);
+  unent(u);
+  return !strncmp(u, "https://", 8) && strstr(u, ".mp4") && strlen(u) + 1 < sizeof u ? sdup(u) : NULL;
+}
 // (a KVS site's still, "…/videos_screenshots/4797000/4797212/336x189/3.jpg": the one its player shows, the video's own size)
 static char *kvs_larger(const char *img) {
   const char *dir = strstr(img, "/videos_screenshots/"), *e = strrchr(img, '/');
@@ -540,7 +549,7 @@ static LvPost *kvs_parse(const char *text, size_t len, int *n) {
       attr(im, tagend && tagend < end ? tagend : end, imgattr[k], img, sizeof img);
     }
     if (strncmp(img, "http", 4)) img[0] = 0;
-    const char *t = strstr(p, "class=\"time\">");
+    const char *t = strstr(p, "class=\"time\">"), *const card = p;
     if (t && t < end) { t += 13; size_t k = 0; while (t[k] && t[k] != '<' && k < sizeof tm - 1) { tm[k] = t[k]; k++; } tm[k] = 0; }
     p = next;
     if (!q.id || strncmp(page, "http", 4) || !img[0]) continue;
@@ -561,6 +570,7 @@ static LvPost *kvs_parse(const char *text, size_t len, int *n) {
     { int a = 0, b = 0, c = 0, nf = sscanf(tm, "%d:%d:%d", &a, &b, &c); q.duration = nf == 3 ? a * 3600 + b * 60 + c : nf == 2 ? a * 60 + b : 0; }
     if (!post_fill(&q, img, img, page /* (its video page: lv_kvs_video finds the MP4 there) */, page, tm, tags)) continue;
     q.mid = kvs_larger(img);
+    q.clip = clip_in(card, end, "data-preview=");
     out[(*n)++] = q;
   }
   return out;
@@ -640,7 +650,7 @@ static LvPost *xv_parse(const char *text, size_t len, int *n) {
     const char *ti = strstr(p, "class=\"title\"");
     if (ti && ti < end) attr(ti, end, "title=", title, sizeof title);
     unent(title);
-    const char *du = strstr(p, "class=\"duration\">");
+    const char *du = strstr(p, "class=\"duration\">"), *const card = p;
     if (du && du < end) { du += strlen("class=\"duration\">"); size_t k = 0; while (du[k] && du[k] != '<' && k < sizeof dur - 1) { dur[k] = du[k]; k++; } dur[k] = 0; }
     p = next;
     q.id = atoll(id);
@@ -661,6 +671,7 @@ static LvPost *xv_parse(const char *text, size_t len, int *n) {
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.width = 1280; q.height = 720; q.guess = 1; q.rating = LV_R_EXPLICIT;
     if (!post_fill(&q, img, img, page, page, dur, tags)) continue;
+    q.clip = clip_in(card, end, "data-pvv=");
     out[(*n)++] = q;
   }
   return out;
@@ -695,6 +706,8 @@ static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
       if (im && im < end) { attr(im, end, "src=", img, sizeof img); attr(im, end, "alt=", title, sizeof title); }
       const char *d = strstr(p, "class=\"time\">");
       if (d && d < end) { d += 13; size_t k = 0; while (d[k] && d[k] != '<' && k < sizeof dur - 1) { dur[k] = d[k]; k++; } dur[k] = 0; }
+      const char *tr = strstr(p, "class=\"trailer\"");
+      if (tr && tr < end) q.clip = clip_in(tr, end, "src=");
       q.duration = dur_of(dur);
       q.width = 320; q.height = 180; q.guess = 1;
       unsigned long long h = 1469598103934665603ull;
@@ -715,15 +728,17 @@ static LvPost *episodes_parse(const LvSite *s, const char *text, int *n) {
     }
     p = next;
     unent(title);
-    if (!q.id || href[0] != '/' || strncmp(img, "http", 4)) continue;
+    char *const clip = q.clip;
+    q.clip = NULL;
     char tags[600];
     words_of(title, tags, sizeof tags);
-    if (any_never(tags)) continue;
+    if (!q.id || href[0] != '/' || strncmp(img, "http", 4) || any_never(tags)) { free(clip); continue; }
     char page[600];
     snprintf(page, sizeof page, "%s%s", s->base, href);
     snprintf(q.ext, sizeof q.ext, "mp4");
     q.rating = LV_R_EXPLICIT;
-    if (!post_fill(&q, img, img, file[0] ? file : page, page, dur, tags)) continue;
+    if (!post_fill(&q, img, img, file[0] ? file : page, page, dur, tags)) { free(clip); continue; }
+    q.clip = clip;
     out[(*n)++] = q;
   }
   return out;
@@ -785,6 +800,7 @@ static LvPost *hworld_parse(const LvSite *s, const char *text, int *n) {
     if (!post_fill(&q, img, img, page, page, dur, tags)) continue;
     const char *c5 = strstr(img, "cover-268.webp"); // (its cover twice as large, for a big card)
     if (c5 && (q.mid = sdup(img)) != NULL) memcpy(q.mid + (c5 - img), "cover-536", 9);
+    if (jsval(p, end, "previewUrl:\"", img, sizeof img) && !strncmp(img, "https://", 8) && strstr(img, ".mp4")) q.clip = sdup(img);
     out[(*n)++] = q;
   }
   return out;
@@ -1742,7 +1758,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
 }
 
 void lv_post_let(LvPost *p) {
-  free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); free(p->mid);
+  free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); free(p->mid); free(p->clip);
   memset(p, 0, sizeof *p);
 }
 void lv_posts_free(LvPost *p, int n) {

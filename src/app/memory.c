@@ -53,7 +53,7 @@ static void area_release(int a) {
       if (!wv_tex && !wv_in.t && !wfly.tex) scr_set_free(1);
       break;
     case A_WEB: // (the previews: whose they were is forgotten, so what's on screen is asked for again)
-      tray_release(&web_tray);
+      tray_release(&web_tray); loops_free(1);
       break;
     case A_VIDEOS:
       epics_rest(1);

@@ -671,7 +671,7 @@ static int post_copy(const LvPost *s, LvPost *d) {
   *d = *s;
   d->preview = sdup0(s->preview); d->sample = sdup0(s->sample); d->file = sdup0(s->file);
   d->page = sdup0(s->page); d->source = sdup0(s->source); d->tags = sdup0(s->tags);
-  d->mid = s->mid ? strdup(s->mid) : NULL; d->pv_h = 0; d->larger = 0; // (a card's own: its copy starts anew)
+  d->mid = s->mid ? strdup(s->mid) : NULL; d->clip = s->clip ? strdup(s->clip) : NULL; d->pv_h = 0; d->larger = 0; // (a card's own: its copy starts anew)
   if (d->preview && d->sample && d->file && d->page && d->source && d->tags) return 1;
   lv_post_let(d);
   return 0;
@@ -736,7 +736,7 @@ static long save_tell(void *u, uint64_t at, uint8_t *b, size_t n) { // (its byte
 static long long room_ux0(void) { return free_room("ux0:"); }
 
 // A video, as stream.c is asked for it: its file's address known, or named on its page (that page read
-// first, its full tags checked, and its cookie sent with the file on the same connection).
+// first, its full tags checked, and its cookie sent with the file on the same connection). -2: it's never shown.
 static const char *wres_key(const LvPost *p);
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
@@ -750,7 +750,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   }
   if (nev) *err = "Not shown (its tags)";
   else if (!*err || !(*err)[0]) *err = "The video's page couldn't be read";
-  return -1;
+  return nev ? -2 : -1;
 }
 static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA; }
 static LvWant video_want(const LvPost *p, int *kind) {
@@ -1375,7 +1375,7 @@ static void wres_arm(void) {
 // downloaded plain (the player reads it as it comes), so once nothing is using it, it's deleted: when
 // its view closes, when the app is put away and when the vault locks. Saved copies go into the vault
 // encrypted (lv_vault_add_files with the vault's key), never as these files.
-static int plain_wipe_due;
+static volatile int plain_wipe_due;
 static int is_saving(const LvPost *p) { // (this one's being saved, or waits its turn)
   const char *k = wres_key(p);
   if (saving && !strcmp(k, save_key)) return 1;
@@ -1385,6 +1385,12 @@ static int is_saving(const LvPost *p) { // (this one's being saved, or waits its
 static void plain_wipe_try(void) {
   if (!plain_wipe_due || wv_vid || saving) return;
   plain_wipe_due = !lv_stream_wipe(); // (one in use still: next time)
+}
+static void *plain_wipe_main(void *arg) { (void)arg; if (!lv_stream_wipe()) plain_wipe_due = 1; return NULL; }
+static void plain_wipe_soon(void) { // (the same while the app goes on: not on the drawing thread)
+  if (!plain_wipe_due || wv_vid || saving) return;
+  plain_wipe_due = 0;
+  if (!aside(plain_wipe_main, NULL, 32)) plain_wipe_due = 1;
 }
 static void plain_wipe_ask(void) { if (loaded_vault && vault.untraceable) plain_wipe_due = 1; }
 
@@ -1550,6 +1556,7 @@ static void wv_again(void) {
 static void web_view(int k, int back) {
   if (!nposts) return;
   const int from = screen;
+  loops_yield(); // (the Wi-Fi's for this one now, and the decoder)
   wdetails = 0; wdet_sp = wchrome = (Spring){0, 0}; wchrome_until = frame_no + 180;
   wv_back = back; screen = S_WEBVIEW;
   waside_drop();
@@ -3828,6 +3835,7 @@ static void draw_web(void) {
   }
   web_reshape(!page_behind);
   static Hold whold;
+  static Glide wglide; // (the page on its way to the chosen card)
   if (!sheet_open && !page_behind) {
     if (in.touching && in.ty > TOP && in.ty < H - BAR) { scroll_drag(&wscroll, -in.drag_dy, max_scroll); wscroll_v = 0; }
     if (in.flicked && in.down_y > TOP) wscroll_v = -in.fvy * 1.6f;
@@ -3846,22 +3854,21 @@ static void draw_web(void) {
     if (in.pressed & SCE_CTRL_DOWN) wsel = grid_move(&wgrid, wsel, 1);
     if (in.pressed & SCE_CTRL_UP) wsel = grid_move(&wgrid, wsel, -1);
     // (the chosen card brought into sight by gliding the page there, not a jump)
-    static Glide glide;
     if (wsel == before && nposts && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_RIGHT))) sfx_bump(); // (already at the end that way; ↓ at the bottom loads more)
     if (wsel != before && wsel < wgrid.n) {
       sfx(SFX_TICK);
       const Rect r = wgrid.r[wsel];
-      glide_see(&glide, wscroll, wscroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
+      glide_see(&wglide, wscroll, wscroll_v, r.y, r.y + r.h + 10, view_h, max_scroll);
       if (before >= 0 && before < wgrid.n && fabsf(r.y - wgrid.r[before].y) > 8) chrome_lead(r.y > wgrid.r[before].y ? 1 : -1, max_scroll);
     }
-    if (in.touching) glide.on = 0;
+    if (in.touching) wglide.on = 0;
     {
       const int was = wsel;
-      wsel = hold_run(&whold, &wgrid, wsel, hold_push(), &wscroll, &wscroll_v, view_h, max_scroll, &glide);
+      wsel = hold_run(&whold, &wgrid, wsel, hold_push(), &wscroll, &wscroll_v, view_h, max_scroll, &wglide);
       if (wsel != was) { sfx(SFX_TICK); chrome_lead(whold.dir, max_scroll); }
     }
     // (by a spring: held down, the D-pad moves the page on without a stop at every row)
-    if (!whold.on && !glide_run(&glide, &wscroll, &wscroll_v, max_scroll) && !in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
+    if (!whold.on && !glide_run(&wglide, &wscroll, &wscroll_v, max_scroll) && !in.touching && !in.bdy) scroll_run(&wscroll, &wscroll_v, max_scroll);
     // pulled down past the top, and let go once the ring goes round: a fresh search
     if (pull_down(wscroll, TOP, nposts > 0)) { sfx(SFX_OPEN); web_search(); again_gen = wgen; say_going("Refreshing", "Refreshed", web_again_how); }
   }
@@ -3889,6 +3896,7 @@ static void draw_web(void) {
   float fr_x = -9, fr_y = 0, fr_w = 0, fr_h = 0;
   int better[48], nb = 0; // (those whose picture was made for another size of card, after those with none)
   int small[24], ns = 0, bare = 0; // (those whose preview's too small for their card and could be had larger; those with none yet)
+  LoopSeen seen[LOOP_SEEN]; int nseen = 0; // (the videos in sight)
   static Cards cards; static unsigned cards_gen;
   const int anew = cards_gen != (unsigned)wgen; // (another search: what was there goes, and what's found comes in, one after another)
   cards_gen = wgen;
@@ -3926,7 +3934,11 @@ static void draw_web(void) {
     GROUP(go.dx, go.dy - 3 * lu, go.sc * sc, x + cw / 2, y + ch / 2, go.a);
     if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, cw + 2 * g - 6, ch + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
     if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; fr_h = ch + 6; }
-    if (t) {
+    // (a video that moves (loops.c, web_loops.c): over its still, and once it's all to be seen without that)
+    Loop *lp = video && wstate[k] != 3 ? loop_on(1, web_key(k), !cfg.oneprev || on) : NULL;
+    if (video && nseen < LOOP_SEEN && (!cfg.oneprev || on)) seen[nseen++] = (LoopSeen){web_key(k), k};
+    if (t && lp && lp->a >= 1) {}
+    else if (t) {
       draw_cover_lift(t, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on, RGBA(255, 255, 255, 255));
       const float come = pic_in(tray_pic(&web_tray, wslot_of, k)); // (its picture just come: fading up from the loading card)
       if (come < 1) vita2d_draw_rectangle(x - g, y - g, cw + 2 * g, ch + 2 * g, with_alpha(SURF, (int)(255 * (1 - come))));
@@ -3935,10 +3947,11 @@ static void draw_web(void) {
       skeleton(x - g, y - g, cw + 2 * g, ch + 2 * g, 8);
       spinner(x + cw / 2, y + ch / 2, 8); // (a loading ring: the grid never waits for its preview)
     }
+    if (lp) loop_draw(lp, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on);
     char vlen[16] = "";
     if (video && p->duration > 0) { int d = p->duration; snprintf(vlen, sizeof vlen, d >= 3600 ? "%d:%02d:%02d" : "%d:%02d", d >= 3600 ? d / 3600 : d / 60, d >= 3600 ? d / 60 % 60 : d % 60, d % 60); }
     const char *badge = video ? (vlen[0] ? vlen : "VIDEO") : !strcmp(p->ext, "gif") ? "GIF" : NULL;
-    if (wvgrid >= 0 && video) round_tri(x + cw / 2 + 1, y + ch / 2, 15 * (1 + 0.16f * cv_01(lu)), RGBA(255, 255, 255, 255)); // (a video grid: a play mark in the middle, just a rounded triangle, no ring round it)
+    if (wvgrid >= 0 && video && !(lp && lp->a >= 1)) round_tri(x + cw / 2 + 1, y + ch / 2, 15 * (1 + 0.16f * cv_01(lu)), RGBA(255, 255, 255, (int)(255 * (1 - (lp ? cv_soft(lp->a) : 0))))); // (a video grid: a play mark in the middle, just a rounded triangle, no ring round it. It goes once the video moves)
     if (badge) {
       int tw = text_w(12, badge);
       rrect(x + cw - tw - 16, y + ch - 26, tw + 12, 20, 10, RGBA(0, 0, 0, 150));
@@ -3989,6 +4002,11 @@ static void draw_web(void) {
     }
     ask_previews(wanted, nw);
     ask_larger(small, bare || nb || flinging ? 0 : ns, first, last);
+    // (the videos in sight move once it has all of that, the chosen one first)
+    for (int k = 1; k < nseen; k++) if (seen[k].at == wsel) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
+    lv_stream_rest(flinging || bare || nwwant > 0);
+    loops_seen(1, seen, nseen, 0, (float)WSIZE_H[cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1],
+      !in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !nwlarge && !wlarge_on && !wloading);
     // the next page, before the end is reached
     if (last + (last - first + 1) * 2 + 12 >= nposts) web_more(); // (two screens before the end: rarely a wait at the bottom)
   }

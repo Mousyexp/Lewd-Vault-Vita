@@ -481,9 +481,9 @@ static void draw_stats(void) {
   static long long views, hearts;
   static double secs;
   static int kinds[3], never, top[5], months[12], month_lbl[12], s_n = -1, s_nviews = -1, s_vgen = -1;
-  static unsigned s_frame, opened_at, flip_at;
+  static unsigned s_frame, flip_at;
   int came = fresh(&s_frame), anew = came || s_n != vault.n || s_nviews != vault.nviews || s_vgen != vgen;
-  if (came) { opened_at = st_from = now_at(); flip_at = 0; st_wide = turn.at && turn.kind == TURN_CIRCLE; }
+  if (came) { st_from = now_at(); flip_at = 0; st_wide = turn.at && turn.kind == TURN_CIRCLE; }
   if (anew) {
     s_n = vault.n; s_nviews = vault.nviews; s_vgen = vgen;
     views = hearts = 0; secs = 0; never = 0; kinds[0] = kinds[1] = kinds[2] = 0;
@@ -531,7 +531,7 @@ static void draw_stats(void) {
     int flip = (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) != 0;
     if (hit(sx, sy, sw / 2, 38) && ach_page) flip = 1;
     if (hit(sx + sw / 2, sy, sw / 2, 38) && !ach_page) flip = 1;
-    if (flip) { ach_page = !ach_page; sfx(SFX_TAB); opened_at = st_from = flip_at = now_at(); st_wide = 0; was = grab_rows(ST_Y0, ST_Y1); }
+    if (flip) { ach_page = !ach_page; sfx(SFX_TAB); st_from = flip_at = now_at(); st_wide = 0; was = grab_rows(ST_Y0, ST_Y1); }
   }
   // (from the one to the other: sideways, the way the switch goes)
   const float fu = flip_at ? run(flip_at, 34) : 1, fe = cv_glide(fu, 6), dir = ach_page ? 1 : -1;

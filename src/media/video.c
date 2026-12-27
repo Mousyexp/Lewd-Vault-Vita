@@ -240,6 +240,7 @@ struct LvVideo {
   volatile int hd, full;          // (its colours: BT.709's, as HD has them, not BT.601's; from 0 to 255, not 16 to 235)
   // ---- H.264 in hardware (sceAvcdec) ----
   int pictures; // (only its pictures are wanted, no clock and no sound: lv_video_open_pictures)
+  volatile int *quit; // (of those: nobody wants them any more once it's 1)
   AVFrame *held[LV_PICS], *plain; // (of those, the ones decoded by the processor: only pointed at, where they are. One of a kind small.h doesn't read, made into one it does)
   void *small; size_t small_n;    // (what lv_small works in)
   int hw;                    // (the pictures are decoded by the Vita's H.264 hardware)
@@ -688,7 +689,7 @@ static int grow_read(LvVideo *v, uint8_t *buf, int64_t pos, int n, int all) {
     if (k < 0) { v->starved = 0; return -1; }
     got += k;
     if (got == n || (got && !all) || over || (g->total > 0 && pos + got >= g->total)) break;
-    if (!v->run || g->stop || (v->opening && not_wanted) || (v->sw && v->seek_ver != v->seek_seen && !v->seek_by) || (v->seek_by && now_us() > v->seek_by)) { v->starved = 0; return -1; }
+    if (!v->run || g->stop || (v->quit ? *v->quit : v->opening && not_wanted) || (v->sw && v->seek_ver != v->seek_seen && !v->seek_by) || (v->seek_by && now_us() > v->seek_by)) { v->starved = 0; return -1; }
     if (k) continue;
     v->starved = 1;
     g->wait(g, pos + got, 500);
@@ -2320,6 +2321,7 @@ typedef struct {
   int soft;     // asked: not by the H.264 hardware
   int may;      // asked: it could be made ready first (ready.h)
   int heavy;    // said: it's far more than can be decoded in time, or (weigh) more
+  volatile int *quit; // asked (pictures only): it's 1 once nobody wants it any more
   int not_sys;  // said: it's nothing for the system's player
   int tried;    // said: FFmpeg has been asked already
   LvLoad load;  // said: what decoding it takes (heavy)
@@ -2551,6 +2553,7 @@ static LvVideo *video_new(const char *path, const uint8_t *key, int loop, LvGrow
   v->seek_to = -1;
   v->sw = sw != 0;
   v->pictures = v->paused = sw == 2; // (its clock stands: none is late, and none left out)
+  v->quit = way->quit;
   v->opening = 1;
   int can = 1;
   if (!sw) {
@@ -2736,11 +2739,12 @@ LvVideo *lv_video_open(const char *path, const uint8_t *key, int loop) { return 
 LvVideo *lv_video_open_as(const char *path, const uint8_t *key, LvGrow *g, int loop, int how) { return video_open2(path, key, loop, g, how); }
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys) { return video_open2(path, NULL, loop, g, sys ? HOW_SYS : HOW_USUAL); }
 LvVideo *lv_video_open_sys(const char *path, const uint8_t *key, int loop) { return video_open2(path, key, loop, NULL, HOW_SYS); }
-LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g) {
+LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g, volatile int *stop) {
+  static volatile int never;
   Made m;
-  Way w = {0};
+  Way w = {.quit = stop ? stop : &never}; // (not `unwanted`: that's said of the one to be watched, and stays so until the next)
   LvVideo *v = made_where(&m, path, key, g) ? made_there(&m, 2, 0) : NULL;
-  if (v || (g && g->stop)) return v; // (not `unwanted`: that's said of the one to be watched, and stays so until the next)
+  if (v || *w.quit) return v;
   v = video_new(path, key, 0, g, 2, &w);
   free(w.x);
   return v;
@@ -2760,6 +2764,7 @@ void lv_video_forget(const char *path) {
     pthread_mutex_unlock(&late_mx);
   }
 }
+int lv_video_soft(const LvVideo *v) { return v && v->sw && !v->hw; }
 int lv_video_next(LvVideo *v, int ms, int64_t *at) {
   const int64_t by = now_us() + ms * 1000LL;
   for (;;) {

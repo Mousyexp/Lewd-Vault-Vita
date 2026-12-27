@@ -450,10 +450,211 @@ static void s_about(void) { // (a player that goes everywhere, and one that read
   ends(t, M, "two places");
   lv_stream_wipe();
 }
+// ---- only a few pictures of each: the cards' moving previews ----
+static struct Few { LvWant w; volatile int cancel, taken, enough; int st, slot; char why[LV_WHY]; } fews[3];
+static void *few_main(void *a) {
+  struct Few *f = a;
+  LvHttp *hh = lv_http_new();
+  const char *why = NULL;
+  lv_http_set_later(hh, 1);
+  f->st = lv_stream_get(hh, &f->w, &f->cancel, NULL, &f->slot, &why);
+  snprintf(f->why, sizeof f->why, "%s", why ? why : "");
+  if (f->st == 200) lv_stream_checked(f->slot, 1);
+  lv_http_free(hh);
+  return NULL;
+}
+static pthread_t few_start(int k, const char *key, const char *u, int64_t most) {
+  pthread_t t;
+  memset(&fews[k], 0, sizeof fews[k]);
+  fews[k].w = want(key, u);
+  fews[k].w.little = most; fews[k].w.taken = &fews[k].taken; fews[k].w.enough = &fews[k].enough;
+  pthread_create(&t, NULL, few_main, &fews[k]);
+  return t;
+}
+static LvGrow *few_reader(const char *key) {
+  char p[200];
+  LvGrow *g;
+  while (!(g = lv_stream_few(key, p, sizeof p))) usleep(1000);
+  g->held = 1;
+  fd_of = open(p, O_RDONLY);
+  return g;
+}
+static void few_over(int k, pthread_t t) { fews[k].cancel = 1; pthread_join(t, NULL); if (fews[k].slot >= 0) lv_stream_keep(fews[k].slot, 0); }
+static void s_few(void) {
+  enum { M = 13000000 };
+  char u[300];
+  // (before anyone reads it: its first megabyte, and no more. Then a little ahead of who does; let go of, nothing's said to have failed)
+  snprintf(u, sizeof u, "%s", at("plain", M));
+  pthread_t t = few_start(0, "a", u, 6 * MB);
+  usleep(700000);
+  LvGrow *g = few_reader("a");
+  CHECK(g->have == MB && sent(u) < MB + 200000 && !lv_net_watching && !lv_stream_busy(), "%lld here before it's read, %ld sent, %d watched", (long long)g->have, sent(u), lv_net_watching);
+  reads(g, fd_of, 0, 300000);
+  usleep(200000);
+  CHECK(g->have == MB, "%lld here, though there was enough", (long long)g->have);
+  double a = reads(g, fd_of, 300000, 1500000);
+  usleep(200000);
+  CHECK(g->have == 2 * MB && a < 100, "%lld here", (long long)g->have);
+  g->jump(g, 9000000);
+  a = reads(g, fd_of, 9000000, 1200000);
+  usleep(200000);
+  int64_t ab[LV_PIECES][2];
+  int n = g->here(g, ab, LV_PIECES);
+  CHECK(a < 700 && n == 2 && ab[1][0] == 9000000 && ab[1][1] <= 9000000 + 2 * MB + 1000, "%.0f ms to a place far on, %d pieces here, the last up to %lld", a, n, (long long)ab[n - 1][1]);
+  few_over(0, t);
+  g->held = 0; close(fd_of);
+  CHECK(fews[0].st == -1 && !g->failed && !g->done && sent(u) < 4 * MB + 300000, "let go of: %d, failed %d, %ld bytes sent", fews[0].st, g->failed, sent(u));
+  // (it's opened to be watched: on from there, one of the others now)
+  const long before = sent(u);
+  CHECK(get(want("a", u)) == 200 && slot == fews[0].slot && slot_right(M) && sent(u) - before < M - 4 * MB + 1000000, "watched after that: %s, %ld bytes sent", err, sent(u) - before);
+  lv_stream_wipe();
+
+  // (as much as was wanted: that's all of it for its reader, and nothing wrong for who plays it then)
+  snprintf(u, sizeof u, "%s", at("plain", M));
+  t = few_start(0, "a", u, 2 * MB);
+  g = few_reader("a");
+  reads(g, fd_of, 0, 2 * MB);
+  pthread_join(t, NULL);
+  CHECK(fews[0].st == 206 && lv_grow_over(g) && g->have == 2 * MB, "the most of it: %d, %lld here, %s", fews[0].st, (long long)g->have, fews[0].why);
+  g->held = 0; close(fd_of);
+  lv_stream_keep(fews[0].slot, 0);
+  g = lv_stream_look("a", NULL, 0);
+  CHECK(g && !g->failed && !sl[fews[0].slot].little, "played then, it's said to have failed");
+  lv_stream_wipe();
+
+  // (its reader has its pictures: over once that one's gone, and not at the next megabyte. Asked for again, nothing of it comes twice)
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  t = few_start(0, "a", u, 6 * MB);
+  g = few_reader("a");
+  CHECK(fews[0].taken, "it's read, and has no place");
+  reads(g, fd_of, 0, 200000);
+  fews[0].enough = 1;
+  reads(g, fd_of, 200000, 200000);
+  g->held = 0; close(fd_of);
+  uint64_t over = sceKernelGetProcessTimeWide();
+  pthread_join(t, NULL);
+  over = sceKernelGetProcessTimeWide() - over;
+  const int64_t had = g->have;
+  CHECK(fews[0].st == 206 && over < 1000000 && had < MB, "its reader's done: %d after %d ms, %lld here", fews[0].st, (int)(over / 1000), (long long)had);
+  lv_stream_keep(fews[0].slot, 0);
+  t = few_start(1, "a", u, 6 * MB);
+  while (!fews[1].taken) usleep(1000);
+  g = few_reader("a");
+  CHECK(!g->failed && g->have >= had, "asked for again: failed %d, %lld here", g->failed, (long long)g->have);
+  reads(g, fd_of, 0, 700000);
+  g->held = 0; close(fd_of);
+  usleep(300000);
+  fews[1].enough = 1;
+  pthread_join(t, NULL);
+  CHECK(fews[1].st == 206 && fews[1].slot == fews[0].slot && sent(u) < g->have + 700000, "the second time: %d, %ld bytes sent, %lld here", fews[1].st, sent(u), (long long)g->have);
+  lv_stream_keep(fews[1].slot, 0);
+  lv_stream_wipe();
+
+  // (nobody ever read it)
+  t = few_start(0, "a", u, 6 * MB);
+  usleep(200000);
+  fews[0].enough = 1;
+  over = sceKernelGetProcessTimeWide();
+  pthread_join(t, NULL);
+  over = sceKernelGetProcessTimeWide() - over;
+  CHECK(fews[0].st == 206 && over < 1000000, "never read, and enough: %d after %d ms", fews[0].st, (int)(over / 1000));
+  lv_stream_keep(fews[0].slot, 0);
+  lv_stream_wipe();
+
+  // (a small one: all of it)
+  snprintf(u, sizeof u, "%s", at("plain", 300000));
+  t = few_start(0, "a", u, 6 * MB);
+  pthread_join(t, NULL);
+  slot = fews[0].slot;
+  CHECK(fews[0].st == 200 && slot_right(300000), "a small one: %d", fews[0].st);
+  lv_stream_keep(slot, 0);
+  lv_stream_wipe();
+
+  // (its index is at its end: here first, then its start)
+  snprintf(u, sizeof u, "%s", at("mp4", M));
+  t = few_start(0, "a", u, 6 * MB);
+  usleep(700000);
+  g = few_reader("a");
+  CHECK(g->reach(g, M - 100000) == M && g->have <= MB + 200000, "its index: here up to %lld, %lld in all", (long long)g->reach(g, M - 100000), (long long)g->have);
+  g->held = 0; close(fd_of);
+  few_over(0, t);
+  lv_stream_wipe();
+
+  // (a site that only sends whole files says so, and is held back all the same)
+  snprintf(u, sizeof u, "%s", at("slowwhole", M));
+  t = few_start(0, "a", u, 6 * MB);
+  g = few_reader("a");
+  reads(g, fd_of, 0, 200000);
+  CHECK(g->whole, "a site of whole files doesn't say so");
+  usleep(1500000);
+  int64_t was = g->have;
+  usleep(500000);
+  CHECK(was < 3 * MB && g->have == was, "%lld here, then %lld, with 200,000 of it read", (long long)was, (long long)g->have);
+  reads(g, fd_of, 200000, 3 * MB);
+  g->held = 0; close(fd_of);
+  few_over(0, t);
+  lv_stream_wipe();
+
+  // (told to wait: nothing comes until it may go on)
+  snprintf(u, sizeof u, "%s", at("slow", M));
+  lv_stream_rest(1);
+  t = few_start(0, "a", u, 6 * MB);
+  usleep(400000);
+  CHECK(!there("a") && !sent(u), "it began though it was to wait");
+  lv_stream_rest(0);
+  g = few_reader("a");
+  usleep(50000);
+  lv_stream_rest(1);
+  usleep(200000);
+  was = g->have;
+  usleep(400000);
+  CHECK(g->have == was, "told to wait, it went from %lld to %lld", (long long)was, (long long)g->have);
+  lv_stream_rest(0);
+  a = reads(g, fd_of, 0, 900000);
+  CHECK(a < 700, "%.0f ms", a);
+  g->held = 0; close(fd_of);
+  few_over(0, t);
+  lv_stream_wipe();
+}
+static void s_places(void) { // (there are some for them alone: they push each other out, none that was played, and none that's played pushes them out)
+  enum { N = FEW };
+  static const char *const K[] = {"a", "b", "c", "d"};
+  char u[N + 12][300], q[N + 12][8];
+  int in[N];
+  for (int j = 0; j < N + 12; j++) { snprintf(u[j], sizeof u[j], "%s", at("plain", 90000 + j)); snprintf(q[j], sizeof q[j], "p%d", j); }
+  for (int j = 0; j < 4; j++) CHECK(get(want(K[j], u[N + 8 + j])) == 200, "%s", err);
+  for (int j = 0; j < N + 2; j++) {
+    pthread_join(few_start(0, q[j], u[j], 6 * MB), NULL);
+    CHECK(fews[0].st == 200 && (j < N || fews[0].slot == in[j - N]), "%s went to %d", q[j], fews[0].slot);
+    in[j % N] = fews[0].slot;
+    CHECK(there("a") && there("b") && there("c") && there("d"), "%s pushed out one that was played", q[j]);
+    if (j < 2) lv_stream_keep(fews[0].slot, 0);
+  }
+  for (int j = 0; j < N + 2; j++) CHECK(!lv_stream_few(q[j], NULL, 0) == (j < 2), "%s is%s there", q[j], j < 2 ? "" : "n't");
+  // (all of them kept still: there's no place for another, nor for one that's being fetched)
+  pthread_join(few_start(0, "t", u[N + 2], 6 * MB), NULL);
+  CHECK(fews[0].st == -1 && fews[0].slot == -1 && there("d"), "one too many went to %d", fews[0].slot);
+  for (int j = 0; j < N; j++) lv_stream_keep(in[j], 0);
+  CHECK(get(want("e", u[N + 2])) == 200 && !there("a") && there("b") && lv_stream_few(q[2], NULL, 0) && lv_stream_few(q[N + 1], NULL, 0), "one that's played went to %d", slot);
+  // (one of theirs is played: it's one of the others now, and the one of those longest not wanted makes room for another)
+  CHECK(there(q[4]) == 2, "%s is gone", q[4]);
+  pthread_join(few_start(0, "v", u[N + 3], 6 * MB), NULL);
+  lv_stream_keep(fews[0].slot, 0);
+  CHECK(fews[0].st == 200 && there(q[4]) && lv_stream_few(q[3], NULL, 0) && lv_stream_few("v", NULL, 0) && there("b") && !there("c"), "after one of theirs was played: %d", fews[0].st);
+  lv_stream_wipe();
+  // (no room on the card to speak of: nothing's put out for it)
+  CHECK(get(want("a", u[0])) == 200, "%s", err);
+  lv_stream_room = room_now;
+  room = 90 * MB;
+  pthread_join(few_start(0, "p", u[1], 6 * MB), NULL);
+  CHECK(fews[0].st == -1 && strstr(fews[0].why, "room") && there("a"), "a full card: %d, %s", fews[0].st, fews[0].why);
+  room = -1;
+  lv_stream_wipe();
+}
 // (as net_test's)
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room},
-    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}};
+    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}, {"few", s_few}, {"places", s_places}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

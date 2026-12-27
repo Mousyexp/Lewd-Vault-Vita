@@ -471,7 +471,8 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
 
 Only a site that sends nothing but whole files can't be jumped ahead in: the place asked for is kept and the
 video plays on once it has come that far, with how much is missing (it's asked for a part again now and then: one
-such answer isn't taken for good). No video is fetched before it's opened. Four files are kept: the video shown, the two before it
+such answer isn't taken for good). Before it's opened, nothing of a video is fetched but what its card's moving preview takes
+(below). Four files are kept: the video shown, the two before it
 and the one being saved. So going back plays at once, and a video left part way goes on downloading from
 where it stopped. The Vita stays awake while one runs; last time's files are deleted from the card at the
 start.
@@ -687,6 +688,16 @@ moment a video's opened: the first second of each video in sight first, then eac
 further down, so that they're there when you get to them. One that couldn't be made is tried again, later each time; a
 video whose decoder needs more memory than there is to spare (4K without the hardware) stays still. Settings,
 Playback, **Moving previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
+
+**In the Browser too** (`src/screens/web_loops.c`), with a little of each video fetched for it: the few seconds its site
+made for its own cards, where it names them (HentaiCity, HentaiWorld, Rule34Video, XVideos: some hundred KB), else a part
+of the video itself, at most 6 MB and mostly one or two, a megabyte at a time and only a little ahead of what's being
+made. Two are fetched at once, begun once the page rests and has all its stills: a second of each first, then the rest of
+each from where it had got to (up to fourteen such parts are kept on the card, and opened, such a video goes on from
+there). All of it stops the moment a video or a picture is opened, and gives way to whatever plays or is saved. What was made
+once is read from the card the next time; with an Untraceable vault it's only kept in memory, and what was fetched is
+deleted. Where a site tells a video's tags on its own page only, that page is read first: one that's never shown doesn't
+move, and its still goes as well.
 
 **A video's card has its video's shape**, a portrait one's too. Most video sites don't say a video's size
 (`guess` in `src/core/booru.h`): the Browser, the Videos page and the favourites take it from its preview, black or
@@ -1018,7 +1029,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/ready.c`, `media/spare.h`, `media/halve.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made half its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
-| `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
+| `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
 | `media/small.h`, `blocks.c`, `reel.c` | The moving previews: a video's picture made card-sized, compressed the way the GPU reads it, and how they're kept on the card |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
@@ -1037,7 +1048,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/icons.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
 | `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the Browser, and any GIF's first frame (gifdec: public domain) |
-| `app/loops.c` | The Library's videos moving on their cards |
+| `app/loops.c`, `screens/web_loops.c` | The videos moving on their cards; what's fetched for the Browser's |
 | `app/debug.c`, `app/testkit.c` | Debug builds' freeze detector; the test kit (`-DLV_TESTKIT=ON`): its menu, tests, reports, crash reports |
 | **`src/screens/`** | **One file (or a few) per screen** |
 | `screens/picker.c`, `screens/unlock.c`, `screens/onboarding.c` | The vault picker and look chooser; the password and loading screen; the welcome cards |

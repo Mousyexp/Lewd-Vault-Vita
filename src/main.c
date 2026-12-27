@@ -136,6 +136,7 @@
 #include "app/lifecycle.c"
 #include "app/gifplay.c"
 #include "screens/web.c"
+#include "screens/web_loops.c"
 #include "screens/rear.c"
 #include "screens/wifi_check.c"
 #include "screens/own_tags.c"
@@ -485,7 +486,7 @@ int main(void) {
     msave_take();
     conv_take();
     favs_drive_take();
-    if (every(30) && screen != S_WEBVIEW) plain_wipe_try();
+    if (every(30) && screen != S_WEBVIEW) plain_wipe_soon();
     // (filtered and sorted again: at once where the Library shows; elsewhere, a chapter or a Wi-Fi batch
     //  coming in, at most every 3/4 s: a big vault's sort isn't done frame after frame)
     static unsigned refilter_last;

@@ -1,6 +1,7 @@
 // The Browser's videos as they download, onto the card and played from there as they come (video.h,
 // LvGrow). Four files in turn: the one shown, the two before and one being saved. One let go of part way
-// keeps what came of it: shown again, it plays at once and the rest goes on.
+// keeps what came of it: shown again, it plays at once and the rest goes on. Fourteen more are for those
+// only a few pictures are wanted of, the cards' moving previews: they never push out one that was played.
 //
 // A video comes in the order its player wants it in: from its start on, or from wherever it's gone to, and
 // then what was left out, so that all of it is here in the end. Its bytes go onto the card in the order they
@@ -19,6 +20,12 @@ typedef struct {
   void *u;
   int (*other)(const char *url, char *out, size_t cap); // another copy's address, when that one isn't there: 0 (NULL: none)
   const char *ext;
+  int64_t little;   // (or 0: all of it) only some pictures of it: so many bytes of it at most, a little ahead of who
+                    // reads it (lv_stream_few), a megabyte at a time. 206: that much is here, or it's been enough. It goes on
+                    // until then, or until it's cancelled. Its place is kept (lv_stream_keep) whatever came of it
+  volatile int *taken;  // (or NULL) of those: 1 once it has its place, and what's here of it may be read
+  volatile int *enough; // (or NULL) 1 once no more of it is wanted, after whoever is reading it now. What's all but here
+                        // still comes: its connection stays open for the next one
 } LvWant;
 
 // Where its files go (a folder, no slash after it). What an earlier run left there is deleted.
@@ -42,6 +49,8 @@ int lv_stream_read(int slot, int fd, int64_t at, void *b, int n); // (up to n of
 // (path NULL: only looked at)
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap);
 LvGrow *lv_stream_look(const char *key, char *path, size_t cap); // (the same for the drawing thread: NULL too when it would have to wait)
+LvGrow *lv_stream_few(const char *key, char *path, size_t cap);  // (the same for one there's only a little of, and only for those pictures)
+void lv_stream_rest(int on); // (what's fetched for those waits: something else is wanted first)
 int lv_stream_passing(int slot); // (what went wrong with it may be over in a while: not that there's no room for it)
 int lv_stream_busy(void); // one is downloading now
 // Its files deleted, but for those a player is on or that are downloading: 1 when none is left.
