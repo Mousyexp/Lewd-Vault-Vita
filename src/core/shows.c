@@ -8,6 +8,15 @@
 #include <string.h>
 
 // ---------- names ----------
+int lv_alt_name(const char *alts, int k, char *out, size_t cap) {
+  if (cap) out[0] = 0;
+  for (; alts && *alts; k--) {
+    const size_t n = strcspn(alts, "|");
+    if (!k) { snprintf(out, cap, "%.*s", (int)n, alts); return out[0] != 0; }
+    alts += n; if (*alts) alts++;
+  }
+  return 0;
+}
 void lv_name_plain(const char *s, char *out, size_t cap) {
   // (U+00C0-U+017F, the letter each is without its accent)
   static const char PLAIN[] =
@@ -134,6 +143,30 @@ static void bare_name(char *s) {
   static const char *const END[] = {" the animation", " animation", " ova", " the motion anime", " motion anime", NULL};
   for (int k = 0; END[k]; k++) { size_t n = strlen(s), l = strlen(END[k]); if (n > l + 2 && !strcmp(s + n - l, END[k])) { s[n - l] = 0; k = -1; } }
 }
+// (a name in Latin letters, as different people write the same Japanese: "ou", "oo" and "o", "wo" and "o", "tu" and
+//  "tsu"; and "II" for 2. Without its spaces)
+static void as_spoken(const char *s, char *o) {
+  static const char *const ROMAN[] = {"ii", "2", "iii", "3", "iv", "4", "vi", "6", "wo", "o", "and", "", "to", "", "the", "", NULL};
+  static const char *const SAME[] = {"ou", "o", "oo", "o", "oh", "o", "uu", "u", "ei", "e", "ee", "i", "ii", "i", "aa", "a", "shi", "si", "tsu", "tu", "chi", "ti", "fu", "hu", "ji", "zi", "dzu", "zu", "ja", "zya", "ju", "zyu", "jo", "zyo", "l", "r", "mb", "nb", "mp", "np", NULL};
+  while (*s) {
+    size_t n = strcspn(s, " ");
+    int done = 0;
+    for (int k = 0; ROMAN[k]; k += 2) if (strlen(ROMAN[k]) == n && !strncmp(ROMAN[k], s, n)) { for (const char *c = ROMAN[k + 1]; *c; c++) *o++ = *c; done = 1; }
+    for (size_t i = 0; !done && i < n; ) {
+      int k = 0;
+      for (; SAME[k]; k += 2) { const size_t l = strlen(SAME[k]); if (l <= n - i && !strncmp(SAME[k], s + i, l)) { for (const char *c = SAME[k + 1]; *c; c++) *o++ = *c; i += l; break; } }
+      if (!SAME[k]) *o++ = s[i++];
+    }
+    s += n; while (*s == ' ') s++;
+  }
+  *o = 0;
+}
+// (a season, in Roman numerals: "Some Show II" -> "some show 2")
+static void roman_last(char *s) {
+  static const char *const R[] = {"ii", "iii", "iv", NULL};
+  const size_t a = last_word(s, strlen(s));
+  for (int k = 0; a && R[k]; k++) if (!strcmp(s + a, R[k])) { s[a] = (char)('2' + k); s[a + 1] = 0; return; }
+}
 static int squash(const char *s, char *o) { int n = 0; for (; *s; s++) if (*s != ' ') o[n++] = *s; o[n] = 0; return n; }
 float lv_show_alike(const char *x, const char *y) { return lv_names_near(x, y, 1); }
 float lv_names_near(const char *x, const char *y, int longer) {
@@ -141,6 +174,7 @@ float lv_names_near(const char *x, const char *y, int longer) {
   char a[M], b[M], sa[M], sb[M];
   lv_name_plain(x, a, sizeof a); lv_name_plain(y, b, sizeof b);
   bare_name(a); bare_name(b);
+  roman_last(a); roman_last(b);
   const int n = squash(a, sa), m = squash(b, sb);
   if (!n || !m) return 0;
   if (!strcmp(sa, sb)) return 1;
@@ -148,6 +182,7 @@ float lv_names_near(const char *x, const char *y, int longer) {
   // (a second season isn't the first)
   const size_t la = last_word(a, strlen(a)), lb = last_word(b, strlen(b));
   const int na = la && lv_name_num(a + la, strlen(a + la)) ? atoi(a + la) : 1, nb = lb && lv_name_num(b + lb, strlen(b + lb)) ? atoi(b + lb) : 1;
+  { char ta[2 * M], tb[2 * M]; as_spoken(a, ta); as_spoken(b, tb); if (strlen(ta) >= 5 && !strcmp(ta, tb)) return 0.96f; }
   if (na != nb) return 0.5f;
   // (the one with a subtitle, the other without)
   const char *s = strlen(a) < strlen(b) ? a : b, *l = s == a ? b : a;
@@ -292,6 +327,22 @@ int lv_anilist_read(const char *text, size_t len, const char *const *keys, int n
       const int en = e[0] && strcmp(e, "null") && (!s[0] || !strcmp(s, "null") || lv_show_alike(keys[k], e) > lv_show_alike(keys[k], s));
       lv_text_put(o->title, sizeof o->title, en ? e : s);
       if (strcmp(en ? s : e, "null")) lv_text_put(o->alt, sizeof o->alt, en ? s : e);
+      for (char *c = o->alt; *c; c++) if (*c == '|') *c = ' ';
+    }
+    { // (and those it's known by besides: in Latin letters only, no two alike)
+      const int syn = json_get(&j, it, "synonyms");
+      if (syn >= 0 && j.t[syn].type == J_ARR) for (int x = json_at(&j, syn, 0); x >= 0; x = json_next(&j, syn, x)) {
+        char q[128], w[128], pl[128];
+        if (j.t[x].type != J_STR) continue;
+        lv_text_put(q, sizeof q, json_str(&j, x, s, sizeof s));
+        lv_name_plain(q, pl, sizeof pl);
+        size_t latin = 0; for (const char *c = pl; *c; c++) latin += *c != ' ';
+        if (latin < 5 || latin * 2 < strlen(q) || strchr(q, '|')) continue;
+        int known = lv_show_alike(o->title, q) >= 0.97f;
+        for (int i = 0; !known && lv_alt_name(o->alt, i, w, sizeof w); i++) known = lv_show_alike(w, q) >= 0.97f;
+        const size_t have = strlen(o->alt);
+        if (!known && have + strlen(q) + 2 < sizeof o->alt) snprintf(o->alt + have, sizeof o->alt - have, "%s%s", have ? "|" : "", q);
+      }
     }
     int bad = 0;
     { // (its story: longer than a name. One that says too much about somebody's age is the show's end here)
@@ -634,14 +685,30 @@ static float is_episode(const char *name, const char *post, int *ep) {
   }
   return best;
 }
+int lv_show_search(const char *title, const char *alts, int k, char *out, size_t cap) {
+  char had[16][128], name[160], w[128];
+  int n = 0;
+  for (int nth = 0; nth < 3; nth++) for (int a = -1; a < 6 && n < 16; a++) {
+    if (a >= 0 && !lv_alt_name(alts, a, name, sizeof name)) break;
+    if (nth == 2 && a > 0) break; // (one word of the two names it's best known by)
+    if (!lv_show_words(a < 0 ? title : name, nth, w, sizeof w)) continue;
+    int seen = 0;
+    for (int i = 0; i < n; i++) seen |= !strcmp(had[i], w);
+    if (seen) continue;
+    if (n == k) { snprintf(out, cap, "%s", w); return 1; }
+    strcpy(had[n++], w);
+  }
+  return 0;
+}
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];
   float best = 0, *s = calloc((size_t)n + 1, sizeof *s);
   for (int k = 0; s && k < n; k++) {
     lv_post_name(&p[k], name, sizeof name);
     int e, e2 = 0;
-    float a = is_episode(title, name, &e), b = alt && alt[0] ? is_episode(alt, name, &e2) : 0;
-    if (b > a) { a = b; e = e2; }
+    float a = is_episode(title, name, &e);
+    char other[160];
+    for (int i = 0; a < 0.999f && lv_alt_name(alt, i, other, sizeof other); i++) { const float b = is_episode(other, name, &e2); if (b > a) { a = b; e = e2; } }
     s[k] = a; ep[k] = e > 0 && e < 1000 ? e : 1; // (one that doesn't say is the first)
     if (a > best) best = a;
   }
@@ -664,14 +731,14 @@ int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *
 }
 int lv_hmama_show_page(const char *html, const char *title, const char *alt, char *url, size_t cap) {
   static const char CARD[] = "<article class=\"series-card\">";
-  char s[512];
+  char s[512], w[160];
   float best = LV_SHOW_SAME - 0.0001f;
   url[0] = 0;
   for (const char *p = strstr(html, CARD); p; ) {
     const char *next = strstr(p + 1, CARD), *end = next ? next : p + strlen(p), *t = strstr(p, "class=\"sc-title\""), *h = strstr(p, "href=\"" LV_HMAMA "/tvshows/");
     float sc = 0;
-    if (t && t < end && inner(t, end, "<a ", s, sizeof s)) { sc = better(title, s, sc); if (alt && alt[0]) sc = better(alt, s, sc); }
-    if (inner(p, end, "class=\"sc-alt\"", s, sizeof s)) { sc = better(title, s, sc); if (alt && alt[0]) sc = better(alt, s, sc); }
+    if (t && t < end && inner(t, end, "<a ", s, sizeof s)) { sc = better(title, s, sc); for (int i = 0; lv_alt_name(alt, i, w, sizeof w); i++) sc = better(w, s, sc); }
+    if (inner(p, end, "class=\"sc-alt\"", s, sizeof s)) { sc = better(title, s, sc); for (int i = 0; lv_alt_name(alt, i, w, sizeof w); i++) sc = better(w, s, sc); }
     if (sc > best && h && h < end) {
       h += 6;
       const size_t n = strcspn(h, "\"");

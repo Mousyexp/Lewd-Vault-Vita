@@ -16,7 +16,7 @@ typedef struct {
   char genres[80];        // (three at most, " · " between)
   char poster[200];       // (2:3)
   char banner[200];       // (a wide one; "" for many)
-  char alt[128];          // (its other name: the English one, or the one in Latin letters)
+  char alt[320];          // (its other names, "|" between: the English one, or the one in Latin letters, then those it's known by besides)
   char story[440];        // (as much of it as fits, whole words)
 } LvShow;
 
@@ -73,8 +73,12 @@ int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int mo
 // ----- its episodes, on a video site -----
 // What to search a site for: the show's name, then less of it. 0: that's all of them
 int lv_show_words(const char *title, int nth, char *out, size_t cap);
+// (all there is to search for, one after another, the likeliest first: its names in full, then parts of them; each once)
+int lv_show_search(const char *title, const char *alts, int k, char *out, size_t cap);
+// The k-th of the names in a list with "|" between. 0: there are no more
+int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 // Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.
-// alt: its other name, or NULL
+// alt: its other names, "|" between, or NULL
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep);
 // HentaiMama is asked for the show, then its page read (lv_hmama_episodes): that page's address. 0, or -1
 int lv_hmama_show_page(const char *html, const char *title, const char *alt, char *url, size_t cap);

@@ -145,6 +145,7 @@
 #include "screens/shows.c"
 #include "screens/vbrowse.c"
 #include "screens/episodes.c"
+#include "screens/ep_play.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
 #include "screens/comics.c"

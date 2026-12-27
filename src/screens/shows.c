@@ -34,6 +34,7 @@ static void shows_wake(void) { // (the page is back on screen: those that couldn
 // What's known of the i-th, or NULL
 static const LvShow *show_at(int i) { return i >= 0 && i < nshows && !cfg.noshows && flag_get(shows[i]->state) == 2 && shows[i]->s.id > 0 ? &shows[i]->s : NULL; }
 static int show_never(int i) { return i >= 0 && i < nshows && flag_get(shows[i]->state) == 2 && shows[i]->s.id == LV_SHOW_NEVER; } // (a never-shown word among its tags)
+static int show_told(int i) { return i >= 0 && i < nshows && flag_get(shows[i]->state) >= 2; } // (known, or not to be asked for just now)
 static const char *show_banner(int i) { const LvShow *s = show_at(i); return s && s->banner[0] && !shows[i]->nobanner ? s->banner : NULL; }
 
 // (the setting turned over: the cards look again)

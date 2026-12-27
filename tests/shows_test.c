@@ -162,6 +162,13 @@ int main(void) {
   {
     char w[128];
     CHECK(lv_show_words("Amber Lake no Yoru wo The Animation", 0, w, sizeof w) && !strcmp(w, "amber lake no yoru wo"), "%s", w);
+    // (the same name as other people write it; not another season, nor another show)
+    CHECK(lv_show_alike("Shoujo no Yuuhi wo Miru", "Shojo no Yuhi o Miru") >= 0.95f && lv_show_alike("Harbour Nights II", "Harbour Nights 2") >= 0.95f && lv_show_alike("Tsuki to Kaze", "Tuki Kaze") >= 0.95f, "spelt another way: %.2f %.2f %.2f",
+          lv_show_alike("Shoujo no Yuuhi wo Miru", "Shojo no Yuhi o Miru"), lv_show_alike("Harbour Nights II", "Harbour Nights 2"), lv_show_alike("Tsuki to Kaze", "Tuki Kaze"));
+    CHECK(lv_show_alike("Harbour Nights II", "Harbour Nights") < LV_SHOW_SAME && lv_show_alike("Harbour Nights 2", "Harbour Nights 3") < LV_SHOW_SAME && lv_show_alike("Morning Garden", "Evening Garden") < LV_SHOW_SAME, "others taken for the same");
+    { char q[16][128]; int nq = 0; while (nq < 16 && lv_show_search("Kohaku no Mizuumi", "Amber Lake|Kohaku no Mizuumi|The Lake of Amber and Gold", nq, q[nq], sizeof q[0])) nq++;
+      CHECK(nq >= 5 && !strcmp(q[0], "kohaku no mizuumi") && !strcmp(q[1], "amber lake") && !strcmp(q[2], "the lake of amber and gold"), "%d: %s, %s, %s", nq, q[0], q[1], q[2]);
+      for (int a = 0; a < nq; a++) for (int b = 0; b < a; b++) CHECK(strcmp(q[a], q[b]), "%s twice", q[a]); }
     CHECK(lv_show_words("Amber Lake no Yoru wo", 1, w, sizeof w) && !strcmp(w, "amber lake no"), "%s", w);
     CHECK(lv_show_words("Amber Lake", 1, w, sizeof w) && !strcmp(w, "amber") && !lv_show_words("Amber Lake", 2, w, sizeof w) && !lv_show_words("Dawn", 1, w, sizeof w), "%s", w);
     static const char *const NAME[] = {"Amber Lake 2 Subbed", "Dawn Chorus 1", "Amber Lake Episode 1", "Amber Lake: Episode 2 [1080p]", "Amber Lake 2 Episode 1 English", "Amber lake 3 a very long tale of what goes on by the water", "Elm Street", "Ambr Lake 4"};
