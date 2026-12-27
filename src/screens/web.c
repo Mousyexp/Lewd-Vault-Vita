@@ -74,6 +74,7 @@ typedef struct {
   int ah;  // (a preview: the height it was asked for at)
   int larger; // (and the site's larger one of it)
   int fine; // (a sample: made again for wfine, its ask; 0: the one to show)
+  GifPlay *gif; // (a sample that's a GIF: made ready to play)
 } WDone;
 static WDone wdone[24];
 static volatile int nwdone; // (looked at without the lock: whether there's anything)
@@ -643,14 +644,14 @@ static void push_wdone_locked(WDone *d) {
     for (int k = 0; k < nwdone; k++) {
       if (wdone[k].kind == WD_PREVIEW) {
         if (wdone[k].gen == wgen && wdone[k].post >= 0 && wdone[k].post < nposts) wstate[wdone[k].post] = 0;
-        free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b);
+        free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b); gif_free(wdone[k].gif);
         memmove(wdone + k, wdone + k + 1, (nwdone - k - 1) * sizeof *wdone);
         wdone[nwdone - 1] = *d;
         return;
       }
     }
   }
-  free(d->px.rgba); free(d->a); free(d->b);
+  free(d->px.rgba); free(d->a); free(d->b); gif_free(d->gif);
   if (d->kind == WD_SAVE) { free((char *)d->nw.tags); free((char *)d->nw.source); }
 }
 
@@ -660,7 +661,7 @@ static void wdone_drop(void) {
   int keep = 0;
   for (int k = 0; k < nwdone; k++) {
     if (wdone[k].kind == WD_SAVE) wdone[keep++] = wdone[k];
-    else { free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b); }
+    else { free(wdone[k].px.rgba); free(wdone[k].a); free(wdone[k].b); gif_free(wdone[k].gif); }
   }
   nwdone = keep;
   nwwant = 0;
@@ -1071,6 +1072,7 @@ static void *sample_main(void *arg) {
         snprintf(d.ext, sizeof d.ext, "%s", post.ext);
       } else {
         d.a = b; d.an = n;
+        if (!strcmp(post.ext, "gif") && heap_room(n + (8u << 20))) { uint8_t *c = malloc(n ? n : 1); if (c) d.gif = gif_play_ready(memcpy(c, b, n), n); } // (b itself may be saved)
         if (!d.px.rgba && !heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (memory short: the screen's size at most)
         if (!d.px.rgba && lv_decode(b, n, bw, bh, &d.px) != 0) {
           // (a GIF, or something else the Vita can't decode: the preview stands in)
@@ -1079,7 +1081,7 @@ static void *sample_main(void *arg) {
       }
     }
     if (whole) lv_post_let(&post);
-    if (d.err[0] && big_cancel) { free(d.px.rgba); free(d.a); continue; } // (let go of part way: nothing to tell)
+    if (d.err[0] && big_cancel) { free(d.px.rgba); free(d.a); gif_free(d.gif); continue; } // (let go of part way: nothing to tell)
     pthread_mutex_lock(&wmx);
     push_wdone_locked(&d);
     pthread_mutex_unlock(&wmx);
@@ -2016,7 +2018,7 @@ static void web_take_results(void) {
       pthread_mutex_unlock(&wmx); // (no room to put them back: done now after all)
     }
     // (a save is on the card whatever the search: only its vault matters, below)
-    if (d->gen != wgen && d->kind != WD_SAVE) { free(d->px.rgba); free(d->a); free(d->b); continue; }
+    if (d->gen != wgen && d->kind != WD_SAVE) { free(d->px.rgba); free(d->a); free(d->b); gif_free(d->gif); continue; }
     // (a save going into the loaded vault, the vault taken by a thread writing a file with it: it and
     //  the rest back at the front for the next frame, the screen not held up waiting)
     int vlock = 0;
@@ -2062,7 +2064,7 @@ static void web_take_results(void) {
         snprintf(wv_ext, sizeof wv_ext, "%s", d->ext);
         // (a GIF: played, its frames on a thread of their own; the preview meanwhile)
         if (wv < nposts && !strcmp(posts[wv].ext, "gif") && wv_raw && !wv_gif) {
-          wv_gif = gif_play_open(wv_raw, wv_rawn);
+          wv_gif = gif_play_go(d->gif); d->gif = NULL;
           LOG("gif %dx%d -> %p\n", wv_gif ? wv_gif->w : 0, wv_gif ? wv_gif->h : 0, (void *)wv_gif);
           if (wv_gif) { wv_err[0] = 0; wv_failed = 0; }
           else snprintf(wv_err, sizeof wv_err, "This GIF couldn't be played: its preview is shown");
@@ -2106,7 +2108,7 @@ static void web_take_results(void) {
       free((char *)d->nw.tags); d->nw.tags = NULL;
       free((char *)d->nw.source); d->nw.source = NULL;
     }
-    free(d->px.rgba);
+    free(d->px.rgba); gif_free(d->gif);
     free(d->a);
     free(d->b);
   }

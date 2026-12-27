@@ -27,7 +27,7 @@ static float slide_part(void) {
     if (dur > 0) return (float)((clip_round + fmin(1, pos / dur)) / fmax(1, ceil(slide_len / dur - 0.1)));
     return slide_t / (fmaxf(slide_len, 10) * 60); // (its length isn't known: not for ever)
   }
-  return slide_t / (slide_len * (ss.on && vid ? 1.5f : 1) * 60);
+  return slide_t / (slide_len * (ss.on && (vid || vgif) ? 1.5f : 1) * 60);
 }
 // (a frame of it. here: its own picture is on the screen, or there's none to come)
 static void slide_run(int here) {
@@ -72,6 +72,7 @@ static void slide_begin(void) { slide_stop = 0; slide_stop_at = 0; lvl_at = 0; n
 static void slide_pause(void) {
   slide_stop = !slide_stop; slide_stop_at = now_at();
   if (vid) lv_video_pause(vid, slide_stop);
+  if (vgif) vgif->hold = slide_stop;
   sfx_toggle(!slide_stop);
   chrome_until = frame_no + (slide_stop ? 150 : 60);
 }

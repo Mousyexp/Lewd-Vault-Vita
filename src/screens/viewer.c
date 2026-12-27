@@ -180,8 +180,45 @@ static void resume_note(void) {
   else if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
   else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
 }
+// A GIF without a preview clip (one saved on the Vita has none): its own file, read by a thread, plays as in the
+// Browser (app/gifplay.c)
+typedef struct { char path[800]; uint8_t key[32]; int has_key, gen; GifPlay *play; } GifRead;
+static GifPlay *vgif;
+static volatile int vgif_gen;     // (one more with each that's asked for, and each let go of)
+static int vgif_asked;            // (this one was)
+static GifRead *volatile vgif_in; // (read: for the drawing thread)
+static void gif_read_free(GifRead *g) { if (g) { gif_free(g->play); free(g); } }
+static void *gif_read_main(void *arg) {
+  GifRead *g = arg;
+  size_t n = 0;
+  uint8_t *b = gif_bytes(g->path, g->has_key ? g->key : NULL, &n, &vgif_gen, g->gen);
+  if (b) g->play = gif_play_ready(b, n);
+  memset(g->key, 0, sizeof g->key);
+  gif_read_free(__atomic_exchange_n(&vgif_in, g, __ATOMIC_ACQ_REL));
+  return NULL;
+}
+static void vgif_drop(void) { vgif_gen++; vgif_asked = 0; gif_play_close(vgif); vgif = NULL; }
+static void vgif_run(const LvItem *it) { // (a frame of the full view with that GIF open)
+  if (!vgif_asked) {
+    GifRead *g = it->path ? calloc(1, sizeof *g) : NULL;
+    vgif_asked = 1;
+    if (!g) return;
+    const uint8_t *k = lv_key(&vault);
+    snprintf(g->path, sizeof g->path, "%s", it->path);
+    if ((g->has_key = k != NULL)) memcpy(g->key, k, 32);
+    g->gen = ++vgif_gen;
+    vgif_asked = 2;
+    if (!aside(gif_read_main, g, 64)) { memset(g->key, 0, sizeof g->key); gif_read_free(g); vgif_asked = 1; }
+    return;
+  }
+  GifRead *g = vgif_in ? __atomic_exchange_n(&vgif_in, NULL, __ATOMIC_ACQ_REL) : NULL;
+  if (!g) return;
+  if (g->gen == vgif_gen) { vgif_asked = 1; if (!vgif) { vgif = gif_play_go(g->play); g->play = NULL; } }
+  gif_read_free(g);
+}
 static void stop_video(void) {
   video_open_cancel();
+  vgif_drop();
   if (vid) {
     resume_note();
     video_close_later(vid);
@@ -218,13 +255,13 @@ static void show_item(int k) {
   now_iso(now, sizeof now);
   lv_viewed(&vault, it, now);
   view_started = frame_no;
-  // a video: its own file, or if that can't be played its preview clip; a GIF: its clip
+  // a video: its own file, or if that can't be played its preview clip; a GIF: its clip, or if it has none its own file
   if (is_video(it) || is_gif(it)) {
     char clip[800];
     int can = is_video(it) && it->path;
     int has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
     if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
-    else vopen_fail_gen = vopen_gen; // (nothing here plays it)
+    else vopen_fail_gen = vopen_gen; // (no player for it: a GIF plays its own file, vgif_run)
   }
   if (!lib_reading_comic()) ask_big(shown[vk]); else big_lost = 1; // (a comic's page: the reader asks for it; should it be shown here after all, it's asked for then)
 }

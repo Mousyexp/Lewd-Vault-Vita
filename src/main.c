@@ -119,6 +119,7 @@
 #include "screens/clean.c"
 #include "screens/dupes.c"
 #include "screens/livearea.c"
+#include "app/gifplay.c"
 #include "app/loops.c"
 #include "screens/library.c"
 #include "screens/viewer.c"
@@ -134,7 +135,6 @@
 #include "screens/onboarding.c"
 #include "screens/cover.c"
 #include "app/lifecycle.c"
-#include "app/gifplay.c"
 #include "screens/web.c"
 #include "screens/web_loops.c"
 #include "screens/rear.c"
@@ -391,6 +391,7 @@ int main(void) {
     // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
     // flight at most), so they're freed without waiting for it
     if (npending) { free_due(); PT("textures freed"); }
+    gif_reap();
     ink_turn();
     ring_off = 0;
     videos_close_now();

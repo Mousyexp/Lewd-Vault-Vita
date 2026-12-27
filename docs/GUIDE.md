@@ -619,7 +619,8 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
   plays from when the rest will be made in time ("Getting it ready for the Vita · 40%"). It's kept in
   `ux0:data/LWDV00001/ready` (256 MB at most, the oldest go first), so the next time it starts at once. Of a vault
   with a password it's encrypted with that vault's key; with an Untraceable one open nothing browsed is kept.
-- GIFs, and a video that can't be played at all (its reason is said), show their preview clip (`_app/clips`).
+- GIFs show their preview clip (`_app/clips`); one without it (saved on the Vita, mostly) plays its own file, opened and
+  on its card. A video that can't be played at all (its reason is said) shows its clip too.
 - An Untraceable vault's files, videos included, are decrypted as they're read and never written
   out plain. Copies saved for offline go into it encrypted; a Browser video that plays while it
   downloads has to be a plain file on the card, so with an Untraceable vault open it's deleted as
@@ -1062,7 +1063,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/achievements.c` | Milestones and achievements |
 | `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
-| `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the Browser, and any GIF's first frame (gifdec: public domain) |
+| `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the full views and for the cards, and any GIF's first frame (gifdec: public domain) |
 | `app/loops.c`, `screens/web_loops.c` | The videos moving on their cards; what's fetched for the Browser's |
 | `app/debug.c`, `app/testkit.c` | Debug builds' freeze detector; the test kit (`-DLV_TESTKIT=ON`): its menu, tests, reports, crash reports |
 | **`src/screens/`** | **One file (or a few) per screen** |

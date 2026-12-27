@@ -107,6 +107,8 @@ static void draw_viewer(void) {
   static char vno[200]; static unsigned vno_of; // (none can play it, and why)
   if (vno_of != show_no) { vno_of = show_no; vno[0] = 0; }
   if (vid) { t = lv_video_frame(vid); is_frame = t != NULL; }
+  else if (is_gif(it) && !vopen_ready && vopen_fail_gen == vopen_gen && !film.passing) { vgif_run(it); t = gif_play_frame(vgif); }
+  const int gif_moves = t && !is_frame;
   const int blind = vc_blind(vid_clip ? NULL : vid, is_frame);
   if (vid && !vid_clip && it->path && (blind || lv_video_failed(vid))) {
     // (no picture of it comes: the same file again, played another way, while there is one)
@@ -130,12 +132,12 @@ static void draw_viewer(void) {
   if (!t) t = th_now;
   if (t && is_frame && (lv_video_width(vid) < 1 || lv_video_height(vid) < 1)) t = th_now, is_frame = 0; // (no size yet)
   if (t && (vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1)) t = NULL;
-  view_filmed = is_frame;
+  view_filmed = is_frame || (gif_moves && vgif);
   float avail_h = H - details_y * 300;
   // the slide's motion (pictures in a slideshow): a slow pan, a slow zoom, or breathing. It begins as the picture
   // itself is there; until then its thumbnail waits where it begins, or the slide before drifts to rest
   const int own = t && t == big_tex && big_item == shown[vk], before = slideshow && t && !is_frame && t == big_tex && !own, moves = slideshow && so.motion && !is_video(it) && !is_gif(it);
-  if (slideshow) slide_run(own || is_frame || big_failed || no_open || !it->path);
+  if (slideshow) slide_run(own || is_frame || gif_moves || (big_failed && vgif_asked != 2) || no_open || !it->path);
   float ms = 1, mdx = 0, mdy = 0;
   if (moves) {
     const float p = own ? cv_01(slide_t / (slide_len * 60)) : 0, e = cv_soft(p);
@@ -243,7 +245,7 @@ static void draw_viewer(void) {
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   // (only once it's been a moment: one that's there at once never shows it)
   static unsigned waits_from;
-  if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && vopen_fail_gen != vopen_gen)))) waits_from = 0;
+  if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && (vopen_fail_gen != vopen_gen || vgif_asked == 2))))) waits_from = 0;
   else {
     if (!waits_from) waits_from = now_at() + (slideshow ? 90 : 14); // (a slide: the one before stays meanwhile)
     const float u = run(waits_from, 12), y = slideshow ? H - 120 : H - 34;

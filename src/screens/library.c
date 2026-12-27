@@ -562,8 +562,8 @@ static void draw_library(void) {
       int pages = bp > 40 ? 4 : bp > 12 ? 3 : 2;
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
-    // (a video that moves (loops.c): over its still, and once it's all to be seen without that)
-    const int moves = is_video(it) && !is_locked(i);
+    // (a video, or a GIF, that moves (loops.c): over its still, and once it's all to be seen without that)
+    const int moves = (is_video(it) || is_gif(it)) && !is_locked(i);
     Loop *lp = moves ? loop_on(0, item_key(i), !cfg.oneprev || on) : NULL;
     if (moves && nseen < LOOP_SEEN && (!cfg.oneprev || on)) seen[nseen++] = (LoopSeen){item_key(i), i};
     // (the chosen one: its corners rounded to the outline's, so nothing of it shows outside the ring)
@@ -686,7 +686,7 @@ static void draw_library(void) {
   if (!flinging) { // (the chosen one first; and the ones further down, for later)
     for (int k = 1; k < nseen; k++) if (sel >= 0 && sel < nshown && seen[k].at == shown[sel]) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
     int nnext = 0;
-    for (int k = last; k < nshown && k < last + 60 && nnext < LOOP_NEXT; k++) if (is_video(&vault.items[shown[k]]) && !is_locked(shown[k])) seen[nseen + nnext++] = (LoopSeen){item_key(shown[k]), shown[k]};
+    for (int k = last; k < nshown && k < last + 60 && nnext < LOOP_NEXT; k++) if ((is_video(&vault.items[shown[k]]) || is_gif(&vault.items[shown[k]])) && !is_locked(shown[k])) seen[nseen + nnext++] = (LoopSeen){item_key(shown[k]), shown[k]};
     loops_seen(0, seen, nseen, nnext, (float)ROW_H, !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !sheet_up && !selecting && !page_behind && screen == S_LIBRARY && lfly.phase == FLY_NONE && !nw);
   }
   if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);

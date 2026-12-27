@@ -66,7 +66,7 @@ typedef struct {
   volatile int none;                                           // (no more places than those)
   volatile int have;                                           // (so many are there, from the first on)
   uint16_t at[LV_REEL_MOST + 1];
-  int r, n, ms, whole, kept;
+  int r, n, ms, whole, kept, gif;                              // (gif: its path is a GIF's)
   const char *why;
   char path[800], clip[800], file[200];
   uint64_t name;
@@ -110,6 +110,18 @@ static int loop_read(LoopJob *j) {
   lv_reel_close(&in);
   return j->stop ? LR_STOPPED : r;
 }
+// One more picture of it, the n-th from `first` on, made blocks: onto the card, and where it goes in memory while there is a place
+static void loop_put(LoopJob *j, LvLook *look, const LvSmall *s, LvReelOut *o, int hd, int full, int n, int ms, int *into) {
+  const int p = n / j->per, q = n % j->per;
+  lv_look_next(look, s->y, s->u, s->v, hd, full, !q); // (a part begins with a whole one)
+  if (o) lv_reel_add(o, lv_look_blocks(look), lv_look_changed(look));
+  uint8_t *to = *into ? j->to[p] : NULL;
+  for (int w = 0; *into && !to && !flag_get(j->none) && !j->stop && w < 15; w++) { sceKernelDelayThread(4000); to = j->to[p]; }
+  if (*into && !to) to = j->to[p]; // (given just before that was said)
+  j->at[n] = (uint16_t)ms;
+  if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, lv_look_blocks(look), j->cw, j->ch); flag_set(j->have, n + 1); }
+  else *into = 0;
+}
 // From a tenth of the way in (all of a short one). From the key frame there on, wherever that is: decoded up to the very
 // place, one with few key frames took longer than all the rest. One whose site only sends it from its start on: from there
 static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
@@ -140,15 +152,7 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
     if (n && (n >= most || at - first >= (most < LV_REEL_MOST ? most * 1000 / 30 : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
     int hd = 0, full = 0;
     if (lv_video_small(v, &small, &hd, &full) != 0) { r = LR_LATER; break; }
-    const int p = n / j->per, q = n % j->per;
-    lv_look_next(look, small.y, small.u, small.v, hd, full, !q); // (a part begins with a whole one)
-    if (o) lv_reel_add(o, lv_look_blocks(look), lv_look_changed(look));
-    uint8_t *to = into ? j->to[p] : NULL;
-    for (int w = 0; into && !to && !flag_get(j->none) && !j->stop && w < 15; w++) { sceKernelDelayThread(4000); to = j->to[p]; }
-    if (into && !to) to = j->to[p]; // (given just before that was said)
-    j->at[n++] = (uint16_t)(at - first);
-    if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, lv_look_blocks(look), j->cw, j->ch); flag_set(j->have, n); }
-    else into = 0;
+    loop_put(j, look, &small, o, hd, full, n++, (int)(at - first), &into);
     last = at;
   }
   if (ended && n > 1) end = last + (last - first) / (n - 1); // (its last one lasts as long as the others)
@@ -162,6 +166,40 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   j->ms = (int)(end - first < last - first + 2000 ? end - first : last - first + 2000);
   j->whole = ended && !from && first < 100 && (!g || g->done || (g->total > 0 && g->have >= g->total)); // (all of it, from its start: many a clip is made to go round)
   j->at[n] = (uint16_t)j->ms;
+  return LR_OK;
+}
+// A GIF without a clip: its own file, from its start, each picture for as long as it says (gifplay.c)
+static int loop_take_gif(LoopJob *j, int most, LvReelOut *o) {
+  const size_t one = (size_t)j->cw * (size_t)j->ch;
+  size_t size = 0;
+  int w = 0, h = 0, n = 0, into = 1, over = 0, last = -100, at = 0, r = LR_LATER;
+  uint8_t *b = gif_bytes(j->path, j->has_pass ? j->pass : NULL, &size, &j->stop, 0), *px = NULL, *yuv = NULL;
+  void *work = NULL;
+  LvLook *look = NULL;
+  gd_GIF *g = NULL;
+  if (j->stop) { free(b); return LR_STOPPED; }
+  if (!b || !gif_size(b, size, &w, &h) || w > 4096 || h > 4096) { free(b); j->why = "not a GIF that can be read"; return LR_CANT; }
+  const GdMem m = {b, size, 0, 0};
+  if (heap_room((size_t)w * h * 9 + (8u << 20)) && (px = malloc((size_t)w * h * 4 + 16)) && (yuv = malloc(one * 3)) && (work = calloc(1, LV_SMALL_ROOM(w))) && (look = lv_look_new(j->cw, j->ch)) && (g = gd_open_gif((const char *)&m))) r = LR_OK;
+  const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
+  while (r == LR_OK && !j->stop) {
+    if (gd_get_frame(g) != 1) { over = 1; break; }
+    if (at - last >= 28) { // (more than some thirty a second: not all of them)
+      if (n && (n >= most || at >= (most < LV_REEL_MOST ? most * 1000 / 30 : LOOP_MS))) break;
+      gd_render_frame(g, px);
+      gif_widen(px, (size_t)w * h);
+      lv_small(&(LvWhole){.y = px, .yp = w * 4, .w = w, .h = h}, &small, work);
+      loop_put(j, look, &small, o, 0, 1, n++, at, &into);
+      last = at;
+    }
+    at += g->gce.delay < 2 ? 100 : g->gce.delay * 10;
+  }
+  if (g) gd_close_gif(g);
+  lv_look_free(look); free(work); free(yuv); free(px); free(b);
+  if (j->stop) return LR_STOPPED;
+  if (r != LR_OK) { j->why = "not enough memory"; return r; }
+  if (n < 2) { j->why = n ? "only one picture came" : "no picture came"; return LR_CANT; }
+  j->n = n; j->ms = at < last + 2000 ? at : last + 2000; j->whole = over; j->at[n] = (uint16_t)j->ms;
   return LR_OK;
 }
 static LvVideo *loop_open(LoopJob *j, const char *path) { return path[0] && !j->stop ? lv_video_open_pictures(path, j->has_pass ? j->pass : NULL, NULL, &j->stop) : NULL; }
@@ -178,15 +216,16 @@ static LvVideo *loop_open_item(LoopJob *j) {
 static int loop_make(LoopJob *j) {
   const uint8_t *key = j->has_pass ? j->pass : NULL;
   if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
-  LvVideo *v = j->get >= 0 ? web_loop_open(j) : loop_open_item(j);
-  if (!v) { if (!j->why[0]) j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
+  LvVideo *v = j->get >= 0 ? web_loop_open(j) : j->gif ? j->clip[0] && on_card(j->clip) ? loop_open(j, j->clip) : NULL : loop_open_item(j);
+  if (!v && (!j->gif || !j->path[0])) { if (!j->why[0]) j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
   LvReelOut *o = NULL;
   if (j->what != LJ_FIRST && j->file[0] && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
   const uint64_t began = sceKernelGetProcessTimeWide();
-  const int r = loop_take(j, v, j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 20, o);
+  const int most = j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST;
+  const int r = v ? loop_take(j, v, most, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 20, o) : loop_take_gif(j, most, o);
   j->heavy = sceKernelGetProcessTimeWide() - began > (j->what == LJ_FIRST ? 3000000u : 15000000u);
   if (j->get >= 0) web_loop_took(j);
-  lv_video_close(v);
+  if (v) lv_video_close(v);
   if (o) {
     LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, {0}};
     memcpy(is.at, j->at, sizeof is.at);
@@ -416,6 +455,7 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   for (int p = 0; p < LV_REEL_PARTS; p++) { j->to[p] = l && l->leaf[p] >= 0 ? leaf_mem(l->leaf[p]) : NULL; if (j->to[p] && j->parts == p) j->parts++; }
   snprintf(j->path, sizeof j->path, "%s", it && it->path ? it->path : "");
   if (!it || !lv_clip_name(&vault, it, j->clip, sizeof j->clip)) j->clip[0] = 0;
+  j->gif = it && is_gif(it);
   if ((j->has_pass = k != NULL)) memcpy(j->pass, k, 32);
   snprintf(end, sizeof end, "-%dx%d.lvr", cw, ch);
   if (!it && no_traces) j->file[0] = 0; // (nothing that was browsed is left on the card)
