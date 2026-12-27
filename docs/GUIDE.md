@@ -323,7 +323,8 @@ its latest 40 are videos. One press adds a site, or a video source (□ in the s
 you added; "Type an address" adds any booru by hand). The lists know few sites the app doesn't have
 already: most of what turns up are the video sources (AIBooru, Hypnohub, Safebooru, ...). The Manga
 tab says why it can't offer more: each reader site is a program of its own. **Videos**, the video sources: a
-clip source opens as a grid, an episode source becomes the Episodes page's main one.
+clip source opens as a grid, an episode source becomes the Episodes page's main one, a comic source the Comics page's (from a
+source's own list: that source's list).
 
 **Episodes.** What's on the page comes from **hentaidb.xyz**'s catalogue, not from a video site: a
 banner over the whole screen that scrolls away with the page, sections to choose from (Home, New, Popular,
@@ -357,6 +358,23 @@ hasn't got: both are sent the show's name and nothing else, and a match counts o
 the same (`LV_SHOW_SAME`; season numbers must agree). A show with no banner gets one made of its poster. The
 answers are kept in `ux0:data/LWDV00001/shows.tsv` (not in Untraceable). Settings, **Banners and stories** turns
 those two off (`src/core/shows.c`, `src/screens/shows.c`).
+
+**Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
+catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and
+categories. It isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
+card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
+AniList's own; at most 24 questions a minute.
+**What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
+are on; all of them in the section **On the sources**, where a row's **See all** opens that source's whole list; and in a search,
+what each source found. Such a book opens on its source's own page; a series that the catalogue has by the very same name opens the
+catalogue's, with that source asked first.
+**Where a comic is read**: a main source and backups, as with episodes (`comic_sources.txt`). A comic's page has its cover, story and
+buttons at the left, its chapters at the right, or on a gallery site the books of it (its name at the book's beginning). It's
+looked for by all its names, on one source after another until one has all of it; L and R go through those that have it, △ shows every
+source, asks one that hasn't been, or searches by hand (□). The place is kept with the source it was read on, and found again on
+another by the chapter's number. Favourites are in `comic_favs.tsv`, a site's own books among the Browser's; what's hidden is in
+`comic_hidden.txt`. What's never shown is looked for in names, categories and stories here, and more strictly than in a site's own
+list: the page is the app's own choice of what to offer.
 
 **Rule34Video** (its hentai, Genshin Impact and Blue Archive tags) is read as a
 KVS site: its list pages as HTML, each video's MP4 (the 360p one, quickest to come) from its own page,
@@ -977,6 +995,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, and what AniList and HentaiMama say of a show |
+| `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
 | `core/net.c` | libcurl over the Vita's network |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
@@ -1018,7 +1037,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/slideshow.c`, `slide_bar.c` | The slideshow's sessions and plan, Continue watching; its time and controls as it runs |
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
 | `screens/web.c`, `screens/own_tags.c` | The Browser's screens and threads; your own tags (picked on the save page) |
-| `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page |
+| `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page, which the comics share |
+| `screens/comics.c` | The Comics page's rows and sources, and a comic's page |
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |

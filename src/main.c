@@ -70,6 +70,8 @@
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/manga.h"
+#include "core/names.h"
+#include "core/comics.h"
 #include "core/mediainfo.h"
 
 // The app, one translation unit: the shared parts (app/) and the screens (screens/), in this order (a part
@@ -141,6 +143,7 @@
 #include "screens/episodes.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
+#include "screens/comics.c"
 #include "screens/wifi_sync.c"
 #include "app/synced.c"
 #include "screens/browser_setup.c"
@@ -341,7 +344,7 @@ int main(void) {
     charge_watch();
     err_watch();
     sfx_flavor(screen == S_VIEWER || screen == S_READER || screen == S_SHOW || screen == S_BOOK ? 1
-               : screen == S_WEB || screen == S_WEBVIEW || screen == S_VIDEOS || screen == S_MANGA ? 2 : 0);
+               : screen == S_WEB || screen == S_WEBVIEW || screen == S_VIDEOS || screen == S_MANGA || screen == S_COMICS ? 2 : 0);
 
     undo_watch(); // (a delete's Undo: a tap on its pill, or △, puts the items back)
     batt_watch(); // (the battery low for the first time: a card saying so, once; a tap or a button puts it away)
@@ -495,10 +498,10 @@ int main(void) {
       if (lmove.from > nshown) lmove.from = 0;
       if (sel >= nshown) sel = nshown ? nshown - 1 : 0;
     }
-    if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA) browser_screen = screen;
+    if (screen == S_WEB || screen == S_VIDEOS || screen == S_MANGA || screen == S_COMICS) browser_screen = screen;
     store_take();
     // (the header and the tab bar: tucked only while the Library or the Browser scrolls down)
-    if (screen != S_LIBRARY && screen != S_WEB && screen != S_VIDEOS && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
+    if (screen != S_LIBRARY && screen != S_WEB && screen != S_VIDEOS && screen != S_COMICS && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
     { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
     if (every(30)) la_poll_events();
     if (wf_run && screen != S_WIFI && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
@@ -551,7 +554,8 @@ int main(void) {
         if ((was == S_WEB || was == S_WEBVIEW) && now != S_WEB && now != S_WEBVIEW && web_started) ask_previews(NULL, 0);
         if (was == S_WEBVIEW && web_started) np_wake(&web_pics); // (the grid's previews go on: web_next)
         if (was == S_MANGA && now != S_MANGA) mg_drop_covers();
-        if (was == S_VIDEOS && now != S_VIDEOS) ep_let_go();
+        if ((was == S_VIDEOS && now != S_VIDEOS) || (was == S_COMICS && now != S_COMICS && now != S_BOOK && now != S_READER)) ep_let_go(was == S_COMICS);
+        if ((was == S_BOOK || was == S_READER) && now != S_BOOK && now != S_READER && cb_on) cm_find_stop();
         if (was == S_FAVS && now != S_FAVS) fav_drop_wants();
         if (shown_custom && now != S_VIEWER) { shown_custom = 0; refilter(); } // (a slideshow of the chosen ones, done)
         // (the slideshow's list on its page and through a slideshow; the Library's own back after)
@@ -639,6 +643,7 @@ int main(void) {
       case S_HEALTH: draw_health(); break;
       case S_VIDEOS: draw_videos(); break;
       case S_MANGA: draw_manga(); break;
+      case S_COMICS: draw_comics(); break;
       case S_BOOK: draw_book(); break;
       case S_READER: draw_reader(); break;
       case S_FAVS: draw_favs(); break;

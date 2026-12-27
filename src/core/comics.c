@@ -306,19 +306,52 @@ char *lv_comics_pack(const char *json, size_t len, const LvComicAsk *q, int n, i
   if (!ok) { free(out.s); return NULL; }
   return out.s;
 }
+int lv_comic_book_ok(const LvBook *b) {
+  Said said = {0};
+  if (lv_ai_made(b->title) || lv_ai_made(b->tags) || lv_never_name(b->tags) || lv_manga_never(b->tags) || lv_manga_never(b->title)) return 0;
+  hear(&said, b->title, 0);
+  return !not_shown(&said);
+}
+void lv_comic_short(const char *title, char *out, size_t cap) {
+  const char *s = title, *e = s + strlen(s);
+  while (*s == ' ') s++;
+  while (*s == '[' || *s == '(') { // (what's in brackets before it)
+    int deep = 0;
+    const char *c = s;
+    for (; *c; c++) { if (strchr("[(", *c)) deep++; else if (strchr("])", *c) && !--deep) break; }
+    if (!*c) break;
+    for (s = c + 1; *s == ' '; ) s++;
+  }
+  for (;;) { // (and after it)
+    while (e > s && e[-1] == ' ') e--;
+    if (e == s || !strchr("])}", e[-1])) break;
+    int deep = 0;
+    const char *c = e - 1;
+    for (; c >= s; c--) { if (strchr("])}", *c)) deep++; else if (strchr("[({", *c) && !--deep) break; }
+    if (c < s) break;
+    e = c;
+  }
+  for (const char *c = s; c < e; c++) { // ("Its Name | In English")
+    int letters = 0;
+    if (*c != '|') continue;
+    for (const char *q = c + 1; q < e && *q != '|'; q++) letters += isalpha((unsigned char)*q) != 0;
+    if (letters < 3) { if (c > s) e = c; break; }
+    for (s = c + 1; s < e && *s == ' '; ) s++;
+    c = s - 1;
+  }
+  while (e > s && e[-1] == ' ') e--;
+  if (e - s < 2) { s = title; e = s + strlen(s); }
+  snprintf(out, cap, "%.*s", (int)(e - s), s);
+}
 char *lv_comics_books(int src, int code, const LvBook *b, int n, int more) {
   Txt rows = {0}, list = {0}, out = {0};
   TagNames names = {0};
   int m = 0;
   add(&rows, "R\t%d\t%d\t", code, more);
   for (int k = 0; k < n; k++) {
-    char title[200], cover[400], id[200], genres[96] = "", tags[700] = "";
-    Said said = {0};
-    lv_text_put(title, sizeof title, b[k].title); lv_text_put(id, sizeof id, b[k].id); lv_text_url(cover, sizeof cover, b[k].cover);
-    if (!title[0] || !id[0] || lv_ai_made(b[k].title)) continue;
-    hear(&said, b[k].title, 0);
-    if (lv_never_name(b[k].tags) || lv_manga_never(b[k].tags) || lv_manga_never(b[k].title) || lv_ai_made(b[k].tags)) said.never = 1;
-    if (not_shown(&said)) continue;
+    char title[200], name[200], cover[400], id[200], genres[96] = "", tags[700] = "";
+    lv_text_put(title, sizeof title, b[k].title); lv_comic_short(title, name, sizeof name); lv_text_put(id, sizeof id, b[k].id); lv_text_url(cover, sizeof cover, b[k].cover);
+    if (!title[0] || !id[0] || !lv_comic_book_ok(&b[k])) continue;
     size_t nt = 0;
     int ng = 0;
     for (const char *p = b[k].tags; *p; ) {
@@ -338,7 +371,7 @@ char *lv_comics_books(int src, int code, const LvBook *b, int n, int more) {
       }
       p += l; if (*p) p++;
     }
-    add(&list, "C\t%s/%s\t%s\t\t%s\t%s\t\t%s\t0\t%d\t0\t0\t-\t0\t%d\t%s\t\n", LV_MSRC[src].name, id, title, genres, cover, b[k].token, b[k].pages, src + 1, tags);
+    add(&list, "C\t%s/%s\t%s\t%s\t%s\t%s\t\t%s\t0\t%d\t0\t0\t-\t0\t%d\t%s\t\n", LV_MSRC[src].name, id, name, strcmp(name, title) ? title : "", genres, cover, b[k].token, b[k].pages, src + 1, tags);
     add(&rows, "%s%d", m ? " " : "", m);
     m++;
   }
@@ -577,6 +610,20 @@ float lv_comic_like(const LvCatShow *c, const char *title, int gallery) {
     if (x > best) best = x;
   }
   return best;
+}
+int lv_pool_known(const LvComicPool *p, const char *title) {
+  char want[256], a[256], name[256];
+  bare_title(title, want, sizeof want);
+  if (strlen(want) < 3) return -1;
+  for (int k = 0; k < p->n; k++) {
+    if (p->l[k].src || p->l[k].going == LV_NAME_NEVER) continue;
+    for (int i = 0; nth_name(&p->l[k], i, name, sizeof name); i++) {
+      if (isalnum((unsigned char)name[0]) && tolower((unsigned char)name[0]) != want[0]) continue; // (the most of them: no need to look closer)
+      bare_title(name, a, sizeof a);
+      if (!strcmp(a, want)) return k;
+    }
+  }
+  return -1;
 }
 // (the words to search with: the first five, one with an apostrophe as far as that goes: the sites write it in two ways.
 //  run: only as many as stand together, nothing but a space between, the longest such piece)

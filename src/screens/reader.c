@@ -384,7 +384,7 @@ static void rd_band(ComicSrc *s, int k, vita2d_texture *t, float y, float len) {
   rd_page(s, k, t, in_, y, rd_rw() - 2 * in_, len);
 }
 static void rd_strip(ComicSrc *s, const RdIn *i) {
-  const float RW = rd_rw(), RH = rd_rh();
+  const float RH = rd_rh();
   const int por = rd_portrait();
   // how far it may go from here, up (lo) and down (hi): only near its ends is there an end to it
   const float lenc = rd_len(s, s->cur), hi = s->cur == 0 ? 0 : 1e9f, lo = s->cur == s->n - 1 ? fminf(0, RH - lenc) : -1e9f;

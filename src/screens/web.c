@@ -2176,6 +2176,7 @@ static void wq_unhide(void) {
   wq_stash.on = 0;
 }
 static void ep_open_page(void);         // (episodes.c)
+static void cm_open_page(void), cm_main_from(int k); // (comics.c)
 static int vb_first_of(int want_short); // (vbrowse.c: the first video source of that length)
 static int vsource_short(int k);
 // the Browser's kinds, side by side: Pictures, Clips (short videos), Episodes (long ones), Comics
@@ -2209,12 +2210,12 @@ static int kind_buttons(int x, int y, int active) {
     const float lit = on_off(key_of(24, 22, k), on);
     GROUP(0, 0, (on ? 2 - pop_sc_at(land_at) : 1) * sink(key_of(1, bx, y), !on && in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + s && in.down_y >= y - 4 && in.down_y < y + s + 4), cx, cy, 1); // (springing up past its size, then settling)
     icon(ic[k], cx, cy, mix_col(DIM, ACC, cv_01(lit)));
-    if ((!on || (k == 2 && screen == S_WEB)) && hit(bx, y - 4, s, s + 8)) { // (an episode source's own grid: back to the page)
+    if ((!on || (k == 2 && screen == S_WEB) || (k == 3 && screen == S_MANGA)) && hit(bx, y - 4, s, s + 8)) { // (a source's own list: back to the page)
       sfx(SFX_TAB); in.tap = 0;
       if (k == 0) { screen = S_WEB; if (wq_hidden || wvgrid >= 0) { wq_unhide(); web_search(); } }
       else if (k == 1) { int v = vb_first_of(1); if (v >= 0) vb_open(v); }
       else if (k == 2) ep_open_page();
-      else manga_open(mg_src_now());
+      else cm_open_page();
     }
   }
   return 4 * s + 3 * gap;
@@ -2751,7 +2752,8 @@ static float sites_scroll;
 #define LOGO_BIG 70
 // Read and made on a thread of their own, there while there are some to make: 10 to 20 ms each on the Vita.
 typedef struct { short slot, k, px; unsigned no; char name[40]; LvPixels o; } LogoJob;
-static struct { vita2d_texture *t[2]; short px[2]; unsigned char st[2]; unsigned no, at[2]; } site_logo[96 + LV_MAX_SITES]; // (big, small. st: 1 being made, 2 there: t, or NULL, it has none; no: one more each time another source has its place; at: when it came)
+#define LOGOS 4 // (of each: a big one, and three small ones: the same source stands on a chip, in a row and in a window at once, each its own size)
+static struct { vita2d_texture *t[LOGOS]; short px[LOGOS]; unsigned char st[LOGOS]; unsigned no, at[LOGOS], used[LOGOS]; } site_logo[96 + LV_MAX_SITES]; // (st: 1 being made, 2 there: t, or NULL, it has none; no: one more each time another source has its place; at: when it came; used: when it was last drawn)
 static pthread_mutex_t lomx = PTHREAD_MUTEX_INITIALIZER;
 static LogoJob lo_ask[2 * (96 + LV_MAX_SITES)], lo_got[8]; // (asked for: a ring; made)
 static int lo_from, lo_n, lo_on; static volatile int lo_made; // (lomx held. lo_on: its thread's there)
@@ -2811,10 +2813,20 @@ static void logos_take(void) { // (each frame: three of them at most)
   }
 }
 // slot's logo, px across: NULL while it's still to come (*wait 1), or when there's none (0)
+static int logo_place(int slot, int px) { // (where that size of it is, or is to go: in place of the small one not drawn for the longest)
+  int k = 1;
+  if (px >= LOGO_BIG * 3 / 4) return 0;
+  for (int i = 1; i < LOGOS; i++) {
+    if (site_logo[slot].px[i] == px) return i;
+    if (site_logo[slot].px[k] && (!site_logo[slot].px[i] || (int)(site_logo[slot].used[i] - site_logo[slot].used[k]) < 0)) k = i;
+  }
+  return k;
+}
 static vita2d_texture *site_icon_named(int slot, const char *name, int px, int *wait) {
   *wait = 0;
   if (slot < 0 || slot >= 96 + LV_MAX_SITES || !name) return NULL;
-  const int k = px < LOGO_BIG * 3 / 4;
+  const int k = logo_place(slot, px);
+  site_logo[slot].used[k] = now_at();
   if (site_logo[slot].px[k] != px && lock_now(&lomx)) {
     const int max = sizeof lo_ask / sizeof *lo_ask, room = lo_n < max;
     if (room) {
@@ -2836,7 +2848,7 @@ static vita2d_texture *site_icon_named(int slot, const char *name, int px, int *
 }
 static void site_logo_forget(int slot) { // (another source has its place)
   site_logo[slot].no++;
-  for (int k = 0; k < 2; k++) { release_tex(site_logo[slot].t[k]); site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = 0; site_logo[slot].st[k] = 0; }
+  for (int k = 0; k < LOGOS; k++) { release_tex(site_logo[slot].t[k]); site_logo[slot].t[k] = NULL; site_logo[slot].px[k] = 0; site_logo[slot].st[k] = 0; }
 }
 // a site of its own, with no picture: a rounded square in a colour from its name, its first letter
 static void draw_letter_icon(int x, int y, int sz, const char *name) {
@@ -2853,7 +2865,7 @@ static void draw_logo(int slot, const char *ic, const char *name, float x, float
   int wait;
   vita2d_texture *t = site_icon_named(slot, ic, px, &wait);
   x = roundf(x); y = roundf(y);
-  if (t) a = (int)(a * cv_out2(run(site_logo[slot].at[px < LOGO_BIG * 3 / 4], 9))); // (come late: in it fades)
+  if (t) a = (int)(a * cv_out2(run(site_logo[slot].at[logo_place(slot, px)], 9))); // (come late: in it fades)
   if (t) { const float sc = px / (float)vita2d_texture_get_width(t); vita2d_draw_texture_tint_scale(t, x, y, sc, sc, RGBA(255, 255, 255, a)); }
   else if (!wait) draw_letter_icon((int)x, (int)y, px, name);
 }
@@ -3282,7 +3294,7 @@ static void draw_sites_sheet(void) {
   else if (in.pressed & SCE_CTRL_CROSS) {
     const int from = sites_return;
     sites_return = 0; // (a pick: wherever it goes)
-    if (vt == 2) { sfx(SFX_SELECT); sheet = SH_NONE; manga_open(pick); }
+    if (vt == 2) { sfx(SFX_SELECT); sheet = SH_NONE; if (from == S_MANGA) manga_open(pick); else { cm_main_from(pick); cm_open_page(); } } // (from a source's own list: that one's; else the page, with it as its main one)
     else if (vt) {
       if (vsource_blocked(pick)) { sfx_nope(); say("This site only answers after a browser check (Cloudflare), so the Vita can't reach it"); }
       else { sfx(SFX_SELECT); sheet = SH_NONE; vb_open(pick); }

@@ -59,7 +59,7 @@ static int browser_screen = S_WEB; // (the Browser tab: back to whichever of its
 static int tab_of(int s) {
   switch (s) {
     case S_LIBRARY: case S_FAVS: return 0;
-    case S_WEB: case S_VIDEOS: case S_MANGA: return 1;
+    case S_WEB: case S_VIDEOS: case S_MANGA: case S_COMICS: return 1;
     case S_SHOW: return 2;
     case S_STATS: case S_WIFI: return -1; // (pages of their own: none of the bar's is chosen there)
     case S_SETTINGS: case S_DRIVE: case S_HEALTH: case S_DUPES: return 3;

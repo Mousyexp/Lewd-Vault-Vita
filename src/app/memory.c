@@ -24,7 +24,7 @@ static int area_of(int s) {
     case S_VIEWER: return A_VIEWER;
     case S_WEB: return A_WEB;
     case S_WEBVIEW: return A_WEBVIEW;
-    case S_VIDEOS: return A_VIDEOS;
+    case S_VIDEOS: case S_COMICS: return A_VIDEOS;
     case S_MANGA: case S_BOOK: case S_READER: return A_COMICS;
     case S_FAVS: return A_FAVS;
     case S_SETTINGS: return A_SETTINGS;
@@ -85,7 +85,7 @@ static SceUID main_thread;
 // (the GPU's done with them); else as usual, three frames on.
 static int release_hidden(const char *why, int at_once) {
   int a = area_of(screen), n = 0;
-  int linked = a == A_WEBVIEW ? (wv_back == S_VIDEOS ? A_VIDEOS : A_WEB) : (a == A_VIEWER || a == A_SETTINGS) ? A_LIB : screen == S_CLEAN ? A_VIEWER : -1; // (the clean-up shows the full view's picture)
+  int linked = a == A_WEBVIEW ? (wv_back == S_VIDEOS ? A_VIDEOS : A_WEB) : (a == A_VIEWER || a == A_SETTINGS) ? A_LIB : a == A_COMICS && cb_on ? A_VIDEOS : screen == S_CLEAN ? A_VIEWER : -1; // (the clean-up shows the full view's picture, a comic of the catalogue's its poster)
   for (int k = A_LIB; k < A_N; k++) {
     if (k == a || k == linked || !area_held[k]) continue;
     free_backdate = at_once && drawn_no - area_frame[k] >= 3 ? 3 : 0;

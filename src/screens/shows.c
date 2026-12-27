@@ -5,7 +5,7 @@
 
 #define SHOWS_MAX 768 // (in one session; one's never let go of: the cards know them by their place here)
 #define SHOWS_KEEP 500 // (on the card, the last ones)
-typedef struct { char key[96]; volatile int state; int day, tries, noposter, nobanner; LvShow s; } Show; // (state: 0 to ask for, 1 asked, 2 known (s.id 0: nobody has it), 3 couldn't be asked)
+typedef struct { char key[96]; volatile int state; int day, tries, nobanner; LvShow s; } Show; // (state: 0 to ask for, 1 asked, 2 known (s.id 0: nobody has it), 3 couldn't be asked)
 static pthread_mutex_t shmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t shcv = PTHREAD_COND_INITIALIZER;
 static Show *shows[SHOWS_MAX];
@@ -32,7 +32,6 @@ static void shows_wake(void) { // (the page is back on screen: those that couldn
 // What's known of the i-th, or NULL
 static const LvShow *show_at(int i) { return i >= 0 && i < nshows && !cfg.noshows && shows[i]->state == 2 && shows[i]->s.id > 0 ? &shows[i]->s : NULL; }
 static int show_never(int i) { return i >= 0 && i < nshows && shows[i]->state == 2 && shows[i]->s.id == LV_SHOW_NEVER; } // (a never-shown word among its tags)
-static const char *show_poster(int i) { const LvShow *s = show_at(i); return s && s->poster[0] && !shows[i]->noposter ? s->poster : NULL; }
 static const char *show_banner(int i) { const LvShow *s = show_at(i); return s && s->banner[0] && !shows[i]->nobanner ? s->banner : NULL; }
 
 // (the setting turned over: the cards look again)
@@ -142,7 +141,7 @@ static void *shows_main(void *arg) {
   uint64_t ani_after = 0; // (the first of them isn't answering: not asked again before then)
   int fresh_n = 0;
   while (h && worker_run) {
-    int w[LV_SHOWS_AT_ONCE], n;
+    int w[LV_SHOWS_AT_ONCE], n = 0;
     char keys[LV_SHOWS_AT_ONCE][96]; const char *kp[LV_SHOWS_AT_ONCE];
     pthread_mutex_lock(&shmx);
     while (worker_run && !(n = shows_wanted(w, LV_SHOWS_AT_ONCE))) {

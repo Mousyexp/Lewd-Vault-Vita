@@ -122,11 +122,6 @@ static int book_shelf, book_inside; // (library_tools.c: the Comics mode's shelf
 
 static int is_video(const LvItem *it) { return !strcmp(it->kind, "video"); }
 static int is_gif(const LvItem *it) { return !strcmp(it->kind, "gif"); }
-static int ext_is(const char *path, const char *e1, const char *e2, const char *e3) {
-  const char *d = path ? strrchr(path, '.') : NULL;
-  if (!d) return 0;
-  return !strcasecmp(d + 1, e1) || (e2 && !strcasecmp(d + 1, e2)) || (e3 && !strcasecmp(d + 1, e3));
-}
 static unsigned rnd_state = 12345;
 static unsigned rnd(void) { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5; return rnd_state; }
 

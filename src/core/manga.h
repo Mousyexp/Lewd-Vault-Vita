@@ -25,6 +25,7 @@ typedef struct {
   int single;          // series: a book is its own pages (no chapters)
   int ajax;            // series: its chapters from <book>ajax/chapters/ (POST: WordPress "Madara" sites)
   int page0;           // the list's pages counted from 0
+  int whole;           // the list is all it has, on one page, and its own search finds all of it: looked through in the app
 } LvMSrc;
 extern const LvMSrc LV_MSRC[MS_N];
 typedef struct {

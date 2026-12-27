@@ -1,7 +1,7 @@
 // The screens, notices, the hold swell, the low-battery card.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ---------- screens ----------
-enum { S_PICK, S_LOCKED, S_UNLOCKING, S_LIBRARY, S_VIEWER, S_SETTINGS, S_COVER, S_WEB, S_WEBVIEW, S_SHOW, S_DRIVE, S_PIN, S_STATS, S_WIFI, S_CALC, S_CLEAN, S_HEALTH, S_VIDEOS, S_MANGA, S_BOOK, S_READER, S_FAVS, S_TEST, S_DUPES };
+enum { S_PICK, S_LOCKED, S_UNLOCKING, S_LIBRARY, S_VIEWER, S_SETTINGS, S_COVER, S_WEB, S_WEBVIEW, S_SHOW, S_DRIVE, S_PIN, S_STATS, S_WIFI, S_CALC, S_CLEAN, S_HEALTH, S_VIDEOS, S_MANGA, S_BOOK, S_READER, S_FAVS, S_TEST, S_DUPES, S_COMICS };
 static volatile int screen = S_PICK; static int cover_return = S_LIBRARY; // (screen: other threads look at it too)
 static int screen_now(void) { return screen; }
 static char found[16][512];

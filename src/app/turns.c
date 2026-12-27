@@ -217,8 +217,6 @@ static Group win_open(int id, int how, float x, float y, float w, float h) {
   }
   return grp_with(0, off * 10, 1 - 0.14f * off, x + w / 2, y + h / 2, a);
 }
-// (before WINDOW: this one has been there all along, under a full view, and doesn't come in again)
-static void win_there(int id, int how) { win_in.id = id; win_in.how = how; win_in.s = (Spring){1, 0}; win_in.at = frame_no > 200 ? frame_no - 200 : 1; win_in.seen = drawn_no; }
 // All of a window, to the end of the block it's in (WINDOW first, then its backdrop, by win_up)
 #define WINDOW(id, how, x, y, w, h) GROUP_TO(win_open(id, how, x, y, w, h))
 // (the k-th thing in it, on its way in after it: 0 to 1, each a moment after the one before)
@@ -293,7 +291,7 @@ static int turn_own; // (set before a change of page: the next page has a way in
 static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_LOCKED; }
 static int page_depth(int s) {
   switch (s) {
-    case S_LIBRARY: case S_WEB: case S_VIDEOS: case S_MANGA: case S_SHOW: case S_SETTINGS: case S_PICK: return 0;
+    case S_LIBRARY: case S_WEB: case S_VIDEOS: case S_MANGA: case S_COMICS: case S_SHOW: case S_SETTINGS: case S_PICK: return 0;
     case S_VIEWER: case S_WEBVIEW: case S_READER: return 2;
   }
   return 1;
@@ -313,7 +311,7 @@ static void turn_start(int from, int to) {
   else if (from == S_STATS && to == S_LIBRARY) turn.kind = TURN_CIRCLE_BACK;
   else if (!fd && !td && ft_ >= 0 && tt >= 0) {
     // (the Browser's kinds stand side by side too: pictures, videos, comics)
-    const int a = ft_ * 4 + (from == S_VIDEOS ? 1 : from == S_MANGA ? 2 : 0), b = tt * 4 + (to == S_VIDEOS ? 1 : to == S_MANGA ? 2 : 0);
+    const int a = ft_ * 4 + (from == S_VIDEOS ? 1 : from == S_COMICS ? 2 : from == S_MANGA ? 3 : 0), b = tt * 4 + (to == S_VIDEOS ? 1 : to == S_COMICS ? 2 : to == S_MANGA ? 3 : 0);
     turn.kind = TURN_SIDE; turn.dir = b > a ? 1 : -1; turn.bar = 1; turn.pill = bar_now;
   } else turn.kind = td < fd ? TURN_OUT : TURN_IN;
   turn.old = grab_rows(0, H);

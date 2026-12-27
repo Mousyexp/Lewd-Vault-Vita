@@ -317,18 +317,7 @@ static void rrect_round(float x, float y, float w, float h, float r, unsigned c)
   DRAW_GUARD(x, y, w, h, r);
   ink_box(INK_ROUND, x, y, w, h, r, c);
 }
-// The foot of a box with circular corners: square at its top (h as high as the corners, or higher)
-static void rrect_foot(float x, float y, float w, float h, float r, unsigned c) {
-  DRAW_GUARD(x, y, w, h, r);
-  const float e = grp_soft();
-  float x1 = x + w, y1 = y + h;
-  if (!e) { x1 = roundf(x1); y1 = roundf(y1); x = roundf(x); y = roundf(y); }
-  const int q = (int)(r + 0.5f);
-  const Ink i = q > 1 && x1 - x >= 2 * q && y1 - y >= q ? ink_corner(INK_ROUND, q * 2, 0) : (Ink){0};
-  if (!i.w) { vita2d_draw_rectangle(x, y, x1 - x, y1 - y, c); return; }
-  const float xs[4] = {x - e, x + q, x1 - q, x1 + e}, ys[3] = {y, y1 - q, y1 + e}, us[4] = {-e, q, q, -e}, vs[3] = {q, q, -e};
-  ink_grid(&i, xs, us, 4, ys, vs, 3, c);
-}
+
 // The outline of a rounded box, 3 px thick, its outer corners r across; sq: rrect's corners, not a circle's
 static void ring_r(float x, float y, float w, float h, float r, int sq, unsigned c) {
   DRAW_GUARD(x, y, w, h, r);

@@ -25,11 +25,17 @@ size_t lv_comics_ask(char *out, size_t cap, const LvComicAsk *q, int n, int tags
 char *lv_comics_pack(const char *json, size_t len, const LvComicAsk *q, int n, int *count);
 // A site's books, as the same: a row of its own (code), none that's never to be shown, none made by AI
 char *lv_comics_books(int src, int code, const LvBook *b, int n, int more);
+// A gallery's title without who made it and what kind of file it is, the English one of two:
+// "(C99) [Studio (Artist)] Its Name | In English Ch. 1-3 [English] [Digital]" -> "In English Ch. 1-3". (A row's tile has little
+// room; the whole of it is kept as the comic's other name)
+void lv_comic_short(const char *title, char *out, size_t cap);
+int lv_comic_book_ok(const LvBook *b); // (0: never to be shown, or made by AI)
 #define LV_CROW_SRC 1000 // (+ the source: that row's code)
 // Those of which no more than that is known (a favourite's line), until the database says the rest: as one row
 typedef struct { const char *slug, *title, *poster; } LvComicName;
 char *lv_comics_names(int code, const LvComicName *v, int n);
-#define LV_NAME_ONLY 3 // (LvCatShow.going, then)
+#define LV_NAME_ONLY 3  // (LvCatShow.going, then)
+#define LV_NAME_NEVER 4 // (the same: it's been asked for since, and it isn't one that's shown)
 
 // ----- what came: LvCatShow, with a comic's own fields -----
 typedef struct { int code, more, n; int *at; } LvComicRow; // (code: what it was asked with, LV_CROW_SRC + …; at: places in l)
@@ -52,6 +58,7 @@ typedef struct {
 } LvComicPool;
 int lv_pool_take(LvComicPool *p, LvComics *c); // (c's rows' places are the pool's then, and the rest of it is let go of. 0; -1: no memory, nothing taken)
 int lv_pool_find(const LvComicPool *p, const char *slug); // (-1: it isn't there)
+int lv_pool_known(const LvComicPool *p, const char *title); // (a site's series, by its title there: the database's comic of that very name, or -1)
 void lv_pool_free(LvComicPool *p);
 
 // ----- the same comic, on a site -----

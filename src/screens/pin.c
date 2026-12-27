@@ -513,7 +513,6 @@ static void draw_stats(void) {
       if (y > 1900 && m >= 1 && m <= 12 && idx >= 0 && idx < 12) months[idx]++;
     }
   }
-  const float grow = st_grow(opened_at + 6, 70);
   char b[160];
   // two pages: the numbers, and the achievements (a glass switch at the top right; L / R)
   static int ach_page; static Slide lens; static vita2d_texture *was;

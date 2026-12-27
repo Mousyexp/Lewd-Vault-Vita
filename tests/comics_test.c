@@ -169,6 +169,8 @@ static void answers(void) {
     CHECK(y->year == 2017, "the one that was there stays as it was");
   }
   CHECK(lv_pool_find(&pool, "al/16") == 4 && lv_pool_find(&pool, "al/99") == -1, "found by its number");
+  CHECK(lv_pool_known(&pool, "[Mature] Net and Line (Official)") == 4 && lv_pool_known(&pool, "harbour lights Raw") == 0, "known by a site's title");
+  CHECK(lv_pool_known(&pool, "Net and Lines") == -1 && lv_pool_known(&pool, "Net") == -1 && lv_pool_known(&pool, "") == -1, "and only by that very name");
   { // known by name only, then all of it
     const LvComicName v[] = {{"al/77", "Old\tFavourite", "https://img.example/f.jpg"}, {"al/11", "Harbour Lights", ""}, {"al/78", "Teen Lights", ""}};
     CHECK(lv_comics_split(lv_comics_names(7, v, 3), &c) == 2 && c.nrow == 1 && c.row[0].code == 7, "two names (%d)", c.n);
@@ -226,6 +228,21 @@ static void books(void) {
   lv_comics_free(&c);
 }
 
+static void shorter(const char *title, const char *want) {
+  char o[200];
+  lv_comic_short(title, o, sizeof o);
+  CHECK(!strcmp(o, want), "%s: \"%s\"", title, o);
+}
+static void tiles(void) {
+  shorter("Harbour Lights", "Harbour Lights");
+  shorter("[Lamp Works (B. Lamp)] Minato no Hikari | Harbour Lights [English] [Digital]", "Harbour Lights");
+  shorter("(C99) [Lamp Works] Harbour Lights Ch. 1-3 (Original) [English]", "Harbour Lights Ch. 1-3");
+  shorter("Harbour Lights (Official)", "Harbour Lights");
+  shorter("[Lamp Works] Minato no Hikari | \xe6\xb8\xaf [English]", "Minato no Hikari");
+  shorter("A | Harbour Lights | Lamps", "Lamps");
+  shorter("[English]", "[English]"); shorter("[[", "[["); shorter("]]", "]]"); shorter("|", "|"); shorter("", ""); shorter("  ", "  "); shorter("(a) b (c", "b (c"); shorter("a |", "a |");
+}
+
 // ---------- the same comic ----------
 static void same(const char *title, const char *alt, const char *site, int gallery, int want) {
   const LvCatShow c = {.title = title, .alt = alt};
@@ -280,6 +297,7 @@ int main(void) {
   filter();
   answers();
   books();
+  tiles();
   names();
   printf(fails ? "comics: %d failed\n" : "comics: all passed\n", fails);
   return fails != 0;
