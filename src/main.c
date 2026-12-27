@@ -107,13 +107,13 @@
 #include "screens/picker.c"
 #include "screens/unlock.c"
 #include "app/icons.c"
+#include "app/qr.c"
 #include "app/tabbar.c"
 #include "app/widgets.c"
 #include "app/hold.c"
 #include "app/decor.c"
 #include "screens/library_tools.c"
 #include "screens/slideshow.c"
-#include "screens/drive_ui.c"
 #include "screens/pin.c"
 #include "screens/privacy.c"
 #include "screens/clean.c"
@@ -149,6 +149,7 @@
 #include "screens/comics.c"
 #include "screens/wifi_sync.c"
 #include "app/synced.c"
+#include "screens/drive_ui.c"
 #include "screens/browser_setup.c"
 #include "app/accent.c"
 #include "app/memory.c"
@@ -336,7 +337,6 @@ int main(void) {
     read_input();
     // (frames with nothing pressed, touched or still moving: the card writes wait for these, so the
     //  text of a big index is never built while a finger or a scroll is moving)
-    static unsigned still_frames;
     if (in.now || in.touching || fabsf(scroll_v) > 0.5f || fabsf(wscroll_v) > 0.5f) still_frames = 0; else still_frames += beats;
     int still = still_frames > 20 && !fade_tex; // (nor while a slideshow fades)
     rear_apply(); // (the rear touchpad: what each half does)
@@ -440,7 +440,8 @@ int main(void) {
       if (screen == S_WEBVIEW && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
       else if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
       // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
-      if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(); }
+      if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(WF_ALL); } // (Drive's page starts its own)
+      synced_soon();
 #ifdef LV_TESTKIT
       if (T.active) {} else // (a test running: it can't type the PIN, and would wait out its time behind it)
 #endif
@@ -457,7 +458,7 @@ int main(void) {
       if (up && screen == S_PIN) pin_from_loading();
     }
     // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
-    if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || drive.state == DRV_SYNCING || drive.state == DRV_CODE || wf_run ||
+    if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || (drive.state == DRV_SYNCING && !drive.quiet) || drive.state == DRV_CODE || wf_run ||
         lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
       // (once a second: the dimming and sleep timers are minutes long, a call every frame is wasted)
       static unsigned tick_at;
@@ -483,6 +484,7 @@ int main(void) {
     if (loaded_vault) wf_take();
     wf_sync_tick();
     synced_tick();
+    synced_auto();
     msave_take();
     conv_take();
     favs_drive_take();
@@ -508,7 +510,7 @@ int main(void) {
     if (screen != S_LIBRARY && screen != S_WEB && screen != S_VIDEOS && screen != S_COMICS && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
     { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
     if (every(30)) la_poll_events();
-    if (wf_run && screen != S_WIFI && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
+    if (wf_run && screen != (wf_for == WF_KEY ? S_DRIVE : S_WIFI) && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
 
     // the keyboard's answer
     if (ime_open) {
@@ -521,7 +523,7 @@ int main(void) {
       if (r == 1 && ime_for == 6) batch_add_tag(got);
       if (r == 1 && ime_for == 18) batch_collection(got);
       if (r == 1 && ime_for == 19) mypre_save(got);
-      if (r == 1 && ime_for == 7 && got[0]) { snprintf(drive_new_id, sizeof drive_new_id, "%s", got); drive_ask_secret = 1; }
+      if (r == 1 && ime_for == 7 && got[0]) drive_key_typed(0, got);
       if (r == 1 && ime_for == 14 && got[0]) add_site_start(got);
       if (r == 1 && ime_for == 20) snprintf(own_tags, sizeof own_tags, "%s", got);   // (your own source's tags)
       if (r == 1 && ime_for == 22 && got[0]) otag_add(got); // (a tag of your own, for a save)
@@ -541,7 +543,7 @@ int main(void) {
         else { pin_set(got, ime_for == 13); sfx(SFX_DONE); say(ime_for == 12 ? "PIN lock on" : "Decoy PIN set: \u2190\u2192 on its row picks the vault it opens"); }
         memset(got, 0, sizeof got);
       }
-      if (r == 1 && ime_for == 8 && got[0]) { drive_set_key(drive_new_id, got); sfx(SFX_DONE); say("Key saved: now sign in"); }
+      if (r == 1 && ime_for == 8 && got[0]) drive_key_typed(1, got);
       if (r == 1 && ime_for == 2) { lsheet = LS_NONE; snprintf(query, sizeof query, "%s", got); cat = -1; search_changed(); screen = S_LIBRARY; }
       if (r != 0) memset(&in, 0, sizeof in);
       else in.pressed = 0, in.tap = 0;
@@ -746,7 +748,7 @@ int main(void) {
     //  beat again, so no motion is ever shown at half its frames; only in the battery saver do the things that
     //  float or breathe for ever make do with that)
     {
-      int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
+      int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || (drive.state == DRV_SYNCING && !drive.quiet) || ime_open
                     || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
       idle_beat = !playing && still_frames > (eco_on ? 45u : 120u) && live_no != drawn_no && (eco_on || float_no != drawn_no);
       if (idle_beat) sceDisplayWaitVblankStartCB();

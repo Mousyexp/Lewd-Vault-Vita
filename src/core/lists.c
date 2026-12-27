@@ -21,9 +21,9 @@ typedef struct { Line l[LV_LISTS]; long mine[MINE][2]; int nmine, any; char said
 
 static uint64_t sum(const char *t) { const uint64_t h = t ? lv_hash64(t) : 1; return h ? h : 1; }
 static const char *dash(const char *s) { return *s ? s : "-"; }
-static void note_read(const LvListsDo *d, Note *n) {
+static void note_of(const char *t, Note *n) {
   memset(n, 0, sizeof *n);
-  char *t = d->note(d->u), *p = t;
+  const char *p = t;
   int ok = t && !strncmp(t, "lists 1\n", 8);
   for (int k = 0; ok && k < LV_LISTS; k++) {
     Line *l = &n->l[k];
@@ -37,7 +37,17 @@ static void note_read(const LvListsDo *d, Note *n) {
   for (p = ok ? strchr(p, '\n') : NULL; p && n->nmine < MINE && sscanf(++p, "mine %ld %ld", &n->mine[n->nmine][0], &n->mine[n->nmine][1]) == 2; p = strchr(p, '\n')) n->nmine++;
   if (!ok) memset(n, 0, sizeof *n); // (none, or not to be read: nothing's known, and then nothing's taken for granted)
   n->any = t != NULL;
-  free(t);
+}
+static void note_read(const LvListsDo *d, Note *n) { char *t = d->note(d->u); note_of(t, n); free(t); }
+int lv_lists_news(const char *note, char *const ours[LV_LISTS]) {
+  Note n;
+  int news = 0;
+  note_of(note, &n);
+  for (int k = 0; k < LV_LISTS; k++) {
+    const Line *l = &n.l[k];
+    if (!l->agreed[0] || l->taking[0] || l->up[0] || l->same != sum(ours[k])) news |= 1 << k;
+  }
+  return news;
 }
 static int note_write(const LvListsDo *d, Note *n) {
   n->any = 1;

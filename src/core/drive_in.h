@@ -11,6 +11,7 @@
 #define DIRP "ux0:data/LWDV00001/drive"
 #define FOLDER_MIME "application/vnd.google-apps.folder"
 #define SIGNED_OUT "Google signed you out: sign in again"
+#define SIGNED_OUT_WEEK "Google signs out a project in “Testing” after a week. Set yours to “In production” (Audience), then sign in again"
 #define FULL "Your Google Drive is full"
 #define NOT_ON "The Google Drive API isn't turned on in your Google Cloud project"
 #define NO_KEY "Google doesn't know this key any more: put it in again"
@@ -64,6 +65,8 @@ int drv_call_json(const char *url, const LvReq *rq, Json *j, uint8_t **raw, cons
 int drv_favs_work(const char **why); // (the favourites, after a vault's sync; drv_favs_after: how it went)
 void drv_favs_after(int r, const char *why);
 void drv_synced_at(void); // (now: drive_last_sync)
+void drv_clock(char at[20]); // (now, as "YYYY-MM-DD HH:MM")
+void drv_folders_load(void);
 
 // ---- drive_files.c ----
 // One of them as Drive tells of it (big: not many of them at a time)

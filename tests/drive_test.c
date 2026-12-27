@@ -11,6 +11,7 @@
 #include <unistd.h>
 #undef acct
 #include "../src/core/drive.c"
+void drv_folders_load(void);
 #include "../src/core/fold.h"
 #include "../src/core/lists.h"
 #include "../src/core/vault.h"
@@ -189,6 +190,7 @@ typedef struct {
   char edited[40];
 } Dev;
 #define VITA "ux0:data/vault"
+#define STATE_STEP "_app/cache/drive/step"
 static Dev dev[4] = {{.root = VITA}, {.root = "ux0:data/vault two"}, {.root = "ux0:data/vault three"}, {.root = "ux0:data/vault four"}};
 static const uint8_t *key_of(const Dev *d) { return d->has_key ? d->key : NULL; }
 static void path_in(const Dev *d, const char *rel, char *o, size_t cap) { snprintf(o, cap, "%s/%s", d->root, rel); }
@@ -268,7 +270,12 @@ static LvHost host = {NULL, it_holds, it_flushes, it_steps, it_has_room, it_hear
 static const char *vaults = "Lewd Vault", *in = "Lewd%20Vault"; // (its folder in Drive; the same for an address)
 static void vaults_are(int locked) { vaults = locked ? "Lewd Vault (encrypted)" : "Lewd Vault"; in = locked ? "Lewd%20Vault%20(encrypted)" : "Lewd%20Vault"; }
 static void drive_ended(void) { if (worker_started) pthread_join(worker, NULL); worker_started = 0; }
-static void begin(Dev *d, int flags) { host.u = on_host = d; d->edited[0] = 0; drive_host = &host; drive_sync(d->root, vaults, flags, key_of(d)); }
+static int one_vita; // (these vaults are on one Vita. Else each is on one of its own, that knows nothing of the others)
+static void begin(Dev *d, int flags) {
+  if (!one_vita) { remove(DIRP "/folders.txt"); drv_folders_load(); }
+  host.u = on_host = d; d->edited[0] = 0; drive_host = &host;
+  drive_sync(d->root, vaults, flags, key_of(d));
+}
 static int sync_ends(void) { while (drive.state == DRV_SYNCING) usleep(300); drive_ended(); if (talk) printf("  %s: %s\n", on_host->root, drive.message); return drive.state == DRV_DONE; }
 static int sync_with(Dev *d, int flags) { begin(d, flags); return sync_ends(); }
 static double sync_it(Dev *d) { // (it's to go through: how long it took, in seconds)
@@ -497,7 +504,7 @@ static void p_basics(void) {
   int n = same_both(a);
   CHECK(n == 61, "%d files", n);
   did(0, n, 0, 0, 0);
-  says("Done: 61 down");
+  says("Done: 8 new here");
   CHECK(open_it(a) && a->v.n == 8 && a->v.items[0].path && lv_views_of(&a->v, &a->v.items[0]) > 0, "%d items", a->v.n);
 
   test = "nothing new";
@@ -1552,7 +1559,184 @@ static void p_days(void) { // (LV_AT: the first; LV_EACH: how many)
 }
 
 typedef struct { const char *name; void (*f)(void); } Part;
-static const Part parts[] = {{"basics", p_basics}, {"wrong", p_wrong}, {"locked", p_locked}, {"sense", p_sense}, {"memory", p_memory}, {"card", p_card}, {"power", p_power}, {"days", p_days}};
+// ---- the key, and signing in with it ----
+#define ID "123-standin.apps.googleusercontent.com"
+#define SECRET "GOCSPX-not-a-key"
+static void p_key(void) {
+  static const struct { const char *text, *why; } F[] = {
+    {ID "\n" SECRET, NULL}, {SECRET "  " ID, NULL}, {"\xEF\xBB\xBF" ID "\r\n" SECRET "\r\n\r\n", NULL}, {ID "\nabcdefghijklmnopqrstuvwx", NULL},
+    {"Client ID: " ID "\nClient secret: " SECRET, NULL}, {"client_id=" ID ", client_secret=" SECRET, "There's no Client ID"},
+    {"{\"installed\":{\"client_id\":\"" ID "\",\"project_id\":\"a-project-with-a-long-name\",\"auth_uri\":\"https://accounts.google.com/o/oauth2/auth\","
+     "\"token_uri\":\"https://oauth2.googleapis.com/token\",\"client_secret\":\"" SECRET "\"}}", NULL},
+    {"", "There's no Client ID"}, {"  \n", "There's no Client ID"}, {SECRET, "There's no Client ID"}, {ID, "The Client secret is missing"}, {ID "\n" ID, "The Client secret is missing"},
+    {"{\"installed\":{\"client_id\":\"" ID "\",\"project_id\":\"a-project-with-a-long-name\"}}", "The Client secret is missing"},
+    {".apps.googleusercontent.com " SECRET, "There's no Client ID"},
+  };
+  for (int k = 0; k < (int)(sizeof F / sizeof *F); k++) {
+    test = F[k].text;
+    memset(&acct, 0, sizeof acct);
+    const char *why = drive_key_from(F[k].text);
+    CHECK(F[k].why ? why && !strncmp(why, F[k].why, strlen(F[k].why)) && !drive_has_key() : !why && !strcmp(acct.id, ID) && strlen(acct.secret) >= strlen(SECRET), "%s: \"%s\", \"%s\"", why ? why : "taken", acct.id, acct.secret);
+  }
+  test = "one put on the card by hand";
+  memset(&acct, 0, sizeof acct);
+  remove(DIRP "/account.txt");
+  put_file("ux0:data", "LWDV00001/google.txt", 0, 0, 0);
+  drive_load();
+  CHECK(!drive_has_key() && strstr(drive.message, "google.txt: There's no Client ID"), "%s", drive.message);
+  FILE *f = fopen("ux0:data/LWDV00001/google.txt", "w");
+  if (f) { fputs(ID "\n" SECRET "\n", f); fclose(f); }
+  drive_load();
+  CHECK(drive_has_key() && !drive_signed_in(), "%s", drive.message);
+
+  test = "signing in";
+  char code[32], url[128], said[300];
+  int left, seen = 0, st;
+  drive_sign_in();
+  while ((st = drive_sign_is(code, url, &left, said)) == DRV_SYNCING || st == DRV_CODE) {
+    if (st == DRV_CODE) { seen++; CHECK(!strcmp(code, "WXYZ-ABCD") && !strcmp(url, "https://www.google.com/device") && left > 0 && left <= 1800, "\"%s\" at \"%s\", %d s", code, url, left); }
+    else CHECK(!code[0] && !url[0] && !left, "a code before there's one: \"%s\"", code);
+    usleep(200);
+  }
+  drive_ended();
+  CHECK(st == DRV_DONE && seen && drive_signed_in() && !code[0], "%s", said);
+  memset(&acct, 0, sizeof acct);
+  drive_load();
+  CHECK(drive_signed_in() && !strcmp(drive_key_id(), ID), "it isn't kept");
+  test = "the same key with a new secret";
+  CHECK(!drive_key_from(ID " GOCSPX-another-one") && drive_signed_in() && !strcmp(acct.secret, "GOCSPX-another-one"), "signed out by it");
+  test = "another key";
+  CHECK(!drive_key_from("456-another.apps.googleusercontent.com " SECRET) && !drive_signed_in(), "signed in still");
+  test = "a key that Google doesn't know";
+  drive_sign_in();
+  while (drive.state == DRV_SYNCING || drive.state == DRV_CODE) usleep(200);
+  drive_ended();
+  CHECK(drive.state == DRV_FAILED && !drive_signed_in(), "%s", drive.message);
+  says("Google doesn't know this key: check the Client ID");
+  CHECK(!drive_key_from(ID "\n" SECRET), "it isn't taken");
+  snprintf(acct.refresh, sizeof acct.refresh, "rt-1");
+  test = "while a sync is running";
+  begin(&dev[0], DRIVE_MAKE);
+  const char *why = drive_key_from("456-another.apps.googleusercontent.com " SECRET);
+  CHECK((why && strstr(why, "A sync is running")) || drive.state != DRV_SYNCING, "%s", why ? why : "taken");
+  CHECK(sync_ends() && (!why || drive_signed_in()), "%s", drive.message);
+}
+
+// ---- syncs that come by themselves, and which vault a folder goes with ----
+static void step_older(const Dev *d, int secs) { // (its last whole sync was that much earlier)
+  char p[300], *t = slurp(d->root, STATE_STEP, NULL);
+  long long at = 0;
+  CHECK(t && sscanf(t, "step 1 %lld", &at) == 1, "there's no %s", STATE_STEP);
+  if (!t) return;
+  path_in(d, STATE_STEP, p, sizeof p);
+  FILE *f = fopen(p, "wb");
+  if (f) { fprintf(f, "step 1 %lld%s", at - secs, strchr(t, '\n')); fclose(f); }
+  free(t);
+}
+static int just_looks(Dev *d) { // (it finds that there's nothing new, with one question)
+  char *was = there_now();
+  quiet();
+  const int ok = sync_with(d, DRIVE_AUTO) && drive.idle == 1 && drive.quiet;
+  const char *s = ask("stats");
+  const int one = stat_of(s, "asked") <= 2 && !stat_of(s, "put") && !stat_of(s, "get") && !stat_of(s, "folder");
+  if (!ok || !one) fprintf(stderr, "drive: %s: %s (idle %d)\n%s", test, drive.message, drive.idle, s);
+  return ok && one && same_there(was);
+}
+static int syncs(Dev *d) { return sync_with(d, DRIVE_AUTO) && !drive.idle && !drive.failed; } // (there's something: it's done)
+static void p_auto(void) {
+  Dev *a = &dev[0], *b = &dev[1], *c = &dev[2];
+  char root[600], at[20], *s;
+  test = "one that was never synced";
+  make_vault(c, NULL);
+  for (int g = 11; g <= 13; g++) save_one(c, g, 2500, "Photos");
+  s = there_now();
+  CHECK(!sync_with(c, DRIVE_AUTO) && drive.idle == 2 && same_there(s), "%s", drive.message);
+  test = "nothing new";
+  sync_it(a);
+  for (int g = 1; g <= 5; g++) save_one(a, g, 2000 + 10 * (size_t)g, g % 2 ? "Photos" : "Clips");
+  sync_it(a); sync_it(b);
+  const int n = a->v.n;
+  CHECK(just_looks(a) && just_looks(b), "more than a look");
+  shut(a);
+  CHECK(just_looks(a), "more than a look, with the vault closed");
+  test = "one saved here";
+  save_one(a, 6, 3000, "Photos");
+  CHECK(syncs(a) && drive.gave[0] == 1 && !drive.got[0], "%s", drive.message);
+  CHECK(just_looks(a), "again");
+  test = "and it comes to the other device";
+  CHECK(syncs(b) && drive.got[0] == 1 && !drive.gave[0], "%s", drive.message);
+  has_own(b, 6);
+  CHECK(just_looks(b), "again");
+  test = "a detail changed here";
+  set_it(a, 2, "tags", "by itself");
+  CHECK(syncs(a) && drive.gave[1] == 1, "%s", drive.message);
+  CHECK(syncs(b) && drive.got[1] == 1 && !strcmp(b->v.items[of_g(b, 2)].tags, "by itself"), "%s", drive.message);
+  test = "one deleted there";
+  let_go(b, 3);
+  sync_it(b);
+  CHECK(syncs(a) && drive.got[2] == 1 && of_g(a, 3) < 0, "%s", drive.message);
+  CHECK(just_looks(a) && just_looks(b), "again");
+  test = "one looked at"; // (that isn't worth it by itself: with the next one, or after an hour)
+  see_it(a, 1);
+  CHECK(just_looks(a), "at once");
+  step_older(a, 3700);
+  CHECK(syncs(a), "%s", drive.message);
+  CHECK(just_looks(a), "again");
+  CHECK(syncs(b) && seen_it(b, 1) == seen_it(a, 1), "%lld times, not %lld", seen_it(b, 1), seen_it(a, 1));
+  test = "a file put into the folder by hand"; // (no list tells of it: with the next whole one)
+  tell("a page", 6, "add?name=Heap/page.txt");
+  CHECK(just_looks(a), "it's been noticed");
+  step_older(a, 6 * 3600 + 60);
+  CHECK(syncs(a) && drive.down == 1 && is_file(a->root, "Heap/page.txt"), "%s", drive.message);
+  CHECK(just_looks(a), "again");
+  test = "the clock was put back";
+  step_older(a, -7200);
+  CHECK(syncs(a) && just_looks(a), "%s", drive.message);
+  test = "no way through";
+  ask("fault?on=all&what=500&n=99999");
+  CHECK(!sync_with(a, DRIVE_AUTO) && !drive.idle && !drive.ask, "%s", drive.message);
+  ask("calm");
+  CHECK(just_looks(a), "what it knew is gone");
+  test = "cut off half-way"; // (then a look isn't enough)
+  save_one(a, 7, 3000, "Photos");
+  wifi_ms = 1000000000; ask_n = 0; wifi_at = 6;
+  sync_with(a, DRIVE_AUTO);
+  wifi_at = 0; wifi_back = 0;
+  CHECK(!is_file(a->root, STATE_STEP), "it takes itself for whole");
+  CHECK(syncs(a) && just_looks(a), "%s", drive.message);
+  sync_it(b);
+  test = "the folder was deleted in Drive"; // (it isn't filled again by itself)
+  ask("folder?name=Lewd%%20Vault&gone=1");
+  CHECK(!sync_with(a, DRIVE_AUTO) && drive.idle == 2, "%s", drive.message);
+  says("There's no \xe2\x80\x9cLewd Vault\xe2\x80\x9d folder");
+  CHECK(open_it(a) && a->v.n == n + 1 && !strstr(ask("folders"), " Lewd Vault\n"), "%d items", a->v.n);
+  sync_it(a);
+  same_both(a);
+  CHECK(just_looks(a), "again");
+
+  test = "another vault of this Vita's";
+  one_vita = 1;
+  sync_it(a);
+  CHECK(drive_goes_with("Lewd Vault", root, sizeof root, at) && !strcmp(root, a->root) && strlen(at) == 16, "it goes with \"%s\", \"%s\"", root, at);
+  CHECK(!drive_goes_with("Lewd Vault (encrypted)", root, sizeof root, at) && !root[0], "that one goes with \"%s\"", root);
+  drv_folders_load(); // (the app started again)
+  s = there_now();
+  CHECK(!sync_with(c, DRIVE_MAKE) && drive.ask == 3, "%s (%d)", drive.message, drive.ask);
+  says("goes with the vault \xe2\x80\x9cvault\xe2\x80\x9d");
+  CHECK(same_there(s) && open_it(c) && c->v.n == 3, "something's been done");
+  CHECK(!sync_with(c, DRIVE_AUTO) && drive.idle == 2 && !drive.ask, "%s", drive.message);
+  CHECK(sync_with(c, DRIVE_MAKE | DRIVE_SURE) && !drive.ask, "%s", drive.message);
+  CHECK(c->v.n == n + 4 && drive_goes_with("Lewd Vault", root, sizeof root, at) && !strcmp(root, c->root), "%d items; it goes with \"%s\"", c->v.n, root);
+  CHECK(sync_with(a, DRIVE_MAKE) && !drive.ask && a->v.n == n + 4, "%s", drive.message); // (synced before: there's nothing to ask)
+  same_both(a);
+  test = "and once that one is gone";
+  sync_it(c);
+  card_empty(c);
+  make_vault(&dev[3], NULL);
+  CHECK(sync_with(&dev[3], DRIVE_MAKE) && !drive.ask, "%s", drive.message);
+  one_vita = 0;
+}
+static const Part parts[] = {{"basics", p_basics}, {"key", p_key}, {"auto", p_auto}, {"wrong", p_wrong}, {"locked", p_locked}, {"sense", p_sense}, {"memory", p_memory}, {"card", p_card}, {"power", p_power}, {"days", p_days}};
 int main(int argc, char **argv) {
   if (argc == 2 && !strcmp(argv[1], "list")) { for (int k = 0; k < (int)(sizeof parts / sizeof *parts); k++) puts(parts[k].name); return 0; }
   if (argc < 3) return 2;

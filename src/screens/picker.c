@@ -321,7 +321,7 @@ static void draw_pick(void) {
       text(102, fy + 32, with_alpha(TEXT, a), 17, "From Google Drive");
       pad_badge(40 + dw - 30, fy + 26, 13, PB_SQUARE, a);
     }
-    if (go_drive) { sfx(SFX_OPEN); open_drive(S_PICK); return; }
+    if (go_drive) { open_drive(S_PICK); return; }
     if (go_pc) { born = frame_no > 10 ? frame_no - 10 : 1; find_vaults_soon(1); return; }
     if (go_new) {
       sfx(SFX_SELECT);
@@ -383,7 +383,7 @@ static void draw_pick(void) {
     ob_bubble("save", 70, fy + 24, e, 2, a);
     text(98, fy + 30, with_alpha(TEXT, a), 16, "From Google Drive");
     pad_badge(40 + dw - 28, fy + 24, 12, PB_SQUARE, a);
-    if (go) { sfx(SFX_OPEN); open_drive(S_PICK); }
+    if (go) open_drive(S_PICK);
   }
   #undef PK_IN
 }

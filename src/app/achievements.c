@@ -436,6 +436,7 @@ static void close_vault(void) {
   picks_clear(); selecting = 0;
 }
 static int decoy_session; // (opened with the decoy PIN: nothing about the lock, or which vault, changes)
+static int drive_here(void) { return drive_signed_in() && !decoy_session; } // (nor is it told that there's another one, in Google Drive)
 static int is_drive_vault(const char *root); // (livearea.c)
 static void open_start_vault(void);
 static void la_update_stats(void);

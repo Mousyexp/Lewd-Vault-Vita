@@ -249,9 +249,18 @@ static void ev_notice(const char *ic, unsigned col, const char *fmt, ...) {
 // (each frame: what changed, said)
 static void ev_watch(void) {
   static int was_drive = -1;
-  int ds = drive.state;
-  if (was_drive >= 0 && ds != was_drive && !drive.signing) {
-    if (ds == DRV_SYNCING) ev_notice("refresh", ACC, "Google Drive: syncing\u2026");
+  int ds = flag_get(drive.state);
+  if (decoy_session) { was_drive = ds; return; }
+  if (was_drive >= 0 && ds != was_drive && !drive.signing && screen != S_DRIVE) { // (its page says it itself)
+    if (drive.quiet) { // (one that came by itself: only what's worth knowing)
+      const int in_ = drive.got[0], out = drive.got[2];
+      if (ds == DRV_DONE && in_ && out) ev_notice("cloud", ACC, "From Google Drive: %d new, %d deleted", in_, out);
+      else if (ds == DRV_DONE && in_) ev_notice("cloud", ACC, "From Google Drive: %d new", in_);
+      else if (ds == DRV_DONE && out) ev_notice("cloud", ACC, "Deleted on another device: %d", out);
+      else if (ds == DRV_FAILED && drive.ask) ev_notice("info", ACC2, "Google Drive needs an answer (Settings)");
+      else if (ds == DRV_FAILED && !drive_signed_in()) ev_notice("info", ACC2, "Google Drive: sign in again (Settings)");
+    }
+    else if (ds == DRV_SYNCING) ev_notice("refresh", ACC, "Google Drive: syncing\u2026");
     else if (ds == DRV_DONE) ev_notice("refresh", ACC, "Google Drive: in step");
     else if (ds == DRV_FAILED) ev_notice("xmark", ACC2, "Google Drive: the sync didn't finish");
   }

@@ -18,6 +18,7 @@ typedef struct {
   int panic; // (three fingers tapped together: the calculator, at once)
 } Input;
 static Input in;
+static unsigned still_frames; // (since anything was last pressed, touched or still gliding)
 static void in_none(void) { in.pressed = 0; in.tap = 0; in.touching = 0; in.flicked = 0; in.ly = 0; in.lx = 0; in.tcount = 0; in.dbl = 0; in.drag_dx = in.drag_dy = 0; in.bdx = in.bdy = 0; } // (something else has the input this frame)
 
 // ---------- fingers on the screen ----------

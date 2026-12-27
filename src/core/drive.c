@@ -34,7 +34,7 @@ char drv_files[200] = "https://www.googleapis.com/drive/v3/files", drv_upload[20
 
 DriveStatus drive;
 volatile int drive_side_busy;
-static struct { char id[160], secret[80], refresh[300], last[40]; } acct;
+static struct { char id[160], secret[80], refresh[300], last[40]; long long since; } acct; // (since: when it was signed in)
 static char token[2100];
 static uint64_t token_until;
 volatile int drv_cancel;
@@ -54,6 +54,21 @@ void drv_text(char *to, size_t cap, const char *f, ...) {
   vsnprintf(to, cap, f, a);
   pthread_mutex_unlock(&txmx);
   va_end(a);
+}
+int drive_sign_is(char code[32], char url[128], int *left, char message[300]) {
+  pthread_mutex_lock(&txmx); // (all_new: nothing's emptied under it)
+  const int st = flag_get(drive.state);
+  code[0] = url[0] = 0;
+  *left = 0;
+  if (st == DRV_CODE) {
+    memcpy(code, drive.user_code, sizeof drive.user_code);
+    memcpy(url, drive.url, sizeof drive.url);
+    const uint64_t now = drv_now();
+    *left = drive.code_until > now ? (int)((drive.code_until - now) / 1000000) : 0;
+  }
+  memcpy(message, drive.message, sizeof drive.message);
+  pthread_mutex_unlock(&txmx);
+  return st;
 }
 int drive_said(char message[300], char file[200]) {
   if (pthread_mutex_trylock(&txmx) != 0) return 0; // (never waited for: the next frame has it)
@@ -95,7 +110,7 @@ static void save_account(void) {
   sceIoMkdir(DIRP, 0777);
   FILE *f = fopen(DIRP "/account.txt.part", "w");
   if (!f) return;
-  fprintf(f, "%s\n%s\n%s\n%s\n", acct.id, acct.secret, acct.refresh, acct.last);
+  fprintf(f, "%s\n%s\n%s\n%s\n%lld\n", acct.id, acct.secret, acct.refresh, acct.last, acct.since);
   int ok = !ferror(f);
   ok &= fclose(f) == 0;
   if (ok) drv_put_over(DIRP "/account.txt.part", DIRP "/account.txt"); else sceIoRemove(DIRP "/account.txt.part");
@@ -121,6 +136,7 @@ void drive_load(void) {
     }
   }
 #endif
+  drv_folders_load();
   drv_put_mend(DIRP "/account.txt.part", DIRP "/account.txt");
   FILE *f = fopen(DIRP "/account.txt", "r");
   if (f) {
@@ -128,28 +144,55 @@ void drive_load(void) {
     line(f, acct.secret, sizeof acct.secret);
     line(f, acct.refresh, sizeof acct.refresh);
     line(f, acct.last, sizeof acct.last);
+    char t[32];
+    line(f, t, sizeof t);
+    acct.since = atoll(t);
     fclose(f);
   }
-  // (or a key put on the card by hand: ux0:data/LWDV00001/google.txt, the Client ID then the secret)
+  // (or a key put on the card by hand: ux0:data/LWDV00001/google.txt, its two words or the file that Google offers)
   if (!acct.id[0] && (f = fopen("ux0:data/LWDV00001/google.txt", "r"))) {
-    line(f, acct.id, sizeof acct.id);
-    line(f, acct.secret, sizeof acct.secret);
+    char t[4000];
+    t[fread(t, 1, sizeof t - 1, f)] = 0;
     fclose(f);
-    if (acct.id[0]) save_account();
+    const char *why = drive_key_from(t);
+    if (why) drv_say("google.txt: %s", why);
   }
 }
 int drive_has_key(void) { return acct.id[0] != 0; }
 int drive_signed_in(void) { return acct.refresh[0] != 0; }
 const char *drive_key_id(void) { return acct.id; }
 const char *drive_last_sync(void) { return acct.last; }
-void drive_set_key(const char *id, const char *secret) {
+#define ID_END ".apps.googleusercontent.com"
+int drive_key_like(const char *id) {
+  const size_t n = strlen(id), e = sizeof ID_END - 1;
+  return n > e + 8 && n < sizeof acct.id && !strcasecmp(id + n - e, ID_END) && strspn(id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == n;
+}
+// (Its words, whatever stands round them: a list of two, Google's file, or one copied with its label. The ID's known by its end, the
+//  secret by its beginning or its name; an old secret begins with nothing special: it's the other one of two)
+const char *drive_key_from(const char *text) {
+  static const char ROUND[] = " \t\r\n\"',;<>\xEF\xBB\xBF";
+  char w[200], name[40] = "", id[sizeof acct.id] = "", secret[sizeof acct.secret] = "", other[sizeof acct.secret] = "";
+  for (const char *p = text; *(p += strspn(p, ROUND)); ) {
+    const size_t n = strcspn(p, ROUND);
+    snprintf(w, sizeof w, "%.*s", n < sizeof w ? (int)n : 0, p); // (longer than any key: none)
+    p += n;
+    if (drive_key_like(w)) snprintf(id, sizeof id, "%s", w);
+    else if (n < sizeof secret && (!strncmp(w, "GOCSPX-", 7) || (!strcmp(name, "client_secret") && n >= 8))) snprintf(secret, sizeof secret, "%s", w);
+    else if (n < sizeof other && n >= 20) snprintf(other, sizeof other, "%s", w);
+    if (strspn(w, ":={}[]") != strlen(w)) snprintf(name, sizeof name, "%.39s", w);
+  }
+  if (!secret[0] && !strchr(text, '{')) strcpy(secret, other);
+  if (!id[0]) return "There's no Client ID in it: that ends with " ID_END;
+  if (!secret[0]) return "The Client secret is missing: Google shows it beside the Client ID";
+  if (drive.state == DRV_SYNCING && !drive.signing) return "A sync is running: stop it first";
   pthread_mutex_lock(&amx);
-  if (strcmp(acct.id, id)) acct.refresh[0] = 0; // (another key: signed out)
-  snprintf(acct.id, sizeof acct.id, "%s", id);
-  snprintf(acct.secret, sizeof acct.secret, "%s", secret);
+  if (strcmp(acct.id, id)) { acct.refresh[0] = 0; acct.since = 0; } // (another key: signed out)
+  strcpy(acct.id, id);
+  strcpy(acct.secret, secret);
   token[0] = 0;
   save_account();
   pthread_mutex_unlock(&amx);
+  return NULL;
 }
 void drive_cancel(void) { drv_cancel = 1; }
 int drive_stopping(void) { return drv_cancel; }
@@ -261,10 +304,12 @@ int drv_refresh(const char **why) {
     }
     if (!strcmp(err, "invalid_grant")) {
       pthread_mutex_lock(&amx);
+      const long long old = (long long)time(NULL) - acct.since;
+      *why = acct.since && old > 6 * 86400 + 72000 && old < 9 * 86400 ? SIGNED_OUT_WEEK : SIGNED_OUT;
       acct.refresh[0] = 0;
+      acct.since = 0;
       save_account();
       pthread_mutex_unlock(&amx);
-      *why = SIGNED_OUT;
       return -1;
     }
     if (!strcmp(err, "invalid_client") || !strcmp(err, "deleted_client") || !strcmp(err, "unauthorized_client")) { *why = NO_KEY; return -1; }
@@ -325,8 +370,11 @@ static void *sign_in_main(void *arg) {
   (void)arg;
   http_ready();
   const char *why = NULL;
-  char form[600] = "";
-  form_add(form, sizeof form, "client_id", acct.id);
+  char form[600] = "", id[sizeof acct.id], secret[sizeof acct.secret];
+  pthread_mutex_lock(&amx); // (another one may be put in meanwhile)
+  strcpy(id, acct.id); strcpy(secret, acct.secret);
+  pthread_mutex_unlock(&amx);
+  form_add(form, sizeof form, "client_id", id);
   form_add(form, sizeof form, "scope", SCOPE);
   Json j;
   uint8_t *raw = NULL;
@@ -357,8 +405,8 @@ static void *sign_in_main(void *arg) {
     for (int k = 0; k < (int)(every * 10) && !drv_cancel; k++) sceKernelDelayThread(100000);
     if (drv_cancel) break;
     char f2[1200] = "";
-    form_add(f2, sizeof f2, "client_id", acct.id);
-    form_add(f2, sizeof f2, "client_secret", acct.secret);
+    form_add(f2, sizeof f2, "client_id", id);
+    form_add(f2, sizeof f2, "client_secret", secret);
     form_add(f2, sizeof f2, "device_code", device);
     form_add(f2, sizeof f2, "grant_type", "urn:ietf:params:oauth:grant-type:device_code");
     raw = NULL;
@@ -375,9 +423,11 @@ static void *sign_in_main(void *arg) {
     if (rt[0] && scope[0] && !strstr(scope, "drive.file")) { drv_say("The files weren't allowed on the phone: try again, and tick the box"); drv_now_is(DRV_FAILED); return NULL; }
     if (rt[0]) {
       pthread_mutex_lock(&amx);
+      if (strcmp(id, acct.id)) { pthread_mutex_unlock(&amx); drv_cancel = 1; break; }
       snprintf(acct.refresh, sizeof acct.refresh, "%s", rt);
       snprintf(token, sizeof token, "%s", at);
       token_until = drv_now() + (uint64_t)((alife > 120 ? alife - 60 : 60) * 1000000.0);
+      acct.since = (long long)time(NULL);
       save_account();
       pthread_mutex_unlock(&amx);
       drv_say("Signed in to Google Drive");
@@ -426,15 +476,17 @@ void drive_sign_in(void) {
   if (start_worker(sign_in_main, NULL) != 0) { drv_say("The sign-in couldn't start"); drv_now_is(DRV_FAILED); }
 }
 static char gone[400]; // (the sign-in that's over, for Google)
+static void out_noted(void) { pthread_mutex_lock(&amx); save_account(); pthread_mutex_unlock(&amx); }
 static void *sign_out_main(void *arg) {
   (void)arg;
-  http_ready();
+  out_noted();
+  // (Google forgets the sign-in too; with no network it lapses by itself)
   static const char *const hs[] = {"Content-Type: application/x-www-form-urlencoded", NULL};
   LvReq rq = {.method = "POST", .headers = hs, .body = gone, .body_len = strlen(gone)};
   uint8_t *o = NULL;
   size_t n;
   const char *why;
-  lv_http_req(drv_http, REVOKE_URL, &rq, &o, &n, 65536, &drv_cancel, &why);
+  if (gone[0]) { http_ready(); lv_http_req(drv_http, REVOKE_URL, &rq, &o, &n, 65536, &drv_cancel, &why); }
   free(o);
   memset(gone, 0, sizeof gone);
   __sync_synchronize();
@@ -448,12 +500,14 @@ void drive_sign_out(void) {
   if (acct.refresh[0]) form_add(gone, sizeof gone, "token", acct.refresh);
   acct.refresh[0] = 0;
   acct.last[0] = 0;
+  acct.since = 0;
   token[0] = 0;
-  save_account();
   pthread_mutex_unlock(&amx);
-  // (Google forgets the sign-in too, asked on a thread; with no network it lapses by itself)
-  if (gone[0]) { drive_side_busy = 1; if (start_worker(sign_out_main, NULL) != 0) drive_side_busy = 0; }
+  drive_side_busy = 1;
+  if (start_worker(sign_out_main, NULL) != 0) { out_noted(); drive_side_busy = 0; }
   drv_say("Signed out of Google Drive");
+  drive.ask = 0;
+  drv_now_is(DRV_IDLE);
 }
 
 // ---------- the Vita's own files in Drive: "Lewd Vault (Vita)" (not in the vault's folder) ----------
@@ -578,24 +632,29 @@ static void *sync_main(void *arg) {
   drv_sync();
   return NULL;
 }
-void drive_sync(const char *root, const char *folder, int flags, const uint8_t *key) {
-  if (drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy) return;
+int drive_sync(const char *root, const char *folder, int flags, const uint8_t *key) {
+  if (drive.state == DRV_CODE || drive.state == DRV_SYNCING || drive_side_busy) return -1;
   all_new();
   snprintf(drv_sync_root, sizeof drv_sync_root, "%s", root);
   snprintf(drv_sync_folder, sizeof drv_sync_folder, "%s", folder);
   drv_sync_flags = flags;
+  drive.quiet = (flags & DRIVE_AUTO) != 0;
   drv_sync_has_key = key != NULL;
   if (key) memcpy(drv_sync_key, key, sizeof drv_sync_key);
   drv_now_is(DRV_SYNCING);
   drv_say("Starting…");
   if (start_worker(sync_main, NULL) != 0) { drv_say("The sync couldn't start"); drv_now_is(DRV_FAILED); }
+  return 0;
 }
-void drv_synced_at(void) { // (now)
+void drv_clock(char at[20]) {
   const time_t t = time(NULL);
   struct tm l;
-  char at[sizeof acct.last];
   lv_local_tm(t, &l);
-  strftime(at, sizeof at, "%Y-%m-%d %H:%M", &l);
+  strftime(at, 20, "%Y-%m-%d %H:%M", &l);
+}
+void drv_synced_at(void) { // (now)
+  char at[20];
+  drv_clock(at);
   pthread_mutex_lock(&amx);
   snprintf(acct.last, sizeof acct.last, "%s", at);
   save_account();

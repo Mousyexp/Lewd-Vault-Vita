@@ -45,6 +45,7 @@ static struct {
   int owl;     // opened between midnight and five once (Night owl)
   int bsetup;  // the Browser's first-start window (default sources and order) done
   char bclip[48], bep[48], bcomic[48]; // the default Clips, Episodes and Comics sources, by name
+  int dauto;   // Google Drive: the vault syncs by itself (synced.c)
 } cfg = {"", 0, 0, 5, 0, 100, 1, 15, 2, "", "", 0, 0, 70, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 330, 65, 100, 0, 0, 0, 0, 0, 0, 0, 0};
 static int glow_v2; // (the config had glowv: its glow is the new one's)
 static int site_v2; // (the config had sitev: its site is counted with the sites added 2026-12 (custom_sites_load))
@@ -105,6 +106,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
     else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
     else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) != 0;
+    else if (!strcmp(line, "dauto")) cfg.dauto = atoi(eq) != 0;
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
     else if (!strcmp(line, "oneprev")) cfg.oneprev = atoi(eq) != 0;
     else if (!strcmp(line, "cspread")) { cfg.cspread = atoi(eq); if (cfg.cspread < 0 || cfg.cspread > 2) cfg.cspread = 0; }
@@ -164,7 +166,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags);
-  mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
+  mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
   for (int k = 0; k < LD_N; k++) mf_printf(&f, "%d:%d%s", cfg.load_n[k], (int)(cfg.load_ms[k] * 100 + 0.5f), k < LD_N - 1 ? "," : "\n");

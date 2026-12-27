@@ -471,7 +471,7 @@ static void fav_lay(void) {
 static void draw_favs(void) {
   fav_take();
   if (!favs_loaded) favs_load();
-  if (!page_behind) { static unsigned last_in; if (fresh(&last_in) && drive_signed_in() && lv_net_online() && saver_idle()) drive_favs_sync(); } // (opened: Drive's asked)
+  if (!page_behind) { static unsigned last_in; if (fresh(&last_in) && drive_here() && lv_net_online() && saver_idle()) drive_favs_sync(); } // (opened: Drive's asked)
   // (the background: the frame is cleared to it already)
   static Cards cards; static int cards_tab = -1;
   fav_lay();
@@ -568,7 +568,7 @@ static void draw_favs(void) {
       if (hit(segx + t * tw2, 6, tw2, 48)) to_tab = t;
     }
     // with Drive (signed in): the button left of the tabs, or SELECT
-    if (drive_signed_in()) {
+    if (drive_here()) {
       const int sx = segx - 54, busy = drive_favs_state == 1;
       GROUP(0, 0, sink(key_of(1, sx, 6), touch_on(sx, 6, 44, 48)), sx + 22, 30, 1);
       rrect(sx, 10, 44, 40, 20, SURF2);

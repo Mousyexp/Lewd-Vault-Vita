@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Google Drive · Lewd Vault</title>
+<link rel="icon" href="/icon.png">
+<meta name="theme-color" content="#1c0a15"><meta name="referrer" content="no-referrer">
+<style>
+/*page.css*/
+main{max-width:720px}
+#steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+#steps li{display:grid;grid-template-columns:34px 1fr auto;gap:4px 14px;align-items:center;padding:14px 16px;border-radius:18px;background:rgba(0,0,0,.2);
+ box-shadow:0 0 0 1px rgba(255,255,255,.06);transition:box-shadow .25s,background .25s}
+#steps li.now{background:rgba(255,127,174,.1);box-shadow:0 0 0 2px rgba(255,127,174,.6)}
+#steps i{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:800 15px system-ui,sans-serif;background:rgba(255,255,255,.1);transition:background .25s,color .25s}
+#steps li.now i{background:var(--acc);color:#2a0c1c}
+#steps li.did i{background:var(--ok);color:#0c2a1a}
+#steps b{font-size:15.5px}
+#steps p{margin:2px 0 0;color:var(--dim);font-size:13.5px}
+#steps em,.lead em{font-style:normal;font-weight:700;color:var(--text)}
+a.btn{text-decoration:none}
+#steps a{white-space:nowrap}
+.field{display:grid;gap:6px;margin:0 0 12px;font-size:13px;color:var(--dim)}
+.field input{width:100%;padding:12px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.3);color:var(--text);font:14px ui-monospace,Consolas,monospace;outline:none}
+.field input:focus{border-color:var(--acc)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.code{margin:6px 0 14px;font:800 40px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.08em;color:#fff;word-break:break-all;user-select:all}
+.big{font-size:22px;font-weight:800}
+.wait{display:inline-block;width:18px;height:18px;margin-right:8px;vertical-align:-3px;border-radius:50%;border:3px solid rgba(255,255,255,.18);border-top-color:var(--acc);animation:turn .8s linear infinite}
+@keyframes turn{to{transform:rotate(360deg)}}
+[hidden]{display:none!important}
+@media (max-width:560px){#steps li{grid-template-columns:34px 1fr}#steps a{grid-column:2;justify-self:start;margin-top:6px}}
+</style></head><body><main>
+<header>
+ <svg viewBox="0 0 24 24"><defs><linearGradient id="h" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffc2da"/><stop offset="1" stop-color="#e2457f"/></linearGradient></defs><path fill="url(#h)" d="M12 21s-7.5-4.6-9.6-9.1C.9 8.6 3 5 6.5 5c2.1 0 3.6 1.2 4.4 2.6h2.2C13.9 6.2 15.4 5 17.5 5 21 5 23.1 8.6 21.6 11.9 19.5 16.4 12 21 12 21z"/></svg>
+ <div><h1>Lewd Vault</h1><div class="sub">PS VITA · GOOGLE DRIVE</div></div>
+ <span class="chip" id="chip"><i></i><span>Connected to the Vita</span></span>
+</header>
+
+<section class="card" id="how">
+ <h2>A key of your own</h2>
+ <p class="lead">Google wants to see one before an app may use your Drive. It's free, you make it once, and it's kept on your Vita only. It lets nobody else into your Drive.</p>
+ <p class="lead">Do you sync with Lewd Vault on a PC already? Then pick <em>the same Google Cloud project</em> in every step and skip what's there. A key only sees the files of its own project.</p>
+ <ol id="steps">
+  <li><i>1</i><div><b>Make a project</b><p>Any name will do. No bank card is needed.</p></div><a class="btn ghost" href="https://console.cloud.google.com/projectcreate">Open</a></li>
+  <li><i>2</i><div><b>Turn on the Google Drive API</b><p>Your project's name should be at the top. Press <em>Enable</em>.</p></div><a class="btn ghost" href="https://console.cloud.google.com/apis/library/drive.googleapis.com">Open</a></li>
+  <li><i>3</i><div><b>Fill in the app's details</b><p><em>Get started</em>: any name, your e-mail address, and <em>External</em> as the audience.</p></div><a class="btn ghost" href="https://console.cloud.google.com/auth/overview">Open</a></li>
+  <li><i>4</i><div><b>Publish it</b><p>Press <em>Publish app</em>. Without this, Google signs the Vita out every 7 days.</p></div><a class="btn ghost" href="https://console.cloud.google.com/auth/audience">Open</a></li>
+  <li><i>5</i><div><b>Make the key</b><p><em>Create client</em>, type <em>TVs and Limited Input devices</em>, <em>Create</em>. Google shows the secret only then: copy both, or download the file.</p></div><a class="btn ghost" href="https://console.cloud.google.com/auth/clients">Open</a></li>
+ </ol>
+</section>
+
+<section class="card" id="put">
+ <h2>Put it on the Vita</h2>
+ <p class="lead">Paste both, or choose the file you downloaded from Google.</p>
+ <label class="field">Client ID<input id="id" placeholder="123456789-abc….apps.googleusercontent.com" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+ <label class="field">Client secret<input id="secret" placeholder="GOCSPX-…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+ <div class="pair" id="pair" style="margin-bottom:12px" hidden><span class="msg">The code on the Vita's screen</span><input id="code" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="off"></div>
+ <div class="row"><button class="btn" id="save">Save and sign in</button><label class="btn ghost" id="pick">Choose the file<input type="file" id="file" accept=".json,.txt,application/json"></label><span class="msg" id="msg"></span></div>
+</section>
+
+<section class="card" id="sign" hidden></section>
+</main>
+<div id="gone"><div><h2>The Vita stopped answering</h2><p class="lead">Open Google Drive on the Vita again and scan the code there once more. What you've filled in stays here.</p><button class="btn" onclick="location.reload()">Reload</button></div></div>
+<script>
+const $=id=>document.getElementById(id),kept=(k,v)=>{try{if(v===undefined)return sessionStorage.getItem(k)||'';v===null?sessionStorage.removeItem(k):sessionStorage.setItem(k,v)}catch(e){return ''}};
+// (a phone may throw this page away while Google's is open: what's been done and filled in is kept for when it's back)
+const li=[...document.querySelectorAll('#steps li')];let did=+kept('did')||0;
+const mark=()=>li.forEach((x,k)=>{x.className=k<did?'did':k==did?'now':'';x.querySelector('i').textContent=k<did?'✓':k+1});
+li.forEach((x,k)=>{const a=x.querySelector('a');a.target='_blank';a.rel='noopener noreferrer';a.onclick=()=>{if(did<=k){did=k+1;kept('did',did);setTimeout(mark,400)}}});mark();
+// the key: its two words, wherever they stand in what's pasted
+const ID=/[\w.-]{8,}\.apps\.googleusercontent\.com/i,SEC=/GOCSPX-[\w-]+/,said=(t,no)=>{$('msg').className=no?'msg no':'msg';$('msg').textContent=t||''};
+const spread=t=>{let i=(t.match(ID)||[])[0],s=(t.match(SEC)||[])[0];try{const j=JSON.parse(t),o=j.installed||j.web||j;i=o.client_id||i;s=o.client_secret||s}catch(e){}
+ if(i)$('id').value=i;if(s)$('secret').value=s;keep();return i&&s};
+const keep=()=>{kept('id',$('id').value);kept('secret',$('secret').value)};
+$('id').value=kept('id');$('secret').value=kept('secret');
+let had={id:$('id').value,secret:$('secret').value};
+for(const f of ['id','secret'])$(f).oninput=()=>{const v=$(f).value.trim(),other=f=='id'?SEC:ID;said();
+ if(/\s/.test(v)&&(ID.test(v)||SEC.test(v)))spread(v);else if(other.test(v)&&!(f=='id'?ID:SEC).test(v)){$(f=='id'?'secret':'id').value=v;$(f).value=had[f];$(f).focus()}
+ had={id:$('id').value,secret:$('secret').value};keep()};
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;if(f.size>20000)return said("That isn't the file from Google",1);
+ f.text().then(t=>spread(t)?said('Read from '+f.name):said("There's no key in that file",1))};
+// the code on the screen shows that it's you: it comes with the QR code
+let code=(new URLSearchParams(location.search).get('code')||'').replace(/\D/g,'');
+$('pair').hidden=code.length==6;$('code').oninput=()=>{code=$('code').value.replace(/\D/g,'')};
+const wrong=t=>{code='';$('pair').hidden=false;$('code').value='';$('code').focus();said(t,1)};
+$('save').onclick=async()=>{const id=$('id').value.trim(),s=$('secret').value.trim();
+ if(!ID.test(id)){said("That's no Client ID: it ends with .apps.googleusercontent.com",1);return $('id').focus()}
+ if(s.length<8){said('The Client secret is missing',1);return $('secret').focus()}
+ if(code.length!=6)return wrong("Type the 6 digits that are on the Vita's screen");
+ $('save').disabled=true;said('Saving…');
+ const r=await fetch('/drive/key?code='+code,{method:'POST',body:id+'\n'+s}).then(async r=>({st:r.status,t:await r.text()})).catch(()=>({st:0,t:'The Vita stopped answering'}));
+ $('save').disabled=false;
+ if(r.st==403)return wrong(r.t);if(r.st!=200)return said(r.t,1);
+ said();kept('secret',null);follow()};
+// how the sign-in goes
+let going=0,shown='',until=0;
+const card=(k,h)=>{if(shown==k)return;shown=k;$('sign').hidden=false;$('sign').innerHTML=h;$('sign').scrollIntoView({behavior:'smooth',block:'center'})};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const follow=()=>{if(!going){going=1;kept('going',1);shown='';look()}};
+const copy=t=>{const x=document.createElement('textarea');x.value=t;x.style.cssText='position:fixed;top:0;opacity:0';document.body.append(x);x.select();try{document.execCommand('copy')}catch(e){}x.remove()};
+async function look(){
+ const j=await fetch('/drive/state?code='+code,{cache:'no-store'}).then(r=>r.status==403?{wrong:1}:r.json()).catch(()=>null);
+ if(j&&j.wrong){going=0;$('sign').hidden=true;return wrong("The Vita has another code by now: type the one that's on its screen")}
+ if(j)step(j);
+ if(going)setTimeout(look,1000)}
+const step=j=>{
+ for(const c of [$('how'),$('put')])c.hidden=j.at=='code'||j.at=='in';
+ if(j.at=='asking')card('asking','<p class="big"><span class="wait"></span>The Vita is asking Google…</p>');
+ else if(j.at=='code'){until=Date.now()+j.left*1000;
+  card('code'+j.code,'<h2>One last step: let the Vita in</h2><p class="lead">Copy this code, paste it on Google’s page, choose your account and press <em>Allow</em>. If Google shows a box for the files, leave it ticked.</p><div class="code">'+esc(j.code)+'</div>'+
+   '<div class="row"><a class="btn" id="go" target="_blank" rel="noopener noreferrer" href="'+esc(/^https:\/\/[\w.-]*google\.com\//.test(j.url)?j.url:'https://www.google.com/device')+'">Copy it and open Google</a><span class="msg" id="left"></span></div>');
+  $('go').onclick=()=>copy(j.code);const s=Math.max(0,Math.round((until-Date.now())/1000));$('left').textContent='The code lasts '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+ else if(j.at=='in'){going=0;for(const k of ['id','secret','did','going'])kept(k,null);card('in','<p class="big">✓ The Vita is signed in to Google Drive</p><p class="lead">Go on there. You can close this page.</p>')}
+ else{going=0;kept('going',null);card('no'+Date.now(),'<h2>That didn’t work</h2><p class="lead">'+esc(j.say||'The sign-in stopped')+'</p><button class="btn" id="again">Try again</button>');
+  $('again').onclick=()=>fetch('/drive/again?code='+code,{method:'POST'}).then(r=>r.status==403?r.text().then(wrong):(shown='',follow())).catch(()=>{})}};
+// (thrown away and opened anew meanwhile: on with it)
+if(code.length==6)fetch('/drive/state?code='+code,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&(j.at=='asking'||j.at=='code'||(j.at=='in'&&kept('going'))))follow()}).catch(()=>{});
+// the Vita sees this page as connected while it asks every 2.5 s; leaving it says goodbye
+let miss=0;
+const hello=()=>fetch('/hello',{cache:'no-store'}).then(r=>r.json()).then(()=>{miss=0;$('chip').className='chip';$('chip').lastChild.textContent='Connected to the Vita';$('gone').className=''})
+ .catch(()=>{if(++miss>=2){$('chip').className='chip off';$('chip').lastChild.textContent='Not answering';if(miss>=3&&!shown.startsWith('in'))$('gone').className='on'}});
+hello();setInterval(hello,2500);
+addEventListener('pagehide',()=>navigator.sendBeacon('/bye',''));
+</script></body></html>

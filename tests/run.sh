@@ -126,15 +126,24 @@ else
   echo "net, stream, drive: skipped (no python3 or libcurl here)"
 fi
 rm -rf "$sdk"
-# The Wi-Fi page (tools/wifi_page.html) in Chromium against a stand-in for the Vita's server: needs
-# python3, node and Playwright with its Chromium (skipped, and said, without them)
+# The two pages the Vita serves over Wi-Fi (tools/wifi_page.html, drive_page.html, as tools/embed-wifi-page.py puts them into
+# the app) in Chromium against a stand-in for its server: needs python3, node and Playwright with its Chromium (skipped,
+# and said, without them)
 pw=$(node -e 'try{console.log(require.resolve("playwright"))}catch{try{console.log(require("path").join(require("child_process").execSync("npm root -g").toString().trim(),"playwright","index.js"))}catch{}}' 2>/dev/null)
 if command -v python3 >/dev/null && [ -n "$pw" ] && [ -f "$pw" ]; then
-  d=$(mktemp -d); port=$((20000 + $$ % 20000))
-  python3 tests/wifi/stand_in.py tools/wifi_page.html $port "$d" & srv=$!
-  sleep 1
-  r=0; node tests/wifi/page_test.mjs "$pw" "http://127.0.0.1:$port/" "$d" || r=$?
-  kill $srv; rm -rf "$d"; [ $r = 0 ]
+  python3 tools/embed-wifi-page.py --check
+  d=$(mktemp -d); port=$((20000 + $$ % 20000)); r=0; run=
+  for t in page:wifi_page key:drive_page; do
+    ( mkdir "$d/${t%:*}"
+      python3 tools/embed-wifi-page.py ${t#*:}.html >"$d/${t%:*}.html"
+      python3 tests/wifi/stand_in.py "$d/${t%:*}.html" $port "$d/${t%:*}" & srv=$!
+      sleep 1; r=0
+      node tests/wifi/${t%:*}_test.mjs "$pw" "http://127.0.0.1:$port/" "$d/${t%:*}" || r=$?
+      kill $srv; exit $r ) & run="$run $!"
+    port=$((port + 1))
+  done
+  for p in $run; do wait $p || r=1; done
+  rm -rf "$d"; [ $r = 0 ]
 else
-  echo "wifi page: skipped (no python3, node or Playwright here)"
+  echo "wifi pages: skipped (no python3, node or Playwright here)"
 fi

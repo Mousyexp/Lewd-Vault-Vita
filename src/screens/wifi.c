@@ -9,7 +9,9 @@
 // takes the same code to show the vault's items and download them. Without the code nothing of the
 // vault can be read; ten wrong codes and none is taken until the screen opens again. While a browser
 // has the page open (it asks every 2.5 s, and says goodbye when it's left) the screen says what's
-// connected. Compiled inside main.c.
+// connected.
+// Google Drive's key comes the same way (drive_ui.c): then the server has only that page (wf_drive), and
+// tells nothing of the vault. Compiled inside main.c.
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <unistd.h>
@@ -21,6 +23,8 @@
 
 #define WF_PORT 8080
 #define WF_TMP DATA "/incoming.part"
+enum { WF_ALL, WF_KEY }; // (what it's there for: the transfer; Google Drive's key)
+static int wf_for;
 static volatile int wf_run;
 static int wf_started;
 static volatile int wf_ended; // (its thread has nothing left to do: joining it waits for nothing)
@@ -40,7 +44,9 @@ static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
 static volatile int wf_key_set[CV_N];
 
-#include "wifi_page.h" // (the page a phone or PC opens: tools/wifi_page.html)
+static volatile int wf_drive_key; // (Drive's key has come and is kept: the drawing thread signs in with it)
+
+#include "wifi_page.h" // (the pages a phone or PC opens: tools/wifi_page.html, tools/drive_page.html)
 // (who has the page open: its last call, and what it is, from its browser's User-Agent)
 static volatile uint64_t wf_peer_at;
 static char wf_peer[32];
@@ -523,7 +529,66 @@ static int wf_serve_one(int c, char **at, size_t cap) {
   wf_answer(c, method, path, len, body, body_n);
   return wf_conn[wf_place(c)].keep;
 }
+static void wf_icon(int c) {
+  static char *ico; static int ico_n; // (the bubble's icon, read once)
+  if (!ico) {
+    FILE *f = fopen("app0:sce_sys/icon0.png", "rb");
+    if (f) {
+      char *t = malloc(64 * 1024);
+      int n = t ? (int)fread(t, 1, 64 * 1024, f) : 0;
+      fclose(f);
+      if (n > 0) { ico_n = n; ico = t; } else free(t);
+    }
+  }
+  if (ico) wf_reply(c, 200, "image/png", ico, (size_t)ico_n); else wf_text(c, 404, "No icon");
+}
+// (a short body, all of it, as text. 0: it's too long, or it was cut off)
+static int wf_words_in(int c, long long len, const char *body, size_t body_n, char *t, size_t cap) {
+  size_t n = body_n < cap - 1 ? body_n : cap - 1;
+  if (len < 0 || len >= (long long)cap) { wf_drop_body(c, len - (long long)body_n); return 0; }
+  memcpy(t, body, n);
+  while ((long long)n < len && wf_run) { const int r = recv(c, t + n, (size_t)len - n, 0); if (r <= 0) return 0; n += (size_t)r; }
+  t[n] = 0;
+  return (long long)n >= len;
+}
+static const char *wf_wrong(void) { return wf_bad >= 10 ? "Too many wrong codes: open the page on the Vita again" : "Wrong code"; }
+// Google Drive's key, from a phone or a PC: its page, the key, and how the sign-in goes that begins with it
+static void wf_drive(int c, const char *method, const char *path, long long len, const char *body, size_t body_n) {
+  const int get = !strcmp(method, "GET");
+  if (get && (!strcmp(path, "/") || !strncmp(path, "/?", 2))) wf_reply(c, 200, "text/html; charset=utf-8", WF_KEY_PAGE, sizeof WF_KEY_PAGE - 1);
+  else if (get && !strcmp(path, "/hello")) wf_reply(c, 200, "application/json; charset=utf-8", "{}", 2);
+  else if (get && !strcmp(path, "/icon.png")) wf_icon(c);
+  else if (!strcmp(path, "/bye")) { wf_peer_at = 0; wf_text(c, 200, "bye"); }
+  else if (strncmp(path, "/drive/", 7)) { wf_drop_body(c, len - (long long)body_n); wf_text(c, 404, "Nothing here"); }
+  else if (!wf_paired(path)) { wf_drop_body(c, len - (long long)body_n); wf_text(c, 403, wf_wrong()); }
+  else if (get && !strncmp(path, "/drive/state?", 13)) {
+    char code[32], url[128], message[300], n[40];
+    int left;
+    const int st = wf_drive_key ? DRV_SYNCING : drive_sign_is(code, url, &left, message);
+    WfBuf b = {0};
+    wf_bstr(&b, "{\"at\":");
+    wf_json(&b, st == DRV_SYNCING ? "asking" : st == DRV_CODE ? "code" : drive_signed_in() ? "in" : "no");
+    if (st == DRV_CODE) {
+      wf_bstr(&b, ",\"code\":"); wf_json(&b, code);
+      wf_bstr(&b, ",\"url\":"); wf_json(&b, url);
+      snprintf(n, sizeof n, ",\"left\":%d", left);
+      wf_bstr(&b, n);
+    } else if (st != DRV_SYNCING) { wf_bstr(&b, ",\"say\":"); wf_json(&b, message); }
+    wf_bstr(&b, "}");
+    wf_reply_json(c, &b);
+  }
+  else if (!get && !strncmp(path, "/drive/key?", 11)) {
+    char t[4096];
+    const char *why = wf_words_in(c, len, body, body_n, t, sizeof t) ? drive_key_from(t) : "That's no key from Google";
+    memset(t, 0, sizeof t);
+    if (!why) { wf_paired_n++; flag_set(wf_drive_key, 1); }
+    wf_text(c, why ? 400 : 200, why ? why : "Saved");
+  }
+  else if (!get && !strncmp(path, "/drive/again?", 13)) { wf_drop_body(c, len - (long long)body_n); flag_set(wf_drive_key, 1); wf_text(c, 200, "Again"); }
+  else { wf_drop_body(c, len - (long long)body_n); wf_text(c, 404, "Nothing here"); }
+}
 static void wf_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n) {
+  if (wf_for == WF_KEY) { wf_drive(c, method, path, len, body, body_n); return; }
 #ifdef LV_TESTKIT
   // (the test kit's reports: a list, and each one to download; only names in the reports folder)
   if (!strcmp(method, "GET") && (!strcmp(path, "/reports") || !strcmp(path, "/reports/"))) {
@@ -591,19 +656,7 @@ static void wf_answer(int c, const char *method, const char *path, long long len
                             "\"background_color\":\"#1c0a15\",\"theme_color\":\"#1c0a15\",\"icons\":[{\"src\":\"/icon.png\",\"sizes\":\"128x128\",\"type\":\"image/png\"}]}";
     wf_reply(c, 200, "application/manifest+json", M, sizeof M - 1);
   }
-  else if (!strcmp(method, "GET") && !strcmp(path, "/icon.png")) {
-    static char *ico; static int ico_n; // (the bubble's icon, read once)
-    if (!ico) {
-      FILE *f = fopen("app0:sce_sys/icon0.png", "rb");
-      if (f) {
-        char *t = malloc(64 * 1024);
-        int n = t ? (int)fread(t, 1, 64 * 1024, f) : 0;
-        fclose(f);
-        if (n > 0) { ico_n = n; ico = t; } else free(t);
-      }
-    }
-    if (ico) wf_reply(c, 200, "image/png", ico, (size_t)ico_n); else wf_text(c, 404, "No icon");
-  }
+  else if (!strcmp(method, "GET") && !strcmp(path, "/icon.png")) wf_icon(c);
   else if (!strcmp(path, "/bye")) { wf_peer_at = 0; wf_text(c, 200, "bye"); } // (the page was closed or left)
   else if (!strcmp(method, "POST") && !strncmp(path, "/upload?", 8)) wf_upload(c, path, len, body, body_n);
   else if (!strcmp(method, "GET") && !strncmp(path, "/upload-at?", 11)) { // (how much of a piece-by-piece upload is here)
@@ -693,7 +746,7 @@ static void *wf_main(void *arg) {
     return NULL;
   }
   // (found by the desktop app: it asks the network "LVVITA?" on UDP 8081, the Vita answers with its port)
-  int u = socket(AF_INET, SOCK_DGRAM, 0);
+  int u = wf_for == WF_ALL ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
   if (u >= 0) {
     struct sockaddr_in ua;
     memset(&ua, 0, sizeof ua);
@@ -757,10 +810,12 @@ static void *wf_main(void *arg) {
   return NULL;
 }
 
-static void wf_start(void) {
+static void wf_start(int what) {
   if (wf_run || (wf_started && !wf_ended)) return; // (left and opened again at once: when the last one's done, a moment)
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
-  undo_commit(); // (a delete held for its Undo: made now. The PC would see the items gone, not told they're deleted, and send them again)
+  wf_for = what;
+  wf_drive_key = 0;
+  if (what == WF_ALL) undo_commit(); // (a delete held for its Undo: made now. The PC would see the items gone, not told they're deleted, and send them again)
   lv_net_base(); // (the rest on the worker that fetches)
   SceNetCtlInfo info;
   memset(&info, 0, sizeof info);
@@ -825,6 +880,68 @@ static void wf_take(void) {
   if (vault.n > before) library_grew(before);
 }
 
+// ---------- the pieces of both its screens (the transfer's, and Google Drive's for its key) ----------
+// (a phone or PC with the page open: said once as it comes and goes, and a pill at the top right while it's there. 1: it is)
+static char wf_who[32];
+static int wf_guest(void) {
+  static int was;
+  const uint64_t at = wf_peer_at, now = sceKernelGetProcessTimeWide();
+  const int on = wf_run && at && (now - at < 7000000ull || wf_busy);
+  if (on) { pthread_mutex_lock(&wfmx); snprintf(wf_who, sizeof wf_who, "%s", wf_peer); pthread_mutex_unlock(&wfmx); }
+  if (!wf_run) was = 0; // (a new visit starts quiet)
+  if (on != was) {
+    char m[64];
+    snprintf(m, sizeof m, on ? "%s connected" : "%s left the page", wf_who);
+    sfx(on ? SFX_OPEN : SFX_BACK);
+    say(m);
+    was = on;
+  }
+  const float e = follow_from(key_of(51, 1, 1), 0, on, 0.26f); // (it comes in from the side, and goes the same way)
+  if (e > 0 && wf_who[0]) {
+    char m[64];
+    snprintf(m, sizeof m, "%s is connected", wf_who);
+    int pw = text_w(15, m) + 44, px = W - 20 - pw;
+    const float g = 0.5f + 0.5f * wave(0.048f, 0);
+    GROUP((1 - e) * (pw + 24), 0, 1, 0, 0, cv_01(e * 1.5f));
+    rrect_round(px, 44, pw, 32, 16, RGBA(255, 255, 255, 26));
+    sheen(px, 44, pw, 32, 16, 0, 0.6f, 32);
+    { SOFT(1); circle(px + 14, 60, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)))); }
+    circle(px + 14, 60, 3, RGBA(111, 227, 167, 255));
+    text(px + 26, 65, TEXT, 15, m);
+  }
+  return on;
+}
+// (the code to scan, on a glass card, coming up)
+static void wf_scan_card(const char *what, unsigned at) {
+  GROUP(0, 0, 0.88f + 0.12f * cv_back(run(at, 24)), 178, 250, cv_out3(run(at, 18)));
+  ob_glass(20, 92, 316, 316, 24, 255);
+  draw_qr(what, 28, 100, 300);
+}
+// (the address: a pill of the accent, a light breathing round it)
+static void wf_address(const char *url, float x, float y) {
+  const int uw = text_w(28, url) + 40;
+  const float g = 0.5f + 0.5f * wave(0.038f, 0);
+  glow_box(x, y, uw, 44, 22, 12, with_alpha(ACC, (int)(60 + 60 * g)));
+  rrect_round(x, y, uw, 44, 22, ACC);
+  sheen(x, y, uw, 44, 22, 0, 0.6f, 80);
+  text((int)x + 20, (int)y + 32, RGBA(20, 12, 16, 255), 28, url);
+}
+// (the code it asks for: a label, and its digits in two groups on a small glass pill)
+static void wf_code_pill(const char *label, float x, float y, unsigned at) {
+  char pc[16];
+  snprintf(pc, sizeof pc, "%.3s %.3s", wf_code, wf_code + 3);
+  const int pw = text_w(22, pc) + 28, tx = (int)x + 30 + text_w(15, label) + 12;
+  icon("key", x + 10, y + 16, ACC);
+  text((int)x + 30, (int)y + 22, DIM, 15, label);
+  rrect_round(tx, y, pw, 32, 16, RGBA(255, 255, 255, 30));
+  code_text(at, tx + 14, y + 24, TEXT, 22, pc);
+}
+static int wf_offline(void) { // (no Wi-Fi: asked once a second, not every frame)
+  static int online = 1; static unsigned seen;
+  if (fresh(&seen) || every(60)) online = lv_net_online();
+  return !online && !wf_ip[0];
+}
+
 static void draw_wifi(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
   static unsigned seen, born;
@@ -834,65 +951,23 @@ static void draw_wifi(void) {
   { const float e = WF_IN(0); GROUP((e - 1) * 20, 0, 1, 0, 0, e); page_title2(30, 66, "Wi-Fi Transfer", 1, 4, 0, 255); } // (a heart on each i)
   char last[sizeof wf_last];
   wf_words(last, sizeof last, wf_last);
-  if (!wf_run && !last[0]) wf_start();
-  { // (a phone or PC with the page open: said once as it comes and goes, and a pill at the top right while it's there)
-    static int was;
-    static char who[32];
-    uint64_t at = wf_peer_at, now = sceKernelGetProcessTimeWide();
-    int on = wf_run && at && (now - at < 7000000ull || wf_busy);
-    if (on) { pthread_mutex_lock(&wfmx); snprintf(who, sizeof who, "%s", wf_peer); pthread_mutex_unlock(&wfmx); }
-    if (!wf_run) was = 0; // (a new visit starts quiet)
-    if (on != was) {
-      char m[64];
-      snprintf(m, sizeof m, on ? "%s connected" : "%s left the page", who);
-      sfx(on ? SFX_OPEN : SFX_BACK);
-      say(m);
-      was = on;
-    }
-    const float e = follow_from(key_of(51, 1, 1), 0, on, 0.26f); // (it comes in from the side, and goes the same way)
-    if (e > 0 && who[0]) {
-      const int pa = 255;
-      char m[64];
-      snprintf(m, sizeof m, "%s is connected", who);
-      int pw = text_w(15, m) + 44, px = W - 20 - pw;
-      const float g = 0.5f + 0.5f * wave(0.048f, 0);
-      GROUP((1 - e) * (pw + 24), 0, 1, 0, 0, cv_01(e * 1.5f));
-      rrect_round(px, 44, pw, 32, 16, RGBA(255, 255, 255, 26 * pa / 255));
-      sheen(px, 44, pw, 32, 16, 0, 0.6f, 32 * pa / 255);
-      { SOFT(1); circle(px + 14, 60, 3 + 3 * g, RGBA(111, 227, 167, (int)(70 * (1 - g)) * pa / 255)); }
-      circle(px + 14, 60, 3, RGBA(111, 227, 167, pa));
-      text(px + 26, 65, with_alpha(TEXT, pa), 15, m);
-    }
-  }
+  if (!wf_run && !last[0]) wf_start(WF_ALL);
+  wf_guest();
   char url[64];
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
-  if (qr) { // (the code on a glass card, coming up)
-    const float e = WF_IN(4);
-    GROUP(0, 0, 0.88f + 0.12f * cv_back(run(born + 4, 24)), 178, 250, e);
-    ob_glass(20, 92, 316, 316, 24, 255);
-    draw_qr(url, 28, 100, 300);
-  }
+  if (qr) wf_scan_card(url, born + 4);
   const int x = qr ? 356 : 20, cw = W - x - 20;
   const float e = WF_IN(8), cx = x;
   enum { a = 255 };
   GROUP_AS(card, grp_with((1 - e) * 40, 0, 1, 0, 0, e));
   ob_glass(cx, 92, cw, 316, 24, a);
-  static int online = 1;
-  if (every(60)) online = lv_net_online(); // (once a second, not every frame)
   float lx = cx + 22;
-  if (!online && !wf_ip[0]) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
+  if (wf_offline()) { icon("wifi", lx + 10, 132, with_alpha(ACC2, a)); text((int)lx + 30, 138, with_alpha(ACC2, a), 18, "Not connected: turn on Wi-Fi in the Vita's settings"); }
   else if (!wf_run) text((int)lx, 138, with_alpha(ACC2, a), 18, last[0] ? last : wf_started ? "One moment\u2026" : "It couldn't start");
   else {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
-    { // (the address: a pill of the accent, a light breathing round it)
-      int uw = text_w(28, url) + 40;
-      const float g = 0.5f + 0.5f * wave(0.038f, 0);
-      glow_box(lx, 146, uw, 44, 22, 12, with_alpha(ACC, (int)((60 + 60 * g) * a / 255)));
-      rrect_round(lx, 146, uw, 44, 22, with_alpha(ACC, a));
-      sheen(lx, 146, uw, 44, 22, 0, 0.6f, 80 * a / 255);
-      text((int)lx + 20, 178, RGBA(20, 12, 16, a), 28, url);
-    }
+    wf_address(url, lx, 146);
     text((int)lx, 222, with_alpha(DIM, a), 17, "(or scan the code) and send pictures and videos.");
     char b[200];
     snprintf(b, sizeof b, "They go into “%s”  ·  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
@@ -911,17 +986,7 @@ static void draw_wifi(void) {
       snprintf(b, sizeof b, "Last: %s", last);
       text_fit((int)lx, 300, with_alpha(FAINT, a), 15, b, cw - 44);
     }
-    { // (the pair code for the desktop app: its digits in two groups, on a small glass pill)
-      char pc[16];
-      snprintf(pc, sizeof pc, "%.3s %.3s", wf_code, wf_code + 3);
-      int pw = text_w(22, pc) + 28;
-      icon("key", lx + 10, 352, with_alpha(ACC, a));
-      const char *pl = wf_paired_n ? "Paired · code" : "Pair code · desktop app or Browse";
-      text((int)lx + 30, 358, with_alpha(DIM, a), 15, pl);
-      int tx = (int)lx + 30 + text_w(15, pl) + 12;
-      rrect_round(tx, 336, pw, 32, 16, RGBA(255, 255, 255, 30 * a / 255));
-      code_text(born + 16, tx + 14, 360, TEXT, 22, pc);
-    }
+    wf_code_pill(wf_paired_n ? "Paired · code" : "Pair code · desktop app or Browse", lx, 336, born + 16);
     icon("lock", lx + 10, 388, with_alpha(FAINT, a));
     text_fit((int)lx + 30, 394, with_alpha(FAINT, a), 14, "Only with this code can the vault be read. The Vita stays awake.", cw - 60);
   }

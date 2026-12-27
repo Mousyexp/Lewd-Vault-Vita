@@ -299,7 +299,7 @@ static void draw_settings(void) {
     {"Interface sounds", v4, "The Vita's own clicks and chimes"},
     {"Double tap in the full view", cfg.dbltap ? "Heart" : "Zoom", "Zooms in, or gives it a heart"},
     {"Behind pictures", cfg.glow == 1 ? "Glow" : cfg.glow == 2 ? "Its colour" : cfg.glow == 3 ? "Its colour, fading" : "Black", "In the full view: black, the picture's colours glowing, or its main colour (\u2190\u2192)"},
-    {"Google Drive", drive_signed_in() ? "Signed in" : "", "Keep this vault in step with your PC's, both ways"},
+    {"Google Drive", !drive_here() ? "" : cfg.dauto ? "Syncs by itself" : "Signed in", "Keep this vault in step with your PC's, both ways"},
     {"Wi-Fi transfer", "", "Send pictures and videos from a phone or PC on the same Wi-Fi"},
     {"Lock with a PIN", !pin.on || decoy_session ? "Off" : pin.on_wake ? "On, and when it wakes" : "On, when it starts", pin.on ? "✕ a new PIN · ←→ when · □ turns it off" : "A PIN pad before anything shows"},
     {"Decoy PIN", vd, pin.on ? "Another PIN that opens a harmless vault (←→ which, □ off)" : "Needs the PIN lock on"},
@@ -341,7 +341,7 @@ static void draw_settings(void) {
   //  the others' in grey, just saying what it is)
   int changed[ST_N] = {0};
   changed[ST_SEARCH] = query[0] != 0; changed[ST_VOL] = cfg.volume != 100; changed[ST_SOUNDS] = cfg.sounds != 70;
-  changed[ST_DBL] = cfg.dbltap != 0; changed[ST_GLOW] = cfg.glow != 0; changed[ST_DRIVE] = drive_signed_in();
+  changed[ST_DBL] = cfg.dbltap != 0; changed[ST_GLOW] = cfg.glow != 0; changed[ST_DRIVE] = drive_here();
   changed[ST_PIN] = pin.on && !decoy_session; changed[ST_DECOY] = pin.decoy_hash[0] && !decoy_session; changed[ST_COVER] = cfg.hide != 0;
   changed[ST_TLOCK] = (cfg.tlock & 3) != 0; changed[ST_THEME] = cfg.theme != 0; changed[ST_BGS] = cfg.bgstyle != 0;
   changed[ST_SNDPACK] = cfg.sndpack != 0; changed[ST_CONV] = cfg.conv != 0;
@@ -640,7 +640,7 @@ static void draw_settings(void) {
       case ST_DBL: cfg.dbltap = !cfg.dbltap; sfx_toggle(cfg.dbltap); break;
       case ST_GLOW: cfg.glow = (cfg.glow + (d < 0 ? 3 : 1)) % 4; sfx(SFX_TOGGLE); break;
       case ST_SOUNDS: cfg.sounds += d * 10; if (cfg.sounds > 100) cfg.sounds = 0; if (cfg.sounds < 0) cfg.sounds = 100; sfx_volume(cfg.sounds); sfx(SFX_TOGGLE); break;
-      case ST_DRIVE: if (cross) { sfx(SFX_OPEN); open_drive(S_SETTINGS); return; } break;
+      case ST_DRIVE: if (cross) { open_drive(S_SETTINGS); return; } break;
       case ST_PIN:
         if (cross && !ime_open) { ime_number = 1; ime_start(12, "A new PIN (4 to 6 digits)", "", 1); }
         else if (!cross && pin.on) { pin.on_wake = !pin.on_wake; sfx_toggle(pin.on_wake); pin_save(); }

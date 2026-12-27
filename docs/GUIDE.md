@@ -498,8 +498,8 @@ read from outside; after ten wrong codes none is taken until the screen opens ag
 no app: **Browse the vault** on it takes the same code, shows the items as thumbnails (search, a
 category list) and downloads the ones picked. While a phone or PC has the page open, the screen shows
 which (from its browser), and says so when it leaves; leaving the screen stops the server and the page
-says the Vita stopped answering (`src/screens/wifi.c`; the page is `tools/wifi_page.html`, made into
-`src/screens/wifi_page.h` by `tools/embed-wifi-page.py`).
+says the Vita stopped answering (`src/screens/wifi.c`; the page is `tools/wifi_page.html`, and the one for a Google Drive
+key `tools/drive_page.html`, both with `tools/page.css`, made into `src/screens/wifi_page.h` by `tools/embed-wifi-page.py`).
 
 The page sends in 4 MB pieces: a cut connection carries on from what the Vita has (`/upload-at`), and
 up to four browsers are served at once. **Details** set a category, tags, the NSFW level and stars for
@@ -551,9 +551,19 @@ Settings → Google Drive keeps the vault in step with the **Lewd Vault** folder
 Drive (Settings → Storage → Google Drive over the web): both ways, with `src-tauri/src/gdrive.rs`'s
 rules (`src/core/drive_sync.c`). Changes go to the other side; a file is only deleted on one side when the other
 deleted it and it hadn't changed since, and never on a first sync. More than twenty, and more than half of a side:
-it's asked about first. When both sides changed a loose file, the later one to sync keeps Drive's beside its own
-as `<name> (from Drive)`. An Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same
-password. On a Vita with no vault yet, □ in the picker gets one from Drive.
+it's asked about first (Drive keeps what goes in its trash for 30 days, the Vita in the vault's `_trash`). So is
+putting a second vault of this Vita's together with a folder that goes with another one (`drive/folders.txt` says which).
+When both sides changed a loose file, the later one to sync keeps Drive's beside its own as `<name> (from Drive)`. An
+Untraceable vault syncs with **Lewd Vault (encrypted)** and must have the same password. On a Vita with no vault yet, □ in
+the picker gets one from Drive. What didn't go through is listed with its reason, and tried again by the next sync.
+
+**By itself** (a switch there, off at first): the open vault, once it was synced by hand, about 20 seconds after it's
+opened or the Vita woke, two minutes after something in it changed (five after the last one, at the soonest), and every
+20 minutes for what other devices did (`synced_auto` in `src/app/synced.c`). Only while nobody touches anything, nothing
+plays, saves or transfers and Battery saver is off. Mostly it's one question to Drive: are the lists there still the ones
+the last sync left (`nothing_new` in `src/core/drive_sync.c`)? A whole one comes when they aren't, when something changed
+here, and every six hours; new views and places alone wait for an hour. It never answers a question, makes a folder or
+fills an emptied one: it stops until a sync by hand. After a failure it waits 5, 15, then 60 minutes.
 
 **The lists** (`index.csv`, `views.csv`, the two logs, where videos were left) are never copied over one another
 (`src/core/fold.c`): ours, Drive's and what both had after the last sync are put together, row by row and detail by
@@ -571,22 +581,27 @@ that one whose answer got lost isn't there twice. A file that was only renamed o
 a Google that's too busy, is waited out for ten minutes. A file it replaces steps aside until the new one is in its place.
 Its transfers make way for a video being watched. Folders more than eleven deep are left alone.
 
-**Signing in** is Google's sign-in for TVs: the Vita shows a QR code and a short code; scan it with a
-phone, type the code, allow it. **The key**: the `drive.file` scope only shows a key the files made by
-its own Google Cloud project, so the Vita needs a client in the PC key's project, and Google's device
-sign-in only takes the "TVs and Limited Input devices" type:
+**The key.** No build carries one, so everyone who uses this puts in their own: nobody's limits are shared, and there's
+nothing of anybody's to be copied out of the app. It's free. The Vita's Google Drive page shows a QR code and an address:
+the page behind it (`tools/drive_page.html`, served by the Wi-Fi transfer's server for as long as it's asked for) has the
+steps, takes the key and shows how the sign-in goes. It asks for the six digits on the Vita's screen, which the QR code
+brings along. The steps:
 
-1. [console.cloud.google.com](https://console.cloud.google.com/apis/credentials), the same project as
-   the PC's key: **Clients → Create client → TVs and Limited Input devices**.
-2. Type its Client ID and secret on the Vita once, or put them in `ux0:data/LWDV00001/google.txt`
-   (the ID on the first line, the secret on the second).
+1. [Make a project](https://console.cloud.google.com/projectcreate) in Google Cloud. Who syncs a PC already takes that
+   key's project instead: the `drive.file` scope only shows a key the files made by its own project.
+2. [Turn on the Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
+3. [Fill in the app's details](https://console.cloud.google.com/auth/overview): any name, your address, **External**.
+4. [Publish app](https://console.cloud.google.com/auth/audience). In "Testing" Google signs the Vita out every 7 days.
+5. [Create client](https://console.cloud.google.com/auth/clients), type **TVs and Limited Input devices** (the only one the
+   device sign-in takes). The secret is shown only then: copy both, or download the file.
 
-No build carries a key, so everyone who uses this puts in their own: nobody's limits are shared, and there's
-nothing of anybody's to be copied out of the app.
+Then paste both on that page or choose the file; or type them on the Vita; or put them, or that file's text, in
+`ux0:data/LWDV00001/google.txt` (`drive_key_from` takes any of these). Google deletes a client that isn't used for six
+months. **Signing in** is Google's sign-in for TVs: the Vita, and that page, show a short code; type it at
+google.com/device and allow it.
 
-The key and the sign-in stay in `ux0:data/LWDV00001/drive/`, with each vault's manifest (what each file
-was at the last sync); files a sync deletes on the Vita go to `ux0:data/LWDV00001/drive/trash/`. It
-can be tried without Google: `tests/drive_mock.py` is a stand-in for the parts of Google it uses, and a
+The key and the sign-in stay in `ux0:data/LWDV00001/drive/`, what was in step last in each vault's `_app/cache/drive/`.
+It can be tried without Google: `tests/drive_mock.py` is a stand-in for the parts of Google it uses, and a
 debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its address.
 
 ## What plays
@@ -1045,7 +1060,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
 | `app/netpics.c` | The pages' pictures from the network: two threads, up to six at once, their copies on the card |
 | `app/achievements.c` | Milestones and achievements |
-| `app/icons.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, the tab bar, shared widgets, the anime girls |
+| `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
 | `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the Browser, and any GIF's first frame (gifdec: public domain) |
 | `app/loops.c`, `screens/web_loops.c` | The videos moving on their cards; what's fetched for the Browser's |
@@ -1063,7 +1078,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
-| `screens/wifi.c`, `screens/wifi_sync.c`, `app/synced.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; what a Drive sync brings put into the open vault, a few items a frame; the Google Drive screen; the LiveArea's frames |
+| `screens/wifi.c`, `screens/wifi_sync.c`, `app/synced.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; what a Drive sync brings put into the open vault, a few items a frame, and syncs that come by themselves; the Google Drive screen; the LiveArea's frames |
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |

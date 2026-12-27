@@ -24,6 +24,7 @@ static void undo_commit(void) {
   lv_vault_removed(undo.noted);
   undo_forget();
   vault.index_dirty = 1; // (written without them already, maybe, with something else: again, with the log's word of it)
+  vault_changed();
   index_save_async();
   trash_async(tr);
 }

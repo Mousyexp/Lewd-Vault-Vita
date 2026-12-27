@@ -192,12 +192,60 @@ static void synced_tick(void) {
 }
 static const LvHost DH = {NULL, dh_hold, dh_flush, dh_step, dh_room, dh_news, dh_brought, dh_in_use};
 
-// The vault at root with the folder in Drive (DRIVE_MAKE, DRIVE_SURE, DRIVE_QUIET)
-static void sync_begin(const char *root, const char *folder, int flags) {
-  if (drive.state == DRV_SYNCING || drive.state == DRV_CODE) return;
+// The vault at root with the folder in Drive (DRIVE_MAKE, DRIVE_SURE, DRIVE_AUTO). -1: something else of Drive's is on its way
+static int64_t sync_began;
+static int sync_ran; // (one was begun, and synced_auto hasn't seen its end yet: it may be over in less than a blink)
+static int sync_begin(const char *root, const char *folder, int flags) {
+  if (drive.state == DRV_SYNCING || drive.state == DRV_CODE) return -1;
   snprintf(dh_root, sizeof dh_root, "%s", root);
   drive_host = &DH;
-  drive_sync(root, folder, flags, loaded_vault && !strcmp(vault.root, root) ? lv_key(&vault) : NULL);
+  const int64_t now = sceKernelGetProcessTimeWide();
+  if (drive_sync(root, folder, flags, loaded_vault && !strcmp(vault.root, root) ? lv_key(&vault) : NULL) != 0) return -1;
+  sync_began = now;
+  synced_until = now + 8000000;
+  sync_ran = 1;
+  return 0;
+}
+static const char *drive_folder_of_vault(void) { return vault.untraceable ? "Lewd Vault (encrypted)" : "Lewd Vault"; }
+
+// ---------- by itself ----------
+// (Google Drive's page, off until it's turned on there.) The open vault, once it has been synced by hand: soon after it's opened or the
+// Vita woke, two minutes after something in it was changed, and every 20 minutes besides, for what other devices did. Only
+// while nobody touches anything, nothing plays and nothing else goes over the Wi-Fi. Mostly that's one question to Drive (nothing_new)
+#define AUTO_MIN 60000000ll
+static struct { int64_t due, ended; int fails, off; unsigned of; } aut; // (off: not until it's been synced by hand again; of: the vault it's about)
+static void synced_soon(void) { aut.due = (int64_t)sceKernelGetProcessTimeWide() + AUTO_MIN / 3; }
+static int synced_may(void) { // (nobody's at anything)
+  return still_frames >= 6 * 60 && !undo.tr && !eco_on && !vid && !wv_vid && !slideshow && !lv_video_any() && !lv_stream_busy() && !wf_run && !save_inflight && !msave_on && !conv_on &&
+         drive_favs_state != 1 && drive_favs_state != 2 && screen != S_PIN && screen != S_CALC && screen != S_COVER && screen != S_UNLOCKING && screen != S_PICK && screen != S_TEST &&
+         saver_idle() && online_now();
+}
+static void synced_auto(void) {
+  if (!every(30)) return;
+  const int64_t now = sceKernelGetProcessTimeWide();
+  const int st = flag_get(drive.state);
+  if (st == DRV_SYNCING && !drive.signing) { synced_until = now + 8000000; return; } // (what's written now, and a moment later, came with it)
+  if (sync_ran) { // (one's over)
+    sync_ran = 0;
+    aut.ended = now;
+    if (st == DRV_DONE) {
+      if (changed_at && changed_at < sync_began) changed_at = 0;
+      aut.fails = 0;
+      aut.due = now + 20 * AUTO_MIN;
+      if (!drive.quiet) aut.off = 0;
+    } else {
+      if (drive.quiet && (drive.idle == 2 || drive.ask)) aut.off = 1;
+      aut.due = now + (drive_stopping() || aut.fails > 1 ? 60 : aut.fails ? 15 : 5) * AUTO_MIN;
+      aut.fails++;
+    }
+  }
+  if (!loaded_vault || load_state) return;
+  if (aut.of != vault_no) { memset(&aut, 0, sizeof aut); aut.of = vault_no; changed_at = 0; synced_soon(); } // (another one's open)
+  if (!cfg.dauto || aut.off || decoy_session || !drive_signed_in() || st == DRV_CODE || st == DRV_SYNCING) return;
+  const int64_t after = changed_at + 2 * AUTO_MIN, rest = aut.ended + 5 * AUTO_MIN;
+  if (now < aut.due && !(changed_at && !aut.fails && now > after && now > rest)) return;
+  if (!synced_may()) return;
+  if (sync_begin(vault.root, drive_folder_of_vault(), DRIVE_AUTO) != 0) aut.due = now + AUTO_MIN / 6;
 }
 // What else goes by an item's number (library_shrank, mx held): to[] has where each of n0 is now, -1 gone; NULL: not known
 static void items_moved(const int *to, int n0) {

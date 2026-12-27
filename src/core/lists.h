@@ -43,6 +43,7 @@ enum { LISTS_STOPPED = -1, LISTS_ODD_THERE = -2, LISTS_ODD_HERE = -3, LISTS_BUSY
 int lv_lists_sync(const LvListsDo *d, int send, LvListsDid *did); // (0, or one of those. send 0: Drive's are only taken in. did's to be freed: lv_lists_over)
 void lv_lists_over(LvListsDid *did);
 int lv_lists_had(const char *note); // (this note tells of an index.csv that both had)
+int lv_lists_news(const char *note, char *const ours[LV_LISTS]); // (a bit for each of ours that says something, by this note, that Drive wasn't told of, or isn't known to have been)
 
 // ---- the vault's other files ----
 // What the lists say of one: WANTED: they name it, or it's an item's whose own isn't on either side. OF_ITEM: by its name

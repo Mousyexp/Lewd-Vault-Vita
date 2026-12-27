@@ -332,8 +332,11 @@ static void views_save_async(void) {
   vault_job("views.csv", &j);
 }
 // index.csv, when it has changed (never without its columns)
+static int64_t changed_at, synced_until; // (since when the open vault has something new for Google Drive, 0: nothing. And until when what's written came from there: synced.c)
+static void vault_changed(void) { if (!changed_at) changed_at = sceKernelGetProcessTimeWide(); }
 static void index_save_async(void) {
   if (!loaded_vault || !vault.index_dirty) return;
+  if ((int64_t)sceKernelGetProcessTimeWide() > synced_until) vault_changed();
   // (its rows, a pointer each: the text, ~100 ms for a big vault, made by the writer)
   pthread_mutex_lock(&vmx);
   SaveJob j = {.nrows = vault.n + 1};
@@ -441,6 +444,7 @@ static int vault_join(const LvNew *n, const LvAdded *a) {
   for (int k = 0; k < nsjobs; k++) old |= !strcmp(sjobs[k].name, "index.csv");
   if (!old) rows_drop(root, 0);
   pthread_mutex_unlock(&smx);
+  vault_changed();
   return 0;
 }
 static int no_memory(void) { sfx(SFX_ERROR); say("Not enough memory for that: nothing was changed"); return -1; }
@@ -452,6 +456,6 @@ static int vault_drop(const unsigned char *drop) {
   int n = drop ? lv_vault_remove(&vault, drop, &tr, NULL) : -1;
   pthread_mutex_unlock(&vmx);
   if (n < 0) return no_memory();
-  if (n) { index_save_async(); trash_async(tr); } else free(tr);
+  if (n) { vault_changed(); index_save_async(); trash_async(tr); } else free(tr);
   return n;
 }

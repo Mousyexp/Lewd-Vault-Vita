@@ -17,7 +17,9 @@ typedef struct {
   // the big file on its way: frac of n bytes, after the at that are there already, of all in all (0: none)
   volatile float frac;
   volatile int64_t at, n, all;
-  int ask;                      // (it stopped, as more than half would go. 1: from this Vita, 2: from Drive. DRIVE_SURE: go on)
+  int got[3], gave[3];          // (once it's over, of the vault's items: new, changed, deleted, here and in Drive)
+  int quiet, idle;              // (it came by itself; and there was nothing for it to do: 1 nothing new, 2 this vault isn't one that's synced)
+  int ask;                      // (it stopped: is that meant? More than half would go, 1: from this Vita, 2: from Drive; 3: that folder goes with another vault. DRIVE_SURE: go on)
   char message[300], file[200]; // (the file now. Another thread's while it works: the screen has them from drive_said)
 } DriveStatus;
 extern DriveStatus drive;
@@ -27,12 +29,18 @@ typedef struct { char path[120], why[100]; } DriveFail;
 int drive_fails(DriveFail f[DRIVE_FAILS]);
 // Those two, copied (NULL: not that one). 0: one's being written this very moment, and nothing's copied
 int drive_said(char message[300], char file[200]);
+// How a sign-in goes, for another thread than the screen's: the state; with DRV_CODE the code, its address and how many
+// seconds it's still good for
+int drive_sign_is(char code[32], char url[128], int *left, char message[300]);
 
 int drive_has_key(void);
 int drive_signed_in(void);
 // The "TVs and Limited Input" client of the same Google Cloud project as the PC's key (its files are
 // only seen by the same project). Kept in ux0:data/LWDV00001/drive/account.txt; no build carries one.
-void drive_set_key(const char *id, const char *secret);
+// As it's typed, pasted or put on the card: its Client ID and secret, or the file with both that Google offers. NULL: it's
+// taken (and signed out, if it's another one); else what's wrong with it. It writes to the card: not on the drawing thread
+const char *drive_key_from(const char *text);
+int drive_key_like(const char *id); // (it looks like a Client ID)
 const char *drive_key_id(void);
 void drive_load(void);
 void drive_sign_in(void);  // (a thread: the code, then waits for the phone)
@@ -43,12 +51,13 @@ int drive_stopping(void); // (1: it's been told to: whoever it waits for lets it
 // "Lewd Vault (encrypted)" for an Untraceable vault; Drive's must then have the same password).
 // key: the vault's, NULL without one. While it's open in the app, what the app has to do with it is drive_host's
 enum { DRIVE_MAKE = 1,   // the folder is made in Drive if it isn't there (0: fetching a vault: it must be)
-       DRIVE_SURE = 2,   // the user has said yes to drive.ask: it's all to go
-       DRIVE_QUIET = 4 }; // by itself: it gives up at once when there's no way through
-void drive_sync(const char *root, const char *folder, int flags, const uint8_t *key);
+       DRIVE_SURE = 2,   // the user has said yes to drive.ask
+       DRIVE_AUTO = 4 }; // by itself: only a vault that has been synced before; first it's looked whether there's anything new at all; and it gives up at once when there's no way through
+int drive_sync(const char *root, const char *folder, int flags, const uint8_t *key); // (-1: something else of Drive's is on its way)
 extern const LvHost *drive_host; // (NULL: nothing's ever open)
 extern int (*drive_before)(void); // (the app's: called on the thread that syncs before the card's looked at, for what was still being written. 0: it couldn't be, and there's no sync)
 const char *drive_last_sync(void);
+int drive_goes_with(const char *folder, char *root, size_t cap, char at[20]); // (1: a vault on this Vita is synced with that folder in Drive: which, and when it was last in step)
 // 1 when the vault at root has been synced with Drive from this Vita.
 int drive_has_manifest(const char *root);
 // A finished job's thread joined (its stack given back); called now and then from the main loop.

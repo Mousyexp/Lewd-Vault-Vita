@@ -812,14 +812,16 @@ static size_t on_header(char *p, size_t sz, size_t nm, void *u) {
   }
   return n;
 }
-// (a new connection, before it connects: a receive window of 192 KB (128 KB if that's refused). The
-//  system's small default caps what comes at a window per round trip, so a far-away server sent slower
-//  than the Wi-Fi could take. Only ever more, and the connection goes ahead either way)
+// (a new connection, before it connects: a receive window of 192 KB (128 KB if that's refused), and 128 KB (64 KB) for
+//  what waits to be sent. The system's small default caps what goes over at a window per round trip, so a far-away server
+//  sent slower than the Wi-Fi could take, or got less. Only ever more, and the connection goes ahead either way)
 static int on_sockopt(void *u, curl_socket_t fd, curlsocktype purpose) {
   if (purpose != CURLSOCKTYPE_IPCXN) return CURL_SOCKOPT_OK;
   ((Ask *)u)->fresh = 1;
-  int was = 0, want = 192 * 1024;
-  socklen_t len = sizeof was;
+  int was = 0, want = 192 * 1024, out = 0;
+  socklen_t len = sizeof was, out_len = sizeof out;
+  if (getsockopt(fd, SOL_SOCKET, SO_SNDBUF, &out, &out_len) == 0)
+    for (int k = 128 * 1024; k >= 64 * 1024 && k > out && setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &k, sizeof k) != 0; k /= 2) {}
   if (getsockopt(fd, SOL_SOCKET, SO_RCVBUF, &was, &len) == 0 && was >= want) return CURL_SOCKOPT_OK;
   if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &want, sizeof want) != 0) {
     want = 128 * 1024;

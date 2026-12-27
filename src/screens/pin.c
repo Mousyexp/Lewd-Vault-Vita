@@ -175,6 +175,7 @@ static void pin_finish(void) {
   if (decoy) {
     // the decoy's vault, as if it were the one (wrong tries aren't told: whoever this is)
     decoy_session = 1;
+    if (drive.state == DRV_SYNCING || drive.state == DRV_CODE) drive_cancel(); // (the real one's)
     if (pin.decoy_vault[0] && lv_is_vault(pin.decoy_vault)) { open_vault(pin.decoy_vault); return; }
     screen = S_PICK;
     find_vaults_soon(0);

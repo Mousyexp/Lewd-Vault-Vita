@@ -34,8 +34,8 @@ so order matters there.
   (`tests/buffer_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
   (`tests/fold_test.c`), the downloads against
-  `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the Wi-Fi
-  page in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped,
+  `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the two
+  pages the Vita serves in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped,
   and said.
 - `.github/workflows/screenshots.yml` (run by hand, on any branch with a build) runs that branch's latest
   VPKs in Vita3K: screenshots with the golden vault and a video playing, and the test kit's own video and

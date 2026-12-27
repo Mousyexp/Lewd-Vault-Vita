@@ -405,21 +405,16 @@ static void big_ahead(int i) {
   big_pref_item = i; big_prefetching = 1; ask_big(i); big_prefetching = 0;
 }
 static void ask_fine(Fine *f, int item, int w, int h) { big_fine = f; big_fine_w = w; big_fine_h = h; ask_big(item); big_fine_w = 0; }
-static void drop_textures(void) {
-  vita2d_wait_rendering_done();
+static void drop_textures(void) { // (in the middle of a frame too: what the GPU may still draw from goes a few frames later)
   stage_drop(&big_in.s);
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
   big_pref_item = -1;
   tray_forget(&lib_tray); // (its sheets stay)
-  if (big_tex && !is_view(big_tex)) vita2d_free_texture(big_tex);
+  release_tex(big_tex);
   big_tex = NULL;
   big_item = -1;
-  if (fade_tex && !is_view(fade_tex)) vita2d_free_texture(fade_tex);
+  release_tex(fade_tex);
   fade_tex = NULL;
-  pthread_mutex_lock(&fmx);
-  for (int k = 0; k < npending; k++) vita2d_free_texture(pending_free[k]);
-  npending = 0;
-  pthread_mutex_unlock(&fmx);
 }
 
 // Draws a texture to cover a box (cropped to fill it, like object-fit: cover).

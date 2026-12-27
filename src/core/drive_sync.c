@@ -103,7 +103,7 @@ static int ended(void) { return drv_cancel || R.oom || R.stop || R.unread; }
 static int trouble(const char *why) {
   if (drv_cancel) return 1;
   if (why && !strcmp(why, FULL)) R.full = 1;
-  if (drv_patience <= 0 || !lv_net_online() || (why && (!strcmp(why, SIGNED_OUT) || !strcmp(why, NO_KEY) || !strcmp(why, NOT_ON)))) { R.stop = 1; because(why); }
+  if (drv_patience <= 0 || !lv_net_online() || (why && (!strcmp(why, SIGNED_OUT) || !strcmp(why, SIGNED_OUT_WEEK) || !strcmp(why, NO_KEY) || !strcmp(why, NOT_ON)))) { R.stop = 1; because(why); }
   return R.stop;
 }
 static int ent(const char *path) { // (its place in the table, a new one if there's none. -1: no memory)
@@ -455,6 +455,53 @@ static void state_sweep(int (*out)(const char *name, const char *u), const char 
   SceIoDirent e;
   while (f >= 0 && (memset(&e, 0, sizeof e), sceIoDread(f, &e)) > 0) if (e.d_name[0] != '.' && !SCE_S_ISDIR(e.d_stat.st_mode) && out(e.d_name, u)) { snprintf(p, sizeof p, "%s/%s", d, e.d_name); remove(p); }
   if (f >= 0) sceIoDclose(f);
+}
+// ---------- which vault goes with which folder in Drive ----------
+// (folders.txt, a line each: the folder, the vault's place on this Vita, and when it was last in step. Another vault that has never
+//  been synced isn't put together with that folder unasked)
+#define FOLDERS DIRP "/folders.txt"
+static struct { char folder[80], root[600], at[20]; } goes[4];
+static int ngoes;
+static pthread_mutex_t gomx = PTHREAD_MUTEX_INITIALIZER; // (those two)
+void drv_folders_load(void) { // (once, as the app starts)
+  char ln[720];
+  ngoes = 0;
+  drv_put_mend(FOLDERS ".part", FOLDERS);
+  FILE *f = fopen(FOLDERS, "r");
+  while (f && ngoes < 4 && fgets(ln, sizeof ln, f)) {
+    ln[strcspn(ln, "\r\n")] = 0;
+    char *root = strchr(ln, '\t'), *at = root ? strchr(root + 1, '\t') : NULL;
+    if (!at) continue;
+    *root++ = 0; *at++ = 0;
+    snprintf(goes[ngoes].folder, sizeof goes->folder, "%s", ln);
+    snprintf(goes[ngoes].root, sizeof goes->root, "%s", root);
+    snprintf(goes[ngoes++].at, sizeof goes->at, "%.19s", at);
+  }
+  if (f) fclose(f);
+}
+int drive_goes_with(const char *folder, char *root, size_t cap, char at[20]) {
+  int is = 0;
+  root[0] = at[0] = 0;
+  pthread_mutex_lock(&gomx);
+  for (int k = 0; k < ngoes; k++) if (!strcmp(goes[k].folder, folder)) { is = 1; snprintf(root, cap, "%s", goes[k].root); memcpy(at, goes[k].at, sizeof goes->at); }
+  pthread_mutex_unlock(&gomx);
+  return is;
+}
+static void folder_is_ours(void) { // (in step, now)
+  pthread_mutex_lock(&gomx);
+  int k = 0;
+  while (k < ngoes && strcmp(goes[k].folder, drv_sync_folder)) k++;
+  if (k == 4) k = 0;
+  if (k == ngoes) ngoes++;
+  snprintf(goes[k].folder, sizeof goes->folder, "%s", drv_sync_folder);
+  snprintf(goes[k].root, sizeof goes->root, "%s", R.card.root);
+  drv_clock(goes[k].at);
+  FILE *f = fopen(FOLDERS ".part", "w");
+  int ok = f != NULL;
+  for (int i = 0; ok && i < ngoes; i++) ok = fprintf(f, "%s\t%s\t%s\n", goes[i].folder, goes[i].root, goes[i].at) > 0;
+  pthread_mutex_unlock(&gomx);
+  if (f) ok &= fclose(f) == 0;
+  if (ok) drv_put_over(FOLDERS ".part", FOLDERS); else if (f) remove(FOLDERS ".part");
 }
 static int of_lists(const char *name, const char *u) { (void)u; return !strcmp(name, "note") || ((name[0] == 'l' || name[0] == 'r') && name[2] == '-'); }
 static int is_part(const char *name, const char *u) { (void)u; return strlen(name) == 32 || name[0] == 'p' || (!strncmp(name, "up", 2) && name[2] != 's'); }
@@ -1922,12 +1969,89 @@ static int64_t room_on(const char *root) { // (what's free on that card. -1: not
   memset(&info, 0, sizeof info);
   return sceIoDevctl(dev, 0x3001, NULL, 0, &info, sizeof info) < 0 ? -1 : (int64_t)info.free_size;
 }
+// ---------- is there anything new at all? ----------
+// A sync that comes by itself looks for that first: with one question to Drive, and the five lists read from the card. They say it of
+// all that's done with items, on any device. What they don't tell of (a thumbnail made later, a file put into the folder by
+// hand) comes with the next whole one, after six hours at the latest. When the last whole one was, and what was there then: `step`, a
+// line for each of the lists and resume.json, and one for the resume.json that's here
+static const char *const ASKED[] = {"index.csv", "views.csv", "deleted.csv", "edits.csv", "state.json", "resume.json", "key.check"};
+#define NASKED ((int)(sizeof ASKED / sizeof *ASKED))
+typedef struct { char id[80], dir[80], md5[33]; int seen; } Asked;
+static void step_noted(void) {
+  Text t = {0};
+  add(&t, "step 1 %lld\n", (long long)time(NULL));
+  const int r = here(LV_RESUME), rt = there(LV_RESUME), key = there("_app/key.check");
+  for (int k = 0; k < NASKED; k++) {
+    const Ent *e = k == 5 && rt >= 0 ? &E[rt] : k == 6 && key >= 0 ? &E[key] : NULL;
+    if (k < LV_LISTS) add(&t, "%s\t%s\t%s\n", L[k].id[0] ? L[k].id : "-", is_app(LV_LIST[k]) ? dir_id("_app") : R.root_id, L[k].id[0] ? L[k].md5 : "-");
+    else add(&t, "%s\t%s\t%s\n", e ? e->id : "-", e ? e->dir : "-", e ? e->md5 : "-");
+  }
+  add(&t, "%lld\t%lld\n", r >= 0 && rt >= 0 && E[r].both && !strcmp(E[r].bmd5, E[r].md5) ? (long long)E[r].bsize : -1, r >= 0 ? (long long)E[r].bmtime : 0);
+  if (!t.bad) state_write("step", t.s, t.n);
+  free(t.s);
+}
+static int asked_in(void *u, const DrvFile *f) {
+  Asked *a = u;
+  for (int k = 0; k < NASKED; k++) {
+    if (strcasecmp(f->name, ASKED[k]) || strcmp(f->parent, a[k].dir)) continue;
+    a[k].seen += !strcmp(f->id, a[k].id) && !strncmp(f->md5, a[k].md5, 32) ? 1 : strcmp(f->id, a[k].id) < 0 || !a[k].id[0] ? 100 : 0; // (another one that counts before ours)
+  }
+  return 0;
+}
+static int nothing_new(void) { // (1: there isn't; 0: there is, or it can't be told; -1: no way through, *R.why)
+  char *t = state_read("step"), *p = t;
+  long long when = 0, size = -1, mtime = 0;
+  Asked a[NASKED];
+  memset(a, 0, sizeof a);
+  int ok = t && sscanf(t, "step 1 %lld", &when) == 1;
+  for (int k = 0; ok && k < NASKED; k++) {
+    char id[80], dir[80], md5[33];
+    ok = (p = strchr(p, '\n')) && sscanf(++p, "%79[^\t]\t%79[^\t]\t%32s", id, dir, md5) == 3;
+    if (!ok) break;
+    if (strcmp(dir, "-")) strcpy(a[k].dir, dir);
+    if (strcmp(id, "-")) { strcpy(a[k].id, id); strcpy(a[k].md5, md5); }
+  }
+  ok = ok && (p = strchr(p, '\n')) && sscanf(++p, "%lld\t%lld", &size, &mtime) == 2 && a[0].id[0] && a[0].dir[0] && a[2].dir[0];
+  free(t);
+  const long long ago = (long long)time(NULL) - when;
+  if (!ok || ago < 0 || ago > 6 * 3600) return 0;
+  // (ours. Who has looked at what, and where a video was left, isn't worth all of a sync by itself: once an hour)
+  char *ours[LV_LISTS], *note = state_read("note"), full[700];
+  if (lv_card_ours(&R.card, ours) != 0) { free(note); return 0; }
+  int news = lv_lists_news(note, ours);
+  for (int k = 0; k < LV_LISTS; k++) free(ours[k]);
+  free(note);
+  struct stat st;
+  snprintf(full, sizeof full, "%s/" LV_RESUME, R.card.root);
+  if (stat(full, &st) == 0 && (st.st_size != size || ms_of(&st) != mtime)) news |= 1 << LV_VIEWS;
+  if (news & ~(1 << LV_VIEWS) || (news && ago > 3600)) return 0;
+  if (ended()) return -1;
+  // (Drive's)
+  char q[900];
+  const char *why = NULL;
+  int n = snprintf(q, sizeof q, "('%s' in parents or '%s' in parents", a[0].dir, a[2].dir);
+  if (a[5].dir[0]) n += snprintf(q + n, sizeof q - (size_t)n, " or '%s' in parents", a[5].dir);
+  n += snprintf(q + n, sizeof q - (size_t)n, ") and trashed = false and (");
+  for (int k = 0; k < NASKED; k++) n += snprintf(q + n, sizeof q - (size_t)n, "%sname = '%s'", k ? " or " : "", ASKED[k]);
+  snprintf(q + n, sizeof q - (size_t)n, ")");
+  if (drv_list(q, asked_in, a, &why) != 0) { trouble(why); because(why); return -1; }
+  for (int k = 0; k < NASKED; k++) if (a[k].seen != (a[k].id[0] != 0)) return 0;
+  return 1;
+}
+
 static void part_of(char *t, size_t cap, int n, const char *f) { const size_t k = strlen(t); if (n) { snprintf(t + k, cap - k, "%s", k ? ", " : ""); snprintf(t + strlen(t), cap - strlen(t), f, n); } }
 static void tell(int ok, const LvListsDid *d) {
   char t[240] = "";
+  drive.got[0] = d->added; drive.got[1] = d->changed; drive.got[2] = d->removed;
+  drive.gave[0] = d->t_added; drive.gave[1] = d->t_changed; drive.gave[2] = d->t_removed;
   if (!ok) { drv_say("%s", drv_cancel ? "Sync stopped" : R.why[0] ? R.why : "The sync didn't finish"); return; }
-  part_of(t, sizeof t, drive.up, "%d up"); part_of(t, sizeof t, drive.down, "%d down");
-  part_of(t, sizeof t, drive.here, "%d deleted here"); part_of(t, sizeof t, drive.there, "%d deleted in Drive");
+  // (what became of the items; when it was none of them, how many files went where)
+  part_of(t, sizeof t, d->added, "%d new here"); part_of(t, sizeof t, d->changed, "%d changed here"); part_of(t, sizeof t, d->removed, "%d deleted here");
+  part_of(t, sizeof t, d->t_added, "%d new in Drive"); part_of(t, sizeof t, d->t_changed, "%d changed in Drive"); part_of(t, sizeof t, d->t_removed, "%d deleted in Drive");
+  if (!t[0]) {
+    part_of(t, sizeof t, drive.up, drive.up == 1 ? "%d file up" : "%d files up"); part_of(t, sizeof t, drive.down, drive.down == 1 ? "%d file down" : "%d files down");
+    part_of(t, sizeof t, drive.here + drive.there, drive.here + drive.there == 1 ? "%d file deleted" : "%d files deleted");
+  }
   if (R.no_room) drv_say("%d file%s (%lld MB) didn't fit on the memory card. All else is in step", R.no_room, R.no_room == 1 ? "" : "s", (long long)(R.no_room_n >> 20) + 1);
   else if (drive.failed) { char why[100]; drv_first_failed(why); drv_say("%d file%s didn't go through: %s", drive.failed, drive.failed == 1 ? "" : "s", why); }
   else if (t[0]) drv_say("Done: %s%s", t, drive.conflicts ? ", some kept from both sides" : "");
@@ -2018,6 +2142,16 @@ static int whole(LvListsDid *did) { // (0, or -1 and R.why)
   drv_say("Looking in your Google Drive…");
   const int before = synced_load();
   int made = 0;
+  if (!R.root_id[0] && drv_sync_flags & DRIVE_AUTO) { drive.idle = 2; because("This vault hasn't been synced with Google Drive yet"); return -1; }
+  if (!R.root_id[0] && drv_sync_flags & DRIVE_MAKE && !(drv_sync_flags & DRIVE_SURE)) {
+    char other[600], when[20], t[200];
+    if (drive_goes_with(drv_sync_folder, other, sizeof other, when) && strcmp(other, R.card.root) && lv_is_vault(other)) {
+      snprintf(t, sizeof t, "“%s” in your Google Drive goes with the vault “%.60s”. Synced with this one too, the two become one", drv_sync_folder, name_of(other));
+      because(t);
+      drive.ask = 3;
+      return -1;
+    }
+  }
   ups_load();
   snprintf(was_root, sizeof was_root, "%s", R.root_id);
   if (before) R.root_id[0] = 0;
@@ -2034,6 +2168,7 @@ static int whole(LvListsDid *did) { // (0, or -1 and R.why)
     snprintf(root_ours, sizeof root_ours, "%s", R.root_id);
     ups_write(NULL);
   }
+  if (r == 1) drive.idle = drv_sync_flags & DRIVE_AUTO ? 2 : 0; // (the folder has been deleted: by itself, all of the vault isn't put there again)
   if (r == 1) { char t[200]; snprintf(t, sizeof t, "There's no “%s” folder in your Drive yet: sync it from the PC first", drv_sync_folder); because(t); }
   if (r < 0) { trouble(why); because(why); }
   int all = r == 0 ? listed() : -1;
@@ -2097,6 +2232,7 @@ static int whole(LvListsDid *did) { // (0, or -1 and R.why)
   if (!made) root_ours[0] = 0; // (else it's to be known at the next one still, when all of Drive's lists tell of it)
   ups_write(NULL);
   if (!drive.failed) state_sweep(is_part, NULL);
+  if (!drive.failed && !R.no_room) step_noted();
   return 0;
 }
 void drv_sync(void) {
@@ -2117,16 +2253,19 @@ void drv_sync(void) {
   R.card.has_key = drv_sync_has_key;
   memcpy(R.card.key, drv_sync_key, sizeof R.card.key);
   R.card.host = drive_host;
-  drv_patient(drv_sync_flags & DRIVE_QUIET ? 15000 : 600000);
+  drv_patient(drv_sync_flags & DRIVE_AUTO ? 15000 : 600000);
   A.m = lv_many_new(FLY);
   A.f = calloc(FLY, sizeof *A.f);
   if (A.m) lv_many_set_later(A.m, 1);
   drv_ids_over();
-  const int ok = whole(&did) == 0;
+  const int same = drv_sync_flags & DRIVE_AUTO ? nothing_new() : 0;
+  if (!same) state_drop("step"); // (until this one's through)
+  const int ok = same > 0 || (same == 0 && whole(&did) == 0);
+  if (same > 0) drive.idle = 1;
   if (!ok && nE && R.dirty && R.root_id[0]) synced_save(0); // (what's done stays known)
   tell(ok, &did);
-  if (ok) drv_synced_at();
-  if (ok && drive_favs_state != 1 && drive_favs_state != 2) { // (the favourites too, after the vault; not while the last ones are being taken in)
+  if (ok) { drv_synced_at(); folder_is_ours(); }
+  if (ok && !same && drive_favs_state != 1 && drive_favs_state != 2) { // (the favourites too, after the vault; not while the last ones are being taken in)
     const char *why = NULL;
     drive_favs_state = 1;
     const int r = drv_favs_work(&why);

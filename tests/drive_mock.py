@@ -585,9 +585,10 @@ class H(BaseHTTPRequestHandler):
         with lock:
             if u.path in ("/device/code", "/token"):
                 form = {k: v[0] for k, v in urllib.parse.parse_qs(raw.decode()).items()}
-                if form.get("client_id") != "test-client" or not google["key"]:
+                if form.get("client_id") not in ("test-client", "123-standin.apps.googleusercontent.com") or not google["key"]:
                     return self.send(401, {"error": "invalid_client", "error_description": "The OAuth client was not found."})
                 if u.path == "/device/code":
+                    polls["n"] = 0
                     return self.send(200, {"device_code": "dev-1", "user_code": "WXYZ-ABCD", "verification_url": "https://www.google.com/device", "expires_in": 1800, "interval": 5})
                 g = form.get("grant_type", "")
                 now = {"access_token": "at-%d" % google["tokens"], "expires_in": 3599, "token_type": "Bearer", "scope": "https://www.googleapis.com/auth/drive.file"}
