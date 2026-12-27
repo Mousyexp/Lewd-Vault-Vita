@@ -439,7 +439,7 @@ static int decoy_session; // (opened with the decoy PIN: nothing about the lock,
 static int drive_here(void) { return drive_signed_in() && !decoy_session; } // (nor is it told that there's another one, in Google Drive)
 static int is_drive_vault(const char *root); // (livearea.c)
 static void open_start_vault(void);
-static void la_update_stats(void);
+static void la_strip_gone(void);
 static void comics_scan(void);
 static void resume_load(void); static void resume_marks(void); // (slideshow.c)
 enum { LOAD_MAKE = 1 }; // (before it's read: it's a new one, to be made)

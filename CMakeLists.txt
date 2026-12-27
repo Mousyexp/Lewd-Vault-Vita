@@ -75,7 +75,7 @@ target_link_libraries(${PROJECT_NAME}
   curl ssl crypto bz2 z zstd pthread m
   SceAvPlayer_stub SceVideodec_stub_weak SceCodecEngine_stub SceAudio_stub SceGxm_stub SceDisplay_stub SceSysmodule_stub SceCtrl_stub
   SceTouch_stub ScePower_stub SceAppUtil_stub SceCommonDialog_stub SceIme_stub ScePgf_stub
-  SceLibKernel_stub SceKernelThreadMgr_stub SceRtc_stub SceAppMgr_stub SceLiveArea_stub
+  SceLibKernel_stub SceKernelThreadMgr_stub SceRtc_stub SceAppMgr_stub
   SceShellSvc_stub SceNet_stub SceNetCtl_stub SceKernelModulemgr_stub SceIofilemgr_stub SceSysmem_stub SceProcessmgr_stub SceKernelDmacMgr_stub
   SceAVConfig_stub_weak SceRegistryMgr_stub_weak
 )
@@ -97,7 +97,7 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   NAME ${VITA_APP_NAME}
   FILE sce_sys/icon0.png sce_sys/icon0.png
   FILE sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
-  FILE sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
+  FILE sce_sys/livearea/contents/heart.png sce_sys/livearea/contents/heart.png
   FILE ${CMAKE_CURRENT_BINARY_DIR}/template.xml sce_sys/livearea/contents/template.xml
   FILE font.ttf font.ttf
   FILE tools/fonts/GreatVibes-Regular.ttf script.ttf
@@ -204,8 +204,6 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/multporn.png sites/multporn.png
   FILE sites/freeadultcomix.png sites/freeadultcomix.png
   FILE sites/hentairox.png sites/hentairox.png
-  FILE sites/justmanga.png sites/justmanga.png
-  FILE sites/pururin.png sites/pururin.png
   FILE sites/hentaimanga.png sites/hentaimanga.png
   FILE sites/manga18fx.png sites/manga18fx.png
   FILE sites/manhwaden.png sites/manhwaden.png

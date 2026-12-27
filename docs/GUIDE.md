@@ -297,7 +297,7 @@ pages with ←/→, a tap at either side or a swipe, L / R for the chapters, ✕
 vault as a comic: its pages as they are, the category Comics, the book's tags and `comic`, one
 collection, so it's a book in the Library's Comics mode). Each comic source's tile says what it has:
 **MANGA** (MangaDex: manga of all kinds), **H MANGA** (E-Hentai, HentaiFox, AsmHentai, HentaiEra,
-nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, Pururin, HentaiManga, ComicPorn: doujinshi and hentai manga, one gallery a
+nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, HentaiManga, ComicPorn: doujinshi and hentai manga, one gallery a
 book), **H WEBTOON** (Manhwa18, HentaiWebtoon, MangaDistrict, Manga18fx, ManhwaDen: adult webtoons, a series with its chapters, read as one continuous strip) or **SHORT
 COMICS** (Multporn, FreeAdultComix: short adult comics on one page). They're read from the sites'
 own pages as a browser would get them (`LV_MSRC` in `src/core/manga.c`), with the app's own User-Agent; a
@@ -541,9 +541,12 @@ logo itself at the loading screen's size, which the screen shows dark and fills 
 cover (`pic0.png`) are made from the logo by `tools/make-livearea.py`.
 
 
-The page behind the bubble (`sce_sys/livearea/contents`, drawn by `tools/make-livearea.mjs`, no
-words on it): the picture, and the gate in the middle (the logo), which starts the app. (It had two frames that opened a vault straight away; a
-real Vita never passed their links on to the app, so they're gone.)
+The page behind the bubble (`sce_sys/livearea/contents`, drawn by `tools/make-livearea.mjs`): the picture with the
+app's name, and the big heart, which starts the app when it's tapped. It's style `ad0`, the one without a gate, so
+without the system's Start rectangle: it has one frame, 840×414 at the page's foot, and the frame's picture is the
+heart with the target `psla:eboot` (`psla:` is the app itself, what follows only a word it's told). A new page shows
+once the VPK was installed again; `content-rev` in `template.xml` goes up with each change. (There were two frames
+that opened a vault straight away, by `psgm:play`; a real Vita never passed those links on, so they're gone.)
 
 ## Google Drive
 
@@ -957,7 +960,7 @@ makes each at exactly the size it draws.
 - **Memory:** a 128 MB heap, kept under 95%. Textures go in video memory while 8 MB of it stays free
   (counted in its 256 KiB granules), else in main memory while 16 MB stays free.
 - **VPK:** TITLEID `LWDV00001`, VERSION `01.00`, an UNSAFE self; `icon0` 128×128, `pic0` 960×544,
-  `bg` 840×500, `startup` 280×158 and the LiveArea's other pictures, all 8-bit indexed PNGs.
+  the LiveArea's `bg` 840×500 and `heart` 320×414 (the only one with see-through colours), all 8-bit indexed PNGs.
 
 ## When it crashes
 

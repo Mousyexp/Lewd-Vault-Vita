@@ -1,10 +1,10 @@
-// The LiveArea page (sce_sys/livearea/contents/template.xml) is the picture and the gate. Its two
-// frames that opened a vault straight away are gone (a real Vita never passed their links on); what
-// reads a start's param and the LiveArea's app events stays, harmless, for a link that does. Compiled
-// inside main.c.
+// The LiveArea page (sce_sys/livearea/contents/template.xml) is the picture and the heart, whose target,
+// psla:eboot, starts the app with the param "eboot" (nothing to do here: as from its bubble). Its two frames
+// that opened a vault straight away are gone (a real Vita never passed their psgm:play links on); what reads a
+// start's param and the LiveArea's app events stays, harmless, for a link that does. Compiled inside main.c.
 //
-// A frame's target is psgm:play?titleid=LWDV00001&param=drive (or local): the system starts the app
-// with that param (sceAppMgrGetAppParam), or, when it's already running, sends it an app event.
+// Such a param is "drive" or "local": the system starts the app with it (sceAppMgrGetAppParam), or, when it's
+// already running, sends it an app event.
 // "The Google Drive vault" is the one Drive's "Get it from Drive" made (its folder ends in "(Drive)"),
 // else one that has been synced with Drive; "the vault on the card" is the last one opened that isn't.
 #include <psp2/appmgr.h>
@@ -73,19 +73,5 @@ static void la_poll_events(void) {
   open_vault(v);
 }
 
-// ---------- the strip there was along the bottom ----------
-// (an install from before kept the vault's numbers the app wrote into frame3: emptied once, so the
-//  page is just its picture, the gate and the two frames)
-int sceLiveAreaUpdateFrameSync(const char *formatVer, const char *frameXmlStr, int frameXmlStrLen, const char *dirpathTop, unsigned int flag);
-static void la_update_stats(void) {
-  static int done;
-  if (done) return;
-  done = 1;
-  SceIoStat st;
-  if (sceIoGetstat(DATA "/livearea/strip.png", &st) < 0) return; // (never written: nothing to empty)
-  sceSysmoduleLoadModule(SCE_SYSMODULE_LIVEAREA);
-  static const char xml[] = "<?xml version=\"1.0\" encoding=\"utf-8\"?><update-frame><frame id=\"frame3\"><liveitem></liveitem></frame></update-frame>";
-  int r = sceLiveAreaUpdateFrameSync("01.00", xml, (int)sizeof xml - 1, DATA "/livearea", 0);
-  LOG("livearea strip emptied: %08x\n", r);
-  if (r >= 0) { sceIoRemove(DATA "/livearea/strip.png"); sceIoRmdir(DATA "/livearea"); }
-}
+// (an install from before kept a picture of the vault's numbers for a strip there was along the page's foot)
+static void la_strip_gone(void) { sceIoRemove(DATA "/livearea/strip.png"); sceIoRmdir(DATA "/livearea"); }

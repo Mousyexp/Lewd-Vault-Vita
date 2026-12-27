@@ -56,8 +56,8 @@ static const Case CASES[] = {
   {"manga/mangadex_list.json", MD_LIST}, {"manga/mangadex_feed.json", MD_FEED}, {"manga/mangadex_athome.json", MD_PAGES},
   {"manga/ehentai_gdata.json", EH_GDATA}, {"manga/ehentai_gallery.html", EH_PAGES},
   {"manga/comicporn_list.html", MS_LIST, 0, MS_COMICPORN}, {"manga/comicporn_gallery.html", MS_GALLERY, 0, MS_COMICPORN},
-  {"manga/justmanga_list.html", MS_LIST, 0, MS_JUSTMANGA}, {"manga/justmanga_book.html", MS_CHAPS, 0, MS_JUSTMANGA},
-  {"manga/justmanga_chapter.html", MS_PAGES, 0, MS_JUSTMANGA},
+  {"a series' chapters", MS_CHAPS, 0, MS_MANHWA18, NULL, "<a href=\"/genre/drama\">Drama</a><a href=\"/webtoon/a-tale/chapter-3\">Chapter 3</a>"
+                                                         "<a href=\"/webtoon/a-tale/chapter-2\">Chapter 2</a><a href=\"/webtoon/a-tale/chapter-1\">Chapter 1</a>"},
   // (a webtoon's strips: many bands each, past the first room for addresses)
   {"a webtoon", MS_PAGES, 0, MS_HWEBTOON, NULL, "<img src=\"/assets/images/chapters/x/chapter-1/1.webp\" width=\"700\" height=\"99000\">"
                                                 "<img src=\"/assets/images/chapters/x/chapter-1/2.webp\" width=\"700\" height=\"99000\">"},
@@ -85,7 +85,7 @@ static void read_it(const Case *c, const char *t, size_t n, Got *g) {
     case EH_GDATA: g->r = nb = lv_eh_parse_gdata(t, n, books, 40); break;
     case EH_PAGES: g->r = lv_eh_parse_gallery(t, gid, &u); break;
     case MS_LIST: g->r = nb = lv_ms_parse_list(c->src, t, books, 64); break;
-    case MS_CHAPS: g->r = nc = lv_ms_parse_chapters(c->src, t, "/manga/30002/berserk", chaps, 600); break;
+    case MS_CHAPS: g->r = nc = lv_ms_parse_chapters(c->src, t, "/webtoon/a-tale", chaps, 600); break;
     case MS_GALLERY: g->r = lv_ms_parse_gallery(c->src, t, &u); break;
     case MS_PAGES: g->r = lv_ms_parse_pages(c->src, t, &u); break;
     case HH_LIST: g->r = nb = lv_hh_parse_list(t, n, books, 40); break;

@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Style a1: the picture and the gate in the middle (the icon), which starts the app. The pictures:
-     tools/make-livearea.mjs. -->
-<livearea style="a1" format-ver="01.00" content-rev="6">
+<!-- Style ad0: the picture and one frame, no gate (so no Start rectangle). The frame's heart starts the app:
+     psla: is this very app, the word after it only what it's told. The pictures: tools/make-livearea.mjs. -->
+<livearea style="ad0" format-ver="01.00" content-rev="7">
   <livearea-background>
     <image>bg.png</image>
   </livearea-background>
-  <gate>
-    <startup-image>startup.png</startup-image>
-  </gate>
+  <frame id="frame1" multi="o" autoflip="0" rev="1">
+    <liveitem default="on">
+      <image align="center" valign="center" origin="frame" width="320" height="414" x="0" y="0">heart.png</image>
+      <target>psla:eboot</target>
+    </liveitem>
+  </frame>
 </livearea>

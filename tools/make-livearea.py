@@ -60,6 +60,6 @@ c = backdrop(960, 544, 0.5, 0.48, seed=11)
 put_heart(c, 340, 480, 268)
 pal(c, 'sce_sys/pic0.png')
 
-# (the LiveArea page itself, bg.png, startup.png and its frames: tools/make-livearea.mjs)
+# (the LiveArea page itself, bg.png and heart.png: tools/make-livearea.mjs)
 
 print('Vita pictures made')

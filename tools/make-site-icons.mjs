@@ -49,7 +49,6 @@ const SITES = {
   multporn: ['#ff7675', '#7a1616', 'MP'],
   freeadultcomix: ['#ffeaa7', '#a3691a', 'FA'],
   hentairox: ['#ff8fab', '#9d174d', 'HR'],
-  pururin: ['#c4b5fd', '#5b21b6', 'PU'],
   hentaimanga: ['#fdba74', '#9a3412', 'HM'],
   manga18fx: ['#67e8f9', '#155e75', 'FX'],
   manhwaden: ['#86efac', '#166534', 'MD'],
