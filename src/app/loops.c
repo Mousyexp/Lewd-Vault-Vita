@@ -52,7 +52,9 @@ static int loop_nbad;
 static uint64_t loop_done[64]; static int loop_ndone; // (those made ahead, or tried)
 
 typedef struct { uintptr_t key; int at; } LoopSeen; // (a card: whose, and which of its page's)
-static struct { unsigned frame; int kind, n, next, still; float rowh; LoopSeen c[LOOP_SEEN + LOOP_NEXT]; } loop_now;
+static struct { unsigned frame, list; int kind, n, next, still; float rowh; LoopSeen c[LOOP_SEEN + LOOP_NEXT]; } loop_now; // (list: which list of items or posts that is)
+static volatile int wgen; // (web.c: which list of posts is there)
+static unsigned loop_list(int kind) { return kind ? (unsigned)wgen : vault.listed; }
 
 enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD };                 // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card)
 enum { LJ_NONE, LJ_ASKED, LJ_OVER };                           // (its state: only while it's ASKED is it the thread's)
@@ -567,7 +569,7 @@ static void loops_seen(int kind, const LoopSeen *c, int n, int next, float rowh,
   if (cfg.oneprev) next = 0;
   if (n > LOOP_SEEN) { n = LOOP_SEEN; next = 0; }
   if (next > LOOP_NEXT) next = LOOP_NEXT;
-  loop_now.frame = drawn_no; loop_now.kind = kind; loop_now.n = n; loop_now.next = next; loop_now.rowh = rowh; loop_now.still = still;
+  loop_now.frame = drawn_no; loop_now.kind = kind; loop_now.list = loop_list(kind); loop_now.n = n; loop_now.next = next; loop_now.rowh = rowh; loop_now.still = still;
   memcpy(loop_now.c, c, (size_t)(n + next) * sizeof *c);
 }
 // Every frame, after it's drawn, whatever page it was
@@ -575,7 +577,9 @@ static void loops_run(void) {
   static int quiet;
   Loop *in[LOOP_SEEN];
   int at[LOOP_SEEN], n = 0;
-  if (loop_now.frame != drawn_no) loop_now.n = loop_now.next = loop_now.still = 0;
+  // (another page now; or since its cards were drawn, in this very frame, a new search was begun, an item deleted, the vault
+  //  closed: what's noted is of a list that's gone)
+  if (loop_now.frame != drawn_no || loop_now.list != loop_list(loop_now.kind)) loop_now.n = loop_now.next = loop_now.still = 0;
   quiet = loop_now.still ? quiet + 1 : 0;
   loops_vault();
   for (int k = 0; k < loop_now.n; k++) {
