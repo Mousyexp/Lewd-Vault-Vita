@@ -38,7 +38,7 @@ static void scr_set_free(int set) {
 static void area_release(int a) {
   switch (a) {
     case A_LIB: // (only when memory is short: the Library's thumbnails, made again as it's scrolled)
-      tray_release(&lib_tray); loops_free();
+      tray_release(&lib_tray); loops_free(0);
       break;
     case A_VIEWER: // (the Library's full view: the last picture, those kept either side of it, and the screen buffers they're in; a comic's pages)
       stage_drop(&big_in.s); fine_drop(&vfine);
@@ -127,7 +127,7 @@ static void make_room(size_t need) { if (mem_short(need)) release_hidden("making
 // picture fetched ahead and the one kept behind. Made again (or fetched) when they're wanted.
 static void shed_here(void) {
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
-  web_shed(); loops_free();
+  web_shed(); loops_free(-1);
   turns_free();
   lv_video_pool_trim();
   free_due();

@@ -53,6 +53,8 @@
 #include "media/image.h"
 #include "media/resize.h"
 #include "media/blocks.h"
+#include "media/reel.h"
+#include "media/small.h"
 #include "media/sfx.h"
 #include "core/card.h"
 #include "core/lvcrypt.h"
@@ -117,9 +119,9 @@
 #include "screens/clean.c"
 #include "screens/dupes.c"
 #include "screens/livearea.c"
+#include "app/loops.c"
 #include "screens/library.c"
 #include "screens/viewer.c"
-#include "app/loops.c"
 #include "screens/video_controls.c"
 #include "screens/viewer_nav.c"
 #include "screens/comic_pages.c"
@@ -426,6 +428,7 @@ int main(void) {
     if (woke) {
       woke = 0;
       apply_power(eco_on);
+      loops_yield(); // (the decoder it had is gone)
       lv_net_reset();
       // (the vault's card looked at once: an SD2Vita can take a moment to come back after a sleep, or not
       //  come back; then it's said, before a change fails to be written unexplained)
@@ -617,7 +620,6 @@ int main(void) {
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
     wc_input(); // (and the window it opens)
     const int drawing = screen; // (the screen this frame draws)
-    if (screen != S_LIBRARY && (lp_vid || lp_old || lp_gen >= 0)) lib_preview_drop(); // (the Library's preview: only while it's there)
     { GROUP_TO(turn_page()); // (a new page, on its way to its place: turns.c)
     switch (screen) {
       case S_PICK: if (!cfg.onboarded) draw_onboarding(); else draw_pick(); break;
@@ -736,13 +738,14 @@ int main(void) {
 #endif
     scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); scr_stamp(vfine.t); scr_stamp(wfine.t); // (drawn, or may have been: not written over for two frames)
     vita2d_end_drawing();
+    loops_run(); // (the videos that move on their cards: what's next for them)
     vita2d_common_dialog_update();
     // (idle: nothing pressed or touched for two seconds, nothing playing, and nothing in the picture moving: the
     //  same one is drawn every other beat, half the work and half the power. The moment anything moves it's every
     //  beat again, so no motion is ever shown at half its frames; only in the battery saver do the things that
     //  float or breathe for ever make do with that)
     {
-      int playing = vid || wv_vid || lp_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
+      int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || drive.state == DRV_SYNCING || ime_open
                     || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
       idle_beat = !playing && still_frames > (eco_on ? 45u : 120u) && live_no != drawn_no && (eco_on || float_no != drawn_no);
       if (idle_beat) sceDisplayWaitVblankStartCB();

@@ -71,6 +71,13 @@ kind flv.mkv flv -q:v 4 -g 60 -c:a aac &
 kind mj.avi mjpeg -q:v 4 -c:a pcm_s16le &
 kind h263.mkv h263 -s 352x288 -q:v 4 -g 60 -c:a aac &
 wait
+# (pictures kept in other ways: ten bits a colour and colours at half their width, only light, RGB, colours at full size)
+bare() { n=$1; c=$2; shift 2; ! has $c || f -f lavfi -i "$(pic 30 2)" -t 2 -c:v $c "$@" "$d/$n"; }
+bare deep.mkv ffv1 -pix_fmt yuv422p10le &
+bare grey.mkv ffv1 -pix_fmt gray &
+bare rgb.mkv ffv1 -pix_fmt gbrp10le &
+bare whole.mkv ffv1 -pix_fmt yuv444p &
+wait
 # (and the older files, whose header doesn't say what's in them)
 kind flv.flv flv -q:v 4 -g 60 -c:a aac &
 kind mpeg.mpg mpeg1video -q:v 4 -bf 2 -g 30 -c:a mp2 &

@@ -97,7 +97,7 @@ static void dh_news(void *u, int what, int i, const char *was) {
       pthread_mutex_lock(&mx);
       for (int k = i < 0 ? 0 : i; k < vault.n && (i < 0 || k == i); k++) if (tstate[k] == 3) tstate[k] = 0;
       pthread_mutex_unlock(&mx);
-      if (i >= 0 && loop_what(item_key(i)) == 2) loop_note(item_key(i), 0);
+      if (i >= 0) loop_anew(item_key(i));
       if (screen == S_VIEWER && vk < nshown && (i < 0 || shown[vk] == i)) dh_after |= DH_AGAIN;
       break;
     case LV_CHANGED: edited(); refilter_wanted = 1; break;
@@ -203,8 +203,6 @@ static void sync_begin(const char *root, const char *folder, int flags) {
 static void items_moved(const int *to, int n0) {
   #define MOVED(i) (to && (i) >= 0 && (i) < n0 ? to[i] : -1)
   vid_item = MOVED(vid_item);
-  if (lp_item >= 0 && (lp_item = MOVED(lp_item)) < 0) lp_item = -2; // (gone: another than whichever comes next, so that its preview goes)
-  lp_old_item = MOVED(lp_old_item);
   quick_item = MOVED(quick_item);
   locate_item = MOVED(locate_item);
   from_cover.item = MOVED(from_cover.item); lc_out.item = MOVED(lc_out.item);

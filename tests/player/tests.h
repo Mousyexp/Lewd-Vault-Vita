@@ -593,46 +593,98 @@ static void t_last_ones(void) {
   hw_sent = hw_keeps = 0;
 }
 // (its pictures without playing it: each once, in order, from where it's told, as fast as they're decoded, and small)
+enum { SMALL_W = 208, SMALL_MOST = SMALL_W * SMALL_W * 4 };
+static int took_small(LvVideo *v, uint8_t *rgba) { // (the one taken last: its number, and how high it is in *rgba)
+  static uint8_t p[3][SMALL_MOST / 4];
+  const int w = SMALL_W, h = SMALL_W * v->pic_h[v->pic_front] / v->pic_w[v->pic_front] & ~3;
+  const LvSmall to = {p[0], p[1], p[2], w, h};
+  int hd = -1, full = -1;
+  if (lv_video_small(v, &to, &hd, &full) != 0) return -1;
+  for (int k = 0; k < w * h; k++) {
+    const double y = full ? p[0][k] : (p[0][k] - 16) * 255 / 219., z = full ? 1 : 255 / 224., U = (p[1][k] - 128) * z, V = (p[2][k] - 128) * z;
+    const double c[3] = {y + (hd ? 1.5748 : 1.402) * V, y - (hd ? 0.1873 : 0.3441) * U - (hd ? 0.4681 : 0.7141) * V, y + (hd ? 1.8556 : 1.772) * U};
+    for (int i = 0; i < 3; i++) rgba[k * 4 + i] = (uint8_t)fmin(255, fmax(0, c[i] + 0.5));
+    rgba[k * 4 + 3] = 255;
+  }
+  const SceGxmTexture g = {.data = rgba, .fmt = SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, .stride = w * 4, .w = w, .h = h};
+  return num_of(&g, w, h);
+}
 static void t_pictures(void) {
-  enum { CW = 208, MOST = CW * CW * 4 };
-  static uint8_t cell[3][MOST];
-  static const struct { const char *name; int nv12; } way[] = {{"a.mov", 3}, {"a.mov", 0}, {"vp9.mkv", 3}};
-  for (int m = 0; m < 3; m++) {
-    hw_nv12 = way[m].nv12; hw_unknown(); fps = 30;
-    const int room_then = room[1], opens_then = port_opens;
-    LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL);
+  static uint8_t cell[20][SMALL_MOST];
+  // (from the hardware as NV12 and as RGB, and from the processor, however it keeps them; each: how long it is, and its next picture's number)
+  static const struct { const char *name; int nv12, secs, on; } way[] = {{"a.mov", 3, 12, 1}, {"a.mov", 0, 12, 1}, {"vp9.mkv", 3, 12, 1}, {"r60.mov", 3, 8, 2}, {"v60.mkv", 3, 8, 2}, {"ten.mov", 3, 2, 1}, {"hevc.mp4", 3, 4, 1}, {"av1.webm", 3, 4, 1},
+    {"mj.avi", 3, 4, 1}, {"deep.mkv", 3, 2, 1}, {"grey.mkv", 3, 2, 1}, {"rgb.mkv", 3, 2, 1}, {"whole.mkv", 3, 2, 1}, {"four.mkv", 3, 3, 2}};
+  for (int m = 0; m < (int)(sizeof way / sizeof *way); m++) {
+    if (access(media(way[m].name), F_OK) != 0) continue; // (this ffmpeg can't make it)
+    hw_nv12 = way[m].nv12; hw_unknown(); fps = way[m].name[1] == '6' ? 60 : 30;
+    const int room_then = room[1], main_then = room[3], opens_then = port_opens, soft = m > 1 && way[m].name[0] != 'a' && way[m].name[0] != 'r';
+    if (!strcmp(way[m].name, "four.mkv")) { // (its decoder wants 55 MB: not when the app would be left with nothing)
+      CHECK(!lv_video_open_pictures(media(way[m].name), NULL, NULL) && room[3] == main_then, "%s: opened with %d MB left", way[m].name, main_then >> 20);
+      room[3] = 100 << 20;
+    }
+    LvVideo *v = lv_video_open_pictures(media(way[m].name), NULL, NULL);
     CHECK(v != NULL, "%s didn't open", way[m].name);
     if (!v) continue;
     CHECK(v->as < 0, "%s: it has a sound", way[m].name);
+    if (v->hw == 0) CHECK(room[1] == room_then && !v->mem, "%s: it took the videos' memory, which one opened meanwhile needs", way[m].name);
     int64_t at = -1, t0 = vtime;
-    int n = 0, last = -1, odd = 0, r = 0, ch = 0;
+    int n = 0, last = -way[m].on, odd = 0, r = 0;
     while (n < 40 && (r = lv_video_next(v, 500, &at)) > 0) {
-      ch = (CW * v->pic_h[v->pic_front] / v->pic_w[v->pic_front]) & ~1;
-      lv_video_copy(v, cell[m], CW * 4, CW, ch);
-      const SceGxmTexture g = {.data = cell[m], .fmt = SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, .stride = CW * 4, .w = CW, .h = ch};
-      const int num = num_of(&g, CW, ch);
-      odd += num != last + 1 || fabs((double)at - pic_ms(num)) > 2;
+      const int num = took_small(v, cell[m]);
+      odd += num != last + way[m].on || fabs((double)at - pic_ms(num)) > 2;
       last = num; n++;
     }
     CHECK(port_opens == opens_then, "%s: it took the sound port, which a video opened meanwhile needs", way[m].name);
     CHECK(n == 40 && !odd, "%s: %d pictures (%d), %d not in turn, the last %d", way[m].name, n, r, odd, last);
-    CHECK(vtime - t0 < 900000, "%s: 40 pictures took %d ms", way[m].name, (int)((vtime - t0) / 1000));
-    lv_video_seek(v, 3000);
-    r = lv_video_next(v, 2000, &at);
-    CHECK(r == 1 && at >= 1960 && at <= 3040, "%s: from 3 s on (its key frame) came %d at %d", way[m].name, r, (int)at);
-    lv_video_seek(v, 11500);
-    for (n = 0; n < 120 && (r = lv_video_next(v, 1000, &at)) > 0; n++) {}
-    CHECK(r < 0 && n >= 10 && n <= 61, "%s: at its end %d more, then %d", way[m].name, n, r);
+    if (!soft) CHECK(vtime - t0 < 900000, "%s: 40 pictures took %d ms", way[m].name, (int)((vtime - t0) / 1000));
+    if (way[m].secs == 12) {
+      lv_video_seek(v, 3000);
+      r = lv_video_next(v, 2000, &at);
+      CHECK(r == 1 && at >= 1960 && at <= 3040, "%s: from 3 s on (its key frame) came %d at %d", way[m].name, r, (int)at);
+      lv_video_seek(v, 11500);
+    }
+    for (n = 0; n < 500 && (r = lv_video_next(v, 1000, &at)) > 0; n++) {}
+    CHECK(r < 0 && n >= (way[m].secs < 12 ? 4 : 10) && (way[m].secs < 12 || n <= 61), "%s: at its end %d more, then %d", way[m].name, n, r);
     lv_video_close(v);
     sleep_us(150000);
     lv_video_pool_trim();
     CHECK(room[1] == room_then && !nthreads && !nconds, "%s: something's left of it", way[m].name);
+    room[3] = main_then;
   }
   // (the same picture from the hardware's own colours and from RGB: alike)
   long off = 0; int px = 0;
-  for (int k = 0; k < CW * 100; k++, px++) for (int c = 0; c < 3; c++) off += abs(cell[0][k * 4 + c] - cell[1][k * 4 + c]);
+  for (int k = 0; k < SMALL_W * 100; k++, px++) for (int c = 0; c < 3; c++) off += abs(cell[0][k * 4 + c] - cell[1][k * 4 + c]);
   CHECK(off / (px * 3) < 4, "its colours are %ld off", off / (px * 3));
-  hw_nv12 = 3; hw_unknown();
+  hw_nv12 = 3; hw_unknown(); fps = 30;
+}
+// (and while it's still coming: each as soon as it's there, from the hardware and the processor; at once let go of when
+//  nobody wants them any more, however little of it has come)
+static void t_pictures_grow(void) {
+  static uint8_t cell[SMALL_MOST];
+  static const char *const name[] = {"a.mov", "vp9.mkv", "end.mov"};
+  for (int m = 0; m < 3; m++) for (int early = 0; early < 2; early++) {
+    grow_begin(name[m], 30, 12, early ? 0.02 : 3, 500);
+    if (early) dl.g.stop = 1;
+    const int64_t t0 = vtime;
+    LvVideo *v = lv_video_open_pictures(dl.from, NULL, &dl.g);
+    int n = 0, last = -1, odd = 0, r = 0;
+    int64_t at = 0;
+    if (early) CHECK(!v, "%s: opened, though nobody wants it", name[m]);
+    else {
+      CHECK(v != NULL, "%s didn't open", name[m]);
+      while (v && n < 200 && vtime - t0 < 20000000 && (r = lv_video_next(v, 100, &at)) >= 0) if (r) { const int num = took_small(v, cell); odd += num != last + 1; last = num; n++; }
+      CHECK(n == 200 && !odd, "%s: %d pictures (%d), %d not in turn", name[m], n, r, odd);
+      CHECK(vtime - t0 < 6500000, "%s: 200 pictures (6.7 s of it) at three times its speed took %d ms", name[m], (int)((vtime - t0) / 1000));
+    }
+    const int64_t t1 = vtime;
+    dl.g.stop = 1;
+    if (v) lv_video_close(v);
+    CHECK(vtime - t1 < 200000 && (!early || vtime - t0 < 300000), "%s: let go of after %d ms", name[m], (int)((vtime - t1) / 1000));
+    sleep_us(300000);
+    CHECK(!dl.g.held && !lv_video_any(), "%s: still held", name[m]);
+    grow_end();
+  }
+  lv_video_pool_trim();
 }
 static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
   if (!open_it("refs9.mov", 30, 0)) return;
@@ -1534,7 +1586,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},

@@ -1,285 +1,618 @@
-// The Library's videos moving on their cards, all of those on the screen at once.
+// Videos that move on their cards, all of those in sight at once.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// The Vita decodes one video at a time, so they aren't played: five seconds of each, up to thirty small pictures a
-// second, are taken once, as fast as they decode, and kept on the card as one sheet (LOOPS; encrypted for an
-// Untraceable vault) the way the GPU reads it, compressed to half a byte a pixel (media/blocks.h): 2 MB. From then on a
-// video on a card is one texture and which part of it is drawn. A thread of its own reads the sheets and makes them,
-// one at a time; it makes one only while the page is still and nothing plays, and drops it the moment a video's
-// opened. The drawing thread keeps the list, and the textures.
-enum { LOOP_N = 150, LOOP_MS = 5000, LOOP_MOST = 14, LOOP_SIDE = 2048, LOOP_BYTES = LOOP_SIDE / 8 * LOOP_SIDE * 4, LOOP_MIX = 8 }; // (pictures in one; how long; sheets held; a sheet's side and bytes; pictures its end runs into its start over)
-static const LvKeep LOOPS = {DATA "/loops5", 8, 256ll << 20};
-typedef struct { uintptr_t key; vita2d_texture *t; int cw, ch, cols, n, ms; unsigned used, at; } Loop; // (key: whose, item_key; ms: how long; at: when it was there)
-static Loop loops[LOOP_MOST];
-// (what's known of an item: 1 none kept yet, 2 it couldn't be made: tried again, later each time)
-static struct { uintptr_t key; int what, tries; unsigned again; } loop_known[256];
-static int loop_nknown, loop_vgen = -1;
-enum { LJ_NONE, LJ_ASKED, LJ_THERE, LJ_NOT_KEPT, LJ_CANT, LJ_LATER, LJ_STOPPED };
-typedef struct { char is[4]; int32_t cw, ch, cols, n, ms, rest[2]; } LoopHead; // (in front of the sheet in its file)
-static struct {
-  volatile int state;     // (LJ_...: ASKED it's the thread's, everything else the drawing thread's)
-  volatile int stop;
-  int make, vgen, cw, ch, cols, n, ms;
-  uintptr_t key;
-  char path[800], clip[800], file[200];
-  const char *why;        // (why it couldn't)
-  uint64_t kept;
-  uint8_t pass[32]; int has_pass;
-  uint8_t *sheet;         // (what it came back with)
-} lj;
-static vita2d_texture *loop_in; // (one on its way into its texture, and how far)
-static size_t loop_in_at;
-static pthread_mutex_t lj_mx = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t lj_cv = PTHREAD_COND_INITIALIZER;
-static int lj_on;
+// The Vita decodes one video at a time, so they aren't played: seven and a half seconds of each, some thirty pictures a
+// second, are taken once, as fast as they decode, and shown one and a half times as fast, five seconds round and round.
+// They're made as small as the card shows them (media/small.h), compressed the way the GPU reads them, half a byte a
+// pixel (media/blocks.h), and kept on the memory card (media/reel.h; encrypted for an Untraceable vault). From then on a
+// video that moves is a picture or two drawn, no more.
+// In memory they lie in leaves, textures of 1024 by 1024, so many pictures to each. A video in sight has as many leaves as
+// there are for it: mostly all of it, else as far as they go, round and round over that.
+// Two threads do the work. One reads what's kept. The other makes what isn't, while the page is still and nothing plays, and
+// drops it the moment a video's opened: first the first second of each video in sight, then each of them whole. The drawing
+// thread keeps the lists and shares out the leaves; a thread writes into those it was given, and says how far it is.
+enum {
+  LOOP_MS = 7500, LOOP_GUESS = 225,    // (so much of a video, and how many pictures that mostly is)
+  LOOP_FIRST = 45, LOOP_LEAST = 8,     // (its first second as it's shown; with fewer than that it doesn't move yet)
+  LOOP_END = 375,                      // (its end runs into its start: a quarter of a second as it's shown)
+  LOOP_SEEN = 64, LOOP_NEXT = 12, LOOPS_MOST = 96,
+  SLAB_N = 8, SLABS = 14, LEAVES = SLABS * SLAB_N, SLAB_BYTES = SLAB_N * LV_LEAF_BYTES,
+  LEAF_SOON = -1, LEAF_NONE = -2,
+};
+#define LOOP_STEP 25.025 // (ms of a video to each beat of the screen: 1000 / 59.94, one and a half times)
 
-// A picture's size on the sheet: as big as LOOP_N of its shape fit, in whole blocks
-static void loop_cell(const LvItem *it, int *w, int *h, int *cols) {
-  const float a = pic_aspect(it);
-  for (int c = 4; ; c++) {
-    const int cw = LOOP_SIDE / c & ~3, ch = (int)((float)cw / a + 2) & ~3;
-    if (ch < 8 || cw < 8 || c * (LOOP_SIDE / ch) >= LOOP_N) { *w = cw; *h = ch < 8 ? 8 : ch; *cols = c; return; }
-  }
-}
-static void loop_block(uint8_t *sheet, int k, const uint8_t *rgba) { // (one picture into the sheet)
-  const int x0 = k % lj.cols * lj.cw / 4, y0 = k / lj.cols * lj.ch / 4;
-  const size_t row = (size_t)lj.cw * 4;
-  for (int y = 0; y < lj.ch / 4; y++)
-    for (int x = 0; x < lj.cw / 4; x++)
-      lv_block_put(sheet + lv_block_at((unsigned)(x0 + x), (unsigned)(y0 + y), LOOP_SIDE / 4, LOOP_SIDE / 4) * 8, rgba + (size_t)y * 4 * row + (size_t)x * 16, row);
-}
-// Five seconds from a tenth of the way in (all of a short one), into the sheet: how many pictures came. From the key
-// frame there on, wherever that is: decoded up to the very place, one with few key frames took longer than it was given
-static int loop_take(LvVideo *v, uint8_t *sheet, uint8_t *one) {
-  const uint64_t dur = lv_video_duration(v);
-  if (dur > 20000) lv_video_seek(v, (int64_t)(dur / 10));
-  int n = 0;
-  int64_t first = 0, last = 0;
-  const uint64_t began = sceKernelGetProcessTimeWide();
-  uint64_t came = began;
-  while (n < LOOP_N && !lj.stop) {
-    int64_t at = 0;
-    const int r = lv_video_next(v, 100, &at);
-    const uint64_t now = sceKernelGetProcessTimeWide();
-    if (r < 0) break;
-    if (!r) { if (now - came > 10000000) break; continue; }
-    came = now;
-    if (n && at <= last) continue;
-    if (n && at - last < 28) continue; // (sixty a second: every other one)
-    if (n && (at - first >= LOOP_MS || (n > 30 && now - began > 45000000))) break;
-    if (!n) first = at;
-    last = at;
-    lv_video_copy(v, one, (size_t)lj.cw * 4, lj.cw, lj.ch);
-    loop_block(sheet, n++, one);
-  }
-  lj.n = n;
-  lj.ms = n > 1 ? (int)((last - first) * n / (n - 1)) : 0; // (its last one lasts as long as the others)
-  if (lj.ms > 60000) lj.ms = 60000;
-  return n;
-}
-static LvVideo *loop_open(const char *path) { return path[0] ? lv_video_open_pictures(path, lj.has_pass ? lj.pass : NULL) : NULL; }
-static int loop_make(void) {
-  LvVideo *v = lj.clip[0] && on_card(lj.clip) ? loop_open(lj.clip) : NULL;
-  if (v && !lj.stop && lv_video_duration(v) < LOOP_MS * 9 / 10 && lj.path[0]) { // (the PC's own clip, if it's long enough)
-    LvVideo *own = NULL;
-    lv_video_close(v); v = NULL; // (there's one decoder)
-    own = loop_open(lj.path);
-    v = own || lj.stop ? own : loop_open(lj.clip);
-  }
-  if (!v && !lj.stop) v = loop_open(lj.path);
-  if (!v) { lj.why = "didn't open"; return lj.stop ? LJ_STOPPED : LJ_CANT; }
-  uint8_t *s = heap_room(LOOP_BYTES + (4u << 20)) ? calloc(1, sizeof(LoopHead) + LOOP_BYTES) : NULL, *one = s ? malloc((size_t)lj.cw * (size_t)lj.ch * 4) : NULL;
-  const int n = one ? loop_take(v, s + sizeof(LoopHead), one) : 0, none = one == NULL;
-  free(one);
-  lv_video_close(v);
-  if (lj.stop || none) { free(s); lj.why = "not enough memory"; return lj.stop ? LJ_STOPPED : LJ_LATER; }
-  if (n < 2) { free(s); lj.why = n ? "only one picture came" : "no picture came"; return LJ_CANT; }
-  const LoopHead head = {"LVL", lj.cw, lj.ch, lj.cols, lj.n, lj.ms, {0, 0}};
-  memcpy(s, &head, sizeof head);
-  lj.sheet = s;
-  const uint8_t *key = lj.has_pass ? lj.pass : NULL;
-  if (!cache_broken && lv_write_all(lj.file, key, s, sizeof head + LOOP_BYTES) != 0) { lv_keep_folder(&LOOPS, lj.kept); lv_write_all(lj.file, key, s, sizeof head + LOOP_BYTES); }
-  return LJ_THERE;
-}
-static int loop_read(void) {
-  size_t n = 0;
-  if (!heap_room(LOOP_BYTES + (4u << 20))) return LJ_LATER;
-  uint8_t *b = lv_read_all(lj.file, lj.has_pass ? lj.pass : NULL, &n);
-  LoopHead h;
-  if (b && n == sizeof h + LOOP_BYTES) {
-    memcpy(&h, b, sizeof h);
-    if (!memcmp(h.is, "LVL", 4) && h.cw == lj.cw && h.ch == lj.ch && h.cols == lj.cols && h.n >= 2 && h.n <= LOOP_N && h.ms > 0 && h.ms <= 60000) {
-      lj.n = h.n; lj.ms = h.ms; lj.sheet = b;
-      return LJ_THERE;
+// ---------- the leaves: eight in one piece of memory, fourteen such pieces at most ----------
+typedef struct { vita2d_texture *all, leaf[SLAB_N]; uint8_t *mem; int vram; unsigned idle; } Slab; // (idle: since when none of them is anyone's)
+static Slab slabs[SLABS];
+static struct { short whose; unsigned since; } leaves[LEAVES]; // (1 + the loop's place; 0 nobody's, since then)
+static int slabs_more;                                         // (how many more pieces there's memory for)
+
+enum { LOOP_NEW, LOOP_NOT, LOOP_KEPT, LOOP_ALL, LOOP_BAD }; // (not looked for yet; none kept; kept; made, but it couldn't be written; not to be had now)
+typedef struct {
+  int id;                     // (never the same twice; 0: nobody's place)
+  int kind; uintptr_t key;    // (the page's kind, and whose it is there. 0: not known just now, but by its name)
+  uint64_t name;
+  short cw, ch, cols, per;    // (a picture's size, how many to a row of a leaf, and to a leaf)
+  short leaf[LV_REEL_PARTS];  // (-1: none)
+  int what, n, ms, whole;     // (n: how many pictures there are of it, 0 not known)
+  int guess, have, share;     // (how many there may be; so many in its leaves, from the first on; leaves it may have)
+  int heavy, job, dead;       // (it takes long; 1 + the thread that's at it; to be let go of once it isn't)
+  unsigned again;             // (LOOP_BAD: tried again then, 0 never)
+  unsigned seen, drawn, came; // (when it was last asked for, last drawn, and first shown)
+  uint16_t at[LV_REEL_MOST + 1];
+  // (which moment of it is up; the end this round runs to and how much of that runs into its start, once that has begun)
+  double t; unsigned t_at; int end, over, k, k0;
+  float a;
+} Loop;
+static Loop loops[LOOPS_MOST];
+static int loop_ids;
+static struct { uint64_t name; int tries; unsigned again; } loop_bad[64]; // (those that couldn't be made)
+static int loop_nbad;
+static uint64_t loop_done[64]; static int loop_ndone; // (those made ahead, or tried)
+
+typedef struct { uintptr_t key; int at; } LoopSeen; // (a card: whose, and which of its page's)
+static struct { unsigned frame; int kind, n, next, still; float rowh; LoopSeen c[LOOP_SEEN + LOOP_NEXT]; } loop_now;
+
+enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD };                 // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card)
+enum { LJ_NONE, LJ_ASKED, LJ_OVER };                           // (its state: only while it's ASKED is it the thread's)
+enum { LR_OK, LR_NOT, LR_CANT, LR_LATER, LR_STOPPED };         // (what came of it)
+typedef struct {
+  volatile int state, stop;
+  int what, loop, kind, heavy;
+  int cw, ch, cols, per, from, parts;                          // (READ: from this part up to that one)
+  uint8_t *volatile to[LV_REEL_PARTS];                         // (where each part goes)
+  volatile int none;                                           // (no more places than those)
+  volatile int have;                                           // (so many are there, from the first on)
+  uint16_t at[LV_REEL_MOST + 1];
+  int r, n, ms, whole, kept;
+  const char *why;
+  char path[800], clip[800], file[200];
+  uint64_t name;
+  uint8_t pass[32]; int has_pass, on;
+  pthread_cond_t cv;
+} LoopJob;
+static LoopJob lj[2] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}}; // (who reads, who makes)
+static pthread_mutex_t lj_mx = PTHREAD_MUTEX_INITIALIZER;
+
+// ---------- the threads ----------
+static int loop_read(LoopJob *j) {
+  LvReelIn in;
+  if (lv_reel_open(&in, j->file, j->has_pass ? j->pass : NULL) != 0) return LR_NOT;
+  int r = in.r.cw == j->cw && in.r.ch == j->ch ? LR_OK : LR_NOT;
+  uint8_t *blocks = r == LR_OK ? malloc((size_t)j->cw * (size_t)j->ch / 2) : NULL;
+  if (r == LR_OK && !blocks) r = LR_LATER;
+  if (r == LR_OK) { j->n = in.r.n; j->ms = in.r.ms; j->whole = in.r.whole; memcpy(j->at, in.r.at, sizeof j->at); }
+  for (int p = j->from; r == LR_OK && p < in.parts && p < j->parts && j->to[p] && !j->stop; p++) {
+    const int m = j->n - p * j->per < j->per ? j->n - p * j->per : j->per;
+    size_t n = 0;
+    uint8_t *b = lv_reel_part(&in, p, &n);
+    const uint8_t *at = b;
+    if (!b) r = LR_LATER;
+    for (int k = 0; b && k < m && !j->stop; k++) {
+      if (!lv_reel_next(&at, b + n, k == 0, blocks, j->cw, j->ch)) { r = LR_NOT; break; } // (not as it was written)
+      lv_blocks_into(j->to[p], LV_LEAF, k % j->cols * j->cw, k / j->cols * j->ch, blocks, j->cw, j->ch);
+      flag_set(j->have, p * j->per + k + 1);
     }
+    free(b);
   }
-  free(b);
-  return LJ_NOT_KEPT;
+  free(blocks);
+  lv_reel_close(&in);
+  return j->stop ? LR_STOPPED : r;
+}
+// From a tenth of the way in (all of a short one). From the key frame there on, wherever that is: decoded up to the very
+// place, one with few key frames took longer than all the rest
+static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
+  const uint64_t dur = lv_video_duration(v), began = sceKernelGetProcessTimeWide();
+  const size_t one = (size_t)j->cw * (size_t)j->ch;
+  const int from = dur > 20000 ? (int)(dur / 10) : 0;
+  uint8_t *yuv = malloc(one * 3);
+  LvLook *look = lv_look_new(j->cw, j->ch);
+  const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
+  int n = 0, r = yuv && look ? LR_OK : LR_LATER, into = 1, ended = 0;
+  int64_t first = 0, last = 0, end = 0;
+  uint64_t came = began;
+  if (from) lv_video_seek(v, from);
+  while (r == LR_OK && !j->stop) {
+    int64_t at = 0;
+    const int got = lv_video_next(v, 30, &at);
+    const uint64_t now = sceKernelGetProcessTimeWide();
+    if (got < 0) { ended = 1; break; }
+    if (!got) { if (now - came > 10000000) break; continue; }
+    came = now;
+    if (!n) first = at;
+    else if (at - last < 28) continue; // (sixty a second: every other one)
+    if (n && (n >= most || at - first >= (most < LV_REEL_MOST ? most * 1000 / 30 : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
+    int hd = 0, full = 0;
+    if (lv_video_small(v, &small, &hd, &full) != 0) { r = LR_LATER; break; }
+    const int p = n / j->per, q = n % j->per;
+    lv_look_next(look, small.y, small.u, small.v, hd, full, !q); // (a part begins with a whole one)
+    if (o) lv_reel_add(o, lv_look_blocks(look), lv_look_changed(look));
+    uint8_t *to = into ? j->to[p] : NULL;
+    for (int w = 0; into && !to && !flag_get(j->none) && !j->stop && w < 15; w++) { sceKernelDelayThread(4000); to = j->to[p]; }
+    if (into && !to) to = j->to[p]; // (given just before that was said)
+    j->at[n++] = (uint16_t)(at - first);
+    if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, lv_look_blocks(look), j->cw, j->ch); flag_set(j->have, n); }
+    else into = 0;
+    last = at;
+  }
+  if (ended && n > 1) end = last + (last - first) / (n - 1); // (its last one lasts as long as the others)
+  if (!end) end = last + 33;
+  free(yuv);
+  lv_look_free(look);
+  if (j->stop) return LR_STOPPED;
+  if (r != LR_OK) { j->why = "not enough memory"; return r; }
+  if (n < 2) { j->why = n ? "only one picture came" : "no picture came"; return LR_CANT; }
+  j->n = n;
+  j->ms = (int)(end - first < last - first + 2000 ? end - first : last - first + 2000);
+  j->whole = ended && !from && first < 100; // (all of it, from its start: many a clip is made to go round)
+  j->at[n] = (uint16_t)j->ms;
+  return LR_OK;
+}
+static LvVideo *loop_open(const LoopJob *j, const char *path) { return path[0] && !j->stop ? lv_video_open_pictures(path, j->has_pass ? j->pass : NULL, NULL) : NULL; }
+static int loop_make(LoopJob *j) {
+  const uint8_t *key = j->has_pass ? j->pass : NULL;
+  if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
+  // (the PC's own clip of it, if it's long enough, and as sharp as it's wanted)
+  LvVideo *v = j->clip[0] && on_card(j->clip) ? loop_open(j, j->clip) : NULL;
+  if (v && j->path[0] && (lv_video_duration(v) < LOOP_MS * 9 / 10 || lv_video_width(v) < j->cw || lv_video_height(v) < j->ch)) {
+    lv_video_close(v); // (there's one decoder)
+    v = loop_open(j, j->path);
+    if (!v) v = loop_open(j, j->clip);
+  }
+  if (!v) v = loop_open(j, j->path);
+  if (!v) { j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
+  LvReelOut *o = NULL;
+  if (j->what != LJ_FIRST && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
+  const uint64_t began = sceKernelGetProcessTimeWide();
+  const int r = loop_take(j, v, j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST, j->what == LJ_FIRST ? 4 : j->heavy ? 90 : 20, o);
+  j->heavy = sceKernelGetProcessTimeWide() - began > (j->what == LJ_FIRST ? 3000000u : 15000000u);
+  lv_video_close(v);
+  if (o) {
+    LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, {0}};
+    memcpy(is.at, j->at, sizeof is.at);
+    j->kept = lv_reel_end(o, r == LR_OK ? &is : NULL) == 0;
+  }
+  return r;
 }
 static void *loop_main(void *arg) {
-  (void)arg;
+  LoopJob *j = arg;
   pin_to_core(1); // (off the drawing thread's core)
   for (;;) {
     pthread_mutex_lock(&lj_mx);
-    while (lj.state != LJ_ASKED) pthread_cond_wait(&lj_cv, &lj_mx);
+    while (j->state != LJ_ASKED) pthread_cond_wait(&j->cv, &lj_mx);
     pthread_mutex_unlock(&lj_mx);
-    const int r = lj.make ? loop_make() : loop_read();
-    memset(lj.pass, 0, sizeof lj.pass);
-    pthread_mutex_lock(&lj_mx);
-    lj.state = r;
-    pthread_mutex_unlock(&lj_mx);
+    j->r = j->what == LJ_READ ? loop_read(j) : loop_make(j);
+    memset(j->pass, 0, sizeof j->pass);
+    flag_set(j->state, LJ_OVER);
   }
   return NULL;
 }
 // (a video's about to be opened: there's one decoder. It stops within a picture or two, and whoever opens waits for it)
-static void loops_yield(void) { if (lj.state == LJ_ASKED && lj.make) lj.stop = 1; }
-static void loop_drop(Loop *l) { if (l->t) free_later(l->t); memset(l, 0, sizeof *l); }
-static void loops_free(void) { if (loop_in) { release_tex(loop_in); loop_in = NULL; } for (int k = 0; k < LOOP_MOST; k++) loop_drop(&loops[k]); }
-static int loop_what(uintptr_t key) { for (int k = 0; k < 256; k++) if (loop_known[k].key == key) return loop_known[k].what == 2 && loop_known[k].again && (int)(frame_no - loop_known[k].again) >= 0 ? 1 : loop_known[k].what; return 0; }
-// (2: not to be had now. After ten seconds it's tried again, after forty, and so on, six times: what was wrong may
-//  have been the moment, not the video. It used to be left out until the app was started again)
-static void loop_note(uintptr_t key, int what) {
-  int k = 0;
-  while (k < 256 && loop_known[k].key != key) k++;
-  if (k == 256) { k = loop_nknown; loop_nknown = (loop_nknown + 1) & 255; loop_known[k].key = key; loop_known[k].tries = 0; }
-  loop_known[k].what = what;
-  if (what != 2) return;
-  const int t = loop_known[k].tries++;
-  loop_known[k].again = t < 6 ? (frame_no + (600u << (2 * t))) | 1 : 0;
+static void loops_yield(void) { if (flag_get(lj[1].state) == LJ_ASKED) lj[1].stop = 1; }
+
+// ---------- the leaves shared out ----------
+static vita2d_texture *leaf_tex(int k) { return &slabs[k / SLAB_N].leaf[k % SLAB_N]; }
+static uint8_t *leaf_mem(int k) { return slabs[k / SLAB_N].mem + (size_t)(k % SLAB_N) * LV_LEAF_BYTES; }
+static int loop_parts(const Loop *l) { return ((l->n ? l->n : l->guess) + l->per - 1) / l->per; }
+// (all but its first `parts` given back)
+static void loop_cut(Loop *l, int parts) {
+  if (!parts && l->what == LOOP_ALL) { l->what = LOOP_NOT; l->n = 0; } // (nowhere now: made again)
+  for (int p = parts; p < LV_REEL_PARTS; p++) if (l->leaf[p] >= 0) { leaves[l->leaf[p]].whose = 0; leaves[l->leaf[p]].since = drawn_no; l->leaf[p] = -1; }
+  if (l->have > parts * l->per) l->have = parts * l->per;
 }
-static void loop_later(uintptr_t key) { // (nothing wrong with it: no room just now)
-  loop_note(key, 2);
-  for (int k = 0; k < 256; k++) if (loop_known[k].key == key) { loop_known[k].tries--; loop_known[k].again = (frame_no + 300) | 1; }
+static void loop_drop(Loop *l) {
+  if (!l->id) return;
+  if (l->job) { l->dead = 1; lj[l->job - 1].stop = 1; return; } // (its thread still writes there)
+  loop_cut(l, 0);
+  memset(l, 0, sizeof *l);
 }
-static const char *loop_why; // (the last one that couldn't be made: why. Settings says)
-static int loops_not(void) { int n = 0; for (int k = 0; k < 256; k++) n += loop_known[k].key && loop_known[k].what == 2 && loop_known[k].tries; return n; }
-static Loop *loop_of(uintptr_t key) { for (int k = 0; k < LOOP_MOST; k++) if (loops[k].t && loops[k].key == key) return &loops[k]; return NULL; }
-static void loop_ask(int i, int make) {
-  const LvItem *it = &vault.items[i];
-  if (!lj_on) {
-    pthread_t t; pthread_attr_t at;
-    pthread_attr_init(&at); pthread_attr_setstacksize(&at, 512 * 1024); // (it opens videos: FFmpeg wants room)
-    lj_on = pthread_create(&t, &at, loop_main, NULL) == 0;
-    pthread_attr_destroy(&at);
-    if (!lj_on) return;
-    pthread_detach(t);
+static int slab_held(int s) { int n = 0; for (int k = 0; k < SLAB_N; k++) n += leaves[s * SLAB_N + k].whose != 0; return n; }
+static void slab_free(int s) { free_later(slabs[s].all); memset(&slabs[s], 0, sizeof slabs[s]); }
+// (how many more pieces fit in main memory and in video memory, both still well clear of what makes the app let go of things)
+static int slab_room(int *user, int *vram) {
+  int u = 0, v = 0;
+  if (mem_free(&u, &v) != 0) return *user = *vram = 0;
+  *user = (u - (int)RESERVE_USER - (28 << 20)) / SLAB_BYTES; *vram = (v - (int)RESERVE_CDRAM - (28 << 20)) / SLAB_BYTES;
+  if (*user < 0) *user = 0;
+  if (*vram < 0) *vram = 0;
+  return *user + *vram;
+}
+static int slab_new(void) { // (one a frame at most: where it is, -1 none)
+  static unsigned last;
+  int s = 0, user = 0, vram = 0;
+  while (s < SLABS && slabs[s].all) s++;
+  if (s == SLABS || last == drawn_no || !slab_room(&user, &vram)) return -1;
+  last = drawn_no;
+  for (int go = 0; go < 2 && !slabs[s].all; go++) {
+    const int in_vram = (user < vram) ^ go;
+    if (in_vram ? !vram : !user) continue;
+    slabs[s].all = tex_blocks(in_vram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, LV_LEAF, SLAB_N, slabs[s].leaf);
+    slabs[s].vram = in_vram;
   }
-  lj.key = item_key(i); lj.vgen = vgen; lj.make = make; lj.stop = 0;
-  loop_cell(it, &lj.cw, &lj.ch, &lj.cols);
-  snprintf(lj.path, sizeof lj.path, "%s", it->path ? it->path : "");
-  if (!lv_clip_name(&vault, it, lj.clip, sizeof lj.clip)) lj.clip[0] = 0;
-  char end[32];
-  snprintf(end, sizeof end, "-%dx%d.lvl", lj.cw, lj.ch);
-  lj.kept = lv_keep_name(vault.root, it->path, it->id);
-  lv_keep_path(&LOOPS, lj.kept, end, lj.file, sizeof lj.file);
-  const uint8_t *k = lv_key(&vault);
-  if ((lj.has_pass = k != NULL)) memcpy(lj.pass, k, 32);
-  pthread_mutex_lock(&lj_mx);
-  lj.state = LJ_ASKED;
-  pthread_cond_signal(&lj_cv);
-  pthread_mutex_unlock(&lj_mx);
+  if (!slabs[s].all) { slabs_more = 0; return -1; }
+  slabs[s].mem = vita2d_texture_get_datap(&slabs[s].leaf[0]);
+  slabs[s].idle = drawn_no;
+  for (int k = 0; k < SLAB_N; k++) { leaves[s * SLAB_N + k].whose = 0; leaves[s * SLAB_N + k].since = drawn_no - 3; }
+  return s;
 }
-// (room for one more, in main memory or video memory, and both still well clear of what makes the app let go of things)
-static vita2d_texture *loop_tex(int only_ask) {
-  static vita2d_texture yes;
-  int user = 0, cdram = 0;
-  if (mem_free(&user, &cdram) != 0) user = cdram = 1 << 30;
-  const int far = 28 << 20, in_user = user - LOOP_BYTES > (int)RESERVE_USER + far, in_cdram = cdram - LOOP_BYTES > (int)RESERVE_CDRAM + far;
-  if (only_ask) return in_user || in_cdram ? &yes : NULL;
-  vita2d_texture *t = in_user && (user > cdram || !in_cdram) ? tex_blocks(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, LOOP_SIDE) : NULL;
-  if (!t && in_cdram) t = tex_blocks(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, LOOP_SIDE);
-  return t;
+// One for part p of l: which, or LEAF_SOON (one's being given back: the GPU may still be drawing from it), or LEAF_NONE.
+// A free one, else a new piece, else from one out of sight (the longest so, its first part last), else from one that has
+// more than its share
+static int leaf_for(Loop *l, int p) {
+  if (l->leaf[p] >= 0) return l->leaf[p];
+  int soon = 0, at = -1;
+  for (int k = 0; k < LEAVES && at < 0; k++) {
+    if (!slabs[k / SLAB_N].all) { k += SLAB_N - 1; continue; }
+    if (leaves[k].whose) continue;
+    if (drawn_no - leaves[k].since >= 3) at = k; else soon = 1;
+  }
+  if (at < 0 && soon) return LEAF_SOON;
+  if (at < 0) { const int s = slab_new(); if (s >= 0) at = s * SLAB_N; }
+  if (at >= 0) { leaves[at].whose = (short)(l - loops + 1); return l->leaf[p] = (short)at; }
+  for (int least = 1; least >= 0; least--) {
+    Loop *o = NULL;
+    for (int k = 0; k < LOOPS_MOST; k++) { Loop *c = &loops[k]; if (c->id && !c->job && c->seen != drawn_no && c->leaf[least] >= 0 && (!o || (int)(c->seen - o->seen) < 0)) o = c; }
+    if (o) { loop_cut(o, least); return LEAF_SOON; }
+  }
+  Loop *o = NULL;
+  int more = 0;
+  for (int k = 0; k < LOOPS_MOST; k++) {
+    Loop *c = &loops[k];
+    int has = 0;
+    if (!c->id || c->job || c == l) continue;
+    while (has < LV_REEL_PARTS && c->leaf[has] >= 0) has++;
+    if (has - c->share > more) { more = has - c->share; o = c; }
+  }
+  if (o) { loop_cut(o, o->share + more - 1); return LEAF_SOON; }
+  return LEAF_NONE;
 }
-// (what the thread came back with: into a texture, some of it a frame)
-static void loop_came(void) {
-  pthread_mutex_lock(&lj_mx); // (held for a moment only: what the thread wrote is seen whole)
-  const int r = lj.state;
-  pthread_mutex_unlock(&lj_mx);
-  if (r == LJ_NONE || r == LJ_ASKED) return;
-  const int mine = lj.vgen == vgen;
-  if (r == LJ_THERE && mine) {
-    if (!loop_in) {
-      loop_in_at = 0;
-      Loop *l = &loops[0];
-      for (int k = 0; k < LOOP_MOST; k++) { if (!loops[k].t) { l = &loops[k]; break; } if (loops[k].used < l->used) l = &loops[k]; }
-      loop_drop(l);
-      loop_in = loop_tex(0);
+// (six times a second or so: memory got short elsewhere, a piece of that kind goes back, the one with the least in sight; and
+//  one nobody has had anything in for four seconds)
+static void slabs_look(void) {
+  int u = 0, v = 0, user = 0, vram = 0, any = 0;
+  for (int s = 0; s < SLABS; s++) {
+    if (!slabs[s].all) continue;
+    any = 1;
+    if (slab_held(s)) slabs[s].idle = drawn_no; else if (drawn_no - slabs[s].idle > 240) slab_free(s);
+  }
+  slabs_more = slab_room(&user, &vram);
+  if (!any || mem_free(&u, &v) != 0) return;
+  for (int in_vram = 0; in_vram < 2; in_vram++) {
+    if (in_vram ? v >= (int)RESERVE_CDRAM + (26 << 20) : u >= (int)RESERVE_USER + (26 << 20)) continue;
+    int best = -1, least = 99;
+    for (int s = 0; s < SLABS; s++) {
+      int seen = 0, busy = 0;
+      if (!slabs[s].all || slabs[s].vram != in_vram) continue;
+      for (int k = 0; k < SLAB_N; k++) { const int w = leaves[s * SLAB_N + k].whose; if (w) { seen += loops[w - 1].seen == drawn_no; busy |= loops[w - 1].job; } }
+      if (!busy && seen < least) { least = seen; best = s; }
     }
-    if (loop_in) {
-      const uint64_t t0 = sceKernelGetProcessTimeWide();
-      uint8_t *to = vita2d_texture_get_datap(loop_in);
-      scr_stamp(loop_in);
-      while (loop_in_at < LOOP_BYTES) {
-        memcpy(to + loop_in_at, lj.sheet + sizeof(LoopHead) + loop_in_at, 64 << 10);
-        loop_in_at += 64 << 10;
-        if (loop_in_at < LOOP_BYTES && sceKernelGetProcessTimeWide() - t0 > 1200) return;
-      }
-      for (int k = 0; k < LOOP_MOST; k++) if (!loops[k].t) { loops[k] = (Loop){lj.key, loop_in, lj.cw, lj.ch, lj.cols, lj.n, lj.ms, drawn_no, now_at()}; loop_in = NULL; break; }
-      if (loop_in) { free_later(loop_in); loop_in = NULL; }
-      loop_note(lj.key, 0);
-    } else loop_later(lj.key); // (it's on the card by now)
-  } else if (loop_in) { free_later(loop_in); loop_in = NULL; }
-  if (mine && r == LJ_NOT_KEPT) loop_note(lj.key, 1);
-  else if (mine && r == LJ_CANT) { loop_why = lj.why; loop_note(lj.key, 2); LOG("loops: %s %s\n", lj.path, lj.why); }
-  else if (mine && r == LJ_LATER) loop_later(lj.key);
-  free(lj.sheet); lj.sheet = NULL;
-  lj.state = LJ_NONE;
-}
-// Every frame of the Library: the videos seen (items, the chosen one first). still: nothing moves the page and nothing plays
-static int loops_wait; // (some of those are still to be made: the chosen one's own preview waits its turn, lib_preview_tick)
-static void loops_tick(const int *seen, int n, int still) {
-  if (loop_vgen != vgen) { loop_vgen = vgen; loops_free(); memset(loop_known, 0, sizeof loop_known); loop_why = NULL; }
-  loop_came();
-  loops_wait = 0;
-  static int quiet, room = 1;
-  quiet = still ? quiet + 1 : 0;
-  if (eco_on || cfg.oneprev || lean()) n = 0;
-  if (n && every(20)) {
-    room = loop_tex(1) != NULL && heap_room(12u << 20);
-    // (none: those out of sight go first)
-    for (int k = 0; !room && k < LOOP_MOST; k++) if (loops[k].t && drawn_no - loops[k].used > 30) { loop_drop(&loops[k]); break; }
+    if (best < 0) continue;
+    for (int k = 0; k < SLAB_N; k++) {
+      const int w = leaves[best * SLAB_N + k].whose;
+      if (w) for (int p = 0; p < LV_REEL_PARTS; p++) if (loops[w - 1].leaf[p] == best * SLAB_N + k) { loop_cut(&loops[w - 1], p); break; }
+    }
+    slab_free(best);
   }
-  if (!n || !room) return;
-  int make = -1, ask = -1;
-  for (int k = 0; k < n && k < LOOP_MOST && ask < 0; k++) {
-    const uintptr_t key = item_key(seen[k]);
-    if (loop_of(key)) continue;
-    const int what = loop_what(key);
-    if (!what) ask = seen[k]; else if (what == 1 && make < 0) make = seen[k];
-  }
-  const int busy = lj.state != LJ_NONE;
-  loops_wait = make >= 0 || (busy && lj.make);
-  if (busy) return;
-  if (make >= 0 && quiet > 20 && lib_preview_on()) { lib_preview_drop(); return; } // (the chosen one's own preview: once more, when the others are made)
-  if (ask >= 0) loop_ask(ask, 0);
-  else if (make >= 0 && quiet > 20 && !lv_video_any()) loop_ask(make, 1);
 }
-// Over its card as it's drawn, if there is one
+// (all of a page's let go of, or everybody's: -1. What a thread's writing into goes when that's over)
+static void loops_free(int kind) {
+  for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && (kind < 0 || loops[k].kind == kind)) loop_drop(&loops[k]);
+  for (int s = 0; s < SLABS; s++) if (slabs[s].all && !slab_held(s)) slab_free(s);
+}
+
+// (an item's key may be another's by now: its loop is found by its name again)
+static void loops_vault(void) {
+  static int was = -1;
+  if (was == vgen) return;
+  was = vgen;
+  for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].kind == 0) loops[k].key = 0;
+}
+
+// ---------- what each one is ----------
+typedef struct { float shape, secs; int w, h; } LoopOf; // (its card's shape, how long it is, and how big: 0 where that isn't known)
+static LoopOf loop_of(int kind, int at) {
+  (void)kind;
+  const LvItem *it = &vault.items[at];
+  return (LoopOf){pic_aspect(it), (float)it->duration, it->width, it->height};
+}
+static uint64_t loop_name(int kind, int at) { (void)kind; const LvItem *it = &vault.items[at]; return lv_keep_name(vault.root, it->path, it->id); }
+// A picture's size: about as high as the row its card is in, and no more than the video has; of those the one that leaves
+// the least of a leaf empty
+static void loop_cell(const LoopOf *o, float rowh, int *w, int *h) {
+  const float a = o->shape, most = o->w > 0 && o->h > 0 ? fminf((float)o->h, (float)o->w / a) : 4096;
+  float best = 0;
+  *w = *h = 0;
+  for (int ch = (int)(rowh * 0.78f + 3) & ~3; ch <= (int)(rowh * 1.02f); ch += 4) {
+    const int cw = (int)((float)ch * a + 2) & ~3;
+    if (*h && (cw > LV_SMALL_MOST || (float)ch > most + 2)) break;
+    const float good = (float)(LV_LEAF / cw * (LV_LEAF / ch) * cw * ch) / (LV_LEAF * LV_LEAF) + 0.35f * (float)ch / rowh;
+    if (good > best) { best = good; *w = cw; *h = ch; }
+  }
+}
+// (the place of the one for that card: what's there of it already, else a new one's, NULL there's none)
+static Loop *loop_want(int kind, const LoopSeen *c, float rowh) {
+  const LoopOf o = loop_of(kind, c->at);
+  static int from; // (they come in the same order each time: the one after the last one found, mostly)
+  int cw, ch;
+  loop_cell(&o, rowh, &cw, &ch);
+  for (int j = 0; j < LOOPS_MOST; j++) {
+    const int k = (from + j) % LOOPS_MOST;
+    Loop *l = &loops[k];
+    if (l->id && l->key == c->key && l->kind == kind && l->cw == cw && l->ch == ch && !l->dead) { from = k + 1; return l; }
+  }
+  const uint64_t name = loop_name(kind, c->at);
+  Loop *to = NULL;
+  for (int k = 0; k < LOOPS_MOST; k++) {
+    Loop *l = &loops[k];
+    if (l->id && l->name == name && l->kind == kind && l->cw == cw && l->ch == ch && !l->dead) { l->key = c->key; return l; }
+    if (l->job || (to && !to->id)) continue;
+    if (!l->id || (l->seen != drawn_no && (!to || (int)(l->seen - to->seen) < 0))) to = l;
+  }
+  if (!to) return NULL;
+  loop_drop(to);
+  *to = (Loop){.id = ++loop_ids, .kind = kind, .key = c->key, .name = name, .cw = (short)cw, .ch = (short)ch, .cols = (short)lv_reel_cols(cw), .per = (short)lv_reel_per(cw, ch), .seen = drawn_no - 1};
+  to->guess = o.secs > 0 && o.secs * 30 < LOOP_GUESS ? (int)(o.secs * 30) + 1 : LOOP_GUESS;
+  for (int p = 0; p < LV_REEL_PARTS; p++) to->leaf[p] = -1;
+  for (int k = 0; k < 64; k++) if (loop_bad[k].tries && loop_bad[k].name == name) { to->what = LOOP_BAD; to->again = loop_bad[k].again; }
+  return to;
+}
+// (not to be had now. After ten seconds it's tried again, after forty, and so on, six times: what was wrong may have been
+//  the moment, not the video)
+static const char *loop_why; // (the last one that couldn't be made: why. Settings says)
+static void loop_failed(Loop *l, int its_own) {
+  int k = 0;
+  if (!its_own) { l->what = LOOP_BAD; l->again = (frame_no + 300) | 1; return; } // (nothing wrong with it: no memory just now)
+  while (k < 64 && !(loop_bad[k].tries && loop_bad[k].name == l->name)) k++;
+  if (k == 64) { k = loop_nbad; loop_nbad = (loop_nbad + 1) & 63; loop_bad[k].name = l->name; loop_bad[k].tries = 0; }
+  const int t = loop_bad[k].tries++;
+  l->what = LOOP_BAD;
+  l->again = loop_bad[k].again = t < 6 ? (frame_no + (600u << (2 * t))) | 1 : 0;
+}
+static void loop_fine(uint64_t name) { for (int k = 0; k < 64; k++) if (loop_bad[k].name == name) loop_bad[k].tries = 0; }
+static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
+  for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && loops[k].key == key && loops[k].what == LOOP_BAD) { loops[k].what = LOOP_NEW; loops[k].again = 0; loop_fine(loops[k].name); }
+}
+
+// ---------- asked, and followed ----------
+static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch) {
+  LoopJob *j = &lj[t];
+  if (!j->on) {
+    pthread_t th; pthread_attr_t as;
+    pthread_attr_init(&as); pthread_attr_setstacksize(&as, t ? 512 * 1024 : 96 * 1024); // (one opens videos: FFmpeg wants room)
+    j->on = pthread_create(&th, &as, loop_main, j) == 0;
+    pthread_attr_destroy(&as);
+    if (!j->on) return 0;
+    pthread_detach(th);
+  }
+  const LvItem *it = &vault.items[at];
+  const uint8_t *k = lv_key(&vault);
+  char end[32];
+  j->what = what; j->loop = l ? (int)(l - loops) : -1; j->kind = loop_now.kind; j->heavy = l && l->heavy;
+  j->cw = cw; j->ch = ch; j->cols = lv_reel_cols(cw); j->per = lv_reel_per(cw, ch);
+  j->name = l ? l->name : loop_name(j->kind, at);
+  j->stop = j->have = j->n = j->kept = 0; j->none = !l; j->why = "";
+  j->from = l && what == LJ_READ ? l->have / l->per : 0; j->parts = 0;
+  for (int p = 0; p < LV_REEL_PARTS; p++) { j->to[p] = l && l->leaf[p] >= 0 ? leaf_mem(l->leaf[p]) : NULL; if (j->to[p] && j->parts == p) j->parts++; }
+  snprintf(j->path, sizeof j->path, "%s", it->path ? it->path : "");
+  if (!lv_clip_name(&vault, it, j->clip, sizeof j->clip)) j->clip[0] = 0;
+  if ((j->has_pass = k != NULL)) memcpy(j->pass, k, 32);
+  snprintf(end, sizeof end, "-%dx%d.lvr", cw, ch);
+  lv_keep_path(&LOOPS, j->name, end, j->file, sizeof j->file);
+  if (l) l->job = 1 + t;
+  pthread_mutex_lock(&lj_mx);
+  j->state = LJ_ASKED;
+  pthread_cond_signal(&j->cv);
+  pthread_mutex_unlock(&lj_mx);
+  return 1;
+}
+static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint64_t)cw << 40 | (uint64_t)ch << 20 | 1); }
+// How far a thread is, and what came of it once it's over
+static void loop_follow(LoopJob *j) {
+  const int st = flag_get(j->state);
+  if (st == LJ_NONE) return;
+  if (j->loop < 0) {
+    if (st != LJ_OVER) return;
+    if (j->r != LR_STOPPED && j->r != LR_LATER) { loop_done[loop_ndone] = loop_mark(j->name, j->cw, j->ch); loop_ndone = (loop_ndone + 1) & 63; }
+    j->state = LJ_NONE;
+    return;
+  }
+  Loop *l = &loops[j->loop];
+  const int have = flag_get(j->have);
+  if (have > l->have) { memcpy(l->at, j->at, (size_t)have * sizeof *l->at); l->have = have; }
+  if (st == LJ_ASKED) {
+    if (j->what == LJ_READ || l->dead) return;
+    if (drawn_no - l->seen > 30 && j->what == LJ_FIRST) { j->stop = 1; return; } // (nobody sees it any more)
+    // (where the part it's at goes, and the one after)
+    for (int p = have / j->per; p <= have / j->per + 1 && p < LV_REEL_PARTS && !j->none; p++) {
+      if (j->to[p]) continue;
+      const int k = p < l->share ? leaf_for(l, p) : LEAF_NONE;
+      if (k >= 0) j->to[p] = leaf_mem(k); else if (k == LEAF_NONE) flag_set(j->none, 1);
+      if (k < 0) break;
+    }
+    return;
+  }
+  l->job = 0;
+  if (l->dead) { l->dead = 0; loop_drop(l); j->state = LJ_NONE; return; }
+  if (j->what == LJ_READ) {
+    if (j->r == LR_OK) { l->what = LOOP_KEPT; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); }
+    else if (j->r == LR_NOT) { l->what = LOOP_NOT; l->n = 0; }
+    else if (j->r == LR_LATER) loop_failed(l, 0);
+  } else if (j->r == LR_OK) {
+    loop_fine(l->name);
+    l->heavy = j->heavy;
+    if (j->what == LJ_MAKE) { l->what = j->kept ? LOOP_KEPT : LOOP_ALL; l->n = j->n; l->ms = j->ms; l->whole = j->whole; memcpy(l->at, j->at, sizeof l->at); if (l->have > l->n) l->have = l->n; }
+    else if (l->what == LOOP_BAD) l->what = LOOP_NOT;
+  } else if (j->r == LR_CANT) { loop_why = j->why; loop_failed(l, 1); LOG("loops: %s %s\n", j->path, j->why); }
+  else if (j->r == LR_LATER) loop_failed(l, 0);
+  j->state = LJ_NONE;
+}
+// The next thing for who reads: what there is of each and its first part, then the rest of them
+static void loop_read_next(Loop **in, const int *at, int n) {
+  if (lj[0].state != LJ_NONE) return;
+  for (int k = 0; k < n; k++) {
+    Loop *l = in[k];
+    if (l->what != LOOP_NEW || l->job) continue;
+    if (leaf_for(l, 0) == LEAF_SOON) return;
+    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch);
+    return;
+  }
+  for (int k = 0; k < n; k++) {
+    Loop *l = in[k];
+    const int parts = loop_parts(l) < l->share ? loop_parts(l) : l->share;
+    if (l->what != LOOP_KEPT || l->job || l->have >= l->n || l->have >= parts * l->per) continue;
+    int p = l->have / l->per, got = 0;
+    for (; p < parts; p++, got++) { const int r = leaf_for(l, p); if (r == LEAF_SOON) return; if (r < 0) break; }
+    if (!got) continue;
+    loop_ask(0, LJ_READ, l, at[k], l->cw, l->ch);
+    return;
+  }
+}
+// ... and for who makes them. Once those in sight are there, some of the ones after them, onto the memory card
+static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
+  int best = -1, rank = 9, lacking = 0;
+  if (lj[1].state != LJ_NONE || quiet <= 20 || lv_video_any() || !heap_room(12u << 20)) return;
+  for (int k = 0; k < n; k++) {
+    Loop *l = in[k];
+    if (l->what == LOOP_NEW) return; // (what's kept first)
+    if (l->job || !l->share || (l->what != LOOP_NOT && !(l->what == LOOP_BAD && l->again && (int)(frame_no - l->again) >= 0))) continue;
+    const int r = l->what == LOOP_BAD ? 3 : l->heavy ? 2 : l->have >= LOOP_LEAST;
+    lacking++;
+    if (r < rank) { rank = r; best = k; }
+  }
+  if (best >= 0) {
+    Loop *l = in[best];
+    if (leaf_for(l, 0) == LEAF_SOON) return;
+    loop_ask(1, !rank && lacking > 1 && l->guess > 2 * LOOP_FIRST ? LJ_FIRST : LJ_MAKE, l, at[best], l->cw, l->ch);
+    return;
+  }
+  if (quiet <= 60 || cache_broken) return;
+  for (int k = loop_now.n; k < loop_now.n + loop_now.next; k++) {
+    const LoopOf o = loop_of(loop_now.kind, loop_now.c[k].at);
+    int cw, ch, been = 0;
+    loop_cell(&o, loop_now.rowh, &cw, &ch);
+    const uint64_t m = loop_mark(loop_name(loop_now.kind, loop_now.c[k].at), cw, ch);
+    for (int q = 0; q < 64 && !been; q++) been = loop_done[q] == m;
+    if (been) continue;
+    loop_ask(1, LJ_AHEAD, NULL, loop_now.c[k].at, cw, ch);
+    return;
+  }
+}
+// What a page has in sight as it's drawn: its video cards, the chosen one first, then `next` more that come after them.
+// rowh: how high its rows are meant to be. still: nothing moves the page, and nothing else is waited for
+static void loops_seen(int kind, const LoopSeen *c, int n, int next, float rowh, int still) {
+  if (eco_on || lean()) n = next = 0;
+  if (cfg.oneprev) next = 0;
+  if (n > LOOP_SEEN) { n = LOOP_SEEN; next = 0; }
+  if (next > LOOP_NEXT) next = LOOP_NEXT;
+  loop_now.frame = drawn_no; loop_now.kind = kind; loop_now.n = n; loop_now.next = next; loop_now.rowh = rowh; loop_now.still = still;
+  memcpy(loop_now.c, c, (size_t)(n + next) * sizeof *c);
+}
+// Every frame, after it's drawn, whatever page it was
+static void loops_run(void) {
+  static int quiet;
+  Loop *in[LOOP_SEEN];
+  int at[LOOP_SEEN], n = 0;
+  if (loop_now.frame != drawn_no) loop_now.n = loop_now.next = loop_now.still = 0;
+  quiet = loop_now.still ? quiet + 1 : 0;
+  loops_vault();
+  for (int k = 0; k < loop_now.n; k++) {
+    Loop *l = loop_want(loop_now.kind, &loop_now.c[k], loop_now.rowh);
+    if (!l || l->seen == drawn_no) continue;
+    l->seen = drawn_no; l->share = 0;
+    in[n] = l; at[n++] = loop_now.c[k].at;
+  }
+  if (every(20)) slabs_look();
+  // (their shares: a leaf each, then a second one for each that has so many, and so on, as long as there are any)
+  int left = slabs_more;
+  for (int s = 0; s < SLABS; s++) left += slabs[s].all != NULL;
+  left = (left > SLABS ? SLABS : left) * SLAB_N;
+  for (int c = 1, more = n > 0; more && left > 0; c++) {
+    more = 0;
+    for (int k = 0; k < n && left > 0; k++) if (loop_parts(in[k]) >= c) { in[k]->share = c; left--; more = 1; }
+  }
+  for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
+  if (!n) return;
+  loop_read_next(in, at, n);
+  loop_make_next(in, at, n, quiet);
+}
+
+// ---------- on the card ----------
+static int loop_pic_at(const Loop *l, int k, double t) { // (which of its pictures is up then; k: from where to look)
+  if (k >= l->have || l->at[k] > t) k = 0;
+  while (k + 1 < l->have && l->at[k + 1] <= t) k++;
+  return k;
+}
+// A video's card about to be drawn: its loop, on to this frame's moment, or NULL. want: it's to move (0: it fades back to its
+// still). l->a is how much of it shows: at 1 its still needn't be drawn under it
+static Loop *loop_on(int kind, uintptr_t key, int want) {
+  Loop *l = NULL, *was = NULL;
+  static int from;
+  if (eco_on) return NULL;
+  loops_vault();
+  for (int j = 0; j < LOOPS_MOST; j++) {
+    const int k = (from + j) % LOOPS_MOST;
+    Loop *c = &loops[k];
+    if (!c->id || c->key != key || c->kind != kind || c->dead || c->have < (c->n && c->n < LOOP_LEAST ? c->n : LOOP_LEAST)) continue;
+    if (!l || (int)(c->seen - l->seen) > 0) l = c;
+    if (c->came && drawn_no - c->drawn <= 2) was = c;
+    from = k + 1;
+    if (l->came && drawn_no - l->seen <= 1) break;
+  }
+  if (!l) return NULL;
+  // (the cards are of another size now: the one made for the size before goes on until the new one's all there, and that
+  //  one goes on from there)
+  if (was && was != l && !l->came) {
+    if (l->have < (l->n ? l->n : l->guess) && l->have < l->share * l->per) l = was;
+    else { l->came = was->came; l->drawn = was->drawn; l->t = was->t; l->t_at = was->t_at; l->a = was->a; l->end = 0; }
+  }
+  if (l->drawn == drawn_no) return l;
+  const int away = !l->came || drawn_no - l->drawn > 3;
+  if (away && l->came) l->a = want != 0; // (back in sight: as it was)
+  else l->a = fmaxf(0, fminf(1, l->a + (want ? ft / 18 : -ft / 12)));
+  l->drawn = drawn_no;
+  if (l->a <= 0) return NULL;
+  if (!l->came) { l->came = now_at(); l->t = 0; l->t_at = frame_no; l->end = 0; }
+  const unsigned gone = away ? 1 : frame_no - l->t_at;
+  l->t_at = frame_no;
+  l->t += (gone > 6 ? 6 : gone) * LOOP_STEP;
+  // (as far as it's there. Its end runs into its start, from a moment before the end: that's settled then. All of a video goes
+  //  straight on at its start)
+  const int all = l->n && l->have >= l->n;
+  if (!l->end || l->end > (all ? l->ms : l->at[l->have - 1])) {
+    const int end = all ? l->ms : l->at[l->have - 1], over = all && l->whole ? 0 : end / 4 < LOOP_END ? end / 4 : LOOP_END;
+    l->end = 0;
+    if (l->t >= end - over) { l->end = end; l->over = over; if (l->t >= end + LOOP_END) l->t = end - over; }
+  }
+  if (l->end && l->t >= l->end) { l->t = l->over ? l->t - (l->end - l->over) : fmod(l->t, l->end); l->end = 0; }
+  live();
+  return l;
+}
 static void loop_pic(const Loop *l, int k, float x, float y, float w, float h, float lift, int on, float a) {
-  cover_src_w = l->cw - 2; cover_src_h = l->ch - 2; cover_at_x = k % l->cols * l->cw + 1; cover_at_y = k / l->cols * l->ch + 1;
-  draw_cover_lift(l->t, x, y, w, h, lift, on, RGBA(255, 255, 255, (int)(255 * a)));
+  const int q = k % l->per, leaf = l->leaf[k / l->per];
+  if (leaf < 0 || a <= 0.004f) return;
+  cover_src_w = l->cw - 2; cover_src_h = l->ch - 2; cover_at_x = q % l->cols * l->cw + 1; cover_at_y = q / l->cols * l->ch + 1; // (its outermost pixels run into the ones beside it)
+  draw_cover_lift(leaf_tex(leaf), x, y, w, h, lift, on, RGBA(255, 255, 255, (int)(255 * a + 0.5f)));
   cover_src_w = cover_src_h = cover_at_x = cover_at_y = 0;
 }
-static void loop_draw(int i, float x, float y, float w, float h, float lift, int on) {
-  if (eco_on || cfg.oneprev) return;
-  Loop *l = loop_of(item_key(i));
-  if (!l) return;
-  l->used = drawn_no;
-  // (each picture up for as many screens as it lasts in the video: a whole number of them where that's all but so.
-  //  Its last few run into its first, so it goes round without a jolt)
-  double each = l->ms * 0.05994 / l->n;
-  if (fabs(each - round(each)) < 0.02 * each) each = round(each);
-  if (each < 1) each = 1;
-  const int mix = l->n >= 4 * LOOP_MIX ? LOOP_MIX : 0, round_ = l->n - mix;
-  const int k = (int)fmod(floor((double)(frame_no - l->at) / each), round_);
-  const float a = cv_soft(run(l->at, 18));
-  live();
-  loop_pic(l, k + mix, x, y, w, h, lift, on, a);
-  if (mix && k >= round_ - mix) loop_pic(l, k - (round_ - mix), x, y, w, h, lift, on, a * (float)(k - (round_ - mix) + 1) / (mix + 1));
+static void loop_draw(Loop *l, float x, float y, float w, float h, float lift, int on) {
+  const float a = cv_soft(l->a);
+  const int k = l->k = loop_pic_at(l, l->k, l->t);
+  loop_pic(l, k, x, y, w, h, lift, on, a);
+  // (the next one comes in the middle of this beat of the screen: as much of it as there'd be to see of it)
+  if (!cfg.uneven && k + 1 < l->have) {
+    const float s = (float)((l->t + LOOP_STEP - l->at[k + 1]) / LOOP_STEP);
+    if (s > 0.06f) loop_pic(l, k + 1, x, y, w, h, lift, on, a * fminf(1, s));
+  }
+  if (l->end && l->over && l->t > l->end - l->over) {
+    const double u = l->t - (l->end - l->over);
+    l->k0 = loop_pic_at(l, l->k0, u);
+    loop_pic(l, l->k0, x, y, w, h, lift, on, a * (float)(u / l->over));
+  }
 }
 // (Settings' words on it: and how many couldn't be made, and why)
 static const char *loops_say(void) {
   static char b[160];
-  const int no = loops_not();
+  int no = 0;
+  for (int k = 0; k < 64; k++) no += loop_bad[k].tries > 0;
   if (!no || !loop_why || cfg.oneprev || cfg.eco) return "In the Library: every video on the screen moves on its card, or only the chosen one";
   snprintf(b, sizeof b, "%d video%s can't move on %s card%s yet (the last one %s); tried again later", no, no > 1 ? "s" : "", no > 1 ? "their" : "its", no > 1 ? "s" : "", loop_why);
   return b;

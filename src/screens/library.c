@@ -1,11 +1,6 @@
 // (room above the grid's first row: the chosen card lifts 3, grows 3, and its ring's glow reaches 6 past
 //  that; 14 keeps all of it below the top bar)
 #define LIB_PAD 14
-static void lib_preview_tick(int item); // (viewer.c: the video under the cursor's preview)
-static void lib_preview_draw(int i, float x, float y, float w, float h, int round);
-static void loops_tick(const int *seen, int n, int still); // (app/loops.c: all the videos in sight, moving)
-static void loop_draw(int i, float x, float y, float w, float h, float lift, int on);
-static int lib_preview_on(void); // (one playing, or being opened)
 static void lc_ahead(int item);      // (reader.c: the page a comic opens at, made ahead)
 // The Library: the hero row, the Favorited and Saved rows, the grid.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
@@ -518,15 +513,7 @@ static void draw_library(void) {
       if (sy + SAVED_H > TOP - 4 && sy < H) section_head(LIB_LX, sy + 21, "sec_heart", "Saved", nshown);
     }
   }
-  { // (the video under the cursor, rested on: its preview plays on the card; viewer.c)
-    int pv = -1;
-    if (sel >= 0 && sel < nshown && !in.touching && !lhero_on && !frow_on && !sheet_up && !selecting && !flinging && screen == S_LIBRARY && !page_behind && lfly.phase == FLY_NONE) {
-      int i = shown[sel];
-      if (is_video(&vault.items[i]) && !is_locked(i)) pv = i;
-    }
-    lib_preview_tick(pv);
-  }
-  int seen[24], nseen = 0; // (the videos in sight)
+  LoopSeen seen[LOOP_SEEN + LOOP_NEXT]; int nseen = 0; // (the videos in sight)
   int better[64], nb = 0, finer = -1; // (cards whose picture isn't their size, after those with none; one to be made finer when all's still)
   static Spring choosing; // (0 to 1: many are being chosen, each with its circle)
   const float ch_t = spring(&choosing, selecting, 0.3f, 1, 0.004f);
@@ -575,8 +562,13 @@ static void draw_library(void) {
       int pages = bp > 40 ? 4 : bp > 12 ? 3 : 2;
       for (int e = pages; e >= 1; e--) rrect(x - grow + e * 3, y - grow + e * 3, cw + 2 * grow, ch + 2 * grow, 6, e & 1 ? RGBA(238, 232, 224, 255) : RGBA(180, 172, 164, 255));
     }
+    // (a video that moves (loops.c): over its still, and once it's all to be seen without that)
+    const int moves = is_video(it) && !is_locked(i);
+    Loop *lp = moves ? loop_on(0, item_key(i), !cfg.oneprev || on) : NULL;
+    if (moves && nseen < LOOP_SEEN && (!cfg.oneprev || on)) seen[nseen++] = (LoopSeen){item_key(i), i};
     // (the chosen one: its corners rounded to the outline's, so nothing of it shows outside the ring)
-    if (t) draw_cover_lift(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on, RGBA(255, 255, 255, 255));
+    if (t && lp && lp->a >= 1) {}
+    else if (t) draw_cover_lift(t, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on, RGBA(255, 255, 255, 255));
     else {
       if (tstate[i] == 3) { rrect(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No picture"); }
       else {
@@ -586,8 +578,7 @@ static void draw_library(void) {
         if (!flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; }
       }
     }
-    if (is_video(it)) { if (nseen < 24) seen[nseen++] = i; loop_draw(i, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on); }
-    if (is_video(it)) lib_preview_draw(i, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, on); // (its preview over it, when there is one)
+    if (lp) loop_draw(lp, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on);
     if (is_video(it) || is_gif(it)) {
       char d[24];
       if (is_gif(it)) snprintf(d, sizeof d, "GIF");
@@ -692,8 +683,12 @@ static void draw_library(void) {
     }
   }
   cards_end(&lib_cards);
-  for (int k = 1; k < nseen; k++) if (sel >= 0 && sel < nshown && seen[k] == shown[sel]) { const int s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
-  loops_tick(seen, flinging ? 0 : nseen, !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !sheet_up && !selecting && !page_behind && screen == S_LIBRARY && lfly.phase == FLY_NONE && !nw);
+  if (!flinging) { // (the chosen one first; and the ones further down, for later)
+    for (int k = 1; k < nseen; k++) if (sel >= 0 && sel < nshown && seen[k].at == shown[sel]) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
+    int nnext = 0;
+    for (int k = last; k < nshown && k < last + 60 && nnext < LOOP_NEXT; k++) if (is_video(&vault.items[shown[k]]) && !is_locked(shown[k])) seen[nseen + nnext++] = (LoopSeen){item_key(shown[k]), shown[k]};
+    loops_seen(0, seen, nseen, nnext, (float)ROW_H, !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !sheet_up && !selecting && !page_behind && screen == S_LIBRARY && lfly.phase == FLY_NONE && !nw);
+  }
   if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)
@@ -707,7 +702,7 @@ static void draw_library(void) {
     }
     // (all of them there and nothing moving: one whose thumbnail is smaller than its card, as those saved
     //  on the Vita by earlier versions are, made again from the picture itself, crisper; then the next)
-    if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !eco_on && !lib_preview_on() && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
+    if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !eco_on && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
   }
   // (flung: where it'll stop is known from the start, the slowing being the same each frame: scroll +
   //  speed / (1 - 0.94). The cards there are asked for now, so they're ready as it lands, and none of

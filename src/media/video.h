@@ -40,7 +40,7 @@ static inline int lv_grow_over(const LvGrow *g) { return g->done || (g->failed &
 // sys: by the system player (as lv_video_open_sys)
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys);
 // Either (g: NULL, it's all there), how: 0 as it's set (lv_video_sys_only); 1 by the system player; 2 by our own, without the
-// H.264 hardware; 3 only if it plays as it is, soon (a preview)
+// H.264 hardware
 LvVideo *lv_video_open_as(const char *path, const uint8_t *key, LvGrow *g, int loop, int how);
 // Any thread may open and close them; the rest is the drawing thread's.
 
@@ -59,13 +59,16 @@ void lv_video_forget(const char *path);     // (that file is about to go: what w
 // the address of the one just closed.
 unsigned lv_video_id(const LvVideo *v);
 
-// ---- its pictures without playing it (the Library's loops: app/loops.c). All of it on one thread of the caller's, any but the
-//      drawing one. Our own player only (NULL: it can't), with no sound, as fast as they're decoded ----
-LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key);
+// ---- its pictures without playing it (the moving previews: app/loops.c). All of it on one thread of the caller's, any but the
+//      drawing one. Our own player only (NULL: it can't), with no sound, as fast as they're decoded, and at most some 30 of
+//      each second. g: it's a download still coming (NULL: it isn't) ----
+LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g);
 // The next one, waited for up to ms: 1 and *at its time, 0 none yet, below 0 there are no more
 int lv_video_next(LvVideo *v, int ms, int64_t *at);
-// It, cut to w x h's shape round its middle and made that size: RGBA rows, `stride` bytes each
-void lv_video_copy(const LvVideo *v, uint8_t *rgba, size_t stride, int w, int h);
+// It, cut to the shape of `to` round its middle and made that size (small.h). hd: its colours are BT.709's; full: they go
+// from 0 to 255. 0; below 0 there's no memory for it
+struct LvSmall;
+int lv_video_small(LvVideo *v, const struct LvSmall *to, int *hd, int *full);
 
 // The newest frame (call once a frame; the texture is the player's own buffer), or NULL so far.
 vita2d_texture *lv_video_frame(LvVideo *v);

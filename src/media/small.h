@@ -15,8 +15,10 @@ typedef struct {
   int yp, cp;               // (bytes from one row to the next)
   int w, h;
   int slow;                 // (in memory the processor reads slowly: a row's read once, in one go, and of those a small one stands for no more than three)
+  int deep;                 // (so many bits more than eight, each number in two bytes, the low one first)
+  int wide, high;           // (its colours are as wide, or as high, as it is, not half of it)
 } LvWhole;
-typedef struct { uint8_t *y, *u, *v; int w, h; } LvSmall; // (w x h of each, rows without a gap; w in fours, at most LV_SMALL_MOST)
+typedef struct LvSmall { uint8_t *y, *u, *v; int w, h; } LvSmall; // (w x h of each, rows without a gap; w in fours, at most LV_SMALL_MOST)
 
 enum { LV_SMALL_MOST = 512, SMALL_ROWS = 10 };
 #define LV_SMALL_ROOM(w) (sizeof(SmallWork) + (size_t)((w) + 64) * 14) // (what lv_small wants to work in, for a picture that wide: bytes)
@@ -191,10 +193,19 @@ static inline void small_apart(uint8_t *restrict a, uint8_t *restrict b, const u
 #endif
   for (; x < n; x++) { a[x] = p[2 * x]; b[x] = p[2 * x + 1]; }
 }
-typedef struct { int sw, sh, w, h; SmallTaps taps[2][LV_SMALL_MOST / 4 + 1]; } SmallWork; // (for pictures of that size, from one to the next)
+static inline void small_shallow(uint8_t *restrict to, const uint8_t *restrict from, int n, int deep) { // (of each number its first eight bits)
+  const uint16_t *p = (const uint16_t *)(const void *)from;
+  int x = 0;
+#ifdef __ARM_NEON
+  const int16x8_t by = vdupq_n_s16((int16_t)-deep);
+  for (; x + 16 <= n; x += 16) vst1q_u8(to + x, vcombine_u8(vqmovn_u16(vshlq_u16(vld1q_u16(p + x), by)), vqmovn_u16(vshlq_u16(vld1q_u16(p + x + 8), by))));
+#endif
+  for (; x < n; x++) { const int v = p[x] >> deep; to[x] = (uint8_t)(v > 255 ? 255 : v); }
+}
+typedef struct { int sw, sh, w, h, is; SmallTaps taps[2][LV_SMALL_MOST / 4 + 1]; } SmallWork; // (for pictures of that size, from one to the next)
 // One plane, or (b) two of the same size: in one if there's no q
-static inline void small_plane(uint8_t *a, uint8_t *b, int w, int h, const uint8_t *p, const uint8_t *q, int pitch, int pw, int ph, int64_t fx, int64_t fy, int64_t k, int slow, SmallTaps *taps, int anew, uint8_t *work) {
-  const int two = b && !q, copy = slow || two, x0 = (int)(fx >> 16), planes = b ? 2 : 1, wide = (pw + 47) & ~15;
+static inline void small_plane(uint8_t *a, uint8_t *b, int w, int h, const uint8_t *p, const uint8_t *q, int pitch, int pw, int ph, int64_t fx, int64_t fy, int64_t k, int64_t ky, int slow, int deep, SmallTaps *taps, int anew, uint8_t *work) {
+  const int two = b && !q, copy = slow || two || deep, x0 = (int)(fx >> 16), planes = b ? 2 : 1, wide = (pw + 47) & ~15;
   const int64_t need = ((fx & 0xFFFF) + k * w + 0xFFFF) >> 16;
   const int n = need < pw - x0 ? (int)need : pw - x0;
   int ex = 0;
@@ -206,14 +217,14 @@ static inline void small_plane(uint8_t *a, uint8_t *b, int w, int h, const uint8
   if (anew) small_taps(taps, (fx & 0xFFFF) >> ex, k >> ex, w, (n + (1 << ex) - 1) >> ex, each);
   for (int y = 0; y < h; y++, a += w, b += b ? w : 0) {
     SmallRows r;
-    small_rows(&r, fy + k * y, k, ph, most, ex == 3 ? 32 : 64);
+    small_rows(&r, fy + ky * y, ky, ph, most, ex == 3 ? 32 : 64);
     const uint8_t *row[2][SMALL_ROWS];
     for (int j = 0; j < r.n; j++) {
-      const uint8_t *s = p + (size_t)r.row[j] * (size_t)pitch + (size_t)x0 * (two ? 2 : 1), *t = b && q ? q + (size_t)r.row[j] * (size_t)pitch + x0 : NULL;
+      const uint8_t *s = p + (size_t)r.row[j] * (size_t)pitch + (size_t)x0 * (two || deep ? 2 : 1), *t = b && q ? q + (size_t)r.row[j] * (size_t)pitch + (size_t)x0 * (deep ? 2 : 1) : NULL;
       if (copy) { // (the last of one and the first of the next may be the same)
-        const int at = k > (int64_t)most << 16 ? j : r.row[j] % 5;
+        const int at = ky > (int64_t)most << 16 ? j : r.row[j] % 5;
         uint8_t *c = kept + at * wide * planes, *d = c + wide;
-        if (there[at] != r.row[j]) { there[at] = r.row[j]; if (two) small_apart(c, d, s, n); else { memcpy(c, s, (size_t)n); if (t) memcpy(d, t, (size_t)n); } }
+        if (there[at] != r.row[j]) { there[at] = r.row[j]; if (two) small_apart(c, d, s, n); else if (deep) { small_shallow(c, s, n, deep); if (t) small_shallow(d, t, n, deep); } else { memcpy(c, s, (size_t)n); if (t) memcpy(d, t, (size_t)n); } }
         s = c; t = d;
       }
       row[0][j] = s; row[1][j] = t;
@@ -258,11 +269,12 @@ static inline void small_rgba(const LvWhole *s, const LvSmall *d, int64_t fx, in
 static inline void lv_small(const LvWhole *s, const LvSmall *d, void *work) {
   SmallWork *z = work;
   uint8_t *rest = (uint8_t *)(z + 1);
-  const int anew = z->sw != s->w || z->sh != s->h || z->w != d->w || z->h != d->h;
-  z->sw = s->w; z->sh = s->h; z->w = d->w; z->h = d->h;
+  const int is = 1 | (s->slow || !s->v) << 1 | (s->deep > 0) << 2 | (s->wide != 0) << 3 | (s->high != 0) << 4, anew = z->sw != s->w || z->sh != s->h || z->w != d->w || z->h != d->h || z->is != is;
+  z->sw = s->w; z->sh = s->h; z->w = d->w; z->h = d->h; z->is = is;
   const double kx = (double)s->w / d->w, ky = (double)s->h / d->h, each = kx < ky ? kx : ky;
   const int64_t k = (int64_t)(each * 65536), fx = (int64_t)((s->w - d->w * each) * 32768), fy = (int64_t)((s->h - d->h * each) * 32768);
   if (!s->u) { small_rgba(s, d, fx, fy, k, rest); z->w = 0; return; }
-  small_plane(d->y, NULL, d->w, d->h, s->y, NULL, s->yp, s->w, s->h, fx, fy, k, s->slow, z->taps[0], anew, rest);
-  small_plane(d->u, d->v, d->w, d->h, s->u, s->v, s->cp, (s->w + 1) / 2, (s->h + 1) / 2, fx / 2, fy / 2, k / 2, s->slow, z->taps[1], anew, rest);
+  const int x = s->wide ? 0 : 1, y = s->high ? 0 : 1; // (its colours: half of that, or all)
+  small_plane(d->y, NULL, d->w, d->h, s->y, NULL, s->yp, s->w, s->h, fx, fy, k, k, s->slow, s->deep, z->taps[0], anew, rest);
+  small_plane(d->u, d->v, d->w, d->h, s->u, s->v, s->cp, (s->w + x) >> x, (s->h + y) >> y, fx >> x, fy >> y, k >> x, k >> y, s->slow, s->deep, z->taps[1], anew, rest);
 }

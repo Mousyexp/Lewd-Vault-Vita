@@ -48,12 +48,11 @@ static pthread_cond_t ccv = PTHREAD_COND_INITIALIZER;
 // slow for the drawing thread): the full view asks, shows the thumbnail meanwhile, and takes the player
 // when it's ready, if it's still for the same picture (vopen_gen).
 static struct { char path[800], clip[800]; int loop, how, web, post; uint8_t key[32]; int has_key, gen; LvGrow *grow; } vopen_job; // (how: as lv_video_open_as; grow: a Browser video's download, played as it comes)
-enum { OPEN_USUAL, OPEN_SYS, OPEN_SOFT, OPEN_QUICK };
+enum { OPEN_USUAL, OPEN_SYS, OPEN_SOFT };
 static LvGrow *vopen_on; // (the one being opened now: it can be waiting for its first bytes, until it's told to stop)
 static volatile int vopen_want, vopen_gen, vopen_ready_gen = -1, vopen_ready_clip, vopen_ready_web, vopen_ready_post = -1, vopen_fail_gen = -1, vopen_fail_web;
 static LvVideo *volatile vopen_ready;
 static void vid_trail(const char *fmt, ...); // (web.c: the video trail on the card)
-static int on_card(const char *path) { SceIoStat st; return path[0] && sceIoGetstat(path, &st) >= 0; } // (never on the drawing thread: 1 to 10 ms)
 static void *closer_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
@@ -102,16 +101,13 @@ static void *closer_main(void *arg) {
   return NULL;
 }
 static int vopen_how_next; // (the next open: in one of the other ways)
+static int mem_short(size_t need); // (app/memory.c)
 static void videos_close_now(void);
 static void closer_start(void);
-static void lib_preview_drop(void);
-static void loops_yield(void); // (app/loops.c)
-static int lp_opening; // (the Library's preview asking: it doesn't drop itself)
 static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int how, LvGrow *grow) {
-  if (!lp_opening) lib_preview_drop(); // (one player at a time: the Library's preview goes first)
-  loops_yield();
+  loops_yield(); // (one decoder: whoever makes the cards' moving previews lets go of it)
   flights_let_go();                    // (and one still on its way home with its picture)
-  { uint32_t need = lv_video_room(how == OPEN_SYS); if (need) make_room(need); } // (nothing, mostly: a player's memory is its own (media/vmem.h))
+  { uint32_t need = lv_video_room(how == OPEN_SYS); if (need) { if (mem_short(need)) loops_free(-1); make_room(need); } } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
   pthread_mutex_lock(&cmx);
@@ -151,90 +147,6 @@ static void video_open_cancel(void) {
   vopen_ready = NULL;
   pthread_mutex_unlock(&cmx);
   if (v) video_close_later(v);
-}
-// ---- the Library's preview of the video under the cursor ----
-// Rested on a video for half a second: its preview clip (the small loop the PC makes, _app/clips) or,
-// with none, the video itself, muted, five seconds from a little way in played round and round; faded
-// in over the card. The cursor moving on: it fades out and is let go. Opened on the same thread as the
-// full view's videos (one player at a time, never on the drawing thread); none in Battery saver.
-static LvVideo *lp_vid, *lp_old;
-static int lp_item = -1, lp_old_item = -1, lp_gen = -1, lp_clip; // (lp_gen -1: nothing asked, -2: nothing to play)
-static unsigned lp_since, lp_show_at, lp_old_at, lp_seek_at;
-static float lp_old_a;
-static int64_t lp_start = -1;
-static void lib_preview_drop(void) {
-  if (lp_gen >= 0) video_open_cancel();
-  lp_gen = -1;
-  if (lp_vid) { video_close_later(lp_vid); lp_vid = NULL; }
-  if (lp_old) { video_close_later(lp_old); lp_old = NULL; }
-  lp_item = lp_old_item = -1;
-}
-static int lib_preview_on(void) { return lp_vid != NULL || lp_gen >= 0; }
-static int loops_wait;
-static void lib_preview_tick(int item) {
-  if (cfg.eco || item >= vault.n) item = -1;
-  if (item != lp_item) {
-    if (lp_gen >= 0) video_open_cancel();
-    lp_gen = -1;
-    if (lp_vid) { // (the one shown fades out where it was)
-      if (lp_old) video_close_later(lp_old);
-      lp_old_a = lp_show_at ? run(lp_show_at, 14) : 0;
-      lp_old = lp_vid; lp_old_item = lp_item; lp_old_at = now_at(); lp_vid = NULL;
-    }
-    lp_item = item; lp_since = frame_no; lp_show_at = 0;
-  }
-  if (lp_old && frame_no - lp_old_at >= 12) { video_close_later(lp_old); lp_old = NULL; lp_old_item = -1; }
-  if (loops_wait && lp_gen == -1 && !lp_vid) lp_since = frame_no;
-  if (lp_item >= 0 && lp_gen == -1 && !lp_vid && !lp_old && frame_no - lp_since >= 30) {
-    LvItem *it = &vault.items[lp_item];
-    char clip[800];
-    const char *own = is_video(it) ? it->path : NULL;
-    lp_clip = lv_clip_name(&vault, it, clip, sizeof clip); // (the clip first; if it isn't there after all, the video itself)
-    if (lp_clip || own) {
-      lp_opening = 1;
-      video_open_async_ex(lp_clip ? clip : own, lp_clip ? own : NULL, 1, 0, -1, OPEN_QUICK, NULL); // (as it is, or not at all: nothing's made ready for a look)
-      lp_opening = 0;
-      lp_gen = vopen_gen; lp_start = -1;
-    } else lp_gen = -2;
-  }
-  if (lp_gen >= 0) { // (ready: taken, muted)
-    pthread_mutex_lock(&cmx);
-    if (vopen_ready && vopen_ready_gen == lp_gen) { lp_vid = vopen_ready; vopen_ready = NULL; if (vopen_ready_clip) lp_clip = 0; }
-    int failed = vopen_fail_gen == lp_gen;
-    pthread_mutex_unlock(&cmx);
-    if (lp_vid) { lp_gen = -1; lv_video_set_volume(lp_vid, 0); }
-    else if (failed) lp_gen = -2;
-  }
-  if (lp_vid && !lp_clip) { // (the video itself: five seconds from a tenth of the way in, round and round)
-    uint64_t dur = lv_video_duration(lp_vid);
-    if (lp_start < 0 && dur > 0) { lp_start = dur > 20000 ? (int64_t)(dur / 10) : 0; if (lp_start) lv_video_seek(lp_vid, lp_start); lp_seek_at = frame_no; }
-    else if (lp_start >= 0 && (int64_t)lv_video_pos(lp_vid) > lp_start + 5000) { lv_video_seek(lp_vid, lp_start); }
-  }
-}
-// (over a card as it's drawn: the preview, if it's this card's; round: the chosen card's corners)
-static void lib_preview_draw(int i, float x, float y, float w, float h, int round) {
-  LvVideo *v = NULL; float a = 0;
-  if (i == lp_item && lp_vid && round) { // (only ever on the card the cursor is on)
-    int ready = lp_clip || (lp_start >= 0 && frame_no - lp_seek_at > 8); // (the seek done before it shows)
-    // (frames really coming: its length known and its clock moving, the seek's first picture here; a broken
-    //  file leaves the card as it was. Its frames are taken meanwhile, not drawn: the H.264 player only
-    //  moves on as they're taken, and with none taken its position stayed 0 and the preview never showed)
-    if (!ready || lv_video_width(lp_vid) < 1 || lv_video_failed(lp_vid) || lv_video_duration(lp_vid) == 0 || lv_video_pos(lp_vid) == 0 || lv_video_seeking(lp_vid)) {
-      if (ready && !lv_video_failed(lp_vid)) lv_video_frame(lp_vid);
-      return;
-    }
-    if (!lp_show_at) lp_show_at = now_at();
-    v = lp_vid; a = run(lp_show_at, 14);
-  } else if (i == lp_old_item && lp_old && lp_old_a > 0) { v = lp_old; a = lp_old_a * (1 - run(lp_old_at, 12)); }
-  if (!v || a <= 0) return;
-  vita2d_texture *t = lv_video_frame(v);
-  if (!t) return;
-  a = cv_soft(a);
-  cover_src_w = lv_video_width(v); cover_src_h = lv_video_height(v);
-  unsigned tint = RGBA(255, 255, 255, (int)(255 * a));
-  if (round) { round_exp = 2; draw_cover_round(t, x, y, w, h, 11.2f, tint); round_exp = 3.5f; }
-  else draw_cover(t, x, y, w, h, tint);
-  cover_src_w = cover_src_h = 0;
 }
 static void closer_start(void) {
   if (closer_on) return;

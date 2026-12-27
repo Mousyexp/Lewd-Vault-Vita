@@ -689,7 +689,7 @@ static int no_opening; // (it's not to open)
 static int by_system; // (by the system's player)
 static uint64_t grow_name; // (what a made ready one of it is kept by; 0: none is made)
 // (speed: of the download, times as fast as it plays; head: bytes there before it's opened)
-static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
+static void grow_begin(const char *name, double f, double secs, double speed, int64_t head) { // (nothing opened yet)
   size_t n;
   snprintf(dl.from, sizeof dl.from, "%s", media(name));
   dl.all = lv_read_all(dl.from, NULL, &n);
@@ -700,6 +700,9 @@ static int grow_it(const char *name, double f, double secs, double speed, int64_
   pthread_create(&dl_thread, NULL, down_main, NULL);
   do sleep_us(20000); while (dl.g.have < head && !dl.g.done && !dl.g.failed);
   fps = f;
+}
+static int grow_it(const char *name, double f, double secs, double speed, int64_t head, int loop) {
+  grow_begin(name, f, secs, speed, head);
   nshot = nheard = 0;
   room_was = room[1];
   V = lv_video_open_growing(dl.from, &dl.g, loop, by_system); // (its file's opened, and read by dl_read)

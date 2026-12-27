@@ -674,14 +674,19 @@ The tab bar is a pill floating over the bottom, with icons in the manner of iOS'
 (`tools/make-ui-icons.mjs`, drawn at exactly their size); buttons, chips and rows are at least 36 px
 high and every touch target has a few pixels of slack.
 
-**Every video in sight moves.** The Vita decodes one video at a time, so the Library's cards don't play theirs:
-five seconds of each, up to thirty small pictures a second, are taken once, as fast as they decode, and kept as one
-sheet the GPU reads compressed (`src/app/loops.c`, `src/media/blocks.c`; 2 MB each, up to 256 MB in `loops5` on the
-card, encrypted for an Untraceable vault). A moving card is then one texture and the part of it that's drawn; its end
-runs into its beginning. They're made one at a time while the page is still and nothing plays, dropped the moment a
-video is opened, fourteen at most in memory and fewer when that's short. One that couldn't be made is tried again,
-later each time. The chosen card's own preview plays once the others are there. Settings, Playback, **Moving
-previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
+**Every video in sight moves.** The Vita decodes one video at a time, so the cards don't play theirs: seven and a half
+seconds of each (from a tenth of the way in; all of a short one), thirty pictures a second, are taken once, as fast as
+they decode, and shown one and a half times as fast, five seconds round and round, each picture as big as its card shows
+it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
+pixel, and `src/media/reel.c` keeps them on the memory card (`loops6`, up to 256 MB, encrypted for an Untraceable vault).
+A video that moves is then a picture or two drawn; its end runs into its beginning. In memory they lie in leaves,
+textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
+in sight has its share of them (`src/app/loops.c`).
+One thread reads what's kept, another makes what isn't, while the page is still and nothing plays, and drops it the
+moment a video's opened: the first second of each video in sight first, then each of them whole, then a few of those
+further down, so that they're there when you get to them. One that couldn't be made is tried again, later each time; a
+video whose decoder needs more memory than there is to spare (4K without the hardware) stays still. Settings,
+Playback, **Moving previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
 
 **A video's card has its video's shape**, a portrait one's too. Most video sites don't say a video's size
 (`guess` in `src/core/booru.h`): the Browser, the Videos page and the favourites take it from its preview, black or

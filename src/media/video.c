@@ -38,6 +38,7 @@
 #include "pace.h"
 #include "quiet.h"
 #include "ready.h"
+#include "small.h"
 #include "spare.h"
 #include "vmem.h"
 #include "../core/card.h"
@@ -45,6 +46,7 @@
 #include "../core/threads.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 #include <malloc.h>
@@ -238,6 +240,8 @@ struct LvVideo {
   volatile int hd, full;          // (its colours: BT.709's, as HD has them, not BT.601's; from 0 to 255, not 16 to 235)
   // ---- H.264 in hardware (sceAvcdec) ----
   int pictures; // (only its pictures are wanted, no clock and no sound: lv_video_open_pictures)
+  AVFrame *held[LV_PICS], *plain; // (of those, the ones decoded by the processor: only pointed at, where they are. One of a kind small.h doesn't read, made into one it does)
+  void *small; size_t small_n;    // (what lv_small works in)
   int hw;                    // (the pictures are decoded by the Vita's H.264 hardware)
   Avc avc;
   const AvcAs *chip;           // (what it does)
@@ -2021,13 +2025,18 @@ static void soft_picture(LvVideo *v, SoftAt *at, int64_t ms) {
   int64_t t = now_us();
   pthread_mutex_lock(&v->mx);
   while (v->run && v->vflush == at->seen && (s = pic_free(v)) < 0) {
-    if (v->grow) v->grow->ease = 0; // (every frame full: there's time to spare)
+    if (v->grow && !v->pictures) v->grow->ease = 0; // (every frame full: there's time to spare)
     pthread_cond_wait(&v->vcv, &v->mx);
   }
   pthread_mutex_unlock(&v->mx);
   at->waited += now_us() - t;
   if (s < 0 || !v->run || v->vflush != at->seen) return;
-  if (soft_draw(v, s, v->vframe) == 0) pic_put(v, at->seen, s, ms, at->until < 0, NULL);
+  if (v->pictures) {
+    v->pic_w[s] = v->vframe->width; v->pic_h[s] = v->vframe->height;
+    av_frame_unref(v->held[s]);
+    av_frame_move_ref(v->held[s], v->vframe);
+    pic_put(v, at->seen, s, ms, 1, NULL);
+  } else if (soft_draw(v, s, v->vframe) == 0) pic_put(v, at->seen, s, ms, at->until < 0, NULL);
 }
 // Whether the smoothing of the blocks' edges is left out: only when the decoding is too slow for the
 // video, and then before a picture comes late, until there's a lead
@@ -2045,10 +2054,12 @@ static void *soft_decode_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
   sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 4);
   LvVideo *v = arg;
+  if (v->pictures) sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO + 9);
   const AVStream *st = v->fmt->streams[v->vs];
   const AVRational per = st->avg_frame_rate;
   const double step = per.den > 0 && per.num > 8LL * per.den && per.num < 130LL * per.den ? 1000.0 * per.den / per.num : 0;
-  const int big = (long)st->codecpar->width * st->codecpar->height >= LV_SCREENFUL * 3L; // (seen at half its size or less: nobody misses the smoothing of its edges, a third of the work)
+  const double px = (double)st->codecpar->width * st->codecpar->height;
+  const int big = v->pictures || px >= LV_SCREENFUL * 3L; // (seen at half its size or less: nobody misses the smoothing of its edges, a third of the work)
   SoftAt at = {.seen = v->vflush, .until = -1, .out = -1, .step = step > 0 ? (int)(step + 0.5) : 33};
   int64_t last = 0, cost = 0;
   int busy = 0, speed = v->speed; // (so many pictures since it last waited for something)
@@ -2056,7 +2067,7 @@ static void *soft_decode_main(void *arg) {
   lv_ready_spares(&spares, st->codecpar);
   const double ease = lv_ready_eased(st->codecpar);
   lv_thin_new(&v->thin, step, 0);
-  if (v->pictures && step > 0 && step < 21) v->thin.by = 1; // (sixty a second: every other one is plenty)
+  if (v->pictures && step > 0 && (step < 21 || px / step > 45e3)) v->thin.by = 1; // (sixty a second, or big ones: every other one is plenty)
   while (v->run) {
     int cut, more;
     int64_t late, asked = now_us();
@@ -2083,7 +2094,7 @@ static void *soft_decode_main(void *arg) {
     if (at.out >= 0) late = sw_late(v, at.out + at.step);
     // (a download beside it takes the processor too, decrypting, and goes ahead of the decoders: asked to
     //  come slower from when few pictures are ready until all are again, as long as what's there lasts)
-    if (v->grow && (v->grow->ease || v->pic_qn < (v->npic - SHOWN) / 2)) v->grow->ease = !v->grow->done && v->ahead.lead > 6000;
+    if (v->grow && !v->pictures && (v->grow->ease || v->pic_qn < (v->npic - SHOWN) / 2)) v->grow->ease = !v->grow->done && v->ahead.lead > 6000;
     pthread_mutex_unlock(&v->mx);
     at.waited = 0;
     // (pictures nothing else is decoded from (B-frames) left undecoded while it's behind, or before
@@ -2136,20 +2147,27 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
   }
   if (cp->width < 0 || cp->height < 0 || cp->width > 8192 || cp->height > 8192) { because(1, "%d x %d is too big for the Vita", cp->width, cp->height); return -1; }
   because(0, "there's not enough memory for it now");
-  if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("sw: the video before still has its memory\n"); return -1; }
-  // (its size as the file says it, 480p at least and 1080p at most: what turns out bigger is made half its size)
   size_t need = FRAME(cp->width, cp->height);
-  if (need > 1920 * 1088 * 3 / 2) need = FRAME(cp->width / 4 * 2, cp->height / 4 * 2);
-  if (need < 864 * 480 * 3 / 2) need = 864 * 480 * 3 / 2;
-  if (need > 1920 * 1088 * 3 / 2) need = 1920 * 1088 * 3 / 2;
-  v->pic_cap = (uint32_t)need;
-  v->npic = lv_vmem_frames(v->pic, LV_PICS, SHOWN + 3, v->pic_cap, LV_VM_PIECE | LV_VM_VIDEO | LV_VM_MAIN);
-  if (v->npic < SHOWN + 1) { LOG("sw: room for only %d frames\n", v->npic); return -1; }
+  if (v->pictures) { // (one in the taker's hands, the others for it to go on with)
+    // (a preview isn't worth the memory the rest of the app lives on: a 4K one's decoder keeps ten pictures of 13 MB)
+    if (lv_ready_each(cp) * 10 > lv_big_free() + (32u << 20)) return -1;
+    v->npic = need > 6 << 20 ? 2 : 4;
+    for (int k = 0; k < v->npic; k++) if (!(v->held[k] = av_frame_alloc())) return -1;
+  } else {
+    if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("sw: the video before still has its memory\n"); return -1; }
+    // (its size as the file says it, 480p at least and 1080p at most: what turns out bigger is made half its size)
+    if (need > 1920 * 1088 * 3 / 2) need = FRAME(cp->width / 4 * 2, cp->height / 4 * 2);
+    if (need < 864 * 480 * 3 / 2) need = 864 * 480 * 3 / 2;
+    if (need > 1920 * 1088 * 3 / 2) need = 1920 * 1088 * 3 / 2;
+    v->pic_cap = (uint32_t)need;
+    v->npic = lv_vmem_frames(v->pic, LV_PICS, SHOWN + 3, v->pic_cap, LV_VM_PIECE | LV_VM_VIDEO | LV_VM_MAIN);
+    if (v->npic < SHOWN + 1) { LOG("sw: room for only %d frames\n", v->npic); return -1; }
+  }
   if (!(v->vframe = av_frame_alloc()) || !(v->vctx = avcodec_alloc_context3(c)) || avcodec_parameters_to_context(v->vctx, cp) < 0) return -1;
   lv_ready_threads(v->vctx, cp, 0);
-  if ((long)cp->width * cp->height >= LV_SCREENFUL * 3L) v->vctx->skip_loop_filter = AVDISCARD_ALL;
+  if (v->pictures || (long)cp->width * cp->height >= LV_SCREENFUL * 3L) v->vctx->skip_loop_filter = AVDISCARD_ALL;
   v->vctx->pkt_timebase = MS;
-  lv_threads_decode(1);
+  lv_threads_decode(v->pictures ? 2 : 1); // (previews: after everything else)
   int r = avcodec_open2(v->vctx, c, NULL);
   lv_threads_decode(0);
   if (r < 0) return -1;
@@ -2166,8 +2184,8 @@ static void *sw_read_main(void *arg) {
   sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_0 << 1); // (off the drawing thread's core)
   // (it only reads and decodes the sound: ahead of the app's other workers, and of the pictures decoded
   //  in software, so a busy moment elsewhere doesn't run the sound and the pictures dry)
-  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 8);
   LvVideo *v = arg;
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), v->pictures ? LV_PRIO + 8 : LV_PRIO - 8);
   AVPacket *pkt = av_packet_alloc();
   AVFrame *af = av_frame_alloc();
   int16_t *pcm = malloc(48000 * 2 * sizeof(int16_t));
@@ -2267,6 +2285,9 @@ static void pics_close(LvVideo *v) {
   if (v->vctx) avcodec_free_context(&v->vctx);
   if (v->vframe) av_frame_free(&v->vframe);
   if (v->sws) { sws_freeContext(v->sws); v->sws = NULL; }
+  for (int k = 0; k < LV_PICS; k++) if (v->held[k]) av_frame_free(&v->held[k]);
+  if (v->plain) av_frame_free(&v->plain);
+  free(v->small); v->small = NULL; v->small_n = 0;
   v->npic = 0;
   if (v->mem) { v->mem = 0; lv_vmem_give(); }
 }
@@ -2297,7 +2318,6 @@ static void file_close(LvVideo *v) {
 // it another way
 typedef struct {
   int soft;     // asked: not by the H.264 hardware
-  int quick;    // asked: only if it plays as it is (a preview)
   int may;      // asked: it could be made ready first (ready.h)
   int heavy;    // said: it's far more than can be decoded in time, or (weigh) more
   int not_sys;  // said: it's nothing for the system's player
@@ -2342,7 +2362,7 @@ static int sw_open(LvVideo *v, Way *way) {
         load_of(v, v->fmt->streams[k], &way->load);
         way->not_sys = way->tried = 1;
         // (4K, or 1440p of sixty a second: a decoder isn't even opened for it, that alone takes a hundred megabytes)
-        if (!way->heavy && (way->may || way->quick) && way->load.px / way->load.step > 170e3 && (way->quick || lv_load_ready(&way->load))) { way->heavy = 1; return -1; }
+        if (!way->heavy && way->may && way->load.px / way->load.step > 170e3 && lv_load_ready(&way->load)) { way->heavy = 1; return -1; }
         no = soft_open(v, cp);
       }
       if (no) { LOG("sw: stream %u, codec %d, %dx%d: not here\n", k, (int)cp->codec_id, cp->width, cp->height); pics_close(v); v->vs = -1; continue; }
@@ -2373,8 +2393,8 @@ static int sw_open(LvVideo *v, Way *way) {
   //  with one second the reading stopped on a full sound buffer while the pictures after it waited.
   //  A whole number of sound blocks, 188 (4.01 s), so a block is mostly one piece of the ring: one copy)
   v->ring_cap = 188 * GRAIN;
-  v->ring = malloc((size_t)v->ring_cap * 2 * sizeof(int16_t));
-  if (!v->ring) return -1;
+  v->ring = v->pictures ? NULL : malloc((size_t)v->ring_cap * 2 * sizeof(int16_t));
+  if (!v->ring && !v->pictures) return -1;
   // (its sound's times: off by up to a tenth of a second they're let be, a player's rounding or a slow
   //  drift. An old AVI's are worked out from bytes and wander: a second there)
   v->snd_slack = !strcmp(v->fmt->iformat->name, "avi") ? 48000 : 4800;
@@ -2682,22 +2702,22 @@ static LvVideo *make_open(const char *path, const uint8_t *key, int loop, LvGrow
 static LvVideo *ours_open(const char *path, const uint8_t *key, int loop, LvGrow *g, const Made *m, Way *w) {
   LvVideo *v = video_new(path, key, loop, g, 1, w);
   if (v && w->may && weigh(v, g, w)) { lv_video_close(v); v = NULL; w->heavy = 1; }
-  if (v || !w->heavy || w->quick || unwanted(g)) return v;
+  if (v || !w->heavy || unwanted(g)) return v;
   v = make_open(path, key, loop, g, m, w);
   return v || unwanted(g) ? v : video_new(path, key, loop, g, 1, w);
 }
-enum { HOW_USUAL, HOW_SYS, HOW_SOFT, HOW_QUICK }; // (as set; by the system's player; not by the hardware at all; only if it plays as it is)
+enum { HOW_USUAL, HOW_SYS, HOW_SOFT }; // (as set; by the system's player; not by the hardware at all)
 static LvVideo *video_open2(const char *path, const uint8_t *key, int loop, LvGrow *g, int how) {
   const int mp4 = is_mp4(path), own = !mp4;
   // (asked for of the system's player: the hardware showed nothing of it. So if that one can't either, not by that again)
-  Way w = {.soft = how == HOW_SOFT || how == HOW_SYS, .quick = how == HOW_QUICK};
+  Way w = {.soft = how == HOW_SOFT || how == HOW_SYS};
   Made m;
   LvVideo *v = NULL;
   no_reason[0] = 0;
   int ours = own || (mp4 && (how == HOW_SOFT || (how != HOW_SYS && mp4_ours())));
   const int made = made_where(&m, path, key, g);
   if (made && (v = made_there(&m, 1, loop))) return v;
-  w.may = made && !w.quick;
+  w.may = made;
 #ifdef LV_FF_MOV
   const int can = own || mp4;
 #else
@@ -2716,11 +2736,14 @@ LvVideo *lv_video_open(const char *path, const uint8_t *key, int loop) { return 
 LvVideo *lv_video_open_as(const char *path, const uint8_t *key, LvGrow *g, int loop, int how) { return video_open2(path, key, loop, g, how); }
 LvVideo *lv_video_open_growing(const char *path, LvGrow *g, int loop, int sys) { return video_open2(path, NULL, loop, g, sys ? HOW_SYS : HOW_USUAL); }
 LvVideo *lv_video_open_sys(const char *path, const uint8_t *key, int loop) { return video_open2(path, key, loop, NULL, HOW_SYS); }
-LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key) {
+LvVideo *lv_video_open_pictures(const char *path, const uint8_t *key, LvGrow *g) {
   Made m;
   Way w = {0};
-  LvVideo *v = made_where(&m, path, key, NULL) ? made_there(&m, 2, 0) : NULL;
-  return v ? v : video_new(path, key, 0, NULL, 2, &w);
+  LvVideo *v = made_where(&m, path, key, g) ? made_there(&m, 2, 0) : NULL;
+  if (v || (g && g->stop)) return v; // (not `unwanted`: that's said of the one to be watched, and stays so until the next)
+  v = video_new(path, key, 0, g, 2, &w);
+  free(w.x);
+  return v;
 }
 int lv_video_making(const LvVideo *v) { return v && v->maker && v->hold == HOLD_NET && !lv_grow_over(v->grow) ? v->made.once ? 2 : 1 : 0; }
 void lv_video_forget(const char *path) {
@@ -2746,6 +2769,7 @@ int lv_video_next(LvVideo *v, int ms, int64_t *at) {
     if (got) {
       const int s = v->pic_q[0];
       memmove(v->pic_q, v->pic_q + 1, (size_t)--v->pic_qn * sizeof *v->pic_q);
+      if (v->pic_front >= 0 && v->held[v->pic_front]) av_frame_unref(v->held[v->pic_front]); // (its memory's for the next ones)
       v->pic_front = s; // (its frame isn't written again until the next one's asked for: no GPU draws it)
       v->pic_last = v->pos_ms = *at = v->pic_ms[s];
       v->pos_stale = 0; v->has_frame = 1;
@@ -2756,42 +2780,50 @@ int lv_video_next(LvVideo *v, int ms, int64_t *at) {
     sceKernelDelayThread(1000);
   }
 }
-// (the frames are in memory the processor reads slowly: each row it needs copied out once, in one go)
-void lv_video_copy(const LvVideo *v, uint8_t *rgba, size_t stride, int w, int h) {
-  const int s = v->pic_front, pw = v->pic_w[s], ph = v->pic_h[s];
-  const SceGxmTexture *t = &v->pic_view[s].gxm_tex;
-  const int pitch = (int)sceGxmTextureGetWidth(t), rows = (int)sceGxmTextureGetHeight(t), nv12 = !v->hw || v->chip->nv12, wide = nv12 ? pitch : pitch * 4;
-  uint8_t *row = malloc((size_t)wide * 3);
-  if (!row) { memset(rgba, 0, stride * (size_t)h); return; }
-  const double k = fmin((double)pw / w, (double)ph / h), x0 = (pw - w * k) / 2, y0 = (ph - h * k) / 2;
-  // (its colours: BT.709 or BT.601, from 16 to 235 or all the way)
-  const int full = v->full, ky = full ? 256 : 298, rv = v->hd ? (full ? 403 : 459) : full ? 359 : 409, gu = v->hd ? (full ? 48 : 55) : full ? 88 : 100, gv = v->hd ? (full ? 120 : 136) : full ? 183 : 208, bu = v->hd ? (full ? 475 : 541) : full ? 454 : 516;
-#define TO8(x) (uint8_t)((x) < 0 ? 0 : (x) > 65535 ? 255 : (x) >> 8)
-  for (int y = 0; y < h; y++) {
-    int a = (int)(y0 + (y + 0.25) * k), b = (int)(y0 + (y + 0.75) * k);
-    if (a >= ph) a = ph - 1;
-    if (b >= ph) b = ph - 1;
-    memcpy(row, v->pic[s] + (size_t)a * (size_t)wide, (size_t)wide);
-    memcpy(row + wide, v->pic[s] + (size_t)b * (size_t)wide, (size_t)wide);
-    if (nv12) memcpy(row + 2 * wide, v->pic[s] + (size_t)pitch * (size_t)rows + (size_t)(b / 2) * (size_t)pitch, (size_t)wide);
-    uint8_t *d = rgba + stride * (size_t)y;
-    for (int x = 0; x < w; x++, d += 4) {
-      int p = (int)(x0 + (x + 0.25) * k), q = (int)(x0 + (x + 0.75) * k);
-      if (q >= pw) q = pw - 1;
-      if (p > q) p = q;
-      if (!nv12) for (int c = 0; c < 3; c++) d[c] = (uint8_t)((row[p * 4 + c] + row[q * 4 + c] + row[wide + p * 4 + c] + row[wide + q * 4 + c] + 2) >> 2);
-      else {
-        const uint8_t *uv = row + 2 * wide + (q & ~1);
-        const int l = (((row[p] + row[q] + row[wide + p] + row[wide + q] + 2) >> 2) - (full ? 0 : 16)) * ky + 128, u = uv[0] - 128, r = uv[1] - 128;
-        d[0] = TO8(l + rv * r); d[1] = TO8(l - gu * u - gv * r); d[2] = TO8(l + bu * u);
-      }
-      d[3] = 255;
+// (a frame of the processor's, for small.h to read: as it is where it's YUV in three planes, else made that first)
+static int soft_whole(LvVideo *v, const AVFrame *f, LvWhole *b, int *full) {
+  const AVPixFmtDescriptor *p = av_pix_fmt_desc_get(f->format);
+  const int deep = p ? p->comp[0].depth - 8 : 0;
+  if (!p || p->nb_components < 3 || !(p->flags & AV_PIX_FMT_FLAG_PLANAR) || (p->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_FLOAT)) || deep < 0 || deep > 8 ||
+      p->comp[1].plane != 1 || p->comp[2].plane != 2 || p->comp[0].step != (deep ? 2 : 1) || p->comp[0].shift || p->log2_chroma_w > 1 || p->log2_chroma_h > 1) {
+    const double k = fmin(1, 960.0 / (f->width > f->height ? f->width : f->height));
+    const int w = (int)(f->width * k + 1) & ~1, h = (int)(f->height * k + 1) & ~1;
+    if (v->plain && (v->plain->width != w || v->plain->height != h)) av_frame_free(&v->plain);
+    if (!v->plain) {
+      if (!(v->plain = av_frame_alloc())) return -1;
+      v->plain->width = w; v->plain->height = h; v->plain->format = AV_PIX_FMT_YUV420P;
+      if (av_frame_get_buffer(v->plain, 0) < 0) { av_frame_free(&v->plain); return -1; }
     }
+    v->sws = sws_getCachedContext(v->sws, f->width, f->height, f->format, w, h, AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
+    if (!v->sws) return -1;
+    sws_scale(v->sws, (const uint8_t *const *)f->data, f->linesize, 0, f->height, v->plain->data, v->plain->linesize);
+    f = v->plain; p = av_pix_fmt_desc_get(f->format); *full = 0;
+    *b = (LvWhole){.y = f->data[0], .u = f->data[1], .v = f->data[2], .yp = f->linesize[0], .cp = f->linesize[1], .w = w, .h = h};
+    return 0;
   }
-#undef TO8
-  free(row);
+  *b = (LvWhole){.y = f->data[0], .u = f->data[1], .v = f->data[2], .yp = f->linesize[0], .cp = f->linesize[1], .w = f->width, .h = f->height, .deep = deep, .wide = !p->log2_chroma_w, .high = !p->log2_chroma_h};
+  return 0;
 }
-
+int lv_video_small(LvVideo *v, const LvSmall *to, int *hd, int *full) {
+  const int s = v->pic_front;
+  LvWhole b;
+  if (s < 0) return -1;
+  const AVFrame *f = v->held[s];
+  if (f) {
+    *hd = is_hd((int)f->colorspace, f->width, f->height); *full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+    if (!f->data[0] || soft_whole(v, f, &b, full) != 0) return -1;
+  } else { // (the hardware's, in memory the processor reads slowly)
+    const SceGxmTexture *t = &v->pic_view[s].gxm_tex;
+    const int pitch = (int)sceGxmTextureGetWidth(t), rows = (int)sceGxmTextureGetHeight(t), nv12 = v->chip->nv12;
+    b = (LvWhole){.y = v->pic[s], .u = nv12 ? v->pic[s] + (size_t)pitch * (size_t)rows : NULL, .yp = nv12 ? pitch : pitch * 4, .cp = pitch, .w = v->pic_w[s], .h = v->pic_h[s], .slow = 1};
+    *hd = nv12 && v->hd; *full = !nv12 || v->full;
+  }
+  const size_t room = LV_SMALL_ROOM(b.w);
+  if (v->small_n < room) { free(v->small); v->small = calloc(1, room); v->small_n = v->small ? room : 0; }
+  if (!v->small) return -1;
+  lv_small(&b, to, v->small);
+  return 0;
+}
 unsigned lv_video_id(const LvVideo *v) { return v ? v->id : 0; }
 vita2d_texture *lv_video_frame(LvVideo *v) {
   if (!v) return NULL;

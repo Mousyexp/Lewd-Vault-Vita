@@ -32,6 +32,7 @@ static volatile int worker_run = 1;
 static const LvKeep CARDS = {DATA "/cards", 64, 384ll << 20};
 static const LvKeep PREVIEWS = {DATA "/previews", 32, 96ll << 20};
 static const LvKeep READY = {DATA "/ready", 1, 256ll << 20}; // (videos made ready for the Vita: media/ready.h)
+static const LvKeep LOOPS = {DATA "/loops6", 8, 256ll << 20}; // (videos that move on their cards: loops.c)
 static char cache_dir[600]; // (the vault's: its pictures' colours)
 
 static unsigned long fnv(const char *s) {

@@ -21,6 +21,35 @@ static double wave(double x, double y, int c, double t) {
   return 128 + 60 * sin((x * (0.021 + 0.007 * c) + y * 0.013) + t) + 40 * sin(x * 0.11 * (c + 1) - y * 0.17 + 2 * t) * (c == 0) + ((int)(x / 7 + y / 11 + t * 9) % 9 == 0 ? 25 : 0);
 }
 typedef struct { int w, h; uint8_t *y, *u, *v, *uv; } Big;
+// (the same picture in ten bits, its colours as wide or as high as it is: it must come out the same but for a hair)
+static int other_kinds(const Big *b, int w, int h, const uint8_t *as) {
+  const int W = b->w, H = b->h, cw = (W + 1) / 2, ch = (H + 1) / 2;
+  int bad = 0;
+  uint8_t *work = calloc(1, LV_SMALL_ROOM(W)), *one = malloc((size_t)(w * h * 3));
+  for (int way = 1; way < 8; way++) {
+    const int deep = way & 1 ? 2 : 0, wide = way >> 1 & 1, high = way >> 2, pw = wide ? W : cw, ph = high ? H : ch, by = deep ? 2 : 1;
+    uint8_t *p[3];
+    for (int c = 0; c < 3; c++) {
+      const int nw = c ? pw : W, nh = c ? ph : H;
+      p[c] = malloc((size_t)(nw * nh * by));
+      for (int y = 0; y < nh; y++) for (int x = 0; x < nw; x++) {
+        const int v = c == 0 ? b->y[y * W + x] : (c == 1 ? b->u : b->v)[(high ? y / 2 : y) * cw + (wide ? x / 2 : x)];
+        if (deep) ((uint16_t *)(void *)p[c])[y * nw + x] = (uint16_t)(v << 2 | (x & 3)); else p[c][y * nw + x] = (uint8_t)v;
+      }
+    }
+    const LvWhole s = {.y = p[0], .u = p[1], .v = p[2], .yp = W * by, .cp = pw * by, .w = W, .h = H, .deep = deep, .wide = wide, .high = high};
+    const LvSmall d = {one, one + w * h, one + 2 * w * h, w, h};
+    lv_small(&s, &d, work);
+    for (int c = 0; c < 3; c++) {
+      double off = 0;
+      for (int j = 0; j < w * h; j++) off += abs(one[c * w * h + j] - as[c * w * h + j]);
+      if (off / (w * h) > (c ? 1.5 : 2.5)) { printf("%dx%d to %dx%d, kind %d: plane %d is off by %.2f\n", W, H, w, h, way, c, off / (w * h)); bad = 1; }
+      free(p[c]);
+    }
+  }
+  free(work); free(one);
+  return bad;
+}
 static Big big(int w, int h, double t) {
   const int cw = (w + 1) / 2, ch = (h + 1) / 2;
   Big b = {w, h, malloc((size_t)(w * h)), malloc((size_t)(cw * ch)), malloc((size_t)(cw * ch)), malloc((size_t)(cw * ch * 2))};
@@ -51,6 +80,7 @@ static int small(void) {
       memset(one, 77, (size_t)(w * h * 3));
       for (int c = 0; c < 3; c++) to[c] = one + c * w * h;
       lv_small(&s, &d, work); lv_small(&s, &d, work);
+      if (!how && W >= w * 2 && H >= h * 2) bad |= other_kinds(&b, w, h, one);
       const double kx = (double)W / w, ky = (double)H / h, each = fmin(kx, ky), x0 = (W - w * each) / 2, y0 = (H - h * each) / 2;
       double off[3] = {0, 0, 0}, worst = 0;
       long n = 0;

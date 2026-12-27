@@ -94,8 +94,9 @@ double lv_ready_eased(const AVCodecParameters *cp) {
 }
 // (several pictures at a time take a frame each, beside those they're decoded from: where memory's scarce, one at a time,
 //  its parts side by side)
+size_t lv_ready_each(const AVCodecParameters *cp) { return (size_t)((cp->width + 160) & ~63) * (size_t)((cp->height + 160) & ~63) * 3 / 2 * (cp->bits_per_raw_sample > 8 ? 2 : 1); }
 void lv_ready_threads(AVCodecContext *x, const AVCodecParameters *cp, int lean) {
-  const size_t each = (size_t)((cp->width + 160) & ~63) * (size_t)((cp->height + 160) & ~63) * 3 / 2 * (cp->bits_per_raw_sample > 8 ? 2 : 1);
+  const size_t each = lv_ready_each(cp);
   const size_t room = lv_big_free();
   const int fits = (int)(room / (each + 1)) - (cp->codec_id == AV_CODEC_ID_AV1 ? 8 : 5);
   x->thread_count = 3;

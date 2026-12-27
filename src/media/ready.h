@@ -28,4 +28,5 @@ struct AVFormatContext;
 int lv_ready_streams(struct AVFormatContext **f);
 void lv_ready_spares(LvSpare *s, const struct AVCodecParameters *cp);    // (spare.h, for one like this)
 double lv_ready_eased(const struct AVCodecParameters *cp);               // (LvLoad's eased)
+size_t lv_ready_each(const struct AVCodecParameters *cp);                // (what one of its pictures takes in the decoder's memory, bytes)
 void lv_ready_threads(struct AVCodecContext *x, const struct AVCodecParameters *cp, int lean); // (how many of its pictures are decoded at a time: as many as there's memory for; lean: one)

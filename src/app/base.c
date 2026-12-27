@@ -114,6 +114,7 @@ static FILE *app_open(const char *path, const char *how) { // (one of them to re
   unread(path, 1);
   return NULL;
 }
+static int on_card(const char *path) { SceIoStat st; return path[0] && sceIoGetstat(path, &st) >= 0; } // (never on the drawing thread: 1 to 10 ms)
 // (a file of the app's own, whole: malloc'd, or NULL)
 static char *file_text(const char *path) {
   FILE *f = app_open(path, "rb");
@@ -200,18 +201,23 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
   tex_ends(t);
   return t;
 }
-// (one of `side` by `side` in the GPU's own compressed blocks, for media/blocks.h to have filled)
-static vita2d_texture *tex_blocks(SceKernelMemBlockType type, unsigned side) {
+// (n of `side` by `side` in the GPU's own compressed blocks, one after another in one piece of memory, for media/blocks.h
+//  to fill: that piece, to be let go of as any other texture is, and each of them in `one`)
+static vita2d_texture *tex_blocks(SceKernelMemBlockType type, unsigned side, int many, vita2d_texture *one) {
   vita2d_texture *t = calloc(1, sizeof *t);
-  const SceSize n = side * side / 2;
+  const SceSize n = side * side / 2 * (unsigned)many;
   void *p = NULL;
   if (!t) return NULL;
   t->data_UID = sceKernelAllocMemBlock("lv_blocks", type, n, NULL);
   if (t->data_UID < 0) { free(t); return NULL; }
   if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
-  sceGxmTextureInitSwizzled(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR, side, side, 0);
-  tex_ends(t);
-  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  memset(one, 0, (unsigned)many * sizeof *one);
+  for (int k = 0; k < many; k++) {
+    sceGxmTextureInitSwizzled(&one[k].gxm_tex, (uint8_t *)p + side * side / 2 * (unsigned)k, SCE_GXM_TEXTURE_FORMAT_UBC1_ABGR, side, side, 0);
+    tex_ends(&one[k]);
+    vita2d_texture_set_filters(&one[k], SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  }
+  t->gxm_tex = one[0].gxm_tex;
   return t;
 }
 static void make_room(size_t need); // (the parts not on screen let go, if memory is short: below)
