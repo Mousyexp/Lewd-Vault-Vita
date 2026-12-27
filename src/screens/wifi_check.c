@@ -30,7 +30,7 @@ static void wc_shut(void) {
   if (!wc.up) return;
   wc.up = 0;
   spd.stop = 1;
-  if (loads_new) { loads_new = 0; cfg_save(); }
+  if (loads_moved()) cfg_save();
 }
 // (before the page under it is drawn: what's pressed and touched is the window's)
 static void wc_input(void) {
@@ -195,12 +195,13 @@ static void wc_draw(void) {
     static const char *const NAME[3] = {"Download", "Upload", "Answers in"};
     const int now_ = k == 0 ? stage == SPD_DOWN : k == 1 ? stage == SPD_UP : stage == SPD_ASK;
     const float v = k == 0 ? spd.down : k == 1 ? spd.up : spd.ping, best = k == 0 ? spd.down_top : spd.up_top;
-    const int kind = k == 0 ? LD_DOWN : k == 1 ? LD_UP : LD_PING, n = cfg.load_n[kind], known = wc.begun && v > 0;
+    float usual;
+    const int n = load_of(k == 0 ? LD_DOWN : k == 1 ? LD_UP : LD_PING, &usual), known = wc.begun && v > 0;
     char big[16] = "\u2013", foot[64] = "";
     if (k < 2 && now_) wc_mbit(big, k ? wc.sent : wc.down);
     else if (known && k < 2) wc_mbit(big, v);
     else if (known) snprintf(big, sizeof big, "%.0f", v);
-    if (k < 2) { wc_mbit(a, best); wc_mbit(b, cfg.load_ms[kind]); } else snprintf(b, sizeof b, "%.0f ms", cfg.load_ms[kind]);
+    if (k < 2) { wc_mbit(a, best); wc_mbit(b, usual); } else snprintf(b, sizeof b, "%.0f ms", usual);
     if (now_) snprintf(foot, sizeof foot, "measuring\u2026");
     else if (k < 2 && known) snprintf(foot, sizeof foot, n > 1 ? "best %s \u00b7 usually %s" : "best %s", a, b);
     else if (n) snprintf(foot, sizeof foot, "usually %s", b);
@@ -225,7 +226,8 @@ static void wc_draw(void) {
     GROUP(0, (1 - e) * 12, 1, 0, 0, e);
     rrect_round(lx, ly, w, 54, 14, mix_col(SURF, SURF2, 0.75f));
     icon_sc(LOADS[k].ic, lx + 23, ly + 27, 0.8f, DIM);
-    if (cfg.load_n[LOADS[k].kind]) wc_time(a, cfg.load_ms[LOADS[k].kind]); else snprintf(a, sizeof a, "\u2013");
+    float ms;
+    if (load_of(LOADS[k].kind, &ms)) wc_time(a, ms); else snprintf(a, sizeof a, "\u2013");
     roll_text(key_of(54, 4, k), lx + 43, ly + 25, TEXT, 18, a, 0);
     text_fit(lx + 43, ly + 43, FAINT, 12, LOADS[k].what, (int)w - 46);
   }

@@ -25,7 +25,7 @@ static void tally_tick(void) { // (every frame)
     tally.outs[(tally.k + j) % TALLY] = tally.out + (unsigned)((float)(b - tally.out) * f);
   }
   if (d) { tally.k = k; tally.in = a; tally.out = b; }
-  if (loads_new && every(60 * 60 * 10)) { loads_new = 0; cfg_save(); }
+  if (flag_get(loads_new) && every(60 * 60 * 10)) cfg_save();
 }
 // How fast it was that many tenths of a second ago, over the six before that: Mbit/s (of: tally.ins or outs)
 static float tally_rate(const unsigned *of, float ago) {
@@ -44,9 +44,17 @@ static void load_avg(int kind, float v) { // (any thread; ms, and a check's Mbit
   const int n = cfg.load_n[kind] < 30 ? cfg.load_n[kind] + 1 : 30;
   cfg.load_ms[kind] += (v - cfg.load_ms[kind]) / n;
   if (cfg.load_n[kind] < 99999) cfg.load_n[kind]++;
-  loads_new = 1;
   pthread_mutex_unlock(&ld_mx);
+  flag_set(loads_new, 1);
 }
+static int load_of(int kind, float *ms) { // (how many there were, and their average)
+  pthread_mutex_lock(&ld_mx);
+  const int n = cfg.load_n[kind];
+  *ms = cfg.load_ms[kind];
+  pthread_mutex_unlock(&ld_mx);
+  return n;
+}
+static int loads_moved(void) { return __atomic_exchange_n(&loads_new, 0, __ATOMIC_ACQ_REL); } // (since it was asked last)
 static void load_took(int kind, uint64_t since) { // (since: when it was asked for)
   const uint64_t us = sceKernelGetProcessTimeWide() - since;
   if (us < 120000000) load_avg(kind, us / 1000.0f); // (longer: the Vita slept meanwhile, or the Wi-Fi was gone)

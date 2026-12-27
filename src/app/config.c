@@ -152,6 +152,7 @@ static void cfg_load(void) {
   if (cfg.wspan < 0 || cfg.wspan >= LV_NSPANS) cfg.wspan = 0;
 }
 static unsigned cfg_dirty_at; // (a change waiting to be written: when the last one was)
+static int load_of(int kind, float *ms); // (speed.c)
 static void cfg_write(void);
 // (every change marks it; it's written a second after the last one, not on every press of a held
 //  button, and at once before the app is put away: flush_settings)
@@ -169,7 +170,7 @@ static void cfg_write(void) {
   mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
-  for (int k = 0; k < LD_N; k++) mf_printf(&f, "%d:%d%s", cfg.load_n[k], (int)(cfg.load_ms[k] * 100 + 0.5f), k < LD_N - 1 ? "," : "\n");
+  for (int k = 0; k < LD_N; k++) { float ms; const int n = load_of(k, &ms); mf_printf(&f, "%d:%d%s", n, (int)(ms * 100 + 0.5f), k < LD_N - 1 ? "," : "\n"); }
   mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic);
   mf_printf(&f, "datediv=%d\nreader_light=%d,%d\nstreak=%d,%d,%d\n", cfg.datediv, cfg.rdim, cfg.rwarm, cfg.streak_day, cfg.streak_n, cfg.streak_best);
   file_save(DATA "/config.txt", &f);

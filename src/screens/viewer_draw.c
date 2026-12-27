@@ -107,7 +107,7 @@ static void draw_viewer(void) {
   static char vno[200]; static unsigned vno_of; // (none can play it, and why)
   if (vno_of != show_no) { vno_of = show_no; vno[0] = 0; }
   if (vid) { t = lv_video_frame(vid); is_frame = t != NULL; }
-  else if (is_gif(it) && !vopen_ready && vopen_fail_gen == vopen_gen && !film.passing) { vgif_run(it); t = gif_play_frame(vgif); }
+  else if (is_gif(it) && !vopen_ready && flag_get(vopen_fail_gen) == vopen_gen && !film.passing) { vgif_run(it); t = gif_play_frame(vgif); }
   const int gif_moves = t && !is_frame;
   const int blind = vc_blind(vid_clip ? NULL : vid, is_frame);
   if (vid && !vid_clip && it->path && (blind || lv_video_failed(vid))) {
@@ -125,7 +125,7 @@ static void draw_viewer(void) {
     }
   }
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
-  int no_open = is_video(it) && !vid && !vopen_ready && vopen_fail_gen == vopen_gen; // (no player takes it: said, not a spinner for good)
+  int no_open = is_video(it) && !vid && !vopen_ready && flag_get(vopen_fail_gen) == vopen_gen; // (no player takes it: said, not a spinner for good)
   if (no_open && !vno[0]) vc_cant(vno, sizeof vno, "");
   if (!t) t = film.passing ? big_of(shown[vk]) : big_item == shown[vk] ? big_tex : NULL;
   if (!t && xfade_wanted && big_tex && big_item >= 0 && !vid) t = big_tex;
@@ -245,7 +245,7 @@ static void draw_viewer(void) {
   // (the full picture, or the video, still on its way: a small spinner in the corner)
   // (only once it's been a moment: one that's there at once never shows it)
   static unsigned waits_from;
-  if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && (vopen_fail_gen != vopen_gen || vgif_asked == 2))))) waits_from = 0;
+  if (film.passing || !(t && ((!vid && !is_video(it) && !is_gif(it) && big_item != shown[vk] && !big_failed) || ((is_video(it) || is_gif(it)) && !vid && !vopen_ready && (flag_get(vopen_fail_gen) != vopen_gen || vgif_asked == 2))))) waits_from = 0;
   else {
     if (!waits_from) waits_from = now_at() + (slideshow ? 90 : 14); // (a slide: the one before stays meanwhile)
     const float u = run(waits_from, 12), y = slideshow ? H - 120 : H - 34;

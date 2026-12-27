@@ -2,7 +2,7 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 static void flush_settings(void) {
   pthread_mutex_lock(&settings_mx);
-  if (cfg_dirty_at || loads_new) { loads_new = 0; cfg_write(); }
+  if (loads_moved() | (cfg_dirty_at != 0)) cfg_write();
   if (show_dirty_at) show_write();
   prog_flush(1);
   pthread_mutex_unlock(&settings_mx);

@@ -194,7 +194,8 @@ static void *gif_read_main(void *arg) {
   uint8_t *b = gif_bytes(g->path, g->has_key ? g->key : NULL, &n, &vgif_gen, g->gen);
   if (b) g->play = gif_play_ready(b, n);
   memset(g->key, 0, sizeof g->key);
-  gif_read_free(__atomic_exchange_n(&vgif_in, g, __ATOMIC_ACQ_REL));
+  // (another was asked for by now: this one mustn't take the place of that one's)
+  gif_read_free(g->gen == vgif_gen ? __atomic_exchange_n(&vgif_in, g, __ATOMIC_ACQ_REL) : g);
   return NULL;
 }
 static void vgif_drop(void) { vgif_gen++; vgif_asked = 0; gif_play_close(vgif); vgif = NULL; }

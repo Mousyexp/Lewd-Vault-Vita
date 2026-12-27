@@ -412,7 +412,7 @@ static int av_add_main(SceSize args, void *argp) {
     sceKernelWaitSema(v->av_sem, 1, &us);
     if (v->run && v->av_job == 1) { sceAvPlayerJumpToTime(v->h_av, (uint64_t)v->av_to); __sync_synchronize(); v->av_job = 2; }
   }
-  v->dec_done = 1;
+  flag_set(v->dec_done, 1);
   return sceKernelExitDeleteThread(0);
 }
 
@@ -458,7 +458,7 @@ static int av_sound_main(SceSize args, void *argp) {
   }
   if (port >= 0) { sceAudioOutOutput(port, NULL); sceAudioOutReleasePort(port); }
   for (int k = 0; k < 3; k++) free(gbuf[k]);
-  v->snd_done = 1;
+  flag_set(v->snd_done, 1);
   return sceKernelExitDeleteThread(0);
 }
 
@@ -512,7 +512,7 @@ static int av_open(LvVideo *v) {
 static int av_close(LvVideo *v, int ms) {
   int64_t by = now_us() + ms * 1000LL;
   if (v->av_sem >= 0) sceKernelSignalSema(v->av_sem, 1);
-  while ((v->audio_thread >= 0 && !v->snd_done) || (v->add_thread >= 0 && !v->dec_done)) {
+  while ((v->audio_thread >= 0 && !flag_get(v->snd_done)) || (v->add_thread >= 0 && !flag_get(v->dec_done))) {
     if (now_us() >= by) { LOG("video: the system player isn't closed yet\n"); return 0; }
     sceKernelDelayThread(3000);
   }
@@ -1146,7 +1146,7 @@ static void *sw_sound_main(void *arg) {
   }
   if (port >= 0) { sceAudioOutOutput(port, NULL); sceAudioOutReleasePort(port); }
   free(mem); // (after the port's let go: it may still have been reading the last blocks)
-  v->snd_done = 1;
+  flag_set(v->snd_done, 1);
   return NULL;
 }
 
@@ -1670,7 +1670,7 @@ static int avc_by(LvVideo *v, int way, int big, int refs) {
 // (the last video, for Settings: what it was, what decoded it, and how that went)
 static char last_told[2][192];
 static volatile int last_at;
-const char *lv_video_told(void) { return last_told[last_at]; }
+const char *lv_video_told(void) { return last_told[flag_get(last_at)]; }
 static void in_words(const LvVideo *v, char *to, size_t cap) {
   const AVCodecParameters *cp = v->fmt->streams[v->vs]->codecpar;
   const AVRational per = v->fmt->streams[v->vs]->avg_frame_rate;
@@ -1678,12 +1678,15 @@ static void in_words(const LvVideo *v, char *to, size_t cap) {
 }
 static void tell(const LvVideo *v) {
   if (v->pictures || !v->sw || !v->fmt || v->vs < 0 || !v->n_seen) return;
-  char how[96], what[64], *to = last_told[!last_at];
+  char how[96], what[64];
   if (v->was[0]) snprintf(what, sizeof what, "%s", v->was); else in_words(v, what, sizeof what);
   if (v->hw) snprintf(how, sizeof how, "chip %d, %.1f ms each%s", v->avc.way + 1, lv_thin_all(&v->thin), v->thin.by ? ", every other one shown" : "");
   else snprintf(how, sizeof how, "%s, %.1f ms each%s%s", v->was[0] ? "made ready" : "software", v->soft_us / 1000.0, v->nolf ? ", eased" : "", v->thin.by ? ", every other one shown" : "");
-  snprintf(to, sizeof *last_told, "%s \u00b7 %s, %u of %u late", what, how, v->n_missed, v->n_seen + v->n_missed);
-  last_at = !last_at;
+  static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER; // (two may be closing at once)
+  pthread_mutex_lock(&mx);
+  snprintf(last_told[!last_at], sizeof *last_told, "%s \u00b7 %s, %u of %u late", what, how, v->n_missed, v->n_seen + v->n_missed);
+  flag_set(last_at, !last_at);
+  pthread_mutex_unlock(&mx);
 }
 const char *lv_video_order(void) {
   static char s[64];
@@ -1911,7 +1914,7 @@ static void *avc_decode_main(void *arg) {
     pthread_mutex_unlock(&v->mx);
   }
   if (!v->pictures && v->thin.nt[0] + v->thin.nt[1] >= 48) { avc_last_us = (int)(lv_thin_all(&v->thin) * 1000); avc_last_mb = mb; }
-  v->vdec_done = 1;
+  flag_set(v->vdec_done, 1);
   return NULL;
 }
 
@@ -2137,7 +2140,7 @@ static void *soft_decode_main(void *arg) {
       if (v->load_n < 1000) { v->load_us += (int)took; __sync_synchronize(); v->load_n++; }
     }
   }
-  v->vdec_done = 1;
+  flag_set(v->vdec_done, 1);
   return NULL;
 }
 static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
@@ -2273,7 +2276,7 @@ static void *sw_read_main(void *arg) {
   av_packet_free(&pkt);
   av_frame_free(&af);
   free(pcm);
-  v->dec_done = 1;
+  flag_set(v->dec_done, 1);
   return NULL;
 }
 
@@ -2421,7 +2424,7 @@ static int sw_open(LvVideo *v, Way *way) {
 // (a thread's end waited for, until `by`: 1 it's over, and gone)
 static int ended_by(volatile int *done, int *started, pthread_t t, int64_t by) {
   if (!*started) return 1;
-  while (!*done) { if (now_us() >= by) return 0; sceKernelDelayThread(3000); }
+  while (!flag_get(*done)) { if (now_us() >= by) return 0; sceKernelDelayThread(3000); }
   pthread_join(t, NULL);
   *started = 0;
   return 1;
@@ -2434,7 +2437,8 @@ static int sw_close(LvVideo *v, int ms) {
   int64_t by = now_us() + ms * 1000LL;
   v->run = 0;
   if (v->sync_ok) { pthread_mutex_lock(&v->mx); pthread_cond_broadcast(&v->cv); pthread_cond_broadcast(&v->vcv); pthread_mutex_unlock(&v->mx); }
-  if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by)) pics_close(v);
+  const int decoded = v->vdec_started;
+  if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by)) { if (decoded) tell(v); pics_close(v); }
   int snd = ended_by(&v->snd_done, &v->snd_started, v->snd_thread, by), dec = ended_by(&v->dec_done, &v->dec_started, v->dec_thread, by);
   if (!snd || !dec || v->vdec_started) { LOG("video: closed but for its%s%s%s\n", v->vdec_started ? " pictures" : "", snd ? "" : " sound", dec ? "" : " reader"); return 0; }
   vq_drop(v, v->vq_n);
@@ -3050,7 +3054,6 @@ int lv_video_reap(void) {
 }
 void lv_video_close(LvVideo *v) {
   if (!v) return;
-  tell(v);
   v->run = 0;
   if (v->grow) v->grow->wake(v->grow);
   if (!let_go(v, 400)) {

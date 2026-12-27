@@ -165,7 +165,7 @@ static void dh_settle(void) {
   if ((a & DH_AGAIN) && screen == S_VIEWER && vk < nshown && !vid) { // (its file wasn't here yet)
     const LvItem *it = &vault.items[shown[vk]];
     if (big_failed) ask_big(shown[vk]);
-    if (it->path && (is_video(it) || is_gif(it)) && vopen_fail_gen == vopen_gen) show_item(vk);
+    if (it->path && (is_video(it) || is_gif(it)) && flag_get(vopen_fail_gen) == vopen_gen) show_item(vk);
   }
   if (a & DH_SAVE) { save_edits_now(); views_save_async(); resume_marks(); resume_save(); }
 }

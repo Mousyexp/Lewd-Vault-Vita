@@ -598,12 +598,13 @@ static int web_next(PicAsk *a) {
   }
   while (!got && nwlarge && wlarge_on < 2 && nwdone < 16 && screen == S_WEB && !lv_net_watching) {
     const int p = wlarge[0], ah = wlarge_h[0];
-    memmove(wlarge, wlarge + 1, (size_t)--nwlarge * sizeof *wlarge);
+    flag_set(nwlarge, nwlarge - 1);
+    memmove(wlarge, wlarge + 1, (size_t)nwlarge * sizeof *wlarge);
     memmove(wlarge_h, wlarge_h + 1, (size_t)nwlarge * sizeof *wlarge_h);
     if (p >= nposts || posts[p].larger != 1) continue;
     const char *big = preview_larger(&posts[p]);
-    if (!big) { posts[p].larger = 3; continue; }
-    if (!(a->url = strdup(big))) { posts[p].larger = 0; break; }
+    if (!big) { flag_set(posts[p].larger, 3); continue; }
+    if (!(a->url = strdup(big))) { flag_set(posts[p].larger, 0); break; }
     a->a = p; a->b = 1; a->gen = wgen; a->h = ah; a->w = card_pic_w(ah, post_shape(p)); a->cap = 2u << 20;
     a->shape = posts[p].guess != 0;
     flag_set(wlarge_on, wlarge_on + 1);
@@ -619,9 +620,9 @@ static void web_here(PicAsk *a, LvPixels *px) {
   if (a->gen == wgen && a->a < nposts) {
     LvPost *p = &posts[a->a];
     if (px->rgba && nwdone < 24) { WDone d; memset(&d, 0, sizeof d); d.kind = WD_PREVIEW; d.post = a->a; d.gen = a->gen; d.px = *px; d.ah = a->h; d.larger = a->b; if (a->shape && !a->b) { d.w = a->iw; d.h = a->ih; } wdone[nwdone++] = d; px->rgba = NULL; }
-    else if (a->b == 1) p->larger = px->rgba || !web_wanted(a) ? 0 : 3; // (no room for it now, or it was let go of: asked for again)
-    else if (a->b) { p->larger = 0; wstate[a->a] = 0; } // (gone from the card and not to be had now: the small one, then)
-    else wstate[a->a] = px->rgba || preview_other(p) ? 0 : 3;
+    else if (a->b == 1) flag_set(p->larger, px->rgba || !web_wanted(a) ? 0 : 3); // (no room for it now, or it was let go of: asked for again)
+    else if (a->b) { flag_set(p->larger, 0); flag_set(wstate[a->a], 0); } // (gone from the card and not to be had now: the small one, then)
+    else flag_set(wstate[a->a], px->rgba || preview_other(p) ? 0 : 3);
   }
   pthread_mutex_unlock(&wmx);
   free(px->rgba);
@@ -979,7 +980,7 @@ static void *sample_main(void *arg) {
       int q = pf_want, qgen = wgen, qw = pf_w, qh = pf_h; pf_want = -1;
       char *url = q >= 0 && q < nposts && posts[q].sample && !lv_post_is_video(&posts[q]) ? strdup(posts[q].sample) : NULL;
       const int card_too = url && posts[q].larger < 2 && posts[q].pv_h && cfg.wsize == 3 && preview_larger(&posts[q]) == posts[q].sample; // (its card will want it as well: kept for that)
-      pf_busy = url ? q : -1; pf_cancel = 0;
+      flag_set(pf_busy, url ? q : -1); pf_cancel = 0;
       lv_http_progress_reset(&pf_progress);
       pthread_mutex_unlock(&wmx);
       if (!url) continue;
@@ -990,7 +991,7 @@ static void *sample_main(void *arg) {
       if (card_too && st == 200 && px.rgba && big_job.post < 0) pv_cache_put(url, b, n);
       free(url);
       pthread_mutex_lock(&wmx);
-      pf_busy = -1;
+      flag_set(pf_busy, -1);
       if (st == 200 && b && n && qgen == wgen) { pf_drop(); pf_raw = b; pf_n = n; pf_post = q; pf_gen = qgen; b = NULL; pf_px = px; pf_mw = qw; pf_mh = qh; px.rgba = NULL; }
       pthread_mutex_unlock(&wmx);
       free(b); free(px.rgba);
@@ -1472,15 +1473,13 @@ static void wv_fetch(void) {
 static void web_ahead(int k, int now) {
   static int at = -1, gen, asked; static unsigned since;
   if (k != at || gen != wgen) {
-    if (asked && at != k && gen == wgen && pf_post != at) { pthread_mutex_lock(&wmx); if (pf_want == at) pf_want = -1; if (pf_busy == at) pf_cancel = 1; pthread_mutex_unlock(&wmx); }
+    if (asked && at != k && gen == wgen) { pthread_mutex_lock(&wmx); if (pf_want == at) pf_want = -1; if (pf_busy == at) pf_cancel = 1; pthread_mutex_unlock(&wmx); }
     at = k; gen = wgen; since = frame_no; asked = 0;
   }
   if (k < 0 || asked || k >= nposts || lv_post_is_video(&posts[k]) || !posts[k].sample || (!now && (eco_on || frame_no - since < 20 || nwwant > 0)) || !ahead_ok()) return;
   asked = 1;
-  if (pf_post == k || big_job.post >= 0) return;
   pthread_mutex_lock(&wmx);
-  if (pf_busy >= 0 && pf_busy != k) pf_cancel = 1;
-  if (pf_busy != k) pf_ask(k);
+  if (pf_post != k && pf_busy != k && big_job.post < 0) { if (pf_busy >= 0) pf_cancel = 1; pf_ask(k); }
   pthread_mutex_unlock(&wmx);
 }
 // The one at hand (t), or a copy made at exactly the size it's about to be drawn at (dw x dh)
@@ -2052,7 +2051,7 @@ static void web_take_results(void) {
         wv_loading = 0;
         // (shown: the next one fetched ahead, if it's a picture and isn't already; a video never is)
         { int nx = wv + wv_dir;
-          if (nx >= 0 && nx < nposts && ahead_ok() && !lv_post_is_video(&posts[nx]) && pf_post != nx && pf_busy != nx) { pthread_mutex_lock(&wmx); pf_ask(nx); pthread_mutex_unlock(&wmx); } }
+          if (nx >= 0 && nx < nposts && ahead_ok() && !lv_post_is_video(&posts[nx])) { pthread_mutex_lock(&wmx); if (pf_post != nx && pf_busy != nx) pf_ask(nx); pthread_mutex_unlock(&wmx); } }
         wv_broke.may = d->may; snprintf(wv_broke.why, sizeof wv_broke.why, "%s", d->why);
         // (of a video being watched: wv_again's to say)
         if (d->err[0] && !(wv_vid && wv_stream && wv_stream->failed)) { snprintf(wv_err, sizeof wv_err, "%s", d->err); wv_failed = !(d->px.rgba); }
@@ -2176,7 +2175,7 @@ static void ask_larger(const int *list, int n, int from, int to) {
   if (at != wscroll || in.touching || from != wlarge_from || to != wlarge_to) { at = wscroll; still = frame_no; }
   flag_set(wlarge_from, from); flag_set(wlarge_to, to);
   const int now = frame_no - still > 18 && !eco_on && !lean() && online_now();
-  if (!n && !nwlarge) return;
+  if (!n && !flag_get(nwlarge)) return;
   if (!lock_now(&wmx)) return;
   for (int k = 0; k < nwlarge; k++) if (wlarge[k] < nposts && posts[wlarge[k]].larger == 1) posts[wlarge[k]].larger = 0;
   nwlarge = 0;
@@ -3923,10 +3922,11 @@ static void draw_web(void) {
     const int saved = is_saved(p), video = lv_post_is_video(p);
     CardAt go;
     Card *card = card_here(&cards, web_key(k), x, y, cw, ch, t ? tray_pic(&web_tray, wslot_of, k) : NULL, saved, &go);
-    if (!t && wstate[k] != 3 && !flinging && nw < 48) wanted[nw++] = k;
+    const int st = flag_get(wstate[k]);
+    if (!t && st != 3 && !flinging && nw < 48) wanted[nw++] = k;
     else if (t && !flinging && nb < 48 && preview_due(k)) better[nb++] = k;
-    bare += !t && wstate[k] != 3;
-    if (t && ns < 24 && p->larger != 3 && p->pv_h) { const Pic *q = tray_pic(&web_tray, wslot_of, k); if (q && q->coarse && q->ah > p->pv_h * web_soft() && preview_larger(p)) small[ns++] = k; }
+    bare += !t && st != 3;
+    if (t && ns < 24 && flag_get(p->larger) != 3 && p->pv_h) { const Pic *q = tray_pic(&web_tray, wslot_of, k); if (q && q->coarse && q->ah > p->pv_h * web_soft() && preview_larger(p)) small[ns++] = k; }
     // (its picture's in the full view, or on its way there or back, or lifted out by the quick menu: its place is empty)
     if (fly_card(&wfly, web_key(k), x + go.dx, y + go.dy, cw, ch) || qm_has(k)) { card->lift = (Spring){0, 0}; continue; }
     const int on = k == wsel && !in.touching && !sheet_open && !qm_open;
@@ -3937,14 +3937,14 @@ static void draw_web(void) {
     if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, cw + 2 * g - 6, ch + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
     if (on) { fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; fr_h = ch + 6; }
     // (a video that moves (loops.c, web_loops.c): over its still, and once it's all to be seen without that)
-    Loop *lp = video && wstate[k] != 3 ? loop_on(1, web_key(k), !cfg.oneprev || on) : NULL;
+    Loop *lp = video && st != 3 ? loop_on(1, web_key(k), !cfg.oneprev || on) : NULL;
     if (video && nseen < LOOP_SEEN && (!cfg.oneprev || on)) seen[nseen++] = (LoopSeen){web_key(k), k};
     if (t && lp && lp->a >= 1) {}
     else if (t) {
       draw_cover_lift(t, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on, RGBA(255, 255, 255, 255));
       const float come = pic_in(tray_pic(&web_tray, wslot_of, k)); // (its picture just come: fading up from the loading card)
       if (come < 1) vita2d_draw_rectangle(x - g, y - g, cw + 2 * g, ch + 2 * g, with_alpha(SURF, (int)(255 * (1 - come))));
-    } else if (wstate[k] == 3) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No preview"); }
+    } else if (st == 3) { rrect(x - g, y - g, cw + 2 * g, ch + 2 * g, 8, SURF); text_center(x + cw / 2, y + ch / 2, FAINT, 14, "No preview"); }
     else {
       skeleton(x - g, y - g, cw + 2 * g, ch + 2 * g, 8);
       spinner(x + cw / 2, y + ch / 2, 8); // (a loading ring: the grid never waits for its preview)
@@ -4008,7 +4008,7 @@ static void draw_web(void) {
     for (int k = 1; k < nseen; k++) if (seen[k].at == wsel) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
     lv_stream_rest(flinging || bare || nwwant > 0);
     loops_seen(1, seen, nseen, 0, (float)WSIZE_H[cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1],
-      !in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !nwlarge && !wlarge_on && !wloading);
+      !in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !flag_get(nwlarge) && !flag_get(wlarge_on) && !wloading);
     // the next page, before the end is reached
     if (last + (last - first + 1) * 2 + 12 >= nposts) web_more(); // (two screens before the end: rarely a wait at the bottom)
   }
@@ -4781,7 +4781,7 @@ static void wv_cant(void) { vc_cant(wv_err, sizeof wv_err, " (it can still be sa
 // where it waits for what it needs. One that didn't open as it came (its index is still to come, and the
 // site doesn't send parts of files) is tried once more when all of it is here, before it's given up.
 static void wv_video_ask(void) {
-  int failed = vopen_fail_gen == vopen_gen && vopen_fail_web, never = 0; // (the last one asked for)
+  int failed = flag_get(vopen_fail_gen) == vopen_gen && vopen_fail_web, never = 0; // (the last one asked for)
   if (wv_err[0] || (wv_asked && !failed)) return;
   if (wv_asked) lv_video_why(&never);
   if (wv_asked >= 2 || never) { wv_cant(); return; }
@@ -4842,7 +4842,7 @@ static void wv_coming(int on, float cy) {
   if (on) {
     int64_t got = 0, all = 0;
     char a1[24], a2[24];
-    volatile float *of = pf_busy == wv ? &pf_progress : &big_progress; // (it was being fetched ahead: that goes on)
+    volatile float *of = flag_get(pf_busy) == wv ? &pf_progress : &big_progress; // (it was being fetched ahead: that goes on)
     f = *of;
     lv_http_progress_bytes(of, &got, &all);
     fmt_bytes(got, a1, sizeof a1); fmt_bytes(all, a2, sizeof a2);
@@ -4985,7 +4985,7 @@ static void draw_webview(void) {
   if (t && (vita2d_texture_get_width(t) < 1 || vita2d_texture_get_height(t) < 1)) t = NULL;
   wv_filmed = is_frame;
   // (a video on its way, or opened and not showing yet: its preview goes dark, and the ring of dots comes over it)
-  const int waits = isv && !is_frame && !wv_err[0] && (wv_loading || wv_vid || vopen_want || vopen_gen != vopen_fail_gen);
+  const int waits = isv && !is_frame && !wv_err[0] && (wv_loading || wv_vid || vopen_want || vopen_gen != flag_get(vopen_fail_gen));
   static Spring dark; static int dark_of = -1; static unsigned dark_gen;
   if (dark_of != wv || dark_gen != wgen) { dark_of = wv; dark_gen = wgen; dark = (Spring){0, 0}; }
   // (how it's shown: Viewing's size and orientation, for a video or a picture)
