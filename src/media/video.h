@@ -81,6 +81,7 @@ extern int lv_video_even; // (1, as it starts: so, and a video of 24, 25, 30, 50
 extern volatile int64_t lv_video_vsync_us; // (main(): when the last vertical blank was waited for; frames are timed by it, not by when drawing got to them)
 int lv_video_width(const LvVideo *v);
 int lv_video_height(const LvVideo *v);
+int lv_video_file_size(const LvVideo *v, int *w, int *h); // (its pictures' size in its file, whatever they're shown as. 0: not known: it's a lighter copy made of it that plays)
 uint64_t lv_video_pos(const LvVideo *v);      // ms (during a seek: where it goes)
 int64_t lv_video_shown(const LvVideo *v);     // ms: when the picture on the screen is from (during a seek: still the one before), -1 with none
 uint64_t lv_video_duration(const LvVideo *v); // ms, 0 until known

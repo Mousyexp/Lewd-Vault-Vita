@@ -77,6 +77,21 @@ int main(void) {
   // every built-in site counted: one added to the list but not to the count was never offered
   CHECK(LV_NSITES == LV_NBUILTIN && LV_SITES[LV_NBUILTIN - 1].name && LV_SITES[LV_NBUILTIN].name == NULL, "built-in count %d", LV_NBUILTIN);
   CHECK(site("HentaiOcean") != NULL, "HentaiOcean listed");
+  { // what a video's size is called: from 1080p up, lying or upright, one cut a little smaller too; nothing for a picture, or a size that's made up
+    static const struct { int w, h; const char *is; } R[] = {
+      {1920, 1080, "1080p"}, {1080, 1920, "1080p"}, {1920, 800, "1080p"}, {1080, 1080, "1080p"}, {1440, 1080, "1080p"}, {1888, 1062, "1080p"}, {1920, 1088, "1080p"}, {2048, 1152, "1080p"},
+      {2560, 1440, "1440p"}, {1440, 2560, "1440p"}, {2560, 1080, "1440p"}, {3840, 2160, "4K"}, {2160, 3840, "4K"}, {3840, 1600, "4K"}, {4096, 2160, "4K"},
+      {1280, 720, NULL}, {720, 1280, NULL}, {1600, 900, NULL}, {1280, 1024, NULL}, {608, 1080, NULL}, {0, 0, NULL}, {1920, 0, NULL}};
+    for (unsigned k = 0; k < sizeof R / sizeof *R; k++) for (int own = 0; own < 2; own++) {
+      LvPost p = {.width = own ? 1920 : R[k].w, .height = own ? 1080 : R[k].h, .guess = own, .own_w = (short)(own ? R[k].w : 0), .own_h = (short)(own ? R[k].h : 0), .ext = "mp4"};
+      const char *is = lv_post_res(&p);
+      CHECK(R[k].is ? is && !strcmp(is, R[k].is) : !is, "%d x %d%s: %s", R[k].w, R[k].h, own ? ", as the video says" : "", is ? is : "nothing");
+      strcpy(p.ext, "webm"); CHECK(lv_post_res(&p) == is, "%d x %d webm", R[k].w, R[k].h);
+      strcpy(p.ext, "gif"); CHECK(!lv_post_res(&p), "a GIF of %d x %d", R[k].w, R[k].h);
+    }
+    LvPost none = {.own_w = 1920, .own_h = 1080, .ext = "mp4"}; // (a board that says no size at all)
+    CHECK(lv_post_res(&none) && !strcmp(lv_post_res(&none), "1080p"), "its size came from the video only");
+  }
   // HentaiCity: eight minutes and longer, its counter links undone, each episode's tags and MP4
   {
     LvSite hy = {"HentaiCity", BK_HCITY, "https://www.hentaicity.com", NULL, 1, 0, NULL, NULL, NULL, 1};

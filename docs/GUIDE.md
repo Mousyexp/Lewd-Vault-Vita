@@ -724,6 +724,11 @@ at staying where it is. In the Library it's read from the file (`src/core/mediai
 background, once for every video, since older saves have a made-up size (`dur_fill_tick` in
 `src/screens/library_tools.c`; `video_sizes.bin` says which have been read).
 
+**The turtle on a card** in the Browser: a video of 1080p or more, which is heavy for the Vita, and how large it is
+(1080p, 1440p, 4K; `lv_post_res` in `src/core/booru.c`). A board says a file's size; where a site doesn't, the video
+itself does once it's been opened, for its preview (which keeps it) or to be watched. A site the app plays a smaller
+version of has no turtle for the large one.
+
 **Smart collections** (first in the categories' list): Unseen, Hearted this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
 vault changes. **Find duplicates** (Settings, Library): each thumbnail made into a fingerprint (a

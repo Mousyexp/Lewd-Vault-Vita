@@ -193,7 +193,11 @@ for (const k of ['kind_image', 'kind_clip', 'kind_camera', 'kind_book']) ICONS[k
 // (the heart of the big ones, a tap's and the PIN pad's: rounder, filling its square)
 ICONS.heart_big = `<path d="M12 23.9 C11.49 20.14 1.31 15.29 1.31 10.5 C1.31 7.39 3.37 4.82 6.74 4.82 C8.85 4.82 10.39 5.51 12 8.63 C13.61 5.51 15.15 4.82 17.26 4.82 C20.63 4.82 22.69 7.39 22.69 10.5 C22.69 15.29 12.51 20.14 12 23.9 Z" ${F}/>`;
 // (the size each is drawn at when nothing else is said: 24 for most)
-const SIZE = { heart_big: 96 };
+// ---- a video that's heavy going for the Vita: a turtle (20 px), its body and the shell over it, a green each ----
+ICONS.turtle = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><circle cx="21" cy="9.6" r=".9" fill="#000"/></mask></defs><g ${F} mask="url(#m)"><ellipse cx="20.1" cy="9.9" rx="3.2" ry="3"/><path d="M15 16.4 V12.6 Q17.6 12.4 17.7 9.4 L23.1 11 Q21.9 16.4 17.4 16.4 Z"/><rect x="3.5" y="14" width="4.5" height="6.2" rx="2"/><rect x="11.9" y="14" width="4.5" height="6.2" rx="2"/><path d="M3.2 13 L.3 17 L4 16.8 Z"/><path d="M2.9 15.4 C2.9 9.6 5.8 5.6 10.1 5.6 C14.4 5.6 17.3 9.6 17.3 15.4 Z"/></g>`;
+ICONS.turtle_shell = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><g fill="none" stroke="#000"><path d="M10.1 7.5 L13.1 9.2 V12.5 L10.1 14.2 L7.1 12.5 V9.2 Z" stroke-width="1.05" stroke-linejoin="round"/><path d="M7.1 9.2 L5.2 8.1 M13.1 9.2 L15 8.1 M7.1 12.5 L4.6 13.9 M13.1 12.5 L15.6 13.9" stroke-width=".95"/></g></mask></defs><path d="M1.8 16 C1.8 9.2 5.3 4.6 10.1 4.6 C14.9 4.6 18.4 9.2 18.4 16 Z" ${F} mask="url(#m)"/>`;
+
+const SIZE = { heart_big: 96, turtle: 20, turtle_shell: 20 };
 for (const k of ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill']) SIZE[k] = 30; // (the tab bar's)
 for (const k of Object.keys(ICONS)) {
   if (k.startsWith('big_')) SIZE[k] = 56;

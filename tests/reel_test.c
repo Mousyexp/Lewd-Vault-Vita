@@ -25,7 +25,7 @@ static Made make(int cw, int ch, int n, int share) {
   return m;
 }
 static LvReel reel(int cw, int ch, int n) {
-  LvReel r = {cw, ch, n, 0, n & 1, {0}};
+  LvReel r = {cw, ch, n, 0, n & 1, n & 2 ? 1920 : 0, n & 2 ? 1080 : 0, {0}};
   for (int k = 0; k <= n; k++) r.at[k] = (uint16_t)(k * 33 + k / 3);
   r.ms = r.at[n];
   return r;
@@ -41,7 +41,7 @@ static int read_it(const Made *m, const LvReel *r, const uint8_t *key, int from)
   LvReelIn in;
   if (lv_reel_open(&in, path, key) != 0) return -1;
   int same = 0;
-  if (r && (in.r.cw != r->cw || in.r.ch != r->ch || in.r.n != r->n || in.r.ms != r->ms || in.r.whole != r->whole || memcmp(in.r.at, r->at, (size_t)(r->n + 1) * 2))) { lv_reel_close(&in); return -2; }
+  if (r && (in.r.cw != r->cw || in.r.ch != r->ch || in.r.n != r->n || in.r.ms != r->ms || in.r.whole != r->whole || in.r.vw != r->vw || in.r.vh != r->vh || memcmp(in.r.at, r->at, (size_t)(r->n + 1) * 2))) { lv_reel_close(&in); return -2; }
   const int per = lv_reel_per(in.r.cw, in.r.ch), all = in.r.cw * in.r.ch / 16;
   uint8_t *b = malloc((size_t)all * 8);
   for (int p = from; p < in.parts; p++) {

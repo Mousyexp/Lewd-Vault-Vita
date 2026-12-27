@@ -15,7 +15,7 @@ struct LvReelOut {
   uint32_t from[LV_REEL_PARTS + 1];
   uint8_t b[PIECE];
 };
-typedef struct { char is[4]; uint16_t cw, ch, n, whole; uint32_t ms, parts; } Index; // (then the times, then where each part begins and the last ends)
+typedef struct { char is[4]; uint16_t cw, ch, n, whole; uint32_t ms, parts; } Index; // (then the times, then where each part begins and the last ends, then the video's own size, if it's known)
 typedef struct { uint32_t at, size; char is[4]; } Tail;
 static const char OURS[4] = {'L', 'V', 'R', '1'};
 
@@ -80,6 +80,7 @@ int lv_reel_end(LvReelOut *o, const LvReel *r) {
     Tail t = {(uint32_t)(o->at + o->held), 0, {OURS[0], OURS[1], OURS[2], OURS[3]}};
     o->from[parts] = t.at;
     put(o, &x, sizeof x); put(o, r->at, (size_t)o->n * 2); put(o, o->from, (size_t)(parts + 1) * 4);
+    if (r->vw > 0 && r->vh > 0 && r->vw < 65536 && r->vh < 65536) { const uint16_t own[2] = {(uint16_t)r->vw, (uint16_t)r->vh}; put(o, own, sizeof own); }
     t.size = (uint32_t)(o->at + o->held) - t.at;
     put(o, &t, sizeof t);
     flush(o);
@@ -107,7 +108,11 @@ int lv_reel_open(LvReelIn *i, const char *path, const uint8_t *key) {
   memcpy(&x, p, sizeof x);
   if (memcmp(x.is, OURS, 4) || x.cw < 8 || x.ch < 8 || x.cw > LV_LEAF || x.ch > LV_LEAF || (x.cw | x.ch) & 3 || x.n < 2 || x.n > LV_REEL_MOST || x.ms < 1 || x.ms > 60000) goto no;
   const int per = lv_reel_per(x.cw, x.ch), parts = (x.n + per - 1) / per, all = x.cw * x.ch / 16;
-  if ((int)x.parts != parts || parts > LV_REEL_PARTS || t.size != sizeof x + (size_t)x.n * 2 + (size_t)(parts + 1) * 4) goto no;
+  const size_t all_of_it = sizeof x + (size_t)x.n * 2 + (size_t)(parts + 1) * 4;
+  uint16_t own[2] = {0, 0};
+  if ((int)x.parts != parts || parts > LV_REEL_PARTS || (t.size != all_of_it && t.size != all_of_it + sizeof own)) goto no;
+  if (t.size > all_of_it) memcpy(own, p + all_of_it, sizeof own);
+  i->r.vw = own[0]; i->r.vh = own[1];
   i->r.cw = x.cw; i->r.ch = x.ch; i->r.n = x.n; i->r.ms = (int)x.ms; i->r.whole = x.whole != 0;
   memcpy(i->r.at, p + sizeof x, (size_t)x.n * 2);
   i->r.at[x.n] = (uint16_t)x.ms;

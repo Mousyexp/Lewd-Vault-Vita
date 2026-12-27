@@ -37,6 +37,7 @@ typedef struct {
   short leaf[LV_REEL_PARTS];  // (-1: none)
   int what, n, ms, whole;     // (n: how many pictures there are of it, 0 not known)
   int guess, have, share;     // (how many there may be; so many in its leaves, from the first on; leaves it may have)
+  int vw, vh;                 // (the video's own size, once it's been opened for this; 0: not known)
   int heavy, job, dead;       // (it takes long; 1 + the thread that's at it; to be let go of once it isn't)
   unsigned again;             // (LOOP_BAD: tried again then, 0 never)
   unsigned seen, drawn, came; // (when it was last asked for, last drawn, and first shown)
@@ -69,6 +70,7 @@ typedef struct {
   volatile int have;                                           // (so many are there, from the first on)
   uint16_t at[LV_REEL_MOST + 1];
   int r, n, ms, whole, kept, gif;                              // (gif: its path is a GIF's)
+  int vw, vh;                                                  // (the video's own size, or 0)
   const char *why;
   char path[800], clip[800], file[200];
   uint64_t name;
@@ -94,7 +96,7 @@ static int loop_read(LoopJob *j) {
   int r = in.r.cw == j->cw && in.r.ch == j->ch ? LR_OK : LR_NOT;
   uint8_t *blocks = r == LR_OK ? malloc((size_t)j->cw * (size_t)j->ch / 2) : NULL;
   if (r == LR_OK && !blocks) r = LR_LATER;
-  if (r == LR_OK) { j->n = in.r.n; j->ms = in.r.ms; j->whole = in.r.whole; memcpy(j->at, in.r.at, sizeof j->at); }
+  if (r == LR_OK) { j->n = in.r.n; j->ms = in.r.ms; j->whole = in.r.whole; j->vw = in.r.vw; j->vh = in.r.vh; memcpy(j->at, in.r.at, sizeof j->at); }
   for (int p = j->from; r == LR_OK && p < in.parts && p < j->parts && j->to[p] && !j->stop; p++) {
     const int m = j->n - p * j->per < j->per ? j->n - p * j->per : j->per;
     size_t n = 0;
@@ -229,7 +231,7 @@ static int loop_make(LoopJob *j) {
   if (j->get >= 0) web_loop_took(j);
   if (v) lv_video_close(v);
   if (o) {
-    LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, {0}};
+    LvReel is = {j->cw, j->ch, j->n, j->ms, j->whole, j->vw, j->vh, {0}};
     memcpy(is.at, j->at, sizeof is.at);
     j->kept = lv_reel_end(o, r == LR_OK && !j->cut ? &is : NULL) == 0 && !j->cut;
   }
@@ -453,6 +455,7 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   j->cw = cw; j->ch = ch; j->cols = lv_reel_cols(cw); j->per = lv_reel_per(cw, ch);
   j->name = l ? l->name : loop_name(j->kind, at);
   j->stop = j->have = j->n = j->kept = 0; j->none = !l; j->why = "";
+  j->vw = l ? l->vw : 0; j->vh = l ? l->vh : 0;
   j->from = l && what == LJ_READ ? l->have / l->per : 0; j->parts = 0;
   for (int p = 0; p < LV_REEL_PARTS; p++) { j->to[p] = l && l->leaf[p] >= 0 ? leaf_mem(l->leaf[p]) : NULL; if (j->to[p] && j->parts == p) j->parts++; }
   snprintf(j->path, sizeof j->path, "%s", it && it->path ? it->path : "");
@@ -484,6 +487,7 @@ static void loop_follow(LoopJob *j) {
   Loop *l = &loops[j->loop];
   const int have = flag_get(j->have);
   if (have > l->have) { memcpy(l->at, j->at, (size_t)have * sizeof *l->at); l->have = have; }
+  if (have || st == LJ_OVER) { l->vw = j->vw; l->vh = j->vh; } // (set before its first picture)
   if (st == LJ_ASKED) {
     if (j->what == LJ_READ || l->dead) return;
     if (drawn_no - l->seen > 30 && j->what == LJ_FIRST) { j->stop = 1; return; } // (nobody sees it any more)

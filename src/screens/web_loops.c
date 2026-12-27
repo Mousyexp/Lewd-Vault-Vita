@@ -129,6 +129,7 @@ static LvVideo *web_loop_open(LoopJob *j) {
     if (r) {
       j->grow = r;
       LvVideo *v = lv_video_open_pictures(path, NULL, r, &j->stop);
+      if (v && w == 2) lv_video_file_size(v, &j->vw, &j->vh);
       if (v) return v;
       been = w;
       if (w == 2 || j->stop) break;
@@ -198,6 +199,12 @@ static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
   int busy = 0, lacking = 0;
   for (int k = 0; k < n; k++) {
     if (wstate[at[k]] != 3 && names_has(&wnever, in[k]->name)) web_unshow(at[k]);
+    LvPost *p = &posts[at[k]];
+    if (in[k]->vw && !p->own_w && (p->guess || p->width <= 0)) { // (beside what its card's shape is by: neither that nor this preview is made anew for it)
+      pthread_mutex_lock(&wmx);
+      p->own_w = (short)in[k]->vw; p->own_h = (short)in[k]->vh; p->told = now_at();
+      pthread_mutex_unlock(&wmx);
+    }
     lacking += in[k]->have < LOOP_LEAST && in[k]->what != LOOP_KEPT && (in[k]->job || web_due(in[k], &posts[at[k]], at[k]));
   }
   for (int k = 0; k < WG_N; k++) {

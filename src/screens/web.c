@@ -3767,6 +3767,20 @@ static void web_card_saved(const LvPost *p, Card *card, float x, float y, float 
     } else spinner(cx, cy, 8);
   }
 }
+// (a video of 1080p or more, heavy going for the Vita: a turtle and how large it is, in the card's upper corner. busy: "Saved"
+//  or a save's ring is in the other one. It slides under that where there's no room for both)
+static void web_card_res(const LvPost *p, int k, float x, float y, float cw, int busy) {
+  const char *res = lv_post_res(p);
+  if (!res) return;
+  const int small = cw < 84, fs = small ? 11 : 12, t = small ? 17 : 20, from = small ? 22 : 28; // (from: where its words begin)
+  const float w = from + text_w(fs, res) + (small ? 5 : 7), px = x + cw - w - 4, py = y + 6, u = run(p->told, 18);
+  const float down = cw < w + 88 ? 31 * follow_from(key_of(76, k, 0), busy, busy, 0.22f) : 0;
+  GROUP(0, down, 0.7f + 0.3f * cv_back(u), px + w / 2, py + 10, cv_01(u * 2));
+  rrect(px, py, w, 20, 10, RGBA(0, 0, 0, 150));
+  icon_sc("turtle", px + (small ? 3 : 5) + t / 2.0f, py + 10, t / 20.0f, RGBA(170, 226, 138, 255));
+  icon_sc("turtle_shell", px + (small ? 3 : 5) + t / 2.0f, py + 10, t / 20.0f, RGBA(79, 174, 90, 255));
+  text(px + from, py + 15, TEXT, fs, res);
+}
 static int web_card_at(float px, float py) {
   for (int k = grid_first(&wgrid, wscroll - 8); k < nposts && k < wgrid.n; k++) {
     const Rect r = wgrid.r[k];
@@ -3959,6 +3973,7 @@ static void draw_web(void) {
       rrect(x + cw - tw - 16, y + ch - 26, tw + 12, 20, 10, RGBA(0, 0, 0, 150));
       text(x + cw - tw - 10, y + ch - 11, TEXT, 12, badge);
     }
+    if (video) web_card_res(p, k, x, y, cw, saved || ((saving || nsaveq) && is_saving(p)));
     web_card_saved(p, card, x, y, cw, ch, saved);
     if (!sheet_open && !qm_open && hit((int)x, (int)y, (int)cw, (int)ch) && in.tap_y > TOP && in.tap_y < H - BAR) {
       wsel = k;
@@ -4962,7 +4977,11 @@ static void draw_webview(void) {
   int buffering = wv_vid && lv_video_buffering(wv_vid); // (a spinner over it, drawn below)
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(wv_vid); vc_fh = lv_video_height(wv_vid); vs_feed(wv_vid, t, vc_fw, vc_fh); } // (the scrub preview's: this video's, never one closed before)
   if (!t && wv_gif) t = gif_play_frame(wv_gif);
-  if (is_frame && p->guess && lv_video_width(wv_vid) > 0) post_sized(wv, lv_video_width(wv_vid), lv_video_height(wv_vid), 0); // (its card's shape, for when it's back there)
+  if (is_frame && p->guess && lv_video_width(wv_vid) > 0) { // (its card's shape, for when it's back there; its size, too, unless it's a lighter copy that plays)
+    int vw = lv_video_width(wv_vid), vh = lv_video_height(wv_vid);
+    const int own = lv_video_file_size(wv_vid, &vw, &vh);
+    post_sized(wv, vw, vh, own ? 0 : 2);
+  }
   // (picked up where it was left: once its length is known, and while downloading once that far is here)
   if (wv_vid && wv_resume_to >= 0 && lv_video_duration(wv_vid) > 0) {
     uint64_t d = lv_video_duration(wv_vid);

@@ -448,6 +448,13 @@ static int pic(const char *url) {
   return !strcmp(e, "jpg") || !strcmp(e, "jpeg") || !strcmp(e, "png") || !strcmp(e, "webp");
 }
 int lv_post_is_video(const LvPost *p) { return !strcmp(p->ext, "mp4") || !strcmp(p->ext, "webm"); }
+// (by the 16:9 it fits in, lying or upright: 1920 x 800 is 1080p, too, and so is 1080 x 1920. Some are cut a little smaller)
+const char *lv_post_res(const LvPost *p) {
+  const int said = !p->guess && p->width > 0 && p->height > 0, w = said ? p->width : p->own_w, h = said ? p->height : p->own_h;
+  const int a = w > h ? w : h, b = w > h ? h : w;
+  if (b <= 0 || !lv_post_is_video(p)) return NULL;
+  return a >= 3648 || b >= 2052 ? "4K" : a >= 2432 || b >= 1368 ? "1440p" : a >= 1824 || b >= 1026 ? "1080p" : NULL;
+}
 
 static int rating_of(const char *r) {
   switch (tolower((unsigned char)r[0])) {

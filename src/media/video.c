@@ -2840,6 +2840,11 @@ vita2d_texture *lv_video_frame(LvVideo *v) {
 }
 int lv_video_width(const LvVideo *v) { return v ? (v->sw && v->rgb ? v->pix_w : v->w) : 0; }
 int lv_video_height(const LvVideo *v) { return v ? (v->sw && v->rgb ? v->pix_h : v->h) : 0; }
+int lv_video_file_size(const LvVideo *v, int *w, int *h) {
+  if (!v || v->was[0] || v->w <= 0 || v->h <= 0) return 0;
+  *w = v->w; *h = v->h;
+  return 1;
+}
 int lv_video_failed(const LvVideo *v) {
   if (!v) return 0;
   if (v->failed) return 1;

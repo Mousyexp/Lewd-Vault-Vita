@@ -13,6 +13,7 @@ typedef struct {
   int cw, ch;                    // (a picture's size, in fours)
   int n, ms;                     // (how many, and how long they last together, in the video's time)
   int whole;                     // (that's all of the video: from its end it goes on at its start)
+  int vw, vh;                    // (the video's own size; 0: it isn't known)
   uint16_t at[LV_REEL_MOST + 1]; // (when each begins, from the first one on, in ms; the last: ms)
 } LvReel;
 static inline int lv_reel_cols(int cw) { return LV_LEAF / cw; }

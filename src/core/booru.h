@@ -74,6 +74,8 @@ typedef struct {
   char *clip;   // (malloc'd, or NULL: the site's own few seconds of a video, small: what it plays on its own cards)
   short pv_h;   // (its preview's own height, once a card wanted it larger than that; 0: not known)
   signed char larger; // (that larger one: 0 not asked for, 1 asked for, 2 had, 3 not to be had)
+  short own_w, own_h; // (where the site doesn't say: what the video itself said it is, once it was opened for its moving preview; 0: not yet)
+  unsigned told;      // (... and when)
 } LvPost;
 
 #define LV_PAGE 40
@@ -94,6 +96,8 @@ void lv_post_let(LvPost *p); // (what one holds; it's empty then)
 // Cleans a search: drops the tags that are never searched for. Returns out.
 char *lv_booru_clean(const char *query, char *out, size_t cap);
 int lv_post_is_video(const LvPost *p);
+// What a video as large as this one is called, 1080p and up: "1080p", "1440p", "4K". NULL: it's smaller, or how large isn't known
+const char *lv_post_res(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);
 // HentaiMama's page of a show: its episodes, as its lists give them (malloc'd; NULL: no memory)
 LvPost *lv_hmama_episodes(const char *html, int *n);

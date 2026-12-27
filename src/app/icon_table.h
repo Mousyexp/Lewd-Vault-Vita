@@ -2,7 +2,7 @@
 // else is said, and its cell in the sheet (ICON_CELL px, ICON_COLS to a row). In order of their names.
 #define ICON_CELL 96
 #define ICON_COLS 12
-#define ICON_CELLS 122
+#define ICON_CELLS 124
 static const struct { const char *name; unsigned char px, cell; } ICONS[] = {
   {"album", 24, 0},
   {"alert", 24, 1},
@@ -124,17 +124,19 @@ static const struct { const char *name; unsigned char px, cell; } ICONS[] = {
   {"tlock", 24, 107},
   {"touchpad", 24, 108},
   {"trash", 24, 109},
-  {"undo", 24, 110},
-  {"unlock", 24, 111},
-  {"vf_fill", 24, 112},
-  {"vf_fit", 24, 113},
-  {"vf_orig", 24, 114},
-  {"vf_stretch", 24, 115},
-  {"vf_width", 24, 116},
-  {"vo_land", 24, 117},
-  {"vo_port", 24, 118},
-  {"wifi", 24, 119},
-  {"xmark", 24, 120},
-  {"zoom", 24, 121},
+  {"turtle", 20, 110},
+  {"turtle_shell", 20, 111},
+  {"undo", 24, 112},
+  {"unlock", 24, 113},
+  {"vf_fill", 24, 114},
+  {"vf_fit", 24, 115},
+  {"vf_orig", 24, 116},
+  {"vf_stretch", 24, 117},
+  {"vf_width", 24, 118},
+  {"vo_land", 24, 119},
+  {"vo_port", 24, 120},
+  {"wifi", 24, 121},
+  {"xmark", 24, 122},
+  {"zoom", 24, 123},
 };
 #define NICONS ((int)(sizeof ICONS / sizeof *ICONS))
