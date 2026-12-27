@@ -70,6 +70,8 @@ build touch && "$out-touch"
 build speed -lpthread && "$out-speed"
 # (the Library's moving previews, as the GPU reads them)
 build blocks src/media/blocks.c && "$out-blocks"
+# (the moving previews as they are kept on the card: read back whole, and what is cut off or damaged refused)
+build reel -D_GNU_SOURCE src/media/reel.c src/core/lvcrypt.c && "$out-reel"
 # (the memory card's own upkeep)
 build card -I"$sdk" src/core/card.c && "$out-card"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }

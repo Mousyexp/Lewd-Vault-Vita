@@ -1015,7 +1015,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next; whether what's here is enough to play on |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
-| `media/blocks.c` | Pictures compressed the way the GPU reads them, for the Library's moving previews |
+| `media/small.h`, `blocks.c`, `reel.c` | The moving previews: a video's picture made card-sized, compressed the way the GPU reads it, and how they're kept on the card |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
 | `app/base.c` | The debug log, memory and textures (`tex_new`), worker threads, the layout constants |
 | `app/motion.c`, `app/curves.h` | The clock everything moves by, springs and curves, parts moved as one |
@@ -1057,7 +1057,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/fold_test.c` | Two devices' lists put together: made-up histories of up to three devices, on lists alone and on a real folder; memory and card failing |
 | `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too): what goes wrong at Google, Wi-Fi, memory, card and power gone at any moment, made-up weeks of two and three devices (`LV_ALL=1`: at every place) |
 | `tests/scarce_test.c`, `tests/scarce_read_test.c`, `tests/scarce.h` | The vault, the logs and the syncs with every allocation and card access failing in turn; the site readers with every allocation |
-| `tests/blocks_test.c`, `tests/mediainfo_test.c` | Pictures compressed for the GPU and back; videos' lengths and sizes from their headers |
+| `tests/blocks_test.c`, `tests/reel_test.c` | The moving previews' pictures: made small, compressed for the GPU and back; kept on the card and read back, cut off and damaged ones too |
+| `tests/mediainfo_test.c` | Videos' lengths and sizes from their headers |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
