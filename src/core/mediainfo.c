@@ -21,8 +21,9 @@ static size_t get(const Src *s, int64_t at, void *b, size_t n) {
 typedef struct { char is[4]; int64_t body, end; } Box;
 static int box_at(const Src *s, int64_t at, int64_t end, Box *x) {
   unsigned char h[16];
+  if (at + 8 > end) return 0;
   const size_t n = get(s, at, h, 16);
-  if (n < 8 || at + 8 > end) return 0;
+  if (n < 8) return 0;
   uint64_t sz = be32(h);
   int hd = 8;
   if (sz == 1) { if (n < 16) return 0; sz = be64(h + 8); hd = 16; }
@@ -68,7 +69,7 @@ static void mp4(const Src *s, LvMedia *m) {
   for (int k = 0; k < 4096 && box_at(s, at, s->size, &x); at = x.end, k++) {
     if (memcmp(x.is, "moov", 4)) continue;
     if (x.end > s->size) x.end = s->size;
-    for (int64_t q = x.body, j = 0; j < 64 && box_at(s, q, x.end, &y); q = y.end, j++) {
+    for (int64_t q = x.body, j = 0; j < 64 && !(m->w && m->secs > 0) && box_at(s, q, x.end, &y); q = y.end, j++) {
       if (!memcmp(y.is, "mvhd", 4)) mvhd(s, &y, m);
       else if (!memcmp(y.is, "trak", 4) && !m->w) trak(s, &y, m);
     }
@@ -176,6 +177,30 @@ int lv_media_facts(LvMediaRead read, void *u, int64_t size, LvMedia *m) {
   if (!(m->secs > 0)) m->secs = 0; // (not a number: not one)
   if (m->w > 16384 || m->h > 16384) m->w = m->h = 0;
   return m->secs > 0 || m->w > 0;
+}
+
+typedef struct { LvMediaRead read; void *u; int64_t at; long n; unsigned char b[LV_MEDIA_PIECE]; } Far; // (the piece that came last: its boxes are read one after another)
+static long far_read(void *u, int64_t at, void *b, size_t n) {
+  Far *f = u;
+  if (n > sizeof f->b) return f->read(f->u, at, b, n);
+  if (f->n <= 0 || at < f->at || at + (int64_t)n > f->at + f->n) {
+    const int end = f->n > 0 && f->n < (long)sizeof f->b && at >= f->at; // (that was the file's end: there's no more to come)
+    if (!end) { f->n = f->read(f->u, at, f->b, sizeof f->b); f->at = at; }
+  }
+  if (f->n <= 0 || at >= f->at + f->n) return -1;
+  const long left = (long)(f->at + f->n - at);
+  if ((long)n > left) n = (size_t)left;
+  memcpy(b, f->b + (at - f->at), n);
+  return (long)n;
+}
+int lv_media_facts_far(LvMediaRead read, void *u, LvMedia *m) {
+  memset(m, 0, sizeof *m);
+  Far *f = malloc(sizeof *f);
+  if (!f) return 0;
+  f->read = read; f->u = u; f->at = 0; f->n = 0;
+  const int ok = lv_media_facts(far_read, f, INT64_MAX / 4, m);
+  free(f);
+  return ok;
 }
 
 typedef struct { const unsigned char *b; size_t n; } Mem;

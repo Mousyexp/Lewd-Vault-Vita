@@ -752,8 +752,34 @@ static long long room_ux0(void) { return free_room("ux0:"); }
 // first, its full tags checked, and its cookie sent with the file on the same connection). -2: it's never shown.
 static const char *wres_key(const LvPost *p);
 static LvDebridWait debrid_wait = {.most = 1800}; // (the video being opened: the full view says how far it is)
+// An address that was read from its page a moment ago, to look at how large the video is (episodes.c): kept for whoever opens
+// it next, once (they run out), so that it doesn't start any later for it
+static struct { char *page, *url; uint64_t at; } found_at[6];
+static pthread_mutex_t found_mx = PTHREAD_MUTEX_INITIALIZER;
+static void found_keep(const char *page, const char *url) {
+  int k = 0;
+  pthread_mutex_lock(&found_mx);
+  for (int j = 1; j < COUNT(found_at); j++) if (found_at[j].at < found_at[k].at) k = j;
+  free(found_at[k].page); free(found_at[k].url);
+  found_at[k].page = strdup(page); found_at[k].url = strdup(url); found_at[k].at = sceKernelGetProcessTimeWide();
+  pthread_mutex_unlock(&found_mx);
+}
+static int found_take(const char *page, char *url, size_t cap) {
+  int is = 0;
+  pthread_mutex_lock(&found_mx);
+  for (int k = 0; k < COUNT(found_at) && !is; k++) {
+    if (!found_at[k].page || !found_at[k].url || strcmp(found_at[k].page, page)) continue;
+    is = sceKernelGetProcessTimeWide() - found_at[k].at < 120000000 && strlen(found_at[k].url) < cap;
+    if (is) snprintf(url, cap, "%s", found_at[k].url);
+    free(found_at[k].page); free(found_at[k].url);
+    found_at[k].page = found_at[k].url = NULL; found_at[k].at = 0;
+  }
+  pthread_mutex_unlock(&found_mx);
+  return is;
+}
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
+  if (found_take(page, url, cap)) return 0;
   if (kind == BK_DEBRID) { // (by the account's own key)
     char key[100] = "";
     pthread_mutex_lock(&wmx);

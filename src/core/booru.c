@@ -532,11 +532,18 @@ static int pic(const char *url) {
 }
 int lv_post_is_video(const LvPost *p) { return !strcmp(p->ext, "mp4") || !strcmp(p->ext, "webm"); }
 // (by the 16:9 it fits in, lying or upright: 1920 x 800 is 1080p, too, and so is 1080 x 1920. Some are cut a little smaller)
-const char *lv_post_res(const LvPost *p) {
+int lv_post_lines(const LvPost *p) {
+  static const short L[][2] = {{2052, 2160}, {1368, 1440}, {1026, 1080}, {860, 900}, {680, 720}, {515, 540}, {392, 480}, {320, 360}, {1, 240}};
+  static const char *const T[] = {"4K", "1080p", "720p", "540p", "480p"}; static const short TL[] = {2160, 1080, 720, 540, 480}; // (torrent_said)
   const int said = !p->guess && p->width > 0 && p->height > 0, w = said ? p->width : p->own_w, h = said ? p->height : p->own_h;
-  const int a = w > h ? w : h, b = w > h ? h : w;
-  if (b <= 0 || !lv_post_is_video(p)) return NULL;
-  return a >= 3648 || b >= 2052 ? "4K" : a >= 2432 || b >= 1368 ? "1440p" : a >= 1824 || b >= 1026 ? "1080p" : NULL;
+  const int a = w > h ? w : h, b = w > h ? h : w, fit = a * 9 / 16 > b ? a * 9 / 16 : b;
+  if (b <= 0) { for (int k = 0; p->from && k < 5; k++) if (strstr(p->from, T[k])) return TL[k]; return 0; }
+  for (int k = 0; k < (int)(sizeof L / sizeof *L); k++) if (fit >= L[k][0]) return L[k][1];
+  return 0;
+}
+const char *lv_post_res(const LvPost *p) {
+  const int l = lv_post_is_video(p) && (p->own_h > 0 || p->height > 0) ? lv_post_lines(p) : 0;
+  return l >= 2160 ? "4K" : l >= 1440 ? "1440p" : l >= 1080 ? "1080p" : NULL;
 }
 
 static int rating_of(const char *r) {

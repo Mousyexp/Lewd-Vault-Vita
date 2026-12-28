@@ -240,8 +240,8 @@ enum { FS_NOT, FS_ASKED, FS_GOT, FS_FAILED };
 typedef struct { int st, alt; unsigned since; LvPost *p; int *ep; int n; char err[72]; } FoundAt; // (alt: its other name was known when it was looked for)
 typedef struct { unsigned key, used; FoundAt at[ES_MAX]; } Found;
 static Found founds[8]; // (the last shows looked at; the drawing thread's)
-typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; } FindJob;
-typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; } FindDone;
+typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; int size; long long post; char *page, *file; } FindJob; // (size: not the show, but how large that post's video is)
+typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h; long long post; } FindDone; // (size: LvPost's sized, 0: it was given up)
 static pthread_mutex_t efmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t efcv = PTHREAD_COND_INITIALIZER;
 #define EF_N 3
@@ -309,6 +309,44 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
   }
   return heard ? 0 : -1;
 }
+// How large an episode's video is, by the header of its file: two or three pieces of it, 16 KB each, nothing more of it
+typedef struct { LvHttp *h; const char *url; volatile int *cancel; int st; } FarFile;
+static long far_part(void *u, int64_t at, void *b, size_t n) {
+  FarFile *f = u;
+  char range[72];
+  const char *const head[] = {range, NULL}, *err = NULL;
+  const LvReq rq = {.headers = head};
+  uint8_t *p = NULL; size_t got = 0;
+  snprintf(range, sizeof range, "Range: bytes=%lld-%lld", (long long)at, (long long)at + (long long)n - 1);
+  f->st = lv_http_req(f->h, f->url, &rq, &p, &got, n, f->cancel, &err);
+  const long is = f->st == 206 && p ? (long)(got < n ? got : n) : -1;
+  if (is > 0) memcpy(b, p, (size_t)is);
+  free(p);
+  return is;
+}
+static void ef_size(int me, LvHttp *h, const FindJob *j, FindDone *d) {
+  pthread_mutex_lock(&wmx);
+  int kind = LV_SITES[j->site].kind;
+  pthread_mutex_unlock(&wmx);
+  char url[2048], other[2048];
+  const char *err = NULL;
+  LvMedia m = {0};
+  snprintf(url, sizeof url, "%s", j->file ? j->file : "");
+  const int paged = paged_kind(kind), no = paged ? page_video(h, j->page ? j->page : "", url, sizeof url, &ef_cancel[me], &err, &kind) : 0;
+  FarFile f = {h, url, &ef_cancel[me], 0};
+  d->size = no == -2 ? 3 : 4;
+  if (!no && !strncmp(url, "http", 4)) {
+    lv_http_set_referer(h, j->page);
+    lv_media_facts_far(far_part, &f, &m);
+    if ((f.st == 403 || f.st == 404 || f.st == 410) && lv_video_fallback(url, other, sizeof other) == 0) { snprintf(url, sizeof url, "%s", other); lv_media_facts_far(far_part, &f, &m); }
+    lv_http_set_referer(h, NULL);
+    d->size = f.st == 404 || f.st == 410 ? 3 : m.w > 0 || f.st == 206 ? 2 : 4;
+    d->w = m.w; d->h = m.h;
+    if (paged && d->size == 2) found_keep(j->page, url);
+  }
+  if (d->size != 2 && ef_gen != j->gen) d->size = 0;
+  LOG("episodes: a video of source %d: %dx%d (%d)\n", j->id, d->w, d->h, f.st);
+}
 static void *ef_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   pin_to_core(2);
@@ -323,14 +361,18 @@ static void *ef_main(void *arg) {
     ef_cancel[me] = 0; ef_now[me] = j;
     pthread_mutex_unlock(&efmx);
     FindDone *d = calloc(1, sizeof *d);
-    if (!d) { pthread_mutex_lock(&efmx); ef_now[me].key = 0; pthread_mutex_unlock(&efmx); continue; }
+    if (!d) { if (j.size) { free(j.page); free(j.file); } pthread_mutex_lock(&efmx); ef_now[me].key = 0; pthread_mutex_unlock(&efmx); continue; }
     const char *err = NULL;
     const uint64_t t0 = sceKernelGetProcessTimeWide();
-    const int n = ef_ask(me, h, m, &j, &d->p, &d->ep, &err);
-    d->ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
-    d->dead = n == -2 && ef_gen == j.gen;
-    d->key = j.key; d->id = j.id; d->n = n > 0 ? n : 0; d->ok = n >= 0;
-    if (n < 0) snprintf(d->err, sizeof d->err, "%s", ef_gen != j.gen ? "" : err ? err : "No answer");
+    d->key = j.key; d->id = j.id; d->post = j.size ? j.post : -1;
+    if (j.size) { ef_size(me, h, &j, d); free(j.page); free(j.file); }
+    else {
+      const int n = ef_ask(me, h, m, &j, &d->p, &d->ep, &err);
+      d->ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
+      d->dead = n == -2 && ef_gen == j.gen;
+      d->n = n > 0 ? n : 0; d->ok = n >= 0;
+      if (n < 0) snprintf(d->err, sizeof d->err, "%s", ef_gen != j.gen ? "" : err ? err : "No answer");
+    }
     pthread_mutex_lock(&efmx);
     ef_now[me].key = 0;
     d->next = ef_done; ef_done = d;
@@ -403,6 +445,12 @@ static void ef_take(void) {
     Found *f = NULL;
     for (int k = 0; k < COUNT(founds); k++) if (founds[k].key == d->key) f = &founds[k];
     FoundAt *a = f ? &f->at[d->id] : NULL;
+    if (d->post >= 0) { // (how large one is)
+      for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
+      free(d);
+      ef_ver++;
+      continue;
+    }
     if (d->id < nes_tab) { if (d->dead) es_tab[d->id].dead = 1; else if (d->ok) { es_tab[d->id].dead = es_tab[d->id].quiet = 0; heard = 1; es_told(d->id, d->ms); } }
     if (a && a->st == FS_ASKED) {
       a->st = d->ok ? FS_GOT : d->err[0] ? FS_FAILED : FS_NOT; // (nothing said: it was given up, not looked for in vain)
@@ -441,6 +489,28 @@ static void ef_want(Found *f, int id, const char *title, const char *alt) {
   }
   pthread_mutex_unlock(&efmx);
 }
+// How large the i-th of a source's is, asked for: ahead of what's looked for elsewhere. 1: it's on its way
+static int ef_want_size(Found *f, int id, int i) {
+  LvPost *p = &f->at[id].p[i];
+  const int site = es_site(id);
+  if (p->sized) return p->sized == 1;
+  if (site < 0 || es_debrid(id) || !ef_on) { p->sized = 2; ef_ver++; return 0; } // (a torrent's name says it; its file's address isn't asked for: that puts it into the account)
+  if (!lock_now(&efmx)) return 1; // (next frame)
+  if (nef_jobs < ES_MAX) {
+    memmove(ef_jobs + 1, ef_jobs, (size_t)nef_jobs++ * sizeof *ef_jobs);
+    ef_jobs[0] = (FindJob){.key = f->key, .id = id, .site = site, .gen = ef_gen, .size = 1, .post = p->id, .page = strdup(p->page ? p->page : ""), .file = strdup(p->file ? p->file : "")};
+    p->sized = 1;
+    pthread_cond_signal(&efcv);
+  }
+  pthread_mutex_unlock(&efmx);
+  return 1;
+}
+// (all that are known of the show from there are 1080p: so are the others, most likely)
+static int ef_big(const FoundAt *a) {
+  int big = 0;
+  for (int k = 0; a->st == FS_GOT && k < a->n; k++) { const int l = lv_post_lines(&a->p[k]); if (l >= 1080) big = 1; else if (l) return 0; }
+  return big;
+}
 // One that has said nothing while others answered: for eight seconds, it's given up, and goes to the end; for two, as
 // the search is over without it, the third time in a row
 static void ef_quiet(int over) {
@@ -472,6 +542,10 @@ static void ef_stop(void) {
   pthread_mutex_lock(&efmx);
   ef_gen++;
   for (int k = 0; k < nef_jobs; k++) for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key && founds[f].at[ef_jobs[k].id].st == FS_ASKED) founds[f].at[ef_jobs[k].id].st = FS_NOT;
+  for (int k = 0; k < nef_jobs; k++) if (ef_jobs[k].size) {
+    for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key) { FoundAt *a = &founds[f].at[ef_jobs[k].id]; for (int i = 0; a->st == FS_GOT && i < a->n; i++) if (a->p[i].id == ef_jobs[k].post && a->p[i].sized == 1) a->p[i].sized = 0; }
+    free(ef_jobs[k].page); free(ef_jobs[k].file);
+  }
   nef_jobs = 0;
   for (int k = 0; k < EF_N; k++) ef_cancel[k] = 1;
   pthread_mutex_unlock(&efmx);
@@ -1599,6 +1673,7 @@ static struct {
   int busy, missing, news;     // (the source being asked, or -1; an episode's not found yet; what was known when that was worked out)
   unsigned key, at, sel_at;
   int grown; unsigned grown_at; // (the episodes from this one on turned up later, and when)
+  int less, less_e, less_big, sel_was; unsigned less_at; // (sp_less: what it said last, of which episode; it's 1080p at the first; since when it's been at it)
   Spring u; float y, v; Glide g;
   char slug[160], title[200], poster[200], name[200], alt[320], sub[96], genres[96], story[440];
   signed char pick[EPL_MAX + 1]; // (a source chosen for an episode, + 1)
@@ -1612,22 +1687,24 @@ static unsigned ep_win_up; // (when a window of this page was last drawn)
 static int ep_window(void) { return debrid_shown() || ew_on || es_on || eq_on || ec_on || sp.quick; }
 static void sq_open(int k, const Watch *w, int ep, int off); static void sq_missed(void); static int sq_found(void); static void sq_behind(void); static void draw_ep_quick(void); // (ep_play.c)
 static Watch *sp_watch(void) { const int w = watch_of(sp.slug); return w >= 0 ? &watch[w] : NULL; }
-// Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on;
-// and a torrent that Debrid's service would have to fetch first after all that play at once)
+// Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on),
+// but one of 1080p only when none has it smaller, then a torrent that Debrid's service would have to fetch first, then a file that's gone
 static const LvPost *sp_post(int e);
-static int sp_late(int e) { const LvPost *p = sp_post(e); return p && p->ready < 0 && !sp.pick[e]; }
+static int sp_late(int e) { const LvPost *p = sp_post(e); return p && (p->ready < 0 || p->sized == 3) && !sp.pick[e]; }
 static void sp_sort(void) {
   Found *f = ef_of(sp.key);
   int n = sp.eps;
+  signed char big[ES_MAX];
   memset(sp.src, 0, sizeof sp.src);
-  for (int late = 0; late < 2; late++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
+  for (int id = 0; id < ES_MAX; id++) big[id] = (signed char)ef_big(&f->at[id]);
+  for (int rank = LV_EP_GOOD; rank <= LV_EP_GONE; rank++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
     if (es_tab[id].on == pass || a->st != FS_GOT || es_locked(id)) continue;
     for (int i = 0; i < a->n && i < 127; i++) {
       const int e = a->ep[i];
       if (e < 1 || e > EPL_MAX) continue;
       if (!pass && e > n) n = e;
-      if ((a->p[i].ready < 0) != late) continue;
+      if (lv_episode_rank(&a->p[i], big[id]) != rank) continue;
       if (!sp.src[e]) { sp.src[e] = (signed char)(id + 1); sp.ix[e] = (signed char)i; }
     }
   }
@@ -1642,6 +1719,7 @@ static void sp_sort(void) {
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e] || sp_late(e); // (another may have it to play at once)
 }
 static const LvPost *sp_post(int e) { return e >= 1 && e <= sp.n && sp.src[e] ? &ef_of(sp.key)->at[sp.src[e] - 1].p[(int)sp.ix[e]] : NULL; }
+static const char *sp_lines(const LvPost *p, char *o, size_t cap) { const int l = lv_post_lines(p); if (l >= 2160) snprintf(o, cap, "4K"); else if (l) snprintf(o, cap, "%dp", l); else o[0] = 0; return o; } // (how large its video is, "": that isn't known)
 static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
 static void sp_begin(int e, int off, int from) { // (all its episodes that were found, this one first shown)
   Watch *w = calloc((size_t)sp.n, sizeof *w); const LvPost *src[EPL_MAX];
@@ -1690,6 +1768,34 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   sfx(SFX_OPEN);
 }
 static void sp_close(void) { sp.on = 0; sp.play = 0; ef_stop(); sfx(SFX_BACK); }
+// An episode about to be played (or chosen on its page for a moment): how large is it where it was found? 720p and less starts sooner
+// over Wi-Fi and is easy for the Vita. If it's 1080p there, the other sources that are on are asked too, and the first that has it
+// smaller is taken; none, or none within ten seconds: that one after all. 0: nothing to wait for, 1: its size is on its way, 2: it's
+// 1080p so far, and there are others to hear from
+static int sp_less(Found *f, int e) {
+  if (sp.less_e != e) { sp.less_e = e; sp.less_at = 0; sp.less_big = 0; }
+  const LvPost *p = e ? sp_post(e) : NULL;
+  if (!p || sp.pick[e] || sp_late(e)) return 0;
+  if (!sp.less_at) sp.less_at = now_at() | 1;
+  const int over = now_at() - sp.less_at > 600;
+  int left = 0;
+  for (int k = 0; k < nes; k++) {
+    const int id = es_ord[k]; FoundAt *a = &f->at[id];
+    if (!es_tab[id].on || es_locked(id)) continue;
+    left |= a->st == FS_NOT || a->st == FS_ASKED;
+    for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
+      LvPost *q = &a->p[i];
+      if (a->ep[i] != e || q->ready < 0 || lv_post_lines(q)) continue;
+      if (over) { if (q->sized == 1) { q->sized = 4; ef_ver++; } } // (it's slow to come: no better than what's there)
+      else if (q == p || sp.less_big) left |= ef_want_size(f, id, i);
+    }
+  }
+  if (over) return 0;
+  if (p->sized == 1) return 1;
+  if (lv_episode_rank(p, ef_big(&f->at[sp.src[e] - 1])) != LV_EP_BIG) return 0;
+  sp.less_big = 1;
+  return left ? 2 : 0;
+}
 // A frame of looking for them: the main source, then, as long as one's missing, the others that are on, each in its
 // turn, three at a time at most, the next after 1.2 s without a word; asked to look everywhere, all of them at once
 static void sp_step(void) {
@@ -1709,17 +1815,20 @@ static void sp_step(void) {
   ef_quiet(0);
   int out = 0; // (asked, and not answered yet)
   if (sp.hunt && (sp.hunt > sp.n || sp.src[sp.hunt])) sp.hunt = 0;
-  for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all); pass++) for (int k = 0; k < nes; k++) {
+  if (sp.sel != sp.sel_was) { sp.sel_was = sp.sel; sp.sel_at = now_at(); }
+  sp.less = online_now() ? sp_less(f, sp.play ? sp.play <= sp.n ? sp.play : 0 : sp.on && !ep_window() && now_at() - sp.sel_at > 24 ? sp.sel + 1 : 0) : 0;
+  if (sp.news != ef_ver * 64 + sp.all) { sp.news = ef_ver * 64 + sp.all; sp_sort(); }
+  for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all || sp.less == 2); pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; FoundAt *a = &f->at[id];
     if (es_tab[id].on == pass || es_locked(id)) continue;
     const int renamed = a->st == FS_GOT && !a->n && !a->alt && sp.alt[0];
     if ((a->st == FS_GOT && !renamed) || a->st == FS_FAILED) continue;
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
-    if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || now_at() - a->since < 72)) { k = nes; pass = 2; } }
+    if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = nes; pass = 2; } }
   }
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
   if (sp.play && (sp.quick || !ep_window())) {
-    if (sp.play <= sp.n && sp.src[sp.play] && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
+    if (sp.play <= sp.n && sp.src[sp.play] && !sp.less && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
     else if (sp.busy < 0 && !waits && sp.quick) { sp.play = sp.hunt = 0; sq_missed(); }
     else if (sp.busy < 0 && !waits) {
       sfx_nope();
@@ -1730,7 +1839,7 @@ static void sp_step(void) {
     }
   }
 }
-static void sp_want(int e, int off) { sp.play = e; sp.off = off; if (!sp.src[e <= EPL_MAX ? e : 0]) sfx(SFX_SELECT); }
+static void sp_want(int e, int off) { sp.play = e; sp.off = off; sp.less_at = 0; if (!sp.src[e <= EPL_MAX ? e : 0]) sfx(SFX_SELECT); }
 static int sp_play_ep(void) { const Watch *w = sp_watch(); return w ? w->ep : 1; }
 static int sp_shown(int b) { return b != SB_MORE || (sp.missing && sp.busy < 0 && sp_others() && !sp.all); }
 static void ep_where(void) { ew_on = 1; ew_sel = 0; in.pressed = 0; in.tap = 0; sfx(SFX_MORE); } // (what opened it isn't for the window too)
@@ -1782,10 +1891,16 @@ static void sp_row(int i, float y, int tapped_ok) {
   const int bx = SP_X + SP_W - 34;
   GROUP(0, 10 * (1 - gin), 1, 0, 0, gin);
   if (p) {
-    if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
+    const int waits = sp.less && sp.play == e; // (Play's been pressed)
+    char big[12]; sp_lines(p, big, sizeof big);
+    if (waits) snprintf(l, sizeof l, sp.less == 2 ? "%s there: looking for a smaller one\u2026" : "Found, checking its size\u2026", big[0] ? big : "Large");
+    else if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
+    if (!waits && big[0] && !es_debrid(sp.src[e] - 1)) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, " \u00b7 %s", big); }
     char from[120];
     const int tor = lv_torrent_from(p->page, p->from, from, sizeof from), up = tor ? 5 : 0; // (Debrid: under it the torrent it truly comes from)
-    text_fit(ty, y + 64 - up, DIM, 15, l, bx - 30 - (int)ty);
+    const float turn = 20 * follow_from(key_of(PK(35), i, 1), waits, waits, 0.2f);
+    if (turn > 1) spinner(ty + 8, y + 59 - up, 7 * turn / 20);
+    text_fit(ty + turn, y + 64 - up, DIM, 15, l, bx - 30 - (int)(ty + turn));
     if (tor) text_fit(ty, y + 79, FAINT, 13, parts_fit(from, 13, bx - 30 - (int)ty), bx - 30 - (int)ty);
     if (is_saved(p)) { icon_sc("check", ty + 7, y + 85 + 2 * up, 0.55f, ACC); text(ty + 20, y + 90 + 2 * up, DIM, 14, "In your vault"); }
     if (dur > 0 && secs > 5) {
@@ -1964,7 +2079,11 @@ static void draw_ep_where(void) {
       text_fit(x + 78, ry + 32 - 8 * two, has >= 0 ? TEXT : with_alpha(TEXT, 190), 17, es_tab[id].name, 230);
       if (tor) text_fit(x + 78, ry + 42, with_alpha(TEXT, (int)(170 * two)), 13, parts_fit(from, 13, w - 78 - 236), w - 78 - 236);
       char l[72];
-      if (has >= 0) { if (a->p[has].duration >= 60) snprintf(l, sizeof l, "%d min", (a->p[has].duration + 30) / 60); else snprintf(l, sizeof l, "%s", a->p[has].ready > 0 ? "Ready to play" : a->p[has].ready < 0 ? "Fetched first" : "Has it"); }
+      if (has >= 0) {
+        const LvPost *q = &a->p[has]; char big[12]; sp_lines(q, big, sizeof big);
+        if (q->duration >= 60) snprintf(l, sizeof l, "%d min", (q->duration + 30) / 60); else snprintf(l, sizeof l, "%s", q->ready > 0 ? "Ready to play" : q->ready < 0 ? "Fetched first" : q->sized == 3 ? "Its file is gone" : big[0] ? "" : "Has it");
+        if (big[0] && !tor) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, "%s%s", n ? " \u00b7 " : "", big); }
+      }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");
       const int mine = sp.src[e] == id + 1, lw = text_w(15, l) < 210 ? text_w(15, l) : 210;
       const float rx = x + w - 34;

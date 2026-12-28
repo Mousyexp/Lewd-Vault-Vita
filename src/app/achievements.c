@@ -411,7 +411,7 @@ static void cel_draw(void) {
 static void wf_stop(void); // (screens/wifi.c)
 static void save_edits_now(void); // (library_tools.c)
 static void lc_shut(void); // (screens/reader.c)
-static void loops_free(int kind); // (loops.c)
+static void loops_free(int kind); static void loops_short(void); // (loops.c)
 static void close_vault(void) {
   if (!loaded_vault) return;
   wf_stop(); // (nothing still coming in over Wi-Fi)

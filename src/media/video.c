@@ -2211,8 +2211,9 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
   because(0, "there's not enough memory for it now");
   size_t need = FRAME(cp->width, cp->height);
   if (v->pictures) { // (one in the taker's hands, the others for it to go on with)
-    // (a preview isn't worth the memory the rest of the app lives on: a 4K one's decoder keeps ten pictures of 13 MB)
-    if (lv_ready_each(cp) * 10 > lv_big_free() + (32u << 20)) return -1;
+    // (a preview isn't worth the memory the rest of the app lives on: a 4K one's decoder keeps eight pictures of 13 MB. Less
+    //  than this left, and the app's let go of all it keeps ahead: every other preview, to begin with this one again)
+    if (lv_ready_each(cp) * 8 + (24u << 20) > lv_big_free()) return -1;
     v->npic = need > 6 << 20 ? 2 : 4;
     for (int k = 0; k < v->npic; k++) if (!(v->held[k] = av_frame_alloc())) return -1;
   } else {
@@ -2234,7 +2235,7 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
     if (avcodec_parameters_to_context(v->vctx, cp) >= 0) {
       lv_ready_threads(v->vctx, cp, 0);
       const int many = v->vctx->thread_count != 1;
-      if (one) v->vctx->thread_count = 1;
+      if (one || (v->pictures && lv_ready_each(cp) > 6 << 20)) v->vctx->thread_count = 1; // (each thread more has a picture more)
       if (v->pictures || lv_less_by(cp->width, cp->height)) v->vctx->skip_loop_filter = AVDISCARD_ALL;
       v->vctx->lowres = lv_ready_lowres(cp);
       v->vctx->pkt_timebase = MS;

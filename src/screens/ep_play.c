@@ -92,6 +92,7 @@ static void draw_ep_quick(void) {
   const LvPost *p = sp_post(sq.ep);
   if (sq.found && p) snprintf(l, sizeof l, "Found on %s", es_name(sp.src[sq.ep] - 1));
   else if (sq.failed) snprintf(l, sizeof l, "%s", !online_now() ? "Wi-Fi is off" : "Not found");
+  else if (p && sp.less && (sp.less == 1 || now_ < 0)) snprintf(l, sizeof l, "%s\u2026", es_name(sp.src[sq.ep] - 1));
   else if (now_ >= 0) snprintf(l, sizeof l, "%s\u2026", es_name(now_));
   else snprintf(l, sizeof l, "Getting ready\u2026");
   { static char last[120]; static unsigned at; static int before; if (strcmp(last, l)) { before = last[0] != 0 && sq.was; snprintf(last, sizeof last, "%s", l); at = now_at(); sq.was = 1; }
@@ -104,7 +105,12 @@ static void draw_ep_quick(void) {
     text_center(cx, py + 194, with_alpha(TEXT, 190), 13, from);
     if (rest) text_fit(cx - fminf(text_w(12, rest), 196) / 2, py + 210, with_alpha(TEXT, 150), 12, rest, 196);
   }
-  else if (!sq.failed) text_center(cx, py + 196, with_alpha(TEXT, 150), 13, sq.found ? p && p->ready < 0 ? "It has to be fetched first" : "Starting\u2026" : now_ >= 0 ? "Checking the source" : "");
+  else if (!sq.failed) {
+    char big[12] = "", s[64]; if (p) sp_lines(p, big, sizeof big);
+    if (sq.found) snprintf(s, sizeof s, p && p->ready < 0 ? "It has to be fetched first" : big[0] ? "%s \u00b7 starting\u2026" : "Starting\u2026", big);
+    else snprintf(s, sizeof s, sp.less == 2 ? "%s so far: looking for less" : sp.less ? "Found, checking its size" : now_ >= 0 ? "Checking the source" : "", big[0] ? big : "Large");
+    text_center(cx, py + 196, with_alpha(TEXT, 150), 13, s);
+  }
   // ---- the sources, in the order they're asked ----
   const float ly = py + SQ_PH + 20;
   { int shown = 0; int l_[24];

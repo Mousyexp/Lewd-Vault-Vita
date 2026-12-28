@@ -81,6 +81,11 @@ int lv_show_search(const char *title, const char *alts, int k, char *out, size_t
 // known). ms: its answer; kbps: its video, KB a second, 0 where there's none to it (comics); below 0: it didn't
 // answer, or gave no video. 0: last of all; 1: not measured yet, after those that were
 int lv_source_worth(int ms, int kbps, int has);
+// Of an episode's sources, which goes first (the lowest; among equals their own order): 0 it plays at once and has less than 1080 lines, or it isn't
+// known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 a torrent that has to be fetched first; 3 its file's gone.
+// others: what the show's other episodes from there are, where this one isn't known: 1 they're 1080p, 0 they aren't, or nobody knows
+enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_LATE, LV_EP_GONE };
+int lv_episode_rank(const LvPost *p, int others);
 // The k-th of the names in a list with "|" between. 0: there are no more
 int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 // Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.

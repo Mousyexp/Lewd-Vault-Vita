@@ -58,6 +58,7 @@ static int loop_ids;
 static struct { uint64_t name; int tries; unsigned again; } loop_bad[64]; // (those that couldn't be made)
 static int loop_nbad;
 static uint64_t loop_done[64]; static int loop_ndone; // (those made ahead, or tried)
+static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint64_t)cw << 40 | (uint64_t)ch << 20 | 1); }
 
 typedef struct { uintptr_t key; int at; } LoopSeen; // (a card: whose, and which of its page's)
 static struct { unsigned frame, list; int kind, n, next, still; float rowh; LoopSeen c[LOOP_SEEN + LOOP_NEXT]; } loop_now; // (list: which list of items or posts that is)
@@ -566,6 +567,17 @@ static void loop_failed(Loop *l, int its_own) {
   l->what = LOOP_BAD;
   l->again = loop_bad[k].again = t < 8 ? (frame_no + (180u << t)) | 1 : 0;
 }
+// (memory's short, all of them go. The one that was being made may be what took it: that's tried again later, and later still,
+//  not at once: a video of 4K had them all made over and over again, and none was ever there)
+static void loops_short(void) {
+  LoopJob *const j = &lj[1];
+  if (flag_get(j->state) == LJ_ASKED) {
+    j->stop = 1;
+    loop_why = "not enough memory";
+    if (j->loop >= 0) loop_failed(&loops[j->loop], 1); else { loop_done[loop_ndone] = loop_mark(j->name, j->cw, j->ch); loop_ndone = (loop_ndone + 1) & 63; }
+  }
+  loops_free(-1);
+}
 static void loop_fine(uint64_t name) { for (int k = 0; k < 64; k++) if (loop_bad[k].name == name) loop_bad[k].tries = 0; }
 static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
   for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && loops[k].key == key && loops[k].what == LOOP_BAD) { loops[k].what = LOOP_NEW; loops[k].again = 0; loop_fine(loops[k].name); }
@@ -617,7 +629,6 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   loop_begin(j);
   return 1;
 }
-static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint64_t)cw << 40 | (uint64_t)ch << 20 | 1); }
 // How far a thread is, and what came of it once it's over
 static void loop_follow(LoopJob *j) {
   const int st = flag_get(j->state);

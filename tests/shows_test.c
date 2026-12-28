@@ -173,6 +173,22 @@ int main(void) {
     CHECK(lv_source_worth(900, 0, 60) > lv_source_worth(600, 0, 20) && lv_source_worth(900, 0, 40) > lv_source_worth(7000, 0, 45), "comics: no video, by their answer and what they have");
     CHECK(lv_source_worth(-1, 900, 90) == 0 && lv_source_worth(500, -1, 90) == 0 && lv_source_worth(0, 0, 90) == 1 && lv_source_worth(20000, 0, 1) > 1, "failed, not measured, slow");
     CHECK(lv_source_worth(500, 1000, 0) == lv_source_worth(500, 1000, 30) && lv_source_worth(500, 9000, 500) == lv_source_worth(500, 2000, 100), "one that isn't known, and no more than all");
+    // which of an episode's sources goes first: one the Vita plays easily before one of 1080p, that before one that isn't there yet
+    { LvPost p[4]; memset(p, 0, sizeof p); for (int k = 0; k < 4; k++) { strcpy(p[k].ext, "mp4"); p[k].width = 1280; p[k].height = 720; p[k].guess = 1; }
+      CHECK(!lv_post_lines(&p[0]) && lv_episode_rank(&p[0], 0) == LV_EP_GOOD && lv_episode_rank(&p[0], 1) == LV_EP_BIG, "not known: as the show's others from there");
+      p[0].sized = 2; CHECK(lv_episode_rank(&p[0], 1) == LV_EP_GOOD, "looked at, and it doesn't say: taken as it is");
+      p[1].own_w = 1920; p[1].own_h = 800; p[2].own_w = 854; p[2].own_h = 480; p[3].own_w = 1279; p[3].own_h = 714;
+      CHECK(lv_post_lines(&p[1]) == 1080 && lv_post_lines(&p[2]) == 480 && lv_post_lines(&p[3]) == 720, "%d, %d, %d", lv_post_lines(&p[1]), lv_post_lines(&p[2]), lv_post_lines(&p[3]));
+      CHECK(lv_episode_rank(&p[1], 0) == LV_EP_BIG && lv_episode_rank(&p[2], 1) == LV_EP_GOOD && lv_episode_rank(&p[3], 1) == LV_EP_GOOD, "by their own size, whatever the others are");
+      p[2].ready = -1; CHECK(lv_episode_rank(&p[2], 0) == LV_EP_LATE, "a torrent to be fetched first");
+      p[0].sized = 4; CHECK(lv_episode_rank(&p[0], 0) == LV_EP_BIG, "it didn't come when it was looked at: no better than a large one");
+      p[3].sized = 3; CHECK(lv_episode_rank(&p[3], 0) == LV_EP_GONE, "a file that's gone");
+      LvPost t; memset(&t, 0, sizeof t); t.guess = 1; t.width = 1280; t.height = 720;
+      t.from = "Group \u00b7 1080p \u00b7 52 seeders"; CHECK(lv_post_lines(&t) == 1080 && lv_episode_rank(&t, 0) == LV_EP_BIG, "a torrent by its name");
+      t.from = "Group \u00b7 720p \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 720, "720p"); t.from = "Group \u00b7 4K \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 2160, "4K"); t.from = "Group \u00b7 5 seeders"; CHECK(!lv_post_lines(&t), "it doesn't say");
+      static const short W[][3] = {{640, 360, 360}, {704, 396, 480}, {720, 392, 480}, {640, 480, 480}, {528, 400, 480}, {1024, 576, 540}, {960, 720, 720}, {1600, 900, 900}, {1080, 1920, 1080}, {2560, 1440, 1440}, {3840, 2160, 2160}, {320, 180, 240}};
+      for (int k = 0; k < (int)(sizeof W / sizeof *W); k++) { LvPost q; memset(&q, 0, sizeof q); strcpy(q.ext, "mp4"); q.guess = 1; q.own_w = W[k][0]; q.own_h = W[k][1]; CHECK(lv_post_lines(&q) == W[k][2], "%dx%d: %d", W[k][0], W[k][1], lv_post_lines(&q)); }
+    }
     { char q[16][128]; int nq = 0; while (nq < 16 && lv_show_search("Kohaku no Mizuumi", "Amber Lake|Kohaku no Mizuumi|The Lake of Amber and Gold", nq, q[nq], sizeof q[0])) nq++;
       CHECK(nq >= 5 && !strcmp(q[0], "kohaku no mizuumi") && !strcmp(q[1], "amber lake") && !strcmp(q[2], "the lake of amber and gold"), "%d: %s, %s, %s", nq, q[0], q[1], q[2]);
       for (int a = 0; a < nq; a++) for (int b = 0; b < a; b++) CHECK(strcmp(q[a], q[b]), "%s twice", q[a]); }

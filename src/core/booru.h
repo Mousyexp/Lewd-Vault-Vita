@@ -82,6 +82,7 @@ typedef struct {
   short own_w, own_h; // (where the site doesn't say: what the video itself said it is, once it was opened for its moving preview; 0: not yet)
   unsigned told;      // (... and when)
   signed char ready;  // (a torrent: 1 the account's service has it already, -1 it has to fetch it first, 0 it doesn't say)
+  signed char sized;  // (an episode: its own size, by its file's header: 0 not looked at, 1 being looked at, 2 it has been, 3 there's no such file any more, 4 it didn't come, or not in time)
   char *from;         // (malloc'd, or NULL. A torrent: who put it there, how sharp it is, how many share it. lv_torrent_from)
 } LvPost;
 
@@ -114,6 +115,8 @@ int lv_name_ep(const char *name); // (a number at a name's end, or 0)
 int lv_torrent_never(const char *name); // (1: it's not to be shown, by its name)
 // What a video as large as this one is called, 1080p and up: "1080p", "1440p", "4K". NULL: it's smaller, or how large isn't known
 const char *lv_post_res(const LvPost *p);
+// How many lines a video has, by the 16:9 it fits in (240, 360, 480, 540, 720, 900, 1080, 1440 or 2160), a torrent's by what it's called; 0: that isn't known.
+int lv_post_lines(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);
 // HentaiMama's page of a show: its episodes, as its lists give them (malloc'd; NULL: no memory)
 LvPost *lv_hmama_episodes(const char *html, int *n);

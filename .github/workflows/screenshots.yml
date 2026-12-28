@@ -16,7 +16,7 @@ on:
         description: "The test kit's tests (the saves again and again: what one leaves behind mustn't touch the next)"
         default: vidfmt save save save
       video:
-        description: "The video in the screenshots: h264 (by the hardware, the emulator's) or vp9 (in software)"
+        description: "The video in the screenshots: h264 (by the hardware, the emulator's), vp9 (in software) or flv (no header, starts at 0)"
         default: h264
 permissions:
   actions: read

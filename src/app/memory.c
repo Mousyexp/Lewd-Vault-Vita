@@ -137,7 +137,7 @@ static void make_room(size_t need) { if (mem_short(need)) release_hidden("making
 // picture fetched ahead and the one kept behind. Made again (or fetched) when they're wanted.
 static void shed_here(void) {
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
-  web_shed(); loops_free(-1);
+  web_shed(); loops_short();
   pthread_mutex_lock(&mx); near_free(); pthread_mutex_unlock(&mx);
   turns_free();
   lv_video_pool_trim();

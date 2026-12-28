@@ -707,6 +707,10 @@ int lv_source_worth(int ms, int kbps, int has) {
   // (a video's speed counts less the more there is of it: past what plays without a stop, it's having the title that counts)
   return (2 + quick + 800 * v / (v + 2)) * (has < 1 ? 30 : has > 100 ? 100 : has);
 }
+int lv_episode_rank(const LvPost *p, int others) {
+  const int l = lv_post_lines(p);
+  return p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
+}
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];
   float best = 0, *s = calloc((size_t)n + 1, sizeof *s);

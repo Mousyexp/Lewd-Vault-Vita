@@ -354,7 +354,14 @@ A show is looked for by its names, then by parts of them, four searches at most 
 next to nothing), on three sources at once; one that says nothing goes to the end of the
 list, still on, and one that answers with a page that checks the browser is said to do so, not to lack the show. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
 **Play** on a card stays on the page: a small window says how the search goes and grows into the player
-(`src/screens/ep_play.c`). **Best order** (△) in the sources' list does the ordering: those that are on are measured, a
+(`src/screens/ep_play.c`).
+**1080p only when there's nothing smaller**: before an episode plays (or once it's been chosen on its page for a moment) the header of its file is read, two or three
+pieces of 16 KB (`lv_media_facts_far`; 0.3 to 1.5 s in December 2026), and nothing else of it. At 1080p or more, the other sources that are on
+are asked too, in their order, and the first that has it at 720p or less is taken, which starts sooner over the Vita's Wi-Fi and is easy to decode. If none has, or none
+says so within ten seconds, the 1080p one plays. A file that's gone, or doesn't come, gives way to another source's in the same
+way (`lv_episode_rank` in `src/core/shows.c`, `sp_less` in `src/screens/episodes.c`). It's looked at for each episode, not by source: HentaiSea, Hentai Uncensored, HentaiPRN
+and HentaiOcean have some at 1080p and some at 480p. A torrent goes by its name. A source chosen by hand plays whatever its size, and the size stands beside each.
+**Best order** (△) in the sources' list does the ordering: those that are on are measured, a
 little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
 (`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and
 stand beside each one's speed). Those that are off stay off. Debrid with a key takes part: its speed is that of a file the service has for trying
@@ -711,8 +718,10 @@ stand-in for the hardware, VP8, VP9, MPEG-4) and the Browser (searching, preview
 saving). How smoothly H.264 plays on a Vita it can't tell: its decoder is the PC's. Its sceAvPlayer
 stand-in can't play MP4 (it hangs or crashes the emulator), and its NEON emulation garbles WebP
 *encoding* and zlib's unpacking: the thumbnail cache checks every thumbnail it writes by reading it
-back, and if a compressed download ever fails to unpack the app asks for plain ones from then on. None
-of that should happen on a Vita. What does matter on both: no `vita2d_wait_rendering_done()` while a
+back, and if a compressed download ever fails to unpack the app asks for plain ones from then on. It
+gets NEON's `vsubhn` wrong too, which FFmpeg's `simple_idct` ends on: whatever is decoded with that
+(MPEG-1/2/4, DV, a copy made ready) shows green stripes there. The very same code run by qemu gives the
+right picture, to the bit. None of that should happen on a Vita. What does matter on both: no `vita2d_wait_rendering_done()` while a
 frame is being drawn. It isn't allowed there, and Vita3K loses what the frame had drawn so far.
 
 ## Speed
@@ -776,7 +785,7 @@ in sight has its share of them (`src/app/loops.c`).
 One thread reads what's kept, another makes what isn't, while the page is still and nothing plays, and drops it the
 moment a video's opened: the first moment of each video in sight first (twelve pictures, played to and fro), then each of them whole, then a few of those
 further down, so that they're there when you get to them. One that couldn't be made is tried again, later each time; a
-video whose decoder needs more memory than there is to spare (4K without the hardware) stays still. Settings,
+video whose decoder needs more memory than there is to spare (4K without the hardware) stays still, until it's been played once and has its light copy; one during which memory gets short is tried again later, each time later still (`loops_short`). Settings,
 Playback, **Moving previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
 
 **In the Browser too** (`src/screens/web_loops.c`), with a little of each video fetched for it: the few seconds its site
@@ -1236,4 +1245,8 @@ for ten-bit H.264, 19 to 23 % for ten-bit HEVC, 5 to 7 % for eight-bit. FFmpeg
 has no AV1 decoder of its own: `tools/build-dav1d.sh`, which it calls, builds dav1d 1.4.1 for it (its source from
 Ubuntu's archive, checked by its hash; or put `dav1d-1.4.1.tar.xz` into `deps`). CMake uses it when it's there (MP4s
 then play through FFmpeg and the H.264 hardware), else VitaSDK's own (MP4s through the system player, no WebMs). The
-CI workflow builds it once and keeps it.
+CI workflow builds it once and keeps it. Its `-ffast-math` needs the `-fno-finite-math-only` beside it: without that, the
+check for infinity falls out of FFmpeg's `av_ts_make_time_string2()`, which then writes a time of 0 with two billion
+digits. An FLV that starts at 0 (or whatever else has to be searched for its streams) froze its player and the maker of
+the Library's previews for minutes. A PC's `printf` refuses at once, so `tests/run.sh` can't see it: `screenshots.yml`
+with `video: flv` does.
