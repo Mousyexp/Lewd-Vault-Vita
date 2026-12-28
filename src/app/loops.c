@@ -505,6 +505,13 @@ static void slabs_look(void) {
     slab_free(best);
   }
 }
+// (under the loading screen, one a frame: the two that stay. Taken as the Library's first cards came in, each was a screen missed)
+static void slabs_ready(void) {
+  int n = 0;
+  if (eco_on || cfg.oneprev) return;
+  for (int s = 0; s < SLABS; s++) n += slabs[s].all != NULL;
+  if (n < 2) slab_new();
+}
 // (all of a page's let go of, or everybody's: -1. What a thread's writing into goes when that's over)
 static void loops_let(int kind, int spare) {
   for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && (kind < 0 || loops[k].kind == kind)) loop_drop(&loops[k]);
