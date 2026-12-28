@@ -58,7 +58,7 @@ and **Find similar**; a site's 5xx is asked again by itself (and there's Try aga
 is the D-pad on every page and in every window (Settings, the save's pages, the details). In the full views and the
 comic reader it goes to the next one or the one before (a picture zoomed in it moves, a tall page it scrolls), and the
 right stick moves along a video. Held up or down in the Library's or the Browser's grid, stick or D-pad, the page goes
-on by itself: evenly for two seconds, then faster and faster, softly (`src/app/hold.c`); after a scroll the D-pad starts from what's in view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
+on by itself: evenly for a second and a half, then faster and faster, softly (`src/app/hold.c`); after a scroll the D-pad starts from what's in view. The video browser hides rows that repeat a row above (a source that sorts them all alike), and
 each row ends in an **All** tile: the whole category in the Browser. The long-form sources' rows
 are genres (New, Uncensored, MILF, Elf, Maid, Big breasts, Harem, Romance: each a search on the site;
 one with nothing, or the same as another, isn't shown; a row's repeats are one card). **Your own

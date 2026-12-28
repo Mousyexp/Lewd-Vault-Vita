@@ -1,4 +1,4 @@
-// A grid gone through with up or down held (src/app/hold.c): evenly for two seconds, then faster and faster and never
+// A grid gone through with up or down held (src/app/hold.c): evenly for a second and a half, then faster and faster and never
 // in a jump; let go of, to a rest on a card in sight; both ways, to either end, at 60 frames a second and at 30.
 #include <math.h>
 #include <stdint.h>
@@ -65,7 +65,7 @@ int main(void) {
       const float sp = (pos - was) / by, t = (float)k / sec;
       CHECK(sp >= -0.01f, "it went back %.2f at %.2f s", -sp, t);
       if (t > 0.5f) CHECK(fabsf(sp - wv) < 2.6f * by, "size %d: from %.1f to %.1f pixels a frame at %.2f s", size, wv, sp, t);
-      if (t > 1 && t < 2.1f) { if (!at1) at1 = sp; CHECK(fabsf(sp - at1) < 0.06f * at1 + 0.5f, "size %d: %.1f after %.1f in the even part, at %.2f s", size, sp, at1, t); }
+      if (t > 0.7f && t < 1.6f) { if (!at1) at1 = sp; CHECK(fabsf(sp - at1) < 0.06f * at1 + 0.5f, "size %d: %.1f after %.1f in the even part, at %.2f s", size, sp, at1, t); }
       const Rect r = g.r[sel]; // (most of it in sight all along: it goes by a row at a time, the page evenly)
       const float seen = (fminf(r.y + r.h, pos + VIEW) - fmaxf(r.y, pos)) / r.h;
       if (t > 1) CHECK(seen > (size < 2 ? 0.75f : 0.5f), "size %d: %.0f %% of the chosen one in sight at %.2f s", size, seen * 100, t);
@@ -76,7 +76,7 @@ int main(void) {
       was = pos; wv = sp; wsel = sel;
     }
     const float rows = at1 * 60 / (ROW_H + GAP);
-    CHECK(rows > 4.5f && rows < 6.5f && at2 > at1 * 1.7f && most > at1 * 5 && most < at1 * 6 && late < 2, "size %d: %.1f rows a second, %.1f times that after 4 s, %.1f at most, slower again %d times", size, rows, at2 / at1, most / at1, late);
+    CHECK(rows > 7.5f && rows < 9.5f && at2 > at1 * 1.7f && most > at1 * 5 && most < at1 * 6 && late < 2, "size %d: %.1f rows a second, %.1f times that after 4 s, %.1f at most, slower again %d times", size, rows, at2 / at1, most / at1, late);
     // let go: soon at rest, on a card in sight, on a whole pixel, not far on
     in.ly = 0; was = pos;
     for (int k = 0; k < sec * 3 / 2; k++) { const float p = pos; frame(by); list(); CHECK(pos >= p - 260 && pos <= p + most * by + 1, "let go: from %.1f to %.1f", p, pos); }
@@ -96,7 +96,7 @@ int main(void) {
     CHECK(g.row[sel] == g.row[g.n - 1] && pos == floorf(hi()) && !h.on, "the end: row %d of %d at %.1f of %.1f", g.row[sel], g.row[g.n - 1], pos, hi());
     // (more of it come: it goes on, slowly again)
     grid_build(&g, 3300, shape); was = pos; for (int k = 0; k < sec; k++) { frame(by); list(); }
-    CHECK(pos > was + 100 && pos < was + 1600, "more came: %.0f further", pos - was);
+    CHECK(pos > was + 100 && pos < was + 2200, "more came: %.0f further", pos - was);
     in.ly = 0;
   }
   // anything at all, on lists of any length that change on the way
