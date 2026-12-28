@@ -23,22 +23,13 @@ Commits since `main`, oldest first:
 
 ## To do, in this order
 
-### 1. Debrid: finish checking
-- [ ] Code: `src/core/debrid.c` (both services), `BK_DEBRID` in `src/core/booru.c` (the list's reader, `lv_torrent_name`,
-      `lv_torrent_never`), `ef_ready` in `src/screens/episodes.c`, the key in `src/screens/vbrowse.c` (`debrid_key_*`),
-      `src/screens/ep_sources.c`, `src/screens/wifi.c`, `tools/wifi_page.html` (after a change:
-      `python3 tools/embed-wifi-page.py`).
-- [ ] `tests/debrid_test.c` passes (made-up services). Still to be seen on screen: the row in the sources' window with
-      and without a key, a show played through it, and the message while the service is still fetching a torrent.
-- [ ] Many torrents are MKV with HEVC at 1080p, which the Vita converts first: the list puts 720p and H.264 ahead.
-- [ ] It has never met a real account. Say so to the owner; ask them to try it.
-- [ ] Add `torrents_parse` and `lv_strips_cut` to `tests/scarce_read_test.c` (memory failing).
+### 1. Debrid: done but for a real account
+- [ ] Tested only against made-up services and the real torrent list. Tell the owner, and ask them to try it with
+      their own key.
+- [ ] Nice to have: `torrents_parse` and `lv_strips_cut` in `tests/scarce_read_test.c` (memory failing).
 
-### 2. The whole test round
-- [ ] `sh tests/run.sh` (all parts: vault, readers, fuzz, images, player, buffer, net, stream, drive, wifi). Since `main`
-      only the core, reader, image, net and comics' page tests have been run; player, buffer, fuzz, stream, drive and
-      wifi haven't.
-- [ ] Never skip or switch off a test to get it green.
+### 2. Tests: `sh tests/run.sh` passes, all parts
+- [ ] Still useful: each new screen played through by hand or in the emulator.
 
 ### 3. The guide (`docs/GUIDE.md`): done
 
