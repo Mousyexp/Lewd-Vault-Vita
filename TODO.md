@@ -84,7 +84,7 @@ Commits since `main`, oldest first:
   Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 
 - **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
-  files. A few seconds of fast, tangled motion may look soft: what's made up between two pictures is a blend there.
+  files. Fast, tangled motion may look soft for a sixtieth of a second: what's made up between two pictures is a blend there.
 - **How large the sources' videos are** (December 2026, by the headers of 6 shows each): Hentai Moon and HentaiMama 480p, Hentaigasm and MioHentai 720p,
   HentaiWorld 480p or 720p, HentaiCity and HentaiCloud 360p to 480p, HentaiPlay 400p to 576p; HentaiSea 360p to 1080p, Hentai Uncensored 480p to 1080p,
   HentaiPRN 408p to 1080p, HentaiOcean mostly 1080p. AnimeSex says 1080p; it couldn't be measured (its browser check).

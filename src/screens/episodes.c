@@ -1827,8 +1827,8 @@ static void sp_step(void) {
     if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = nes; pass = 2; } }
   }
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
-  if (sp.play && (sp.quick || !ep_window())) {
-    if (sp.play <= sp.n && sp.src[sp.play] && !sp.less && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
+  if (sp.play && !sp.less && (sp.quick || !ep_window())) { // (less: it's there, but there may be a smaller one)
+    if (sp.play <= sp.n && sp.src[sp.play] && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
     else if (sp.busy < 0 && !waits && sp.quick) { sp.play = sp.hunt = 0; sq_missed(); }
     else if (sp.busy < 0 && !waits) {
       sfx_nope();
