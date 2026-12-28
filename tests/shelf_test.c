@@ -151,7 +151,10 @@ int main(void) {
     } else { size_t l; uint8_t *b = made(33, 5, &l); (void)l; free(b); }
     s = lv_shelf_open(dir, kp, 64 << 20, 8 << 20); put(s, 1, 5); put(s, 2, 5); lv_shelf_flush(s); put(s, 3, 5); lv_shelf_empty(s);
     { int64_t b; const int f = files(&b); CHECK(!f && !is(s, 1, 5) && !is(s, 3, 5) && !lv_shelf_waiting(s), "emptied: %d files", f); put(s, 4, 5); lv_shelf_flush(s); CHECK(is(s, 4, 5) == 1, "after it was emptied"); }
+    // (the cache cleared: its folder's gone, and the one it was in; what comes after is kept all the same)
+    lv_shelf_empty(s); empty(); rmdir(dir); CHECK(rmdir(base) == 0, "the folder isn't empty"); put(s, 5, 5); CHECK(lv_shelf_flush(s) == 1, "not kept once the folders were gone");
     lv_shelf_close(s);
+    s = lv_shelf_open(dir, kp, 64 << 20, 8 << 20); CHECK(is(s, 5, 5) == 1, "not there the next time"); lv_shelf_close(s);
     empty();
   }
   // a shelf in the clear, of a vault that has a key since: gone, all of it

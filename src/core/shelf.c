@@ -402,7 +402,14 @@ int lv_shelf_flush(LvShelf *s) {
     memset(b + HEAD + (size_t)m * ENTRY, 0, (size_t)(n - m) * ENTRY); // (some left out: the rest stays where it was)
     memcpy(b, "LVSH", 4); put32(b + 4, 1); put32(b + 8, (uint32_t)m);
     ok = lv_write_all(p, s->has_key ? s->key : NULL, b, at) == 0;
-    if (!ok) { mkdir(s->dir, 0777); ok = lv_write_all(p, s->has_key ? s->key : NULL, b, at) == 0; } // (its folder may have been emptied, and gone)
+    if (!ok) { // (its folder may have been emptied, and gone; the one all of them are in, too)
+      char in[sizeof s->dir];
+      snprintf(in, sizeof in, "%s", s->dir);
+      char *cut = strrchr(in, '/');
+      if (cut) { *cut = 0; mkdir(in, 0777); }
+      mkdir(s->dir, 0777);
+      ok = lv_write_all(p, s->has_key ? s->key : NULL, b, at) == 0;
+    }
     if (!ok) remove(p);
   }
   free(b);
