@@ -64,9 +64,20 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Rule34s", BK_CARDS, "https://rule34s.com", NULL, 1, 0, "rule34s", "Hentai and game animations", NULL, 1},
   // (torrents, played through the account of whoever has one at TorBox or Real-Debrid: core/debrid.h)
   {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents from sukebei.nyaa.si, by TorBox or Real-Debrid", NULL, 1},
+  // (added 2026-12, asked for: clips and GIFs, only in the video browser. clip_sites.h reads them)
+  {"Rule34.xyz", BK_R34X, "https://rule34.xyz", NULL, 0, 0, "rule34xyz", "Hentai and game animations", NULL, 1},
+  {"Redgifs", BK_RGIFS, "https://api.redgifs.com", "https://www.redgifs.com", 1, 0, "redgifs", "Short hentai clips, 480p", NULL, 1},
+  {"Eporner", BK_EPORN, "https://www.eporner.com", NULL, 1, 0, "eporner", "Hentai videos of every length", NULL, 1},
+  {"PornoGifs", BK_CLIPS, "https://pornogifs.net", NULL, 0, 0, "pornogifs", "Very short hentai clips", NULL, 1},
+  {"GifPornTube", BK_CLIPS, "https://www.gifporntube.com", NULL, 0, 0, "gifporntube", "Very short hentai clips", NULL, 1},
+  {"Free-Hentai", BK_CLIPS, "https://free-hentai.com", NULL, 0, 0, "freehentai", "Hentai clips, 480p", NULL, 1},
+  {"ThatPervert", BK_CLIPS, "https://thatpervert.com", NULL, 0, 0, "thatpervert", "Hentai GIFs as clips", NULL, 1},
+  {"HardcoreGify", BK_CLIPS, "https://hardcoregify.com", NULL, 0, 0, "hardcoregify", "Uncensored hentai GIFs", NULL, 1},
+  {"HentaiGifz", BK_CLIPS, "https://hentaigifz.com", NULL, 0, 0, "hentaigifz", "Hentai GIFs", NULL, 1},
+  {"Whentai", BK_CLIPS, "https://whentai.com", NULL, 0, 0, "whentai", "Hentai GIFs by their artists", NULL, 1},
 };
-const int LV_NBUILTIN = 40; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 40;
+const int LV_NBUILTIN = 50; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 50;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
 typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before; } CardSite; // (before: the picture's ahead of the link)
 static const CardSite CARD_SITES[] = {
@@ -101,7 +112,8 @@ int lv_site_episodes(const LvSite *s) {
   if (s->kind == BK_CARDS) { const CardSite *c = card_site(s); return c && !c->clips; }
   return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID;
 }
-int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS; }
+static int clip_checks(const LvSite *s);
+int lv_site_checks_items(const LvSite *s) { return clip_checks(s) || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS; }
 int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && lv_site_episodes(s))); }
 int lv_site_is_booru(const LvSite *s) { return s->kind <= BK_E621; }
 // (the strings of the sites added by hand, kept here)
@@ -229,6 +241,18 @@ static void enc(const char *s, char *out, size_t cap) {
   }
   out[o] = 0;
 }
+
+// (the helpers of the readers below that clip_sites.h uses, too)
+static char *sdup(const char *s);
+static int post_fill(LvPost *q, const char *img, const char *sample, const char *file, const char *page, const char *src, const char *tags);
+static char *larger(const char *u);
+static int attr(const char *p, const char *end, const char *name, char *out, size_t cap);
+static void unent(char *s);
+static int dur_of(const char *t);
+static void words_of(const char *in, char *out, size_t cap);
+static unsigned long long fnv(const char *x);
+#include "clip_sites.h"
+static int clip_checks(const LvSite *s) { const ClipSite *c = clip_site(s); return c && c->how == CL_GIFZ; }
 
 void lv_booru_url(const LvSite *s, const char *tags, int ratings, int sort, int page, char *out, size_t cap) {
   lv_booru_url_ex(s, tags, ratings, sort, LV_SPAN_ALL, NULL, page, out, cap);
@@ -363,6 +387,10 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     snprintf(out, cap, "%s%s", s->base, path);
     return;
   }
+  if (s->kind == BK_CLIPS) { const ClipSite *c = clip_site(s); if (c) clip_url(c, clean, sort, page, out, cap); else out[0] = 0; return; }
+  if (s->kind == BK_R34X) { r34x_url(s, clean, sort, page, out, cap); return; }
+  if (s->kind == BK_RGIFS) { rgifs_url(s, clean, sort, page, out, cap); return; }
+  if (s->kind == BK_EPORN) { eporn_url(s, clean, sort, page, out, cap); return; }
   if (s->kind == BK_HMAMA) {
     // (its episodes, newest first, 24 a page; Random somewhere further along; no search: it finds shows)
     if (clean[0]) { out[0] = 0; return; }
@@ -494,8 +522,6 @@ static int post_fill(LvPost *q, const char *img, const char *sample, const char 
 }
 static char *larger(const char *u) { return u[0] ? sdup(u) : NULL; }
 // (a site's own clip of a video, an attribute of its card)
-static int attr(const char *p, const char *end, const char *name, char *out, size_t cap);
-static void unent(char *s);
 static char *clip_in(const char *p, const char *end, const char *name) {
   char u[900];
   attr(p, end, name, u, sizeof u);
@@ -1536,6 +1562,7 @@ static LvPost *booruorg_parse(const LvSite *s, const char *text, int ratings, in
   return out;
 }
 int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
+  if (s->kind == BK_CLIPS) return clip_check(s, post, html);
   char text[4000] = "", meta[1200];
   size_t o = 0;
   // the page's own words for it: its title, its description, its keywords, and (HentaiCloud) its categories
@@ -2064,6 +2091,10 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   if (s->kind == BK_MIO) return mio_parse(s, text, len, n);
   if (s->kind == BK_HMAMA) return hmama_parse(s, text, n);
   if (s->kind == BK_CARDS) return cards_parse(s, text, n);
+  if (s->kind == BK_CLIPS) return clips_parse(s, text, n);
+  if (s->kind == BK_R34X) return r34x_parse(s, text, len, n);
+  if (s->kind == BK_RGIFS) return rgifs_parse(s, text, len, n);
+  if (s->kind == BK_EPORN) return eporn_parse(text, len, n);
   if (s->kind == BK_DEBRID) return torrents_parse(s, text, n);
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_HOCEAN) return hocean_parse(text, n);

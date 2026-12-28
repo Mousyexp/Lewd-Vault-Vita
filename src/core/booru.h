@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID, BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
@@ -22,6 +22,7 @@ enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOOR
 //  the booru.org boards, read as HTML: each post's page names its picture (lv_item_check).)
 // (BK_XV: xvideos' search, its hentai only, long ones: list pages as HTML, each video's MP4 from its
 //  page (lv_xv_video), with its keywords checked)
+// (BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN: clips and GIFs, clip_sites.h)
 // (BK_ESHUU, BK_BOORUIO: image sites that aren't boorus, each with its own JSON: e-shuushuu.net
 //  (searched by a tag's number: lv_esh_tag_url finds it from the word), booru.io (one page a search).
 //  Shown in the sites window as "Image site", apart from the boorus: lv_site_is_booru.)
@@ -40,8 +41,8 @@ typedef struct {
   const char *preset;    // tags every search on it carries (a site that's a slice of another)
   int hidden;            // kept (saved settings point at sites by their place) but not offered
 } LvSite;
-// The built-in sites, then the ones added on the Vita (lv_booru_add_site), up to LV_MAX_SITES (config.c takes a site's number up to 63).
-#define LV_MAX_SITES 60
+// The built-in sites, then the ones added on the Vita (lv_booru_add_site), up to LV_MAX_SITES.
+#define LV_MAX_SITES 72
 extern LvSite LV_SITES[LV_MAX_SITES];
 extern int LV_NSITES;
 extern const int LV_NBUILTIN;
@@ -131,6 +132,14 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html);
 // in *never when its tags carry one of the never-shown words. 0, or -1 when there's no video.
 int lv_kvs_video(const char *html, char *out, size_t cap, int *never);
 int lv_kvs_video_of(const char *html, char *out, size_t cap, int *never, int small); // (small: its smallest instead, for a card's pictures)
+// (clip_sites.h) The file a video's own page names, whatever its site's kind (as lv_kvs_video_of); what has to be read for that, where it
+// isn't the page itself (Rule34.xyz: its data): returns out; and the tags said there, where its list says none: 0, or -1
+int lv_page_video(int kind, const char *html, char *out, size_t cap, int *never, int small);
+const char *lv_page_ask(const char *page, char *out, size_t cap);
+int lv_page_tags(int kind, const char *html, char *out, size_t cap);
+int lv_rgifs_token(const char *json, size_t len, char *out, size_t cap); // (Redgifs: what lets it be asked, out of RGIFS_TOKEN's answer: 0, or -1)
+#define LV_RGIFS_HOST "api.redgifs.com"
+#define LV_RGIFS_TOKEN "https://api.redgifs.com/v2/auth/temporary"
 int lv_page_size(const char *html, int *w, int *h); // (how big a video's page says it is, for those who'd show it elsewhere. 0: it doesn't)
 int lv_video_few(const char *url, char *out, size_t cap); // (a video's address: its smaller copy, for a card's pictures. 0, or -1: there's none)
 int lv_kvs_real_url(const char *wrapped, const char *license, char *out, size_t cap); // ("function/0/...": the hash un-shuffled by the license_code)

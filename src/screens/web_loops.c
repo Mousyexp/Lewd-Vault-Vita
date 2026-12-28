@@ -64,8 +64,9 @@ static void web_gets_stop(void) {
 static int page_few(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, int kind) {
   uint8_t *b = NULL;
   size_t n = 0;
-  if (kind != BK_KVS && kind != BK_HMOON) return page_video(h, page, url, cap, cancel, err, &kind);
-  const int r = lv_http_get(h, page, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b ? head_judge(kind, (char *)b, url, cap, NULL) : -1;
+  if (kind != BK_KVS && kind != BK_HMOON && kind != BK_R34X && kind != BK_EPORN) return page_video(h, page, url, cap, cancel, err, &kind);
+  char ask[600];
+  const int r = lv_http_get(h, lv_page_ask(page, ask, sizeof ask), &b, &n, 3u << 20, cancel, NULL, err) == 200 && b ? head_judge(kind, (char *)b, url, cap, NULL) : -1;
   if (r && b && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
   free(b);
   return r;
@@ -146,7 +147,7 @@ static void *wget_main(void *arg) {
 static uint8_t head_own[LV_HEADS]; // (it's the video itself, not its site's few seconds)
 static int head_judge(int kind, const char *html, char *url, size_t cap, int *size) { // (what page_video says of it, its smallest file)
   int nev = 0;
-  const int r = kind == BK_XV ? lv_xv_video(html, url, cap, &nev) : lv_kvs_video_of(html, url, cap, &nev, 1);
+  const int r = lv_page_video(kind, html, url, cap, &nev, 1);
   if (r == 0 && size && !lv_page_size(html, &size[0], &size[1])) size[0] = size[1] = 0;
   return nev ? -2 : r == 0 ? 0 : -1;
 }
@@ -255,7 +256,8 @@ static int head_for(const LvPost *p, uint64_t name, LvHeadWant *w) {
   if (paged && (!p->page || strncmp(p->page, "http", 4))) return 0;
   static char few[700];
   const char *const file = lv_video_few(p->file, few, sizeof few) == 0 ? few : p->file;
-  *w = (LvHeadWant){.name = name, .page = p->page, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : file,
+  static char ask[600]; // (its page, or what says what's in it. lv_head_ask makes its own copy)
+  *w = (LvHeadWant){.name = name, .page = p->page ? lv_page_ask(p->page, ask, sizeof ask) : NULL, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : file,
                     .first = p->clip ? HEAD_CLIP : HEAD_VIDEO, .most = p->clip ? HEAD_MOST : 0};
   return 1;
 }

@@ -240,5 +240,15 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/hentaisea.png sites/hentaisea.png
   FILE sites/hentaiuncensored.png sites/hentaiuncensored.png
   FILE sites/rule34s.png sites/rule34s.png
+  FILE sites/rule34xyz.png sites/rule34xyz.png
+  FILE sites/redgifs.png sites/redgifs.png
+  FILE sites/eporner.png sites/eporner.png
+  FILE sites/pornogifs.png sites/pornogifs.png
+  FILE sites/gifporntube.png sites/gifporntube.png
+  FILE sites/freehentai.png sites/freehentai.png
+  FILE sites/thatpervert.png sites/thatpervert.png
+  FILE sites/hardcoregify.png sites/hardcoregify.png
+  FILE sites/hentaigifz.png sites/hentaigifz.png
+  FILE sites/whentai.png sites/whentai.png
   FILE sites/add.png sites/add.png
 )

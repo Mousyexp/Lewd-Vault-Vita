@@ -834,6 +834,25 @@ static int on_sockopt(void *u, curl_socket_t fd, curlsocktype purpose) {
 static int ask_through(const Ask *a) { curl_off_t t = 0; return a->heard || (curl_easy_getinfo(a->c, CURLINFO_PRETRANSFER_TIME_T, &t) == CURLE_OK && t > 0); } // (connected, and its question sent)
 static int ask_gets(const Ask *a) { const LvReq *rq = a->rq; return !rq || (!rq->body && !rq->body_path && (!rq->method || !strcmp(rq->method, "GET"))); } // (it sends nothing: asked for twice, it does no harm)
 
+// What one site wants said with everything it's asked: its host, and the token it gave out (Redgifs')
+static struct { char host[64], say[1100]; } bearer;
+static pthread_mutex_t bearer_mx = PTHREAD_MUTEX_INITIALIZER;
+void lv_http_set_bearer(const char *host, const char *token) {
+  pthread_mutex_lock(&bearer_mx);
+  snprintf(bearer.host, sizeof bearer.host, "%s", host ? host : "");
+  if (token && token[0] && strlen(token) < sizeof bearer.say - 32) snprintf(bearer.say, sizeof bearer.say, "Authorization: Bearer %s", token); else bearer.host[0] = bearer.say[0] = 0;
+  pthread_mutex_unlock(&bearer_mx);
+}
+static int bearer_to(const char *url, char *out, size_t cap) {
+  int is = 0;
+  if (strncmp(url, "https://", 8)) return 0;
+  pthread_mutex_lock(&bearer_mx);
+  const size_t l = strlen(bearer.host);
+  if (l && !strncmp(url + 8, bearer.host, l) && url[8 + l] == '/') is = snprintf(out, cap, "%s", bearer.say) < (int)cap;
+  pthread_mutex_unlock(&bearer_mx);
+  return is;
+}
+
 // Asked for: what it's to be like, and on its way with whatever else is on that lane (its handle k). 0, or
 // -1: it couldn't be (a->why). Either way ask_end is next, once it's done.
 static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, Sink *s, const LvReq *rq) {
@@ -848,9 +867,23 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   if (!c) { snprintf(a->why, sizeof a->why, "No network"); return -1; }
   curl_easy_reset(c); // (the connections themselves stay open)
   curl_easy_setopt(c, CURLOPT_PRIVATE, a);
-  curl_easy_setopt(c, CURLOPT_URL, url);
+  // (a search that's sent, not asked for by its address: the JSON comes with it, "...#lv-json:{...}". Only what's before that is the address)
+  const char *const with = strstr(url, "#lv-json:");
+  if (with) {
+    char at[600];
+    snprintf(at, sizeof at, "%.*s", (int)(with - url), url);
+    curl_easy_setopt(c, CURLOPT_URL, at);
+    if (!rq) {
+      curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, with + 9);
+      a->hl = curl_slist_append(a->hl, "Content-Type: application/json");
+    }
+  } else curl_easy_setopt(c, CURLOPT_URL, url);
+  if (!rq) { char say[sizeof bearer.say]; if (bearer_to(url, say, sizeof say)) a->hl = curl_slist_append(a->hl, say); }
+  if (!rq && a->hl) curl_easy_setopt(c, CURLOPT_HTTPHEADER, a->hl);
   curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
   curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // (cookies kept, in memory: a video page's for its file)
+  // (ThatPervert's pictures, too, are only handed over to who says that's where they come from)
+  if (!(h && h->referer[0]) && strstr(url, ".thatpervert.com/")) curl_easy_setopt(c, CURLOPT_REFERER, "https://thatpervert.com/");
   if (h && h->referer[0]) curl_easy_setopt(c, CURLOPT_REFERER, h->referer); // (a video's file: the page it's on, as a browser says; some sites send a stub without it)
   curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);

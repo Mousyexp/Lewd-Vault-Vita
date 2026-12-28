@@ -20,7 +20,7 @@ static int bs_opts(int step, BsOpt *o, int cap) {
     for (int i = 0; i < nv && n < cap; i++) o[n++] = (BsOpt){vis[i], LV_SITES[vis[i]].name, LV_SITES[vis[i]].icon, SITE_SLOT(vis[i]), 0};
   } else if (step == BS_CLIP || step == BS_EP) {
     for (int k = 0; k < nvsources() && n < cap; k++)
-      if (vsource_short(k) == (step == BS_CLIP) && (vsource_listed(k) || (vsource_site(k) == debrid_site() && debrid_usable()))) o[n++] = (BsOpt){k, vsource_name(k), vsource_icon(k), 32 + k, 0};
+      if (vsource_short(k) == (step == BS_CLIP) && (vsource_listed(k) || (vsource_site(k) == debrid_site() && debrid_usable()))) o[n++] = (BsOpt){k, vsource_name(k), vsource_icon(k), VS_SLOT(k), 0};
   } else if (step == BS_COMIC) {
     for (int k = 0; k < nmsources() && n < cap; k++) o[n++] = (BsOpt){k, msource_name(k), msource_icon(k), 64 + k, 0};
   } else if (step == BS_SORT) {

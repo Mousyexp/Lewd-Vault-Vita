@@ -77,7 +77,7 @@ static const char *res_extra(void) {
   static char out[256];
   int sb = 0, st = 0, mt = 0;
   for (int k = 0; k < 6; k++) sb += scr_buf[k] != NULL;
-  for (int k = 0; k < 96 + LV_MAX_SITES; k++) for (int i = 0; i < LOGOS; i++) st += site_logo[k].t[i] != NULL;
+  for (int k = 0; k < LOGO_SLOTS; k++) for (int i = 0; i < LOGOS; i++) st += site_logo[k].t[i] != NULL;
   for (int k = 0; k < PG_KEPT; k++) mt += mg.ptex[k] != NULL;
   snprintf(out, sizeof out, "sheets=%d+%d+%d+%d+%d scrbuf=%d big=%d fade=%d wv=%d ink=%d,%d%% sites=%d pages=%d wheel=%d posts=%d books=%d",
            tray_sheets(&lib_tray), tray_sheets(&web_tray), tray_sheets(&ep_tray), tray_sheets(&mg_tray), tray_sheets(&fav_tray),

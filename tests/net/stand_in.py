@@ -68,6 +68,12 @@ class Site(socketserver.StreamRequestHandler):
             self.head(200, "Content-Length: %d" % len(s))
             self.wfile.write(s)
             return True
+        if what == "said":  # (what it was asked with)
+            got = self.rfile.read(int(hd.get("content-length", 0))).decode("latin1")
+            s = ("%s|%s|%s|%s" % (line[0].decode(), hd.get("content-type", ""), hd.get("authorization", ""), got)).encode()
+            self.head(200, "Content-Length: %d" % len(s))
+            self.wfile.write(s)
+            return True
         if what == "page":  # (a video's page, whose cookie its file wants)
             self.head(200, "Set-Cookie: k=v1; Path=/", "Content-Length: 4")
             self.wfile.write(b"page")

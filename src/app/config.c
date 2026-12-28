@@ -134,7 +134,7 @@ static void cfg_load(void) {
   if (!glow_v2) cfg.glow = 0; // (from before the four backgrounds: black now, the default)
   if (cfg.interval < 2 || cfg.interval > 60) cfg.interval = 5;
   if (cfg.volume < 0 || cfg.volume > 150) cfg.volume = 100;
-  if (cfg.site < 0 || cfg.site >= 64) cfg.site = 0;
+  if (cfg.site < 0 || cfg.site >= LV_MAX_SITES) cfg.site = 0;
   if (!(cfg.ratings & 15)) cfg.ratings = 15;
   if (cfg.wsort < 0 || cfg.wsort > 3) cfg.wsort = 0;
   if (cfg.wpages < 0 || cfg.wpages > 50) cfg.wpages = 0;

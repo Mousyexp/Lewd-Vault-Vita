@@ -380,6 +380,20 @@ static int check_known(LvPost *q) {
   pthread_mutex_unlock(&icmx);
   return r;
 }
+// Redgifs answers whoever has a token of its own, which anyone's given: asked for once, and again when it has run out
+static int rgifs_token(LvHttp *h, int anew, volatile int *cancel) {
+  static volatile int had;
+  if (flag_get(had) && !anew) return 1;
+  uint8_t *b = NULL;
+  size_t n = 0;
+  char t[1100];
+  const char *err = NULL;
+  if (anew) lv_http_set_bearer(NULL, NULL);
+  const int ok = lv_http_get(h, LV_RGIFS_TOKEN, &b, &n, 64 * 1024, cancel, NULL, &err) == 200 && b && lv_rgifs_token((char *)b, n, t, sizeof t) == 0;
+  free(b);
+  if (ok) { lv_http_set_bearer(LV_RGIFS_HOST, t); flag_set(had, 1); }
+  return ok;
+}
 // The posts of a list, each one's own page read, up to four at a time over connections that are kept, and
 // told about in the list's order: which pass is known of the first few long before the last is read.
 typedef struct {
@@ -510,6 +524,7 @@ static void *list_main(void *arg) {
     }
     char url[2048];
     lv_booru_url_ex(s, q, ratings, sort, span, key[0] ? key : NULL, page, url, sizeof url);
+    if (s->kind == BK_RGIFS) rgifs_token(h, 0, &list_cancel);
     // (no address: the site has no more pages. An answer that can't be read, cut short on its way: once more)
     int st = 200, count = 0;
     LvPost *got = NULL;
@@ -517,7 +532,8 @@ static void *list_main(void *arg) {
     for (int k = 0; k < 2 && !got && st == 200 && gen == wgen; k++) {
       free(b); b = NULL; n = 0;
       if (url[0]) st = list_ask(h, url, NULL, &b, &n, 8 * 1024 * 1024, &list_cancel, list_on, gen, &list_again, &err);
-      else { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
+      if (st == 401 && s->kind == BK_RGIFS && !k && rgifs_token(h, 1, &list_cancel)) { st = 200; continue; } // (its token had run out)
+      if (!url[0]) { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
       if (st == 200) got = lv_booru_parse(s, (const char *)b, n, ratings, &count);
     }
     const int came = count;
@@ -777,6 +793,30 @@ static int found_take(const char *page, char *url, size_t cap) {
   pthread_mutex_unlock(&found_mx);
   return is;
 }
+// (what a video is tagged with, where only its own page says so (Rule34.xyz): kept when that's read, taken by the drawing
+//  thread for the one that's looked at or saved)
+static struct { char *page, *tags; } ptags[6];
+static int ptags_n;
+static void page_tags_keep(int kind, const char *page, const char *html) {
+  char *t = malloc(6000);
+  if (t && lv_page_tags(kind, html, t, 6000) == 0) {
+    pthread_mutex_lock(&found_mx);
+    int k = 0;
+    while (k < COUNT(ptags) && !(ptags[k].page && !strcmp(ptags[k].page, page))) k++;
+    if (k == COUNT(ptags)) k = ptags_n++ % COUNT(ptags);
+    free(ptags[k].page); free(ptags[k].tags);
+    ptags[k].page = strdup(page); ptags[k].tags = strdup(t);
+    pthread_mutex_unlock(&found_mx);
+  }
+  free(t);
+}
+static char *page_tags_of(const char *page) { // (malloc'd, or NULL)
+  char *t = NULL;
+  pthread_mutex_lock(&found_mx);
+  for (int k = 0; k < COUNT(ptags) && !t; k++) if (ptags[k].page && ptags[k].tags && !strcmp(ptags[k].page, page)) t = strdup(ptags[k].tags);
+  pthread_mutex_unlock(&found_mx);
+  return t;
+}
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
   if (found_take(page, url, cap)) return 0;
@@ -798,7 +838,9 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   else {
     uint8_t *b = NULL;
     size_t n = 0;
-    int ok = lv_http_get(h, page, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b && (kind == BK_XV ? lv_xv_video((char *)b, url, cap, &nev) : lv_kvs_video((char *)b, url, cap, &nev)) == 0;
+    char ask[600];
+    int ok = lv_http_get(h, lv_page_ask(page, ask, sizeof ask), &b, &n, 3u << 20, cancel, NULL, err) == 200 && b && lv_page_video(kind, (char *)b, url, cap, &nev, 0) == 0;
+    if (ok) page_tags_keep(kind, page, (char *)b);
     if (!ok && b && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
     free(b);
     if (ok) return 0;
@@ -807,7 +849,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   else if (!*err || !(*err)[0]) *err = "The video's page couldn't be read";
   return nev ? -2 : -1;
 }
-static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA || kind == BK_DEBRID; }
+static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA || kind == BK_DEBRID || kind == BK_R34X || kind == BK_EPORN; }
 static LvWant video_want(const LvPost *p, int *kind) {
   return (LvWant){.key = wres_key(p), .page = p->page, .file = p->file, .find = paged_kind(*kind) ? page_video : NULL, .u = kind, .other = lv_video_fallback, .ext = p->ext};
 }
@@ -821,11 +863,13 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   snprintf(d->cat, sizeof d->cat, "%s", cat && cat[0] ? cat : sname);
   now_iso(d->when, sizeof d->when);
   int ri = post->rating == LV_R_EXPLICIT ? 3 : post->rating == LV_R_QUESTIONABLE ? 2 : post->rating == LV_R_SENSITIVE ? 1 : 0;
-  const char *ptags0 = (notags || !post->tags) ? "" : post->tags;
+  char *const paged = !notags && post->tags && !post->tags[0] && post->page ? page_tags_of(post->page) : NULL; // (its list said none: its own page did)
+  const char *ptags0 = (notags || !post->tags) ? "" : paged ? paged : post->tags;
   // (your own tags first: they're what shows and is searched first)
   char *both = own && own[0] ? malloc(strlen(own) + strlen(ptags0) + 2) : NULL;
   if (both) sprintf(both, "%s%s%s", own, ptags0[0] ? " " : "", ptags0);
-  else if (own && own[0]) { snprintf(d->err, sizeof d->err, "Not enough memory to save it"); return; }
+  else if (own && own[0]) { snprintf(d->err, sizeof d->err, "Not enough memory to save it"); free(paged); return; }
+  if (both) free(paged); else both = paged; // (whoever has them lets them go below)
   const char *ptags = both ? both : ptags0;
   const char *ppage = post->page ? post->page : "";
   // (a video: how long it is and its picture's size as its own header has them. Many a site doesn't say the size)
@@ -2042,6 +2086,18 @@ static void web_take_results(void) {
       if (count || page_ready.page <= 1) bare = 0;
       if (count == 0 && (!page_ready.left || ++bare >= 8)) wend = 1;
       next = !count && !wend;
+      // (one that's in the list already: the site's pages moved along by the ones added since, or they overlap)
+      if (page_ready.page > 1 && nposts) {
+        int kept = 0;
+        for (int k = 0; k < count; k++) {
+          int been = 0;
+          for (int m = nposts - 1; m >= 0 && m >= nposts - 160 && !been; m--) been = posts[m].id == got[k].id && posts[m].site1 == got[k].site1;
+          if (been) { lv_post_let(&got[k]); memset(&got[k], 0, sizeof got[k]); } else { if (kept != k) { got[kept] = got[k]; memset(&got[k], 0, sizeof got[k]); } kept++; }
+        }
+        static int same; // (all of them: the page after it, twice at most)
+        if (kept || !count) same = 0; else if (++same < 3) next = 1; else { same = 0; wend = 1; }
+        count = kept;
+      }
       if (count > MAX_POSTS - nposts) count = MAX_POSTS - nposts;
       LvPost *np = realloc(posts, (nposts + count + 1) * sizeof *np);
       signed char *ns = realloc((void *)wstate, nposts + count + 1);
@@ -2284,7 +2340,16 @@ static int vb_src;
 static void vb_open_grid(int k);
 static void manga_open(int src);
 static int mg_src_now(void);
-static int sites_visible(int *vis);
+static int sites_visible(int *vis), wv_site_now(void);
+// (one whose list said no tags: its page's, once that has been read)
+static void tags_from_page(int k) {
+  if (k < 0 || k >= nposts || !posts[k].tags || posts[k].tags[0] || !posts[k].page || LV_SITES[wv_site_now()].kind != BK_R34X) return;
+  char *t = page_tags_of(posts[k].page);
+  if (!t) return;
+  pthread_mutex_lock(&wmx);
+  free(posts[k].tags); posts[k].tags = t;
+  pthread_mutex_unlock(&wmx);
+}
 static void web_search(void);
 // "Taking long: try <next>?" with a countdown; ✕ or a tap switches now, it switches by itself at 0
 static void src_next_offer(int y) {
@@ -2947,15 +3012,17 @@ static float sites_scroll;
 // (the icons by slot: the sites 0-30, the add tile 31, the video sources 32-63, the comics' 64-95, the sites past 30 from 96)
 // (the sites from the 32nd on: slots 96 and up)
 #define SITE_SLOT(k) ((k) < 31 ? (k) : 96 + (k) - 31)
+#define VS_SLOT(k) (96 + LV_MAX_SITES + (k)) // (the video sources', vbrowse.c: as many as VSRC_MAX)
+#define LOGO_SLOTS VS_SLOT(48)
 // The logos (app0:sites/, 112 px), each made at the very size it's shown: LOGO_BIG in the sites window, about
 // half that on a chip or a pill. (In main memory: 20 KB, not a 256 KB granule of video memory, each.)
 #define LOGO_BIG 70
 // Read and made on a thread of their own, there while there are some to make: 10 to 20 ms each on the Vita.
 typedef struct { short slot, k, px; unsigned no; char name[40]; LvPixels o; } LogoJob;
 #define LOGOS 4 // (of each: a big one, and three small ones: the same source stands on a chip, in a row and in a window at once, each its own size)
-static struct { vita2d_texture *t[LOGOS]; short px[LOGOS]; unsigned char st[LOGOS]; unsigned no, at[LOGOS], used[LOGOS]; } site_logo[96 + LV_MAX_SITES]; // (st: 1 being made, 2 there: t, or NULL, it has none; no: one more each time another source has its place; at: when it came; used: when it was last drawn)
+static struct { vita2d_texture *t[LOGOS]; short px[LOGOS]; unsigned char st[LOGOS]; unsigned no, at[LOGOS], used[LOGOS]; } site_logo[LOGO_SLOTS]; // (st: 1 being made, 2 there: t, or NULL, it has none; no: one more each time another source has its place; at: when it came; used: when it was last drawn)
 static pthread_mutex_t lomx = PTHREAD_MUTEX_INITIALIZER;
-static LogoJob lo_ask[2 * (96 + LV_MAX_SITES)], lo_got[8]; // (asked for: a ring; made)
+static LogoJob lo_ask[2 * LOGO_SLOTS], lo_got[8]; // (asked for: a ring; made)
 static int lo_from, lo_n, lo_on; static volatile int lo_made; // (lomx held. lo_on: its thread's there)
 static pthread_cond_t lo_room = PTHREAD_COND_INITIALIZER; // (one of lo_got taken)
 static LvPixels logo_pixels(const char *name, int px) { // (rgba NULL: there's none)
@@ -3024,7 +3091,7 @@ static int logo_place(int slot, int px) { // (where that size of it is, or is to
 }
 static vita2d_texture *site_icon_named(int slot, const char *name, int px, int *wait) {
   *wait = 0;
-  if (slot < 0 || slot >= 96 + LV_MAX_SITES || !name) return NULL;
+  if (slot < 0 || slot >= LOGO_SLOTS || !name) return NULL;
   const int k = logo_place(slot, px);
   site_logo[slot].used[k] = now_at();
   if (site_logo[slot].px[k] != px && lock_now(&lomx)) {
@@ -3189,6 +3256,7 @@ static void *check_main(void *arg) {
         ok = bk && (LV_MSRC[j->msrc].family == MF_HHAND ? lv_hh_parse_list((char *)g.b, g.n, bk, 60) : lv_ms_parse_list(j->msrc, (char *)g.b, bk, 60)) > 0;
         free(bk);
       }
+      else if (j->site.kind == BK_RGIFS) { char t[1100]; ok = lv_rgifs_token((char *)g.b, g.n, t, sizeof t) == 0; }
       else { int np = 0; LvPost *p = lv_booru_parse(&j->site, (char *)g.b, g.n, LV_R_ALL, &np); ok = np > 0; lv_posts_free(p, np); }
       ok |= lv_left_out() + lv_ms_left_out() != was; // (all it has there is left out: it does answer)
     }
@@ -3234,6 +3302,7 @@ static void check_sources(int tab) {
       }
       j->site = LV_SITES[site];
       if (j->site.kind == BK_DEBRID) continue;
+      if (j->site.kind == BK_RGIFS) { snprintf(j->url, sizeof j->url, "%s", LV_RGIFS_TOKEN); SrcStat *s = srcstat_of(tab, j->name, 1); if (s) s->st = 1; m++; continue; } // (it answers when it gives out what lets it be asked)
       // (one that wants a key is asked all the same: without one, as the Browser would ask it)
       lv_booru_url_ex(&j->site, tab ? vsource_tags(k) : "", LV_R_ALL, LV_SORT_LATEST, 0, wkeys[site][0] ? wkeys[site] : NULL, 1, j->url, sizeof j->url);
       j->nokey = j->site.needs_key && !wkeys[site][0];
@@ -3420,7 +3489,7 @@ static void draw_sites_sheet(void) {
     int site = !vt && src < nvis ? vis[src] : -1;
     if (add) { name = vt == 2 ? "More comics" : vt ? "Add a source" : "Add a site"; about = vt == 2 ? "Found for you, one press" : "Type its address"; ic = "add"; slot = 31; }
     else if (vt == 2) { name = msource_name(src); about = msource_about(src); ic = msource_icon(src); slot = 64 + src; }
-    else if (vt) { name = vsource_name(src); about = vsource_about(src); ic = vsource_icon(src); blocked = vsource_blocked(src); slot = 32 + src; }
+    else if (vt) { name = vsource_name(src); about = vsource_about(src); ic = vsource_icon(src); blocked = vsource_blocked(src); slot = VS_SLOT(src); }
     else { name = LV_SITES[site].name; about = LV_SITES[site].about; ic = LV_SITES[site].icon; slot = SITE_SLOT(site); }
     const int cur = !add && src_is_up(vt, src, vis);
     // (they come in one after another as it opens; from a side, the nearest to it first, as the tab or the page turns)
@@ -4249,7 +4318,7 @@ static void draw_web(void) {
   vita2d_draw_rectangle(0, hy, W, TOP_FULL, with_alpha(BG, 250));
   char site[80];
   snprintf(site, sizeof site, "%s", wvgrid >= 0 ? vsource_name(wvgrid) : LV_SITES[cfg.site].name);
-  int chip_slot = wvgrid >= 0 ? 32 + wvgrid : SITE_SLOT(cfg.site);
+  int chip_slot = wvgrid >= 0 ? VS_SLOT(wvgrid) : SITE_SLOT(cfg.site);
   const char *chip_ic = wvgrid >= 0 ? vsource_icon(wvgrid) : LV_SITES[cfg.site].icon;
   int ws;
   ws = 6 + 36 + 10 + text_w(17, site) + 30; if (ws > 236) ws = 236; // (logo, name, chevron; a long name fades)

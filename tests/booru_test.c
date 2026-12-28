@@ -73,6 +73,93 @@ static int clips(const LvPost *p, int c, const char *of) {
   return n;
 }
 
+// The clip and GIF sites (clip_sites.h), each by a card or two of its own shape, made up
+static const LvSite *named(const char *name) { for (int k = 0; k < LV_NBUILTIN; k++) if (!strcmp(LV_SITES[k].name, name)) return &LV_SITES[k]; return NULL; }
+static void clip_one(const char *site, const char *text, int want, const char *file, const char *page, const char *tag, const char *ext) {
+  const LvSite *s = named(site);
+  int n = 0;
+  LvPost *p = s ? lv_booru_parse(s, text, strlen(text), LV_R_ALL, &n) : NULL;
+  CHECK(p && n == want, "%s: %d posts, not %d", site, n, want);
+  if (p && n > 0) {
+    CHECK(!strcmp(p[0].file, file), "%s: its file %s", site, p[0].file);
+    CHECK(!strcmp(p[0].page, page), "%s: its page %s", site, p[0].page);
+    CHECK(strstr(p[0].tags, tag) != NULL, "%s: its tags %s", site, p[0].tags);
+    CHECK(!strcmp(p[0].ext, ext) && !strncmp(p[0].preview, "https://", 8) && p[0].width > 0, "%s: %s, %s", site, p[0].ext, p[0].preview);
+  }
+  for (int k = 0; k < n; k++) CHECK(!strstr(p[k].tags, "school") && !strstr(p[k].tags, "teen"), "%s: %s", site, p[k].tags);
+  lv_posts_free(p, n);
+  // (cut short anywhere, and broken: read or not, nothing falls over)
+  for (size_t l = strlen(text); s && l > 7; l -= 7) { char *t = malloc(l + 1); memcpy(t, text, l); t[l] = 0; p = lv_booru_parse(s, t, l, LV_R_ALL, &n); lv_posts_free(p, n); free(t); }
+}
+static void clip_sites_test(void) {
+  char u[2048], t[4000];
+  int nev = 0;
+  clip_one("PornoGifs", "<article class=\"card\" data-id=\"7\" data-mp4=\"https://pornogifs.net/u/7.mp4\"><img src=\"https://pornogifs.net/u/7-poster.jpg\" width=\"320\" height=\"240\" alt=\"Amber walk\"><h2 class=\"card-title\"><a href=\"https://pornogifs.net/amber-walk/\">Amber walk</a></h2></article>"
+           "<article class=\"card\" data-id=\"8\" data-mp4=\"https://pornogifs.net/u/8.mp4\"><img src=\"https://pornogifs.net/u/8-poster.jpg\" alt=\"Teen something\"><h2 class=\"card-title\"><a href=\"https://pornogifs.net/no/\">x</a></h2></article>",
+           1, "https://pornogifs.net/u/7.mp4", "https://pornogifs.net/amber-walk/", "amber walk", "mp4");
+  clip_one("GifPornTube", "<div class=\"th\"><a href=\"https://www.gifporntube.com/gifs/12.html\"><video title=\"Copper Sky\" data-webm=\"https://www.gifporntube.com/m/5/511f.webm\" data-mp4=\"https://www.gifporntube.com/m/5/.mp4\" poster=\"https://www.gifporntube.com/t/511f.jpg\"></video></a><div class=\"th-tags\"><a href=\"https://www.gifporntube.com/search/big-hat/page1.html\">big hat</a></div></div>"
+           "<div class=\"th\"><a href=\"https://www.gifporntube.com/gifs/13.html\"><video title=\"Another\" data-webm=\"https://www.gifporntube.com/m/6/6.webm\" poster=\"https://www.gifporntube.com/t/6.jpg\"></video></a><a href=\"https://www.gifporntube.com/search/schoolgirl/page1.html\">schoolgirl</a></div>",
+           1, "https://www.gifporntube.com/m/5/511f.mp4", "https://www.gifporntube.com/gifs/12.html", "big_hat", "mp4");
+  clip_one("Free-Hentai", "<article class=\"va-card va-card-video post-1 tag-red-hat tag-hentai\"><a class=\"va-card-media\" href=\"https://free-hentai.com/hentai-gifs/red-hat/\"><img src=\"https://free-hentai.com/wp-json/x/v1/redgifs/abc/stream?quality=poster\" alt=\"Red hat\"><span class=\"va-runtime\">1:05</span></a></article>"
+           "<article class=\"va-card post-2 tag-hat\"><a class=\"va-card-media\" href=\"https://free-hentai.com/photos/a/\"><img src=\"https://free-hentai.com/a.jpg\" alt=\"A photo\"></a></article>",
+           1, "https://free-hentai.com/wp-json/x/v1/redgifs/abc/stream?quality=sd", "https://free-hentai.com/hentai-gifs/red-hat/", "red_hat", "mp4");
+  clip_one("ThatPervert", "<div class=\"postContainer\" id=\"postContainer42\"><h2 class=\"taglist\"><b><a title=\"hentai gif\" href=\"/tag/a\">x</a></b><b><a title=\"Blue Hat\" href=\"/tag/b\">x</a></b></h2><video><source src=\"//img1.thatpervert.com/pics/post/webm/a-42.webm\"><source src=\"//img1.thatpervert.com/pics/post/mp4/a-42.mp4\"></video><img src=\"//img1.thatpervert.com/pics/post/static/a-42.jpeg\"><a href=\"/post/42\">link</a></div>",
+           1, "https://img1.thatpervert.com/pics/post/mp4/a-42.mp4", "https://thatpervert.com/post/42", "blue_hat", "mp4");
+  clip_one("HardcoreGify", "<div class=\"post-holder\"><a class=\"post-thumbnail\" href=\"https://hardcoregify.com/gif/a-hat/\"><img class=\"\" src=\"https://cdn.hardcoregify.com/9/a-hat-thumbnail.jpg\" alt=\"A hat &amp; more\" width=\"500\" height=\"373\"></a><a href=\"https://hardcoregify.com/tag/green-hat/\">x</a></div>",
+           1, "https://cdn.hardcoregify.com/9/a-hat.gif", "https://hardcoregify.com/gif/a-hat/", "green_hat", "gif");
+  clip_one("Whentai", "<a href=\"https://whentai.com/view/9/a-big-hat\" rel=\"bookmark\" class=\"lazy lazy-item th\" data-bg=\"x\" data-ratio=\"1.5\" data-thumb=\"https://media.whentai.com/u/9400.jpg\" data-type=\"gif\" data-gif=\"https://media.whentai.com/hd/u/9.gif?e=1&amp;st=2\"></a><a href=\"/tags/grey-hat\" rel=\"tag\">x</a>",
+           1, "https://media.whentai.com/hd/u/9.gif?e=1&st=2", "https://whentai.com/view/9/a-big-hat", "grey_hat", "gif");
+  { // HentaiGifz: its GIF's true name and its tags are on its own page
+    const LvSite *s = named("HentaiGifz");
+    const char *list = "<article class=\"post-item \"><a href=\"https://hentaigifz.com/hat-3/\"><img class=\"lazyload\" src=\"https://cdn.hentaigifz.com/77/hat-thumbnail.jpg\" alt=\"Hat number three\" width=\"550\" height=\"336\"></a></article>";
+    clip_one("HentaiGifz", list, 1, "https://cdn.hentaigifz.com/77/hat.gif", "https://hentaigifz.com/hat-3/", "hat number", "gif");
+    CHECK(s && lv_site_checks_items(s) && !lv_site_checks_items(named("Whentai")), "whose pages are read for a list");
+    int n = 0;
+    LvPost *p = lv_booru_parse(s, list, strlen(list), LV_R_ALL, &n);
+    CHECK(n == 1 && lv_item_check(s, &p[0], "<meta content=\"https://cdn.hentaigifz.com/77/hat-scaled.webp\"><a href=\"https://hentaigifz.com/tag/teen/\">menu</a><article><img src=\"https://cdn.hentaigifz.com/77/hat-true.gif\"><a href=\"https://hentaigifz.com/tag/white-hat/\">x</a></article><article class=\"post-item\"><a href=\"https://hentaigifz.com/tag/teen/\">y</a></article>") == 1
+          && !strcmp(p[0].file, "https://cdn.hentaigifz.com/77/hat-true.gif") && !strcmp(p[0].tags, "white_hat"), "its page: %s [%s]", n ? p[0].file : "", n ? p[0].tags : "");
+    CHECK(n == 1 && lv_item_check(s, &p[0], "<article><a href=\"https://hentaigifz.com/tag/school-girl/\">x</a></article>") == 0, "its page's own tags count");
+    lv_posts_free(p, n);
+  }
+  // Rule34.xyz: a search that's sent, with what's never shown left out by it; no tags in a list; its page's looked through
+  const LvSite *x = named("Rule34.xyz");
+  lv_booru_url(x, "big_hat loli -red", 15, LV_SORT_LATEST, 3, u, sizeof u);
+  CHECK(!strncmp(u, "https://rule34.xyz/api/v2/post/search/root#lv-json:{\"includeTags\":[\"big hat\"],\"excludeTags\":[\"loli\"", 98) && strstr(u, "\"take\":40,\"skip\":80,\"sortBy\":0}") && strstr(u, "\"young\""), "its search: %s", u);
+  clip_one("Rule34.xyz", "{\"items\":[{\"id\":1234567,\"type\":1,\"likes\":4,\"duration\":61,\"width\":1280,\"height\":720,\"files\":{\"10\":[2],\"12\":[2],\"14\":[2],\"100\":[2],\"102\":[2]}},{\"id\":5,\"type\":0,\"files\":{\"10\":[2]}}],\"cursor\":\"x\"}",
+           1, "https://rule34.xyz/post/1234567", "https://rule34.xyz/post/1234567", "", "mp4");
+  CHECK(!strcmp(lv_page_ask("https://rule34.xyz/post/1234567", u, sizeof u), "https://rule34.xyz/api/v2/post/1234567") && !strcmp(lv_page_ask("https://a.test/post/1", t, sizeof t), "https://a.test/post/1"), "what's read of it: %s", u);
+  const char *post = "{\"id\":1234567,\"files\":{\"100\":[2],\"112\":[2],\"113\":[2]},\"tags\":[{\"value\":\"big hat\",\"type\":1},{\"value\":\"best of the week\",\"type\":32}]}";
+  CHECK(!lv_page_video(BK_R34X, post, u, sizeof u, &nev, 0) && !strcmp(u, "https://rule34xyz.b-cdn.net/posts/1234/1234567/1234567.mov720.mp4"), "its video: %s", u);
+  CHECK(!lv_page_video(BK_R34X, post, u, sizeof u, &nev, 1) && strstr(u, ".mov480.mp4") && !lv_page_tags(BK_R34X, post, t, sizeof t) && !strcmp(t, "big_hat"), "a small one: %s [%s]", u, t);
+  CHECK(lv_page_video(BK_R34X, "{\"id\":7,\"files\":{\"100\":[0]},\"tags\":[{\"value\":\"loli\",\"type\":1}]}", u, sizeof u, &nev, 0) && nev == 1 && !u[0], "never: %d %s", nev, u);
+  CHECK(lv_page_video(BK_R34X, "{\"id\":7,\"files\":{\"100\":[0]},\"tags\":[{\"value\":\"aged down\",\"type\":1}]}", u, sizeof u, &nev, 0) && nev == 1, "never, in two words: %d", nev);
+  CHECK(!lv_page_video(BK_R34X, "{\"id\":7001,\"files\":{\"100\":[0]},\"tags\":[]}", u, sizeof u, &nev, 0) && !nev && !strcmp(u, "https://rule34.xyz/posts/7/7001/7001.mov.mp4"), "one that isn't on its CDN: %s", u);
+  // Redgifs: its token; only what's tagged as hentai
+  const char *tok = "{\"token\":\"abcdefghijklmnopqrstuvwxyz\",\"addr\":\"x\"}";
+  CHECK(!lv_rgifs_token(tok, strlen(tok), t, sizeof t) && !strcmp(t, "abcdefghijklmnopqrstuvwxyz") && lv_rgifs_token("{\"error\":1}", 11, t, sizeof t), "its token");
+  lv_booru_url(named("Redgifs"), "big_hat maid", 15, LV_SORT_HOT, 2, u, sizeof u);
+  CHECK(!strcmp(u, "https://api.redgifs.com/v2/gifs/search?tags=Hentai%2CBig+Hat%2CMaid&order=trending&count=40&page=2"), "its search: %s", u);
+#define RG(id, tag) "{\"id\":\"" id "\",\"type\":1,\"duration\":12.6,\"width\":1920,\"height\":1080,\"likes\":3,\"tags\":[" tag "],\"urls\":{\"sd\":\"https://media.redgifs.com/" id "-mobile.mp4\",\"hd\":\"https://media.redgifs.com/" id ".mp4\",\"poster\":\"https://media.redgifs.com/" id "-poster.jpg\",\"thumbnail\":\"https://media.redgifs.com/" id "-mobile.jpg\"}}"
+  clip_one("Redgifs", "{\"gifs\":[" RG("one", "\"Hentai\",\"Big Hat\"") "," RG("two", "\"Amateur\"") "," RG("three", "\"Hentai\",\"Teen\"") "],\"page\":1}",
+           1, "https://media.redgifs.com/one-mobile.mp4", "https://www.redgifs.com/watch/one", "big_hat", "mp4");
+  clip_one("Redgifs", "{\"gifs\":null,\"page\":9}", 0, "", "", "", "");
+  // Eporner: names and keywords in its list, its files on its page
+  clip_one("Eporner", "{\"videos\":[{\"id\":\"q1\",\"title\":\"Blue hat episode 2\",\"keywords\":\"hentai, hat\",\"url\":\"https://www.eporner.com/video-q1/blue-hat/\",\"length_sec\":\"982\",\"default_thumb\":{\"src\":\"https://static.eporner.com/1.jpg\"}},"
+           "{\"id\":\"q2\",\"title\":\"Something else\",\"keywords\":\"outdoors\",\"url\":\"https://www.eporner.com/video-q2/x/\",\"length_sec\":\"100\",\"default_thumb\":{\"src\":\"https://static.eporner.com/2.jpg\"}}]}",
+           1, "https://www.eporner.com/video-q1/blue-hat/", "https://www.eporner.com/video-q1/blue-hat/", "blue hat episode 2", "mp4");
+  const char *ep = "\"keywords\": \"hentai, hat\"}<a href=\"/dload/q1/240/9-240p.mp4\">a</a><a href=\"/dload/q1/480/9-480p.mp4\">a</a><a href=\"/dload/q1/720/9-720p-av1.mp4\">a</a><a href=\"/dload/q1/720/9-720p.mp4\">a</a><a href=\"/dload/q1/1080/9-1080p.mp4\">a</a>";
+  CHECK(!lv_page_video(BK_EPORN, ep, u, sizeof u, &nev, 0) && !strcmp(u, "https://www.eporner.com/dload/q1/720/9-720p.mp4"), "its video: %s", u);
+  CHECK(!lv_page_video(BK_EPORN, ep, u, sizeof u, &nev, 1) && strstr(u, "/240/"), "a small one: %s", u);
+  CHECK(lv_page_video(BK_EPORN, "\"keywords\":\"hentai, schoolgirl\"}<a href=\"/dload/q1/480/9-480p.mp4\">", u, sizeof u, &nev, 0) && nev == 1, "never: %d", nev);
+  // ThatPervert counts from its oldest page
+  int n = 0;
+  LvPost *p = lv_booru_parse(named("ThatPervert"), "<div class=\"pagination_expanded\"><span class='current'>295</span><a href='/tag/x/all/294'>294</a>", 96, 15, &n);
+  lv_posts_free(p, n);
+  lv_booru_url(named("ThatPervert"), "", 15, 0, 2, u, sizeof u);
+  CHECK(!strcmp(u, "https://thatpervert.com/tag/hentai+gifs/all/294"), "its second page: %s", u);
+  lv_booru_url(named("ThatPervert"), "hat", 15, 0, 1, u, sizeof u);
+  CHECK(!u[0], "no search where there's none: %s", u);
+}
 int main(void) {
   // every built-in site counted: one added to the list but not to the count was never offered
   CHECK(LV_NSITES == LV_NBUILTIN && LV_SITES[LV_NBUILTIN - 1].name && LV_SITES[LV_NBUILTIN].name == NULL, "built-in count %d", LV_NBUILTIN);
@@ -174,6 +261,7 @@ int main(void) {
         free(s.tags); free(s.file);
       }
     }
+    clip_sites_test();
     char *t = slurp("tests/booru/hworld_list.html", &n);
     int c = 0;
     LvPost *p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);
@@ -568,7 +656,7 @@ int main(void) {
     int room = 0;
     while (LV_NSITES < LV_MAX_SITES && lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") == 0) room++;
     CHECK(lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") != 0 && LV_NSITES == LV_MAX_SITES, "full is said");
-    CHECK(LV_MAX_SITES - LV_NBUILTIN >= 15 && LV_MAX_SITES <= 64, "as much room for your own as there ever was (%d)", LV_MAX_SITES - LV_NBUILTIN);
+    CHECK(LV_MAX_SITES - LV_NBUILTIN >= 15 && LV_MAX_SITES <= 96, "as much room for your own as there ever was (%d)", LV_MAX_SITES - LV_NBUILTIN);
     LV_NSITES = before;
   }
   // Top's spans and an account's key

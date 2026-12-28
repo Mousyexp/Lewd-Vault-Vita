@@ -322,6 +322,33 @@ static void t_cookies(void) { // (a page's cookie goes with its file: on another
   CHECK(stream(at("cookie", N), have) == 200 && file_right(N), "after a sleep: %s", err);
 }
 static void *cancel_soon(void *a) { usleep(150000); cancel = 1; return NULL; }
+static void t_said(void) { // (a search that's sent, "...#lv-json:{...}"; and a site's token, to that site alone and only over https)
+  uint8_t *b = NULL;
+  size_t n = 0;
+  char u[400], say[1200];
+  snprintf(u, sizeof u, "%s#lv-json:{\"words\":[\"a#b\"]}", at("said", 0));
+  CHECK(lv_http_get(h, u, &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strcmp((char *)b, "POST|application/json||{\"words\":[\"a#b\"]}"), "%s", b ? (char *)b : "nothing");
+  free(b); b = NULL;
+  LvMany *m = lv_many_new(4);
+  int who = 7;
+  CHECK(m && lv_many_add(m, u, NULL, 4096, NULL, &who), "not asked for");
+  LvGot g = {0};
+  for (int k = 0; k < 200 && !lv_many_next(m, 50, &g); k++) {}
+  CHECK(g.st == 200 && g.b && strstr((char *)g.b, "POST|application/json||{") && g.tag == &who, "%d %s", g.st, g.b ? (char *)g.b : "nothing");
+  free(g.b);
+  lv_many_free(m);
+  // (asked for after it, on the same connection: nothing of it left)
+  CHECK(lv_http_get(h, at("said", 0), &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strcmp((char *)b, "GET|||"), "%s", b ? (char *)b : "nothing");
+  free(b); b = NULL;
+  lv_http_set_bearer("127.0.0.1", "secret");
+  CHECK(lv_http_get(h, at("said", 0), &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strstr((char *)b, "secret"), "in the clear: %s", b ? (char *)b : "nothing");
+  free(b);
+  lv_http_set_bearer("api.a.test", "secret");
+  CHECK(bearer_to("https://api.a.test/v2/x", say, sizeof say) && !strcmp(say, "Authorization: Bearer secret"), "%s", say);
+  CHECK(!bearer_to("http://api.a.test/v2/x", say, sizeof say) && !bearer_to("https://api.a.test.b.test/x", say, sizeof say) && !bearer_to("https://media.a.test/x", say, sizeof say), "told somebody else");
+  lv_http_set_bearer(NULL, NULL);
+  CHECK(!bearer_to("https://api.a.test/v2/x", say, sizeof say), "still said");
+}
 static void t_cancel(void) {
   pthread_t t;
   pthread_create(&t, NULL, cancel_soon, NULL);
@@ -335,7 +362,7 @@ static void t_cancel(void) {
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {
     {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"counted", t_counted}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
-    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"cancel", t_cancel}};
+    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"said", t_said}, {"cancel", t_cancel}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

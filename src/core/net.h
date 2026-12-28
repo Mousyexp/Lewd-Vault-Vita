@@ -26,6 +26,7 @@ typedef struct LvHttp LvHttp; // (who asks: one for each thread)
 LvHttp *lv_http_new(void);
 void lv_http_set_referer(LvHttp *h, const char *url); // (sent with each request until set again; NULL or "": none)
 #define LV_WHY 120
+void lv_http_set_bearer(const char *host, const char *token); // (said with whatever that host is asked over https from now on, its "Authorization: Bearer"; NULL: no more)
 char *lv_http_why(LvHttp *h); // (LV_WHY bytes of this one's own, for what went wrong with something it was used for)
 int lv_http_passing(const LvHttp *h); // (what went wrong with its last one may be over in a while: no way through to the site, or it's too busy)
 // All it fetches or sends from now on is for later (a save, a sync): it gives way, a quarter of a megabyte

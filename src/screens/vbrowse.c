@@ -23,19 +23,31 @@ static const VSource VSRC_BUILTIN[] = {
   {"Hentai Uncensored", "Hentai Uncensored", "", "hentaiuncensored", "Hentai episodes, uncensored", 0},
   {"HentaiPRN", "HentaiPRN", "", "hentaiprn", "Hentai episodes, a slow server", 0},
   {"Debrid", "Debrid", "", "debrid", "Torrents from sukebei.nyaa.si", 0},
-  {"R34V Longest", "Rule34Video", "longest", "rule34video", "The longest hentai videos", 0},
-  {"Rule34Video", "Rule34Video", "hentai", "rule34video", "Hentai animations", 0},
-  {"Genshin Impact", "Rule34Video", "genshin-impact", "r34anime", "Genshin animations (Rule34Video)", 0},
-  {"Blue Archive", "Rule34Video", "blue-archive", "r34anime", "Blue Archive animations (Rule34Video)", 0},
+  // (Rule34Video's four taken off, 2026-12: its host shows a certificate that isn't its own, to everybody, so nothing
+  //  gets through to it. Rule34.xyz has the same animations, each at 480p or 720p and with a few small seconds of it)
+  {"Rule34.xyz", "Rule34.xyz", "hentai", "rule34xyz", "Hentai animations, 720p", 0},
+  {"R34 Longer", "Rule34.xyz", "hentai longer_than_one_minute", "rule34xyz", "Over a minute long (Rule34.xyz)", 0},
+  {"R34 2D", "Rule34.xyz", "2d_animation", "rule34xyz", "Drawn animations (Rule34.xyz)", 0},
+  {"Genshin Impact", "Rule34.xyz", "genshin_impact_(series)", "r34anime", "Genshin animations (Rule34.xyz)", 0},
+  {"Redgifs", "Redgifs", "", "redgifs", "Short hentai clips, 480p", 0},
+  {"Free-Hentai", "Free-Hentai", "", "freehentai", "Hentai clips, 480p", 0},
+  {"Eporner", "Eporner", "", "eporner", "Hentai videos of every length", 0},
   {"Rule34s", "Rule34s", "", "rule34s", "Hentai and game animations", 0},
   {"Rule34", "Rule34", "video -furry -3d -real", "rule34", "Hentai videos (your API key)", 0},
   {"Gelbooru", "Gelbooru", "video", "gelbooru", "Anime and hentai clips (your API key)", 0},
   {"Danbooru", "Danbooru", "filetype:mp4", "danbooru", "Anime clips", 0},
+  // (moving pictures: a few seconds each)
+  {"PornoGifs", "PornoGifs", "", "pornogifs", "Very short hentai clips", 0},
+  {"GifPornTube", "GifPornTube", "", "gifporntube", "Very short hentai clips", 0},
+  {"ThatPervert", "ThatPervert", "", "thatpervert", "Hentai GIFs, as clips", 0},
+  {"HardcoreGify", "HardcoreGify", "", "hardcoregify", "Uncensored hentai GIFs", 0},
+  {"HentaiGifz", "HentaiGifz", "", "hentaigifz", "Hentai GIFs", 0},
+  {"Whentai", "Whentai", "", "whentai", "Hentai GIFs by their artists", 0},
 };
 #define NVSRC_BUILTIN ((int)(sizeof VSRC_BUILTIN / sizeof *VSRC_BUILTIN))
 // The sources offered: the built-in ones that answer, the ones added (the site finder, web.c: saved
 // in ux0:data/LWDV00001/video_sources.txt, "<site name>\t<tags>" a line), then the locked ones.
-#define VSRC_MAX 32 // (the built-in ones, 21 now, and room for as many added: icon slots 32-63)
+#define VSRC_MAX 48 // (the built-in ones, 31 now, and as many added as there's room for: icon slots VS_SLOT)
 static VSource VSRC[VSRC_MAX];
 static int NVSRC, vsrc_built, nvs_added;
 static char vs_name[VSRC_MAX][48], vs_tags[VSRC_MAX][64], vs_title[VSRC_MAX][48]; // (vs_title: your own source's name; "" an added site's)
@@ -44,7 +56,7 @@ static void vsrc_build(void) {
   pthread_mutex_lock(&vbmx);
   vsrc_built = 2; // (2: rebuilt, vsource_site's answers forgotten)
   // (the switcher's icons are kept by place: the places may have moved)
-  for (int k = 32; k < 32 + VSRC_MAX; k++) site_logo_forget(k);
+  for (int k = 0; k < VSRC_MAX; k++) site_logo_forget(VS_SLOT(k));
   NVSRC = 0;
   for (int k = 0; k < NVSRC_BUILTIN; k++) if (!VSRC_BUILTIN[k].blocked) VSRC[NVSRC++] = VSRC_BUILTIN[k];
   for (int k = 0; k < nvs_added && NVSRC < VSRC_MAX - 2; k++) {
