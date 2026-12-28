@@ -21,7 +21,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 prefix="$here/deps/ffmpeg"
 ver=9.0.2
 sha=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov7" ] && { echo "FFmpeg $ver (with mov/h264/hevc/vp9/av1) already built"; exit 0; }
+[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov8" ] && { echo "FFmpeg $ver (with mov/h264/hevc/vp9/av1) already built"; exit 0; }
 : "${VITASDK:?VITASDK is not set}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -67,6 +67,9 @@ for k in Chroma:chroma Qpel:qpel; do
   sed -i "s/^av_cold void ff_h264${l}_init_arm(.*\$/void ff_h264${l}_init_more_neon(H264${k%:*}Context *c, int bit_depth);\\n&/; s/^    if (have_neon(cpu_flags) \&\& !high_bit_depth) {\$/    if (have_neon(cpu_flags)) ff_h264${l}_init_more_neon(c, bit_depth);\\n&/" libavcodec/arm/h264${l}_init_arm.c
 done
 [ "$(grep -c '_more_neon.o ' libavcodec/arm/Makefile) $(cat libavcodec/arm/*_init_*.c | grep -c 'init_more_neon(')" = "2 8" ] || { echo "The NEON code: the source isn't as expected"; exit 1; }
+# (-fast-math takes it that nothing's ever infinite, and leaves out every check for it. FFmpeg writes the times it finds as
+#  text for its log, seen or not, and for a time of 0 that check is all that keeps it from writing two billion digits:
+#  an FLV that starts at 0 froze the player. So: fast, but infinity stays (-fno-finite-math-only))
 ./configure --prefix="$prefix" --malloc-prefix=lv_ \
   --enable-cross-compile --cross-prefix="$VITASDK/bin/arm-vita-eabi-" \
   --disable-shared --disable-runtime-cpudetect --disable-armv5te --disable-programs --disable-doc --disable-network \
@@ -85,11 +88,11 @@ done
   --enable-parser=aac,aac_latm,dca,mlp,dnxhd,h261,rv34,ac3,av1,flac,h263,h264,hevc,mjpeg,mpeg4video,mpegaudio,mpegvideo,opus,vc1,vorbis,vp3,vp8,vp9 \
   --enable-bsf=extract_extradata --enable-protocol=file --enable-static --disable-debug \
   --arch=armv7-a --cpu=cortex-a9 --enable-neon --disable-armv6t2 --target-os=none \
-  --extra-cflags=" -std=gnu11 -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wl,-q -O2 -ftree-vectorize -fomit-frame-pointer -ffast-math -D_BSD_SOURCE" \
+  --extra-cflags=" -std=gnu11 -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wl,-q -O2 -ftree-vectorize -fomit-frame-pointer -ffast-math -fno-finite-math-only -D_BSD_SOURCE" \
   --extra-ldflags=" -L$VITASDK/lib -L$work/dav1d/lib " --extra-libs="-lmpg123 -llvmem" \
   --disable-bzlib --disable-iconv --disable-lzma --disable-sdl2 --disable-securetransport --disable-xlib --enable-pthreads >/dev/null || { tail -20 ffbuild/config.log; exit 1; }
 make -j"$(nproc)" >/dev/null
 make install >/dev/null
 cp "$work/dav1d/lib/libdav1d.a" "$prefix/lib/"
-echo "$ver-mov7" > "$prefix/.ver"
+echo "$ver-mov8" > "$prefix/.ver"
 echo "FFmpeg $ver with mov+h264+hevc+vp9+av1: $prefix"
