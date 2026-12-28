@@ -69,6 +69,7 @@
 #include "core/pcsync.h"
 #include "core/net.h"
 #include "media/stream.h"
+#include "media/heads.h"
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/debrid.h"

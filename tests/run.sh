@@ -52,7 +52,7 @@ else
 fi
 # (which picture of a video is for which refresh of the screen)
 build pace && "$out-pace"
-# The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, against a
+# The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, heads_test.c, against a
 # site that breaks off, is busy or expires: tests/net/stand_in.py): tests/player/vita.h stands in for the
 # Vita's own headers. They need FFmpeg and its libraries, or libcurl and python3 (skipped, and said,
 # without them)
@@ -92,7 +92,7 @@ else
 fi
 if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
   port=$((20000 + ($$ + 1) % 20000))
-  for t in net stream; do
+  for t in net stream heads; do
     build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" -lcurl -lssl -lcrypto -lpthread
     d=$(mktemp -d); n=0; r=0; run=
     # (its tests four at a time, each with a site of its own: they wait a lot)
@@ -129,7 +129,7 @@ if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
   [ $r = 0 ] && echo "drive: ok ($n parts)" || cat "$d"/*.txt
   rm -rf "$d"; [ $r = 0 ]
 else
-  echo "net, stream, drive: skipped (no python3 or libcurl here)"
+  echo "net, stream, heads, drive: skipped (no python3 or libcurl here)"
 fi
 rm -rf "$sdk"
 # The two pages the Vita serves over Wi-Fi (tools/wifi_page.html, drive_page.html, as tools/embed-wifi-page.py puts them into

@@ -13,7 +13,8 @@
 // drops it the moment a video's opened: first the first second of each video in sight, then each of them whole. The drawing
 // thread keeps the lists and shares out the leaves; a thread writes into those it was given, and says how far it is.
 // A page's kind says whose cards they are: 0 the Library's, 1 the Browser's, whose videos are fetched first
-// (screens/web_loops.c): each of those whole at once, its pictures taken as they come.
+// (screens/web_loops.c): their first moments from memory as soon as the first KB are here, the next cards' too, so that
+// those move the moment they're scrolled to.
 enum {
   LOOP_MS = 12000, LOOP_GUESS = 360,   // (so much of a video, and how many pictures that mostly is)
   LOOP_WEB_MS = 7500, LOOP_WEB_GUESS = 225,
@@ -44,6 +45,7 @@ typedef struct {
   int heavy, job, dead;       // (it takes long; 1 + the thread that's at it; to be let go of once it isn't)
   unsigned again;             // (LOOP_BAD: tried again then, 0 never)
   unsigned seen, drawn, came; // (when it was last asked for, last drawn, and first shown)
+  int there;                  // (one is kept on the card: LJ_THERE)
   uint16_t at[LV_REEL_MOST + 1];
   uint8_t look[LV_REEL_MOST][LV_REEL_LOOK];
   // (which moment of it is up; the moment this round ends and the one it goes on at then, with so many pictures there)
@@ -61,7 +63,7 @@ static struct { unsigned frame, list; int kind, n, next, still; float rowh; Loop
 static volatile int wgen; // (web.c: which list of posts is there)
 static unsigned loop_list(int kind) { return kind ? (unsigned)wgen : vault.listed; }
 
-enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD };                 // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card)
+enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD, LJ_THERE };       // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card; which of some are kept)
 enum { LJ_NONE, LJ_ASKED, LJ_OVER };                           // (its state: only while it's ASKED is it the thread's)
 enum { LR_OK, LR_NOT, LR_CANT, LR_LATER, LR_STOPPED };         // (what came of it)
 typedef struct {
@@ -80,6 +82,7 @@ typedef struct {
   const char *why;
   char path[800], clip[800], file[200];
   uint64_t name;
+  struct { int loop, id, is; char file[120]; } ask[24]; int nask; // (THERE: those, and whether they are)
   uint8_t pass[32]; int has_pass, on;
   pthread_cond_t cv;
 } LoopJob;
@@ -93,8 +96,11 @@ static int web_loop_loose(int at);                                      // (its 
 static uint64_t web_loop_name(int at);
 static LvVideo *web_loop_open(LoopJob *j);                              // (the maker's thread)
 static void web_loop_took(LoopJob *j);                                  // (the same: it has all it wants of it)
-static void web_loops_run(Loop **in, const int *at, int n, int quiet);  // (what's fetched, and handed to the maker)
+static int web_loop_spoilt(LoopJob *j);                                 // (the same: nothing came of it. 1: it's had another way, then)
+static void web_loops_run(Loop **in, const int *at, int n, int all, int quiet, int go); // (what's fetched, and handed to the maker; from n on: the next cards')
 static void web_gets_stop(void);
+static int head_judge(int kind, const char *html, char *url, size_t cap); // (media/heads.h: what a video's page says, and its threads)
+static void *head_main(void *arg);
 
 // ---------- the threads ----------
 static int loop_read(LoopJob *j) {
@@ -120,6 +126,13 @@ static int loop_read(LoopJob *j) {
   free(blocks);
   lv_reel_close(&in);
   return j->stop ? LR_STOPPED : r;
+}
+// (which of those are on the card at all: with a page of new ones, looked for one by one, frame after frame, the last began
+//  a good while after the first)
+static int loop_there(LoopJob *j) {
+  SceIoStat st;
+  for (int k = 0; k < j->nask && !j->stop; k++) j->ask[k].is = sceIoGetstat(j->ask[k].file, &st) >= 0;
+  return j->stop ? LR_STOPPED : LR_OK;
 }
 // (a picture's light, in four by four fields)
 static void loop_look(const uint8_t *y, int cw, int ch, uint8_t *look) {
@@ -244,14 +257,14 @@ static int loop_make(LoopJob *j) {
   const uint8_t *key = j->has_pass ? j->pass : NULL;
   if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
   LvVideo *v = j->get >= 0 ? web_loop_open(j) : j->gif ? j->clip[0] && on_card(j->clip) ? loop_open(j, j->clip) : NULL : loop_open_item(j);
-  if (!v && (!j->gif || !j->path[0])) { if (!j->why[0]) j->why = "didn't open"; return j->stop ? LR_STOPPED : LR_CANT; }
+  if (!v && (!j->gif || !j->path[0])) { if (!j->why[0]) j->why = "didn't open"; return j->stop || (j->get >= 0 && web_loop_spoilt(j)) ? LR_STOPPED : LR_CANT; }
   LvReelOut *o = NULL;
   if (j->what != LJ_FIRST && j->file[0] && !cache_broken && !(o = lv_reel_new(j->file, key, j->cw, j->ch))) { lv_keep_folder(&LOOPS, j->name); o = lv_reel_new(j->file, key, j->cw, j->ch); }
   const uint64_t began = sceKernelGetProcessTimeWide();
   const int most = j->what == LJ_FIRST ? LOOP_FIRST : LV_REEL_MOST;
-  const int r = v ? loop_take(j, v, most, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 30, o) : loop_take_gif(j, most, o);
+  int r = v ? loop_take(j, v, most, j->what == LJ_FIRST ? 4 : j->get >= 0 ? 30 : j->heavy ? 90 : 30, o) : loop_take_gif(j, most, o);
   j->heavy = sceKernelGetProcessTimeWide() - began > (j->what == LJ_FIRST ? 3000000u : 15000000u);
-  if (j->get >= 0) web_loop_took(j);
+  if (j->get >= 0) { if (r == LR_CANT && web_loop_spoilt(j)) r = LR_STOPPED; web_loop_took(j); }
   if (v) lv_video_close(v);
   if (o) {
     static LvReel is; // (the maker's alone)
@@ -268,7 +281,7 @@ static void *loop_main(void *arg) {
     pthread_mutex_lock(&lj_mx);
     while (j->state != LJ_ASKED) pthread_cond_wait(&j->cv, &lj_mx);
     pthread_mutex_unlock(&lj_mx);
-    j->r = j->what == LJ_READ ? loop_read(j) : loop_make(j);
+    j->r = j->what == LJ_READ ? loop_read(j) : j->what == LJ_THERE ? loop_there(j) : loop_make(j);
     memset(j->pass, 0, sizeof j->pass);
     flag_set(j->state, LJ_OVER);
   }
@@ -461,16 +474,26 @@ static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
 }
 
 // ---------- asked, and followed ----------
-static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
+static int loop_thread(int t) { // (1: it's there)
   LoopJob *j = &lj[t];
   if (!j->on) {
     pthread_t th; pthread_attr_t as;
     pthread_attr_init(&as); pthread_attr_setstacksize(&as, t ? 512 * 1024 : 96 * 1024); // (one opens videos: FFmpeg wants room)
     j->on = pthread_create(&th, &as, loop_main, j) == 0;
     pthread_attr_destroy(&as);
-    if (!j->on) return 0;
-    pthread_detach(th);
+    if (j->on) pthread_detach(th);
   }
+  return j->on;
+}
+static void loop_begin(LoopJob *j) {
+  pthread_mutex_lock(&lj_mx);
+  j->state = LJ_ASKED;
+  pthread_cond_signal(&j->cv);
+  pthread_mutex_unlock(&lj_mx);
+}
+static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
+  LoopJob *j = &lj[t];
+  if (!loop_thread(t)) return 0;
   const int kind = l ? l->kind : loop_now.kind;
   const LvItem *it = kind ? NULL : &vault.items[at];
   const uint8_t *k = it ? lv_key(&vault) : NULL;
@@ -493,10 +516,7 @@ static int loop_ask(int t, int what, Loop *l, int at, int cw, int ch, int get) {
   else lv_keep_path(&LOOPS, j->name, end, j->file, sizeof j->file);
   if (l) l->job = 1 + t;
   j->get = get;
-  pthread_mutex_lock(&lj_mx);
-  j->state = LJ_ASKED;
-  pthread_cond_signal(&j->cv);
-  pthread_mutex_unlock(&lj_mx);
+  loop_begin(j);
   return 1;
 }
 static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint64_t)cw << 40 | (uint64_t)ch << 20 | 1); }
@@ -506,6 +526,12 @@ static void loop_follow(LoopJob *j) {
   if (st == LJ_NONE) return;
   if (j->loop < 0) {
     if (st != LJ_OVER) return;
+    for (int k = 0; j->what == LJ_THERE && k < j->nask; k++) {
+      Loop *l = &loops[j->ask[k].loop];
+      if (l->id != j->ask[k].id || l->what != LOOP_NEW || j->r != LR_OK) continue;
+      if (j->ask[k].is) l->there = 1; else l->what = LOOP_NOT;
+    }
+    if (j->what == LJ_THERE) { j->state = LJ_NONE; return; }
     if (j->r != LR_STOPPED && j->r != LR_LATER) { loop_done[loop_ndone] = loop_mark(j->name, j->cw, j->ch); loop_ndone = (loop_ndone + 1) & 63; }
     j->state = LJ_NONE;
     return;
@@ -543,7 +569,22 @@ static void loop_follow(LoopJob *j) {
 }
 // The next thing for who reads: what there is of each and its first part, then the rest of them
 static void loop_read_next(Loop **in, const int *at, int n) {
-  if (lj[0].state != LJ_NONE) return;
+  LoopJob *const j = &lj[0];
+  if (j->state != LJ_NONE) return;
+  if (n && in[0]->kind == 1) { // (the Browser's: most of them were never here)
+    j->nask = 0;
+    for (int k = 0; k < n && j->nask < (int)(sizeof j->ask / sizeof *j->ask); k++) {
+      Loop *l = in[k];
+      char end[32];
+      if (l->what != LOOP_NEW || l->job || l->there) continue;
+      if (no_traces) { l->what = LOOP_NOT; continue; } // (nothing that was browsed is kept)
+      snprintf(end, sizeof end, "-%dx%d.lvr", l->cw, l->ch);
+      j->ask[j->nask].loop = (int)(l - loops); j->ask[j->nask].id = l->id; j->ask[j->nask].is = 0;
+      lv_keep_path(&LOOPS, l->name, end, j->ask[j->nask].file, sizeof j->ask->file);
+      j->nask++;
+    }
+    if (j->nask) { if (loop_thread(0)) { j->what = LJ_THERE; j->loop = -1; j->stop = 0; loop_begin(j); } return; }
+  }
   for (int k = 0; k < n; k++) {
     Loop *l = in[k];
     if (l->what != LOOP_NEW || l->job) continue;
@@ -593,7 +634,8 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
   }
 }
 // What a page has in sight as it's drawn: its video cards, the chosen one first, then `next` more that come after them.
-// rowh: how high its rows are meant to be. still: nothing moves the page, and nothing else is waited for; 2 more: its stills are all there
+// rowh: how high its rows are meant to be. still: nothing moves the page, and nothing else is waited for; 2 more: its stills are
+// all there; 4 more (the Browser's): those in sight are on their way at least, and the page isn't flung
 static void loops_seen(int kind, const LoopSeen *c, int n, int next, float rowh, int still) {
   if (eco_on || lean()) n = next = 0;
   if (cfg.oneprev) next = 0;
@@ -605,8 +647,8 @@ static void loops_seen(int kind, const LoopSeen *c, int n, int next, float rowh,
 // Every frame, after it's drawn, whatever page it was
 static void loops_run(void) {
   static int quiet;
-  Loop *in[LOOP_SEEN];
-  int at[LOOP_SEEN], n = 0;
+  Loop *in[LOOP_SEEN + LOOP_NEXT];
+  int at[LOOP_SEEN + LOOP_NEXT], n = 0, all = 0; // (those in sight, and with the Browser's next ones)
   // (another page now; or since its cards were drawn, in this very frame, a new search was begun, an item deleted, the vault
   //  closed: what's noted is of a list that's gone)
   if (loop_now.frame != drawn_no || loop_now.list != loop_list(loop_now.kind)) loop_now.n = loop_now.next = loop_now.still = 0;
@@ -616,24 +658,26 @@ static void loops_run(void) {
   if (loop_now.frame == drawn_no && loop_now.kind != page) { if (page >= 0) loops_free(page); page = loop_now.kind; }
   there = loop_now.still & 2 ? there + 1 : 0;
   loops_vault();
-  for (int k = 0; k < loop_now.n; k++) {
+  for (int k = 0; k < loop_now.n + (loop_now.kind == 1 ? loop_now.next : 0); k++) {
     Loop *l = loop_want(loop_now.kind, &loop_now.c[k], loop_now.rowh);
     if (!l || l->seen == drawn_no) continue;
     l->seen = drawn_no; l->share = 0;
-    in[n] = l; at[n++] = loop_now.c[k].at;
+    in[all] = l; at[all++] = loop_now.c[k].at;
+    if (k < loop_now.n) n = all;
   }
   if (every(20)) slabs_look();
-  // (their shares: a leaf each, then a second one for each that has so many, and so on, as long as there are any)
+  // (their shares: a leaf each, then a second one for each in sight that has so many, and so on, as long as there are any)
   int left = slabs_more;
   for (int s = 0; s < SLABS; s++) left += slabs[s].all != NULL;
   left = (left > SLABS ? SLABS : left) * SLAB_N;
-  for (int c = 1, more = n > 0; more && left > 0; c++) {
+  for (int c = 1, more = all > 0; more && left > 0; c++) {
     more = 0;
-    for (int k = 0; k < n && left > 0; k++) if (loop_parts(in[k]) >= c) { in[k]->share = c; left--; more = 1; }
+    for (int k = 0; k < (c == 1 ? all : n) && left > 0; k++) if (loop_parts(in[k]) >= c) { in[k]->share = c; left--; more = 1; }
   }
   for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
-  if (n && there > 2) loop_read_next(in, at, n); // (the stills first: both come from the same memory card)
-  web_loops_run(in, at, loop_now.kind == 1 ? n : 0, quiet);
+  const int go = loop_now.kind == 1 && loop_now.still & 4;
+  if (n && (there > 2 || go)) loop_read_next(in, at, all); // (the stills first: both come from the same memory card)
+  web_loops_run(in, at, loop_now.kind == 1 ? n : 0, loop_now.kind == 1 ? all : 0, quiet, go);
   if (n && loop_now.kind == 0) loop_make_next(in, at, n, quiet);
 }
 

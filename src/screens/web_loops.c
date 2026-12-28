@@ -1,16 +1,21 @@
 // The Browser's videos moving on their cards. app/loops.c makes and shows them; here a little of each video is fetched for
 // that: the few seconds its site made for its own cards, where it names them (some hundred KB), else a part of the video
-// itself, no more of it than those pictures take (stream.h, `little`). First a second of each, the chosen card's before the
-// others', then down the page: they all move soon. Then the rest of each, from where its fetch had got to. Four at once: as
-// soon as something of one is here, its pictures are taken as they come. Nothing is fetched while a video is open, a
-// picture's looked at or something is being saved, nor begun while the page moves or waits for its stills. A loop that's
-// been made is read from the memory card from then on (not with an Untraceable vault: nothing that was browsed stays there).
+// itself, no more of it than those pictures take.
 //
-// Where a site tells a video's tags on its own page only, that page is read first: one that's never shown doesn't move,
-// and its still goes as well.
+// Two ways. The quick one (media/heads.h): the first KB of each, in memory, eight at a time, asked for as soon as the stills in
+// sight are on their way: the cards in sight get their first moment, then the next ones (they move when they're scrolled to),
+// then the rest of a site's own few seconds comes, and the whole preview is made from that. The other way, through a file on
+// the memory card (stream.h, `little`), four at once: the whole preview of a video whose site has no such few seconds, and
+// whatever the first way can't read. Nothing is fetched while a video is open, a picture's looked at or something is being
+// saved. A loop that's been made is read from the memory card from then on (not with an Untraceable vault: nothing that was
+// browsed stays there).
+//
+// Where a site tells a video's tags on its own page only, that page decides: it's read along with the first KB, nothing of the
+// video is shown before it's said that it may be, and one that's never shown doesn't move, and its still goes as well.
 enum { WG_N = 4, WG_QUIET = 8, WG_AWAY = 30 }; // (at once; so many frames nothing has moved; and so many out of sight)
 #define WG_CLIP (4ll << 20)  // (the most of a site's own few seconds, and of a video)
 #define WG_VIDEO (6ll << 20)
+enum { WG_HEAD = 100, HEAD_CLIP = 48 << 10, HEAD_VIDEO = 160 << 10, HEAD_MOST = 1500 << 10 }; // (a maker's fetch from there on: a head's place; the first KB, of a site's own few seconds and of a video; and the longest of those that's had in memory whole)
 enum { WG_NONE, WG_ASKED, WG_OVER };
 enum { WG_LET, WG_NEVER, WG_LATER, WG_FAILED }; // (how it ended: let go of; it's never shown; nothing came, for the moment; nothing comes)
 typedef struct {
@@ -34,7 +39,7 @@ static WebGet wget[WG_N] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_CON
 static pthread_mutex_t wget_mx = PTHREAD_MUTEX_INITIALIZER;
 // (those whose own page has been read, by name: that they're never shown; that they may be)
 typedef struct { uint64_t name[128]; int n; } WebNames;
-static WebNames wnever, wknown;
+static WebNames wnever, wknown, wspoilt; // (and those the quick way made nothing of)
 static int names_has(const WebNames *w, uint64_t name) { for (int k = 0; k < 128; k++) if (w->name[k] == name) return 1; return 0; }
 static void names_add(WebNames *w, uint64_t name) { if (!names_has(w, name)) { w->name[w->n] = name; w->n = (w->n + 1) & 127; } }
 
@@ -47,7 +52,10 @@ static void wget_stop(WebGet *g, int all) { // (any thread. all: not only what's
   pthread_cond_signal(&g->cv);
   pthread_mutex_unlock(&wget_mx);
 }
-static void web_gets_stop(void) { for (int k = 0; k < WG_N; k++) if (flag_get(wget[k].state) == WG_ASKED && !wget[k].gone) wget_stop(&wget[k], 1); }
+static void web_gets_stop(void) {
+  lv_heads_stop(2);
+  for (int k = 0; k < WG_N; k++) if (flag_get(wget[k].state) == WG_ASKED && !wget[k].gone) wget_stop(&wget[k], 1);
+}
 
 // ---------- its own thread ----------
 static int wget_find(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
@@ -90,7 +98,7 @@ static int wget_one(WebGet *g, LvHttp *h, int which) {
 }
 static void wget_run(WebGet *g, LvHttp *h) {
   g->r = WG_LET;
-  g->url[0] = g->why[0] = 0;
+  g->why[0] = 0;
   if (paged_kind(g->kind) && !g->known) {
     const char *err = NULL;
     const int st = page_video(h, g->p.page, g->url, sizeof g->url, &g->cancel, &err, &g->kind);
@@ -119,8 +127,23 @@ static void *wget_main(void *arg) {
   return NULL;
 }
 
+// ---------- the quick way's threads ----------
+static uint8_t head_own[LV_HEADS]; // (it's the video itself, not its site's few seconds)
+static int head_judge(int kind, const char *html, char *url, size_t cap) { // (what page_video says of it)
+  int nev = 0;
+  const int r = kind == BK_XV ? lv_xv_video(html, url, cap, &nev) : lv_kvs_video(html, url, cap, &nev);
+  return nev ? -2 : r == 0 ? 0 : -1;
+}
+static void *head_main(void *arg) { pin_to_core(1); lv_heads_main(NULL); return arg; }
+
 // ---------- the maker's thread (loops.c) ----------
 static LvVideo *web_loop_open(LoopJob *j) {
+  if (j->get >= WG_HEAD) {
+    j->grow = lv_head_grow(j->get - WG_HEAD);
+    LvVideo *v = lv_video_open_pictures("", NULL, j->grow, &j->stop);
+    if (v && head_own[j->get - WG_HEAD]) lv_video_file_size(v, &j->vw, &j->vh);
+    return v;
+  }
   WebGet *g = &wget[j->get];
   char path[200];
   for (int been = 0; !j->stop;) {
@@ -144,6 +167,7 @@ static LvVideo *web_loop_open(LoopJob *j) {
 // (it has its pictures, or there are no more: the Wi-Fi's free for the next once this one's closed (stream.h). Broken off
 //  after a second or two, they're shown and not kept: it's fetched again another time)
 static void web_loop_took(LoopJob *j) {
+  if (j->get >= WG_HEAD) { j->cut = j->n < 90 && !j->grow->done; return; }
   WebGet *g = &wget[j->get];
   const LvGrow *r = j->grow;
   const int st = flag_get(g->over) ? g->st : 0;
@@ -152,6 +176,13 @@ static void web_loop_took(LoopJob *j) {
   flag_set(g->gone, 1);
   if (g->over) pthread_cond_signal(&g->cv);
   pthread_mutex_unlock(&wget_mx);
+}
+
+static int web_loop_spoilt(LoopJob *j) {
+  if (j->get < WG_HEAD) return 0;
+  LOG("heads: %016llx: %s\n", (unsigned long long)j->name, j->why);
+  lv_head_spoilt(j->get - WG_HEAD);
+  return 1;
 }
 
 // ---------- the drawing thread ----------
@@ -171,6 +202,7 @@ static void web_unshow(int at) { // (its still goes, too)
   if (q) tray_drop(&web_tray, q);
   wstate[at] = 3;
 }
+static int web_site_of(const LvPost *p) { return p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site; }
 static int wget_ask(WebGet *g, const Loop *l, int at) {
   if (!g->on) {
     pthread_t th; pthread_attr_t as;
@@ -180,12 +212,13 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
     if (!g->on) return 0;
     pthread_detach(th);
   }
-  const int site = posts[at].site1 > 0 && posts[at].site1 <= LV_NSITES ? posts[at].site1 - 1 : job_q.site;
+  const int site = web_site_of(&posts[at]), head = lv_head_find(l->name);
   if (site == debrid_site()) return 0; // (nothing's put into an account for a preview)
   if (!post_copy(&posts[at], &g->p)) return 0;
   g->kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1;
   g->loop = (int)(l - loops); g->id = l->id; g->name = l->name;
   g->known = names_has(&wknown, l->name);
+  snprintf(g->url, sizeof g->url, "%s", head >= 0 && !g->p.clip ? lv_head_url(head) : ""); // (its page was read for its first moment)
   g->gone = g->cancel = g->has[0] = g->has[1] = g->over = g->st = 0;
   g->asked = frame_no;
   pthread_mutex_lock(&wget_mx);
@@ -194,12 +227,80 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
   pthread_mutex_unlock(&wget_mx);
   return 1;
 }
-// Every frame, whatever page it is: in[] are the loops of the n video cards in sight, at[] their posts, the chosen one first
-static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
+// Whether the quick way is this one's: what it's asked for, then
+static int head_for(const LvPost *p, uint64_t name, LvHeadWant *w) {
+  const int site = web_site_of(p), kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1, paged = paged_kind(kind);
+  // (nothing's put into an account for a preview; and one page of a video, not three: hmama_video)
+  if (kind == BK_DEBRID || kind == BK_HMAMA || kind < 0 || names_has(&wspoilt, name)) return 0;
+  if (!p->clip && (strcmp(p->ext, "mp4") || (!paged && (!p->file || strncmp(p->file, "http", 4))))) return 0;
+  if (paged && (!p->page || strncmp(p->page, "http", 4))) return 0;
+  *w = (LvHeadWant){.name = name, .page = p->page, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : p->file,
+                    .first = p->clip ? HEAD_CLIP : HEAD_VIDEO, .most = p->clip ? HEAD_MOST : 0};
+  return 1;
+}
+static unsigned head_at[LV_HEADS]; // (when each was last wanted)
+// The quick way: in[0..n) are the loops of the cards in sight, those up to `all` the next cards'. go: it may go on. How many
+// of them wait for their first moment to come that way
+static int web_heads_run(Loop **in, const int *at, int n, int all, int go) {
   LoopJob *const j = &lj[1];
+  const int by = j->state != LJ_NONE && j->get >= WG_HEAD ? j->get - WG_HEAD : -1; // (the one its pictures are being taken of)
+  lv_heads_stop(lv_video_any() ? 2 : go && online_now() && !saving && !save_inflight ? 0 : 1);
+  int best = -1, who = -1, rank = 999, lacking = 0, asked = 0, waits = 0;
+  for (int k = 0; k < all; k++) {
+    Loop *l = in[k];
+    const LvPost *p = &posts[at[k]];
+    LvHeadWant w;
+    int s = lv_head_find(l->name);
+    if (s >= 0 && lv_head_may(s) == LV_HEAD_NEVER) names_add(&wnever, l->name);
+    if (s >= 0 && lv_head_may(s) == LV_HEAD_MAY && p->page) names_add(&wknown, l->name);
+    if (names_has(&wnever, l->name)) { if (wstate[at[k]] != 3) web_unshow(at[k]); continue; }
+    const int brief = l->have < LOOP_LEAST;
+    if (s >= 0 && s == by && l->job) { head_at[s] = drawn_no; lacking += k < n && brief; waits += brief; continue; }
+    if (l->job || !l->share || l->what != LOOP_NOT || l->odd || !web_due(l, p, at[k]) || (k >= n && !brief)) continue;
+    if (!brief && !p->clip) continue; // (all of a video: the other way)
+    lacking += k < n && brief;
+    if (s < 0) {
+      if (!head_for(p, l->name, &w)) continue;
+      waits += brief;
+      if (!go || asked == 6 || !online_now() || !heap_room(16u << 20) || (s = lv_head_ask(&w, k)) < 0) continue;
+      head_own[s] = !p->clip;
+      asked++; // (some with each frame)
+    } else waits += brief;
+    const int ready = lv_head_ready(s);
+    if (lv_head_bad(s) || (!brief && ready && lv_head_long(s))) { names_add(&wspoilt, l->name); waits -= brief; continue; }
+    lv_head_wanted(s, k, k < n && p->clip);
+    head_at[s] = drawn_no;
+    if (lv_head_may(s) != LV_HEAD_MAY || !ready || (!brief && ready != 2)) continue;
+    // (the first moments of those in sight, all of the chosen one, the next ones' first moments, all of the others)
+    const int r = (brief ? k < n ? 0 : 200 : k ? 300 : 100) + k;
+    if (r < rank) { rank = r; best = s; who = k; }
+  }
+  for (int s = 0; s < LV_HEADS; s++) if (s != by && drawn_no - head_at[s] > 30) lv_head_drop(s);
+  if (by >= 0 && flag_get(j->state) == LJ_ASKED && !j->stop) {
+    const Loop *l = &loops[j->loop];
+    // (out of sight, or one that has nothing yet waits for the rest of one that moves already: from the start again later, it's all in memory)
+    if (flag_get(j->have) * 2 < l->guess && ((drawn_no - l->seen > 30 && j->what != LJ_FIRST) || (j->what == LJ_MAKE && rank < 100))) j->stop = 1;
+  }
+  if (best < 0 || !go || j->state != LJ_NONE || lv_video_any() || !heap_room(12u << 20)) return waits;
+  Loop *l = in[who];
+  if (leaf_for(l, 0) == LEAF_SOON) return waits;
+  const int brief = l->have < LOOP_LEAST, whole = lv_head_ready(best) == 2 && who < n && (!brief || lacking < 2 || l->guess <= 2 * LOOP_FIRST);
+  loop_ask(1, whole ? LJ_MAKE : LJ_FIRST, l, at[who], l->cw, l->ch, WG_HEAD + best);
+  return waits;
+}
+static int web_quick(const Loop *l, const LvPost *p) { // (what this one lacks comes that way)
+  LvHeadWant w;
+  return l->what == LOOP_NOT && (l->have < LOOP_LEAST || p->clip) && head_for(p, l->name, &w);
+}
+// Every frame, whatever page it is: in[] are the loops of the n video cards in sight, at[] their posts, the chosen one first,
+// and up to `all` those of the next cards
+static void web_loops_run(Loop **in, const int *at, int n, int all, int quiet, int go) {
+  LoopJob *const j = &lj[1];
+  const int waits = web_heads_run(in, at, n, all, go);
   static int plain; // (what was fetched for them lies on the card: with an Untraceable vault it goes once they've all been made)
   int busy = 0, lacking = 0;
-  for (int k = 0; k < n; k++) {
+  for (int k = 0; k < all; k++) {
+    if (k >= n && at[k] < at[0]) continue; // (above those in sight: nothing they stand on changes)
     if (wstate[at[k]] != 3 && names_has(&wnever, in[k]->name)) web_unshow(at[k]);
     LvPost *p = &posts[at[k]];
     if (in[k]->odd) { // (upright, and its card isn't, or the other way: the card first)
@@ -213,7 +314,7 @@ static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
       p->own_w = (short)in[k]->vw; p->own_h = (short)in[k]->vh; p->told = now_at();
       pthread_mutex_unlock(&wmx);
     }
-    lacking += in[k]->have < LOOP_LEAST && in[k]->what != LOOP_KEPT && (in[k]->job || web_due(in[k], &posts[at[k]], at[k]));
+    lacking += k < n && in[k]->have < LOOP_LEAST && in[k]->what != LOOP_KEPT && (in[k]->job || web_due(in[k], &posts[at[k]], at[k]));
   }
   for (int k = 0; k < WG_N; k++) {
     WebGet *g = &wget[k];
@@ -257,14 +358,14 @@ static void web_loops_run(Loop **in, const int *at, int n, int quiet) {
       if (loop_ask(1, first ? LJ_FIRST : LJ_MAKE, l, at[who], l->cw, l->ch, best)) wget[best].made = frame_no;
     }
   }
-  if (!online_now() || saving || save_inflight || !heap_room(16u << 20)) return;
+  if (waits || !online_now() || saving || save_inflight || !heap_room(16u << 20)) return; // (first moments first)
   for (int k = 0; k < WG_N; k++) {
     int best = -1, rank = 9;
     if (wget[k].state != WG_NONE) continue;
     for (int q = 0; q < n; q++) {
       const Loop *l = in[q];
       if (l->what == LOOP_NEW) return; // (what's kept first)
-      if (!web_due(l, &posts[at[q]], at[q])) continue;
+      if (!web_due(l, &posts[at[q]], at[q]) || web_quick(l, &posts[at[q]])) continue;
       int been = 0;
       for (int o = 0; o < WG_N; o++) been |= wget[o].state != WG_NONE && wget[o].id == l->id;
       const int r = web_heavy(l, &posts[at[q]]) + (l->what == LOOP_BAD ? 4 : 2 * (l->have >= LOOP_LEAST));

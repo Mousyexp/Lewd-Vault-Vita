@@ -2318,7 +2318,7 @@ static void pics_close(LvVideo *v) {
 }
 // (the file, and its header read by FFmpeg)
 static int file_open(LvVideo *v) {
-  if (v->grow) { v->gfd = sceIoOpen(v->path, SCE_O_RDONLY, 0); if (v->gfd < 0) return -1; } // (still downloading: read as it comes)
+  if (v->grow) { if (v->path[0] && (v->gfd = sceIoOpen(v->path, SCE_O_RDONLY, 0)) < 0) return -1; } // (still downloading: read as it comes. No path: it's in memory, heads.h)
   else if (lv_open_direct(&v->lf, v->path, v->has_key ? v->key : NULL) != 0) return -1; // (FFmpeg reads 32-64 KB at a time, buffered itself)
   uint8_t *iobuf = av_malloc(64 * 1024);
   v->io_pos = 0;

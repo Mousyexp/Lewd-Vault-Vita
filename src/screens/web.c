@@ -1124,6 +1124,9 @@ static void *web_spawn(void *arg) {
   np_start(&web_pics);
   onw.there = pthread_create(&t, &at, onw_main, NULL) == 0;
   if (pthread_create(&t, &at, sample_main, NULL) != 0) LOG("the sample thread didn't start\n");
+  lv_heads_judge = head_judge; lv_heads_memory = heap_room;
+  pthread_attr_setstacksize(&at, 192 * 1024);
+  for (int k = 0; k < 2; k++) if (pthread_create(&t, &at, head_main, NULL) != 0) LOG("a thread for the previews didn't start\n");
   return NULL;
 }
 static void web_start(void) {
@@ -3977,7 +3980,7 @@ static void draw_web(void) {
   float fr_x = -9, fr_y = 0, fr_w = 0, fr_h = 0;
   int better[48], nb = 0; // (those whose picture was made for another size of card, after those with none)
   int small[24], ns = 0, bare = 0; // (those whose preview's too small for their card and could be had larger; those with none yet)
-  LoopSeen seen[LOOP_SEEN]; int nseen = 0; // (the videos in sight)
+  LoopSeen seen[LOOP_SEEN + LOOP_NEXT]; int nseen = 0; // (the videos in sight, then the next ones)
   static Cards cards; static unsigned cards_gen;
   const int anew = cards_gen != (unsigned)wgen; // (another search: what was there goes, and what's found comes in, one after another)
   cards_gen = wgen;
@@ -4088,8 +4091,15 @@ static void draw_web(void) {
     // (the videos in sight move once it has all of that, the chosen one first)
     for (int k = 1; k < nseen; k++) if (seen[k].at == wsel) { const LoopSeen s = seen[k]; memmove(seen + 1, seen, (size_t)k * sizeof *seen); seen[0] = s; }
     lv_stream_rest(flinging || bare || nwwant > 0);
-    loops_seen(1, seen, nseen, 0, (float)WSIZE_H[cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1],
-      (bare || nwwant ? 0 : 2) | (!in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE && !bare && !nwwant && !wloading));
+    // (and the next ones the way it's going get their first moment, once those in sight have it)
+    int nnext = 0, unasked = 0;
+    const int back = wscroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2);
+    for (int k = back ? first - 1 : last, m = 0; k >= 0 && k < nposts && k < wgrid.n && m < 40 && nnext < LOOP_NEXT; k += back ? -1 : 1, m++)
+      if (lv_post_is_video(&posts[k]) && wstate[k] != 3) seen[nseen + nnext++] = (LoopSeen){web_key(k), k};
+    for (int j = 0; j < nwwant && j < 48; j++) unasked |= wwant[j] >= first && wwant[j] < last; // (a still in sight that nobody has asked for yet)
+    const int clear = !sheet_open && !qm_open && !dlp_open && !own_open && !bs_live && wfly.phase == FLY_NONE;
+    loops_seen(1, seen, nseen, nnext, (float)WSIZE_H[cfg.wsize >= 1 && cfg.wsize <= 3 ? cfg.wsize - 1 : 1],
+      (bare || nwwant ? 0 : 2) | (clear && !flinging && !unasked ? 4 : 0) | (clear && !in.touching && fabsf(wscroll_v) < 0.5f && !whold.on && !wglide.on && !bare && !nwwant && !wloading));
     // the next page, before the end is reached
     if (last + (last - first + 1) * 2 + 12 >= nposts) web_more(); // (two screens before the end: rarely a wait at the bottom)
   }

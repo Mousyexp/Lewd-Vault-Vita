@@ -688,6 +688,40 @@ static void t_pictures_grow(void) {
   }
   lv_video_pool_trim();
 }
+// (from memory, without a file: no path, and its first bytes are all there ever is of it (media/heads.h). As many pictures as those
+//  hold, in turn, and then it's over: nothing's waited for)
+static struct { LvGrow g; uint8_t *b; } mem_now;
+static int mem_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
+  CHECK(fd < 0, "read through a file");
+  if (pos >= g->have) return 0;
+  if (n > g->have - pos) n = (int)(g->have - pos);
+  memcpy(b, mem_now.b + pos, (size_t)n);
+  return n;
+}
+static void mem_wait(LvGrow *g, int64_t pos, int ms) { sleep_us(ms * 1000); if (pos > g->have) g->failed = 1; }
+static void t_pictures_memory(void) {
+  static uint8_t cell[SMALL_MOST];
+  static const char *const name[] = {"a.mov", "vp9.mkv"};
+  for (int m = 0; m < 2; m++) for (int part = 0; part < 2; part++) {
+    size_t n;
+    mem_now.b = lv_read_all(media(name[m]), NULL, &n);
+    mem_now.g = (LvGrow){.whole = 1, .lead = -1, .later = -1, .total = (int64_t)n, .have = part ? (int64_t)n / 3 : (int64_t)n, .done = !part, .failed = part, .read = mem_read, .wait = mem_wait, .wake = dl_wake, .jump = dl_jump, .reach = dl_reach, .here = dl_here};
+    volatile int stop = 0;
+    const int64_t t0 = vtime;
+    LvVideo *v = lv_video_open_pictures("", NULL, &mem_now.g, &stop);
+    CHECK(v != NULL, "%s didn't open from memory", name[m]);
+    int k = 0, last = -1, odd = 0, r = 0;
+    int64_t at = 0;
+    while (v && k < 400 && vtime - t0 < 20000000 && (r = lv_video_next(v, 100, &at)) >= 0) if (r) { const int num = took_small(v, cell); odd += num != last + 1; last = num; k++; }
+    if (part) CHECK(k > 24 && k < 300 && r < 0 && odd <= 2, "%s: %d pictures of a third (%d), %d not in turn", name[m], k, r, odd);
+    else CHECK(k >= 350 && !odd, "%s: %d pictures (%d), %d not in turn", name[m], k, r, odd);
+    if (v) lv_video_close(v);
+    sleep_us(300000);
+    CHECK(!mem_now.g.held && !lv_video_any(), "%s: still held", name[m]);
+    free(mem_now.b);
+  }
+  lv_video_pool_trim();
+}
 static void t_many_refs(void) { // (its pictures look back at up to nine: the hardware's told, and has the memory)
   if (!open_it("refs9.mov", 30, 0)) return;
   CHECK(hw.refs == 9, "the hardware was told %d", hw.refs);
@@ -1628,7 +1662,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
