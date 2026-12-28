@@ -359,9 +359,12 @@ static void draw_clean(void) {
     if (cl_pill(CL_KEEP, 568, 156, "\u21e8", "check", "Keep", good, r)) decided = 0;
     { GROUP(0, 0, 1, 0, 0, 0.35f + 0.65f * on_off(key_of(47, 4, 7), cl_nhist > 0)); undo = cl_pill(CL_UNDO, 24, 122, "\u25b3", NULL, "Undo", TEXT, 0) && cl_nhist; }
     back = cl_pill(CL_DONE, W - 24 - 122, 122, "\u25cb", NULL, "Finish", TEXT, 0);
-    if (in.pressed & SCE_CTRL_LEFT) decided = 1;
-    else if (in.pressed & SCE_CTRL_RIGHT) decided = 0;
-    else if (in.pressed & SCE_CTRL_UP) decided = 2;
+    { // (one push, one item: the D-pad and the stick held press again elsewhere, and here that let go of three at once)
+      static int spent;
+      if (!(in.now & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP)) && fabsf(in.lx) < 0.35f && fabsf(in.ly) < 0.35f) spent = 0;
+      const int by_pad = spent ? -1 : in.pressed & SCE_CTRL_LEFT ? 1 : in.pressed & SCE_CTRL_RIGHT ? 0 : in.pressed & SCE_CTRL_UP ? 2 : -1;
+      if (by_pad >= 0) { decided = by_pad; spent = 1; }
+    }
     undo |= (in.pressed & SCE_CTRL_TRIANGLE) != 0; back |= (in.pressed & SCE_CTRL_CIRCLE) != 0;
     if (decided >= 0) { clean_next(decided); undo = back = 0; }
   }
