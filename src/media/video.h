@@ -86,6 +86,7 @@ const struct LvTween *lv_video_between(const LvVideo *v, double *at, vita2d_text
 extern volatile int64_t lv_video_vsync_us; // (main(): when the last vertical blank was waited for; frames are timed by it, not by when drawing got to them)
 int lv_video_width(const LvVideo *v);
 int lv_video_height(const LvVideo *v);
+int lv_video_turned(const LvVideo *v); // (its file says it's to be shown turned a quarter, as a phone held upright writes it: 1 clockwise, -1 the other way. Its width and height are those of what lies in the file)
 int lv_video_file_size(const LvVideo *v, int *w, int *h); // (its pictures' size in its file, whatever they're shown as. 0: not known: it's a lighter copy made of it that plays)
 uint64_t lv_video_pos(const LvVideo *v);      // ms (during a seek: where it goes)
 int64_t lv_video_bar(LvVideo *v);             // ms, for the bar: the same, but during a seek the very place asked for, until it's there (the drawing thread's)

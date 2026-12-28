@@ -926,8 +926,8 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     // (its address has run out, by now or while it came: read again from its page, and on from there)
     if (g->have > from + 64 * 1024) k = now = 0;
     if (!now) { pthread_mutex_lock(&mx); set(&q->url, NULL); pthread_mutex_unlock(&mx); continue; }
-    if (gone && !from && !gave && w->other && w->other(url, alt, sizeof alt) == 0) {
-      gave = 1;
+    if (gone && !from && gave < 2 && w->other && w->other(url, alt, sizeof alt) == 0) {
+      gave++; // (a smaller one, and one smaller yet)
       pthread_mutex_lock(&mx); set(&q->url, copy(alt)); q->url_at = now_us(); pthread_mutex_unlock(&mx);
       continue;
     }

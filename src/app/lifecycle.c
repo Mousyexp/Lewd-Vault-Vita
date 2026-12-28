@@ -34,6 +34,7 @@ static void library_grew(int before) {
   for (int i = before; i <= vault.n; i++) { tstate[i] = 0; slot_of[i] = -1; tsize_h[i] = 0; tfine[i] = 0; }
   item_keys(before);
   pthread_mutex_unlock(&mx);
+  for (int i = before; i < vault.n; i++) loop_newcomer(i); // (their moving previews are made now, not when they're first seen)
   if (picked) memset(picked + before, 0, vault.n + 1 - before);
   // (filtered and sorted again once at the next frame, not for each item: a chapter or a Wi-Fi
   //  batch adds dozens in a row)

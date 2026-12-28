@@ -124,7 +124,7 @@ static const char WF_PAGE[] =
   "<p class=\"lead\" style=\"margin-top:8px\">Debrid is off until its key is here: with it, Episodes also looks among torrents and plays them through your account. The key is on torbox.app under Settings, or at real-debrid.com/apitoken. It's kept on the Vita's memory card only. Save an empty box to remove it.</p>\n"
   "<div id=\"dkey\"></div></details></section>\n"
   "<section class=\"card\"><details><summary>Video conversion keys</summary>\n"
-  "<p class=\"lead\" style=\"margin-top:8px\">Offline copies of big videos are made 480p by a conversion service, with your own API key. It's kept on the Vita's memory card only; the service sees the video's address. Used in this order when Settings › Video conversion is on.</p>\n"
+  "<p class=\"lead\" style=\"margin-top:8px\">Offline copies of videos over 720p are made the Vita's size by a conversion service, with your own API key. It's kept on the Vita's memory card only; the service sees the video's address. Used in this order when Settings › Video conversion is on.</p>\n"
   "<div id=\"keys\"></div></details></section>\n"
   "</main>\n"
   "<div id=\"gone\"><div><h2>The Vita stopped answering</h2><p class=\"lead\">Open Wi-Fi Transfer on the Vita again, then reload this page.</p><button class=\"btn\" onclick=\"location.reload()\">Reload</button></div></div>\n"

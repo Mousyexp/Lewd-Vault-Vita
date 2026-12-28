@@ -16,7 +16,7 @@ static struct {
   int lmode;             // the Library's mode: 0 everything, 1 pictures, 2 clips, 3 comics, 4 episodes (library_tools.c)
   int theme, bgstyle;    // the accent (0: the vault's own, else THEMES[theme - 1]) and the background (BGS)
   int sndpack;           // the interface sounds: SND_PACKS
-  int conv;              // offline copies made 480p by a conversion service: 0 off (as it starts), 1 on
+  int conv;              // offline copies made the Vita's size by a conversion service: 0 off (as it starts), 1 on
   int acc_h, acc_s, acc_v; // the custom accent (theme 11): hue 0-359, saturation and value 0-100
   int onboarded;           // the three cards of the first start seen (an install from before them: yes)
   // reading comics (reader.c): pages or a strip, landscape or portrait, the page turn, the direction,

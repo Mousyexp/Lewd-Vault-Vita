@@ -3065,6 +3065,17 @@ vita2d_texture *lv_video_frame(LvVideo *v) {
 }
 int lv_video_width(const LvVideo *v) { return v ? (v->sw && v->rgb ? v->pix_w : v->w) : 0; }
 int lv_video_height(const LvVideo *v) { return v ? (v->sw && v->rgb ? v->pix_h : v->h) : 0; }
+int lv_video_turned(const LvVideo *v) {
+  if (!v || !v->fmt || v->vs < 0) return 0;
+  const AVStream *st = v->fmt->streams[v->vs];
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 102)
+  const AVPacketSideData *s = av_packet_side_data_get(st->codecpar->coded_side_data, st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+  const int32_t *m = s && s->size >= 36 ? (const int32_t *)s->data : NULL;
+#else
+  const int32_t *m = (const int32_t *)av_stream_get_side_data(st, AV_PKT_DATA_DISPLAYMATRIX, NULL);
+#endif
+  return !m || abs(m[1]) <= abs(m[0]) ? 0 : m[1] > 0 ? 1 : -1;
+}
 int lv_video_file_size(const LvVideo *v, int *w, int *h) {
   if (!v || v->was[0] || v->w <= 0 || v->h <= 0) return 0;
   *w = v->w; *h = v->h;

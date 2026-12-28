@@ -22,7 +22,7 @@ int main(void) {
     json_free(&j);
     CHECK(strstr(body, "x.mp4?a=\\\"b\\\"") != NULL, "%s: the address escaped", lv_conv_name(s));
     CHECK(strstr(hdr[0], "KEY") && !strncmp(url, "https://", 8), "%s: key and address", lv_conv_name(s));
-    CHECK(strstr(body, "854") && strstr(body, "480"), "%s: 480p asked for", lv_conv_name(s));
+    CHECK(strstr(body, "960") && !strstr(body, "854") && strstr(body, "20"), "%s: as big as the screen, and sharp", lv_conv_name(s));
   }
   size_t n;
   char id[100], out[600];

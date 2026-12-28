@@ -31,6 +31,7 @@ typedef struct {
   unsigned asked, made; // (when; and when its maker began)
   LvPost p;
   char url[1200];      // (its address, just read from its page)
+  char small[700];     // (its smaller copy, for these pictures only: kept by this name, not by the one it's watched by. "": there's none)
   char why[96];
   int on;
   pthread_cond_t cv;
@@ -44,7 +45,7 @@ static int names_has(const WebNames *w, uint64_t name) { for (int k = 0; k < 128
 static void names_add(WebNames *w, uint64_t name) { if (!names_has(w, name)) { w->name[w->n] = name; w->n = (w->n + 1) & 127; } }
 
 static int wget_now(const WebGet *g) { return flag_get(g->has[1]) ? 2 : flag_get(g->has[0]); } // (1 its site's few seconds, 2 the video itself, 0 nothing yet)
-static const char *wget_key(const WebGet *g, int which) { return which == 1 ? g->p.clip : wres_key(&g->p); }
+static const char *wget_key(const WebGet *g, int which) { return which == 1 ? g->p.clip : g->small[0] ? g->small : wres_key(&g->p); }
 static void wget_stop(WebGet *g, int all) { // (any thread. all: not only what's coming now)
   pthread_mutex_lock(&wget_mx);
   if (all) flag_set(g->gone, 1);
@@ -58,9 +59,20 @@ static void web_gets_stop(void) {
 }
 
 // ---------- its own thread ----------
+// (as page_video, but the smallest of its files: a card's pictures are a fifth of the screen high at most, and it's a
+//  third of the 720p one's size)
+static int page_few(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, int kind) {
+  uint8_t *b = NULL;
+  size_t n = 0;
+  if (kind != BK_KVS && kind != BK_HMOON) return page_video(h, page, url, cap, cancel, err, &kind);
+  const int r = lv_http_get(h, page, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b ? head_judge(kind, (char *)b, url, cap, NULL) : -1;
+  if (r && b && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
+  free(b);
+  return r;
+}
 static int wget_find(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   WebGet *g = u;
-  if (!g->url[0]) return page_video(h, page, url, cap, cancel, err, &g->kind);
+  if (!g->url[0]) return page_few(h, page, url, cap, cancel, err, g->kind);
   snprintf(url, cap, "%s", g->url);
   g->url[0] = 0;
   return 0;
@@ -77,7 +89,10 @@ static int wget_one(WebGet *g, LvHttp *h, int which) {
   pthread_mutex_unlock(&wget_mx);
   if (g->gone) return 0;
   if (which == 1) { w.key = w.file = g->p.clip; w.find = NULL; w.other = NULL; w.ext = "mp4"; }
-  else if (w.find) { w.find = wget_find; w.u = g; }
+  else {
+    w.key = wget_key(g, 2);
+    if (w.find) { w.find = wget_find; w.u = g; } else if (g->small[0]) w.file = g->small;
+  }
   w.little = which == 1 ? WG_CLIP : WG_VIDEO;
   w.taken = &g->has[which - 1]; w.enough = &g->gone;
   g->st = lv_stream_get(h, &w, &g->cancel, NULL, &slot, &err);
@@ -101,7 +116,7 @@ static void wget_run(WebGet *g, LvHttp *h) {
   g->why[0] = 0;
   if (paged_kind(g->kind) && !g->known) {
     const char *err = NULL;
-    const int st = page_video(h, g->p.page, g->url, sizeof g->url, &g->cancel, &err, &g->kind);
+    const int st = page_few(h, g->p.page, g->url, sizeof g->url, &g->cancel, &err, g->kind);
     if (st) g->url[0] = 0;
     if (st == -2) { g->r = WG_NEVER; return; }
     if (st && g->gone) return;
@@ -129,19 +144,25 @@ static void *wget_main(void *arg) {
 
 // ---------- the quick way's threads ----------
 static uint8_t head_own[LV_HEADS]; // (it's the video itself, not its site's few seconds)
-static int head_judge(int kind, const char *html, char *url, size_t cap) { // (what page_video says of it)
+static int head_judge(int kind, const char *html, char *url, size_t cap, int *size) { // (what page_video says of it, its smallest file)
   int nev = 0;
-  const int r = kind == BK_XV ? lv_xv_video(html, url, cap, &nev) : lv_kvs_video(html, url, cap, &nev);
+  const int r = kind == BK_XV ? lv_xv_video(html, url, cap, &nev) : lv_kvs_video_of(html, url, cap, &nev, 1);
+  if (r == 0 && size && !lv_page_size(html, &size[0], &size[1])) size[0] = size[1] = 0;
   return nev ? -2 : r == 0 ? 0 : -1;
 }
 static void *head_main(void *arg) { pin_to_core(1); lv_heads_main(NULL); return arg; }
 
 // ---------- the maker's thread (loops.c) ----------
+// (an upright video whose site's few seconds of it lie down: those are its middle, cut out of it: Rule34Video, four of five.
+//  On its card that was a piece of a piece, twice as large as the still: the video itself is taken, then)
+static int clip_cuts(const LoopJob *j, const LvVideo *v) { return !j->loose && j->cw * 11 < j->ch * 10 && lv_video_width(v) * 10 > lv_video_height(v) * 11; }
+static void true_size(LoopJob *j, const LvVideo *v) { if (!lv_video_file_size(v, &j->vw, &j->vh)) { j->vw = lv_video_width(v); j->vh = lv_video_height(v); } }
 static LvVideo *web_loop_open(LoopJob *j) {
   if (j->get >= WG_HEAD) {
     j->grow = lv_head_grow(j->get - WG_HEAD);
     LvVideo *v = lv_video_open_pictures("", NULL, j->grow, &j->stop);
-    if (v && head_own[j->get - WG_HEAD]) lv_video_file_size(v, &j->vw, &j->vh);
+    if (v && head_own[j->get - WG_HEAD]) true_size(j, v);
+    else if (v && clip_cuts(j, v)) { lv_video_close(v); j->odd = 3; j->why = "its site's few seconds are a piece of it"; return NULL; }
     return v;
   }
   WebGet *g = &wget[j->get];
@@ -152,7 +173,8 @@ static LvVideo *web_loop_open(LoopJob *j) {
     if (r) {
       j->grow = r;
       LvVideo *v = lv_video_open_pictures(path, NULL, r, &j->stop);
-      if (v && w == 2) lv_video_file_size(v, &j->vw, &j->vh);
+      if (v && w == 2) true_size(j, v);
+      else if (v && clip_cuts(j, v)) { lv_video_close(v); v = NULL; }
       if (v) return v;
       been = w;
       if (w == 2 || j->stop) break;
@@ -180,6 +202,7 @@ static void web_loop_took(LoopJob *j) {
 
 static int web_loop_spoilt(LoopJob *j) {
   if (j->get < WG_HEAD) return 0;
+  if (j->odd == 3) return 1; // (nothing's wrong with that way: the video itself, by it)
   LOG("heads: %016llx: %s\n", (unsigned long long)j->name, j->why);
   lv_head_spoilt(j->get - WG_HEAD);
   return 1;
@@ -219,6 +242,9 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
   g->loop = (int)(l - loops); g->id = l->id; g->name = l->name;
   g->known = names_has(&wknown, l->name);
   snprintf(g->url, sizeof g->url, "%s", head >= 0 && !g->p.clip ? lv_head_url(head) : ""); // (its page was read for its first moment)
+  g->small[0] = 0; // (HentaiCity's 480p; and what's read from its page: page_few)
+  if (g->kind == BK_KVS || g->kind == BK_HMOON) snprintf(g->small, sizeof g->small, "few:%s", wres_key(&g->p));
+  else if (lv_video_few(g->p.file, g->small, sizeof g->small)) g->small[0] = 0;
   g->gone = g->cancel = g->has[0] = g->has[1] = g->over = g->st = 0;
   g->asked = frame_no;
   pthread_mutex_lock(&wget_mx);
@@ -234,11 +260,19 @@ static int head_for(const LvPost *p, uint64_t name, LvHeadWant *w) {
   if (kind == BK_DEBRID || kind == BK_HMAMA || kind < 0 || names_has(&wspoilt, name)) return 0;
   if (!p->clip && (strcmp(p->ext, "mp4") || (!paged && (!p->file || strncmp(p->file, "http", 4))))) return 0;
   if (paged && (!p->page || strncmp(p->page, "http", 4))) return 0;
-  *w = (LvHeadWant){.name = name, .page = p->page, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : p->file,
+  static char few[700];
+  const char *const file = lv_video_few(p->file, few, sizeof few) == 0 ? few : p->file;
+  *w = (LvHeadWant){.name = name, .page = p->page, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : file,
                     .first = p->clip ? HEAD_CLIP : HEAD_VIDEO, .most = p->clip ? HEAD_MOST : 0};
   return 1;
 }
 static unsigned head_at[LV_HEADS]; // (when each was last wanted)
+static void web_clip_let(LvPost *p) { // (its site's few seconds of it aren't for its card: the video itself is, everywhere here)
+  pthread_mutex_lock(&wmx);
+  free(p->clip); p->clip = NULL;
+  pthread_mutex_unlock(&wmx);
+}
+static int web_upright(const LvPost *p) { return p->guess != 1 && p->width > 0 && p->width * 11 < p->height * 10; }
 // The quick way: in[0..n) are the loops of the cards in sight, those up to `all` the next cards'. go: it may go on. How many
 // of them wait for their first moment to come that way
 static int web_heads_run(Loop **in, const int *at, int n, int all, int go) {
@@ -249,9 +283,12 @@ static int web_heads_run(Loop **in, const int *at, int n, int all, int go) {
   int best = -1, who = -1, rank = 999, lacking = 0, asked = 0, waits = 0;
   for (int k = 0; k < all; k++) {
     Loop *l = in[k];
-    const LvPost *p = &posts[at[k]];
+    LvPost *p = &posts[at[k]];
     LvHeadWant w;
-    int s = lv_head_find(l->name);
+    int s = lv_head_find(l->name), pw = 0, ph = 0;
+    if (s >= 0 && p->guess && lv_head_size(s, &pw, &ph)) post_sized(at[k], pw, ph, 0); // (its page says how big it is)
+    if (p->clip && !l->job && web_upright(p)) { const int site = web_site_of(p), kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1; if (kind == BK_KVS || kind == BK_HMOON) web_clip_let(p); }
+    if (s >= 0 && s != by && !p->clip && !head_own[s]) { lv_head_drop(s); continue; } // (its site's few seconds: not wanted any more)
     if (s >= 0 && lv_head_may(s) == LV_HEAD_NEVER) names_add(&wnever, l->name);
     if (s >= 0 && lv_head_may(s) == LV_HEAD_MAY && p->page) names_add(&wknown, l->name);
     if (names_has(&wnever, l->name)) { if (wstate[at[k]] != 3) web_unshow(at[k]); continue; }
@@ -282,6 +319,7 @@ static int web_heads_run(Loop **in, const int *at, int n, int all, int go) {
     // (out of sight, or one that has nothing yet waits for the rest of one that moves already: from the start again later, it's all in memory)
     if (flag_get(j->have) * 2 < l->guess && ((drawn_no - l->seen > 30 && j->what != LJ_FIRST) || (j->what == LJ_MAKE && rank < 100))) j->stop = 1;
   }
+  if (best >= 0 && go && j->state == LJ_ASKED && j->loop < 0) j->stop = 1; // (it's at one that was saved: that waits, what's in sight is first)
   if (best < 0 || !go || j->state != LJ_NONE || lv_video_any() || !heap_room(12u << 20)) return waits;
   Loop *l = in[who];
   if (leaf_for(l, 0) == LEAF_SOON) return waits;
@@ -304,6 +342,7 @@ static void web_loops_run(Loop **in, const int *at, int n, int all, int quiet, i
     if (k >= n && at[k] < at[0]) continue; // (above those in sight: nothing they stand on changes)
     if (wstate[at[k]] != 3 && names_has(&wnever, in[k]->name)) web_unshow(at[k]);
     LvPost *p = &posts[at[k]];
+    if (in[k]->odd == 3) { web_clip_let(p); in[k]->odd = 0; continue; }
     if (in[k]->odd) { // (upright, and its card isn't, or the other way: the card first)
       post_sized(at[k], in[k]->vw, in[k]->vh, in[k]->odd == 1 ? 0 : 2);
       in[k]->odd = 0;

@@ -110,8 +110,9 @@ int main(void) {
     t = slurp("tests/booru/hcity_episode.html", &n);
     LvPost q = {0};
     q.file = strdup("x");
-    CHECK(lv_item_check(&hy, &q, t) == 1 && !strcmp(q.file, "https://www.hentaicity.com/flv/0807/38331/mobile.mp4"), "hcity mp4 %s", q.file);
+    CHECK(lv_item_check(&hy, &q, t) == 1 && !strcmp(q.file, "https://www.hentaicity.com/flv/0807/38331/720p.mp4"), "hcity mp4 %s", q.file);
     char fb[600];
+    CHECK(lv_video_fallback(q.file, fb, sizeof fb) == 0 && !strcmp(fb, "https://www.hentaicity.com/flv/0807/38331/480p.mp4"), "hcity fallback %s", fb);
     CHECK(lv_video_fallback("https://www.hentaicity.com/flv/0807/38331/480p.mp4", fb, sizeof fb) == 0 && !strcmp(fb, "https://www.hentaicity.com/flv/0807/38331/mobile.mp4"), "hcity fallback %s", fb);
     char *bad = malloc(n + 100);
     snprintf(bad, n + 100, "<a href=\"https://www.hentaicity.com/tags/video/loli\">x</a>%s", t);
@@ -216,7 +217,7 @@ int main(void) {
       free(mt);
       mt = slurp("tests/booru/hmoon_video.html", &n);
       char mp4[1024]; int nev = 0;
-      CHECK(lv_kvs_video(mt, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "/get_file/") && !nev, "hm mp4 %s", mp4);
+      CHECK(lv_kvs_video(mt, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "/get_file/") && strstr(mp4, "_720p.mp4") && !nev, "hm mp4 %s", mp4);
       free(mt);
     }
     // (an address that was taken gets a digit more: the title says which episode it is)
@@ -289,7 +290,7 @@ int main(void) {
       CHECK(lv_hmama_embed(ht, eu, sizeof eu) == 0 && strstr(eu, "dt_embed=hls-mp4&p=") && !strchr(eu, '\\'), "hmama embed %s", eu);
       free(ht);
       ht = slurp("tests/booru/hmama_player.html", &n);
-      CHECK(lv_hmama_file(ht, eu, sizeof eu) == 0 && strstr(eu, "480p") && !strncmp(eu, "https://", 8) && !strchr(eu, '\\'), "hmama file %s", eu);
+      CHECK(lv_hmama_file(ht, eu, sizeof eu) == 0 && strstr(eu, "720p") && !strncmp(eu, "https://", 8) && !strchr(eu, '\\'), "hmama file %s", eu);
       free(ht);
     }
     // MioHentai: its posts as JSON (a search, Random further along); an episode's MP4
@@ -510,7 +511,12 @@ int main(void) {
     html = slurp("tests/booru/kvs_video.html", &n);
     char mp4[1024];
     int nev = 0;
-    CHECK(lv_kvs_video(html, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "_480p.mp4") && !nev, "kvs mp4 (480p) %s", mp4);
+    CHECK(lv_kvs_video(html, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "_720p.mp4") && !nev, "kvs mp4 (720p) %s", mp4);
+    CHECK(lv_kvs_video_of(html, mp4, sizeof mp4, &nev, 1) == 0 && (strstr(mp4, "_480p.mp4") || strstr(mp4, "_360")) && !nev, "kvs mp4 for its card %s", mp4);
+    int pw = 0, ph = 0;
+    CHECK(lv_page_size("<meta property=\"og:video:width\" content=\"1080\"/><meta property=\"og:video:height\" content=\"1920\"/>", &pw, &ph) && pw == 1080 && ph == 1920, "a page's size: %d x %d", pw, ph);
+    CHECK(!lv_page_size("<meta property=\"og:video:width\" content=\"\"/>", &pw, &ph) && !lv_page_size("", &pw, &ph), "a size nobody said");
+    CHECK(lv_video_few("https://a.b/flv/1/2/720p.mp4", mp4, sizeof mp4) == 0 && !strcmp(mp4, "https://a.b/flv/1/2/480p.mp4") && lv_video_few("https://a.b/1/480p.mp4", mp4, sizeof mp4) && lv_video_few(NULL, mp4, sizeof mp4), "its smaller copy");
     // a page tagged with one of the never-shown words: no video
     char *bad = malloc(n + 64);
     char *vt = strstr(html, "video_tags: '");

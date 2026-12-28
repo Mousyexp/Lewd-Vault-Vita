@@ -48,7 +48,7 @@ static void *keeper_main(void *arg) {
   (void)arg;
   sceKernelDelayThread(25 * 1000000); // (after the opening's own work)
   la_strip_gone();
-  int gone = lv_keep_trim(&READY, keeper_rest) + lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest) + lv_keep_trim(&LOOPS, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops5", 8, 0}, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops", 32, 0}, keeper_rest);
+  int gone = lv_keep_trim(&READY, keeper_rest) + lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest) + lv_keep_trim(&LOOPS, keeper_rest) + lv_keep_trim(&WLOOPS, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops5", 8, 0}, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops", 32, 0}, keeper_rest);
   (void)gone;
   cards_let_go(); shelves_trim();
   LOG("the copies kept: %d of the oldest let go\n", gone);

@@ -4,7 +4,7 @@
 static void shows_changed(void); // (shows.c)
 static float set_scroll;
 // The conversion services' keys (yours: ux0:data/LWDV00001/convert_keys.txt, "<service>\t<key>" a line;
-// never in the app or its sources). Used for offline copies made 480p elsewhere (web.c, conv_main).
+// never in the app or its sources). Used for offline copies made smaller elsewhere (web.c, conv_main).
 static char conv_keys[CV_N][2048];
 static int conv_loaded, conv_sel;
 static void conv_keys_load(void) {
@@ -152,6 +152,7 @@ static void *cache_clear_main(void *arg) {
   lv_card_empty(CARDS.dir, NULL, clear_rest);
   lv_card_empty(PREVIEWS.dir, NULL, clear_rest);
   lv_card_empty(LOOPS.dir, NULL, clear_rest);
+  lv_card_empty(WLOOPS.dir, NULL, clear_rest);
   lv_card_empty(READY.dir, NULL, clear_rest);
   lv_card_empty(DATA "/cache", "tints.txt", clear_rest); // (older versions')
   cache_clearing = 2; // (done: said on the screen's thread)
@@ -315,7 +316,7 @@ static void draw_settings(void) {
     {"Theme", vtheme, "The accent colour (\u2194): the vault's own, ten more, or your own"},
     {"Background", BGS[cfg.bgstyle].name, "\u2194: dark, black (OLED), midnight or plum"},
     {"Sound pack", SND_NAMES[cfg.sndpack], "The interface sounds (\u2194, a sound plays to hear them)"},
-    {"Video conversion", vconv, cfg.conv ? "Big booru videos made 480p by a service for offline (your key; it sees the address) \u00b7 \u2194 Off or which \u00b7 \u2715 key \u00b7 \u25a1 remove" : "Off: \u2194 to turn it on (big booru videos made 480p by a service, for offline)"},
+    {"Video conversion", vconv, cfg.conv ? "Booru videos over 720p made the Vita's size by a service for offline (your key; it sees the address) \u00b7 \u2194 Off or which \u00b7 \u2715 key \u00b7 \u25a1 remove" : "Off: \u2194 to turn it on (booru videos over 720p made the Vita's size by a service, for offline)"},
     {"Open another vault", "", "The vaults on the memory card"},
     {"Clear the thumbnail cache", "", "They're made again as you scroll"},
     {"Reading comics", cfg.cmode ? "Strip" : "Pages", "Pages or a strip, two pages side by side, portrait, page turns, direction, taps, the rear touchpad"},

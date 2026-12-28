@@ -4,6 +4,7 @@
 // First the rows a small one stands for go into one (and there two, four or eight neighbours into one, where it's more than
 // seven to a pixel); those are then weighed by how much of each it covers.
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #ifdef __ARM_NEON
@@ -277,4 +278,16 @@ static inline void lv_small(const LvWhole *s, const LvSmall *d, void *work) {
   const int x = s->wide ? 0 : 1, y = s->high ? 0 : 1; // (its colours: half of that, or all)
   small_plane(d->y, NULL, d->w, d->h, s->y, NULL, s->yp, s->w, s->h, fx, fy, k, k, s->slow, s->deep, z->taps[0], anew, rest);
   small_plane(d->u, d->v, d->w, d->h, s->u, s->v, s->cp, (s->w + x) >> x, (s->h + y) >> y, fx >> x, fy >> y, k >> x, k >> y, s->slow, s->deep, z->taps[1], anew, rest);
+}
+
+// One made of a video that's to be shown turned a quarter (way: 1 clockwise, -1 the other way), as wide as `to` is high: into `to`
+static inline void lv_small_turn(const LvSmall *lies, const LvSmall *to, int way) {
+  const uint8_t *const from[3] = {lies->y, lies->u, lies->v};
+  uint8_t *const at[3] = {to->y, to->u, to->v};
+  for (int k = 0; k < 3; k++) for (int q = 0; q < lies->h; q++) { // (a row of the one, a column of the other)
+    const uint8_t *s = from[k] + (size_t)q * (size_t)lies->w;
+    uint8_t *d = at[k] + (way > 0 ? to->w - 1 - q : q) + (way > 0 ? 0 : (size_t)(to->h - 1) * (size_t)to->w);
+    const ptrdiff_t next = way > 0 ? to->w : -to->w;
+    for (int p = 0; p < lies->w; p++, d += next) *d = s[p];
+  }
 }

@@ -22,7 +22,7 @@ typedef struct {
   volatile int rank, whole; // (below 0: nobody wants it)
   volatile int may, bad;
   uint64_t name;
-  int kind, read;
+  int kind, read, size[2];
   char *page, *file, *at;   // (at: where its address went on to)
   int64_t first, most, goal; // (goal: so much of it is to come for now)
   uint8_t *b; int64_t cap;
@@ -38,7 +38,7 @@ static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t work = PTHREAD_COND_INITIALIZER, more = PTHREAD_COND_INITIALIZER;
 static volatile int stopped;
 static int64_t held_all; // (bytes, of all of them)
-int (*lv_heads_judge)(int kind, const char *html, char *url, size_t cap);
+int (*lv_heads_judge)(int kind, const char *html, char *url, size_t cap, int *size);
 int (*lv_heads_memory)(size_t n);
 
 static int get(const volatile int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
@@ -160,13 +160,15 @@ static void broke(Head *h, const LvGot *g, const char *what) { // (under mx: onc
 }
 static void judged(Head *h, const LvGot *g) {
   char url[1200] = "";
-  const int r = g->st == 200 && g->b && lv_heads_judge ? lv_heads_judge(h->kind, (const char *)g->b, url, sizeof url) : -1;
+  int size[2] = {0, 0};
+  const int r = g->st == 200 && g->b && lv_heads_judge ? lv_heads_judge(h->kind, (const char *)g->b, url, sizeof url, size) : -1;
   pthread_mutex_lock(&mx);
   h->paging = 0;
   if (r == -2) { set(&h->may, LV_HEAD_NEVER); h->g.failed = 1; h->cancel = h->coming; }
   else if (r == 0) {
     if (!h->file) h->file = strdup(url);
     if (!h->file) h->bad = 1;
+    h->size[0] = size[0]; h->size[1] = size[1];
     set(&h->may, LV_HEAD_MAY);
     LOG("heads: page read, %d ms\n", ms_since(h));
   } else if (g->st == 200) { h->bad = 1; h->g.failed = 1; } // (a page that says nothing: whoever asks for it the other way says why)
@@ -278,6 +280,11 @@ int lv_head_drop(int k) {
 int lv_head_may(int k) { return get(&heads[k].may); }
 int lv_head_bad(int k) { return get(&heads[k].bad); }
 const char *lv_head_url(int k) { return get(&heads[k].may) == LV_HEAD_MAY && heads[k].file ? heads[k].file : ""; }
+int lv_head_size(int k, int *w, int *h) {
+  if (get(&heads[k].may) != LV_HEAD_MAY || heads[k].size[0] <= 0 || heads[k].size[1] <= 0) return 0;
+  *w = heads[k].size[0]; *h = heads[k].size[1];
+  return 1;
+}
 int lv_head_ready(int k) { const Head *h = &heads[k]; const int done = h->g.done; __sync_synchronize(); return done ? 2 : h->g.have >= h->first; }
 int lv_head_long(int k) { return heads[k].g.total > heads[k].most; }
 void lv_heads_stop(int how) {

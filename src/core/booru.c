@@ -1355,7 +1355,7 @@ int lv_hmama_embed(const char *json, char *url, size_t cap) {
   return -1;
 }
 int lv_hmama_file(const char *html, char *url, size_t cap) {
-  static const char *const want[] = {"480p", "720p", "", NULL};
+  static const char *const want[] = {"720p", "480p", "", NULL}; // (720p: as sharp as the Vita's screen)
   url[0] = 0;
   for (int w = 0; want[w]; w++)
     for (const char *m = strstr(html, ".mp4"); m; m = strstr(m + 4, ".mp4")) {
@@ -1712,14 +1712,14 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
       if (!strstr(mp4, ".mp4") && (v = strstr(html, "mp4Url:\""))) jsval(v, v + 700, "mp4Url:\"", mp4, sizeof mp4);
       if (!strstr(mp4, ".mp4") && (v = strstr(html, "property=\"og:video\" content="))) attr(v, v + strlen(v), "content=", mp4, sizeof mp4);
     } else {
-      // (the copy for phones, .../flv/0329/38347/mobile.mp4: about two thirds of the 480p one's size
-      //  (69 MB against 106 for a 25-minute episode), so it's here and playing that much sooner)
+      // (the page names the copy for phones alone, .../flv/0329/38347/mobile.mp4, which isn't sharp on the Vita's screen;
+      //  480p.mp4 and 720p.mp4 lie beside it: ten of ten had both, December 2026. Without one: lv_video_fallback)
       const char *m = strstr(html, "/mobile.mp4");
       if (m) {
         const char *b = m;
         while (b > html && b[-1] != '"' && b[-1] != '\'' && b[-1] != ' ' && b - html > 0 && m - b < 500) b--;
         size_t n = (size_t)(m - b);
-        if (n + 12 < sizeof mp4) { memcpy(mp4, b, n); memcpy(mp4 + n, "/mobile.mp4", 12); }
+        if (n + 12 < sizeof mp4) { memcpy(mp4, b, n); memcpy(mp4 + n, "/720p.mp4", 10); }
       }
     }
     if (strncmp(mp4, "http", 4)) return 0;
@@ -1760,8 +1760,14 @@ int lv_xv_video(const char *html, char *out, size_t cap, int *nev) {
 }
 
 // A video's address that didn't answer: the site's smaller copy of it, where there's one. 0 and out, or -1.
+int lv_video_fallback(const char *url, char *out, size_t cap);
+int lv_video_few(const char *url, char *out, size_t cap) {
+  const char *f = url ? strstr(url, "/720p.mp4") : NULL;
+  if (!f || f[9]) return -1;
+  return snprintf(out, cap, "%.*s/480p.mp4", (int)(f - url), url) < (int)cap ? 0 : -1;
+}
 int lv_video_fallback(const char *url, char *out, size_t cap) {
-  static const char *const from[] = {"/media/videos/hd/", "/480p.mp4", NULL}, *const to[] = {"/media/videos/iphone/", "/mobile.mp4", NULL};
+  static const char *const from[] = {"/media/videos/hd/", "/720p.mp4", "/480p.mp4", NULL}, *const to[] = {"/media/videos/iphone/", "/480p.mp4", "/mobile.mp4", NULL};
   for (int k = 0; from[k]; k++) {
     const char *f = strstr(url, from[k]);
     if (!f) continue;
@@ -1820,7 +1826,15 @@ int lv_kvs_real_url(const char *wrapped, const char *license, char *out, size_t 
   return 0;
 }
 
-int lv_kvs_video(const char *html, char *out, size_t cap, int *nev) {
+int lv_kvs_video(const char *html, char *out, size_t cap, int *nev) { return lv_kvs_video_of(html, out, cap, nev, 0); }
+int lv_page_size(const char *html, int *w, int *h) {
+  static const char *const said[] = {"og:video:width\"", "og:video:height\""};
+  int is[2] = {0, 0};
+  for (int k = 0; k < 2; k++) { const char *p = strstr(html, said[k]), *c = p ? strstr(p, "content=") : NULL; if (c && c - p < 40) is[k] = atoi(c + 9); }
+  *w = is[0]; *h = is[1];
+  return is[0] >= 16 && is[1] >= 16 && is[0] <= 16384 && is[1] <= 16384;
+}
+int lv_kvs_video_of(const char *html, char *out, size_t cap, int *nev, int small) {
   *nev = 0;
   out[0] = 0;
   // the video's own tags: the player's video_tags (and video_categories), else the page's keywords.
@@ -1866,14 +1880,16 @@ int lv_kvs_video(const char *html, char *out, size_t cap, int *nev) {
     for (char *w = words; *w; w++) if (*w == '_') *w = ' ';
     if (never(slug, strlen(slug)) || any_never(words)) { *nev = 1; return -1; }
   }
-  // 480p, the Vita's screen (544 lines): the one whose label says so; else the first (the smallest)
+  // the one whose label says 720p, which is as sharp as the Vita's screen and easy for it; else 480p or thereabouts; else the
+  // first (the smallest). For a card's few pictures: the smallest
   static const char *const keys[] = {"video_url:", "video_alt_url:", "video_alt_url2:", "video_alt_url3:"};
-  int pick = 0;
+  static const char *const SHARP[2][4] = {{"720", "576", "540", "480"}, {"360", "480", "540", "576"}};
+  int pick = 0, best = 4;
   for (int k = 0; k < 4; k++) {
     char lab[32];
     snprintf(lab, sizeof lab, "%.*s_text:", (int)strlen(keys[k]) - 1, keys[k]);
     const char *t = strstr(html, lab);
-    if (t && strstr(t, "480") && strstr(t, "480") < t + strlen(lab) + 12) { pick = k; break; }
+    for (int w = 0; t && w < best; w++) { const char *is = strstr(t, SHARP[small != 0][w]); if (is && is < t + strlen(lab) + 12) { pick = k; best = w; } }
   }
   for (int pass = 0; pass < 2; pass++) {
     const char *v = strstr(html, keys[pass ? 0 : pick]);

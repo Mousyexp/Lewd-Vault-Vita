@@ -154,8 +154,25 @@ static int look(void) {
   lv_look_free(l); free(work); free(one); free(was); free(tex);
   return bad | (lv_look_new(6, 8) != NULL) | (lv_look_new(1028, 8) != NULL);
 }
+// a video that lies in its file, stood up: each pixel where a quarter turn puts it, and the one way undoes the other
+static int turned(void) {
+  enum { W = 12, H = 8 };
+  uint8_t a[3 * W * H], b[3 * W * H], c[3 * W * H];
+  for (int k = 0; k < 3 * W * H; k++) a[k] = (uint8_t)(k * 37 + k / 7);
+  const LvSmall lies = {a, a + W * H, a + 2 * W * H, W, H}, up = {b, b + W * H, b + 2 * W * H, H, W}, back = {c, c + W * H, c + 2 * W * H, W, H};
+  int bad = 0;
+  for (int way = -1; way <= 1; way += 2) {
+    memset(b, 0, sizeof b); memset(c, 0, sizeof c);
+    lv_small_turn(&lies, &up, way);
+    for (int q = 0; q < H; q++) for (int p = 0; p < W; p++) bad |= lies.v[q * W + p] != (way > 0 ? up.v[p * H + H - 1 - q] : up.v[(W - 1 - p) * H + q]);
+    lv_small_turn(&up, &back, -way);
+    bad |= memcmp(a, c, sizeof a) != 0;
+  }
+  if (bad) printf("blocks: turned: not where they belong\n");
+  return bad;
+}
 int main(void) {
-  int bad = small() | look();
+  int bad = small() | look() | turned();
   uint8_t px[64];
   // one colour, two, a slope of colours that go against each other, any at all
   double worst[4] = {0, 0, 0, 0};

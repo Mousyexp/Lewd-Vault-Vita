@@ -1,6 +1,7 @@
-// Making a video 480p somewhere else, for an offline copy: the Vita can't re-encode video, so the
+// Making a video the Vita's size somewhere else, for an offline copy: the Vita can't make H.264 itself, so the
 // video's address goes to a conversion service (one of yours, by its API key), which fetches it,
-// makes an H.264/AAC MP4 of at most 854 x 480, and gives back an address to download it from.
+// makes an H.264/AAC MP4 of at most 960 pixels each way (as sharp
+// as the screen shows it, whichever way round it's held), and gives back an address to download it from.
 // Several services, tried in turn: one that fails or has run out of free conversions is skipped.
 // Portable C (tests/conv_test.c): the requests and the readers of the answers.
 #pragma once

@@ -127,9 +127,12 @@ int lv_page_asks(const char *html);
 void lv_post_name(const LvPost *p, char *out, size_t cap);
 // An episode's page: 1 when it may be shown (and post->file set to its MP4 where the page names one).
 int lv_item_check(const LvSite *s, LvPost *post, const char *html);
-// A KVS video page: the address of its MP4 (the 480p one, else the first it names), and 1
+// A KVS video page: the address of its MP4 (the 720p one, else the nearest to it below, else the first it names), and 1
 // in *never when its tags carry one of the never-shown words. 0, or -1 when there's no video.
 int lv_kvs_video(const char *html, char *out, size_t cap, int *never);
+int lv_kvs_video_of(const char *html, char *out, size_t cap, int *never, int small); // (small: its smallest instead, for a card's pictures)
+int lv_page_size(const char *html, int *w, int *h); // (how big a video's page says it is, for those who'd show it elsewhere. 0: it doesn't)
+int lv_video_few(const char *url, char *out, size_t cap); // (a video's address: its smaller copy, for a card's pictures. 0, or -1: there's none)
 int lv_kvs_real_url(const char *wrapped, const char *license, char *out, size_t cap); // ("function/0/...": the hash un-shuffled by the license_code)
 // A video's address that didn't answer (its 480p copy missing): the site's smaller copy. 0, or -1.
 int lv_video_fallback(const char *url, char *out, size_t cap);

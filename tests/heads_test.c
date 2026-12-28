@@ -11,9 +11,10 @@ static pthread_t th[2];
 static volatile int refuse;            // (no memory)
 static int memory(size_t n) { return !refuse; }
 static volatile int judged_n;
-static int judge(int kind, const char *html, char *out, size_t cap) { // (kind: what its page says; 7: where its file is, too)
+static int judge(int kind, const char *html, char *out, size_t cap, int *size) { // (kind: what its page says; 7: where its file is, too)
   __sync_add_and_fetch(&judged_n, 1);
   if (strcmp(html, "page")) return -1;
+  if (kind == 7) size[0] = 720, size[1] = 1280;
   if (kind == 7) snprintf(out, cap, "%s/plain/%d/said", base, 200 * KB);
   return kind == 2 ? -2 : kind == 3 ? -1 : 0;
 }
@@ -67,6 +68,9 @@ static void h_never(void) { // (one that's never shown is said to be, whatever c
   CHECK(UNTIL(lv_head_bad(b), 5000) && lv_head_may(b) == LV_HEAD_ASKED, "a page that says nothing: %d", lv_head_may(b));
   CHECK(UNTIL(lv_head_ready(c), 5000) && lv_head_may(c) == LV_HEAD_MAY && strstr(lv_head_url(c), "said") && here_right(c), "its page's own: %d, %s", lv_head_ready(c), lv_head_url(c));
   CHECK(UNTIL(lv_head_ready(d) && lv_head_ready(e), 5000), "the others");
+  int w = 0, h = 0;
+  CHECK(lv_head_size(c, &w, &h) && w == 720 && h == 1280, "its page's size: %d x %d", w, h);
+  CHECK(!lv_head_size(d, &w, &h) && !lv_head_size(e, &w, &h) && !lv_head_size(b, &w, &h), "a size nobody said");
   for (int k = 0; k < 5; k++) wanted(k, k);
   usleep(150000);
   CHECK(lv_head_ready(a) != 2, "the rest of one that's never shown was fetched");

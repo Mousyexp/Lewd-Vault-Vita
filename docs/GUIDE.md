@@ -499,11 +499,11 @@ last 200, each with the video's length for the catalogue's progress bars); while
 downloading, once that far has come.
 
 
-**Offline copies are 480p.** The long-form sources' files are 480p already. A booru keeps only its
-original: when that's bigger and Settings › Video conversion is turned on (it starts off; with it
+**Offline copies are as sharp as the screen.** The long-form sources' files are 480p to 720p already. A booru keeps only its
+original: up to 720p it's taken as it is; when it's bigger and Settings › Video conversion is turned on (it starts off; with it
 off, such a video stays a favourite), the Vita (which can't re-encode video) hands its address to a
 **conversion service** with your own API key, CloudConvert, FreeConvert or Rendi, tried in that order,
-which makes an 854 x 480 H.264/AAC MP4 the Vita then downloads into the vault (`src/core/conv.c`). Add keys
+which makes an H.264/AAC MP4 of at most 960 pixels each way (960 x 540, or 540 x 960 for a tall one) the Vita then downloads into the vault (`src/core/conv.c`). Add keys
 in Settings › Video conversion, or paste them on the Wi-Fi transfer page (they're long); they're kept
 in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's address. With no key,
 such a video stays a favourite.

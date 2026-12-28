@@ -22,8 +22,9 @@ typedef struct {
   int64_t most;     // and all of it, once lv_head_wanted says so, if it's no longer than that
 } LvHeadWant;
 
-// What a video's page says, read on one of the threads: 0 and its file's address in url, -2 it's never shown, -1 nothing
-extern int (*lv_heads_judge)(int kind, const char *html, char *url, size_t cap);
+// What a video's page says, read on one of the threads: 0 and its file's address in url, -2 it's never shown, -1 nothing.
+// size: the video's width and height, if it says those too
+extern int (*lv_heads_judge)(int kind, const char *html, char *url, size_t cap, int *size);
 extern int (*lv_heads_memory)(size_t n); // 1 when there's memory for n bytes more
 void lv_heads_main(volatile int *quit);  // a thread's whole life: two of them, please
 
@@ -35,6 +36,7 @@ int lv_head_drop(int k);                          // no longer wanted: 1 once it
 int lv_head_may(int k);
 int lv_head_bad(int k);                           // nothing comes of it, or it can't be read: its other way, then
 const char *lv_head_url(int k);                   // its file's address, "" not known (yet)
+int lv_head_size(int k, int *w, int *h);          // how big its page says it is (0: it doesn't, or hasn't been read)
 int lv_head_ready(int k);                         // 1 its first bytes are here, 2 all of it is
 int lv_head_long(int k);                          // it's longer than `most`: only its beginning can be had here
 void lv_heads_stop(int how);                      // 1: nothing more is begun until 0; 2: what's on its way is let go of, too (a video is opened)

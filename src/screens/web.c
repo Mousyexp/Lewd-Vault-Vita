@@ -704,7 +704,7 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
     // from the preview
     d->a = raw; d->an = rawn; raw = NULL;
     snprintf(d->ext, sizeof d->ext, "%s", p->ext[0] ? p->ext : (video ? "mp4" : "gif"));
-    d->w = p->width; d->h = p->height;
+    if (!p->guess) { d->w = p->width; d->h = p->height; } // (a guess isn't written down: what the file itself says is, or nothing)
     // (the one its card was made from, kept on the memory card; else asked for)
     for (int k = 0; k < 2 && p->preview && p->preview[0] && !d->b; k++) {
       uint8_t *b = NULL;
@@ -4690,9 +4690,9 @@ static void wv_btns(int *x1, int *w1, int *x2, int *w2) {
   *w1 = l1 ? text_w(16, l1) + 44 : 0;
   *x1 = *x2 - 8 - *w1;
 }
-// ---------- an offline copy made 480p by a conversion service ----------
+// ---------- an offline copy made the Vita's size by a conversion service ----------
 // (the Vita can't re-encode video: the original's address goes to one of your services, which makes an
-//  854 x 480 H.264 MP4; the Vita downloads that into the vault. Each service with a key is tried in turn.)
+//  H.264 MP4 of at most 960 pixels each way (960 x 540, a tall one 540 x 960); the Vita downloads that into the vault. Each service with a key is tried in turn.)
 typedef struct { char src[1500], page[600], preview[600], name[200], cat[192], *tags; int w, h, nsfw; unsigned which; } ConvJob; // (tags: behind it, in its block)
 typedef struct { LvNew nw; LvAdded added; char *words; int reads; } ConvDone; // (words: what nw's point to)
 static volatile int conv_on;
@@ -4716,7 +4716,7 @@ static void *conv_main(void *arg) {
     uint8_t *b = NULL;
     size_t n = 0;
     const char *err = NULL;
-    snprintf(m, sizeof m, "Making it 480p on %s\u2026", lv_conv_name(s));
+    snprintf(m, sizeof m, "Making it the Vita's size on %s\u2026", lv_conv_name(s));
     conv_say(m);
     int st = lv_http_req(h, url, &rq, &b, &n, 1u << 20, NULL, &err);
     // (no answer, busy or too many: asked again twice, a few seconds apart, before the next service)
@@ -4745,14 +4745,14 @@ static void *conv_main(void *arg) {
     if (r != 1) { result[0] = 0; snprintf(m, sizeof m, "%s couldn't make it: trying the next", lv_conv_name(s)); conv_say(m); }
   }
   lv_http_free(h);
-  if (!result[0]) { conv_say("No conversion service could make it 480p (Settings \u203a Video conversion)"); free(j); conv_on = 0; return NULL; }
-  // the 480p copy: down onto the card (a new connection: the result's address needs no key)
-  conv_say("Downloading the 480p copy\u2026");
+  if (!result[0]) { conv_say("No conversion service could make it smaller (Settings \u203a Video conversion)"); free(j); conv_on = 0; return NULL; }
+  // the copy: down onto the card (a new connection: the result's address needs no key)
+  conv_say("Downloading the copy for the Vita\u2026");
   LvHttp *d = lv_http_new();
   lv_http_set_later(d, 1);
   size_t n = 0;
   const char *err = NULL;
-  char path[] = DATA "/conv480.mp4";
+  char path[] = DATA "/conv960.mp4";
   long long room = free_room("ux0:");
   size_t cap = room > 0 && room - 96ll * 1024 * 1024 > 0 ? (size_t)(room - 96ll * 1024 * 1024 < 1536ll * 1024 * 1024 ? room - 96ll * 1024 * 1024 : 1536ll * 1024 * 1024) : 400u * 1024 * 1024;
   int st = d ? lv_http_get_file(d, result, path, &n, cap, NULL, NULL, &err) : -1;
@@ -4763,11 +4763,11 @@ static void *conv_main(void *arg) {
   if (st == 200 && (pv_cache_get(j->preview, &pb, &pn) || lv_http_get(d, j->preview, &pb, &pn, 4u << 20, NULL, NULL, NULL) == 200)) thumb = saved_thumb(pb, pn, &tn, &tw, &th);
   free(pb);
   lv_http_free(d);
-  if (st != 200) { conv_say(err && err[0] ? err : "The 480p copy didn't download"); free(thumb); free(j); conv_on = 0; return NULL; }
-  // its size: its own, else the original's, fitted in 854 x 480 (even numbers, as the service makes them)
+  if (st != 200) { conv_say(err && err[0] ? err : "The copy for the Vita didn't download"); free(thumb); free(j); conv_on = 0; return NULL; }
+  // its size: its own, else the original's, fitted in 960 x 960 (even numbers, as the service makes them)
   LvMedia m;
   lv_media_facts_file(path, &m);
-  double sc = j->w > 0 && j->h > 0 ? fmin(1.0, fmin(854.0 / j->w, 480.0 / j->h)) : 1.0;
+  double sc = j->w > 0 && j->h > 0 ? fmin(1.0, fmin(960.0 / j->w, 960.0 / j->h)) : 1.0;
   ConvDone c;
   memset(&c, 0, sizeof c);
   char when[40];
@@ -4781,7 +4781,7 @@ static void *conv_main(void *arg) {
   if (!ok) { conv_say(why ? why : "It couldn't be saved"); free(j); conv_on = 0; return NULL; }
   c.nw = nw;
   if ((c.words = lv_new_keep(&c.nw))) { conv_done = c; flag_set(conv_done_ready, 1); }
-  else conv_say("Saved at 480p: it shows when the vault is opened again");
+  else conv_say("Saved at the Vita's size: it shows when the vault is opened again");
   free(j);
   conv_on = 0;
   return NULL;
@@ -4800,13 +4800,13 @@ static void conv_take(void) {
     if (ok) library_grew(before);
     saved_add(c->nw.source);
     sfx(SFX_SAVED);
-    say("Saved at 480p: available offline");
+    say("Saved at the Vita's size: available offline");
   }
   free(c->words); c->words = NULL;
   conv_done_ready = 0;
 }
 static void conv_start(const LvPost *p, int site) {
-  if (conv_on) { say("Another video is being made 480p: one at a time"); return; }
+  if (conv_on) { say("Another video is being made smaller: one at a time"); return; }
   const char *tags = p->tags ? p->tags : "";
   const size_t tags_n = strlen(tags) + 1;
   ConvJob *j = calloc(1, sizeof *j + tags_n);
@@ -4815,7 +4815,7 @@ static void conv_start(const LvPost *p, int site) {
   snprintf(j->src, sizeof j->src, "%s", p->file);
   snprintf(j->page, sizeof j->page, "%s", p->page);
   snprintf(j->preview, sizeof j->preview, "%s", p->preview);
-  snprintf(j->name, sizeof j->name, "%s %lld (480p).mp4", LV_SITES[site].name, p->id);
+  snprintf(j->name, sizeof j->name, "%s %lld (Vita).mp4", LV_SITES[site].name, p->id);
   snprintf(j->cat, sizeof j->cat, "%s", save_category());
   int ri = p->rating == LV_R_EXPLICIT ? 3 : p->rating == LV_R_QUESTIONABLE ? 2 : p->rating == LV_R_SENSITIVE ? 1 : 0;
   j->nsfw = RATING_NSFW[ri];
@@ -4834,13 +4834,13 @@ static void wv_offline(void) {
   if (wv >= nposts) return;
   if (is_saved(&posts[wv])) { say("It's in your vault already"); return; }
   if (is_saving(&posts[wv])) { say("It's on its way into the vault"); return; }
-  // (offline copies are 480p: the episode sites give that file; a booru keeps only the original, and
-  //  says its size: bigger than 480p, it isn't made available offline, it stays a favourite)
+  // (the episode sites give a file of 480p to 720p; a booru keeps only the original, and says its size: up to 720p
+  //  that's taken as it is, the Vita plays it and it's as sharp as the screen. Bigger ones stay favourites)
   {
     const LvPost *p = &posts[wv];
     int w = p->width, h = p->height, small_side = w < h ? w : h;
-    if (lv_site_is_booru(&LV_SITES[wv_site()]) && small_side > 480) {
-      // (made 480p by one of your conversion services; with none, it stays a favourite)
+    if (lv_site_is_booru(&LV_SITES[wv_site()]) && small_side > 720) {
+      // (made the Vita's size by one of your conversion services; with none, it stays a favourite)
       if (conv_any_key()) { conv_start(p, wv_site()); return; }
       sfx_nope();
       char m[200];

@@ -1,4 +1,4 @@
-// Making a video 480p somewhere else (conv.h).
+// Making a video the Vita's size somewhere else (conv.h).
 #include "conv.h"
 #include "json.h"
 #include <stdio.h>
@@ -33,7 +33,7 @@ void lv_conv_start(int svc, const char *key, const char *src, char *url, size_t 
       snprintf(body, bcap,
                "{\"tasks\":{\"in\":{\"operation\":\"import/url\",\"url\":\"%s\"},"
                "\"conv\":{\"operation\":\"convert\",\"input\":\"in\",\"output_format\":\"mp4\",\"video_codec\":\"x264\","
-               "\"width\":854,\"height\":480,\"fit\":\"max\",\"profile\":\"main\",\"level\":\"3.1\",\"crf\":26,\"preset\":\"veryfast\","
+               "\"width\":960,\"height\":960,\"fit\":\"max\",\"profile\":\"main\",\"level\":\"3.1\",\"crf\":20,\"preset\":\"fast\","
                "\"audio_codec\":\"aac\",\"audio_bitrate\":128},"
                "\"out\":{\"operation\":\"export/url\",\"input\":\"conv\"}},\"tag\":\"lewdvault\"}", s);
       break;
@@ -43,17 +43,17 @@ void lv_conv_start(int svc, const char *key, const char *src, char *url, size_t 
       snprintf(body, bcap,
                "{\"tasks\":{\"in\":{\"operation\":\"import/url\",\"url\":\"%s\"},"
                "\"conv\":{\"operation\":\"convert\",\"input\":\"in\",\"input_format\":\"mp4\",\"output_format\":\"mp4\",\"options\":{"
-               "\"video_codec\":\"libx264\",\"video_screen_size\":\"854:480\",\"video_fit_screen_size\":\"max\","
-               "\"video_encoding_profile_h264\":\"main\",\"video_rate_control_h264\":\"crf\",\"video_crf_h264\":26,\"audio_codec\":\"aac\"}},"
+               "\"video_codec\":\"libx264\",\"video_screen_size\":\"960:960\",\"video_fit_screen_size\":\"max\","
+               "\"video_encoding_profile_h264\":\"main\",\"video_rate_control_h264\":\"crf\",\"video_crf_h264\":20,\"audio_codec\":\"aac\"}},"
                "\"out\":{\"operation\":\"export/url\",\"input\":[\"conv\"]}}}", s);
       break;
     default: // Rendi: an FFmpeg command run on its machines
       snprintf(url, ucap, "https://api.rendi.dev/v1/run-ffmpeg-command");
       snprintf(hdr[0], sizeof hdr[0], "X-API-KEY: %s", key);
       snprintf(body, bcap,
-               "{\"input_files\":{\"in_1\":\"%s\"},\"output_files\":{\"out_1\":\"vita480.mp4\"},"
-               "\"ffmpeg_command\":\"-i {{in_1}} -vf scale=w='min(854,iw)':h='min(480,ih)':force_original_aspect_ratio=decrease,"
-               "scale=trunc(iw/2)*2:trunc(ih/2)*2 -c:v libx264 -profile:v main -level 3.1 -preset veryfast -crf 26 "
+               "{\"input_files\":{\"in_1\":\"%s\"},\"output_files\":{\"out_1\":\"vita960.mp4\"},"
+               "\"ffmpeg_command\":\"-i {{in_1}} -vf scale=w='min(960,iw)':h='min(960,ih)':force_original_aspect_ratio=decrease,"
+               "scale=trunc(iw/2)*2:trunc(ih/2)*2 -c:v libx264 -profile:v main -level 3.1 -preset fast -crf 20 "
                "-c:a aac -b:a 128k -movflags +faststart {{out_1}}\"}", s);
   }
 }
