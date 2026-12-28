@@ -127,7 +127,7 @@ size_t lv_comics_ask(char *out, size_t cap, const LvComicAsk *q, int n, int tags
   }
   if (tags) ADD("tags:MediaTagCollection{name}genres:GenreCollection");
   ADD("}");
-  if (n) ADD("fragment f on Media{id title{romaji english}synonyms countryOfOrigin status chapters averageScore popularity startDate{year}genres tags{name rank}bannerImage coverImage{extraLarge}staff(perPage:2,sort:RELEVANCE){edges{role node{name{full}}}}description(asHtml:false)}");
+  if (n) ADD("fragment f on Media{id title{romaji english}synonyms countryOfOrigin status chapters averageScore popularity startDate{year}genres tags{name rank}bannerImage externalLinks{url}coverImage{extraLarge}staff(perPage:2,sort:RELEVANCE){edges{role node{name{full}}}}description(asHtml:false)}");
   ADD("\",\"variables\":{");
   nv = 0;
   for (int k = 0; k < n; k++) {
@@ -175,6 +175,25 @@ static int tag_place(TagNames *t, const char *name) {
   if (t->n == t->cap) { const int cap = t->cap ? t->cap * 2 : 512; TagName *l = realloc(t->l, (size_t)cap * sizeof *l); if (!l) return -1; t->l = l; t->cap = cap; }
   strcpy(t->l[t->n].name, name);
   return t->n++;
+}
+// Whether a page is a comic's own on a publisher's site whose pages name a wide picture (og:image), the best first; -1: it isn't
+int lv_comic_page(const char *url) {
+  static const char *const P[] = {"toptoon.com/comic/ep_list/", "toomics.com/", "bomtoon.com/comic/ep_list/"};
+  if (strncmp(url, "https://", 8)) return -1;
+  url += 8;
+  if (!strncmp(url, "www.", 4)) url += 4;
+  for (int k = 0; k < (int)(sizeof P / sizeof *P); k++) if (!strncmp(url, P[k], strlen(P[k])) && url[strlen(P[k])]) return k;
+  return -1;
+}
+int lv_wide_of(const char *html, char *out, size_t cap) {
+  if (cap) out[0] = 0;
+  const char *p = html ? strstr(html, "property=\"og:image\"") : NULL, *c = p ? strstr(p, "content=\"") : NULL;
+  if (!c || c - p > 40 || strncmp(c += 9, "https://", 8)) return 0;
+  const size_t n = strcspn(c, "\"' \t\r\n<>\\");
+  if (c[n] != '"' || n >= cap) return 0;
+  memcpy(out, c, n); out[n] = 0;
+  lv_unent(out);
+  return 1;
 }
 // (one comic: a line, or none if it's never to be shown. 1: it's there)
 static int pack_one(const Json *j, int m, int asked, Txt *o, TagNames *names) {
@@ -235,6 +254,16 @@ static int pack_one(const Json *j, int m, int asked, Txt *o, TagNames *names) {
   poster[0] = 0;
   if (c >= 0 && j->t[c].type == J_OBJ) lv_text_url(poster, sizeof poster, str_or(j, c, "extraLarge", s, sizeof s));
   lv_text_url(banner, sizeof banner, str_or(j, m, "bannerImage", s, sizeof s));
+  const int ln = banner[0] ? -1 : json_get(j, m, "externalLinks"); // (none: its publisher's own page has a wide one)
+  int far = 9;
+  if (ln >= 0 && j->t[ln].type == J_ARR) for (int x = json_at(j, ln, 0); x >= 0; x = json_next(j, ln, x)) {
+    if (j->t[x].type != J_OBJ) continue;
+    str_or(j, x, "url", s, sizeof s);
+    const int is = lv_comic_page(s);
+    if (is < 0 || is >= far || strlen(s) > 200 || strpbrk(s, " \t\r\n\"#")) continue;
+    far = is;
+    snprintf(banner, sizeof banner, "%.200s" LV_WIDE_OF, s);
+  }
   if (st >= 0 && j->t[st].type == J_OBJ) {
     const int ed = json_get(j, st, "edges");
     if (ed >= 0 && j->t[ed].type == J_ARR) for (int x = json_at(j, ed, 0); x >= 0; x = json_next(j, ed, x)) {

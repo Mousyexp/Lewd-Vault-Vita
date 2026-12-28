@@ -10,7 +10,7 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 // ---------- one comic, as the database writes it ----------
-typedef struct { int id; const char *en, *ro, *syn, *genres, *tags, *story, *land, *status, *cover, *banner, *staff; int year, chapters, score, people; } Made;
+typedef struct { int id; const char *en, *ro, *syn, *genres, *tags, *story, *land, *status, *cover, *banner, *links, *staff; int year, chapters, score, people; } Made;
 static size_t one(char *o, size_t cap, const Made *m) {
   char en[300], ro[300];
   if (m->en) snprintf(en, sizeof en, "\"%s\"", m->en); else strcpy(en, "null");
@@ -19,8 +19,8 @@ static size_t one(char *o, size_t cap, const Made *m) {
   if (m->chapters) snprintf(ch, sizeof ch, "%d", m->chapters); else strcpy(ch, "null");
   if (m->score) snprintf(sc, sizeof sc, "%d", m->score); else strcpy(sc, "null");
   return (size_t)snprintf(o, cap, "{\"id\":%d,\"title\":{\"romaji\":%s,\"english\":%s},\"synonyms\":[%s],\"countryOfOrigin\":\"%s\",\"status\":\"%s\",\"chapters\":%s,\"averageScore\":%s,\"popularity\":%d,\"startDate\":{\"year\":%d},"
-    "\"genres\":[%s],\"tags\":[%s],\"bannerImage\":%s,\"coverImage\":{\"extraLarge\":\"%s\"},\"staff\":{\"edges\":[%s]},\"description\":\"%s\"}", m->id, ro, en, m->syn ? m->syn : "", m->land ? m->land : "KR", m->status ? m->status : "RELEASING",
-    ch, sc, m->people ? m->people : 500, m->year ? m->year : 2020, m->genres ? m->genres : "\"Hentai\"", m->tags ? m->tags : "", m->banner ? m->banner : "null", m->cover ? m->cover : "https://img.example/large/a.jpg", m->staff ? m->staff : "", m->story ? m->story : "");
+    "\"genres\":[%s],\"tags\":[%s],\"bannerImage\":%s,\"externalLinks\":[%s],\"coverImage\":{\"extraLarge\":\"%s\"},\"staff\":{\"edges\":[%s]},\"description\":\"%s\"}", m->id, ro, en, m->syn ? m->syn : "", m->land ? m->land : "KR", m->status ? m->status : "RELEASING",
+    ch, sc, m->people ? m->people : 500, m->year ? m->year : 2020, m->genres ? m->genres : "\"Hentai\"", m->tags ? m->tags : "", m->banner ? m->banner : "null", m->links ? m->links : "", m->cover ? m->cover : "https://img.example/large/a.jpg", m->staff ? m->staff : "", m->story ? m->story : "");
 }
 static char *answer(const Made *const *rows, const int *n, int nrow, const char *more) {
   static char o[200000];
@@ -185,6 +185,22 @@ static void answers(void) {
   }
   lv_pool_free(&pool);
   // no answer, half of one, nonsense
+  { // (without a banner of its own: its publisher's page that names a wide picture)
+    static const Made w[] = {
+      {.id = 301, .en = "Quiet Harbour", .links = "{\"url\":\"https://daycomics.com/content/1\"},{\"url\":\"https://toomics.com/en/webtoon/episode/toon/8695\"},{\"url\":\"https://toptoon.com/comic/ep_list/quiet_harbour\"}"},
+      {.id = 302, .en = "Amber Sails", .banner = "\"https://img.example/b.jpg\"", .links = "{\"url\":\"https://toptoon.com/comic/ep_list/amber\"}"},
+      {.id = 303, .en = "Copper Sky", .links = "{\"url\":\"https://elsewhere.example/toptoon.com/comic/ep_list/x\"},{\"url\":\"http://toptoon.com/comic/ep_list/x\"},{\"url\":\"https://toptoon.com/comic/ep_list/\"},{\"url\":null},7"},
+      {.id = 304, .en = "Fern Valley", .links = "{\"url\":\"https://www.toomics.com/en/webtoon/episode/toon/1\"},{\"url\":\"https://toptoon.com/comic/ep_list/a#b\"}"}};
+    const Made *r[1] = {w}; const int m[1] = {4}; const LvComicAsk aw = {LV_CQ_POP, NULL, 1, 20};
+    char *a = answer(r, m, 1, ""); LvComics k; int no = 0;
+    CHECK(lv_comics_split(lv_comics_pack(a, strlen(a), &aw, 1, &no), &k) == 4, "%d", no);
+    if (no == 4) CHECK(!strcmp(k.l[0].banner, "https://toptoon.com/comic/ep_list/quiet_harbour#wide") && !strcmp(k.l[1].banner, "https://img.example/b.jpg") && !k.l[2].banner[0] && !strcmp(k.l[3].banner, "https://www.toomics.com/en/webtoon/episode/toon/1#wide"),
+                       "\"%s\" \"%s\" \"%s\" \"%s\"", k.l[0].banner, k.l[1].banner, k.l[2].banner, k.l[3].banner);
+    lv_comics_free(&k);
+    char u[64];
+    CHECK(lv_wide_of("<meta name=\"a\"><meta property=\"og:image\" content=\"https://img.example/w.jpg?a=1&amp;b=2\" /><meta property=\"og:image:width\" content=\"750\">", u, sizeof u) && !strcmp(u, "https://img.example/w.jpg?a=1&b=2"), "%s", u);
+    CHECK(!lv_wide_of("<meta property=\"og:image\" content=\"/w.jpg\">", u, sizeof u) && !lv_wide_of("<meta property=\"og:image\" content=\"https://img.example/w.jpg", u, sizeof u) && !lv_wide_of("", u, sizeof u) && !lv_wide_of(NULL, u, sizeof u) && !lv_wide_of("<meta property=\"og:image\" content=\"https://img.example/w.jpg\">", u, 12) && !u[0], "%s", u);
+  }
   CHECK(!lv_comics_pack("{\"errors\":[{\"message\":\"no\"}],\"data\":null}", 44, q, 2, &count), "an error");
   CHECK(!lv_comics_pack("<html>", 6, q, 2, &count), "a page");
   js = answer(rows, n, 2, NULL);

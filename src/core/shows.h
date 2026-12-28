@@ -26,6 +26,9 @@ typedef struct {
 #define LV_HDB "https://hentaidb.xyz"
 #define LV_SHOWS_FROM "https://"
 #define LV_HSTREAM "https://hstream.moe"
+#define LV_HOCEAN "https://hentaiocean.com"
+#define LV_HWORLD "https://hentaiworld.tv"
+#define LV_HPLAY "https://hentaiplay.net"
 #endif
 #define LV_SHOWS_AT_ONCE 6 // (in one question)
 
@@ -82,10 +85,14 @@ int lv_show_search(const char *title, const char *alts, int k, char *out, size_t
 // answer, or gave no video. 0: last of all; 1: not measured yet, after those that were
 int lv_source_worth(int ms, int kbps, int has);
 // Of an episode's sources, which goes first (the lowest; among equals their own order): 0 it plays at once and has less than 1080 lines, or it isn't
-// known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 a torrent that has to be fetched first; 3 its file's gone.
+// known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 one that may be dubbed (lv_old_moon); 3 a torrent that has to be fetched first; 4 its file's gone.
 // others: what the show's other episodes from there are, where this one isn't known: 1 they're 1080p, 0 they aren't, or nobody knows
-enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_LATE, LV_EP_GONE };
+enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_DUB, LV_EP_LATE, LV_EP_GONE };
 int lv_episode_rank(const LvPost *p, int others);
+// One of Hentai Moon's first uploads (till the middle of 2021, by its number there): some are spoken in Russian or English with no
+// Japanese to choose, and nothing on their page says which. (December 2026, listened to: of about 100 such 2 were in Russian and 6 in
+// English, of 80 later ones none in Russian)
+int lv_old_moon(const LvPost *p);
 // The k-th of the names in a list with "|" between. 0: there are no more
 int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 // Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.
@@ -95,23 +102,27 @@ int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *
 int lv_hmama_show_page(const char *html, const char *title, const char *alt, char *url, size_t cap);
 // ----- its pictures, where neither the catalogue nor AniList has a good one -----
 // Only pictures are taken from these: hstream.moe (a still of every episode, 960x540, and an upright cover, at an address
-// made of the show's name there), and a show's page on HentaiMama. Each site's own list of what it has is read once a week,
-// so that nothing's asked of a site for a show it hasn't got.
-// Such a list (a sitemap), made small: "name episodes" a line, episodes a bit each, the first the lowest (0: it doesn't say).
-// malloc'd; NULL: it isn't one, or there's no memory
+// made of the show's name there), HentaiOcean (the same, a still of every episode, up to 1920x1080: it has the newest first),
+// HentaiWorld (1280x720) and HentaiPlay (704x400), and a show's page on HentaiMama. Each site's own list of what it has is
+// read now and then, so that nothing's asked of a site for a show it hasn't got. (December 2026: of the 48 newest shows
+// 13 had a wide picture by AniList and hstream.moe, 9 more by HentaiMama; with these 37 have one. Of the 57 most popular 56)
+// Such a list (a sitemap), made small: "name episodes" a line, episodes a bit each, the first the lowest (0: it doesn't say);
+// and, where the list says it, the address of its first episode's still. malloc'd; NULL: it isn't one, or there's no memory
 char *lv_pics_pack(const char *xml, int *count);
+int lv_pics_own(const char *pack, const char *name, char *out, size_t cap); // (that address, of the one lv_pics_find found. 0: none)
 // A show in it, by its name in its address (slug) or by its names (alt: "|" between, or NULL). 1, its name there and its episodes
 int lv_pics_find(const char *pack, const char *slug, const char *title, const char *alt, char *name, size_t cap, unsigned *eps);
-enum { LV_PIC_WIDE, LV_PIC_TALL, LV_PIC_PAGE }; // (a still of an episode; its cover; HentaiMama's page of it)
+enum { LV_PIC_WIDE, LV_PIC_TALL, LV_PIC_PAGE, LV_PIC_OCEAN }; // (a still of an episode; its cover; HentaiMama's page of it; a still by HentaiOcean, ep 0: the one it has)
 void lv_pics_url(int what, const char *name, int ep, char *out, size_t cap); // ("" if it won't fit)
 // Out of a show's page on HentaiMama: an episode's still, and its poster ("" for either that isn't there). How wide they are, only they say
 void lv_pics_hmama(const char *html, char *wide, size_t wcap, char *tall, size_t tcap);
 typedef struct {
-  char name[96];   // (on hstream.moe; "": it isn't there)
+  char name[96];   // (on hstream.moe or, ocean, on HentaiOcean; "": on neither)
   unsigned eps;
   char wide[200];  // ("": none)
   short ww;        // (how wide that one is; 0: 960)
   char tall[200];
+  char ocean;
 } LvShowPics;
 void lv_pics_line(char *out, size_t cap, const char *key, const LvShowPics *p, int day);
 int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *day); // (0: not one)

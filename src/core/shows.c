@@ -707,9 +707,14 @@ int lv_source_worth(int ms, int kbps, int has) {
   // (a video's speed counts less the more there is of it: past what plays without a stop, it's having the title that counts)
   return (2 + quick + 800 * v / (v + 2)) * (has < 1 ? 30 : has > 100 ? 100 : has);
 }
+int lv_old_moon(const LvPost *p) {
+  const char *v = p->page ? strstr(p->page, "hentai-moon.com/videos/") : NULL;
+  const int no = v ? atoi(v + 23) : 0;
+  return no > 0 && no < 5300;
+}
 int lv_episode_rank(const LvPost *p, int others) {
   const int l = lv_post_lines(p);
-  return p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
+  return p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : lv_old_moon(p) ? LV_EP_DUB : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
 }
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];
@@ -761,49 +766,94 @@ int lv_hmama_show_page(const char *html, const char *title, const char *alt, cha
 }
 
 // ---------- pictures from elsewhere ----------
-// ("https://hstream.moe/hentai/some-show-2", an episode's page; "https://hentaimama.io/tvshows/some-show/", a show's.
-//  A name's small letters, digits and dashes: nothing else goes into an address)
+// ("https://hstream.moe/hentai/some-show-2" and "https://hentaiocean.com/watch/some-show-2", an episode's page;
+//  "https://hentaimama.io/tvshows/some-show/", a show's; "https://hentaiworld.tv/videos/some-show-episode-2" and
+//  "https://hentaiplay.net/some-show-episode-2-english/", whose still's address is told in the list itself. A name's small letters, digits and dashes: nothing else goes into an address)
 static size_t pic_name(const char *p) { size_t n = 0; while (islower((unsigned char)p[n]) || isdigit((unsigned char)p[n]) || p[n] == '-') n++; return n; }
-static int by_line(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+// What a name says of its episode, taken off it: "some-show-episode-2-english" (or, with last, "some-show-2"). *n: how long the show's name is then
+static int pic_episode(const char *p, size_t *n, int last) {
+  size_t k = *n, d;
+  if (last) { // (the last number's the episode's)
+    d = k;
+    while (d && isdigit((unsigned char)p[d - 1])) d--;
+    if (d < 2 || p[d - 1] != '-' || k - d < 1 || k - d > 3) return 0;
+    *n = d - 1;
+    return atoi(p + d);
+  }
+  int ep = 0;
+  for (size_t j = 2; j + 9 < k; j++) if (!strncmp(p + j, "-episode-", 9) && isdigit((unsigned char)p[j + 9])) { ep = atoi(p + j + 9); k = j; break; }
+  if (k > 11 && !strncmp(p + k - 9, "-season-1", 9)) k -= 9; // (a show's first is the show)
+  *n = k;
+  return ep;
+}
+static int pic_line(const void *a, const void *b) { // ("some-show 0002 address": by the show, then the episode; the later of two the same, last)
+  const char *p = *(char *const *)a, *q = *(char *const *)b;
+  const int c = strncmp(p, q, 400);
+  return c ? c : (p > q) - (p < q);
+}
 char *lv_pics_pack(const char *xml, int *count) {
-  static const char EPS[] = "<loc>" LV_HSTREAM "/hentai/", SHOWS[] = "<loc>" LV_HMAMA "/tvshows/";
+  // (own: its pictures' addresses stand in the list, the first after the page's)
+  static const struct { const char *from; char last, own; } LIST[] = {{"<loc>" LV_HSTREAM "/hentai/", 1, 0}, {"<loc>" LV_HMAMA "/tvshows/", 0, 0}, {"<loc>" LV_HOCEAN "/watch/", 1, 0},
+                                                                      {"<loc>" LV_HWORLD "/videos/", 0, 1}, {"<loc>" LV_HPLAY "/", 0, 1}};
   *count = 0;
-  const int hs = strstr(xml, EPS) != NULL;
-  const char *const from = hs ? EPS : SHOWS;
-  const size_t fl = strlen(from);
+  size_t w = 0;
+  while (w < sizeof LIST / sizeof *LIST && !strstr(xml, LIST[w].from)) w++;
+  if (w == sizeof LIST / sizeof *LIST) return NULL;
+  const char *const from = LIST[w].from;
+  const size_t fl = strlen(from), room = LIST[w].own ? 312 : 112;
   int most = 0;
   for (const char *p = xml; (p = strstr(p, from)); p += fl) most++;
-  if (!most) return NULL;
-  char **l = malloc((size_t)most * sizeof *l), *text = malloc((size_t)most * 112 + 1);
+  char **l = malloc((size_t)most * sizeof *l), *text = malloc((size_t)most * room + 1);
   if (!l || !text) { free(l); free(text); return NULL; }
   int n = 0; size_t at = 0;
   for (const char *p = xml; n < most && (p = strstr(p, from)); ) { // ("some-show 0002": sorted, a show's episodes stand together)
     p += fl;
     size_t k = pic_name(p); int ep = 0;
-    if (hs) { // (the last number's the episode's)
-      size_t d = k;
-      while (d && isdigit((unsigned char)p[d - 1])) d--;
-      if (d < 2 || p[d - 1] != '-' || k - d < 1 || k - d > 3) continue;
-      ep = atoi(p + d); k = d - 1;
-    }
+    if (w && p[k] != '<' && p[k] != '/') continue; // (another kind of page, or a name with something odd in it)
+    if (LIST[w].last && !(ep = pic_episode(p, &k, 1)) && !w) continue;
+    if (LIST[w].own) ep = pic_episode(p, &k, 0);
     if (k < 2 || k >= 96) continue;
+    const char *u = ""; size_t ul = 0;
+    if (LIST[w].own) {
+      static const char *const TAG[] = {"<video:thumbnail_loc>", "<image:loc>"};
+      const char *end = strstr(p, "<loc>");
+      if (!end) end = p + strlen(p);
+      for (int j = 0; j < 2 && !ul; j++) if ((u = strstr(p, TAG[j])) && u < end) { u += strlen(TAG[j]); ul = strcspn(u, "< \t\r\n\"'\\"); }
+      if (!ul || ul >= 200 || u[ul] != '<' || strncmp(u, "https://", 8)) continue;
+    }
     l[n++] = text + at;
-    at += (size_t)sprintf(text + at, "%.*s %04d", (int)k, p, ep) + 1;
+    at += (size_t)sprintf(text + at, "%.*s %04d%s%.*s", (int)k, p, ep, ul ? " " : "", (int)ul, u) + 1;
   }
-  qsort(l, (size_t)n, sizeof *l, by_line);
-  char *out = n ? malloc((size_t)n * 112 + 1) : NULL;
+  qsort(l, (size_t)n, sizeof *l, pic_line);
+  char *out = n ? malloc((size_t)n * room + 1) : NULL;
   size_t o = 0;
   for (int k = 0; out && k < n; ) {
     const size_t nl = strcspn(l[k], " ");
     unsigned eps = 0; int j = k;
     for (; j < n && !strncmp(l[j], l[k], nl + 1); j++) { const int e = atoi(l[j] + nl + 1); if (e >= 1 && e <= 32) eps |= 1u << (e - 1); }
     char say[128]; snprintf(say, sizeof say, "%.*s", (int)nl, l[k]); for (char *c = say; *c; c++) if (*c == '-') *c = ' ';
-    if (!lv_never_name(say)) { o += (size_t)sprintf(out + o, "%.*s %x\n", (int)nl, l[k], eps); (*count)++; } // (never shown, wherever it's from)
+    const char *u = strchr(l[k] + nl + 1, ' '); // (its first episode's)
+    if (!lv_never_name(say)) { o += (size_t)sprintf(out + o, "%.*s %x%s\n", (int)nl, l[k], eps, u ? u : ""); (*count)++; } // (never shown, wherever it's from)
     k = j;
   }
   free(l); free(text);
   if (!*count) { free(out); return NULL; }
   return out;
+}
+int lv_pics_own(const char *pack, const char *name, char *out, size_t cap) {
+  const size_t l = strlen(name);
+  if (cap) out[0] = 0;
+  for (const char *p = pack; p && *p && l; ) {
+    const size_t n = strcspn(p, "\n");
+    if (n > l && !strncmp(p, name, l) && p[l] == ' ') {
+      const char *u = memchr(p + l + 1, ' ', n - l - 1);
+      if (!u || (size_t)(p + n - ++u) >= cap) return 0;
+      memcpy(out, u, (size_t)(p + n - u)); out[p + n - u] = 0;
+      return 1;
+    }
+    p += n; if (*p) p++;
+  }
+  return 0;
 }
 int lv_pics_find(const char *pack, const char *slug, const char *title, const char *alt, char *name, size_t cap, unsigned *eps) {
   char w[4][160], pl[4][160];
@@ -841,7 +891,10 @@ int lv_pics_find(const char *pack, const char *slug, const char *title, const ch
 }
 void lv_pics_url(int what, const char *name, int ep, char *out, size_t cap) {
   if (!cap) return;
+  char no[16] = "";
+  if (ep > 0) snprintf(no, sizeof no, "-%d", ep);
   const int n = what == LV_PIC_WIDE ? snprintf(out, cap, "%s/images/hentai/%s/gallery-ep-%d-0-thumbnail.webp", LV_HSTREAM, name, ep)
+              : what == LV_PIC_OCEAN ? snprintf(out, cap, "%s/thumbnail/%s%s.webp", LV_HOCEAN, name, no)
               : what == LV_PIC_TALL ? snprintf(out, cap, "%s/images/hentai/%s/cover-ep-%d.webp", LV_HSTREAM, name, ep) : snprintf(out, cap, "%s/tvshows/%s/", LV_HMAMA, name);
   if (n < 0 || (size_t)n >= cap || !name[0] || name[pic_name(name)]) out[0] = 0;
 }
@@ -918,13 +971,13 @@ char *lv_stills_put(const char *all, const char *slug, const LvStill *s, int n, 
   return o;
 }
 void lv_pics_line(char *out, size_t cap, const char *key, const LvShowPics *p, int day) {
-  snprintf(out, cap, "%s\t%d\t%s\t%x\t%s\t%d\t%s\n", key, day, p->name, p->eps, p->wide, p->ww, p->tall);
+  snprintf(out, cap, "%s\t%d\t%s\t%x\t%s\t%d\t%s\t%d\n", key, day, p->name, p->eps, p->wide, p->ww, p->tall, p->ocean);
 }
 int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *day) {
-  char f[7][200];
+  char f[8][200];
   int n = 0;
   memset(p, 0, sizeof *p);
-  for (const char *c = line; n < 7; n++) {
+  for (const char *c = line; n < 8; n++) {
     const size_t l = strcspn(c, "\t\r\n");
     if (l >= sizeof f[0]) return 0;
     memcpy(f[n], c, l); f[n][l] = 0;
@@ -932,9 +985,11 @@ int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *
     if (*c != '\t') { n++; break; }
     c++;
   }
-  if (n != 7 || strlen(f[0]) < 3 || strlen(f[0]) >= cap || strlen(f[2]) >= sizeof p->name || f[2][pic_name(f[2])]) return 0;
+  if (n == 7) strcpy(f[7], "0"); // (as it was written before HentaiOcean and the others were asked: one hstream.moe has stays, the rest are looked for again)
+  if (n < 7 || (n == 7 && !f[2][0]) || strlen(f[0]) < 3 || strlen(f[0]) >= cap || strlen(f[2]) >= sizeof p->name || f[2][pic_name(f[2])]) return 0;
   strcpy(key, f[0]); *day = atoi(f[1]); strcpy(p->name, f[2]); p->eps = (unsigned)strtoul(f[3], NULL, 16);
   lv_text_url(p->wide, sizeof p->wide, f[4]); p->ww = (short)atoi(f[5]); lv_text_url(p->tall, sizeof p->tall, f[6]);
+  p->ocean = f[7][0] == '1';
   return 1;
 }
 

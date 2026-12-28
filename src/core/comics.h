@@ -30,6 +30,12 @@ char *lv_comics_books(int src, int code, const LvBook *b, int n, int more);
 // room; the whole of it is kept as the comic's other name)
 void lv_comic_short(const char *title, char *out, size_t cap);
 int lv_comic_book_ok(const LvBook *b); // (0: never to be shown, or made by AI)
+// Its wide picture: AniList's banner; for one that has none, its publisher's own page with this after it (LvCatShow.banner):
+// the page names the picture (lv_wide_of; 0: it doesn't), 750x400 for most. (December 2026: of the 157 comics in the page's first rows
+// 63 had a banner; 62 more have this one, the newest above all)
+#define LV_WIDE_OF "#wide"
+int lv_comic_page(const char *url);
+int lv_wide_of(const char *html, char *out, size_t cap);
 #define LV_CROW_SRC 1000 // (+ the source: that row's code)
 // Those of which no more than that is known (a favourite's line), until the database says the rest: as one row
 typedef struct { const char *slug, *title, *poster; } LvComicName;

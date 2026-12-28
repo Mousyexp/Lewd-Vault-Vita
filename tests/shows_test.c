@@ -206,6 +206,9 @@ int main(void) {
       p[2].ready = -1; CHECK(lv_episode_rank(&p[2], 0) == LV_EP_LATE, "a torrent to be fetched first");
       p[0].sized = 4; CHECK(lv_episode_rank(&p[0], 0) == LV_EP_BIG, "it didn't come when it was looked at: no better than a large one");
       p[3].sized = 3; CHECK(lv_episode_rank(&p[3], 0) == LV_EP_GONE, "a file that's gone");
+      p[0].sized = 2; p[0].page = "https://hentai-moon.com/videos/594/some-show-ep-2/"; CHECK(lv_old_moon(&p[0]) && lv_episode_rank(&p[0], 0) == LV_EP_DUB && LV_EP_DUB > LV_EP_BIG && LV_EP_DUB < LV_EP_LATE, "one that may be dubbed");
+      p[0].page = "https://hentai-moon.com/videos/7819/some-show-ep-6/"; CHECK(!lv_old_moon(&p[0]) && lv_episode_rank(&p[0], 0) == LV_EP_GOOD, "a later one there");
+      p[0].page = "https://elsewhere.example/videos/594/x/"; CHECK(!lv_old_moon(&p[0]), "another site's"); p[0].page = NULL;
       LvPost t; memset(&t, 0, sizeof t); t.guess = 1; t.width = 1280; t.height = 720;
       t.from = "Group \u00b7 1080p \u00b7 52 seeders"; CHECK(lv_post_lines(&t) == 1080 && lv_episode_rank(&t, 0) == LV_EP_BIG, "a torrent by its name");
       t.from = "Group \u00b7 720p \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 720, "720p"); t.from = "Group \u00b7 4K \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 2160, "4K"); t.from = "Group \u00b7 5 seeders"; CHECK(!lv_post_lines(&t), "it doesn't say");
@@ -291,7 +294,36 @@ int main(void) {
       else lv_pics_unline(x, nm, sizeof nm, &q, &d2);
       free(x);
     }
-    free(pk); free(pm); }
+    free(pk); free(pm);
+    // the other lists: HentaiOcean's (a still's address is made of the name), and two that say each still's address
+    { static const char OC[] = "<urlset><url><loc>https://hentaiocean.com/explore</loc></url><url><loc>https://hentaiocean.com/watch/dawn-chorus-2</loc></url><url><loc>https://hentaiocean.com/watch/fern-valley</loc></url><url><loc>https://hentaiocean.com/watch/dawn-chorus-1</loc></url></urlset>";
+      static const char WO[] = "<url><loc>https://hentaiworld.tv/videos/misty-pier-episode-2</loc><video:video><video:thumbnail_loc>https://cdn.example/2/poster.webp</video:thumbnail_loc></video:video></url>"
+        "<url><loc>https://hentaiworld.tv/videos/misty-pier-episode-1</loc><video:video><video:thumbnail_loc>https://cdn.example/1/poster.webp</video:thumbnail_loc></video:video></url>"
+        "<url><loc>https://hentaiworld.tv/videos/copper-sky-season-1</loc><video:video><video:thumbnail_loc>https://cdn.example/3/poster.webp</video:thumbnail_loc></video:video></url>"
+        "<url><loc>https://hentaiworld.tv/videos/no-picture-episode-1</loc></url><url><loc>https://hentaiworld.tv/videos/odd-one-episode-1</loc><video:thumbnail_loc>http://cdn.example/4.webp</video:thumbnail_loc></url>";
+      static const char PL[] = "<url><loc>https://hentaiplay.net/</loc></url><url>\n\t<loc>https://hentaiplay.net/amber-lake-episode-3-english/</loc>\n\t<image:image><image:loc>https://hentaiplay.net/wp-content/uploads/a.jpg</image:loc></image:image></url>";
+      int n1, n2, n3; char *a = lv_pics_pack(OC, &n1), *b = lv_pics_pack(WO, &n2), *d = lv_pics_pack(PL, &n3);
+      CHECK(a && n1 == 2 && !strcmp(a, "dawn-chorus 3\nfern-valley 0\n"), "%s", a ? a : "");
+      CHECK(b && n2 == 2 && !strcmp(b, "copper-sky 0 https://cdn.example/3/poster.webp\nmisty-pier 3 https://cdn.example/1/poster.webp\n"), "%s", b ? b : "");
+      CHECK(d && n3 == 1 && !strcmp(d, "amber-lake 4 https://hentaiplay.net/wp-content/uploads/a.jpg\n"), "%s", d ? d : "");
+      CHECK(lv_pics_find(b, "x", "Misty Pier", NULL, nm, sizeof nm, &eps) && eps == 3 && lv_pics_own(b, nm, u, sizeof u) && !strcmp(u, "https://cdn.example/1/poster.webp"), "%s %s", nm, u);
+      CHECK(!lv_pics_own(b, "misty", u, sizeof u) && !u[0] && !lv_pics_own(a, "dawn-chorus", u, sizeof u) && !lv_pics_own(NULL, "x", u, sizeof u) && !lv_pics_own(b, "misty-pier", u, 9), "%s", u);
+      lv_pics_url(LV_PIC_OCEAN, "dawn-chorus", 2, u, sizeof u); CHECK(!strcmp(u, "https://hentaiocean.com/thumbnail/dawn-chorus-2.webp"), "%s", u);
+      lv_pics_url(LV_PIC_OCEAN, "fern-valley", 0, u, sizeof u); CHECK(!strcmp(u, "https://hentaiocean.com/thumbnail/fern-valley.webp"), "%s", u);
+      srand(9);
+      for (int t = 0; t < 6000; t++) {
+        const char *from = t % 3 == 0 ? OC : t % 3 == 1 ? WO : PL; const size_t l = strlen(from), c = t & 4 ? l : (size_t)rand() % l;
+        char *x = malloc(c + 1); memcpy(x, from, c); x[c] = 0;
+        for (int m = rand() % 5; c && m >= 0; m--) x[(size_t)rand() % c] = (char)(1 + rand() % 255);
+        int n4; char *y = lv_pics_pack(x, &n4); if (y) { lv_pics_find(y, "zz", "Misty Pier", x, nm, sizeof nm, &eps); lv_pics_own(y, nm, u, sizeof u); lv_pics_own(x, "misty-pier", u, sizeof u); }
+        free(y); free(x);
+      }
+      free(a); free(b); free(d); }
+    // a line as it was before HentaiOcean was asked: one hstream.moe has stays, one that had none is looked for again
+    CHECK(lv_pics_unline("dawn chorus\t20900\tdawn-chorus\t3\thttps://a.example/w.webp\t0\t\n", nm, sizeof nm, &q, &d2) && !q.ocean && q.eps == 3, "an older line");
+    CHECK(!lv_pics_unline("dawn chorus\t20900\t\t0\t\t0\t\n", nm, sizeof nm, &q, &d2), "an older line without a picture");
+    CHECK(lv_pics_unline("fern valley\t20900\tfern-valley\t0\thttps://a.example/w.webp\t0\t\t1\n", nm, sizeof nm, &q, &d2) && q.ocean == 1, "HentaiOcean's");
+  }
 
   // answers cut short, and with any byte of them changed
   srand(3);

@@ -824,7 +824,7 @@ static const char *cat_still(int k, int ep) { // (a still of one of its episodes
   static char u[200];
   const LvShowPics *p = cp->comics ? NULL : show_pics(cat_show(k));
   if (!p || !p->name[0] || ep < 1 || ep > 32 || !(p->eps >> (ep - 1) & 1)) return NULL;
-  lv_pics_url(LV_PIC_WIDE, p->name, ep, u, sizeof u);
+  lv_pics_url(p->ocean ? LV_PIC_OCEAN : LV_PIC_WIDE, p->name, ep, u, sizeof u);
   return u[0] ? u : NULL;
 }
 // The stills of the shows looked at last (lv_stills_put): a show's page has them at once the next time, before any source has answered
@@ -1718,7 +1718,7 @@ static int ep_window(void) { return debrid_shown() || ew_on || es_on || eq_on ||
 static void sq_open(int k, const Watch *w, int ep, int off); static void sq_missed(void); static int sq_found(void); static void sq_behind(void); static void draw_ep_quick(void); // (ep_play.c)
 static Watch *sp_watch(void) { const int w = watch_of(sp.slug); return w >= 0 ? &watch[w] : NULL; }
 // Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on),
-// but one of 1080p only when none has it smaller, then a torrent that Debrid's service would have to fetch first, then a file that's gone
+// but one of 1080p only when none has it smaller, then one that may be dubbed (lv_old_moon), then a torrent that Debrid's service would have to fetch first, then a file that's gone
 static const LvPost *sp_post(int e);
 static int sp_late(int e) { const LvPost *p = sp_post(e); return p && (p->ready < 0 || p->sized == 3) && !sp.pick[e]; }
 static void sp_sort(void) {
@@ -1897,7 +1897,8 @@ static int sp_less(Found *f, int e) {
   }
   if (over) return 0;
   if (p->sized == 1) return 1;
-  if (lv_episode_rank(p, ef_big(&f->at[sp.src[e] - 1])) != LV_EP_BIG) return 0;
+  const int rank = lv_episode_rank(p, ef_big(&f->at[sp.src[e] - 1]));
+  if (rank != LV_EP_BIG && rank != LV_EP_DUB) return 0;
   sp.less_big = 1;
   return left ? 2 : 0;
 }
@@ -1999,7 +2000,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (p) {
     const int waits = sp.less && sp.play == e; // (Play's been pressed)
     char big[12]; sp_lines(p, big, sizeof big);
-    if (waits) snprintf(l, sizeof l, sp.less == 2 ? "%s there: looking for a smaller one\u2026" : "Found, checking its size\u2026", big[0] ? big : "Large");
+    if (waits) snprintf(l, sizeof l, sp.less == 2 ? lv_old_moon(p) ? "This one may be dubbed: looking for another\u2026" : "%s there: looking for a smaller one\u2026" : "Found, checking its size\u2026", big[0] ? big : "Large");
     else if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
     if (!waits && big[0] && !es_debrid(sp.src[e] - 1)) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, " \u00b7 %s", big); }
     char from[120];
