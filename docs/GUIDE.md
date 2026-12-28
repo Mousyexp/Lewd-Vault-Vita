@@ -489,12 +489,16 @@ in Settings › Video conversion, or paste them on the Wi-Fi transfer page (they
 in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's address. With no key,
 such a video stays a favourite.
 
-**Even motion** (Settings, Playback; on). The screen shows 59.94 pictures a second, so a film's 24 stay
-two screens, then three, then two: a judder in everything that moves. On the screens where one picture
-gives way to the next the two are drawn mixed, by how much of that screen is each one's, so all are seen
-equally long; 25 and 50 a second too. At 30 and 60 nothing is mixed; there, as with every whole rate, the
-video is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60
-one was left out every 17 seconds). Paused, a picture is itself, sharp.
+**Smooth motion** (Settings, Playback; **60 fps**). The screen shows 59.94 pictures a second, and every video has something
+new on each of them, whatever it was made with (24, 25, 30, 50) and however many of its pictures the Vita had time for.
+Between two of its own pictures, others are made up: where everything in them moves is looked for on small copies of both, on the
+two cores that don't draw, and the graphics chip draws the one and the other moved along by as much as belongs to that
+moment, one fading into the other (`src/media/tween.h`, `film_mesh` in `src/screens/viewopt.c`). At a cut, or where nothing
+can be followed, the nearer picture is shown. Over fast, tangled motion an edge can look soft for a sixtieth of a second.
+Paused, a picture is itself, sharp. **Even**: only the video's own pictures; where one gives way to the next within a screen the
+two are drawn mixed, by how much of it is each one's, so all are seen equally long. **Off**: as they were made. With either of
+the first two, a video at a whole rate is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60
+one was left out every 17 seconds).
 
 **Videos play as they download.** The file goes straight to the card (`src/media/stream.c`) and its player
 reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
@@ -660,9 +664,16 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
   played so, or a build without the app's own FFmpeg, uses the system player (sceAvPlayer).
 - Every other kind the sites have is decoded in software, on all three cores: **VP8, VP9 and AV1** (WebM, MKV, MP4),
   **HEVC**, H.264 the hardware doesn't take (ten bits, bigger than 1080p), and the older ones: MPEG-4 (DivX, Xvid),
-  H.263, MPEG-1 and -2, WMV, VC-1, VP6, Theora, Motion JPEG. With AAC, MP3, Opus, Vorbis, FLAC, AC-3 and WMA
-  sound. Smooth as it is up to about 480p (by its instructions counted on a PC, not timed on a Vita).
-- What's **too heavy** for that (4K, HEVC in full HD, sixty big pictures a second) is made ready first: decoded
+  H.263, MPEG-1 and -2, WMV, VC-1, VP3 to VP7, Theora, Motion JPEG. What cameras, editors and old computers left in such files
+  as well: DV, ProRes, DNxHD, RealVideo, Sorenson, Indeo, Cinepak, HuffYUV, Ut Video, QuickTime's and Microsoft's early ones,
+  Flash screen recordings. With AAC, MP3, Opus, Vorbis, FLAC, AC-3, DTS, TrueHD, WMA, AMR, ALAC, PCM and the rest of
+  their time's sounds. Smooth as it is up to about 480p (by its instructions counted on a PC, not timed on a Vita).
+- **Made smaller as it's decoded.** What's bigger than the screen has any use for (1080p: half; 4K: a quarter each way) is
+  brought to that size in one go as it leaves the decoder (`src/media/less.h`), ten bits and full colour too, and the older
+  kinds (MPEG-1, -2 and -4, WMV1, FLV, H.263, Motion JPEG) aren't even decoded at full size.
+- **More than there's time for:** the pictures nothing else is decoded from are left out, evenly, and Smooth motion makes up
+  what's missing: it plays at once, at sixty a second, and its motion is a little softer.
+- What's **too heavy** even so (4K, full HD of sixty a second in VP9) is made ready first: decoded
   once as fast as that goes, each picture made as big as the screen shows it, and put on the card as a light file, which
   plays from when the rest will be made in time ("Getting it ready for the Vita · 40%"). It's kept in
   `ux0:data/LWDV00001/ready` (256 MB at most, the oldest go first), so the next time it starts at once. Of a vault
@@ -986,7 +997,9 @@ makes each at exactly the size it draws.
 - **Sixty pictures a second.** At 720p the hardware takes about as long for a picture as a screen lasts: a little
   over it, and leaving out what came too late made 60 a second into 15 uneven ones. How long it takes is measured, and
   where that's more than there is time for, every other picture is shown, evenly, the ones nothing else needs not
-  decoded at all (`LvThin` in `media/pace.h`). The next such video starts that way.
+  decoded at all (`LvThin` in `media/pace.h`): every other one, or only those others are decoded from. The next such video starts
+  that way, and a 1080p one of sixty a second from its first picture on. Settings › Video player says how many different pictures
+  a second the last video showed on the screen ("60 fps seen").
 - **1080p, and other shapes.** The way games start the H.264 hardware takes 1280 x 720 at most. The system's own programs
   start the same hardware in two other ways (`AVC_WAY` in `media/video.c`), and other players for the Vita play 1080p by
   one of them, at up to about 40 pictures a second. So what the first way turns down is tried on those, each looked over
@@ -996,7 +1009,7 @@ makes each at exactly the size it draws.
   which the app makes room for (`lv_video_wants`).
 - **Too heavy to decode in time.** How long a picture takes is guessed from its kind and size, measured on its first ones, and
   weighed against how long it's up (`LvLoad` in `media/pace.h`): it's played as it is, or with every other picture where
-  leaving those out is enough, or made ready first (`media/ready.c`), which is a player's download like any other
+  leaving those out is enough (or fewer yet with Smooth motion on, which makes up the others), or made ready first (`media/ready.c`), which is a player's download like any other
   (`LvGrow`): what's made is played while the rest comes. The biggest pieces of a decoder's memory come from beside the
   app's heap (`media/bigmem.c`): a 4K picture is 12 MB, and eight of them are kept. Which pictures nothing else is
   decoded from is read from the file (`media/spare.h`).
@@ -1131,7 +1144,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
-| `media/ready.c`, `media/spare.h`, `media/halve.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made half its size; the decoders' big memory |
+| `media/tween.h` | The pictures between a video's own: where everything moves, and the two nets of points they're drawn on |
+| `media/ready.c`, `media/spare.h`, `media/less.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made a half or a quarter of its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
 | `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
@@ -1215,7 +1229,10 @@ without it, and takes about half as long again for each picture. (Its source com
 its hash, or from `deps/libjpeg-turbo-2.1.5.tar.gz`.) CMake uses it when it's there.
 
 `sh tools/build-ffmpeg.sh` (with `VITASDK` set) builds VitaSDK's FFmpeg 9.0.2, with the same options
-and the MP4/MOV reader and the other kinds of video added, into `deps/ffmpeg` (not in the repository). FFmpeg
+and the MP4/MOV reader and the other kinds of video added, into `deps/ffmpeg` (not in the repository). What FFmpeg has for
+a 32-bit ARM in plain C only, and a Vita needs quick, comes from `tools/ffmpeg`: HEVC's motion and all of its ten bits, and H.264's
+ten bits, in NEON, to the bit the same pictures (by its own `checkasm`, and whole files compared): 39 % fewer instructions
+for ten-bit H.264, 19 to 23 % for ten-bit HEVC, 5 to 7 % for eight-bit. FFmpeg
 has no AV1 decoder of its own: `tools/build-dav1d.sh`, which it calls, builds dav1d 1.4.1 for it (its source from
 Ubuntu's archive, checked by its hash; or put `dav1d-1.4.1.tar.xz` into `deps`). CMake uses it when it's there (MP4s
 then play through FFmpeg and the H.264 hardware), else VitaSDK's own (MP4s through the system player, no WebMs). The

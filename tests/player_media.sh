@@ -85,4 +85,25 @@ kind mpeg.mpg mpeg1video -q:v 4 -bf 2 -g 30 -c:a mp2 &
 kind wm.wmv wmv2 -q:v 4 -g 60 -c:a wmav2 &
 f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(snd 4)" $x264 -g 60 -c:a aac "$d/h264.ts" &
 wait
-f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(snd 4)" $x264 -g 60 -c:a aac "$d/h264.flv"
+f -f lavfi -i "$(pic 30 4)" -f lavfi -i "$(snd 4)" $x264 -g 60 -c:a aac "$d/h264.flv" &
+# (what's found in old files, and in a camera's, an editor's or a disc's: pictures in palettes, in RGB, a quarter of the
+#  colours in a row, ten bits at half the width; and the sounds of discs and of television)
+kind dv.avi dvvideo -s 720x480 -r 30000/1001 -pix_fmt yuv411p -c:a pcm_s16le &
+kind pro.mov prores_ks -profile:v 0 -pix_fmt yuv422p10le -c:a pcm_s24le &
+kind rle.mov qtrle -pix_fmt rgb24 -c:a pcm_s16be &
+kind huff.avi huffyuv -pix_fmt yuv422p -c:a adpcm_ms &
+wait
+kind ut.avi utvideo -c:a pcm_f32le &
+kind cram.avi msvideo1 -s 336x180 -pix_fmt rgb555 -c:a adpcm_yamaha &
+kind rle.avi msrle -pix_fmt pal8 -c:a pcm_u8 &
+kind svq.mov svq1 -q:v 3 -c:a adpcm_ima_qt &
+wait
+kind h261.mkv h261 -s 352x288 -q:v 4 -g 60 -c:a flac &
+kind screen.flv flashsv -s 352x288 -pix_fmt bgr24 -c:a nellymoser -ar 44100 -ac 1 &
+kind dnx.mov dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a alac &
+wait
+kind h264dts.mkv libx264 -g 60 -c:a dca -strict -2 &
+kind h264hd.mkv libx264 -g 60 -c:a truehd -strict -2 &
+kind h264latm.ts libx264 -g 60 -c:a aac -mpegts_flags latm &
+kind disc.mpg mpeg2video -q:v 4 -bf 2 -g 30 -c:a pcm_dvd &
+wait

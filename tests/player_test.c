@@ -146,6 +146,10 @@ static int sim_make_frame(AVCodecContext *c, const AVFrame *f) { if (f) { sleep_
 #define pthread_cond_destroy sim_cond_destroy
 #define pthread_create sim_create
 #define lv_read_at sim_read_at
+// (a decoder there's only memory for with one picture at a time)
+static int one_at_a_time;
+static int sim_open2(AVCodecContext *x, const AVCodec *c, AVDictionary **o) { return one_at_a_time && x->codec_type == AVMEDIA_TYPE_VIDEO && x->thread_count != 1 ? AVERROR(ENOMEM) : avcodec_open2(x, c, o); }
+#define avcodec_open2 sim_open2
 #define avcodec_send_packet sim_send_packet
 void lv_threads_decode(int on) {}
 #ifdef LV_DEBUG
@@ -154,6 +158,7 @@ void lv_log_line(const char *b, int n) { fprintf(stderr, "[%8.3f] %.*s", vtime /
 static double fps;
 #define V_wide 338 // (the pictures of the films it's tried on)
 #include "../src/media/video.c"
+#undef avcodec_open2
 #undef avcodec_send_packet
 #undef LOG
 #undef HEAD

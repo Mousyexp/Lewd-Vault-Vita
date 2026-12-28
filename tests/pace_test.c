@@ -294,12 +294,23 @@ static void load_all(void) {
     const int ready = lv_load_ready(&l);
     CHECK(ready == M[k].ready, "%s, %.0f s: %s", M[k].name, M[k].secs, ready ? "made ready first" : "played as it is");
     if (ready) CHECK(lv_load_wait(&l) < M[k].wait * 1000, "%s: %.0f s to wait", M[k].name, lv_load_wait(&l) / 1000);
+    // (what's between its pictures made up: at once wherever those that have to be decoded are done in time, and enough of them)
+    LvLoad s = l; s.smooth = 1;
+    const double kept = s.each * s.eased * lv_load_without(&s, s.share);
+    CHECK(lv_load_ready(&s) <= ready && (!lv_load_ready(&s) || s.share < 0.1 || kept > s.step * 0.9), "%s: waited for, with %.0f ms for a picture and %.0f there are", M[k].name, kept, s.step);
     // (one that's done in time never is, nor one that isn't said how long it is; and a longer one is never waited for less)
     LvLoad e = l; e.each = l.step * 0.8 / l.eased; CHECK(!lv_load_ready(&e), "%s: made ready where there's time for it", M[k].name);
     e = l; e.dur = 0; CHECK(!lv_load_ready(&e), "%s: made ready with no end in sight", M[k].name);
     e = l; e.dur = l.dur * 1.1; e.share = 0; l.share = 0; CHECK(lv_load_wait(&e) >= lv_load_wait(&l) * 0.6, "%s: a longer one's done sooner", M[k].name);
     for (int half = 0; half < 2; half++) CHECK(lv_load_make(&l, half) > 0 && lv_load_make(&l, half) <= lv_load_make(&l, 0) + 1e-9, "%s: every other one takes longer than all", M[k].name);
   }
+  // (HEVC in full HD of thirty a second, two of three pictures none is decoded from: seconds of waiting, or none)
+  LvLoad h = {.px = 1920 * 1080, .step = 1000 / 30.0, .each = 109 * 0.65, .eased = 0.7, .share = 0.6, .dur = 30000};
+  CHECK(lv_load_ready(&h), "1080p HEVC with nothing made up: not made ready");
+  h.smooth = 1;
+  CHECK(!lv_load_ready(&h), "1080p HEVC: made to wait for");
+  h.step = 1000 / 60.0; h.smooth = 1;
+  CHECK(lv_load_half(&h), "sixty a second made ready: all of them");
 }
 
 int main(void) {

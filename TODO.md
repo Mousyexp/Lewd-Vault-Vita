@@ -43,6 +43,10 @@ Commits since `main`, oldest first:
     **Locks: six threads** tries it.
 18. A second one, also there before: more decoded pictures at once than their list had places for, as a vault opened (`done_put` and
     `done_back` in `src/app/ahead.c`; tried by `tests/ahead_test.c`). The Library's quicker cards had made it likelier.
+19. **Sixty pictures a second for every video** (Settings: Smooth motion). What's between two of a video's pictures is made up from how
+    everything in them moves (`src/media/tween.h`), also where the Vita has no time for all of them. What's bigger than the
+    screen is made smaller as it leaves the decoder (`src/media/less.h`), older kinds aren't decoded at full size, and
+    HEVC and ten-bit H.264 have NEON code of our own in FFmpeg (`tools/ffmpeg`). 35 more kinds of video and 32 of sound open.
 
 ## To do, in this order
 
@@ -69,6 +73,10 @@ Commits since `main`, oldest first:
 - [ ] Push only to this branch. `main`, a pull request or a new release only when the owner asks.
 
 ## What to tell the owner
+
+- **Sixty a second: true of what reaches the screen, on a made-up Vita.** In `tests/player_test.c` all 48 kinds of file, and slow
+  decoders (19 to 40 ms a picture), show something new on every screen. How long a real Vita's decoders take can't be known here:
+  Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 
 - **Previews 10x faster: reached for scrolling, not for the first page.** Measured in the emulator on a made-up site
   (20 Mbit/s, 0.12 s an answer), against commit f5321e8, two or three runs each. Scrolling down three pages: all 27 cards

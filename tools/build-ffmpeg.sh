@@ -10,6 +10,8 @@
 # than one core could do in time).
 # And what else the sites and people's folders have: HEVC, AV1 (through dav1d: build-dav1d.sh), and the older
 # kinds (WMV, FLV, MPEG-1 and 2, H.263, Theora, Motion JPEG) with their sound.
+# And whatever else is found inside the files the app opens (old AVIs and MOVs, a camera's DV, an editor's ProRes,
+# RealVideo in an MKV, a disc's DTS and TrueHD), so that none of them is refused for its kind.
 # Built for speed, not size (no --enable-small: FFmpeg's -O3 and its faster code paths and tables
 # instead of -Os): the software decoders (VP9, VP8, MPEG-4, H.263, AAC, Opus, Vorbis) and the MP4/MKV
 # readers run on the Vita's CPU while a video plays, and a few more KB of code cost nothing there.
@@ -19,7 +21,7 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 prefix="$here/deps/ffmpeg"
 ver=9.0.2
 sha=8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
-[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov6" ] && { echo "FFmpeg $ver (with mov/h264/hevc/vp9/av1) already built"; exit 0; }
+[ -f "$prefix/lib/libavformat.a" ] && [ "$(cat "$prefix/.ver" 2>/dev/null)" = "$ver-mov7" ] && { echo "FFmpeg $ver (with mov/h264/hevc/vp9/av1) already built"; exit 0; }
 : "${VITASDK:?VITASDK is not set}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -54,6 +56,17 @@ sed -i 's/^\( *\)s->s\.h\.filter\.level = get_bits(&s->gb, 6);$/&\n\1if (avctx->
 # (AV1's the same, and its pictures nothing else needs, told anew for each: build-dav1d.sh)
 sed -i 's/^    res = dav1d_send_data(dav1d->c, data);$/    dav1d_ease(dav1d->c, c->skip_loop_filter < AVDISCARD_ALL, c->skip_frame < AVDISCARD_NONREF);\n&/; s/^static av_cold int libdav1d_init(AVCodecContext \*c)$/void dav1d_ease(Dav1dContext *c, int filters, int all);\n&/' libavcodec/libdav1d.c
 [ "$(grep -c 'dav1d_ease(' libavcodec/libdav1d.c)" = 2 ] || { echo "dav1d in FFmpeg: the source isn't as expected"; exit 1; }
+# (what FFmpeg has for ARM in C only, and has to be quick: HEVC's motion, and all of its ten bits; H.264's ten bits, which
+#  the Vita's own decoder can't do)
+cp "$here/tools/ffmpeg/hevc_more_neon.c" "$here/tools/ffmpeg/h264_more_neon.c" libavcodec/arm/
+sed -i 's#^NEON-OBJS-$(CONFIG_HEVC_DECODER)       += arm/hevcdsp_init_neon.o #&arm/hevc_more_neon.o #; s#^NEON-OBJS-$(CONFIG_H264DSP)            += arm/h264dsp_neon.o #&arm/h264_more_neon.o #' libavcodec/arm/Makefile
+sed -i 's/^av_cold void ff_hevc_dsp_init_neon(HEVCDSPContext \*c, const int bit_depth)$/void ff_hevc_dsp_init_more_neon(HEVCDSPContext *c, const int bit_depth);\n&/; s/^        c->idct\[3\] = ff_hevc_idct_32x32_10_neon;$/&\n    }\n    {\n        ff_hevc_dsp_init_more_neon(c, bit_depth);/' libavcodec/arm/hevcdsp_init_neon.c
+sed -i 's/^av_cold void ff_h264dsp_init_arm(.*$/void ff_h264dsp_init_more_neon(H264DSPContext *c, int bit_depth, int chroma_format_idc);\n&/; s/^    if (have_neon(cpu_flags))$/&\n        ff_h264dsp_init_more_neon(c, bit_depth, chroma_format_idc);\n&/' libavcodec/arm/h264dsp_init_arm.c
+for k in Chroma:chroma Qpel:qpel; do
+  l=${k#*:}
+  sed -i "s/^av_cold void ff_h264${l}_init_arm(.*\$/void ff_h264${l}_init_more_neon(H264${k%:*}Context *c, int bit_depth);\\n&/; s/^    if (have_neon(cpu_flags) \&\& !high_bit_depth) {\$/    if (have_neon(cpu_flags)) ff_h264${l}_init_more_neon(c, bit_depth);\\n&/" libavcodec/arm/h264${l}_init_arm.c
+done
+[ "$(grep -c '_more_neon.o ' libavcodec/arm/Makefile) $(cat libavcodec/arm/*_init_*.c | grep -c 'init_more_neon(')" = "2 8" ] || { echo "The NEON code: the source isn't as expected"; exit 1; }
 ./configure --prefix="$prefix" --malloc-prefix=lv_ \
   --enable-cross-compile --cross-prefix="$VITASDK/bin/arm-vita-eabi-" \
   --disable-shared --disable-runtime-cpudetect --disable-armv5te --disable-programs --disable-doc --disable-network \
@@ -61,11 +74,15 @@ sed -i 's/^    res = dav1d_send_data(dav1d->c, data);$/    dav1d_ease(dav1d->c, 
   --enable-decoder=aac,adpcm_ima_qt,alac,ape,ac3,cinepak,flac,h264,mp3,mpeg4,opus,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,svq1,tta,vorbis,vp8,vp9,wmalossless,wavpack \
   --enable-decoder=hevc,libdav1d,h263,flv,vp6,vp6f,msmpeg4v1,msmpeg4v2,msmpeg4v3,wmv1,wmv2,wmv3,vc1,mpeg1video,mpeg2video,mjpeg,theora \
   --enable-decoder=mp2,eac3,wmav1,wmav2,wmapro,adpcm_ms,adpcm_ima_wav,adpcm_swf,pcm_mulaw,pcm_alaw,pcm_s16be,nellymoser,speex,amrnb \
-  --enable-demuxer=mpegps,mpegvideo \
+  --enable-decoder=svq3,vp3,vp4,vp5,vp6a,vp7,h261,h263i,h263p,msvideo1,msrle,indeo2,indeo3,indeo4,indeo5,dvvideo,prores,dnxhd,rv10,rv20,rv30,rv40 \
+  --enable-decoder=qtrle,rpza,smc,mjpegb,rawvideo,huffyuv,ffvhuff,utvideo,wmv3image,vc1image,mss2,flashsv,flashsv2,amv,png \
+  --enable-decoder=dca,truehd,mlp,aac_latm,mp1,cook,sipr,ra_144,ra_288,atrac3,qdm2,qdmc,mace3,mace6,gsm,gsm_ms,amrwb,adpcm_yamaha,adpcm_g726,adpcm_ima_amv \
+  --enable-decoder=pcm_bluray,pcm_dvd,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_u16le,pcm_s24be,pcm_s32be,pcm_s16le_planar,pcm_s24le_planar,pcm_s32le_planar \
+  --enable-demuxer=mpegps,mpegvideo,dv \
   --enable-demuxer=aac,ac3,aiff,ape,asf,avi,caf,cine,flac,flv,matroska,mov,mp3,mpegts,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,ogg,tta,wav,wv \
   --enable-muxer=aac,ac3,aiff,ape,asf,avi,caf,flac,matroska,mp3,mp4,m4a,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,ogg,opus,tta,wav,webm,wv \
   --enable-encoder=aac,alac,ape,ac3,flac,libmp3lame,mpeg4,opus,pcm_s16le,pcm_s24le,pcm_s32le,pcm_s8,pcm_u8,tta,vorbis,wmalossless,wavpack \
-  --enable-parser=aac,ac3,av1,flac,h263,h264,hevc,mjpeg,mpeg4video,mpegaudio,mpegvideo,opus,vc1,vorbis,vp3,vp8,vp9 \
+  --enable-parser=aac,aac_latm,dca,mlp,dnxhd,h261,rv34,ac3,av1,flac,h263,h264,hevc,mjpeg,mpeg4video,mpegaudio,mpegvideo,opus,vc1,vorbis,vp3,vp8,vp9 \
   --enable-bsf=extract_extradata --enable-protocol=file --enable-static --disable-debug \
   --arch=armv7-a --cpu=cortex-a9 --enable-neon --disable-armv6t2 --target-os=none \
   --extra-cflags=" -std=gnu11 -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types -Wl,-q -O2 -ftree-vectorize -fomit-frame-pointer -ffast-math -D_BSD_SOURCE" \
@@ -74,5 +91,5 @@ sed -i 's/^    res = dav1d_send_data(dav1d->c, data);$/    dav1d_ease(dav1d->c, 
 make -j"$(nproc)" >/dev/null
 make install >/dev/null
 cp "$work/dav1d/lib/libdav1d.a" "$prefix/lib/"
-echo "$ver-mov6" > "$prefix/.ver"
+echo "$ver-mov7" > "$prefix/.ver"
 echo "FFmpeg $ver with mov+h264+hevc+vp9+av1: $prefix"

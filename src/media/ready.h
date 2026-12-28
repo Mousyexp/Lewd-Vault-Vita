@@ -23,10 +23,14 @@ int lv_ready_stop(LvReady *r, int ms);
 struct AVCodecContext;
 struct AVCodecParameters;
 struct AVFormatContext;
+struct AVFrame;
+struct LvPlanes;
 // A file's streams, its reader set already (*f's pb): from its header alone where that says it all (MP4, MKV, WebM, AVI), else
 // from its first second too (MPEG, TS, FLV). < 0: FFmpeg's error, *f is gone
 int lv_ready_streams(struct AVFormatContext **f);
 void lv_ready_spares(LvSpare *s, const struct AVCodecParameters *cp);    // (spare.h, for one like this)
+int lv_ready_lowres(const struct AVCodecParameters *cp);                 // (how often it's halved as it's decoded: AVCodecContext's lowres)
+int lv_ready_planes(const struct AVFrame *f, struct LvPlanes *s);        // (whether less.h can read it; then, its planes)
 double lv_ready_eased(const struct AVCodecParameters *cp);               // (LvLoad's eased)
 size_t lv_ready_each(const struct AVCodecParameters *cp);                // (what one of its pictures takes in the decoder's memory, bytes)
 void lv_ready_threads(struct AVCodecContext *x, const struct AVCodecParameters *cp, int lean); // (how many of its pictures are decoded at a time: as many as there's memory for; lean: one)

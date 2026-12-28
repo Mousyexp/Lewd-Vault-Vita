@@ -34,7 +34,7 @@
 #include "avc_times.h"
 #include "bigmem.h"
 #include "h264_sps.h"
-#include "halve.h"
+#include "less.h"
 #include "pace.h"
 #include "tween.h"
 #include "quiet.h"
@@ -2022,77 +2022,33 @@ static void *avc_decode_main(void *arg) {
 // (threads.c), as one core of the Vita's isn't enough for most of them: a VP9 picture of 480p takes one
 // about 35 ms, one of 720p 75, and 30 a second leave 33.
 
-static inline void row_copy(uint8_t *d, const uint8_t *s, int n) {
-#ifdef __ARM_NEON
-  for (; n >= 64; n -= 64, d += 64, s += 64) {
-    __builtin_prefetch(s + 256);
-    uint8x16_t a = vld1q_u8(s), b = vld1q_u8(s + 16), c = vld1q_u8(s + 32), e = vld1q_u8(s + 48);
-    vst1q_u8(d, a); vst1q_u8(d + 16, b); vst1q_u8(d + 32, c); vst1q_u8(d + 48, e);
-  }
-#endif
-  memcpy(d, s, (size_t)n);
+static int full_range(const AVFrame *f) {
+  return f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_YUVJ422P || f->format == AV_PIX_FMT_YUVJ444P || f->format == AV_PIX_FMT_YUVJ440P;
 }
-// (two rows of colour, blue's and red's, woven into one)
-static inline void row_weave(uint8_t *d, const uint8_t *b, const uint8_t *r, int n) {
-#ifdef __ARM_NEON
-  for (; n >= 16; n -= 16, d += 32, b += 16, r += 16) {
-    __builtin_prefetch(b + 128); __builtin_prefetch(r + 128);
-    uint8x16x2_t x = {{vld1q_u8(b), vld1q_u8(r)}};
-    vst2q_u8(d, x);
-  }
-#endif
-  for (; n > 0; n--) { *d++ = *b++; *d++ = *r++; }
-}
-// (a picture whose three planes these are, into a frame. Its last column and row once more, where the
-//  frame goes on past them: the GPU mixes those in at its edges)
-static void nv12_from(uint8_t *y, uint8_t *c, int pitch, int rows, const AVFrame *f) {
-  int w = f->width, h = f->height, cw = (w + 1) / 2, ch = (h + 1) / 2;
-  for (int k = 0; k < h + (rows > h); k++) {
-    const uint8_t *s = f->data[0] + (k < h ? k : h - 1) * f->linesize[0];
-    row_copy(y + k * pitch, s, w);
-    if (pitch > w) memset(y + k * pitch + w, s[w - 1], (size_t)(pitch - w));
-  }
-  for (int k = 0; k < ch + (rows / 2 > ch); k++) {
-    const uint8_t *b = f->data[1] + (k < ch ? k : ch - 1) * f->linesize[1], *r = f->data[2] + (k < ch ? k : ch - 1) * f->linesize[2];
-    uint8_t *d = c + k * pitch;
-    row_weave(d, b, r, cw);
-    for (int x = cw * 2; x < pitch; x += 2) { d[x] = b[cw - 1]; d[x + 1] = r[cw - 1]; }
-  }
-}
-// (one that's bigger than a frame holds: half its size each way, each pixel the mean of four)
-static void nv12_halved(uint8_t *y, uint8_t *c, int pitch, int rows, const AVFrame *f, int w, int h) {
-  uint8_t two[2][1024];
-  halve(y, pitch, f->data[0], f->linesize[0], w, h);
-  for (int k = 0; k < h; k++) if (pitch > w) memset(y + k * pitch + w, y[k * pitch + w - 1], (size_t)(pitch - w));
-  if (rows > h) memcpy(y + h * pitch, y + (h - 1) * pitch, (size_t)pitch);
-  const int cw = w / 2, ch = h / 2;
-  for (int k = 0; k < ch + (rows / 2 > ch); k++) {
-    const int at = k < ch ? k : ch - 1;
-    uint8_t *d = c + k * pitch;
-    for (int p = 0; p < 2; p++) halve(two[p], 0, f->data[1 + p] + 2 * at * f->linesize[1 + p], f->linesize[1 + p], cw, 1);
-    row_weave(d, two[0], two[1], cw);
-    for (int x = cw * 2; x < pitch; x += 2) { d[x] = two[0][cw - 1]; d[x + 1] = two[1][cw - 1]; }
-  }
-}
-// A decoded picture into frame s, as the GPU draws it (NV12). As it is where the frame holds it, the GPU
-// scaling it to the screen for nothing; else scaled down here to fit.
+// A decoded picture into frame s, as the GPU draws it (NV12): as it is; or, where it's twice the size the screen shows it
+// in, halved (4K: twice) on the way (less.h). One of a kind that isn't read there, or that's bigger than the file said
+// and than a frame holds: by FFmpeg's own scaler, to fit
 static int soft_draw(LvVideo *v, int s, const AVFrame *f) {
-  int w = f->width, h = f->height;
+  const int w = f->width, h = f->height;
   if (w < 2 || h < 2) return -1;
-  int ow = w, oh = h;
 #define FRAME(w_, h_) ((size_t)(((w_) + 15) & ~15) * (size_t)(((h_) + 15) & ~15) * 3 / 2)
-  const int plain = f->format == AV_PIX_FMT_YUV420P || f->format == AV_PIX_FMT_YUVJ420P, half = plain && FRAME(w, h) > v->pic_cap && w / 4 >= 1 && h / 4 >= 1 && w / 4 <= 1024 && FRAME(w / 4 * 2, h / 4 * 2) <= v->pic_cap;
-  if (half) { ow = w / 4 * 2; oh = h / 4 * 2; }
-  else if (FRAME(ow, oh) > v->pic_cap) {
-    double k = sqrt((double)v->pic_cap / (double)FRAME(ow, oh));
+  LvPlanes of;
+  int ow = 0, oh = 0, by = lv_less_by(w, h), less = lv_ready_planes(f, &of);
+  for (; less; by++) {
+    lv_less_size(&of, w, h, by, &ow, &oh);
+    if (by > 2 || !lv_less_can(&of, by) || ow < 2 || oh < 2 || ow > 2048) less = 0;
+    else if (FRAME(ow, oh) <= v->pic_cap) break;
+  }
+  if (!less) {
+    double k = fmin(1, sqrt((double)v->pic_cap / (double)FRAME(w, h)));
     do { ow = (int)(w * k) & ~1; oh = (int)(h * k) & ~1; k *= 0.98; } while (ow >= 2 && oh >= 2 && FRAME(ow, oh) > v->pic_cap);
     if (ow < 2 || oh < 2) return -1;
   }
-  int pitch = (ow + 15) & ~15, rows = (oh + 15) & ~15; // (as the H.264 hardware's are)
+  const int pitch = (ow + 15) & ~15, rows = (oh + 15) & ~15; // (as the H.264 hardware's are)
   uint8_t *y = v->pic[s], *c = y + (size_t)pitch * (size_t)rows;
-  if (half) nv12_halved(y, c, pitch, rows, f, ow, oh);
-  else if (ow == w && oh == h && plain) nv12_from(y, c, pitch, rows, f);
-  else { // (ten bits, colour at full size, or too big)
+  int rgb = 0;
+  if (less) lv_less(y, c, pitch, rows, ow, oh, &of, by);
+  else {
     if (!v->sws || v->sws_w != w || v->sws_h != h || v->sws_fmt != f->format || v->sws_ow != ow || v->sws_oh != oh) {
       if (v->sws) sws_freeContext(v->sws);
       v->sws = sws_getContext(w, h, f->format, ow, oh, AV_PIX_FMT_NV12, SWS_FAST_BILINEAR, NULL, NULL, NULL);
@@ -2103,9 +2059,12 @@ static int soft_draw(LvVideo *v, int s, const AVFrame *f) {
     int dst_stride[2] = {pitch, pitch};
     sws_scale(v->sws, (const uint8_t *const *)f->data, f->linesize, 0, h, dst, dst_stride);
     if (rows > oh) { memcpy(y + oh * pitch, y + (oh - 1) * pitch, (size_t)pitch); if (rows / 2 > (oh + 1) / 2) memcpy(c + (oh + 1) / 2 * pitch, c + ((oh + 1) / 2 - 1) * pitch, (size_t)pitch); }
+    const AVPixFmtDescriptor *p = av_pix_fmt_desc_get(f->format);
+    rgb = p && p->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL);
   }
-  v->hd = is_hd((int)f->colorspace, w, h);
-  v->full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+  // (what its colours are goes by the size it has in its file, where nothing says it. Made from red, green and blue: as FFmpeg makes them)
+  v->hd = !rgb && is_hd((int)f->colorspace, v->w > w ? v->w : w, v->h > h ? v->h : h);
+  v->full = !rgb && full_range(f);
   pic_view_set(v, s, 1, ow, oh, pitch, rows);
   return 0;
 }
@@ -2162,7 +2121,7 @@ static void *soft_decode_main(void *arg) {
   const AVRational per = st->avg_frame_rate;
   const double step = per.den > 0 && per.num > 8LL * per.den && per.num < 130LL * per.den ? 1000.0 * per.den / per.num : 0;
   const double px = (double)st->codecpar->width * st->codecpar->height;
-  const int big = v->pictures || px >= LV_SCREENFUL * 3L; // (seen at half its size or less: nobody misses the smoothing of its edges, a third of the work)
+  const int big = v->pictures || lv_less_by(st->codecpar->width, st->codecpar->height); // (seen at half its size or less: nobody misses the smoothing of its edges, a third of the work)
   SoftAt at = {.seen = v->vflush, .until = -1, .out = -1, .step = step > 0 ? (int)(step + 0.5) : 33};
   int64_t last = 0, cost = 0;
   int busy = 0, speed = v->speed; // (so many pictures since it last waited for something)
@@ -2258,21 +2217,33 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
     for (int k = 0; k < v->npic; k++) if (!(v->held[k] = av_frame_alloc())) return -1;
   } else {
     if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("sw: the video before still has its memory\n"); return -1; }
-    // (its size as the file says it, 480p at least and 1080p at most: what turns out bigger is made half its size)
-    if (need > 1920 * 1088 * 3 / 2) need = FRAME(cp->width / 4 * 2, cp->height / 4 * 2);
+    // (the size it's drawn in (soft_draw), as the file says it; 480p at least and 1080p at most)
+    { const int by = lv_less_by(cp->width, cp->height); need = FRAME(cp->width >> by, cp->height >> by); }
     if (need < 864 * 480 * 3 / 2) need = 864 * 480 * 3 / 2;
     if (need > 1920 * 1088 * 3 / 2) need = 1920 * 1088 * 3 / 2;
     v->pic_cap = (uint32_t)need;
     v->npic = lv_vmem_frames(v->pic, LV_PICS, SHOWN + 3, v->pic_cap, LV_VM_PIECE | LV_VM_VIDEO | LV_VM_MAIN);
     if (v->npic < SHOWN + 1) { LOG("sw: room for only %d frames\n", v->npic); return -1; }
   }
-  if (!(v->vframe = av_frame_alloc()) || !(v->vctx = avcodec_alloc_context3(c)) || avcodec_parameters_to_context(v->vctx, cp) < 0) return -1;
-  lv_ready_threads(v->vctx, cp, 0);
-  if (v->pictures || (long)cp->width * cp->height >= LV_SCREENFUL * 3L) v->vctx->skip_loop_filter = AVDISCARD_ALL;
-  v->vctx->pkt_timebase = MS;
-  lv_threads_decode(v->pictures ? 2 : 1); // (previews: after everything else)
-  int r = avcodec_open2(v->vctx, c, NULL);
-  lv_threads_decode(0);
+  if (!(v->vframe = av_frame_alloc())) return -1;
+  // (several pictures at a time, or, where there's no memory for that, one: slower, and there all the same)
+  int r = -1;
+  for (int one = 0; one < 2 && r < 0; one++) {
+    if (!(v->vctx = avcodec_alloc_context3(c))) continue;
+    lv_threads_decode(v->pictures ? 2 : 1); // (previews: after everything else)
+    if (avcodec_parameters_to_context(v->vctx, cp) >= 0) {
+      lv_ready_threads(v->vctx, cp, 0);
+      const int many = v->vctx->thread_count != 1;
+      if (one) v->vctx->thread_count = 1;
+      if (v->pictures || lv_less_by(cp->width, cp->height)) v->vctx->skip_loop_filter = AVDISCARD_ALL;
+      v->vctx->lowres = lv_ready_lowres(cp);
+      v->vctx->pkt_timebase = MS;
+      r = avcodec_open2(v->vctx, c, NULL);
+      if (r < 0 && !many) one = 2;
+    }
+    lv_threads_decode(0);
+    if (r < 0) avcodec_free_context(&v->vctx);
+  }
   if (r < 0) return -1;
   no_reason[0] = 0;
   v->w = cp->width; v->h = cp->height;
@@ -2434,8 +2405,8 @@ static void load_of(LvVideo *v, const AVStream *st, LvLoad *l) {
   const AVCodecParameters *cp = st->codecpar;
   const AVRational per = st->avg_frame_rate;
   const int64_t own = st->duration > 0 && st->duration != AV_NOPTS_VALUE ? av_rescale_q(st->duration, st->time_base, MS) : 0;
-  *l = (LvLoad){.px = (double)cp->width * cp->height, .step = per.num > 4LL * per.den && per.num < 250LL * per.den ? 1000.0 * per.den / per.num : 1000.0 / 30, .eased = lv_ready_eased(cp), .dur = v->duration ? (double)v->duration : (double)own};
-  l->each = l->px * (cp->codec_id == AV_CODEC_ID_HEVC ? 32e-6 : 17e-6); // (about, from what a few of them took)
+  *l = (LvLoad){.px = (double)cp->width * cp->height, .smooth = lv_video_smooth, .step = per.num > 4LL * per.den && per.num < 250LL * per.den ? 1000.0 * per.den / per.num : 1000.0 / 30, .eased = lv_ready_eased(cp), .dur = v->duration ? (double)v->duration : (double)own};
+  l->each = l->px * (cp->codec_id == AV_CODEC_ID_HEVC ? 32e-6 : 17e-6) * (lv_ready_lowres(cp) ? 0.45 : 1); // (about, from what a few of them took)
 }
 static int sw_open(LvVideo *v, Way *way) {
   if (pthread_mutex_init(&v->mx, NULL) != 0) return -1;
@@ -2477,11 +2448,18 @@ static int sw_open(LvVideo *v, Way *way) {
       v->actx = avcodec_alloc_context3(c);
       if (!v->actx) continue;
       v->actx->pkt_timebase = v->fmt->streams[k]->time_base; // (the samples it leaves out at the start: their time taken off with them)
-      if (avcodec_parameters_to_context(v->actx, cp) < 0 || avcodec_open2(v->actx, c, NULL) < 0 || snd_setup(v, &v->actx->ch_layout, v->actx->sample_fmt, v->actx->sample_rate) != 0) {
+      // (a disc's DTS and TrueHD don't say what their samples are before the first of them: sw_sound sees then. Taken for
+      //  a sound that can't be played, they were silent)
+      int known = 0, bad = avcodec_parameters_to_context(v->actx, cp) < 0 || avcodec_open2(v->actx, c, NULL) < 0;
+      if (!bad) {
+        known = v->actx->sample_fmt != AV_SAMPLE_FMT_NONE && v->actx->sample_rate > 0 && v->actx->ch_layout.nb_channels > 0;
+        bad = known && snd_setup(v, &v->actx->ch_layout, v->actx->sample_fmt, v->actx->sample_rate) != 0;
+      }
+      if (bad) {
         avcodec_free_context(&v->actx);
         continue;
       }
-      v->actx_rate = v->actx->sample_rate; v->actx_fmt = v->actx->sample_fmt; v->actx_ch = v->actx->ch_layout.nb_channels;
+      v->actx_rate = known ? v->actx->sample_rate : 0; v->actx_fmt = v->actx->sample_fmt; v->actx_ch = v->actx->ch_layout.nb_channels;
       v->as = (int)k;
     }
   }
@@ -2951,7 +2929,7 @@ int lv_video_small(LvVideo *v, const LvSmall *to, int *hd, int *full) {
   if (s < 0) return -1;
   const AVFrame *f = v->held[s];
   if (f) {
-    *hd = is_hd((int)f->colorspace, f->width, f->height); *full = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P;
+    *hd = is_hd((int)f->colorspace, v->w > f->width ? v->w : f->width, v->h > f->height ? v->h : f->height); *full = full_range(f);
     if (!f->data[0] || soft_whole(v, f, &b, full) != 0) return -1;
   } else { // (the hardware's, in memory the processor reads slowly)
     const SceGxmTexture *t = &v->pic_view[s].gxm_tex;

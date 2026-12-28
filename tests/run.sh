@@ -54,6 +54,8 @@ fi
 build pace && "$out-pace"
 # (what's made up between two of them)
 build tween && "$out-tween"
+# (a picture made as small as it's drawn, as it comes from the decoder)
+build less && "$out-less"
 # The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, heads_test.c, against a
 # site that breaks off, is busy or expires: tests/net/stand_in.py): tests/player/vita.h stands in for the
 # Vita's own headers. They need FFmpeg and its libraries, or libcurl and python3 (skipped, and said,

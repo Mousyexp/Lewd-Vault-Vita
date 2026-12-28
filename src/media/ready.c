@@ -3,7 +3,7 @@
 #include "../core/lvcrypt.h"
 #include "../core/threads.h"
 #include "bigmem.h"
-#include "halve.h"
+#include "less.h"
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
@@ -92,9 +92,28 @@ double lv_ready_eased(const AVCodecParameters *cp) {
     default: return 1; // (there is no such smoothing)
   }
 }
+// (the older kinds, MPEG-1 to 4, WMV, FLV, H.263, Motion JPEG, can be decoded at half or a quarter of their size each way
+//  straight away, in about half the time: where that's still all the screen can show (less.h). It comes to the same picture, 50 dB
+//  and more of 1080p, but for WMV's second kind: there it's a mess)
+int lv_ready_lowres(const AVCodecParameters *cp) {
+  if (cp->codec_id == AV_CODEC_ID_WMV2) return 0;
+  const AVCodec *c = avcodec_find_decoder(cp->codec_id);
+  const int by = lv_less_by(cp->width, cp->height);
+  return !c || !c->max_lowres ? 0 : by < c->max_lowres ? by : c->max_lowres;
+}
+// (whether less.h reads such a picture: its values in planes, eight to twelve bits of them)
+int lv_ready_planes(const AVFrame *f, LvPlanes *s) {
+  const AVPixFmtDescriptor *p = av_pix_fmt_desc_get(f->format);
+  if (!p || p->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_BE | AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_FLOAT | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_BITSTREAM)) return 0;
+  const int deep = p->comp[0].depth - 8, grey = p->nb_components == 1;
+  if (deep < 0 || deep > 4 || p->comp[0].shift || p->comp[0].step != (deep ? 2 : 1) || p->log2_chroma_w > 1 || p->log2_chroma_h > 1) return 0;
+  if (!grey && (p->nb_components < 3 || !(p->flags & AV_PIX_FMT_FLAG_PLANAR) || p->comp[1].plane != 1 || p->comp[2].plane != 2)) return 0;
+  *s = (LvPlanes){.p = {f->data[0], grey ? NULL : f->data[1], grey ? NULL : f->data[2]}, .pitch = {f->linesize[0], f->linesize[1], f->linesize[2]}, .cw = grey || p->log2_chroma_w, .ch = grey || p->log2_chroma_h, .deep = deep};
+  return 1;
+}
 // (several pictures at a time take a frame each, beside those they're decoded from: where memory's scarce, one at a time,
 //  its parts side by side)
-size_t lv_ready_each(const AVCodecParameters *cp) { return (size_t)((cp->width + 160) & ~63) * (size_t)((cp->height + 160) & ~63) * 3 / 2 * (cp->bits_per_raw_sample > 8 ? 2 : 1); }
+size_t lv_ready_each(const AVCodecParameters *cp) { const int by = lv_ready_lowres(cp); return (size_t)(((cp->width >> by) + 160) & ~63) * (size_t)(((cp->height >> by) + 160) & ~63) * 3 / 2 * (cp->bits_per_raw_sample > 8 ? 2 : 1); }
 void lv_ready_threads(AVCodecContext *x, const AVCodecParameters *cp, int lean) {
   const size_t each = lv_ready_each(cp);
   const size_t room = lv_big_free();
@@ -244,11 +263,13 @@ static void fit_size(int w, int h, int *tw, int *th) {
   if (*th < 16) *th = 16;
 }
 static const AVFrame *fit(Fit *f, const AVFrame *s, int tw, int th) {
+  LvPlanes of;
+  const int planes = lv_ready_planes(s, &of) && of.p[1];
   if (f->w != s->width || f->h != s->height || f->fmt != s->format) {
     fit_free(f);
     f->w = s->width; f->h = s->height; f->fmt = s->format; f->tw = tw; f->th = th;
     int w = s->width, h = s->height;
-    if (s->format == AV_PIX_FMT_YUV420P || s->format == AV_PIX_FMT_YUVJ420P)
+    if (planes && lv_less_can(&of, 1))
       for (; f->halves < 4 && w / 4 * 2 >= tw && h / 4 * 2 >= th; f->halves++) {
         w = w / 4 * 2; h = h / 4 * 2; // (even: its colours are half of that again)
         if (!(f->half[f->halves] = frame_new(w, h))) return NULL;
@@ -263,7 +284,12 @@ static const AVFrame *fit(Fit *f, const AVFrame *s, int tw, int th) {
   for (int k = 0; k < f->halves; k++) {
     AVFrame *d = f->half[k];
     if (av_frame_make_writable(d) < 0) return NULL;
-    for (int c = 0; c < 3; c++) halve(d->data[c], d->linesize[c], p->data[c], p->linesize[c], c ? d->width / 2 : d->width, c ? d->height / 2 : d->height);
+    // (the first from what came, whatever kind that is; those after it from the one before)
+    if (k) of = (LvPlanes){.p = {p->data[0], p->data[1], p->data[2]}, .pitch = {p->linesize[0], p->linesize[1], p->linesize[2]}, .cw = 1, .ch = 1};
+    for (int c = 0; c < 3; c++) {
+      const int by = c ? 1 + !of.ch : 1;
+      for (int y = 0; y < (c ? d->height / 2 : d->height); y++) lv_less_row(d->data[c] + y * d->linesize[c], of.p[c] + ((ptrdiff_t)y << by) * of.pitch[c], of.pitch[c], c ? d->width / 2 : d->width, c ? 1 + !of.cw : 1, by, of.deep, y);
+    }
     p = d;
   }
   if (!f->sws) return p;
@@ -327,7 +353,7 @@ static int begin(Make *m, const AVFrame *f) {
   e->thread_count = 2; // (two halves of a picture at a time: where the decoding's done sooner, it's this that takes long)
   e->thread_type = FF_THREAD_SLICE;
   // (its colours: said, as what its size would say is no longer so)
-  const int hd = f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_BT2020_NCL || (f->colorspace == AVCOL_SPC_UNSPECIFIED && (f->width >= 1280 || f->height > 576));
+  const int hd = f->colorspace == AVCOL_SPC_BT709 || f->colorspace == AVCOL_SPC_BT2020_NCL || (f->colorspace == AVCOL_SPC_UNSPECIFIED && (m->vin->codecpar->width >= 1280 || m->vin->codecpar->height > 576));
   e->colorspace = hd ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
   e->color_range = f->color_range == AVCOL_RANGE_JPEG || f->format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
   lv_threads_decode(2);
@@ -453,7 +479,8 @@ static int make(Make *m) {
   m->dec->pkt_timebase = m->vin->time_base;
   lv_ready_threads(m->dec, cp, m->lean);
   // (the smoothing of the blocks' edges, a third of the work: nobody misses it once each picture is half its size or less)
-  if (l->px >= MOST * 3.0) m->dec->skip_loop_filter = AVDISCARD_ALL;
+  if (lv_less_by(cp->width, cp->height)) m->dec->skip_loop_filter = AVDISCARD_ALL;
+  m->dec->lowres = lv_ready_lowres(cp);
   lv_threads_decode(2);
   const int no = avcodec_open2(m->dec, c, NULL) < 0;
   lv_threads_decode(0);

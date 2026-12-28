@@ -91,7 +91,8 @@ static void t_smooth(void) {
     {"r24000_1001.mov", 24000 / 1001.0, 7}, {"r24.mov", 24, 7}, {"r25.mov", 25, 7}, {"a.mov", 30, 9}, {"r30000_1001.mov", 30000 / 1001.0, 7}, {"r50.mov", 50, 7}, {"r60.mov", 60, 7}, {"r60000_1001.mov", 60000 / 1001.0, 7},
     {"vp9.mkv", 30, 8}, {"mp4v.avi", 30, 8}, {"big.mkv", 30, 5}, {"tall.mkv", 30, 5}, {"wide.mov", 30, 3.5}, {"up.mov", 30, 3.5}, {"low.mov", 24, 5}, {"ten.mov", 30, 1.7}, {"refs9.mov", 30, 5}, {"four.mkv", 30, 2.6},
     {"hevc.mp4", 30, 3.6}, {"av1.webm", 30, 3.6}, {"ms.avi", 30, 3.6}, {"wm.mkv", 30, 3.6}, {"m2.mkv", 30, 3.6}, {"flv.mkv", 30, 3.6}, {"mj.avi", 30, 3.6}, {"h263.mkv", 30, 3.6}, {"flv.flv", 30, 3.6}, {"mpeg.mpg", 30, 3.6},
-    {"wm.wmv", 30, 3.6}, {"h264.ts", 30, 3.6}, {"h264.flv", 30, 3.6}, {"mute.mov", 30, 6}, {"offset.mkv", 30, 8}};
+    {"wm.wmv", 30, 3.6}, {"h264.ts", 30, 3.6}, {"h264.flv", 30, 3.6}, {"mute.mov", 30, 6}, {"offset.mkv", 30, 8},
+    {"dv.avi", 30, 3.6}, {"pro.mov", 30, 3.6}, {"rle.mov", 30, 3.6}, {"huff.avi", 30, 3.6}, {"ut.avi", 30, 3.6}, {"cram.avi", 30, 3.6}, {"rle.avi", 30, 3.6}, {"svq.mov", 30, 3.6}, {"h261.mkv", 30, 3.6}, {"screen.flv", 30, 3.6}, {"dnx.mov", 30, 3.6}, {"h264dts.mkv", 30, 3.6}, {"h264hd.mkv", 30, 3.6}, {"h264latm.ts", 30, 3.6}, {"disc.mpg", 30, 3.6}};
   for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) {
     if (access(media(m[k].name), F_OK)) continue;
     if (!open_it(m[k].name, m[k].fps, 0)) continue;
@@ -1458,9 +1459,10 @@ static void t_sys_offline(void) { // (the network's gone in the middle: back to 
 
 // ---- in software, more than there's time for ----
 static void t_kinds(void) { // (every kind of video there is: seen and heard, by FFmpeg)
-  static const char *const names[] = {"hevc.mp4", "av1.webm", "ms.avi", "wm.mkv", "m2.mkv", "flv.mkv", "mj.avi", "h263.mkv", "flv.flv", "mpeg.mpg", "wm.wmv", "h264.ts", "h264.flv"};
+  static const char *const names[] = {"hevc.mp4", "av1.webm", "ms.avi", "wm.mkv", "m2.mkv", "flv.mkv", "mj.avi", "h263.mkv", "flv.flv", "mpeg.mpg", "wm.wmv", "h264.ts", "h264.flv",
+    "dv.avi", "pro.mov", "rle.mov", "huff.avi", "ut.avi", "cram.avi", "rle.avi", "svq.mov", "h261.mkv", "screen.flv", "dnx.mov", "h264dts.mkv", "h264hd.mkv", "h264latm.ts", "disc.mpg"};
   int n = 0;
-  for (int k = 0; k < 13; k++) {
+  for (int k = 0; k < (int)(sizeof names / sizeof *names); k++) {
     if (access(media(names[k]), F_OK)) continue; // (this ffmpeg can't make it)
     if (!open_it(names[k], 30, 0)) continue;
     play(3);
@@ -1468,6 +1470,7 @@ static void t_kinds(void) { // (every kind of video there is: seen and heard, by
     CHECK(V->sw && V->hw == !strncmp(names[k], "h264", 4) && V->as >= 0 && s < 30, "%s: by ours %d, by the chip %d, its sound %d, began after %d screens", names[k], V->sw, V->hw, V->as, s);
     smooth(s + 6, nshot, 4, names[k]);
     CHECK(abs(shot[nshot - 1].num - (int)((nshot - s) * 30 / 59.94)) < 6, "%s: on picture %d after %d screens", names[k], shot[nshot - 1].num, nshot - s);
+    if (strncmp(names[k], "h264.", 5)) beeps_in(s, 2, names[k]); // (and heard, with its picture)
     const int a = nshot;
     lv_video_seek(V, 1000); play(1);
     CHECK(!look(a + 30, nshot).back && shot[nshot - 1].num > 44 && shot[nshot - 1].num < 62, "%s: on picture %d a second after a seek to 1.0", names[k], shot[nshot - 1].num);
@@ -1475,6 +1478,17 @@ static void t_kinds(void) { // (every kind of video there is: seen and heard, by
     n++;
   }
   CHECK(n >= 4, "only %d kinds tried", n);
+}
+static void t_one_at_a_time(void) { // (no memory for several pictures at once: one, then, and it plays)
+  static const char *const names[] = {"vp9.mkv", "hevc.mp4", "ten.mov"};
+  one_at_a_time = 1;
+  for (int k = 0; k < 3; k++) {
+    if (access(media(names[k]), F_OK) || !open_it(names[k], 30, 0)) continue;
+    CHECK(V->vctx->thread_count == 1, "%s: %d at a time", names[k], V->vctx->thread_count);
+    play(1.6); smooth(first_shot(0) + 6, nshot, 4, names[k]);
+    close_it();
+  }
+  one_at_a_time = 0;
 }
 static void t_halved(void) { // (1440p: more than a frame holds, so half of it each way)
   if (!open_it("four.mkv", 30, 0)) return;
@@ -1713,7 +1727,7 @@ static void t_why(void) { // (one that can't be played: why, and whether it neve
 }
 
 const struct { const char *name; void (*f)(void); } tests[] = { // (the longest first)
-  {"kinds", t_kinds}, {"halved", t_halved}, {"sixty_soft", t_sixty_soft}, {"ready", t_ready}, {"ready_skips", t_ready_skips}, {"ready_locked", t_ready_locked}, {"ready_comes", t_ready_comes},
+  {"kinds", t_kinds}, {"one_at_a_time", t_one_at_a_time}, {"halved", t_halved}, {"sixty_soft", t_sixty_soft}, {"ready", t_ready}, {"ready_skips", t_ready_skips}, {"ready_locked", t_ready_locked}, {"ready_comes", t_ready_comes},
   {"ready_unwanted", t_ready_unwanted}, {"ready_full", t_ready_full}, {"ready_forget", t_ready_forget}, {"why", t_why},
   {"sys_skips", t_sys_skips}, {"sys_grow", t_sys_grow}, {"sys_offline", t_sys_offline},
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},

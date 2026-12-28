@@ -32,7 +32,8 @@ so order matters there.
   (`tests/shelf_test.c`, `tests/ahead_test.c`), the vault and the syncs with
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
-  (`tests/buffer_test.c`), the video player on a made-up Vita
+  (`tests/buffer_test.c`), what's made up between a video's pictures (`tests/tween_test.c`) and how they're made
+  smaller (`tests/less_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
   (`tests/fold_test.c`), the downloads, and the first bytes for the Browser's cards, against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the two
@@ -41,5 +42,8 @@ so order matters there.
 - `.github/workflows/screenshots.yml` (run by hand, on any branch with a build) runs that branch's latest
   VPKs in Vita3K: screenshots with the golden vault and a video playing, and the test kit's own video and
   save tests.
+- `tools/ffmpeg/*.c` (NEON code FFmpeg lacks, put in by `tools/build-ffmpeg.sh`): to the bit what FFmpeg's C comes to.
+  After a change there: build FFmpeg for an ARM Linux with it, and `checkasm --test=hevc_pel` (`hevc_deblock`, `hevc_sao`,
+  `h264qpel`, `h264chroma`, `h264dsp`) under `qemu-arm-static`, and compare `-f framemd5` of a few files with one without it.
 - The VPKs (the app, and the test kit with `-DLV_TESTKIT=ON`) are built by
   `.github/workflows/vita.yml` in VitaSDK's Docker image; `docs/GUIDE.md`, "Building it", has the commands.
