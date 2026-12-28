@@ -61,9 +61,9 @@ static int tray_ahead(const Tray *t, int n) {
 }
 // (drawn in one of the last frames: the GPU may be reading it still)
 #define PIC_BUSY(p) (drawn_no - (p)->used < 4)
-// (one of its sheets made before it's needed, under the loading screen: 4 MB taken in the middle of a scroll can cost it a frame)
-static void tray_ready(Tray *t) {
-  for (int s = 0; s < TRAY_SHEETS(t); s++) if (!t->sheet[s]) { if (!t->nosheet_at && !(t->sheet[s] = tex_raw(SHEET_PX, SHEET_PX))) t->nosheet_at = frame_no ? frame_no : 1; return; }
+// (one of its sheets made before it's needed, under the loading screen or with nothing going on: 4 MB taken in the middle of a scroll can cost it a frame)
+static void tray_ready(Tray *t, int most) {
+  for (int s = 0; s < TRAY_SHEETS(t) && s < most; s++) if (!t->sheet[s]) { if (!t->nosheet_at && !(t->sheet[s] = tex_raw(SHEET_PX, SHEET_PX))) t->nosheet_at = frame_no ? frame_no : 1; return; }
 }
 // An item's picture put in the tray, its last one's place let go: the entry it's in, or -1 (no room).
 // (the drawing thread's alone)

@@ -716,15 +716,26 @@ static EPic *epic(const char *url, int size, int made, int ask) {
 static vita2d_texture *epic_tex(EPic *e) { return !e || e->st != 2 || (e->held && (int)(now_at() - e->at) < 0) ? NULL : e->t ? e->t : tray_tex(&ep_tray, e->ref); }
 static Pic *epic_pic(EPic *e) { return e ? tray_find(&ep_tray, e->ref) : NULL; }
 static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
+static struct { Stage s; int at; unsigned key; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. all: the pictures' memory given back)
   for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || drawn_no - epics[k].used > 240)) { release_tex(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
+  if (all && ep_in.s.t) { if (epics[ep_in.at].key == ep_in.key) epics[ep_in.at].st = 0; stage_drop(&ep_in.s); }
   if (all) tray_release(&ep_tray);
 }
 static int poster_odd(const char *url); // (not upright, or not to be had: 1, another one's looked for)
 static void epics_take(void) { // (those that came: a big one or three small a frame)
+  if (ep_in.s.t) {
+    vita2d_texture *t = stage_step(&ep_in.s, sceKernelGetProcessTimeWide(), 1500);
+    EPic *e = &epics[ep_in.at];
+    if (t && e->key == ep_in.key && e->st == 4) { release_tex(e->t); e->t = t; e->at = now_at(); e->st = 2; } else release_tex(t);
+  }
   if (!nep_got || !lock_now(&epmx)) return;
-  int n = 0; size_t px = 0;
-  while (n < nep_got && n < 3) { const size_t is = (size_t)ep_got[n].px.w * ep_got[n].px.h; if (n && px + is > 100000) break; px += is; n++; }
+  int n = 0, banner = ep_in.s.t != NULL; size_t px = 0;
+  while (n < nep_got && n < 3) {
+    const size_t is = (size_t)ep_got[n].px.w * ep_got[n].px.h;
+    if ((n && px + is > 100000) || (epics[ep_got[n].at].size == EP_HERO && banner++)) break; // (one banner at a time)
+    px += is; n++;
+  }
   typeof(ep_got[0]) g[3];
   memcpy(g, ep_got, (size_t)n * sizeof *g);
   memmove(ep_got, ep_got + n, (size_t)(nep_got - n) * sizeof *ep_got);
@@ -737,7 +748,7 @@ static void epics_take(void) { // (those that came: a big one or three small a f
       e->held = 0;
       if (g[k].flat && !e->made && (e->size == EP_POSTER || e->size == EP_TALL) && poster_odd(e->url)) { e->held = 1; e->at = now_at() + 90; }
       if (!g[k].px.rgba) { e->st = 3; e->failed = frame_no; }
-      else if (e->size == EP_HERO) { release_tex(e->t); e->t = upload(&g[k].px); e->at = now_at(); e->st = e->t ? 2 : 3; if (!e->t) e->failed = frame_no; }
+      else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, tex_raw(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; } else { e->st = 3; e->failed = frame_no; } }
       else { e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
     }
     free(g[k].px.rgba);
