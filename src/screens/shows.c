@@ -48,6 +48,8 @@ static const LvShowPics *show_pics(int i) {
   show_want(shows[i]);
   return NULL;
 }
+// Whether hstream.moe has it by its own name: known from its list as soon as it's wanted. (By another of its names it may still, once those are known)
+static int show_pics_told(int i) { return i >= 0 && i < nshows && (show_pics(i) || flag_get(shows[i]->pst) > 0 || show_never(i)); }
 // The i-th's wide picture, for one drawn so wide: AniList's banner; or, if that has none or hasn't answered yet, a still of its
 // first episode from elsewhere. The one that's been shown stays, whatever comes after it. NULL: none, or not known yet
 static const char *show_banner(int i, int wide) {
@@ -307,6 +309,14 @@ static int shows_wanted(int *which, int most) { // (shmx held)
   for (int k = nshows - 1; k >= 0 && n < most; k--) if (shows[k]->state == 0) which[n++] = k; // (the last come first: what's looked at)
   return n;
 }
+static void shows_got(const int *w, const LvShow *got, int *known, int n, int *fresh) { // (what's known by now is there at once: nothing waits for the rest of them)
+  const int today = show_today();
+  int news = 0;
+  pthread_mutex_lock(&shmx);
+  for (int k = 0; k < n; k++) if (known[k] == 1) { Show *s = shows[w[k]]; s->s = got[k]; s->day = today; flag_set(s->state, 2); known[k] = 2; ++*fresh; news = 1; }
+  if (news) shows_news();
+  pthread_mutex_unlock(&shmx);
+}
 static void *shows_main(void *arg) {
   (void)arg;
   pin_to_core(2);
@@ -329,7 +339,7 @@ static void *shows_main(void *arg) {
     pthread_mutex_unlock(&shmx);
     if (!worker_run) break;
     LvShow got[LV_SHOWS_AT_ONCE];
-    int known[LV_SHOWS_AT_ONCE] = {0}, asked[LV_SHOWS_AT_ONCE] = {0}, down = 0; // (known: one has it, or both have answered)
+    int known[LV_SHOWS_AT_ONCE] = {0}, asked[LV_SHOWS_AT_ONCE] = {0}, down = 0; // (known: 1 one has it, or both have answered; 2 it has been given out)
     memset(got, 0, sizeof got);
     uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
     if (sceKernelGetProcessTimeWide() >= ani_after) {
@@ -342,6 +352,7 @@ static void *shows_main(void *arg) {
       for (int k = 0; k < n; k++) { asked[k] = 1; if (got[k].id && ok) known[k] = 1; }
       if (!ok) { memset(got, 0, sizeof got); down = st < 0; if (st >= 0) ani_after = sceKernelGetProcessTimeWide() + (st == 429 ? 60 : 600) * 1000000ull; }
     }
+    shows_got(w, got, known, n, &fresh_n);
     // (those it hasn't got: HentaiMama, a show at a time)
     for (int k = 0; k < n && worker_run && !down && screen == S_VIDEOS; k++) {
       if (got[k].id) continue;
@@ -352,16 +363,11 @@ static void *shows_main(void *arg) {
       asked[k] = 1;
       LOG("shows: \"%s\" asked of HentaiMama -> %d, %s\n", keys[k], st, ok ? got[k].id ? got[k].title : "nobody's" : "not read");
       free(b); b = NULL;
-      if (ok) known[k] = 1; else { memset(&got[k], 0, sizeof got[k]); if (st < 0) down = 1; }
+      if (ok) { known[k] = 1; shows_got(w, got, known, n, &fresh_n); } else { memset(&got[k], 0, sizeof got[k]); if (st < 0) down = 1; }
       sceKernelDelayThread(300 * 1000); // (gently)
     }
-    const int today = show_today();
     pthread_mutex_lock(&shmx);
-    for (int k = 0; k < n; k++) {
-      Show *s = shows[w[k]];
-      if (known[k]) { s->s = got[k]; s->day = today; flag_set(s->state, 2); fresh_n++; }
-      else s->state = (s->tries += asked[k]) < 3 ? 0 : 3; // (no way through: a few times, then without)
-    }
+    for (int k = 0; k < n; k++) if (!known[k]) { Show *s = shows[w[k]]; s->state = (s->tries += asked[k]) < 3 ? 0 : 3; } // (no way through: a few times, then without)
     shows_news();
     pthread_mutex_unlock(&shmx);
     for (int k = 0; k < 50 && down && worker_run; k++) sceKernelDelayThread(100 * 1000);

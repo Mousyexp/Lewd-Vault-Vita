@@ -416,7 +416,8 @@ The stills of the show that's chosen on the page are fetched before it's opened,
 so they're there at once the next time too. Until one's here its row shows the show's own picture, and the still fades up out of that.
 A card that stays chosen for half a second has its show looked for already (`ep_look_ahead`): on the main source and, where neither that nor hstream.moe has real stills, on the first
 that has. The page then opens with its episodes and their stills. Pages alone are read for it, no video and nothing of a debrid service; it's given up when another card is chosen, and it isn't done
-in Battery saver or for a banner that goes on by itself.
+in Battery saver or for a banner that goes on by itself. Whether hstream.moe has a show by its own name is known from its list, without a question (`cat_told`): where it hasn't, the source with
+real stills is asked right beside the main one, before AniList has said the show's other names. What AniList says is given out at once, and each of HentaiMama's answers as it comes (`shows_got`).
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and

@@ -828,6 +828,7 @@ static const LvShow *cat_info(int k) { // (a comic's own entry says it all)
   return show_at(cat_.show[k] - 2);
 }
 static int cat_show(int k) { cat_info(k); return k >= 0 && k < cat_.n && cat_.show[k] > 1 ? cat_.show[k] - 2 : -1; } // (its place in shows[])
+static int cat_told(int k) { const int i = cat_show(k); return cfg.noshows || pics_on <= 0 || (i < 0 ? k >= 0 && k < cat_.n && cat_.show[k] == 1 : show_pics_told(i)); } // (whether hstream.moe has stills of it)
 static const char *cat_banner(int k, int size) { // (its wide picture, one that's large enough for this)
   if (cp->comics) return k >= 0 && k < cat_.n && cat_.l[k].banner[0] ? cat_.l[k].banner : NULL;
   return show_banner(cat_show(k), size == EP_HERO ? 900 : 300);
@@ -1808,7 +1809,7 @@ static int sp_seek(Found *f) {
   if (sp.quick || sp.sought || t > 900 || eco_on || !online_now()) return 0;
   for (int e = 1; e <= sp.n; e++) miss += sp_worth(e) < 2 && !sp.stay[e] && !sp_still(e, 0) && !sp_still(e, 1);
   if (!miss) return 0;
-  if (sp.k >= 0 && !cfg.noshows && pics_on > 0 && t < 60 && !show_pics(cat_show(sp.k))) return 1; // (whether hstream.moe has it isn't known yet)
+  if (sp.k >= 0 && t < 60 && !cat_told(sp.k)) return 1; // (whether hstream.moe has it isn't known yet)
   if (sp.play || (sp.busy >= 0 && lv_still_worth(es_name(sp.busy)) == 2)) return 1; // (that first)
   for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
@@ -2735,7 +2736,7 @@ static void ep_stills_ahead(int k, int look) { // (the stills the chosen show's 
   static int was = -1; static unsigned ver, since; static char had[4][400]; // (looked up once for each)
   if (was != k || ver != cat_ver + 1) { was = k; ver = cat_ver + 1; since = now_at(); char *l = lv_stills_show(stills_kept(), s->slug); for (int i = 0; i < 4; i++) lv_stills_get(l, s->slug, first + i, had[i], sizeof had[i]); free(l); }
   if (now_at() - since < 15) return; // (only passed by)
-  const int known = cfg.noshows || pics_on <= 0 || show_pics(cat_show(k)) || now_at() - since > 90; // (whether hstream.moe has it)
+  const int known = cat_told(k) || now_at() - since > 60;
   const Found *f = look && now_at() - since > 30 && known ? ep_look_ahead(k, cat_still(k, first) || had[0][0]) : NULL;
   for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes || f); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (!u && f) u = ef_still_of(f, first + i); if (u) epic(u, EP_STILL, 0, 1); }
 }
