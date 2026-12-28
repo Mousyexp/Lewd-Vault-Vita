@@ -50,10 +50,10 @@ static void es_sort(void) { // (those that are on first)
   for (int k = 1; k < nes; k++)
     for (int j = k; j > 0; j--) {
       const int a = es_ord[j - 1], b = es_ord[j];
-      if (es_tab[a].on > es_tab[b].on || (es_tab[a].on == es_tab[b].on && srs_worth(a) >= srs_worth(b))) break;
+      if (es_use(a) > es_use(b) || (es_use(a) == es_use(b) && srs_worth(a) >= srs_worth(b))) break;
       es_ord[j - 1] = b; es_ord[j] = a;
     }
-  if (nes) es_tab[es_ord[0]].on = 1;
+  es_lead();
   es_save();
 }
 
@@ -231,7 +231,6 @@ static void srs_step(void) {
 
 // ---------- the list ----------
 static void es_open(void) { es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
-static int es_debrid(int id) { return !cp->comics && id >= 0 && es_site(id) == debrid_site(); }
 static void es_browse(int id) { // (its own list, on its own)
   const int v = es_place(id);
   if (v < 0) return;
@@ -281,6 +280,7 @@ static int es_list(float x, float y, float w, int fit) {
     if (hit(sx - 130, (int)y - 4, 200, 46)) { order = 1; in.tap = 0; }
   }
   const float ly = y + ES_BAR, most = fmaxf(0, (nes - fit) * ih);
+  if (!cp->comics) debrid_step(1);
   static int drag = -1;
   if (in.touching && in.down_y > ly && in.down_y < ly + seen * ih && in.moved) { drag = 1; scroll_drag(&es_scroll, -in.drag_dy, most); }
   else { if (!in.touching) drag = -1; if (drag < 0 && !touch_mode) { const float top = es_sel * ih; if (top < es_scroll) glide(&es_scroll, top, 0.3f, 0.1f); else if (top > es_scroll + (fit - 1) * ih) glide(&es_scroll, top - (fit - 1) * ih, 0.3f, 0.1f); } }
@@ -288,22 +288,36 @@ static int es_list(float x, float y, float w, int fit) {
   {
     CLIP((int)x, (int)ly - 4, (int)(x + w), (int)ly + seen * ih + 2);
     for (int k = 0; k < nes; k++) {
-      const int id = es_ord[k], on = es_tab[id].on, v = es_place(id);
+      const int id = es_ord[k], on = es_use(id), v = es_place(id), lock = es_debrid(id) && es_locked(id);
+      unsigned lc = 0; const char *label = lock ? debrid_label(&lc) : NULL;
       const float ry = follow_from(key_of(PK(31), id, 1), k * ih, k * ih, 0.3f) + ly - floorf(es_scroll);
       if (ry < ly - ih || ry > ly + seen * ih) continue;
       const float e = win_item(k < 8 ? k : 8);
       GROUP(0, 12 * (1 - e), 1, 0, 0, e);
+      if (lock) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(lc, 34)); // (it stands out: nothing's asked of it till its key is there)
       if (k == es_sel && !touch_mode) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(ACC, 40));
       if (k) { char l[8]; snprintf(l, sizeof l, "%d", k + 1); text_center(x + 38, ry + 29, with_alpha(TEXT, 150), 15, l); } else icon_sc("star", x + 38, ry + 23, 0.7f, ACC);
       es_logo(id, x + 58, ry + 6, 34);
       text_fit(x + 104, ry + 22, on ? TEXT : DIM, 16, es_tab[id].name, w - 480);
-      text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? "The main source" : cp->comics ? LV_MSRC[v].about : vsource_about(v), w - 480);
-      if (es_debrid(id)) { const char *own = wkeys[debrid_site()]; text(x + w - 356, ry + 28, with_alpha(TEXT, own[0] ? 220 : 140), 13, own[0] ? lv_debrid_name(lv_debrid_svc(own)) : "\u25a1 Your key"); }
+      text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? "The main source" : lock ? "Torrents. Off until your account's key is in" : cp->comics ? LV_MSRC[v].about : vsource_about(v), w - 480);
+      if (lock) { if (label) key_label(x + w - 356, ry + 11, label, lc); }
+      else if (es_debrid(id)) { // (whose account, and for how long)
+        char l[90], pl[64]; debrid_plan(pl, sizeof pl);
+        circle(x + w - 350, ry + 23, 4, dk.st == DK_GOOD ? DK_GREEN : with_alpha(TEXT, 110));
+        if (pl[0]) { text_fit(x + w - 338, ry + 20, TEXT, 13, debrid_service(), 120); snprintf(l, sizeof l, "%s", pl); text_fit(x + w - 338, ry + 36, with_alpha(TEXT, 170), 12, l, 120); }
+        else text_fit(x + w - 338, ry + 28, TEXT, 13, debrid_service(), 120);
+      }
       else es_speed(es_tab[id].name, x + w - 356, ry + 28);
       const float ux = x + w - 196, dx = ux + 46;
       if (k) { GROUP(0, 0, sink(key_of(PK(31), id, 2), touch_on(ux - 20, ry, 40, ih)), ux, ry + 23, 1); icon_turned(icon_find("chev_r"), ux, ry + 23, -1.5707963f, DIM); }
       if (k < nes - 1) { GROUP(0, 0, sink(key_of(PK(31), id, 3), touch_on(dx - 20, ry, 40, ih)), dx, ry + 23, 1); icon_turned(icon_find("chev_r"), dx, ry + 23, 1.5707963f, DIM); }
-      if (k) pill_switch(id % 31, x + w - 84, ry + 9, 50, 28, on); else text(x + w - 34 - text_w(14, "Main"), ry + 28, ACC, 14, "Main");
+      if (lock) { // (no switch: there's nothing to be switched on yet)
+        const char *l = wkeys[debrid_site()][0] ? "Fix it" : "Add key";
+        GROUP(0, 0, sink(key_of(PK(31), id, 4), touch_on(x + w - 112, ry, 98, ih)), x + w - 63, ry + 23, 1);
+        rrect_round(x + w - 104, ry + 8, 82, 30, 15, lc);
+        text_center(x + w - 63, ry + 28, RGBA(24, 14, 6, 255), 14, l);
+      }
+      else if (k) pill_switch(id % 31, x + w - 84, ry + 9, 50, 28, on); else text(x + w - 34 - text_w(14, "Main"), ry + 28, ACC, 14, "Main");
       if (k == es_sel) focus_ring_round(x + 14, ry, w - 28, ih - 4, 14);
       if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + seen * ih && hit((int)x + 14, (int)ry, (int)w - 28, ih - 4)) {
         es_sel = k;
@@ -326,8 +340,8 @@ static int es_list(float x, float y, float w, int fit) {
     if (up > 0) { es_move(up, -1); es_sel = up - 1; } else { es_move(down, 1); es_sel = down + 1; }
     sfx(SFX_TICK);
   } else if (up == 0 || down >= 0) sfx_bump();
-  if (browse && es_debrid(es_ord[es_sel])) { browse = 0; debrid_key_ask(); }
-  if (flip > 0 && es_debrid(es_ord[flip]) && !es_tab[es_ord[flip]].on && !wkeys[debrid_site()][0]) debrid_key_ask();
+  if (browse && es_debrid(es_ord[es_sel])) { browse = 0; debrid_open(); }
+  if (flip >= 0 && es_debrid(es_ord[flip]) && es_locked(es_ord[flip])) debrid_open();
   else if (flip > 0) { es_tab[es_ord[flip]].on = !es_tab[es_ord[flip]].on; sfx_toggle(es_tab[es_ord[flip]].on); es_save(); }
   else if (!flip) { sfx_bump(); say("The main source is always on: move another one to the top instead"); }
   return browse;
@@ -343,7 +357,7 @@ static void draw_ep_sources(void) {
   bold(x + 28, y + 38, TEXT, 22, cp->comics ? "Comic sources" : "Episode sources", w - 60);
   text_fit(x + 28, y + 60, with_alpha(TEXT, 190), 14, "The main one is searched first, then those that are on, in this order.", w - 56);
   int browse = es_list(x, y + 76, w, fit);
-  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Your account's key" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Browse this source");
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Browse this source");
   if (win_up > 0.5f && hit(W / 2 + 20, y + h - 38, 200, 36)) { browse = 1; in.tap = 0; }
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START))) { es_on = 0; ep_stale = 1; sfx(SFX_CLOSE); if (sp.on) sp.news = -1; return; }
@@ -359,7 +373,7 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   int gone = 0;
   const int browse = es_list(x, y, w, 5);
   const float fy = y + h - 34, bw = 188, bx = x + w - 14 - bw;
-  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account's key" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
+  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
   { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, fy - 4, bw, 38)), bx + bw / 2, fy + 14, 1);
     rrect_round(bx, fy - 4, bw, 36, 18, ACC);
     sheen(bx, fy - 4, bw, 36, 18, 0, 0.55f, 34);

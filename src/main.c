@@ -147,6 +147,7 @@
 #include "screens/shows.c"
 #include "screens/vbrowse.c"
 #include "screens/episodes.c"
+#include "screens/debrid_ui.c"
 #include "screens/ep_play.c"
 #include "screens/ep_sources.c"
 #include "screens/manga_ui.c"
@@ -489,6 +490,7 @@ int main(void) {
     if (web_started) web_take_results();
     PT("web_take_results");
     if (loaded_vault) wf_take();
+    debrid_step(0);
     wf_sync_tick();
     synced_tick();
     synced_auto();

@@ -33,7 +33,8 @@ static void web_gone(int p) {
 static Tray web_tray = {.gone = web_gone};
 static float post_aspect(int k) { return posts[k].width > 0 && posts[k].height > 0 ? (float)posts[k].width / posts[k].height : 0.75f; }
 static float post_shape(int k) { return clamp_aspect(post_aspect(k)); } // (as its card shows it)
-static int vsource_listed(int k), debrid_site(void); static void debrid_key_set(const char *got); // (vbrowse.c)
+static int vsource_listed(int k), debrid_site(void); // (vbrowse.c)
+static int debrid_usable(void), debrid_shown(void); static const char *debrid_service(void); static const char *debrid_label(unsigned *col); static float key_label(float x, float y, const char *l, unsigned col), key_label_w(const char *l); static void debrid_open(void), debrid_step(int look), draw_debrid(void), debrid_key_set(const char *got); static volatile int dk_again; // (debrid_ui.c)
 static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
 static volatile int wgen = 1;
@@ -747,6 +748,7 @@ static long long room_ux0(void) { return free_room("ux0:"); }
 // A video, as stream.c is asked for it: its file's address known, or named on its page (that page read
 // first, its full tags checked, and its cookie sent with the file on the same connection). -2: it's never shown.
 static const char *wres_key(const LvPost *p);
+static LvDebridWait debrid_wait = {.most = 1800}; // (the video being opened: the full view says how far it is)
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
   if (kind == BK_DEBRID) { // (by the account's own key)
@@ -754,7 +756,14 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
     pthread_mutex_lock(&wmx);
     for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) snprintf(key, sizeof key, "%s", wkeys[k]);
     pthread_mutex_unlock(&wmx);
-    return lv_debrid_link(h, key, page, url, cap, cancel, err);
+    // (one its service hasn't got yet is waited for as long as it gets further; a save, with others behind it, two minutes)
+    const int seen = cancel != &save_cancel;
+    LvDebridWait less = {.most = 120}, *w = seen ? &debrid_wait : &less;
+    if (seen) { w->fetching = w->percent = 0; }
+    const int r = lv_debrid_link(h, key, page, url, cap, w, cancel, err);
+    if (r == -1 && !(cancel && *cancel)) flag_set(dk_again, 1); // (is the account still good?)
+    memset(key, 0, sizeof key);
+    return r;
   }
   if (kind == BK_HMAMA) { if (hmama_video(h, page, url, cap, cancel, err) == 0) return 0; }
   else {
@@ -1133,6 +1142,7 @@ static void web_start(void) {
   if (web_started) return;
   web_started = 1;
   custom_sites_load();
+  wlists_load(); // (the keys too: a source that takes one can be asked before anything's been searched for)
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
   pthread_t t;
   pthread_attr_t at;
@@ -3377,7 +3387,7 @@ static void draw_sites_sheet(void) {
       tile_label(x + 8, y + 8, LV_MK_NAME[msource_kind(src)], KC[msource_kind(src)], TEXT);
     }
     if (!vt && !add && site >= 0 && !lv_site_is_booru(&LV_SITES[site])) tile_label(x + 8, y + 8, "IMAGE SITE", RGBA(70, 150, 220, 220), TEXT);
-    if (!vt && !add && site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0]) tile_label(x + 8, y + 8, "key", RGBA(0, 0, 0, 160), DIM);
+    if (!vt && !add && site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0]) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
     if (blocked) tile_label(x + 8, y + 8, "locked", RGBA(0, 0, 0, 170), DIM);
     // (a source that didn't answer when checked: grey; one being asked: a small spinner)
     const int st = add ? 0 : src_state(vt, name);
@@ -4255,7 +4265,7 @@ static void draw_web(void) {
   if (qm_open || qm_s.x > 0) draw_qm(wscroll);
   if (page_behind) return; // (under a full view: nothing over it but that)
   if (own_open) { in = qm_saved; draw_own_window(); }
-  if (sheet == SH_SITES) draw_sites_sheet();
+  if (sheet == SH_SITES) { if (debrid_shown()) draw_debrid(); else draw_sites_sheet(); }
   else if (sheet == SH_FILTER) draw_filter_sheet();
   else if (sheet == SH_SEARCH) draw_search_sheet();
   else if (sheet == SH_FIND) draw_find_sheet();
@@ -5158,6 +5168,21 @@ static void draw_webview(void) {
     dot_ring(W / 2, avail_h / 2, 34, 10);
     const float off = follow_from(key_of(23, 1, 1), 0, !lv_net_online(), 0.2f);
     if (off > 0.01f) text_center(W / 2, avail_h / 2 + 74, with_alpha(DIM, (int)(255 * off)), 16, "Waiting for Wi-Fi\u2026");
+    // (a torrent that its service has to fetch first: how much of it is there, and that it starts by itself)
+    const int fetch = lv_net_online() && debrid_wait.fetching && strchr(p->page ? p->page : "", '#') && wv_loading;
+    const float fe = follow_from(key_of(98, 1, 9), 0, fetch, 0.16f);
+    if (fe > 0.01f) {
+      static int pc; char m[80]; if (fetch) pc = debrid_wait.percent;
+      const float much = follow_from(key_of(98, 2, 9), pc, pc, 0.08f) / 100, bw = 300, cy = avail_h / 2 + 62;
+      GROUP(0, 12 * (1 - fe), 1, 0, 0, fe);
+      snprintf(m, sizeof m, "%s is getting this episode ready \u00b7 %d %%", debrid_service(), pc);
+      const float tw = fmaxf(bw, text_w(16, m)) + 44;
+      rrect_round(W / 2 - tw / 2, cy, tw, 84, 20, RGBA(0, 0, 0, 170));
+      text_center(W / 2, cy + 28, TEXT, 16, m);
+      rrect_round(W / 2 - bw / 2, cy + 40, bw, 6, 3, RGBA(255, 255, 255, 50));
+      if (much > 0.005f) rrect_round(W / 2 - bw / 2, cy + 40, fmaxf(6, bw * cv_01(much)), 6, 3, ACC);
+      text_center(W / 2, cy + 68, with_alpha(TEXT, 170), 13, "It starts by itself once it's there");
+    }
   }
   wv_coming(wv_loading && !isv, avail_h / 2);
   if (wv_err[0]) {

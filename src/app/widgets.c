@@ -171,7 +171,7 @@ static void wm_box(float *x, float *y) {
 }
 static void wm_do(int k) {
   wm_open_ = 0;
-  if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; screen = S_WIFI; }
+  if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; wf_debrid = 0; screen = S_WIFI; }
   else wc_open();
 }
 static void wm_input(void) {

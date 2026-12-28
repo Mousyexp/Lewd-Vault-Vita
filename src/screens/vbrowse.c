@@ -161,25 +161,7 @@ static int vsource_short(int k) {
 }
 // (Debrid has no list of its own to look through: the shows of the catalogue are looked for on it, no more)
 static int vsource_listed(int k) { const int s = vsource_site(k); return !vsource_blocked(k) && (s < 0 || LV_SITES[s].kind != BK_DEBRID); }
-// Its account's key, typed in; none: it's taken out
-static void ep_debrid_on(void); // (episodes.c)
 static int debrid_site(void) { static int at = -1; if (at < 0) for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) at = k; return at; }
-static void debrid_key_ask(void) { if (!ime_open) { sfx(SFX_OPEN); ime_start(26, debrid_site() >= 0 && wkeys[debrid_site()][0] ? "A new API key (left empty, the one you have is removed)" : "Your TorBox or Real-Debrid API key", "", 0); } }
-static void debrid_key_set(const char *got) {
-  char key[100]; size_t n = 0;
-  for (; *got && n + 1 < sizeof key; got++) if (isalnum((unsigned char)*got) || *got == '-') key[n++] = *got;
-  key[n] = 0;
-  const int svc = lv_debrid_svc(key), site = debrid_site();
-  char l[80];
-  if (site < 0) return;
-  if (n && !svc) { sfx_nope(); say("That's no TorBox or Real-Debrid key"); return; }
-  if (!n && !wkeys[site][0]) return;
-  pthread_mutex_lock(&wmx);
-  snprintf(wkeys[site], sizeof wkeys[site], "%s", key);
-  pthread_mutex_unlock(&wmx);
-  wkeys_save();
-  if (n) { ep_debrid_on(); sfx(SFX_DONE); snprintf(l, sizeof l, "%s's key saved: Debrid is on", lv_debrid_name(svc)); say(l); } else { sfx(SFX_CLOSE); say("The Debrid key was removed"); }
-}
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)
 static int vb_pref_of(int want_short); // (browser_setup.c: the default chosen for that kind, -1 none)
 static int vb_first_of(int want_short) {
@@ -211,7 +193,7 @@ static void vb_open_grid(int k) {
 static void ep_main_from(int k), ep_open_page(void); static int ep_main_src(void); // (screens/episodes.c)
 static void vb_open(int k) { // (a clips source's grid; an episode source is the page's main one from now on)
   const int site = vsource_site(k);
-  if (site >= 0 && LV_SITES[site].kind == BK_DEBRID && !wkeys[site][0]) { debrid_key_ask(); return; }
+  if (site >= 0 && LV_SITES[site].kind == BK_DEBRID && !debrid_usable()) { debrid_open(); return; }
   if (site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0] && !ime_open) { // (its key first: your user ID, then the key)
     cfg.site = site; vb_key_src = k; sfx(SFX_OPEN);
     ime_start(10, "User ID (a number) for your API key", "", 0);

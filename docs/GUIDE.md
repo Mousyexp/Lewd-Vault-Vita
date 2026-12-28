@@ -359,11 +359,17 @@ answers are kept for as long as the app runs. Favourite shows, the sources' orde
 this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:data/LWDV00001`), not in the
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
 
-**Debrid** (off until it has a key) finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
+**Debrid** finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
 **TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
-link to the video. □ on it in the sources' list asks for the account's API key, or it's pasted on the Wi-Fi transfer
-page; it's kept on this Vita's card only, with the other sites' keys. What's likely to play well comes first (720p, H.264), and what TorBox has
-ready before the rest; a torrent it hasn't is fetched first, and the app says how far that is. Nothing's put into an
+link to the video. **It needs that account's API key, and without one it isn't used at all**: its row says **API KEY NEEDED**
+on amber, it has a button for the key instead of a switch, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
+`src/screens/episodes.c`). ✕ on it opens its window (`src/screens/debrid_ui.c`), and □ does once there's a key: the key is typed there or sent from a phone
+(the Wi-Fi transfer page, its code leading to the right box), looked at by the service (TorBox's `/user/me`, Real-Debrid's `/user`), changed, checked again or
+removed. The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
+a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.
+The key is kept on this Vita's card only, with the other sites' keys. What's likely to play well comes first (720p, H.264), and what TorBox has
+ready before the rest; a torrent it would have to fetch first comes after every source that plays at once. Such a one is waited for in the
+player, with how much of it is there, as long as it gets further, and starts by itself. Nothing's put into an
 account for a preview or a speed check (`src/core/debrid.c`).
 
 **The catalogue** is kept whole on the card (`shows_db.tsv`; fetched anew after a week), so looking through it sends
@@ -728,9 +734,12 @@ Playback, **Moving previews**: all in sight, or only the chosen one, and why one
 **In the Browser too** (`src/screens/web_loops.c`), with a little of each video fetched for it: the few seconds its site
 made for its own cards, where it names them (HentaiCity, HentaiWorld, Rule34Video, XVideos: some hundred KB), else a part
 of the video itself, at most 6 MB and mostly one or two, half a megabyte at a time and only a little ahead of what's being
-made. Two are fetched at once, begun once the page rests and has all its stills: a second of each first, then the rest of
-each from where it had got to (up to fourteen such parts are kept on the card, and opened, such a video goes on from
-there). All of it stops the moment a video or a picture is opened, and gives way to whatever plays or is saved. What was made
+made. **The first moment of each comes first, from memory** (`src/media/heads.c`): as soon as the list is there, the first
+48 KB of each site's own clip, or the first 160 KB of a video, eight at once and on connections kept open, and the first
+pictures are made from that without a file; the pages that have to be read for it are too. The next twelve cards the
+way the page is going are fetched and made as well, so they move when they come into sight. The rest of each follows, a site's own clip
+from memory too; the others' from the card, two at once, begun once every card in sight has its first moment (up to fourteen such parts are kept
+there, and opened, such a video goes on from there). What the quick way can't read goes the other way from its start. All of it stops the moment a video or a picture is opened, and gives way to whatever plays or is saved. What was made
 once is read from the card the next time; with an Untraceable vault it's only kept in memory, and what was fetched is
 deleted. Where a site tells a video's tags on its own page only, that page is read first: one that's never shown doesn't
 move, and its still goes as well.
@@ -1070,7 +1079,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
-| `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account |
+| `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account, and whether that account can be used |
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, and what AniList and HentaiMama say of a show |
 | `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
 | `core/net.c` | libcurl over the Vita's network |
@@ -1086,6 +1095,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/ready.c`, `media/spare.h`, `media/halve.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made half its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
+| `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
 | `media/small.h`, `blocks.c`, `reel.c` | The moving previews: a video's picture made card-sized, compressed the way the GPU reads it, and how they're kept on the card |
 | **`src/app/`** | **The app's shared parts, in the order they're included** |
@@ -1116,6 +1126,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/web.c`, `screens/own_tags.c`, `screens/browser_setup.c` | The Browser's screens and threads; your own tags (picked on the save page); what it asks at its first start |
 | `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page, which the comics share |
 | `screens/ep_play.c`, `screens/ep_sources.c` | Play's window; the sources' list and their speed, for episodes and comics |
+| `screens/debrid_ui.c` | Debrid's key: its window, what the service says of it, and the label where there's none |
 | `screens/comics.c` | The Comics page's rows and sources, and a comic's page |
 | `screens/held.c`, `screens/carry_on.c` | A card held in the Library; what was left part way in the Browser, for the Library's rows |
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
@@ -1127,7 +1138,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
-| `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
+| `tests/net_test.c`, `tests/stream_test.c`, `tests/heads_test.c` | The downloads, and the first bytes for the cards, against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
 | `tests/fold_test.c` | Two devices' lists put together: made-up histories of up to three devices, on lists alone and on a real folder; memory and card failing |
 | `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too): what goes wrong at Google, Wi-Fi, memory, card and power gone at any moment, made-up weeks of two and three devices (`LV_ALL=1`: at every place) |

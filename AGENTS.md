@@ -33,7 +33,7 @@ so order matters there.
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
   (`tests/buffer_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
-  (`tests/fold_test.c`), the downloads against
+  (`tests/fold_test.c`), the downloads, and the first bytes for the Browser's cards, against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the two
   pages the Vita serves in Chromium against `tests/wifi/stand_in.py` (needs node and Playwright). What's missing is skipped,
   and said.

@@ -688,11 +688,12 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     key[have] = 0;
     while (have && (key[have - 1] == ' ' || key[have - 1] == '\n' || key[have - 1] == '\r')) key[--have] = 0;
     if (svc < 0 || svc > CV_N || len > (long long)sizeof key - 1) { wf_text(c, 400, "Not a key the Vita can keep"); return; }
+    if (svc == CV_N && have && !lv_debrid_svc(key)) { wf_text(c, 400, "That isn't the shape of a TorBox or Real-Debrid key: a letter may be missing"); return; }
     pthread_mutex_lock(&wfmx);
     snprintf(wf_key[svc], sizeof wf_key[svc], "%s", key);
     wf_key_set[svc] = 1;
     pthread_mutex_unlock(&wfmx);
-    wf_text(c, 200, have ? "\u2713 saved on the Vita" : "\u2713 removed from the Vita");
+    wf_text(c, 200, !have ? "\u2713 removed from the Vita" : svc == CV_N ? "\u2713 saved on the Vita, which now checks it with the service" : "\u2713 saved on the Vita");
   }
   else wf_text(c, 404, "Nothing here");
 }
@@ -957,7 +958,9 @@ static void draw_wifi(void) {
   char url[64];
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
-  if (qr) wf_scan_card(url, born + 4);
+  char lead[80];
+  snprintf(lead, sizeof lead, "%s/#debrid", url);
+  if (qr) wf_scan_card(wf_debrid ? lead : url, born + 4);
   const int x = qr ? 356 : 20, cw = W - x - 20;
   const float e = WF_IN(8), cx = x;
   enum { a = 255 };
@@ -969,7 +972,7 @@ static void draw_wifi(void) {
   else {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
     wf_address(url, lx, 146);
-    text((int)lx, 222, with_alpha(DIM, a), 17, "(or scan the code) and send pictures and videos.");
+    text((int)lx, 222, with_alpha(DIM, a), 17, wf_debrid ? "(or scan the code) and paste your Debrid API key there." : "(or scan the code) and send pictures and videos.");
     char b[200];
     snprintf(b, sizeof b, "They go into “%s”  ·  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
     { // (one more in: the count rolls on, and the mark pops)

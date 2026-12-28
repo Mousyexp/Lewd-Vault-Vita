@@ -79,8 +79,8 @@
  <div id="grid"></div>
 </section>
 
-<section class="card"><details><summary>TorBox or Real-Debrid key</summary>
- <p class="lead" style="margin-top:8px">With an account at one of them, Episodes also looks among torrents. The key is on torbox.app under Settings, or at real-debrid.com/apitoken. It's kept on the Vita's memory card only. Save an empty box to remove it.</p>
+<section class="card"><details id="debrid"><summary>Debrid: your TorBox or Real-Debrid API key</summary>
+ <p class="lead" style="margin-top:8px">Debrid is off until its key is here: with it, Episodes also looks among torrents and plays them through your account. The key is on torbox.app under Settings, or at real-debrid.com/apitoken. It's kept on the Vita's memory card only. Save an empty box to remove it.</p>
  <div id="dkey"></div></details></section>
 <section class="card"><details><summary>Video conversion keys</summary>
  <p class="lead" style="margin-top:8px">Offline copies of big videos are made 480p by a conversion service, with your own API key. It's kept on the Vita's memory card only; the service sees the video's address. Used in this order when Settings › Video conversion is on.</p>
@@ -169,4 +169,6 @@ $('dl').onclick=async()=>{for(const id of [...sel]){const i=items.find(x=>x.id==
 ['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)','TorBox or Real-Debrid'].forEach((n,i)=>{const p=document.createElement('div');p.className='key';
  p.innerHTML='<b></b><textarea rows="2"></textarea><button class="btn ghost">Save on the Vita</button> <span class="msg"></span>';p.querySelector('b').textContent=n;
  const t=p.querySelector('textarea'),s=p.querySelector('.msg');p.querySelector('button').onclick=()=>fetch('/key?svc='+i,{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='The Vita stopped answering');$(i>2?'dkey':'keys').append(p)});
+// (opened from the Vita's Debrid window: that part of the page)
+if(location.hash=='#debrid'){$('debrid').open=true;$('debrid').scrollIntoView()}
 </script></body></html>

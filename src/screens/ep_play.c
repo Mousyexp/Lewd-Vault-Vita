@@ -61,8 +61,8 @@ static void draw_ep_quick(void) {
   int asked = 0, told = 0, tries = 0, lost = 0, now_ = -1; // (lost: that didn't answer)
   for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
-    if (!es_tab[id].on && a->st == FS_NOT && ((!sp.hunt && !sp.all) || es_locked(id))) continue;
-    tries++; told += a->st == FS_GOT || a->st == FS_FAILED; lost += a->st == FS_FAILED && !es_locked(id);
+    if (es_locked(id) || (!es_tab[id].on && a->st == FS_NOT && !sp.hunt && !sp.all)) continue;
+    tries++; told += a->st == FS_GOT || a->st == FS_FAILED; lost += a->st == FS_FAILED;
     if (a->st == FS_ASKED) { asked++; if (now_ < 0) now_ = id; }
   }
   const float cx = px + SQ_PW + (SQ_W - 48 - SQ_PW) / 2 + 8, cy = py + 88, hit_ = sq.found ? cv_01(run(sq.found, 20)) : 0, sad = sq.failed ? cv_soft(run(sq.failed, 18)) : 0;
@@ -96,11 +96,11 @@ static void draw_ep_quick(void) {
   else snprintf(l, sizeof l, "Getting ready\u2026");
   { static char last[120]; static unsigned at; static int before; if (strcmp(last, l)) { before = last[0] != 0 && sq.was; snprintf(last, sizeof last, "%s", l); at = now_at(); sq.was = 1; }
     const float r = before ? cv_out3(run(at, 16)) : 1; GROUP(0, 12 * (1 - r), 1, 0, 0, r); bold(cx - fminf(title_w(16, l), 180) / 2, py + 176, sq.found ? ACC : TEXT, 16, l, 180); }
-  if (!sq.failed) text_center(cx, py + 196, with_alpha(TEXT, 150), 13, sq.found ? "Starting\u2026" : now_ >= 0 ? "Checking the source" : "");
+  if (!sq.failed) text_center(cx, py + 196, with_alpha(TEXT, 150), 13, sq.found ? p && p->ready < 0 ? "It has to be fetched first" : "Starting\u2026" : now_ >= 0 ? "Checking the source" : "");
   // ---- the sources, in the order they're asked ----
   const float ly = py + SQ_PH + 20;
   { int shown = 0; int l_[24];
-    for (int k = 0; k < nes && shown < COUNT(l_); k++) { const int id = es_ord[k]; if (es_tab[id].on || f->at[id].st != FS_NOT || ((sp.hunt || sp.all) && !es_locked(id))) l_[shown++] = id; }
+    for (int k = 0; k < nes && shown < COUNT(l_); k++) { const int id = es_ord[k]; if (!es_locked(id) && (es_tab[id].on || f->at[id].st != FS_NOT || sp.hunt || sp.all)) l_[shown++] = id; }
     const float gap = fminf(54, (SQ_W - 48.0f) / (shown ? shown : 1)), s = fminf(36, gap - 6), x0 = W / 2 - gap * (shown - 1) / 2;
     for (int k = 0; k < shown; k++) {
       const int id = l_[k]; const FoundAt *a = &f->at[id];

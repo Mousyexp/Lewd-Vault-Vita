@@ -81,6 +81,7 @@ typedef struct {
   signed char larger; // (that larger one: 0 not asked for, 1 asked for, 2 had, 3 not to be had)
   short own_w, own_h; // (where the site doesn't say: what the video itself said it is, once it was opened for its moving preview; 0: not yet)
   unsigned told;      // (... and when)
+  signed char ready;  // (a torrent: 1 the account's service has it already, -1 it has to fetch it first, 0 it doesn't say)
 } LvPost;
 
 #define LV_PAGE 40

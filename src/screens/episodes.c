@@ -122,7 +122,17 @@ static CatPage cat_pages[2] = {
 //            a line, the main one first) ----------
 static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if (!vsource_short(k) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
 static int es_site(int id) { return vsource_site(es_vsrc(id)); }
-static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key && !wkeys[s][0]; } // (it takes a key of yours, and there's none)
+// (it takes a key of yours, and there's none, or Debrid's service turns it down: it's never asked, whatever its switch says)
+static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key && (LV_SITES[s].kind == BK_DEBRID ? !debrid_usable() : !wkeys[s][0]); }
+static int es_use(int id) { return es_tab[id].on && !es_locked(id); }
+static int es_debrid(int id) { return !cp->comics && id >= 0 && es_site(id) == debrid_site(); }
+// (the first is the main one: always on, and none that's locked)
+static void es_lead(void) {
+  int k = 0;
+  while (k < nes && es_locked(es_ord[k])) k++;
+  if (k && k < nes) { const int id = es_ord[k]; memmove(es_ord + 1, es_ord, (size_t)k * sizeof *es_ord); es_ord[0] = id; }
+  if (nes) es_tab[es_ord[0]].on = 1;
+}
 static int es_id(const char *name) { for (int k = 0; k < nes_tab; k++) if (!strcmp(es_tab[k].name, name)) return k; return -1; }
 static int es_add(const char *name, int on) {
   if (nes_tab >= ES_MAX || !name[0]) return -1;
@@ -190,19 +200,20 @@ static void es_look(void) {
   for (int k = 0; k < nwas; k++) es_put(was[k]);
   for (int k = 0; k < nes_tab; k++) es_put(k);
   for (int k = 0; k < n; k++) if (cp->comics || (!vsource_short(k) && !vsource_blocked(k))) { int id = es_id(es_nth(k)); if (id < 0) id = es_add(es_nth(k), es_at_first(es_nth(k))); es_put(id); }
-  if (nes) es_tab[es_ord[0]].on = 1;
+  es_lead();
 }
 static void es_move(int at, int by) { // (one up or down; the first is the main one, and always on)
   const int to = at + by;
   if (at < 0 || to < 0 || at >= nes || to >= nes) return;
   const int t = es_ord[at]; es_ord[at] = es_ord[to]; es_ord[to] = t;
-  es_tab[es_ord[0]].on = 1;
+  es_lead();
   es_save();
 }
 static void es_main_is(const char *name) {
   es_look();
   for (int k = 0; k < nes; k++) if (!strcmp(es_tab[es_ord[k]].name, name)) {
     const int id = es_ord[k];
+    if (es_locked(id)) return;
     memmove(es_ord + 1, es_ord, (size_t)k * sizeof *es_ord); es_ord[0] = id; es_tab[id].on = 1;
     es_save();
     return;
@@ -246,8 +257,10 @@ static void ef_ready(LvHttp *h, const char *key, LvPost *p, int n, volatile int 
     if (n > 90) memset(has, 0, (size_t)n);
     if (!lv_debrid_ready(h, key, (const char (*)[41])hash, n, has, cancel)) {
       int at = 0;
-      for (int w = 1; w >= 0; w--) for (int k = 0; k < n; k++) if ((has[k] != 0) == w) q[at++] = p[k];
+      for (int k = 0; k < n; k++) if (has[k]) q[at++] = p[k];
+      for (int k = 0, to = at; k < n; k++) if (!has[k]) q[to++] = p[k];
       memcpy(p, q, (size_t)n * sizeof *p);
+      for (int k = 0; k < n; k++) p[k].ready = k < at ? 1 : -1;
     }
   }
   free(hash); free(has); free(q);
@@ -334,10 +347,25 @@ static void ep_debrid_on(void) { // (its key's just been given)
   cp = &cat_pages[0];
   es_look();
   const int id = es_id("Debrid");
-  if (id >= 0) { es_tab[id].on = 1; es_save(); for (int k = 0; k < COUNT(founds); k++) if (founds[k].at[id].st == FS_FAILED) founds[k].at[id].st = FS_NOT; }
+  if (id >= 0) { es_tab[id].on = 1; es_save(); }
   cp = keep;
 }
 static int ef_ver; // (one more with each answer)
+static void ep_debrid_anew(void) { // (another key, or none, or it's not taken any more: what was found with the one before is let go of)
+  CatPage *const keep = cp;
+  cp = &cat_pages[0];
+  es_look();
+  es_lead();
+  const int id = es_id("Debrid");
+  for (int k = 0; id >= 0 && k < COUNT(founds); k++) {
+    FoundAt *a = &founds[k].at[id];
+    if (a->st == FS_ASKED) continue;
+    lv_posts_free(a->p, a->n); free(a->ep);
+    memset(a, 0, sizeof *a);
+  }
+  ef_ver++;
+  cp = keep;
+}
 // A source that doesn't answer at all, while others do: to the end of the list, still on (it may only be down for now)
 static void es_down(void) {
   int moved = 0;
@@ -385,7 +413,7 @@ static void ef_want(Found *f, int id, const char *title, const char *alt) {
   if (a->st == FS_GOT && !a->n && !a->alt && alt[0]) a->st = FS_NOT; // (not found by the one name, and now there's another)
   if (a->st == FS_ASKED || a->st == FS_GOT) return;
   if (site < 0) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Not there any more"); return; }
-  if (LV_SITES[site].needs_key && !wkeys[site][0]) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Needs your key"); return; }
+  if (es_locked(id)) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Needs your API key"); return; }
   if (!ef_on) {
     pthread_t t; pthread_attr_t at;
     pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
@@ -1518,21 +1546,25 @@ static int es_on, es_sel; static float es_scroll;
 static int eq_on, eq_kind, eq_sel; static char eq_slug[260]; // (the menu of a card: 1 a show's, 2 of one being watched)
 static int ec_on; // (the categories: see draw_ep_cats)
 static unsigned ep_win_up; // (when a window of this page was last drawn)
-static int ep_window(void) { return ew_on || es_on || eq_on || ec_on || sp.quick; }
+static int ep_window(void) { return debrid_shown() || ew_on || es_on || eq_on || ec_on || sp.quick; }
 static void sq_open(int k, const Watch *w, int ep, int off); static void sq_missed(void); static int sq_found(void); static void sq_behind(void); static void draw_ep_quick(void); // (ep_play.c)
 static Watch *sp_watch(void) { const int w = watch_of(sp.slug); return w >= 0 ? &watch[w] : NULL; }
-// Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on)
+// Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on;
+// and a torrent that Debrid's service would have to fetch first after all that play at once)
+static const LvPost *sp_post(int e);
+static int sp_late(int e) { const LvPost *p = sp_post(e); return p && p->ready < 0 && !sp.pick[e]; }
 static void sp_sort(void) {
   Found *f = ef_of(sp.key);
   int n = sp.eps;
   memset(sp.src, 0, sizeof sp.src);
-  for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
+  for (int late = 0; late < 2; late++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
-    if (es_tab[id].on == pass || a->st != FS_GOT) continue;
+    if (es_tab[id].on == pass || a->st != FS_GOT || es_locked(id)) continue;
     for (int i = 0; i < a->n && i < 127; i++) {
       const int e = a->ep[i];
       if (e < 1 || e > EPL_MAX) continue;
       if (!pass && e > n) n = e;
+      if ((a->p[i].ready < 0) != late) continue;
       if (!sp.src[e]) { sp.src[e] = (signed char)(id + 1); sp.ix[e] = (signed char)i; }
     }
   }
@@ -1544,7 +1576,7 @@ static void sp_sort(void) {
   if (n > sp.n && now_at() - sp.at > 30) { sp.grown = sp.n; sp.grown_at = now_at(); }
   sp.n = n;
   sp.missing = 0;
-  for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e];
+  for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e] || sp_late(e); // (another may have it to play at once)
 }
 static const LvPost *sp_post(int e) { return e >= 1 && e <= sp.n && sp.src[e] ? &ef_of(sp.key)->at[sp.src[e] - 1].p[(int)sp.ix[e]] : NULL; }
 static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
@@ -1616,7 +1648,7 @@ static void sp_step(void) {
   if (sp.hunt && (sp.hunt > sp.n || sp.src[sp.hunt])) sp.hunt = 0;
   for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all); pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; FoundAt *a = &f->at[id];
-    if (es_tab[id].on == pass || (pass && es_locked(id))) continue;
+    if (es_tab[id].on == pass || es_locked(id)) continue;
     const int renamed = a->st == FS_GOT && !a->n && !a->alt && sp.alt[0];
     if ((a->st == FS_GOT && !renamed) || a->st == FS_FAILED) continue;
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
@@ -1624,7 +1656,7 @@ static void sp_step(void) {
   }
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
   if (sp.play && (sp.quick || !ep_window())) {
-    if (sp.play <= sp.n && sp.src[sp.play]) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
+    if (sp.play <= sp.n && sp.src[sp.play] && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
     else if (sp.busy < 0 && !waits && sp.quick) { sp.play = sp.hunt = 0; sq_missed(); }
     else if (sp.busy < 0 && !waits) {
       sfx_nope();
@@ -1686,7 +1718,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   const int bx = SP_X + SP_W - 34;
   GROUP(0, 10 * (1 - gin), 1, 0, 0, gin);
   if (p) {
-    if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s", es_name(sp.src[e] - 1));
+    if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
     text_fit(ty, y + 64, DIM, 15, l, bx - 30 - (int)ty);
     if (is_saved(p)) { icon_sc("check", ty + 7, y + 85, 0.55f, ACC); text(ty + 20, y + 90, DIM, 14, "In your vault"); }
     if (dur > 0 && secs > 5) {
@@ -1834,7 +1866,7 @@ static void draw_ep_where(void) {
   popup_backdrop(120, win_up);
   glass_ex(x, y, w, h, 1, 26);
   int left = 0, has_ = 0, busy = 0;
-  for (int k = 0; k < nes; k++) { const FoundAt *a = &f->at[es_ord[k]]; left += a->st == FS_NOT || a->st == FS_FAILED; busy += a->st == FS_ASKED; for (int j = 0; a->st == FS_GOT && j < a->n; j++) if (a->ep[j] == e) { has_++; break; } }
+  for (int k = 0; k < nes; k++) { const FoundAt *a = &f->at[es_ord[k]]; left += (a->st == FS_NOT || a->st == FS_FAILED) && !es_locked(es_ord[k]); busy += a->st == FS_ASKED; for (int j = 0; a->st == FS_GOT && j < a->n; j++) if (a->ep[j] == e) { has_++; break; } }
   { char l[64]; snprintf(l, sizeof l, "Episode %d: choose a source", e); bold(x + 28, y + 38, TEXT, 22, l, w - 60);
     if (busy) snprintf(l, sizeof l, "Looking on %d\u2026", busy); else if (has_) snprintf(l, sizeof l, has_ == 1 ? "1 source has it" : "%d sources have it", has_); else snprintf(l, sizeof l, "None found so far");
     if (busy) spinner(x + 36, y + 58, 7);
@@ -1852,22 +1884,25 @@ static void draw_ep_where(void) {
       const int id = es_ord[k]; const FoundAt *a = &f->at[id];
       const float i = win_item(k < 7 ? k : 7);
       int has = -1;
-      for (int j = 0; a->st == FS_GOT && j < a->n; j++) if (a->ep[j] == e) has = j;
+      const int lock_ = es_locked(id);
+      for (int j = 0; a->st == FS_GOT && !lock_ && j < a->n; j++) if (a->ep[j] == e) { has = j; if (a->p[j].ready) break; }
       const float got = follow_from(key_of(43, id, 1), has >= 0, has >= 0, 0.2f);
       GROUP(0, 12 * (1 - i), sink(key_of(43, id, 2), touch_on(x + 14, ry, w - 28, ih - 6)), W / 2, ry + ih / 2 - 3, i);
       rrect_round(x + 14, ry, w - 28, ih - 6, 15, mix_col4(RGBA(255, 255, 255, k == ew_sel && !touch_mode ? 26 : 12), with_alpha(ACC, 54), got));
       es_logo(id, x + 24, ry + 6, 40);
       text_fit(x + 78, ry + 32, has >= 0 ? TEXT : with_alpha(TEXT, 190), 17, es_tab[id].name, 230);
       char l[72];
-      if (has >= 0) { if (a->p[has].duration >= 60) snprintf(l, sizeof l, "%d min", (a->p[has].duration + 30) / 60); else snprintf(l, sizeof l, "Has it"); }
+      if (has >= 0) { if (a->p[has].duration >= 60) snprintf(l, sizeof l, "%d min", (a->p[has].duration + 30) / 60); else snprintf(l, sizeof l, "%s", a->p[has].ready > 0 ? "Ready to play" : a->p[has].ready < 0 ? "Fetched first" : "Has it"); }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");
       const int mine = sp.src[e] == id + 1, lw = text_w(15, l) < 210 ? text_w(15, l) : 210;
       const float rx = x + w - 34;
-      if (mine) { circle(rx - 6, ry + 26, 13, ACC); icon_sc("check", rx - 6, ry + 26, 0.6f, TEXT); }
+      unsigned kc = 0; const char *kl = !lock_ ? NULL : es_debrid(id) ? debrid_label(&kc) : "API KEY NEEDED";
+      if (kl) key_label(rx + 6 - key_label_w(kl), ry + 14, kl, kc ? kc : RGBA(255, 190, 70, 255));
+      else if (mine) { circle(rx - 6, ry + 26, 13, ACC); icon_sc("check", rx - 6, ry + 26, 0.6f, TEXT); }
       else if (has >= 0) vc_tri(rx - 6, ry + 26, 7, TEXT);
       else if (a->st == FS_ASKED) spinner(rx - 6, ry + 26, 8);
       else if (a->st != FS_GOT) icon_sc("search", rx - 6, ry + 26, 0.62f, DIM);
-      text_fit(rx - 30 - lw, ry + 31, has >= 0 ? TEXT : with_alpha(TEXT, 160), 15, l, 210);
+      if (!kl) text_fit(rx - 30 - lw, ry + 31, has >= 0 ? TEXT : with_alpha(TEXT, 160), 15, l, 210);
       if (k == ew_sel) focus_ring_round(x + 14, ry, w - 28, ih - 6, 15);
       if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + seen * ih && hit(x + 14, (int)ry, w - 28, ih - 6)) { ew_sel = k; pick = k; in.tap = 0; }
     }
@@ -1895,12 +1930,13 @@ static void draw_ep_where(void) {
   if (pick < 0) return;
   if (pick >= nes) {
     if (!left || (pick > nes && has_)) { sfx_bump(); return; }
-    for (int k = 0; k < nes; k++) if (f->at[es_ord[k]].st == FS_FAILED) f->at[es_ord[k]].st = FS_NOT; // (those that said nothing, once more)
+    for (int k = 0; k < nes; k++) if (f->at[es_ord[k]].st == FS_FAILED && !es_locked(es_ord[k])) f->at[es_ord[k]].st = FS_NOT; // (those that said nothing, once more)
     if (pick > nes) sp.hunt = e; else sp.all = 1;
     sp.news = -1; sfx(SFX_SELECT);
     return;
   }
   const int id = es_ord[pick]; FoundAt *a = &f->at[id];
+  if (es_debrid(id) && es_locked(id)) { debrid_open(); return; } // (its key first)
   int has = 0;
   for (int j = 0; a->st == FS_GOT && j < a->n; j++) has |= a->ep[j] == e;
   if (has) { sp.pick[e] = (signed char)(id + 1); sp.news = -1; ew_on = 0; sfx(SFX_DONE); }
@@ -2456,7 +2492,7 @@ static void draw_cat_page(void) {
   }
   if (!page_behind && screen == me) {
     if (ep_window()) ep_win_up = drawn_no;
-    if (sp.quick) draw_ep_quick(); else if (es_on) draw_ep_sources(); else if (ec_on) draw_ep_cats(); else if (ew_on && show) draw_ep_where(); else if (eq_on) draw_ep_menu();
+    if (debrid_shown()) draw_debrid(); else if (sp.quick) draw_ep_quick(); else if (es_on) draw_ep_sources(); else if (ec_on) draw_ep_cats(); else if (ew_on && show) draw_ep_where(); else if (eq_on) draw_ep_menu();
     else if (!show && !ep_do.what && u <= 0) ep_keys();
     if (ep_do.what && screen == me) ep_run();
   }
