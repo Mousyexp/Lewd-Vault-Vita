@@ -1,14 +1,14 @@
 # To do: hand-over
 
-For whoever goes on with this branch (`claude/trusting-heisenberg-5s4jvx`) without having seen the work so far.
+For whoever goes on with this branch (`claude/zen-volta-ok8ova`, which has all of `claude/trusting-heisenberg-5s4jvx`)
+without having seen the work so far.
 Delete this file when the branch is merged. `AGENTS.md` has the rules, `docs/GUIDE.md` how the app works; read both
 first. State of 2026-12-28.
 
 ## Where things stand
 
 The owner tried the previous version (`main`) on a real Vita and sent one long list of wishes. All of them are coded on
-this branch; what's left is checking, the guide, the builds and handing over the VPK. Nothing on this branch has run on a
-real Vita, nor been built for one or run in the emulator since `main`.
+this branch, built by CI, and tried in the emulator. Nothing on it has run on a real Vita yet.
 
 Commits since `main`, oldest first:
 
@@ -20,6 +20,9 @@ Commits since `main`, oldest first:
 4. Six more sources, their speed measured, the fastest first; sources that don't answer go to the end, still on.
 5. Comics: the next source by itself in the reader, tall strips cut, page edges, no sounds while reading.
 6. Debrid: torrents by the user's own TorBox or Real-Debrid key.
+7. The Vita's buttons drawn as they are in every hint; Check speed and the sites added by hand put right.
+8. Episodes' sources reviewed and measured: Hentai Moon's episodes numbered right, pages that check the browser said to be
+   that, four searches a source at most, speed weighed by how much a source has, HentaiOcean on at first.
 
 ## To do, in this order
 
@@ -28,7 +31,9 @@ Commits since `main`, oldest first:
       their own key.
 
 ### 2. Tests: `sh tests/run.sh` passes, all parts
-- [ ] Still useful: each new screen played through by hand or in the emulator.
+- [x] Played through in the emulator (offline): both ways an older version's sites can be numbered, the Library with its
+      Continue rows, Episodes with a show's page, its menu and Play's window, the sources' lists with Debrid's row, the player.
+- [ ] Not tried: a comic's page with real pages, anything with a real account.
 
 ### 3. The guide (`docs/GUIDE.md`): done
 
@@ -53,6 +58,16 @@ Commits since `main`, oldest first:
 - **Hentaigasm:** its newest entries are often only trailers of 1 or 2 minutes.
 - **"Couldn't be read" on MangaDistrict:** its pages are strips up to 10,000 pixels tall that don't say so.
 - **Comics' sources** are ordered by speed only when "Fastest first" is switched on.
+- **How much of the catalogue the sources have** (December 2026; a sample of 240 shows, 211 of them displayed, weighed as
+  the catalogue is; matched by name, no video played; give or take 4 points). At least one episode of a show / all of them:
+  the nine that are on at first 92 % / 85 % (popular shows 98 / 96, the newest 87 / 77), all twelve 92 / 86, those that are on
+  and Debrid 99 / 90. One by one: Debrid 90 / 81, Hentai Moon 71 / 32, MioHentai 59 / 49, HentaiMama 51 / 49, HentaiPlay
+  47 / 42, HentaiSea 44 / 37, Hentaigasm 28 / 24, HentaiCity 22 / 18, HentaiPRN 20 / 17, HentaiWorld 19 / 17, HentaiOcean
+  15 / 14, Hentai Uncensored 12 / 5, HentaiCloud 9 / 6. AnimeSex couldn't be measured: it answers with a page that
+  checks the browser half the time (from a data centre; a home's Wi-Fi may fare better).
+- **What the review saved:** a whole show takes about 2.7 s and 11 requests to look up, instead of 3.2 s and 12.7. Playing
+  one episode is as quick as it was.
+- **Your own list of sources stays as it is:** HentaiOcean is worth switching on by hand.
 - **Sites asked for that can't be used:**
   - behind a browser check: hentai222.com, hentaicity.it.com, hentaifreak.org, oppai.stream;
   - the player guards its file: r34tube.com, uncensoredhentai.xxx, hentaiyes.com, hentaifox.tv, zhentube.com,
