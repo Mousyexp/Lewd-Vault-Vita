@@ -244,7 +244,8 @@ static unsigned head_at[LV_HEADS]; // (when each was last wanted)
 static int web_heads_run(Loop **in, const int *at, int n, int all, int go) {
   LoopJob *const j = &lj[1];
   const int by = j->state != LJ_NONE && j->get >= WG_HEAD ? j->get - WG_HEAD : -1; // (the one its pictures are being taken of)
-  lv_heads_stop(lv_video_any() ? 2 : go && online_now() && !saving && !save_inflight ? 0 : 1);
+  // (one that is watched, not the maker's own: that let go of everything here with each preview it made)
+  lv_heads_stop(j->state == LJ_NONE && lv_video_any() ? 2 : go && online_now() && !saving && !save_inflight ? 0 : 1);
   int best = -1, who = -1, rank = 999, lacking = 0, asked = 0, waits = 0;
   for (int k = 0; k < all; k++) {
     Loop *l = in[k];
