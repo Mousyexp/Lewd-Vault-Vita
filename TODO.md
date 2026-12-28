@@ -27,6 +27,9 @@ Commits since `main`, oldest first:
 10. Debrid locked and labelled until its API key is there (`src/screens/debrid_ui.c`): one window for the key, which is
     checked with the service; a torrent that has to be fetched first is waited for, with how far it is.
 11. Google Drive: a deleted item that came back after a stopped sync (`about` in `src/core/fold.c`).
+12. **Best order** for the episode and comic sources (`best_ask` in `src/screens/ep_sources.c`), in their lists and in the Browser's
+    first window, which asks for Debrid's key, too. How much of the catalogue the comic sites have was measured for it.
+    AsmHentai searched for in English found nothing: its own English list, and each book's language, now.
 
 ## To do, in this order
 
@@ -65,7 +68,11 @@ Commits since `main`, oldest first:
   wide picture is there at once instead.
 - **Hentaigasm:** its newest entries are often only trailers of 1 or 2 minutes.
 - **"Couldn't be read" on MangaDistrict:** its pages are strips up to 10,000 pixels tall that don't say so.
-- **Comics' sources** are ordered by speed only when "Fastest first" is switched on.
+- **Comics' sources** are kept in the best order only once that was asked for (or "Keep the best first" is switched on).
+- **How much of the comics' catalogue the sources have** (December 2026; 120 of the page's comics, 70 of the home page's and 50 from further on;
+  all of a comic counts as one, a part of it as that part): Manga18fx 68 %, Manhwa18 63 %, MangaDistrict 57 %, MangaDex 36 %, HentaiFox 18 %, AsmHentai 17 %, HentaiZap,
+  HentaiRox and HentaiEnvy 15 %, 3Hentai 11 %, ManhwaDen 10 %, E-Hentai 8 %, the others 1 % or less. HentaiHand couldn't be measured: it turned every request
+  down (from a data centre). Multporn, E-Hentai and the gallery sites have thousands of short comics that the catalogue hasn't got.
 - **How much of the catalogue the sources have** (December 2026; a sample of 240 shows, 211 of them displayed, weighed as
   the catalogue is; matched by name, no video played; give or take 4 points). At least one episode of a show / all of them:
   the nine that are on at first 92 % / 85 % (popular shows 98 / 96, the newest 87 / 77), all twelve 92 / 86, those that are on

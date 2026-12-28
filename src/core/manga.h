@@ -43,6 +43,7 @@ typedef struct {
 void lv_ms_list_url(int src, const char *query, int page, char *out, size_t cap);
 // The books a list page links to (gallery and series sites): id the book's path, a title, a cover
 int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap);
+int lv_ms_foreign(int src, const LvBook *b); // (1: its card says it's in another language than English; most sites' don't say)
 // A gallery's pages, from its page (gallery sites): -2 when its tags carry a never-shown word
 int lv_ms_parse_gallery(int src, const char *html, char ***urls);
 // How its small pictures' addresses end ("jpg": page 7's is ".../7t.jpg"); empty: it has none

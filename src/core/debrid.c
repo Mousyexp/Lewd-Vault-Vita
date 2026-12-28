@@ -16,6 +16,13 @@
 #ifndef LV_REALDEBRID
 #define LV_REALDEBRID "https://api.real-debrid.com/rest/1.0"
 #endif
+// (files they have for trying out how fast they send: what's asked for is one's beginning)
+#ifndef LV_TORBOX_FILES
+#define LV_TORBOX_FILES "https://api.torbox.app/v1/api/speedtest?test_length=short"
+#endif
+#ifndef LV_REALDEBRID_FILE
+#define LV_REALDEBRID_FILE "https://20.download.real-debrid.com/speedtest/testDefault.rar/0.5"
+#endif
 #ifndef LV_TORBOX_ME
 #define LV_TORBOX_ME "https://api.torbox.app/v1/api/user/me"
 #endif
@@ -306,6 +313,25 @@ int lv_debrid_account(LvHttp *h, const char *key, LvDebridAcct *a, volatile int 
   else r = refused(h, svc, st, &j, err);
   done(&j, &b);
   return r;
+}
+int lv_debrid_sample(LvHttp *h, int svc, char *url, size_t cap, volatile int *cancel, const char **err) {
+  url[0] = 0;
+  if (svc == DB_REAL) snprintf(url, cap, "%s", LV_REALDEBRID_FILE);
+  if (svc != DB_TORBOX) return url[0] ? 0 : -1;
+  Json j = {0}; uint8_t *b = NULL; size_t n = 0;
+  const LvReq rq = {0}; // (no key: it's for anyone)
+  const int st = lv_http_req(h, LV_TORBOX_FILES, &rq, &b, &n, 1u << 20, cancel, err);
+  if (st == 200 && b && n && json_parse(&j, (const char *)b, n) != 0) memset(&j, 0, sizeof j);
+  const int d = st == 200 && j.t ? json_get(&j, 0, "data") : -1;
+  for (int k = 0; d >= 0 && j.t[d].type == J_ARR && k < j.t[d].size; k++) { // (the nearest of its servers; else the first)
+    char u[300];
+    const int e = json_at(&j, d, k), c = json_get(&j, e, "closest"), near_ = c >= 0 && j.t[c].type == J_TRUE;
+    if (strncmp(json_gs(&j, e, "url", u, sizeof u), "https://", 8) || (url[0] && !near_)) continue;
+    snprintf(url, cap, "%s", u);
+    if (near_) break;
+  }
+  done(&j, &b);
+  return url[0] ? 0 : -1;
 }
 int lv_debrid_ready(LvHttp *h, const char *key, const char (*hash)[41], int n, signed char *has, volatile int *cancel) {
   memset(has, 0, (size_t)n);

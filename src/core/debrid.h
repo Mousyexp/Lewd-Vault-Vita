@@ -15,6 +15,8 @@ int lv_debrid_days(long long until, long long now);
 enum { DA_GOOD = 1, DA_REFUSED, DA_UNPAID }; // (the key's not taken; it's an account without a paid plan)
 typedef struct { int state; char plan[24]; long long until; } LvDebridAcct; // (plan, until: "" and 0 where it doesn't say)
 int lv_debrid_account(LvHttp *h, const char *key, LvDebridAcct *a, volatile int *cancel, const char **err);
+// A file of the service's own to measure its speed with: nothing of it goes into anyone's account, and no key is sent. 0; -1: none
+int lv_debrid_sample(LvHttp *h, int svc, char *url, size_t cap, volatile int *cancel, const char **err);
 int lv_debrid_ready(LvHttp *h, const char *key, const char (*hash)[41], int n, signed char *has, volatile int *cancel);
 // The address of the video a BK_DEBRID post's page stands for ("...view/<n>#<hash>/<episode>/<name>"). 0; -1: why in *err
 // (the service may still be fetching it); -2: it's not to be shown.

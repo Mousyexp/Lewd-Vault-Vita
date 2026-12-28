@@ -3233,7 +3233,7 @@ static void tile_label(float x, float y, const char *s, unsigned bg, unsigned fg
 static int src_is_up(int vt, int k, const int *vis) { // (the source that's up now: the k-th of the pictures' (0), videos' or comics')
   return vt == 2 ? (screen == S_MANGA || sites_return == S_MANGA) && k == mg_src_now() : vt ? k == vb_cur : vis[k] == cfg.site;
 }
-static int es_tab_draw(int comics, float x, float y, float w, float h); // (ep_sources.c)
+static int es_tab_draw(int comics, float x, float y, float w, float h), es_over(void); // (ep_sources.c)
 static void draw_sites_sheet(void) {
   // (a new tab: its tiles come in from the side it lies on)
   static int seen_tab = -1, dir; static unsigned tab_at;
@@ -3298,7 +3298,7 @@ static void draw_sites_sheet(void) {
   if (!list && (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) {
     sites_tab = STAB_ORDER[(stab_pos(sites_tab) + ((in.pressed & SCE_CTRL_RTRIGGER) ? 1 : 3)) % 4];
     sheet_sel = 0; sites_scroll = 0; sfx(SFX_TAB);
-  } else if (list && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) { // (there L and R move a source)
+  } else if (list && !es_over() && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) { // (there L and R move a source)
     sites_tab = STAB_ORDER[(stab_pos(sites_tab) + ((in.pressed & SCE_CTRL_RIGHT) ? 1 : 3)) % 4];
     sheet_sel = 0; sites_scroll = 0; sfx(SFX_TAB);
   }

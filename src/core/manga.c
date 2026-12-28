@@ -337,7 +337,12 @@ void lv_ms_url(int src, const char *path, char *out, size_t cap) {
 void lv_ms_list_url(int src, const char *query, int page, char *out, size_t cap) {
   const LvMSrc *s = &LV_MSRC[src];
   int pg = s->page0 ? page - 1 : page;
-  char path[600];
+  char path[600], own[200];
+  if (src == MS_ASMHENTAI && query) { // (it looks for "english" in the titles, and finds none: its English list, else all of them, and each book says its language)
+    size_t n = strlen(query);
+    if (!strcmp(query, "english")) { snprintf(out, cap, "%s/language/english/?page=%d", s->base, pg); return; }
+    if (n > 8 && !strcmp(query + n - 8, " english")) { snprintf(own, sizeof own, "%.*s", (int)(n - 8), query); query = own; }
+  }
   if (query && query[0]) {
     char e[300];
     enc(query, e, sizeof e);
@@ -505,6 +510,7 @@ static int weak_title(const char *t) {
   if (!strncasecmp(t, "read", 4) || !strncasecmp(t, "chapter", 7) || !strncasecmp(t, "ch.", 3) || !strncasecmp(t, "view", 4)) return 1;
   return isdigit((unsigned char)t[0]) && strspn(t, "0123456789 .,") == strlen(t);
 }
+int lv_ms_foreign(int src, const LvBook *b) { return src == MS_ASMHENTAI && !strncmp(b->tags, "language:", 9) && strcmp(b->tags + 9, "english"); }
 int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
   if (src < 0 || src >= MS_N || !html || !LV_MSRC[src].base || !LV_MSRC[src].item) return 0; // (a source read from its HTML only)
   int got = 0;
@@ -517,7 +523,10 @@ int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
     int dup = -1;
     for (int k = 0; k < got; k++) if (!strcmp(out[k].id, path)) dup = k;
     LvBook *b = dup >= 0 ? &out[dup] : &out[got];
-    if (dup < 0) { memset(b, 0, sizeof *b); snprintf(b->id, sizeof b->id, "%s", path); }
+    if (dup < 0) {
+      memset(b, 0, sizeof *b); snprintf(b->id, sizeof b->id, "%s", path);
+      if (src == MS_ASMHENTAI) for (const char *q = p; q > html && p - q < 400; q--) if (!strncmp(q, "/language/", 10)) { snprintf(b->tags, sizeof b->tags, "language:%.*s", (int)strspn(q + 10, "abcdefghijklmnopqrstuvwxyz-"), q + 10); break; } // (its card's flag, just before it)
+    }
     const char *gt = strchr(p, '>');
     if (!gt) break;
     // its cover: the first picture in or right after the link (within the card), else just before it

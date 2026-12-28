@@ -1,8 +1,10 @@
 // The Browser's first start: a small window over the blurred Browser, asking the default source of each
-// kind (Pictures, Clips, Episodes, Comics) and the default order, one step each, its choices as pills.
+// kind (Pictures, Clips, Episodes, Comics) and the default order, one step each, its choices as pills. The Episodes' and
+// the Comics' can be left to the app: a button measures them and puts the best first. Before the Episodes: Debrid's key.
 // (part of main.c's one translation unit: #included there after web.c, vbrowse.c and manga_ui.c)
-enum { BS_PIC, BS_CLIP, BS_EP, BS_COMIC, BS_SORT, BS_N };
-static int bs_step, bs_sel[BS_N] = {-1, -1, -1, -1, -1};
+enum { BS_PIC, BS_CLIP, BS_DEBRID, BS_EP, BS_COMIC, BS_SORT, BS_N };
+static int bs_step, bs_sel[BS_N] = {-1, -1, -1, -1, -1, -1};
+static int bs_up = -1, bs_mine, bs_asked; // (the arrows are on what's over the choices, or in their place: which of them, -1 none; mine: a bit each step chosen by hand; asked: whose best order was asked for here)
 static unsigned bs_open_at, bs_step_at, bs_close_at;
 static int bs_dir;
 static float bs_scroll;
@@ -16,10 +18,10 @@ static int bs_opts(int step, BsOpt *o, int cap) {
     for (int i = 0; i < nv && n < cap; i++) o[n++] = (BsOpt){vis[i], LV_SITES[vis[i]].name, LV_SITES[vis[i]].icon, SITE_SLOT(vis[i]), 0};
   } else if (step == BS_CLIP || step == BS_EP) {
     for (int k = 0; k < nvsources() && n < cap; k++)
-      if (vsource_short(k) == (step == BS_CLIP) && vsource_listed(k)) o[n++] = (BsOpt){k, vsource_name(k), vsource_icon(k), 32 + k, 0};
+      if (vsource_short(k) == (step == BS_CLIP) && (vsource_listed(k) || (vsource_site(k) == debrid_site() && debrid_usable()))) o[n++] = (BsOpt){k, vsource_name(k), vsource_icon(k), 32 + k, 0};
   } else if (step == BS_COMIC) {
     for (int k = 0; k < nmsources() && n < cap; k++) o[n++] = (BsOpt){k, msource_name(k), msource_icon(k), 64 + k, 0};
-  } else {
+  } else if (step == BS_SORT) {
     static const char *ic[LV_NSORTS] = {"newest", "flame", "crown", "shuffle"};
     int site = bs_sel[BS_PIC] >= 0 ? bs_sel[BS_PIC] : cfg.site;
     for (int k = 0; k < LV_NSORTS && n < cap; k++) o[n++] = (BsOpt){k, LV_SORT_NAMES[k], ic[k], -1, k == LV_SORT_HOT && !LV_SITES[site].hot};
@@ -51,7 +53,7 @@ static int bs_active(void) {
 static void bs_start(void) {
   if (bs_open_at) return;
   bs_open_at = bs_step_at = now_at();
-  bs_step = 0; bs_dir = 0; bs_scroll = 0;
+  bs_step = 0; bs_dir = 0; bs_scroll = 0; bs_up = -1; bs_mine = bs_asked = 0;
   BsOpt o[64]; int n;
   bs_sel[BS_PIC] = cfg.site;
   n = bs_opts(BS_CLIP, o, 64); { int p = vb_pref_of(1); bs_sel[BS_CLIP] = p >= 0 ? p : n ? o[0].k : -1; }
@@ -69,6 +71,7 @@ static void bs_finish(void) {
   int again = site != cfg.site || sort != cfg.wsort;
   cfg.site = site; cfg.wsort = sort;
   cfg.bsetup = 1;
+  for (int c = 0; c < 2; c++) if (bs_mine >> (c ? BS_COMIC : BS_EP) & 1) es_by_hand(c); // (chosen by hand: no order of the app's own puts another there)
   if (bs_sel[BS_EP] >= 0) ep_main_from(bs_sel[BS_EP]);
   if (bs_sel[BS_COMIC] >= 0) cm_main_from(bs_sel[BS_COMIC]);
   vb_last_clip = -1;
@@ -78,23 +81,30 @@ static void bs_finish(void) {
   sfx(SFX_DONE);
   say("Browser set up");
 }
+enum { BS_H = 440 };
 static void bs_go(int step) {
   if (step < 0 || step >= BS_N || step == bs_step) return;
-  bs_was = grab_rows((H - 404) / 2, (H + 404) / 2);
+  bs_was = grab_rows((H - BS_H) / 2, (H + BS_H) / 2);
+  bs_up = -1;
   bs_dir = step > bs_step ? 1 : -1; bs_step = step; bs_step_at = now_at(); bs_scroll = 0;
   sfx(SFX_TAB);
+}
+static void bs_chosen(void) { // (one of the pills: that's the main one, whatever's best)
+  if (bs_step != BS_EP && bs_step != BS_COMIC) return;
+  bs_mine |= 1 << bs_step; bs_asked &= ~(1 << bs_step);
+  best.want &= ~(1 << (bs_step == BS_COMIC)); best.said[bs_step == BS_COMIC] = 0;
 }
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
   bs_start();
-  enum { ww = 640, wh = 404, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
+  enum { ww = 640, wh = BS_H, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
   WINDOW(122, GO_DOWN, wx, wy, ww, wh);
   popup_backdrop(110, win_up);
   rrect(wx, wy + 6, ww, wh, 28, RGBA(0, 0, 0, 90 * A / 255));
   rrect(wx, wy, ww, wh, 28, with_alpha(SURF, A));
   // the steps: one pill, the glass lens sliding to the step shown, a check on the ones passed
-  static const char *names[BS_N] = {"Pictures", "Clips", "Episodes", "Comics", "Order"};
-  static const char *icons[BS_N] = {"kind_image_l", "kind_clip_l", "kind_camera_l", "kind_book_l", "sort"};
+  static const char *names[BS_N] = {"Pictures", "Clips", "Debrid", "Episodes", "Comics", "Order"};
+  static const char *icons[BS_N] = {"kind_image_l", "kind_clip_l", "key", "kind_camera_l", "kind_book_l", "sort"};
   const int segh = 64, segw = ww - 40, segx = wx + 20, segy = wy + 18, tw5 = segw / BS_N;
   {
     static Slide lens;
@@ -112,8 +122,8 @@ static void draw_browser_setup(void) {
     if (hit(segx + s * tw5, segy, tw5, segh)) { bs_go(s); in.tap = 0; }
   }
   // the question
-  static const char *ask[BS_N] = {"Default picture site", "Default clips source", "Main episodes source", "Default comics source", "Default order"};
-  static const char *sub[BS_N] = {"Opens when the Browser starts.", "Opens from the Clips tab.", "Looked on first for an episode; the others are its backups.", "Opens from the Comics tab.", "How picture results are sorted."};
+  static const char *ask[BS_N] = {"Default picture site", "Default clips source", "Do you use Debrid?", "Main episodes source", "Main comics source", "Default order"};
+  static const char *sub[BS_N] = {"Opens when the Browser starts.", "Opens from the Clips tab.", "Optional: episodes from torrents, by your own account. Off without its API key.", "Looked on first for an episode; the others are its backups.", "Looked on first for a comic; the others are its backups.", "How picture results are sorted."};
   // (from step to step, the way it's gone: the one before goes out as this one comes in)
   const float su = run(bs_step_at, 20), se = cv_out3(su);
   const int ty = segy + segh + 40;
@@ -123,11 +133,31 @@ static void draw_browser_setup(void) {
     title(wx + 28, ty, TEXT, 24, ask[bs_step]);
     text(wx + 28, ty + 24, DIM, 14, sub[bs_step]);
   }
+  // over the choices, of the Episodes and the Comics: the best of them, by what each has and how fast it is
+  const int two = bs_step == BS_EP || bs_step == BS_COMIC, comics = bs_step == BS_COMIC, key_step = bs_step == BS_DEBRID;
+  int bestof = 0;
+  if (two) {
+    char l[160]; float far;
+    const int r = best_told(comics, l, sizeof l, &far), cx = wx + 24, cy = ty + 40, cw = ww - 48, ch = 58;
+    const float d = cv_out3(run(bs_step_at, 16)), part = follow(key_of(46, 60 + comics, 6), far), set = on_off(key_of(46, 60 + comics, 7), r == 2);
+    if (r == 2 && bs_asked >> bs_step & 1) { bs_asked &= ~(1 << bs_step); bs_mine &= ~(1 << bs_step); const int p = comics ? cm_main_src() : ep_main_src(); if (p >= 0) bs_sel[bs_step] = p; } // (it's here: its main one's the chosen one)
+    GROUP((1 - d) * 70 * (bs_dir < 0 ? -1 : 1), 0, sink(key_of(46, 60 + comics, 5), touch_on(cx, cy, cw, ch)), cx + cw / 2, cy + ch / 2, d);
+    rrect_round(cx, cy, cw, ch, 18, with_alpha(ACC, bs_up == 0 ? 120 : 76));
+    sheen(cx, cy, cw, ch, 18, 0, 0.5f, 26);
+    circle(cx + 32, cy + ch / 2, 19, with_alpha(ACC, 200));
+    if (r == 1) { arc(cx + 32, cy + ch / 2, 22, 3, 0, 1, with_alpha(TEXT, 60)); arc(cx + 32, cy + ch / 2, 22, 3, 0, part, TEXT); spinner(cx + 32, cy + ch / 2, 8); }
+    else { if (set < 1) icon_sc("sparkle", cx + 32, cy + ch / 2, 0.9f * (1 - set), TEXT); if (set > 0) icon_sc("check", cx + 32, cy + ch / 2, 0.8f * cv_back(set), TEXT); }
+    bold(cx + 64, cy + 26, TEXT, 17, r == 1 ? "Finding the best order\u2026" : r == 2 ? "The best order is set" : "\u25b3 Choose the best for me", cw - 80);
+    text_fit(cx + 64, cy + 45, with_alpha(TEXT, 200), 13, r ? l : comics ? "The one with the most comics and a quick answer leads, the rest follow the same way" : "The one with the most episodes and the best speed leads, the rest follow the same way", cw - 80);
+    if (bs_up == 0 && !touch_mode) focus_ring_round(cx, cy, cw, ch, 18);
+    if (hit(cx, cy, cw, ch)) { bestof = 1; in.tap = 0; }
+  }
+  if (key_step) debrid_setup(wx + 24, ty + 40, ww - 48, bs_step_at, bs_dir, &bs_up);
   // the choices: pills in rows, the chosen one glass with the accent's ring
   BsOpt o[64];
   int n = bs_opts(bs_step, o, 64);
   int sel = bs_find(o, n, bs_sel[bs_step]);
-  const int ph = 46, pgap = 10, px0 = wx + 24, pxmax = wx + ww - 24, py0 = ty + 44, ph_area = wy + wh - 76 - py0;
+  const int ph = 46, pgap = 10, px0 = wx + 24, pxmax = wx + ww - 24, py0 = ty + (two ? 110 : 44), ph_area = wy + wh - 76 - py0;
   int pxs[64], pys[64], pws[64], rows = 1;
   { int x = px0, y = 0;
     for (int i = 0; i < n; i++) {
@@ -161,12 +191,12 @@ static void draw_browser_setup(void) {
     text(tx, (int)y + ph / 2 + 6, with_alpha(tc, a), 15, o[i].name);
     if (hit((int)x, (int)y, pws[i], ph) && in.tap_y >= py0 && in.tap_y < py0 + ph_area) {
       if (o[i].off) { sfx_nope(); say("This site has no Hot order"); }
-      else { bs_sel[bs_step] = o[i].k; sel = i; sfx(SFX_SELECT); }
+      else { bs_sel[bs_step] = o[i].k; sel = i; bs_chosen(); sfx(SFX_SELECT); }
       in.tap = 0;
     }
   }
   clip_off();
-  if (!n) text(px0, py0 + 26, DIM, 15, "No source of this kind is reachable now.");
+  if (!n && !key_step) text(px0, py0 + 26, DIM, 15, "No source of this kind is reachable now.");
   if (rows * (ph + pgap) - pgap > ph_area) { // (more below or above: a faint fade at that edge)
     if (bs_scroll > 2) grad(wx + 4, py0 - 4, ww - 8, 18, SURF, 200, 0, 0);
     if (bs_scroll < rows * (ph + pgap) - pgap - ph_area - 2) grad(wx + 4, py0 + ph_area - 14, ww - 8, 18, SURF, 0, 200, 0);
@@ -174,7 +204,7 @@ static void draw_browser_setup(void) {
   // the foot: Back, the step dots, Next (Done on the last)
   int fy = wy + wh - 62, bh = 46;
   int last = bs_step == BS_N - 1;
-  const char *nl = last ? "Done" : "Next";
+  const char *nl = last ? "Done" : key_step && !debrid_usable() ? "Skip" : "Next";
   int nw = text_w(16, nl) + 70, nx = wx + ww - 24 - nw;
   rrect_round(nx, fy + 3, nw, bh, bh / 2.0f, with_alpha(mix_col(ACC, RGBA(0, 0, 0, 255), 0.45f), A));
   int ndown = in.touching && in.down_x >= nx && in.down_x < nx + nw && in.down_y >= fy && in.down_y < fy + bh;
@@ -203,6 +233,15 @@ static void draw_browser_setup(void) {
   win_done(28);
   // input
   int cols_sel = sel;
+  in.pressed |= stick_dirs();
+  if (two) {
+    if (bs_up == 0) {
+      if (in.pressed & SCE_CTRL_CROSS) { bestof = 1; in.pressed &= ~(unsigned)SCE_CTRL_CROSS; }
+      if (in.pressed & SCE_CTRL_DOWN) { bs_up = -1; sfx(SFX_TICK); } else if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) sfx_bump();
+      in.pressed &= ~(unsigned)(SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+    } else if ((in.pressed & SCE_CTRL_UP) && (!n || !pys[sel])) { bs_up = 0; sfx(SFX_TICK); in.pressed &= ~(unsigned)SCE_CTRL_UP; }
+    if (bestof || (in.pressed & SCE_CTRL_TRIANGLE)) { best_ask(comics); bs_asked |= 1 << bs_step; }
+  }
   if (n && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT))) {
     int d = (in.pressed & SCE_CTRL_RIGHT) ? 1 : -1, i = sel;
     do i = (i + d + n) % n; while (o[i].off && i != sel);
@@ -218,7 +257,7 @@ static void draw_browser_setup(void) {
     }
     if (best >= 0) { cols_sel = best; sfx(SFX_TICK); } else sfx_nope();
   }
-  if (n && cols_sel != sel) bs_sel[bs_step] = o[cols_sel].k;
+  if (n && cols_sel != sel) { bs_sel[bs_step] = o[cols_sel].k; bs_chosen(); }
   if (in.pressed & SCE_CTRL_LTRIGGER) bs_go(bs_step - 1);
   if (in.pressed & SCE_CTRL_RTRIGGER) bs_go(bs_step + 1);
   int next = (in.pressed & SCE_CTRL_CROSS) || hit(nx, fy, nw, bh);

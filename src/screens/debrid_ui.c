@@ -158,6 +158,10 @@ static void dw_row(int k, float x, float y, float w, const char *ic, unsigned co
   bold(x + 60, y + 25, TEXT, 17, l, (int)w - 76);
   text_fit(x + 60, y + 45, with_alpha(TEXT, 180), 14, sub, (int)w - 76);
 }
+static void debrid_phone(void) {
+  if (!loaded_vault) { sfx_nope(); say("Open your vault first"); return; } // (what comes from the page is taken with it)
+  sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; wf_debrid = 1; screen = S_WIFI;
+}
 static void draw_debrid(void) {
   enum { B_TYPE, B_PHONE, B_CHECK, B_OUT, B_SHUT };
   const char *key = dk_key();
@@ -218,11 +222,53 @@ static void draw_debrid(void) {
   in.tap = 0; in.pressed = 0;
   switch (DO[act]) {
     case B_TYPE: debrid_key_ask(); break;
-    case B_PHONE:
-      if (!loaded_vault) { sfx_nope(); say("Open your vault first"); break; } // (what comes from the page is taken with it)
-      sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; wf_debrid = 1; screen = S_WIFI; break;
+    case B_PHONE: debrid_phone(); break;
     case B_CHECK: if (!lv_net_online()) { sfx_nope(); say("No Wi-Fi: it can't be checked now"); } else if (!dk.busy) { sfx(SFX_SELECT); debrid_check(1); } break;
     case B_OUT: if (!dw.sure) { dw.sure = 1; dw.sure_at = now_at(); sfx(SFX_TICK); } else { dw.sure = 0; dw.sel = 0; debrid_key_set(""); } break;
     case B_SHUT: dw.on = 0; sfx(SFX_CLOSE); break;
   }
+}
+
+// The Browser's first window, its step for this: where a key's to be had and two buttons, or how the key there is does.
+// at: the button the arrows are on, -1 none of them (✕ is the window's own then)
+static void debrid_setup(float x, float y, float w, unsigned since, int dir, int *at) {
+  const char *key = dk_key();
+  const size_t n = strlen(key);
+  const int was = dw.sel;
+  int act = -1;
+  char l[160], p[64];
+  debrid_step(1);
+  const float d = cv_out3(run(since, 16));
+  GROUP((1 - d) * 70 * (dir < 0 ? -1 : 1), 0, 1, 0, 0, d);
+  if (!n) {
+    dw_row(0, x, y, w, "key", DK_AMBER, "TorBox", "Your key: torbox.app \u203a Settings \u203a API key");
+    dw_row(1, x, y + 64, w, "key", DK_AMBER, "Real-Debrid", "Your key: real-debrid.com/apitoken");
+  } else {
+    const int bad = dk.st == DK_REFUSED || dk.st == DK_UNPAID;
+    debrid_plan(p, sizeof p);
+    snprintf(l, sizeof l, "Key ending in \u2026%s", key + (n > 4 ? n - 4 : 0));
+    dw_row(0, x, y, w, "key", bad ? DK_RED : DK_GREEN, debrid_service(), l);
+    dw_row(1, x, y + 64, w, dk.st == DK_GOOD ? "check" : bad ? "xmark" : "info", dk.st == DK_GOOD ? DK_GREEN : bad ? DK_RED : DIM,
+           dk.st == DK_GOOD ? p[0] ? p : "Your account can be used" : dk.st == DK_REFUSED ? "The key isn't taken" : dk.st == DK_UNPAID ? "An account without a paid plan" : dk.busy ? "Asking the service\u2026" : "The account couldn't be looked at yet",
+           dk.st == DK_GOOD ? "Debrid is on" : bad ? "Debrid stays off" : "It's asked again by itself");
+  }
+  { unsigned c; const char *no = debrid_label(&c); if (no) key_label(x + w - 14 - key_label_w(no), y + 16, no, c); }
+  dw.sel = touch_mode ? -1 : *at;
+  const float bw = (w - 10) / 2, by = y + 134;
+  const unsigned dark = RGBA(16, 10, 14, 255);
+  if (dw_btn(0, x, by, bw, "key", n ? "Change the key" : "Enter the key", !debrid_usable(), debrid_usable() ? TEXT : dark)) act = 0;
+  if (dw_btn(1, x + bw + 10, by, bw, "phone", n ? "From a phone" : "Send it from a phone", 0, TEXT)) act = 1;
+  dw.sel = was;
+  if (win_up <= 0.5f) return;
+  in.pressed |= stick_dirs();
+  const unsigned way = in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
+  if (way && *at < 0) { if (way & SCE_CTRL_DOWN) sfx_bump(); else { *at = way & SCE_CTRL_RIGHT ? 1 : 0; sfx(SFX_TICK); } }
+  else if (way & SCE_CTRL_DOWN) { *at = -1; sfx(SFX_TICK); }
+  else if (way & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int to = way & SCE_CTRL_RIGHT ? 1 : 0; if (to != *at) { *at = to; sfx(SFX_TICK); } else sfx_bump(); }
+  else if (way) sfx_bump();
+  if (*at >= 0 && (in.pressed & SCE_CTRL_CROSS)) act = *at;
+  in.pressed &= ~way;
+  if (act < 0) return;
+  in.tap = 0; in.pressed = 0;
+  if (!act) debrid_key_ask(); else debrid_phone();
 }

@@ -44,7 +44,7 @@ typedef struct {
   const int comics; const char *const f_src, *const f_hid, *const f_fav, *const kind; // (its files on the card, all in DATA; what the key of one that's hidden begins with)
   struct { char name[48]; signed char on, dead, quiet; } es_tab[ES_MAX]; // (one keeps its place here for as long as the app runs: what was found on it is known by that)
   int nes_tab, es_ord[ES_MAX], nes; // (nes: those there are now)
-  int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the fastest first; 0: in your own order)
+  int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the best first, by what each has and how fast it is; 0: in your own order)
   struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
   int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
   int ep_stale;           // (what's on the page is to be put together again)
@@ -158,13 +158,19 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 }
 // (as it was saved; those new since then after them, off. The first time: SHOWS_FIRST's order. The comics': the sites with
 //  whole series in chapters, then a few with galleries)
-typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue's episodes, of 100, on 211 of its shows in December 2026; 0: not known)
+typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue it has, of 100, in December 2026: the episodes of 211 of its shows; of 120 of its comics, those that are there from beginning to end, and the part that's there of the others; 0: not known)
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
   {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
-  {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}}, // (AnimeSex answered with a page that checks the browser half the time)
-  COMICS_FIRST[] = {{"MangaDistrict", 1}, {"Manga18fx", 1}, {"Manhwa18", 1}, {"MangaDex", 1}, {"ManhwaDen", 1}, {"HentaiZap", 1}, {"E-Hentai", 1}, {"Multporn", 1}};
+  {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time)
+  COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 68}, {"Manhwa18", 1, 63}, {"MangaDex", 1, 36}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
+  {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 17}, {"3Hentai", 0, 11}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand didn't let itself be measured)
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
-static int es_has(const char *name) { for (int k = 0; k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].has; return 0; }
+static int es_has(const char *name) { // (this page's)
+  const First *const F = cp->comics ? COMICS_FIRST : SHOWS_FIRST;
+  for (int k = 0; k < (cp->comics ? COUNT(COMICS_FIRST) : COUNT(SHOWS_FIRST)); k++) if (!strcmp(F[k].name, name))
+    return !cp->comics && !strcmp(name, "Debrid") && lv_debrid_svc(wkeys[debrid_site()]) != DB_TORBOX ? F[k].has / 2 : F[k].has; // (Real-Debrid doesn't say what it has ready: often it'd have to be waited for)
+  return 0;
+}
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
   int sum = 0;

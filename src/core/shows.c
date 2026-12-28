@@ -703,8 +703,9 @@ int lv_show_search(const char *title, const char *alts, int k, char *out, size_t
 int lv_source_worth(int ms, int kbps, int has) {
   if (!ms && !kbps) return 1;
   if (ms < 0 || kbps < 0) return 0;
-  const int quick = ms > 9000 ? 0 : (9000 - ms) / 300; // (steps: as fast as each other, they stay as they were)
-  return (2 + quick + (kbps > 2000 ? 2000 : kbps) / 250 * 100) * (has < 1 ? 30 : has > 100 ? 100 : has);
+  const int quick = ms > 9000 ? 0 : (9000 - ms) / 300, v = (kbps > 2000 ? 2000 : kbps) / 250; // (steps: as fast as each other, they stay as they were)
+  // (a video's speed counts less the more there is of it: past what plays without a stop, it's having the title that counts)
+  return (2 + quick + 800 * v / (v + 2)) * (has < 1 ? 30 : has > 100 ? 100 : has);
 }
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];

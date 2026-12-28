@@ -143,6 +143,7 @@ static void mg_done(MDone *d) {
 // (a list of books, of chapters or of pages: asked for again by itself, web.c's list_ask, as long as nothing else waits
 //  for this thread. rq: more than a plain GET, or NULL)
 static volatile int mg_again;
+static int mg_english; // (below: English only)
 static int mg_list_on(int g) { return mg_gen == g && !nmjobs && !mg_off; }
 typedef struct { LvHttp *h; volatile int *off, *again; int (*on)(int); int gen, tries; } MgAsk; // (who asks: its own connection, what stops it, whether it's still wanted; tries: asked again that often at most)
 static int mg_ask(const MgAsk *a, const char *url, const LvReq *rq, uint8_t **b, size_t *n, size_t max, const char **err) {
@@ -168,7 +169,7 @@ static int mg_ask_books(const MgAsk *a, int src, const char *url, LvBook **books
     if (b && *st != 200 && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
     // (anything AI-made by its name: not shown, as everywhere in the app)
     int kept = 0;
-    for (int k = 0; *books && k < got; k++) if (!lv_ai_made((*books)[k].title)) (*books)[kept++] = (*books)[k];
+    for (int k = 0; *books && k < got; k++) if (!lv_ai_made((*books)[k].title) && !(mg_english && lv_ms_foreign(src, &(*books)[k]))) (*books)[kept++] = (*books)[k];
     if (got > 0) got = kept;
   } else {
     // E-Hentai: the list's galleries, then their details from its API

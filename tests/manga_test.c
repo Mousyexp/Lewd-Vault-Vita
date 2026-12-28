@@ -100,6 +100,19 @@ int main(void) {
     lv_strings_free(u, got);
   }
   // ComicPorn (an IMHentai-family gallery site): its list, and a gallery's pages from its server and folder
+  { // (AsmHentai: its English list, a search without that word, and the language each card says)
+    char u[400]; LvBook b[4];
+    lv_ms_list_url(MS_ASMHENTAI, "english", 3, u, sizeof u);
+    CHECK(!strcmp(u, "https://asmhentai.com/language/english/?page=3"), "%s", u);
+    lv_ms_list_url(MS_ASMHENTAI, "amber lake english", 1, u, sizeof u);
+    CHECK(!strcmp(u, "https://asmhentai.com/search/?q=amber+lake&page=1") || !strcmp(u, "https://asmhentai.com/search/?q=amber%20lake&page=1"), "%s", u);
+    lv_ms_list_url(MS_HENTAIFOX, "amber lake english", 1, u, sizeof u);
+    CHECK(strstr(u, "english") != NULL, "the others look for it: %s", u);
+#define CARD(id, lang, name) "<div class=\"cl\"><a href=\"/language/" lang "/\"><img class=\"flag\" src=\"/images/x.png\" /></a></div><div class=\"image\"><a href=\"/g/" id "/\"><img class=\"lazy\" data-src=\"//images.asmhentai.com/1/" id "/thumb.jpg\" alt=\"" name "\" /></a></div><h2><a href=\"/g/" id "/\">" name "</a></h2>"
+    const int n = lv_ms_parse_list(MS_ASMHENTAI, "<nav><a href=\"/language/french/\">French</a></nav>" CARD("12", "english", "Amber Lake") CARD("13", "japanese", "Amber Lake Two") CARD("14", "english", "Amber Lake Three"), b, 4);
+#undef CARD
+    CHECK(n == 3 && !lv_ms_foreign(MS_ASMHENTAI, &b[0]) && lv_ms_foreign(MS_ASMHENTAI, &b[1]) && !lv_ms_foreign(MS_ASMHENTAI, &b[2]) && !lv_ms_foreign(MS_HENTAIFOX, &b[1]), "%d books, whose language", n);
+  }
   {
     char **u = NULL;
     LvBook bk[64];

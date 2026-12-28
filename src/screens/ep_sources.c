@@ -40,11 +40,12 @@ static void es_told(int id, int ms) { // (a search it answered: its time counts 
   Speed *s = ms > 0 && id >= 0 && id < nes_tab ? srs_of(es_tab[id].name, 0) : NULL;
   if (s && s->ms > 0) s->ms += (ms - s->ms) / 8;
 }
-// The better of two: a video's speed counts up to what the largest of them needs, then who answers first; and the
-// Episodes' by how much of the catalogue each has, too: a fast one that has little is asked in vain most of the time
+// The better of two: how much of the page's titles each has, times how fast it is (a video's speed up to what plays without a
+// stop, then who answers first): a fast one that has little is asked in vain most of the time
 static int srs_worth(int id) {
   const Speed *s = srs_of(es_tab[id].name, 0);
-  return !s ? 1 : cp->comics ? lv_source_worth(s->ms, 0, 100) : lv_source_worth(s->ms, s->kbps, es_has(es_tab[id].name));
+  const int has = es_has(es_tab[id].name);
+  return !s ? 1 : lv_source_worth(s->ms, cp->comics ? 0 : s->kbps, has || !cp->comics ? has : 10); // (a comic site it isn't known of: as most of them)
 }
 static void es_sort(void) { // (those that are on first)
   for (int k = 1; k < nes; k++)
@@ -58,7 +59,7 @@ static void es_sort(void) { // (those that are on first)
 }
 
 // ---------- measuring: one after another, so that none takes from the other; nothing of it while a video plays ----------
-typedef struct { char name[48]; int comics, place, site; } SpdJob;
+typedef struct { char name[48]; int comics, place, site, svc; } SpdJob; // (svc: Debrid, by that service)
 static struct {
   pthread_mutex_t mx;
   SpdJob job[ES_MAX], now; // (now: the one being measured; name "": none)
@@ -118,6 +119,13 @@ static void srs_measure(LvHttp *h, LvMany *m, const SpdJob *j, int *ms, int *kbp
   if (lv_http_get(h, u, &b, &bn, 4u << 20, &spj.off, NULL, &err) == 200 && b) p = lv_booru_parse(&s, (char *)b, bn, LV_R_ALL, &n);
   free(b);
   if (n > 0) *ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
+  if (j->svc) { // (its speed, by a file the service has for that: nothing's put into the account. Not to be had: it's taken to be fast enough)
+    if (!lv_debrid_sample(h, j->svc, u, sizeof u, &spj.off, &err)) *kbps = srs_video(m, u, "");
+    if (*ms < 0) *ms = 2000;
+    if (*kbps < 0) *kbps = 500;
+    lv_posts_free(p, n);
+    return;
+  }
   for (int k = 0, tried = 0; k < n && tried < 3 && *kbps < 0 && !spj.off; k++) { // (the first that has a file: what it says to show counts as anywhere)
     if (!lv_post_is_video(&p[k])) continue;
     if (lv_site_checks_items(&s)) {
@@ -164,19 +172,24 @@ static void *srs_main(void *arg) {
   return NULL;
 }
 static void srs_stop(void) { spj.off = 1; }
-static void srs_start(int old_only) { // (this page's; old_only: just those on that weren't measured this week)
+// Whether this page's source is to be measured. days: 0 each is; else only one that's on, and wasn't in that many days
+static int srs_due(int id, int days) {
+  const long day = (long)(time(NULL) / 86400);
+  const Speed *s = srs_of(es_tab[id].name, 0);
+  if (es_place(id) < 0 || (!cp->comics && (es_site(id) < 0 || es_locked(id)))) return 0;
+  return !days || (es_tab[id].on && !(s && s->day && day - s->day < days && day >= s->day));
+}
+static void srs_start(int days) { // (this page's)
   es_look();
   if (!lock_now(&spj.mx)) return;
   if (!spj.busy) {
-    const long day = (long)(time(NULL) / 86400);
-    spj.n = spj.ndone = spj.good = 0; spj.off = 0; spj.page = cp->comics; spj.self = old_only;
+    spj.n = spj.ndone = spj.good = 0; spj.off = 0; spj.page = cp->comics; spj.self = days == 7;
     for (int k = 0; k < nes; k++) {
-      const int id = es_ord[k], place = es_place(id), site = cp->comics ? 0 : es_site(id);
-      const Speed *s = srs_of(es_tab[id].name, 0);
-      if (place < 0 || site < 0 || (!cp->comics && LV_SITES[site].needs_key)) continue;
-      if (old_only && (!es_tab[id].on || (s && s->day && day - s->day < 7 && day >= s->day))) continue;
+      const int id = es_ord[k];
+      if (!srs_due(id, days)) continue;
       SpdJob *j = &spj.job[spj.n++];
-      *j = (SpdJob){.comics = cp->comics, .place = place, .site = site};
+      *j = (SpdJob){.comics = cp->comics, .place = es_place(id), .site = cp->comics ? 0 : es_site(id)};
+      if (es_debrid(id)) j->svc = lv_debrid_svc(wkeys[j->site]);
       snprintf(j->name, sizeof j->name, "%s", es_tab[id].name);
     }
     spj.all = spj.n;
@@ -192,12 +205,58 @@ static void srs_start(int old_only) { // (this page's; old_only: just those on t
 // Whose list is on the screen: 1 the comics', 0 the episodes', -1 neither
 static int es_shown(const CatPage *own) { return es_on ? own->comics : screen == S_WEB && sheet == SH_SITES && sites_tab >= 2 ? sites_tab == 2 : -1; }
 static int srs_left(void) { return spj.busy && spj.page == cp->comics ? spj.n + 1 : 0; }
+// ---------- the best order: asked for with a button, here or as the Browser's set up. Those that are on are measured, unless they
+// were today; then the one that's best by what it has and how fast it is leads, the others behind it in the same way ----------
+static struct { int want, said[2]; } best; // (want: a bit each page: it's asked for, and not there yet; said: how it went, 1 it's set, -1 none of them answered)
+static void best_set(void) { // (this page's, by what's known)
+  char l[120];
+  int on = 0;
+  best.want &= ~(1 << cp->comics); best.said[cp->comics] = 1;
+  cp->es_auto = 1; // (and it's kept so: your own order again once one's moved by hand)
+  es_sort();
+  es_sel = 0; es_scroll = 0; ep_stale = 1;
+  for (int k = 0; k < nes; k++) on += es_use(es_ord[k]);
+  snprintf(l, sizeof l, on > 1 ? "%s leads, the next best behind it: %d in all" : "%s leads", nes ? es_tab[es_ord[0]].name : "", on);
+  sfx(SFX_SAVED); say(l);
+}
+static void best_ask(int comics) { // (once more: it's given up)
+  CatPage *const keep = cp;
+  cp = &cat_pages[comics != 0];
+  es_look();
+  const int bit = 1 << cp->comics;
+  int due = 0;
+  for (int k = 0; k < nes; k++) due += srs_due(es_ord[k], 1);
+  if (best.want & bit) { best.want &= ~bit; if (spj.busy && spj.page == cp->comics) srs_stop(); sfx(SFX_CLOSE); }
+  else if (!due) best_set();
+  else if (!lv_net_online()) { sfx_nope(); say("No Wi-Fi: the sources can't be measured"); }
+  else { best.want |= bit; best.said[cp->comics] = 0; sfx(SFX_MORE); }
+  cp = keep;
+}
+// How it's going, in words for the button. 0 it isn't asked for, 1 it's being measured (*part: how far), 2 it's set
+static int best_told(int comics, char *o, size_t cap, float *part) {
+  CatPage *const keep = cp;
+  cp = &cat_pages[comics != 0];
+  const int on = best.want >> cp->comics & 1, left = srs_left(), r = on ? 1 : best.said[cp->comics] > 0 ? 2 : 0;
+  *part = on && left && spj.all ? 1 - (float)left / spj.all : r == 2;
+  if (r == 1 && left) snprintf(o, cap, "Measuring %s\u2026 %d of %d", spj.now.name, spj.all - left + 1, spj.all);
+  else if (r == 1) snprintf(o, cap, !lv_net_online() ? "Waiting for the Wi-Fi" : spj.busy ? "Next, after the others\u2026" : "Measuring\u2026");
+  else if (r == 2) {
+    es_look();
+    size_t n = (size_t)snprintf(o, cap, "%s leads", nes ? es_tab[es_ord[0]].name : "");
+    int more = 0, k = 1;
+    for (; k < nes && es_use(es_ord[k]); k++) { if (k < 3 && n < cap) n += (size_t)snprintf(o + n, cap - n, "%s%s", k == 1 ? ", then " : ", ", es_tab[es_ord[k]].name); else more++; }
+    if (more && n < cap) snprintf(o + n, cap - n, " and %d more", more);
+  } else o[0] = 0;
+  cp = keep;
+  return r;
+}
+static void es_by_hand(int comics) { cat_pages[comics != 0].es_auto = 0; best.want &= ~(1 << (comics != 0)); best.said[comics != 0] = 0; } // (the main one's chosen by hand: it stays that)
 // Each frame: what's been measured noted, the list put in order when it's all there; stopped for a video or a chapter.
-// Once a week, a page that keeps the fastest first measures those that are on by itself, when nothing else is going on
+// Once a week, a page that keeps the best first measures those that are on by itself, when nothing else is going on
 static void srs_step(void) {
   static int was, tried; static unsigned calm;
-  const int page = screen == S_VIDEOS || screen == S_COMICS || (screen == S_WEB && sheet == SH_SITES);
-  if (spj.busy && !page) srs_stop();
+  const int page = screen == S_VIDEOS || screen == S_COMICS || (screen == S_WEB && (sheet == SH_SITES || best.want));
+  if (spj.busy && !page) srs_stop(); // (what's still wanted goes on once it's back)
   if ((spj.ndone || spj.busy != was) && lock_now(&spj.mx)) {
     const int n = spj.ndone, over = was && !spj.busy;
     for (int k = 0; k < n; k++) {
@@ -215,22 +274,36 @@ static void srs_step(void) {
       if (none) {
         for (int k = 0; k < nes; k++) { Speed *s = srs_of(es_tab[es_ord[k]].name, 0); if (s && !s->day) s->ms = s->kbps = 0; }
         srs_save();
+        if (best.want >> spj.page & 1) { best.want &= ~(1 << spj.page); best.said[spj.page] = -1; spj.self = 0; }
         if (!spj.self) { sfx_nope(); say("None of them answered: is the Wi-Fi's internet working?"); }
-      } else {
+      } else if (best.want >> spj.page & 1) best_set();
+      else {
         const int id = es_sel >= 0 && es_sel < nes ? es_ord[es_sel] : -1;
         if (cp->es_auto) es_sort();
         if (es_shown(keep) == spj.page) for (int k = 0; k < nes; k++) if (es_ord[k] == id) { es_sel = k; break; } // (the chosen one's still the chosen one, wherever it went)
-        if (!spj.self) { sfx(SFX_SAVED); say(cp->es_auto ? "Measured: the fastest are first now" : "Measured"); }
+        if (!spj.self) { sfx(SFX_SAVED); say(cp->es_auto ? "Measured: the best are first now" : "Measured"); }
       }
       cp = keep;
     }
   }
+  for (int k = 0; best.want && !spj.busy && !spj.ndone && page && (!sp.on || es_on) && lv_net_online() && k < 2; k++) if (best.want >> k & 1) { // (one page's after the other's)
+    CatPage *const keep = cp;
+    cp = &cat_pages[k];
+    int due = 0;
+    es_look();
+    for (int i = 0; i < nes; i++) due += srs_due(es_ord[i], 1);
+    if (due) srs_start(1); else best_set();
+    cp = keep;
+    break;
+  }
+  if (screen == S_VIDEOS) { static int had; const int has = debrid_usable(); if (has && !had) tried &= ~1; had = has; } // (Debrid's just come to them)
   if ((screen != S_VIDEOS && screen != S_COMICS) || ep_window() || sp.on || in.touching || in.pressed || !lv_net_online()) calm = now_at();
-  if (cp->es_auto && !eco_on && !lean() && !spj.busy && !(tried & 1 << cp->comics) && now_at() - calm > 480) { tried |= 1 << cp->comics; srs_start(1); }
+  if (cp->es_auto && !eco_on && !lean() && !spj.busy && !(tried & 1 << cp->comics) && now_at() - calm > 480) { tried |= 1 << cp->comics; srs_start(7); }
 }
 
 // ---------- the list ----------
-static void es_open(void) { es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
+static int es_top = -1; // (the arrows are on what's over the rows: 0 the best order, 1 Check speed, 2 the switch; -1: on a row)
+static void es_open(void) { es_on = 1; es_sel = 0; es_top = -1; es_scroll = 0; sfx(SFX_MORE); }
 static void es_browse(int id) { // (its own list, on its own)
   const int v = es_place(id);
   if (v < 0) return;
@@ -241,7 +314,8 @@ static void es_browse(int id) { // (its own list, on its own)
 static void es_speed(const char *name, float x, float y) {
   const Speed *s = srs_of(name, 0);
   char l[32];
-  if (srs_left() && !strcmp(spj.now.name, name)) { spinner(x + 12, y - 5, 8); text(x + 30, y, with_alpha(TEXT, 170), 13, "Measuring\u2026"); return; }
+  const int has = es_has(name);
+  if (srs_left() && !strcmp(spj.now.name, name)) { spinner(x + 12, y + (has ? 1 : -5), 8); text(x + 30, y + (has ? 6 : 0), with_alpha(TEXT, 170), 13, "Measuring\u2026"); return; }
   const int known = s && (s->ms || s->kbps), bad = known && (s->ms < 0 || (!cp->comics && s->kbps < 0));
   const int bars = !known || bad ? 0 : cp->comics ? (s->ms < 1200 ? 4 : s->ms < 2500 ? 3 : s->ms < 5000 ? 2 : 1) : (s->kbps >= 2000 ? 4 : s->kbps >= 900 ? 3 : s->kbps >= 350 ? 2 : 1);
   const float up = follow_from(key_of(PK(31), (int)addr_key(name) & 0xffff, 5), 0, bars, 0.2f);
@@ -252,32 +326,49 @@ static void es_speed(const char *name, float x, float y) {
   else if (s->kbps >= 1000) snprintf(l, sizeof l, "%.1f MB/s", s->kbps / 1000.0f);
   else snprintf(l, sizeof l, "%d KB/s", s->kbps);
   text(x + 30, y, with_alpha(TEXT, known && !bad ? 220 : 140), 13, l);
+  if (has) { if (cp->comics && has < 5) snprintf(l, sizeof l, "Its own comics"); else snprintf(l, sizeof l, cp->comics ? "%d %% of comics" : "%d %% of episodes", has); text(x + 30, y + 16, with_alpha(TEXT, 150), 12, l); } // (as much of the page's titles as it had when that was measured)
 }
 #define ES_ROW 50
-#define ES_BAR 46 // (the two buttons over the rows)
-// The two buttons, then `fit` rows of the sources. The first is the main one; ✕ on or off, L and R up and down.
+#define ES_BAR 46 // (what's over the rows)
+static int es_over(void) { return es_top >= 0; }
+static const char *es_top_says(void) {
+  return !es_top ? cp->comics ? "\u2715 Measures them: the one with the most comics and a quick answer leads" : "\u2715 Measures them: the one with the most episodes and a good speed leads"
+       : es_top == 1 ? "\u2715 Measures every one of them again" : "\u2715 Measured again once a week, and put in order by themselves";
+}
+// Two buttons and a switch, then `fit` rows of the sources. The first is the main one; ✕ on or off, L and R up and down.
 // 1: the chosen one's own list was asked for
 static int es_list(float x, float y, float w, int fit) {
   es_look();
   if (!nes) return 0;
   if (es_sel >= nes) es_sel = nes - 1;
   const int ih = ES_ROW, seen = nes < fit ? nes : fit;
-  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0;
-  // Check speed, and the switch that keeps the fastest first
+  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0, bestof = 0;
+  // The best order, Check speed, and the switch that keeps the best first
   {
-    char l[48];
-    const int left = srs_left();
-    if (left) snprintf(l, sizeof l, "Checking\u2026 %d left", left); else snprintf(l, sizeof l, "\u25b3 Check speed");
-    const int bw = 176, bx = x + 14;
-    { GROUP(0, 0, sink(key_of(PK(31), 900, 1), touch_on(bx, y, bw, 38)), bx + bw / 2, y + 19, 1);
-      rrect_round(bx, y, bw, 38, 19, mix_col(SURF2, TEXT, 0.08f));
-      if (left) { const float part = follow(key_of(PK(31), 900, 2), spj.all ? 1 - (float)left / spj.all : 0); arc(bx + 20, y + 19, 9, 3, 0, 1, with_alpha(TEXT, 50)); arc(bx + 20, y + 19, 9, 3, 0, part, ACC); }
-      text_center(bx + bw / 2 + (left ? 10 : 0), y + 24, TEXT, 14, l); }
-    if (hit(bx, (int)y - 4, bw, 46)) { check = 1; in.tap = 0; }
+    char l[64]; float far; const char *const chk = "Check speed";
+    const int left = srs_left(), wanted = best.want >> cp->comics & 1;
+    best_told(cp->comics, l, sizeof l, &far);
+    if (wanted && left) snprintf(l, sizeof l, "Measuring\u2026 %d left", left); else snprintf(l, sizeof l, wanted ? "Waiting\u2026" : "\u25b3 Best order");
+    const int bx = x + 14, bw = 176, cx = bx + bw + 10, cw = 150;
+    { GROUP(0, 0, sink(key_of(PK(31), 902, 1), touch_on(bx, y, bw, 38)), bx + bw / 2, y + 19, 1);
+      rrect_round(bx, y, bw, 38, 19, ACC);
+      sheen(bx, y, bw, 38, 19, 0, 0.55f, 34);
+      if (wanted) { const float part = follow(key_of(PK(31), 902, 2), far); arc(bx + 20, y + 19, 9, 3, 0, 1, with_alpha(TEXT, 70)); arc(bx + 20, y + 19, 9, 3, 0, part, TEXT); if (!left) live(); }
+      text_center(bx + bw / 2 + (wanted ? 10 : 0), y + 24, TEXT, 14, l);
+      if (es_top == 0 && !touch_mode) focus_ring_round(bx, y, bw, 38, 19); }
+    if (left && !wanted) snprintf(l, sizeof l, "%d left", left); else snprintf(l, sizeof l, "%s", chk);
+    { GROUP(0, 0, sink(key_of(PK(31), 900, 1), touch_on(cx, y, cw, 38)), cx + cw / 2, y + 19, 1);
+      rrect_round(cx, y, cw, 38, 19, mix_col(SURF2, TEXT, 0.08f));
+      if (left && !wanted) { const float part = follow(key_of(PK(31), 900, 2), spj.all ? 1 - (float)left / spj.all : 0); arc(cx + 20, y + 19, 9, 3, 0, 1, with_alpha(TEXT, 50)); arc(cx + 20, y + 19, 9, 3, 0, part, ACC); }
+      text_center(cx + cw / 2 + (left && !wanted ? 10 : 0), y + 24, TEXT, 14, l);
+      if (es_top == 1 && !touch_mode) focus_ring_round(cx, y, cw, 38, 19); }
+    if (hit(bx, (int)y - 4, bw + 4, 46)) { bestof = 1; in.tap = 0; }
+    if (hit(cx - 4, (int)y - 4, cw + 4, 46)) { check = 1; in.tap = 0; }
     const int sx = x + w - 84;
     pill_switch(31, sx, y + 5, 50, 28, cp->es_auto);
-    text(sx - 12 - text_w(14, "Fastest first"), y + 24, cp->es_auto ? TEXT : DIM, 14, "Fastest first");
-    if (hit(sx - 130, (int)y - 4, 200, 46)) { order = 1; in.tap = 0; }
+    text(sx - 12 - text_w(14, "Keep the best first"), y + 24, cp->es_auto ? TEXT : DIM, 14, "Keep the best first");
+    if (es_top == 2 && !touch_mode) focus_ring_round(sx - 3, y + 2, 56, 34, 17);
+    if (hit(sx - 160, (int)y - 4, 230, 46)) { order = 1; in.tap = 0; }
   }
   const float ly = y + ES_BAR, most = fmaxf(0, (nes - fit) * ih);
   if (!cp->comics) debrid_step(1);
@@ -295,7 +386,7 @@ static int es_list(float x, float y, float w, int fit) {
       const float e = win_item(k < 8 ? k : 8);
       GROUP(0, 12 * (1 - e), 1, 0, 0, e);
       if (lock) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(lc, 34)); // (it stands out: nothing's asked of it till its key is there)
-      if (k == es_sel && !touch_mode) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(ACC, 40));
+      if (k == es_sel && es_top < 0 && !touch_mode) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(ACC, 40));
       if (k) { char l[8]; snprintf(l, sizeof l, "%d", k + 1); text_center(x + 38, ry + 29, with_alpha(TEXT, 150), 15, l); } else icon_sc("star", x + 38, ry + 23, 0.7f, ACC);
       es_logo(id, x + 58, ry + 6, 34);
       text_fit(x + 104, ry + 22, on ? TEXT : DIM, 16, es_tab[id].name, w - 480);
@@ -307,7 +398,7 @@ static int es_list(float x, float y, float w, int fit) {
         if (pl[0]) { text_fit(x + w - 338, ry + 20, TEXT, 13, debrid_service(), 120); snprintf(l, sizeof l, "%s", pl); text_fit(x + w - 338, ry + 36, with_alpha(TEXT, 170), 12, l, 120); }
         else text_fit(x + w - 338, ry + 28, TEXT, 13, debrid_service(), 120);
       }
-      else es_speed(es_tab[id].name, x + w - 356, ry + 28);
+      else es_speed(es_tab[id].name, x + w - 356, ry + (es_has(es_tab[id].name) ? 21 : 28));
       const float ux = x + w - 196, dx = ux + 46;
       if (k) { GROUP(0, 0, sink(key_of(PK(31), id, 2), touch_on(ux - 20, ry, 40, ih)), ux, ry + 23, 1); icon_turned(icon_find("chev_r"), ux, ry + 23, -1.5707963f, DIM); }
       if (k < nes - 1) { GROUP(0, 0, sink(key_of(PK(31), id, 3), touch_on(dx - 20, ry, 40, ih)), dx, ry + 23, 1); icon_turned(icon_find("chev_r"), dx, ry + 23, 1.5707963f, DIM); }
@@ -318,25 +409,35 @@ static int es_list(float x, float y, float w, int fit) {
         text_center(x + w - 63, ry + 28, RGBA(24, 14, 6, 255), 14, l);
       }
       else if (k) pill_switch(id % 31, x + w - 84, ry + 9, 50, 28, on); else text(x + w - 34 - text_w(14, "Main"), ry + 28, ACC, 14, "Main");
-      if (k == es_sel) focus_ring_round(x + 14, ry, w - 28, ih - 4, 14);
+      if (k == es_sel && es_top < 0) focus_ring_round(x + 14, ry, w - 28, ih - 4, 14);
       if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + seen * ih && hit((int)x + 14, (int)ry, (int)w - 28, ih - 4)) {
-        es_sel = k;
+        es_sel = k; es_top = -1;
         if (k && fabsf(in.tap_x - ux) < 23) up = k; else if (k < nes - 1 && fabsf(in.tap_x - dx) < 23) down = k; else if (k && in.tap_x > x + w - 100) flip = k; else sfx(SFX_TICK);
         in.tap = 0;
       }
     }
   }
   if (win_up <= 0.5f) return 0;
-  if (in.pressed & SCE_CTRL_TRIANGLE) check = 1;
+  in.pressed |= stick_dirs();
+  if (es_top >= 0) { // (over the rows: none of the rows' buttons)
+    const unsigned p = in.pressed;
+    in.pressed &= SCE_CTRL_TRIANGLE | SCE_CTRL_CIRCLE | SCE_CTRL_START;
+    if (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int to = es_top + (p & SCE_CTRL_RIGHT ? 1 : -1); if (to >= 0 && to < 3) { es_top = to; sfx(SFX_TICK); } else sfx_bump(); }
+    if (p & SCE_CTRL_DOWN) { es_top = -1; sfx(SFX_TICK); }
+    if (p & SCE_CTRL_UP) sfx_bump();
+    if (p & SCE_CTRL_CROSS) { if (!es_top) bestof = 1; else if (es_top == 1) check = 1; else order = 1; }
+  } else if (!es_sel && (in.pressed & SCE_CTRL_UP)) { es_top = 0; in.pressed &= ~(unsigned)SCE_CTRL_UP; sfx(SFX_TICK); }
+  if (in.pressed & SCE_CTRL_TRIANGLE) bestof = 1;
   if (in.pressed & SCE_CTRL_LTRIGGER) up = es_sel;
   if (in.pressed & SCE_CTRL_RTRIGGER) down = es_sel;
   if (in.pressed & SCE_CTRL_SQUARE) browse = 1;
   const int c = row_pick(&es_sel, nes);
   if (c >= 0) flip = c;
   if (check) { if (spj.busy) { srs_stop(); sfx(SFX_CLOSE); } else if (!lv_net_online()) { sfx_nope(); say("No Wi-Fi: the sources can't be measured"); } else { srs_start(0); sfx(SFX_MORE); } }
+  if (bestof) best_ask(cp->comics);
   if (order) { cp->es_auto = !cp->es_auto; sfx_toggle(cp->es_auto); if (cp->es_auto) { es_sort(); es_sel = 0; } else es_save(); }
   if (up > 0 || (down >= 0 && down < nes - 1)) { // (by hand: it's your order from now on)
-    if (cp->es_auto) { cp->es_auto = 0; say("Your own order now. \"Fastest first\" puts them back"); }
+    if (cp->es_auto) { es_by_hand(cp->comics); say("Your own order now. \u25b3 puts the best first again"); }
     if (up > 0) { es_move(up, -1); es_sel = up - 1; } else { es_move(down, 1); es_sel = down + 1; }
     sfx(SFX_TICK);
   } else if (up == 0 || down >= 0) sfx_bump();
@@ -357,7 +458,7 @@ static void draw_ep_sources(void) {
   bold(x + 28, y + 38, TEXT, 22, cp->comics ? "Comic sources" : "Episode sources", w - 60);
   text_fit(x + 28, y + 60, with_alpha(TEXT, 190), 14, "The main one is searched first, then those that are on, in this order.", w - 56);
   int browse = es_list(x, y + 76, w, fit);
-  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Browse this source");
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_over() ? es_top_says() : es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Browse this source");
   if (win_up > 0.5f && hit(W / 2 + 20, y + h - 38, 200, 36)) { browse = 1; in.tap = 0; }
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START))) { es_on = 0; ep_stale = 1; sfx(SFX_CLOSE); if (sp.on) sp.news = -1; return; }
@@ -369,11 +470,11 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   CatPage *const keep = cp;
   cp = &cat_pages[comics != 0];
   static int seen = -1;
-  if (seen != comics) { seen = comics; es_sel = 0; es_scroll = 0; }
+  if (seen != comics) { seen = comics; es_sel = 0; es_top = -1; es_scroll = 0; }
   int gone = 0;
   const int browse = es_list(x, y, w, 5);
   const float fy = y + h - 34, bw = 188, bx = x + w - 14 - bw;
-  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
+  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_over() ? es_top_says() : es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
   { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, fy - 4, bw, 38)), bx + bw / 2, fy + 14, 1);
     rrect_round(bx, fy - 4, bw, 36, 18, ACC);
     sheen(bx, fy - 4, bw, 36, 18, 0, 0.55f, 34);

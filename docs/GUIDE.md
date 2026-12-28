@@ -270,9 +270,11 @@ vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it ca
 
 ## The Browser
 
-The first time the Browser opens, a small window over the blurred Browser sets it up in five steps
-(pills, like the sites window's tabs): the default picture site, clips source, episodes source, comics
-source, and the order picture results come in. ✕ picks and goes on, ○ goes back, L / R or a tap on
+The first time the Browser opens, a small window over the blurred Browser sets it up in six steps
+(pills, like the sites window's tabs): the default picture site, clips source, whether you use Debrid (its key, typed in or sent from a
+phone; Skip leaves it off), the main episodes source, the main comics
+source, and the order picture results come in. For the last two sources **Choose the best for me** (△) measures them and puts the best
+first ("Best order", below); it goes on while you do, and once the window's closed. ✕ picks and goes on, ○ goes back, L / R or a tap on
 the step bar jumps; it's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomic`) and never asked again.
 
 Anime and hentai boorus: Danbooru, Yande.re, Konachan, Xbooru, Hypnohub, Safebooru, Sakugabooru,
@@ -350,9 +352,12 @@ A show is looked for by its names, then by parts of them, four searches at most 
 next to nothing), on three sources at once; one that says nothing goes to the end of the
 list, still on, and one that answers with a page that checks the browser is said to do so, not to lack the show. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
 **Play** on a card stays on the page: a small window says how the search goes and grows into the player
-(`src/screens/ep_play.c`). **Check speed** in the sources' list fetches a little of a video from each, and **Fastest
-first** orders them by it (`src/screens/ep_sources.c`), the Episodes' by how much of the catalogue each has, too
-(`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` in `src/screens/episodes.c`); once a week it's done by itself. One that didn't answer is asked
+(`src/screens/ep_play.c`). **Best order** (△) in the sources' list does the ordering: those that are on are measured, a
+little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
+(`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and
+stand beside each one's speed). Those that are off stay off. Debrid with a key takes part: its speed is that of a file the service has for trying
+it (`lv_debrid_sample`), so nothing goes into the account; Real-Debrid doesn't say what it has ready, so its share counts half. **Keep the best first** has it done
+by itself once a week; one moved by hand, or a main one chosen by hand, switches that off. **Check speed** measures them all again (`src/screens/ep_sources.c`). One that didn't answer is asked
 again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
 Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. A source's
 answers are kept for as long as the app runs. Favourite shows, the sources' order and what's being watched are kept on
@@ -390,7 +395,7 @@ AniList's own; at most 24 questions a minute.
 are on; all of them in the section **On the sources**, where a row's **See all** opens that source's whole list; and in a search,
 what each source found. Such a book opens on its source's own page; a series that the catalogue has by the very same name opens the
 catalogue's, with that source asked first.
-**Where a comic is read**: a main source and backups, as with episodes (`comic_sources.txt`). A comic's page has its cover, story and
+**Where a comic is read**: a main source and backups, as with episodes (`comic_sources.txt`), with the same **Best order**. A comic's page has its cover, story and
 buttons at the left, its chapters at the right, or on a gallery site the books of it (its name at the book's beginning). It's
 looked for by all its names, on one source after another until one has all of it; L and R go through those that have it, △ shows every
 source, asks one that hasn't been, or searches by hand (□). When a chapter's pages can't be had, the reader goes on to the

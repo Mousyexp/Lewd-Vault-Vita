@@ -169,6 +169,8 @@ int main(void) {
     // the sources' order: speed, by how much of the catalogue each has
     CHECK(lv_source_worth(800, 1500, 60) > lv_source_worth(800, 700, 60) && lv_source_worth(400, 700, 60) > lv_source_worth(4000, 700, 60), "the faster one first");
     CHECK(lv_source_worth(1500, 1000, 60) > lv_source_worth(300, 2400, 10), "a fast one that has little, first");
+    CHECK(lv_source_worth(1200, 500, 49) > lv_source_worth(600, 1500, 22) && lv_source_worth(1200, 80, 49) < lv_source_worth(600, 1500, 22), "one that's fast enough and has more; one that would stop and start");
+    CHECK(lv_source_worth(900, 0, 60) > lv_source_worth(600, 0, 20) && lv_source_worth(900, 0, 40) > lv_source_worth(7000, 0, 45), "comics: no video, by their answer and what they have");
     CHECK(lv_source_worth(-1, 900, 90) == 0 && lv_source_worth(500, -1, 90) == 0 && lv_source_worth(0, 0, 90) == 1 && lv_source_worth(20000, 0, 1) > 1, "failed, not measured, slow");
     CHECK(lv_source_worth(500, 1000, 0) == lv_source_worth(500, 1000, 30) && lv_source_worth(500, 9000, 500) == lv_source_worth(500, 2000, 100), "one that isn't known, and no more than all");
     { char q[16][128]; int nq = 0; while (nq < 16 && lv_show_search("Kohaku no Mizuumi", "Amber Lake|Kohaku no Mizuumi|The Lake of Amber and Gold", nq, q[nq], sizeof q[0])) nq++;

@@ -16,7 +16,8 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
   (void)h; (void)max; (void)cancel; (void)err;
   char a[1500] = ""; int st = 200;
   const char *body = rq && rq->body ? rq->body : "";
-  CHECK(rq && rq->headers && !strncmp(rq->headers[0], "Authorization: Bearer ", 22), "no key sent to %s", url);
+  const int open_ = strstr(url, "/speedtest") != NULL;
+  CHECK(rq && (open_ ? !rq->headers : rq->headers && !strncmp(rq->headers[0], "Authorization: Bearer ", 22)), open_ ? "a key sent to %s" : "no key sent to %s", url);
   const char *f2 = sv.file2 ? sv.file2 : "Copper Sky - 02.mkv";
   if (sv.says) { st = sv.st; snprintf(a, sizeof a, "%s", sv.says); }
   else if (sv.badkey) { st = 401; snprintf(a, sizeof a, "{\"error\":\"bad_token\",\"error_code\":8}"); }
@@ -69,6 +70,16 @@ int main(void) {
   name_is("Copper Sky 2 1080p", "Copper Sky 2", 0, 0);
   name_is("", "", 0, 0); name_is("[", "", 0, 0); name_is("[[(((", "", 0, 0);
   CHECK(lv_torrent_never("[x] Some Loli Thing") && lv_torrent_never("\u30ed\u30ea x") && lv_torrent_never("x Gakuen y") && !lv_torrent_never("Copper Sky - 01"), "what's never shown");
+  // a file to measure its speed with: the nearest server's, else the first; nothing that isn't https, and no key sent
+  { char f[300]; const char *e = NULL;
+#define TRY(says_, st_) (sv.says = says_, sv.st = st_, lv_debrid_sample(NULL, DB_TORBOX, f, sizeof f, NULL, &e))
+    CHECK(!TRY("{\"data\":[{\"url\":\"https://a.example/1\",\"closest\":false},{\"url\":\"https://b.example/2\",\"closest\":true},{\"url\":\"https://c.example/3\"}]}", 200) && !strcmp(f, "https://b.example/2"), "the nearest: %s", f);
+    CHECK(!TRY("{\"data\":[{\"url\":\"http://a.example/1\",\"closest\":true},{\"url\":\"https://b.example/2\"},{\"url\":\"https://c.example/3\"}]}", 200) && !strcmp(f, "https://b.example/2"), "the first: %s", f);
+    CHECK(TRY("{\"data\":[]}", 200) && TRY("{\"data\":null}", 200) && TRY("[]", 200) && TRY("<html>", 200) && TRY("{\"data\":[{\"url\":\"https://a.example/1\"}]}", 500) && !f[0], "something out of nothing: %s", f);
+    sv.says = NULL;
+    CHECK(!lv_debrid_sample(NULL, DB_REAL, f, sizeof f, NULL, &e) && !strncmp(f, "https://", 8) && lv_debrid_sample(NULL, DB_NONE, f, sizeof f, NULL, &e), "Real-Debrid's, nobody's");
+#undef TRY
+  }
   // the list
   const LvSite *s = NULL;
   for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) s = &LV_SITES[k];
