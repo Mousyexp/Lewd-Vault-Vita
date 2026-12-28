@@ -43,7 +43,7 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit f5321e8;
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit 559954c;
       only this list has changed since.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
@@ -54,10 +54,13 @@ Commits since `main`, oldest first:
 
 ## What to tell the owner
 
-- **Previews 10x faster: not reached.** Measured on ten videos at a simulated 20 Mbit/s: all moving after 3.9 s instead of
-  7.9 s, 16.0 MB instead of 21.9. Why not more: boorus have no smaller copy of a video, so ten first moments are about
-  2 MB and ten whole previews about 11 MB, which alone is 2.3 s at 40 Mbit/s; and the Vita has one decoder for all of them.
-  Their 40 seconds couldn't be reproduced.
+- **Previews 10x faster: reached for scrolling, not for the first page.** Measured in the emulator on a made-up site
+  (20 Mbit/s, 0.12 s an answer), against commit f5321e8, two or three runs each. Scrolling down three pages: all 27 cards
+  move at once, instead of 9 (a video site) or 6 (a booru) of 27. The first page, from its last thumbnail on: the first
+  card moves after 0.24 to 0.77 s instead of 0.84 to 1.70, all nine after 1.6 to 2.2 s instead of 3.1 (a video site) and
+  4.3 to 8.6 (a booru). What's left is new connections and one decoder for nine cards. The cards further down are fetched
+  ahead, so a page of a booru takes about a fifth more data. Not measured on a real Vita; the owner's 40 seconds
+  couldn't be reproduced.
 - **A preview of the episode on the chosen poster: not done**, as the video would have to be found on a source first. The
   wide picture is there at once instead.
 - **Hentaigasm:** its newest entries are often only trailers of 1 or 2 minutes.
