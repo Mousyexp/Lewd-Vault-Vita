@@ -38,7 +38,9 @@ Commits since `main`, oldest first:
     banner is made ahead.
 16. The Library's cards and moving previews are there before they're wanted (`src/core/shelf.c`, `src/app/ahead.c`); the cards'
     wave when the grid's filled anew is over in a fifth of a second.
-17. The test kit has a test of the locks (**Locks: six threads**), for the crash below.
+17. A rare crash at the start, there in every version before: two threads opening files at the same moment could get the same one
+    from the C library, which doesn't lock its list. It does now (`src/core/files.c`, by the linker's `--wrap`). The test kit's
+    **Locks: six threads** tries it.
 
 ## To do, in this order
 

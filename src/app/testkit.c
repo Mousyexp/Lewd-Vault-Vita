@@ -244,7 +244,21 @@ static void tk_thread(void *(*fn)(void *)) {
 }
 // Six threads at one lock of each kind the app and its libraries go by: whoever finds another inside counts it. Then all of
 // them opening files of their own and reading them: the C library's table of open files goes by the first kind
-static struct { SceKernelLwMutexWork lw; pthread_mutex_t pt; volatile int in_lw, in_pt, two_lw, two_pt, mixed, turns, files, left, stop, part; } lk = {.pt = PTHREAD_MUTEX_INITIALIZER};
+static struct { SceKernelLwMutexWork lw; pthread_mutex_t pt; volatile int in_lw, in_pt, two_lw, two_pt, mixed, turns, files, given, same, raw, left, stop, part; } lk = {.pt = PTHREAD_MUTEX_INITIALIZER};
+// (an open file's place in the C library's list: core/files.c. raw: as the library itself gives them out, to see that it goes wrong)
+extern FILE *__sfp(struct _reent *), *__real___sfp(struct _reent *);
+extern void __sfp_lock_acquire(void), __sfp_lock_release(void);
+static void lk_file(int me) {
+  FILE *f = lk.raw ? __real___sfp(_REENT) : __sfp(_REENT);
+  if (!f) return;
+  __atomic_store_n(&f->_file, (short)(1000 + me), __ATOMIC_RELAXED);
+  for (volatile int w = 0; w < 60; w++) {}
+  if (__atomic_load_n(&f->_file, __ATOMIC_RELAXED) != 1000 + me) __atomic_add_fetch(&lk.same, 1, __ATOMIC_RELAXED);
+  __atomic_add_fetch(&lk.given, 1, __ATOMIC_RELAXED);
+  if (!lk.raw) __sfp_lock_acquire();
+  __atomic_store_n(&f->_flags, 0, __ATOMIC_RELEASE);
+  if (!lk.raw) __sfp_lock_release();
+}
 static void lk_in(volatile int *in, volatile int *two) { if (++*in != 1) __atomic_add_fetch(two, 1, __ATOMIC_RELAXED); for (volatile int w = 0; w < 40; w++) {} --*in; }
 static void *lk_main(void *arg) {
   const int me = (int)(intptr_t)arg;
@@ -259,7 +273,8 @@ static void *lk_main(void *arg) {
       pthread_mutex_lock(&lk.pt); lk_in(&lk.in_pt, &lk.two_pt); pthread_mutex_unlock(&lk.pt);
       if (pthread_mutex_trylock(&lk.pt) == 0) { lk_in(&lk.in_pt, &lk.two_pt); pthread_mutex_unlock(&lk.pt); }
       __atomic_add_fetch(&lk.turns, 1, __ATOMIC_RELAXED);
-    } else {
+    } else if (lk.part == 1) lk_file(me);
+    else {
       FILE *f = fopen(p, "rb");
       memset(b, 0, sizeof b);
       if (!f || fread(b, 1, 16, f) != 16 || memcmp(b, was, 16)) __atomic_add_fetch(&lk.mixed, 1, __ATOMIC_RELAXED);
@@ -272,7 +287,7 @@ static void *lk_main(void *arg) {
 }
 static void lk_say(void) { // (written at once: what comes next may end the app)
   FILE *f = fopen(TK_DIR "/locks.txt", "w");
-  if (f) { fprintf(f, "part %d: %d turns; two at once: the system's lock %d, pthread's %d; %d files opened, %d mixed up\n", lk.part, lk.turns, lk.two_lw, lk.two_pt, lk.files, lk.mixed); fclose(f); }
+  if (f) { fprintf(f, "part %d: %d turns; two at once: the system's lock %d, pthread's %d; %d places in the list of open files given out%s, %d to two at once; %d files opened, %d mixed up\n", lk.part, lk.turns, lk.two_lw, lk.two_pt, lk.given, lk.raw ? " with no lock" : "", lk.same, lk.files, lk.mixed); fclose(f); }
 }
 static int count_previews(int upto) { int c = 0; for (int k = 0; k < nposts && k < upto; k++) c += wstate && wstate[k] == 2; return c; }
 static int count_thumbs(int upto) { int c = 0; for (int k = 0; k < nshown && k < upto; k++) c += thumb_of(shown[k]) != NULL; return c; }
@@ -440,17 +455,17 @@ static void tk_step(void) {
       switch (T.phase) {
         case 0:
           sceKernelCreateLwMutex(&lk.lw, "tk_lock", 2, 0, NULL); // (2: one may take it twice, like the C library's)
-          lk.turns = lk.files = lk.mixed = lk.two_lw = lk.two_pt = lk.stop = lk.part = 0; lk.left = 6;
+          lk.turns = lk.files = lk.given = lk.same = lk.mixed = lk.two_lw = lk.two_pt = lk.stop = lk.part = 0; lk.left = 6;
           for (int k = 0; k < 6; k++) { char p[64]; snprintf(p, sizeof p, TK_DIR "/lock%d.txt", k); FILE *f = fopen(p, "wb"); if (f) { fprintf(f, "thread %d's own..", k); fclose(f); } }
           for (int k = 0; k < 6; k++) { pthread_t t; if (pthread_create(&t, NULL, lk_main, (void *)(intptr_t)k) == 0) pthread_detach(t); else lk.left--; }
           tk_next(); break;
-        case 1: if (T.t > 480) { lk_say(); lk.part = 1; tk_next(); } break;
-        case 2: if (T.t % 60 == 0) lk_say(); if (T.t > 480) { lk.stop = 1; tk_next(); } break;
-        case 3:
+        case 1: case 2: if (T.t > 300) { lk_say(); lk.part = T.phase; tk_next(); } break;
+        case 3: if (T.t % 60 == 0) lk_say(); if (T.t > 420) { lk.stop = 1; tk_next(); } break;
+        case 4:
           if (__atomic_load_n(&lk.left, __ATOMIC_ACQUIRE)) break;
           lk_say(); sceKernelDeleteLwMutex(&lk.lw);
           for (int k = 0; k < 6; k++) { char p[64]; snprintf(p, sizeof p, TK_DIR "/lock%d.txt", k); sceIoRemove(p); }
-          rpf("  %-26s %d in %d turns\n  %-26s %d\n  %-26s %d in %d\n", "two in the system's lock", lk.two_lw, lk.turns, "two in pthread's", lk.two_pt, "files mixed up", lk.mixed, lk.files);
+          rpf("  %-26s %d in %d turns\n  %-26s %d\n  %-26s %d in %d\n  %-26s %d in %d\n", "two in the system's lock", lk.two_lw, lk.turns, "two in pthread's", lk.two_pt, "one file's place to two", lk.same, lk.given, "files mixed up", lk.mixed, lk.files);
           tk_finish_test(); break;
       }
       break;
@@ -1035,6 +1050,7 @@ static void tk_frame_input(void) {
       char *tok = strtok(buf, ", \r\n\t");
       while (tok) {
         if (!strcmp(tok, "exit")) tk_auto_exit = 1;
+        else if (!strcmp(tok, "rawlist")) lk.raw = 1;
         else if (!strcmp(tok, "save") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_SAVE;
         else if (!strcmp(tok, "locks") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_LOCKS;
         else if (!strcmp(tok, "vidfmt") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_VIDFMT;

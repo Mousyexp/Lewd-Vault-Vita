@@ -1074,8 +1074,8 @@ times, memory held), memory (every part made to give its memory back, then visit
 network (every source asked once: answer, time, size), the memory card (16 MB written and read, the
 vault's files read), video formats (sample clips in the VPK: H.264 in MKV and AVI, MPEG-4 AVI, VP9
 WebM, each opened and its pictures a second counted), Google Drive (signed in: the Favourites both
-ways and a small report up), locks (six threads at one lock of each kind, and at files of their own: does the
-system ever let two in at once?) and a stress run (five tours of every screen, memory after each). The app drives
+ways and a small report up), locks (six threads at one lock of each kind, at
+the C library's list of open files, and at files of their own: are two ever let in at once?) and a stress run (five tours of every screen, memory after each). The app drives
 itself through the real screens; ○ and △ together stop a test. The settings are put back after.
 
 Each run writes a report to `ux0:data/LWDV00001/reports/`: the console (firmware, model, clocks,
@@ -1122,6 +1122,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/shelf.c` | The Library's kept cards, many in a file, read a screenful at a time |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
+| `core/files.c` | The C library's list of open files, locked: without it two threads opening files at the same moment could get the same one |
 | `core/drive.c`, `core/drive_files.c`, `core/drive_sync.c`, `core/md5.c` | Google Drive: the sign-in; its files and folders, transfers checked and gone on with; the sync |
 | `core/fold.c`, `core/lists.c`, `core/lists_card.c`, `core/smap.h` | Two devices' lists made one, against what both had last; that with a Drive that others write to as well; its outcome put on the card in steps, whatever happens |
 | `core/favmerge.c` | Two-way Favourites (two lists and the last agreed one made one) |
@@ -1185,6 +1186,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/mediainfo_test.c` | Videos' lengths and sizes from their headers |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
+| `tests/files_test.c` | The list of open files: no file to two threads at once |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
 | `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, and vaults opened and closed meanwhile |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
