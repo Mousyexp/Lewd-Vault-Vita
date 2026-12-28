@@ -182,16 +182,16 @@ static void draw_browser_setup(void) {
     GROUP(0, follow_from(key_of(46, 1, 5), 0, ndown ? 3 : 0, 0.5f), 1, 0, 0, 1);
     rrect_round(nx, fy, nw, bh, bh / 2.0f, with_alpha(ACC, A));
     sheen(nx, fy, nw, bh, bh / 2.0f, 0, 0.6f, 75 * A / 255);
-    text(nx + 22, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, "✕");
-    text(nx + 46, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, nl);
+    text(nx + 18, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, "✕");
+    text(nx + 49, fy + bh / 2 + 7, RGBA(255, 255, 255, A), 16, nl);
   }
   int bw = text_w(15, "Back") + 64, bx = wx + 24;
   const float bin = on_off(key_of(46, 2, 5), bs_step > 0); // (Back: from the second step on)
   if (bin > 0) {
     GROUP(-20 * (1 - bin), 0, 1, 0, 0, bin);
     rrect_round(bx, fy, bw, bh, bh / 2.0f, with_alpha(SURF2, A));
-    text(bx + 20, fy + bh / 2 + 6, DIM, 15, "○");
-    text(bx + 42, fy + bh / 2 + 6, TEXT, 15, "Back");
+    text(bx + 16, fy + bh / 2 + 6, DIM, 15, "○");
+    text(bx + 45, fy + bh / 2 + 6, TEXT, 15, "Back");
   }
   { // (the steps as dots, the light going from one to the next)
     static Slide dot;

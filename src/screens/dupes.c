@@ -161,7 +161,7 @@ static void draw_dupes(void) {
       rrect(bx + w1 + 12, by, w2, 44, 15, SURF2);
       text(bx + w1 + 32, by + 28, TEXT, 16, "Leave them");
       icon("chev_r", bx + w1 + w2 - 10, by + 22, DIM);
-      text(bx + w1 + w2 + 36, by + 28, FAINT, 13, "✕ trash  ·  → leave  ·  ○ back");
+      text(bx + w1 + w2 + 36, by + 28, FAINT, 13, "✕ trash  ·  ⇨ leave  ·  ○ back");
       if (hit(bx, by, w1, 44) || (in.pressed & SCE_CTRL_CROSS)) {
         // (all but the first out: the list closed up at once, the index and the files by the saving thread)
         unsigned char *drop = calloc(vault.n + 1, 1);

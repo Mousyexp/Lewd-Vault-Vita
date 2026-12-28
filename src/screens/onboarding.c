@@ -330,13 +330,13 @@ static void draw_onboarding(void) {
       float wx = kx + kw + 14;
       text((int)wx, (int)ry + 22, with_alpha(ACC, la), 17, "Panic button");
       text((int)wx + text_w(17, "Panic button") + 10, (int)ry + 22, with_alpha(DIM, la), 13, "press it anywhere");
-      text_fit((int)wx, (int)ry + 41, with_alpha(TEXT, la), 13, cfg.hide ? "A calculator covers everything \u00b7 SELECT again: back"
-                                                                         : "A clock covers everything \u00b7 SELECT again: back", (int)(tx + tw - wx - 6));
+      text_fit((int)wx, (int)ry + 41, with_alpha(TEXT, la), 13, cfg.hide ? "A calculator covers everything \u00b7 \u24ba again: back"
+                                                                         : "A clock covers everything \u00b7 \u24ba again: back", (int)(tx + tw - wx - 6));
     }
   } else { // the choices: a row each, an icon, its name and a switch or its value
     static Spring knob[OC_N]; static int kinit;
     if (!kinit) { kinit = 1; for (int m = 0; m < OC_N; m++) knob[m].x = ob_choice_on(m); }
-    static const char *const L[OC_N] = {"PIN lock", "Saves kept as", "Rear touchpad", "Decorations", "Battery saver", "Double tap a picture", "Hold L + R: touch lock"};
+    static const char *const L[OC_N] = {"PIN lock", "Saves kept as", "Rear touchpad", "Decorations", "Battery saver", "Double tap a picture", "Hold \u24c1 + \u24c7: touch lock"};
     static const char *const IC[OC_N] = {"lock", "save", "touchpad", "sparkle", "eco", "tap", "sec_lock"};
     static const unsigned ONC[OC_N] = {RGBA(246, 196, 76, 255), RGBA(110, 196, 255, 255), RGBA(96, 214, 236, 255), RGBA(255, 206, 72, 255), RGBA(92, 206, 112, 255), RGBA(255, 120, 170, 255), RGBA(255, 152, 82, 255)};
     const float RH = cur == 1 ? 46 : 38, RS = cur == 1 ? 54 : 42, rx = tx - 8, rw = tw + 8;

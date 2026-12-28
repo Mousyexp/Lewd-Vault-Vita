@@ -178,7 +178,7 @@ static void draw_clean(void) {
     char m[200];
     snprintf(m, sizeof m, "%d of %d  ·  seen %lld  ·  %d★  ·  %s", cl_k + 1, cl_n, lv_views_of(&vault, it), it->quality, it->category);
     text_center(CX, 30, DIM, 15, m);
-    text(16, H - 12, FAINT, 12, "\u2190 let go  \u2192 keep  \u2191 heart  \u25b3 undo  \u25cb finish");
+    text(16, H - 12, FAINT, 12, "\u21e6 let go  \u21e8 keep  \u21e7 heart  \u25b3 undo  \u25cb finish");
     if (in.pressed & SCE_CTRL_LEFT) decided = 1;
     else if (in.pressed & SCE_CTRL_RIGHT) decided = 0;
     else if (in.pressed & SCE_CTRL_UP) decided = 2;

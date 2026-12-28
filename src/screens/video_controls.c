@@ -174,7 +174,7 @@ static void tri_badge(float bx, float by, float r, int a) {
   circle(bx, by + 1.5f, r + 1, RGBA(0, 0, 0, a / 2));
   circle(bx, by, r, RGBA(24, 24, 28, a));
   circle(bx, by, r, with_alpha(TEXT, a / 10));
-  mark_sized(M_PAD_TRI, COUNT(M_PAD_TRI), bx, by, r, RGBA(64, 214, 160, a)); // (the triangle's own green)
+  mark_sized(M_PAD_TRI, COUNT(M_PAD_TRI), bx, by, r, with_alpha(PAD_COL[PAD_TRIANGLE] | 0xFF000000u, a)); // (its own green)
 }
 // (what the controls say: set by the screen that plays before it draws them)
 static char vctl_title[160], vctl_sub[80];

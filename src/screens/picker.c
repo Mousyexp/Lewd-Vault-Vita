@@ -202,8 +202,8 @@ static void pad_badge(float bx, float by, float r, int kind, int a) {
   circle(bx, by + 1.5f, r + 1, RGBA(0, 0, 0, a / 2));
   circle(bx, by, r, RGBA(24, 24, 28, a));
   circle(bx, by, r, with_alpha(TEXT, a / 10));
-  static const unsigned C[4] = {RGBA(64, 214, 160, 255), RGBA(236, 132, 200, 255), RGBA(240, 90, 90, 255), RGBA(110, 160, 255, 255)};
-  unsigned g = with_alpha(C[kind & 3], a);
+  static const unsigned char C[4] = {PAD_TRIANGLE, PAD_SQUARE, PAD_CIRCLE, PAD_CROSS};
+  unsigned g = with_alpha(PAD_COL[C[kind & 3]] | 0xFF000000u, a);
   float th = r / 10;
   float px[4], py[4]; int n;
   if (kind == 0) { float tr = r * 0.54f; n = 3; px[0] = bx; py[0] = by - tr; px[1] = bx + tr * 0.866f; py[1] = by + tr * 0.5f; px[2] = bx - tr * 0.866f; py[2] = by + tr * 0.5f; }
@@ -308,7 +308,7 @@ static void draw_pick(void) {
       ob_bubble("refresh", x + 36, fy + 38, e, 0, a);
       text(x + 66, fy + 32, with_alpha(TEXT, a), 17, "Or use the vault from the PC app (optional)");
       text(x + 66, fy + 56, with_alpha(DIM, a), 14, "Copy its folder (\"Image Vault data\", or data.temp for Untraceable) into  ux0:data/LewdVault/");
-      text(x + 66, fy + 78, with_alpha(DIM, a), 14, "with VitaShell (SELECT starts its FTP) or Content Manager, then press △ to look again.");
+      text(x + 66, fy + 78, with_alpha(DIM, a), 14, "with VitaShell (Ⓔ starts its FTP) or Content Manager, then press △ to look again.");
       icon("sec_lock", x + 72, fy + 100, with_alpha(FAINT, a));
       text(x + 86, fy + 105, with_alpha(FAINT, a), 13, "An Untraceable vault stays encrypted on the card and opens with its password.");
     }

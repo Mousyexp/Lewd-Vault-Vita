@@ -350,7 +350,8 @@ A show is looked for by all its names, on three sources at once; one that says n
 list, still on. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
 **Play** on a card stays on the page: a small window says how the search goes and grows into the player
 (`src/screens/ep_play.c`). **Check speed** in the sources' list fetches a little of a video from each, and **Fastest
-first** orders them by it (`src/screens/ep_sources.c`). HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
+first** orders them by it (`src/screens/ep_sources.c`); once a week it's done by itself. One that didn't answer is asked
+again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
 Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. A source's
 answers are kept for as long as the app runs. Favourite shows, the sources' order and what's being watched are kept on
 this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:data/LWDV00001`), not in the
@@ -880,6 +881,11 @@ ahead. Turned off, it's all back at once.
 are their own 18 px filled glyphs with their details cut out, drawn at that size; icons that pop or
 beat are scaled only while they move, so at rest every one is sharp. No ring goes out from the video
 player's play/pause any more.
+
+**The buttons in a hint** are drawn as the ones on the Vita: ✕ blue, ○ red, △ green and □ pink, each on its dark disc,
+L and R as the shoulder buttons, START and SELECT as their pills, and the D-pad with the arms that are meant lit. Any
+text can hold them, as one character each, at whatever size it's written in: ✕ ○ △ □, Ⓛ Ⓡ, Ⓢ (START), Ⓔ (SELECT),
+↔ ↕ ⇦ ⇧ ⇨ ⇩ (the D-pad). ← → ↑ ↓ stay plain arrows (`pad_of` in `src/app/ink.c`).
 
 Every error message has a red alert mark and a small shake; lock and unlock messages have their own
 marks. Settings has an icon on every row (red on the ones that delete); the health check, the

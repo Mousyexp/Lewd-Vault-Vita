@@ -189,7 +189,7 @@ static const char *save_category(void);
 static const char *save_category_for(int site);
 
 // ---------- what's kept: recent searches, bookmarks, hidden tags, account keys ----------
-// (ux0:data/LWDV00001/web_recent.txt and web_marks.txt: "<site>\t<search>" a line; web_hidden.txt:
+// (ux0:data/LWDV00001/web_recent.txt and web_marks.txt: "#<how many sites are built in>", then "<site>\t<search>" a line; web_hidden.txt:
 // the hidden tags on one line; web_keys.txt: "<site name>\t<user id> <api key>" a line)
 typedef struct { int site; char q[128]; } WSearch;
 static WSearch wrecent[10], wmarks[30];
@@ -198,16 +198,20 @@ static char whidden[512];
 static char wkeys[LV_MAX_SITES][200]; // (per site)
 static char wkey_user[80];
 static int wkey_ask;
+static int wlist_base = 33; // (how many sites were built in for a list that doesn't say)
 static void wlist_load(const char *path, WSearch *a, int cap, int *n) {
+  int base = wlist_base;
   *n = 0;
   Lines f = kept_lines(path);
   char ln[200];
   while (*n < cap && line_next(&f, ln, sizeof ln)) {
     ln[strcspn(ln, "\r\n")] = 0;
+    if (ln[0] == '#' && atoi(ln + 1) > 0) base = atoi(ln + 1);
     char *t = strchr(ln, '\t');
     if (!t) continue;
     *t = 0;
     int s = atoi(ln);
+    if (s >= base && base < LV_NBUILTIN) s += LV_NBUILTIN - base; // (one of your own: after the built-in ones, however many there are now)
     if (s < 0 || s >= LV_NSITES) continue;
     a[*n].site = s;
     snprintf(a[*n].q, sizeof a[*n].q, "%s", t + 1);
@@ -217,6 +221,7 @@ static void wlist_load(const char *path, WSearch *a, int cap, int *n) {
 }
 static void wlist_save(const char *path, const WSearch *a, int n) { // (each search: written by the saver thread)
   MemF f = {0};
+  mf_printf(&f, "#%d\n", LV_NBUILTIN);
   for (int k = 0; k < n; k++) mf_printf(&f, "%d\t%s\n", a[k].site, a[k].q);
   file_save(path, &f);
 }
@@ -2368,15 +2373,47 @@ static void custom_sites_load(void) {
     lv_booru_add_site(ln, atoi(a + 1), b + 1);
   }
   lines_end(&f);
-  // (a site added by hand, chosen before the built-in ones grew from 21: its place moved along with them)
-  if (!site_v2 && cfg.site >= 21) cfg.site += LV_NBUILTIN - 21;
-  site_v2 = 1;
+  // (more sites are built in now: your own moved along, in the config and in the lists of searches)
+  if (site_base < LV_NBUILTIN) {
+    if (cfg.site >= site_base) cfg.site += LV_NBUILTIN - site_base;
+    wlist_base = site_base;
+    wlists_load();
+    wlist_save(DATA "/web_recent.txt", wrecent, nwrecent);
+    wlist_save(DATA "/web_marks.txt", wmarks, nwmarks);
+    site_base = LV_NBUILTIN;
+    cfg_save();
+  }
   if (cfg.site >= LV_NSITES || LV_SITES[cfg.site].hidden) cfg.site = 1; // (Yande.re: the default)
 }
 static void custom_sites_save(void) {
   MemF f = {0};
   for (int k = LV_NBUILTIN; k < LV_NSITES; k++) mf_printf(&f, "%s\t%d\t%s\n", LV_SITES[k].name, LV_SITES[k].kind, LV_SITES[k].base);
   file_save(DATA "/web_sites.txt", &f);
+}
+// One taken out: those after it are a place further up, and so is what's kept by their numbers
+static void custom_site_remove(int gone) {
+  wlists_load();
+  pthread_mutex_lock(&wmx);
+  if (lv_booru_remove_site(gone) != 0) { pthread_mutex_unlock(&wmx); return; }
+  memmove(wkeys + gone, wkeys + gone + 1, (size_t)(LV_MAX_SITES - 1 - gone) * sizeof *wkeys);
+  wkeys[LV_MAX_SITES - 1][0] = 0;
+  if (job_q.site > gone) job_q.site--;
+  for (int k = 0; k < nposts; k++) if (posts[k].site1 > gone + 1) posts[k].site1--;
+  pthread_mutex_unlock(&wmx);
+  for (int l = 0; l < 2; l++) {
+    WSearch *a = l ? wmarks : wrecent;
+    int *n = l ? &nwmarks : &nwrecent, left = 0;
+    for (int k = 0; k < *n; k++) if (a[k].site != gone) { WSearch s = a[k]; if (s.site > gone) s.site--; a[left++] = s; }
+    *n = left;
+  }
+  wlist_save(DATA "/web_recent.txt", wrecent, nwrecent);
+  wlist_save(DATA "/web_marks.txt", wmarks, nwmarks);
+  wkeys_save();
+  custom_sites_save();
+  if (wq_stash.on) { if (wq_stash.site > gone) wq_stash.site--; else if (wq_stash.site == gone) { wq_stash.site = 1; wq_stash.q[0] = 0; } }
+  if (cfg.site > gone) cfg.site--;
+  else if (cfg.site == gone) { if (wq_hidden && wq_stash.on) wq_unhide(); else { cfg.site = 1; wq_unhide(); } web_search(); } // (the one that was open: Yande.re, the default)
+  cfg_save();
 }
 // Adding one: which of the four kinds answers at the address (on a thread of its own)
 static char add_base[160];
@@ -2704,7 +2741,7 @@ static void draw_own_window(void) {
   int bw = 180, bx = wx + ww - 16 - bw, by = wy + wh - 62;
   rrect_round(bx, by, bw, 46, 23, ok ? ACC : with_alpha(SURF2, 200));
   text_center(bx + bw / 2, by + 30, ok ? RGBA(20, 12, 16, 255) : FAINT, 17, "Save source");
-  text(wx + 24, by + 30, FAINT, 13, ok ? "Ready: Save source (START)" : !own_title[0] ? "1: its name (\u2715 to type)" : "2: its address, starting https://");
+  text(wx + 24, by + 30, FAINT, 13, ok ? "Ready: Save source (\u24c8)" : !own_title[0] ? "1: its name (\u2715 to type)" : "2: its address, starting https://");
   int add = (hit(bx, by, bw, 46) || (in.pressed & SCE_CTRL_START)) && ok;
   if (in.pressed & SCE_CTRL_DOWN) { own_sel = (own_sel + 1) % 4; sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_UP) { own_sel = (own_sel + 3) % 4; sfx(SFX_TICK); }
@@ -3410,10 +3447,7 @@ static void draw_sites_sheet(void) {
   }
   // □ on a site added by hand: removed
   else if ((in.pressed & SCE_CTRL_SQUARE) && !vt && pick < nvis && vis[pick] >= LV_NBUILTIN) {
-    for (int k = vis[pick]; k < LV_NSITES - 1; k++) LV_SITES[k] = LV_SITES[k + 1];
-    LV_NSITES--;
-    if (cfg.site >= LV_NSITES) cfg.site = 0;
-    custom_sites_save();
+    custom_site_remove(vis[pick]);
     sfx(SFX_DELETE);
     say("Site removed");
   }
@@ -4074,7 +4108,7 @@ static void draw_web(void) {
       const Input keep = in; if (!strip_on) in.tap = 0; // (on its way out it's only a picture)
       int t = chips_row(14 + lw, y, W - 28 - lw - 40, l, nac, -1);
       rrect(W - 52, y, 30, 30, 15, SURF2);
-      text_center(W - 37, y + 21, DIM, 14, "\u2715");
+      icon_sc("xmark", W - 37, y + 15, 0.62f, DIM); // (a way to shut it, not the button)
       const int shut = hit(W - 56, y - 4, 40, 38);
       if (!strip_on) in = keep;
       if (shut) { nac = 0; ac_until = 0; in.tap = 0; }
@@ -4546,7 +4580,7 @@ static void draw_save_wizard(void) {
   int bk = big_btn(x0, fy, 150, 56, sw_step ? "Back" : "Cancel", SURF2, TEXT);
   int last = SW_NSTEPS - 1;
   int nx = big_btn(xr - 200, fy, 200, 56, sw_step == last ? "Save" : "Next", ACC, RGBA(20, 12, 16, 255));
-  text(x0, fy - 14, FAINT, 13, sw_step == last ? "\u2715 save   \u25cb back" : sw_step == 3 ? "\u2190\u2192 choose   \u25a1 pick   \u2715 next   \u25cb back   \u25b3 save now" : "\u2190\u2192 change   \u2715 next   \u25cb back   \u25b3 save now");
+  text(x0, fy - 14, FAINT, 13, sw_step == last ? "\u2715 save   \u25cb back" : sw_step == 3 ? "\u2194 choose   \u25a1 pick   \u2715 next   \u25cb back   \u25b3 save now" : "\u2194 change   \u2715 next   \u25cb back   \u25b3 save now");
   if (bk || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); if (sw_step) sw_go(sw_step - 1); else sw_close(); }
   else if (nx || (in.pressed & SCE_CTRL_CROSS)) {
     if (sw_step == last) { sfx(SFX_SELECT); sw_do_save(); }

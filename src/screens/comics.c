@@ -604,7 +604,7 @@ static void cm_empty(float at) {
     if (again_button(28 + again_w() / 2.0f, y + 52, 0) || (!page_behind && ep_zone != EZ_TABS && !nep_rows && (in.pressed & SCE_CTRL_CROSS))) { cm_retry(); in.pressed = 0; in.tap = 0; sfx(SFX_SELECT); }
     return;
   }
-  const char *what = ep_sec == SEC_FAVS ? "No favourite comics yet: hold one, or press the heart on it" : ep_sec == SEC_SRCS ? "None of the sources is on: START" : ep_sec == SEC_FOUND || ep_sec == SEC_FGRID ? "No comic by that name" : home ? "" : "Nothing here";
+  const char *what = ep_sec == SEC_FAVS ? "No favourite comics yet: hold one, or press the heart on it" : ep_sec == SEC_SRCS ? "None of the sources is on: \u24c8" : ep_sec == SEC_FOUND || ep_sec == SEC_FGRID ? "No comic by that name" : home ? "" : "Nothing here";
   if (rows) { bold(28, y, TEXT, 24, what, 760); return; }
   icon_sc(ep_sec == SEC_FAVS ? "big_heart" : "big_search", W / 2, y + 34, 0.7f, FAINT);
   text_center(W / 2, y + 88, DIM, 16, what);
@@ -1121,7 +1121,7 @@ static void draw_cb_where(void) { // (every source, and what it said: one that h
       if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + seen * ih && hit(x + 14, (int)ry, w - 28, ih - 4)) { cb.wsel = k; pick = k; in.tap = 0; }
     }
   }
-  text_center(W / 2, y + h - 17, with_alpha(TEXT, 170), 13, "\u2715 Choose, or look there    \u25a1 Search it by hand    START  Their order");
+  text_center(W / 2, y + h - 17, with_alpha(TEXT, 170), 13, "\u2715 Choose, or look there    \u25a1 Search it by hand    \u24c8 Their order");
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE))) { cb.win = 0; in.tap = 0; sfx(SFX_CLOSE); return; }
   if (in.pressed & SCE_CTRL_START) { cb.win = 0; es_open(); in.pressed = 0; return; }

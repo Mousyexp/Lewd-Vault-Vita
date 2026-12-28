@@ -444,8 +444,8 @@ static void draw_viewer(void) {
     if (in.pressed & SCE_CTRL_DOWN) {
       int64_t pos = (int64_t)lv_video_pos(vid);
       sfx(SFX_TOGGLE);
-      if (ab_a < 0) { ab_a = pos; say("Loop: A set \u00b7 \u2193 again for B"); }
-      else if (ab_b < 0 && pos > ab_a + 500) { ab_b = pos; lv_video_seek(vid, ab_a); say("Looping A to B \u00b7 \u2193 to stop"); }
+      if (ab_a < 0) { ab_a = pos; say("Loop: A set \u00b7 \u21e9 again for B"); }
+      else if (ab_b < 0 && pos > ab_a + 500) { ab_b = pos; lv_video_seek(vid, ab_a); say("Looping A to B \u00b7 \u21e9 to stop"); }
       else { ab_a = ab_b = -1; say("Loop off"); }
       chrome_until = frame_no + 360;
     }
@@ -548,7 +548,7 @@ static void draw_viewer(void) {
     if (d && ab_b >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_b / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
     const int ha = (int)(a * (1 - vc_grow)); // (none while it's being moved along the bar)
     char hint[96];
-    snprintf(hint, sizeof hint, "%s\u2190\u2192 next  \u00b7  \u2191 speed  \u00b7  \u2193 A-B loop",
+    snprintf(hint, sizeof hint, "%s\u2194 next  \u00b7  \u21e7 speed  \u00b7  \u21e9 A-B loop",
              lv_video_speed(vid) == 200 ? "2\u00d7  \u00b7  " : lv_video_speed(vid) == 400 ? "4\u00d7  \u00b7  " : "");
     if (ha > 0) text_center(W / 2, H - 52, with_alpha(DIM, ha), 13, hint);
   }

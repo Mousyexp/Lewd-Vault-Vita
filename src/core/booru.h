@@ -40,13 +40,15 @@ typedef struct {
   const char *preset;    // tags every search on it carries (a site that's a slice of another)
   int hidden;            // kept (saved settings point at sites by their place) but not offered
 } LvSite;
-// The built-in sites, then the ones added on the Vita (lv_booru_add_site), up to LV_MAX_SITES.
-#define LV_MAX_SITES 48
+// The built-in sites, then the ones added on the Vita (lv_booru_add_site), up to LV_MAX_SITES (config.c takes a site's number up to 63).
+#define LV_MAX_SITES 60
 extern LvSite LV_SITES[LV_MAX_SITES];
 extern int LV_NSITES;
 extern const int LV_NBUILTIN;
 // A site added by hand: 0, or -1 when there's no room. name and base are copied.
 int lv_booru_add_site(const char *name, int kind, const char *base);
+// One of those taken out again: the ones after it move up a place. 0, or -1 when it isn't one of them.
+int lv_booru_remove_site(int at);
 int lv_site_is_booru(const LvSite *s);
 int lv_site_episodes(const LvSite *s); // (1: whole episodes, not clips)
 // e-shuushuu: the address that finds a tag's number from a word, and the number in its answer

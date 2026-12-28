@@ -575,7 +575,7 @@ static void draw_favs(void) {
       rrect(sx, 10, 44, 40, 20, SURF2);
       if (busy) spinner(sx + 22, 30, 9);
       else icon("refresh", sx + 22, 30, TEXT);
-      text(sx - 8 - text_w(12, "SELECT"), 34, FAINT, 12, "SELECT");
+      text(sx - 8 - text_w(12, "\u24ba"), 34, FAINT, 12, "\u24ba");
       sync = hit(sx, 6, 44, 48) && !busy;
       if ((in.pressed & SCE_CTRL_SELECT) && !busy) sync = 1;
     }

@@ -116,7 +116,7 @@ static void draw_reading_options(void) {
   rrect(x, y, w, h, 22, SURF);
   icon("book", x + 30, y + 30, ACC);
   title(x + 50, y + 38, TEXT, 22, "Reading comics");
-  text(x + w - 24 - text_w(13, "←→ change  ·  ○ done"), y + 36, FAINT, 13, "←→ change  ·  ○ done");
+  text(x + w - 24 - text_w(13, "↔ change  ·  ○ done"), y + 36, FAINT, 13, "↔ change  ·  ○ done");
   int d = 0;
   row_light(31, x + 10, y + 56 + ro_sel * rh, 0, w - 20, rh - 6, 14, SURF2);
   for (int k = 0; k < RO_N; k++) {

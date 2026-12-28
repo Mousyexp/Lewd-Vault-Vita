@@ -48,11 +48,12 @@ static struct {
   int dauto;   // Google Drive: the vault syncs by itself (synced.c)
 } cfg = {"", 0, 0, 5, 0, 100, 1, 15, 2, "", "", 0, 0, 70, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 330, 65, 100, 0, 0, 0, 0, 0, 0, 0, 0};
 static int glow_v2; // (the config had glowv: its glow is the new one's)
-static int site_v2; // (the config had sitev: its site is counted with the sites added 2026-12 (custom_sites_load))
+static int site_base; // (how many built-in sites there were when the site's number was written, sitev: your own come after them, and move along as that grows (custom_sites_load))
 static void cfg_load(void) {
   cfg.sndpack = 3; // (Bubbly, from the start)
   FILE *f = app_open(DATA "/config.txt", "r");
   if (!f) { lv_write_mend(DATA "/config.txt"); f = app_open(DATA "/config.txt", "r"); } // (a write of it cut short)
+  site_base = f ? 21 : LV_NBUILTIN; // (v1.0's, which said nothing of it)
   if (!f) return;
   int turn_tall = 0;
   int snd_chosen = 0; // (a sound pack picked since Bubbly became the default: kept; one from before: Bubbly)
@@ -79,7 +80,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "sounds")) cfg.sounds = atoi(eq);
     else if (!strcmp(line, "dbltap")) cfg.dbltap = atoi(eq) != 0;
     else if (!strcmp(line, "glow")) { cfg.glow = atoi(eq); if (cfg.glow < 0 || cfg.glow > 3) cfg.glow = 0; }
-    else if (!strcmp(line, "sitev")) site_v2 = 1;
+    else if (!strcmp(line, "sitev")) { site_base = atoi(eq); if (site_base < 21) site_base = 33; } // (2: those of December 2026)
     else if (!strcmp(line, "glowv")) glow_v2 = 1; // (saved since the backgrounds' four choices: kept as it is)
     else if (!strcmp(line, "wspan")) cfg.wspan = atoi(eq);
     else if (!strcmp(line, "wfull")) cfg.wfull = atoi(eq) != 0;
@@ -163,10 +164,10 @@ static void cfg_write(void) {
   MemF f = {0};
   char wq_[sizeof cfg.wquery]; int wsite_, wsort_, wspan_;
   wq_config_values(wq_, sizeof wq_, &wsite_, &wsort_, &wspan_);
-  mf_printf(&f, "vault=%s\nsort=%d\nkind=%d\ninterval=%d\nshuffle=%d\nvolume=%d\nsite=%d\nratings=%d\nwsort=%d\nwquery=%s\nsave_cat=%s\nwpages=%d\nwsel=%d\nsounds=%d\ndbltap=%d\nglow=%d\nwspan=%d\nwfull=%d\nhide=%d\ntlock=%d\nlocal_vault=%s\nlmode=%d\ntheme=%d\nbgstyle=%d\nsndpack=%d\nconv=%d\nacc_h=%d\nacc_s=%d\nacc_v=%d\nonboarded=%d\ncomic=%d,%d,%d,%d,%d,%d,%d\nview=%d,%d,%d,%d\ntscale=%d\naccpic=%d\nsndv=2\nwsize=%d\nrear=%d,%d\nnodecor=%d\nnotags=%d\nglowv=2\nsitev=2\n",
+  mf_printf(&f, "vault=%s\nsort=%d\nkind=%d\ninterval=%d\nshuffle=%d\nvolume=%d\nsite=%d\nratings=%d\nwsort=%d\nwquery=%s\nsave_cat=%s\nwpages=%d\nwsel=%d\nsounds=%d\ndbltap=%d\nglow=%d\nwspan=%d\nwfull=%d\nhide=%d\ntlock=%d\nlocal_vault=%s\nlmode=%d\ntheme=%d\nbgstyle=%d\nsndpack=%d\nconv=%d\nacc_h=%d\nacc_s=%d\nacc_v=%d\nonboarded=%d\ncomic=%d,%d,%d,%d,%d,%d,%d\nview=%d,%d,%d,%d\ntscale=%d\naccpic=%d\nsndv=2\nwsize=%d\nrear=%d,%d\nnodecor=%d\nnotags=%d\nglowv=2\nsitev=%d\n",
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
-          cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags);
+          cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags, site_base);
   mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);

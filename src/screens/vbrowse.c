@@ -22,7 +22,7 @@ static const VSource VSRC_BUILTIN[] = {
   {"HentaiPlay", "HentaiPlay", "", "hentaiplay", "Hentai episodes, new each week", 0},
   {"Hentai Uncensored", "Hentai Uncensored", "", "hentaiuncensored", "Hentai episodes, uncensored", 0},
   {"HentaiPRN", "HentaiPRN", "", "hentaiprn", "Hentai episodes, a slow server", 0},
-  {"Debrid", "Debrid", "", "debrid", "Torrents, by your TorBox or Real-Debrid account", 0},
+  {"Debrid", "Debrid", "", "debrid", "Torrents: TorBox or Real-Debrid", 0},
   {"R34V Longest", "Rule34Video", "longest", "rule34video", "The longest hentai videos", 0},
   {"Rule34Video", "Rule34Video", "hentai", "rule34video", "Hentai animations", 0},
   {"Genshin Impact", "Rule34Video", "genshin-impact", "r34anime", "Genshin animations (Rule34Video)", 0},

@@ -660,8 +660,8 @@ static void draw_show_plan(void) {
   }
   // a hint for the two-ended ones
   int fid = plan_sel >= 1 && plan_sel <= n ? t[plan_sel - 1].id : -1;
-  if (fid == R_FROM) text(gx, H - BAR - 2, FAINT, 13, "←→ the first level  ·  hold R: the last one");
-  else if (fid == R_PACE) text(gx, H - BAR - 2, FAINT, 13, "←→ the first slides  ·  hold R: the last ones");
+  if (fid == R_FROM) text(gx, H - BAR - 2, FAINT, 13, "↔ the first level  ·  hold Ⓡ: the last one");
+  else if (fid == R_PACE) text(gx, H - BAR - 2, FAINT, 13, "↔ the first slides  ·  hold Ⓡ: the last ones");
   if ((in.pressed & SCE_CTRL_SQUARE) && ss.on) { sfx(SFX_CLOSE); session_end("Session ended"); }
   if ((in.pressed & SCE_CTRL_CROSS) || (in.pressed & SCE_CTRL_START) || start) {
     if (!nshown) { sfx_nope(); say("No pictures, GIFs or short clips to show"); }

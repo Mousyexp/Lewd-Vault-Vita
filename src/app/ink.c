@@ -10,7 +10,7 @@
 #ifndef INK_PX
 #define INK_PX 1024
 #endif
-enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ, INK_TITLE };
+enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ, INK_TITLE, INK_PAD };
 typedef struct { uint32_t key; short x, y, w, h, left, top, adv; uint8_t page; } Ink; // (left, top, adv: a letter's place by the pen, and how far on the next one is)
 #define INK_KINDS 4096
 static Ink ink_table[INK_KINDS]; // (found by a hash of what it is; key 0: free)
@@ -163,12 +163,114 @@ static unsigned utf8_next(const char **s) {
   *s = (const char *)p;
   return c;
 }
+// ---------- the Vita's buttons, in a line of text ----------
+// ✕ ○ △ □ in any text are drawn as the buttons they are: a dark disc, the symbol on it in its own colour, whatever the
+// text's is (they're as faded as it is, no more). Ⓛ Ⓡ: the shoulder buttons. Ⓢ Ⓔ: START and SELECT. ↔ ↕ ⇦ ⇧ ⇨ ⇩: the
+// D-pad, the ways that are meant lit. (A plain arrow, ← → ↑ ↓, stays an arrow: "Filter → Saves")
+enum { PAD_NOT, PAD_CROSS, PAD_CIRCLE, PAD_TRIANGLE, PAD_SQUARE, PAD_L, PAD_R, PAD_START, PAD_SELECT, PAD_WAYS }; // (PAD_WAYS + 1 left, 2 up, 4 right, 8 down)
+static int pad_of(unsigned c) {
+  if (c < 0x2194 || c > 0x2715) return PAD_NOT;
+  switch (c) {
+    case 0x2715: return PAD_CROSS;
+    case 0x25CB: return PAD_CIRCLE;
+    case 0x25B3: return PAD_TRIANGLE;
+    case 0x25A1: return PAD_SQUARE;
+    case 0x24C1: return PAD_L;
+    case 0x24C7: return PAD_R;
+    case 0x24C8: return PAD_START;
+    case 0x24BA: return PAD_SELECT;
+    case 0x2194: return PAD_WAYS + 1 + 4;
+    case 0x2195: return PAD_WAYS + 2 + 8;
+    case 0x21E6: return PAD_WAYS + 1;
+    case 0x21E7: return PAD_WAYS + 2;
+    case 0x21E8: return PAD_WAYS + 4;
+    case 0x21E9: return PAD_WAYS + 8;
+  }
+  return PAD_NOT;
+}
+static int ink_text_w(int f, int size, const char *s);
+static void ink_text(int f, float x, float y, unsigned col, int size, const char *s);
+static const char *pad_word(int p) { return p == PAD_L ? "L" : p == PAD_R ? "R" : p == PAD_START ? "START" : p == PAD_SELECT ? "SELECT" : NULL; }
+static int pad_word_size(int p, int size) { return p == PAD_L || p == PAD_R ? (size * 88 + 50) / 100 : size < 13 ? 9 : (size * 72 + 50) / 100; }
+static int pad_h(int size) { return (size * 13 + 5) / 10; }
+static int pad_w(int p, int size) { // (a word's button is as wide as its word)
+  const int h = pad_h(size);
+  if (p == PAD_L || p == PAD_R) return h * 5 / 4;
+  return pad_word(p) ? ink_text_w(0, pad_word_size(p, size), pad_word(p)) + h * 2 / 3 : h;
+}
+static int pad_adv(int p, int size) { return pad_w(p, size) + 2; }
+// How far x, y (from its middle, in px) lies outside its edge; inside: less than 0
+static float pad_box(float x, float y, float w, float h, float r) { // (a box w x h either way from its middle, its corners r)
+  const float qx = fabsf(x) - w + r, qy = fabsf(y) - h + r;
+  return hypotf(fmaxf(qx, 0), fmaxf(qy, 0)) + fminf(fmaxf(qx, qy), 0) - r;
+}
+static float pad_line(float x, float y, float ax, float ay, float bx, float by) { // (how far from the line a to b)
+  const float dx = bx - ax, dy = by - ay, k = fminf(1, fmaxf(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return hypotf(x - ax - k * dx, y - ay - k * dy);
+}
+static float pad_edge(int p, float x, float y, float w, float r) {
+  if (p < PAD_L) return hypotf(x, y) - r;
+  if (p == PAD_L || p == PAD_R) return pad_box(x, y, w, r, y < 0 && (x < 0) == (p == PAD_L) ? r * 0.95f : r * 0.5f); // (rounder at the Vita's own corner)
+  if (p < PAD_WAYS) return pad_box(x, y, w, r, r);
+  return fminf(pad_box(x, y, r, r * 0.38f, r * 0.16f), pad_box(x, y, r * 0.38f, r, r * 0.16f));
+}
+static float pad_sign(int p, float x, float y, float r) {
+  const float half = fmaxf(0.8f, r * 0.105f); // (half a stroke)
+  if (p == PAD_CROSS) return fminf(pad_line(x, y, -r * 0.37f, -r * 0.37f, r * 0.37f, r * 0.37f), pad_line(x, y, -r * 0.37f, r * 0.37f, r * 0.37f, -r * 0.37f)) - half;
+  if (p == PAD_CIRCLE) return fabsf(hypotf(x, y) - r * 0.48f) - half;
+  if (p == PAD_SQUARE) return fabsf(pad_box(x, y, r * 0.41f, r * 0.41f, r * 0.05f)) - half;
+  if (p == PAD_TRIANGLE) {
+    const float top = -r * 0.54f, foot = r * 0.33f, side = r * 0.5f;
+    return fminf(pad_line(x, y, -side, foot, side, foot), fminf(pad_line(x, y, 0, top, side, foot), pad_line(x, y, 0, top, -side, foot))) - half;
+  }
+  float d = 1e3f;
+  for (int k = 0; k < 4 && p > PAD_WAYS; k++) { // (a little arrowhead on each arm that's meant)
+    if (!((p - PAD_WAYS) >> k & 1)) continue;
+    const float out = k == 0 ? -x : k == 1 ? -y : k == 2 ? x : y, across = fabsf(k & 1 ? x : y);
+    d = fminf(d, fmaxf(r * 0.42f - out, (out - r * 0.86f) * 0.53f + across * 0.85f));
+  }
+  return d;
+}
+// Its body, the light along its edge (from above), and its sign: each made once, as everything here is
+static Ink pad_part(int p, int size, int part) {
+  const uint32_t key = ink_key(INK_PAD, size, (unsigned)(p << 2 | part));
+  Ink *i = ink_find(key);
+  if (i->key) return *i;
+  const int w = pad_w(p, size), h = pad_h(size);
+  uint8_t *to;
+  i = ink_add(key, w, h, &to);
+  for (int y = 0; to && y < h; y++, to += INK_STRIDE)
+    for (int x = 0; x < w; x++) {
+      const float px = x + 0.5f - w / 2.0f, py = y + 0.5f - h / 2.0f, e = pad_edge(p, px, py, w / 2.0f, h / 2.0f), in = fminf(1, fmaxf(0, 0.5f - e));
+      const float a = part == 0 ? in : part == 1 ? in * fminf(1, fmaxf(0, 1.6f + e)) * (1 - 0.7f * (y + 0.5f) / h) : fminf(1, fmaxf(0, 0.5f - pad_sign(p, px, py, h / 2.0f)));
+      to[x] = (uint8_t)(a * 255 + 0.5f);
+    }
+  return *i;
+}
+static const unsigned PAD_COL[5] = {0, 0xF0B482, 0x6A66FF, 0xA6E246, 0xE07CF6}; // (blue, red, green, pink: as on the buttons themselves)
+static void pad_draw(int p, float x, float y, unsigned col, int size) { // (where a letter would go: y, the line's foot)
+  const int h = pad_h(size), a = (int)(col >> 24), seen = a * (510 - a) / 255; // (a hint's words are faint: its buttons less so)
+  const float m = grp_soft(), mid = y - size * 0.365f, y0 = soft_on ? mid - h / 2.0f : floorf(mid - h / 2.0f + 0.5f); // (level with the capitals)
+  for (int part = 0; part < (pad_word(p) ? 2 : 3); part++) {
+    const Ink i = pad_part(p, size, part);
+    vita2d_texture_vertex *v = i.w ? vita2d_pool_memalign(6 * sizeof *v, 16) : NULL;
+    if (!v) return;
+    ink_quad(v, x + 1 - m, y0 - m, x + 1 + i.w + m, y0 + i.h + m, i.x - m, i.y - m, i.x + i.w + m, i.y + i.h + m);
+    const unsigned c = part == 0 ? 0x302729 : part == 1 ? 0xFFFFFF : p < PAD_L ? PAD_COL[p] : 0xF4EEF0;
+    vita2d_draw_array_textured(ink_page[i.page].t, SCE_GXM_PRIMITIVE_TRIANGLES, v, 6, c | (unsigned)(part == 1 ? seen * 120 / 255 : seen) << 24);
+  }
+  if (pad_word(p)) {
+    const int s = pad_word_size(p, size), w = pad_w(p, size);
+    ink_text(0, x + 1 + (w - ink_text_w(0, s, pad_word(p))) / 2, y0 + (int)(h / 2.0f + s * 0.365f + 0.5f), 0xF4EEF0 | (unsigned)seen << 24, s, pad_word(p));
+  }
+}
 static int ink_text_w(int f, int size, const char *s) {
   int x = 0, most = 0;
   while (*s) {
     unsigned c = utf8_next(&s);
     if (c == '\n') { x = 0; continue; }
-    x += ink_letter(f, size, c).adv;
+    const int p = pad_of(c);
+    x += p ? pad_adv(p, size) : ink_letter(f, size, c).adv;
     if (x > most) most = x;
   }
   return most;
@@ -176,7 +278,7 @@ static int ink_text_w(int f, int size, const char *s) {
 static void ink_text(int f, float x, float y, unsigned col, int size, const char *s) {
   int n = 0;
   float pen = x;
-  for (const char *p = s; *p; p++) n += (*p & 0xC0) != 0x80;
+  for (const char *q = s; *q; q++) n += (*q & 0xC0) != 0x80;
   vita2d_texture_vertex *v = n ? vita2d_pool_memalign((unsigned)n * 6 * sizeof *v, 16) : NULL, *from = v;
   if (!v) return;
   const float m = grp_soft(); // (between pixels: with the clear line round each letter, so its edges are smooth)
@@ -184,6 +286,8 @@ static void ink_text(int f, float x, float y, unsigned col, int size, const char
   while (*s && n--) {
     unsigned c = utf8_next(&s);
     if (c == '\n') { pen = x; y += size; continue; }
+    const int p = pad_of(c);
+    if (p) { pad_draw(p, pen, y, col, size); pen += pad_adv(p, size); continue; }
     const Ink i = ink_letter(f, size, c);
     if (i.w && i.h) {
       if (t != ink_page[i.page].t) { // (one draw for each page they're on: nearly always one)

@@ -132,7 +132,7 @@ static void draw_view_options(void) {
   rrect(x, y, w, h, 22, SURF);
   icon("image", x + 30, y + 30, ACC);
   title(x + 50, y + 38, TEXT, 22, "Viewing");
-  text(x + w - 24 - text_w(13, "←→ change  ·  ○ done"), y + 36, FAINT, 13, "←→ change  ·  ○ done");
+  text(x + w - 24 - text_w(13, "↔ change  ·  ○ done"), y + 36, FAINT, 13, "↔ change  ·  ○ done");
   int d = 0;
   static unsigned set_at; static int set_k, set_d; // (a choice changed: its new name comes in from the side it was turned to)
   { // (the chosen row's light, gliding from one to the other)

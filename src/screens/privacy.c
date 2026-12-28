@@ -130,7 +130,7 @@ static int touch_lock_filter(void) {
     if (!tl_hold) tl_hold = frame_no;
     else if (just(tl_hold, 60)) {
       tl_on = !tl_on;
-      if (tl_on) { int s = TL_SECS[cfg.tlock < 0 || cfg.tlock > 3 ? 0 : cfg.tlock]; tl_until = s ? frame_no + s * 60 : 0; sfx_toggle(1); say("Touch lock: hold L and R to unlock"); }
+      if (tl_on) { int s = TL_SECS[cfg.tlock < 0 || cfg.tlock > 3 ? 0 : cfg.tlock]; tl_until = s ? frame_no + s * 60 : 0; sfx_toggle(1); say("Touch lock: hold \u24c1 and \u24c7 to unlock"); }
       else { sfx(SFX_START); say("Unlocked"); }
     }
   } else tl_hold = 0;
@@ -153,7 +153,7 @@ static void draw_touch_lock(void) {
   rrect(x, 8, w, 30, 15, RGBA(0, 0, 0, (int)(150 + 70 * poked)));
   icon_sc("tlock", x + 20, 23, 0.8f, ACC);
   roll_text(key_of(43, 2, 1), x + 34, 29, TEXT, 15, b, 0);
-  if (poked > 0) { GROUP(0, -8 * (1 - poked), 1, 0, 0, poked); text_center(W / 2, 56, with_alpha(TEXT, 200), 14, "Touch is locked \u00b7 hold L and R to unlock"); }
+  if (poked > 0) { GROUP(0, -8 * (1 - poked), 1, 0, 0, poked); text_center(W / 2, 56, with_alpha(TEXT, 200), 14, "Touch is locked \u00b7 hold \u24c1 and \u24c7 to unlock"); }
   const float f = tl_hold ? run(tl_hold, 60) : 0;
   if (f > 0) { SOFT(1); rrect_round(x, 40, fmaxf(3, w * f), 3, 1.5f, ACC); }
 }

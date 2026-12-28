@@ -117,6 +117,17 @@ int lv_booru_add_site(const char *name, int kind, const char *base) {
   LV_NSITES++;
   return 0;
 }
+int lv_booru_remove_site(int at) {
+  if (at < LV_NBUILTIN || at >= LV_NSITES) return -1;
+  for (int k = at; k < LV_NSITES - 1; k++) { // (their strings with them: the next one added writes its own in the last place)
+    memcpy(added_names[k], added_names[k + 1], sizeof *added_names);
+    memcpy(added_bases[k], added_bases[k + 1], sizeof *added_bases);
+    LV_SITES[k] = LV_SITES[k + 1];
+    LV_SITES[k].name = added_names[k]; LV_SITES[k].base = added_bases[k];
+  }
+  LV_NSITES--;
+  return 0;
+}
 void lv_booru_probe_url(int kind, const char *base, char *out, size_t cap) {
   switch (kind) {
     case BK_DANBOORU: snprintf(out, cap, "%s/posts.json?limit=1", base); break;

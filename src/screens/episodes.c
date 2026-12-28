@@ -1999,7 +1999,7 @@ static void draw_ep_cats(void) {
     }
   }
   if (hi > 0) { const float bh = fmaxf(36, EC_SEEN * EC_SEEN / (hi + EC_SEEN)); rrect_round(x + w - 13, ly + (EC_SEEN - bh) * cv_01(ec_y / hi), 4, bh, 2, with_alpha(TEXT, 80)); }
-  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, "\u2715 Open    \u25a1 Hide or show    \u25b3 Next list    L R  Jump");
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, "\u2715 Open    \u25a1 Hide or show    \u25b3 Next list    \u24c1 \u24c7 Jump");
   win_done(24);
   if (go < 0 && flip < 0 && to < 0 && (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START)))) { ec_on = 0; in.tap = 0; ep_stale |= ec_changed; ep_fresh_list |= ec_changed; sfx(SFX_CLOSE); return; }
   in.pressed |= stick_dirs();
@@ -2346,7 +2346,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
   bold(28, 130, TEXT, 26, "The catalogue couldn't be had", 700);
   text_fit(28, 160, DIM, 16, online_now() ? "hentaidb.xyz, where the shows come from, didn't answer." : "Offline: turn on Wi-Fi in the Vita's settings.", 700);
   if (again_button(28 + again_w() / 2.0f, 184, 0) || (!page_behind && !ep_window() && (in.pressed & SCE_CTRL_CROSS))) { cat_state = 0; shows_wake(); in.pressed = 0; }
-  text(28, 262, FAINT, 14, "The sources can still be browsed on their own: START.");
+  text(28, 262, FAINT, 14, "The sources can still be browsed on their own: \u24c8");
 }
 // The chosen one's neighbours: their wide pictures are here before they're chosen (n: how many of those nearest to it),
 // and those of the rows above and below

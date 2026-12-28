@@ -30,6 +30,7 @@ static Speed *srs_of(const char *name, int make) {
   snprintf(s->name, sizeof s->name, "%s", name);
   return s;
 }
+static int srs_ok(int ms, int kbps, int comics) { return ms >= 0 && (comics || kbps >= 0); }
 static void srs_save(void) {
   MemF f = {0};
   for (int k = 0; k < nsrs; k++) mf_printf(&f, "%s\t%d\t%d\t%ld\n", srs[k].name, srs[k].ms, srs[k].kbps, srs[k].day);
@@ -67,7 +68,7 @@ static struct {
   int n, all, busy;        // (busy: the thread's running)
   volatile int off, gen;
   struct { char name[48]; int ms, kbps, comics; } done[ES_MAX];
-  int ndone, page, self;   // (page: whose; self: it started by itself)
+  int ndone, page, self, good; // (page: whose; self: it started by itself; good: how many answered)
 } spj = {.mx = PTHREAD_MUTEX_INITIALIZER};
 typedef struct { uint64_t t0, at; size_t n; } Meter;
 static int srs_comes(void *u, const uint8_t *b, size_t n) {
@@ -157,6 +158,7 @@ static void *srs_main(void *arg) {
     if (!spj.off && spj.ndone < ES_MAX) {
       snprintf(spj.done[spj.ndone].name, sizeof spj.done[0].name, "%s", j.name);
       spj.done[spj.ndone].ms = ms; spj.done[spj.ndone].kbps = kbps; spj.done[spj.ndone++].comics = j.comics;
+      spj.good += srs_ok(ms, kbps, j.comics);
     }
     pthread_mutex_unlock(&spj.mx);
   }
@@ -170,7 +172,7 @@ static void srs_start(int old_only) { // (this page's; old_only: just those on t
   if (!lock_now(&spj.mx)) return;
   if (!spj.busy) {
     const long day = (long)(time(NULL) / 86400);
-    spj.n = spj.ndone = 0; spj.off = 0; spj.page = cp->comics; spj.self = old_only;
+    spj.n = spj.ndone = spj.good = 0; spj.off = 0; spj.page = cp->comics; spj.self = old_only;
     for (int k = 0; k < nes; k++) {
       const int id = es_ord[k], place = es_place(id), site = cp->comics ? 0 : es_site(id);
       const Speed *s = srs_of(es_tab[id].name, 0);
@@ -190,6 +192,8 @@ static void srs_start(int old_only) { // (this page's; old_only: just those on t
   }
   pthread_mutex_unlock(&spj.mx);
 }
+// Whose list is on the screen: 1 the comics', 0 the episodes', -1 neither
+static int es_shown(const CatPage *own) { return es_on ? own->comics : screen == S_WEB && sheet == SH_SITES && sites_tab >= 2 ? sites_tab == 2 : -1; }
 static int srs_left(void) { return spj.busy && spj.page == cp->comics ? spj.n + 1 : 0; }
 // Each frame: what's been measured noted, the list put in order when it's all there; stopped for a video or a chapter.
 // Once a week, a page that keeps the fastest first measures those that are on by itself, when nothing else is going on
@@ -201,8 +205,9 @@ static void srs_step(void) {
     const int n = spj.ndone, over = was && !spj.busy;
     for (int k = 0; k < n; k++) {
       Speed *s = srs_of(spj.done[k].name, 1);
-      if (s) { s->ms = spj.done[k].ms; s->kbps = spj.done[k].kbps; s->day = (long)(time(NULL) / 86400); }
+      if (s) { s->ms = spj.done[k].ms; s->kbps = spj.done[k].kbps; s->day = srs_ok(s->ms, s->kbps, spj.done[k].comics) ? (long)(time(NULL) / 86400) : 0; } // (no answer: asked again the next time the app's open)
     }
+    const int none = over && !spj.good && spj.all > 1; // (not one of them: that's the connection, not the sources)
     spj.ndone = 0;
     was = spj.busy;
     pthread_mutex_unlock(&spj.mx);
@@ -210,8 +215,16 @@ static void srs_step(void) {
     if (over && !spj.off) {
       CatPage *const keep = cp;
       cp = &cat_pages[spj.page];
-      if (cp->es_auto) es_sort();
-      if (!spj.self) { sfx(SFX_SAVED); say(cp->es_auto ? "Measured: the fastest are first now" : "Measured"); }
+      if (none) {
+        for (int k = 0; k < nes; k++) { Speed *s = srs_of(es_tab[es_ord[k]].name, 0); if (s && !s->day) s->ms = s->kbps = 0; }
+        srs_save();
+        if (!spj.self) { sfx_nope(); say("None of them answered: is the Wi-Fi's internet working?"); }
+      } else {
+        const int id = es_sel >= 0 && es_sel < nes ? es_ord[es_sel] : -1;
+        if (cp->es_auto) es_sort();
+        if (es_shown(keep) == spj.page) for (int k = 0; k < nes; k++) if (es_ord[k] == id) { es_sel = k; break; } // (the chosen one's still the chosen one, wherever it went)
+        if (!spj.self) { sfx(SFX_SAVED); say(cp->es_auto ? "Measured: the fastest are first now" : "Measured"); }
+      }
       cp = keep;
     }
   }
@@ -333,7 +346,7 @@ static void draw_ep_sources(void) {
   bold(x + 28, y + 38, TEXT, 22, cp->comics ? "Comic sources" : "Episode sources", w - 60);
   text_fit(x + 28, y + 60, with_alpha(TEXT, 190), 14, "The main one is searched first, then those that are on, in this order.", w - 56);
   int browse = es_list(x, y + 76, w, fit);
-  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    L R  Move up or down    \u25a1 Your account's key" : "\u2715 On or off    L R  Move up or down    \u25a1 Browse this source");
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Your account's key" : "\u2715 On or off    \u24c1 \u24c7 Move up or down    \u25a1 Browse this source");
   if (win_up > 0.5f && hit(W / 2 + 20, y + h - 38, 200, 36)) { browse = 1; in.tap = 0; }
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START))) { es_on = 0; ep_stale = 1; sfx(SFX_CLOSE); if (sp.on) sp.news = -1; return; }
@@ -349,7 +362,7 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   int gone = 0;
   const int browse = es_list(x, y, w, 5);
   const float fy = y + h - 34, bw = 188, bx = x + w - 14 - bw;
-  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    L R  Move    \u25a1 Your account's key" : "\u2715 On or off    L R  Move    \u25a1 Browse this source", w - bw - 60);
+  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account's key" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
   { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, fy - 4, bw, 38)), bx + bw / 2, fy + 14, 1);
     rrect_round(bx, fy - 4, bw, 36, 18, ACC);
     sheen(bx, fy - 4, bw, 36, 18, 0, 0.55f, 34);

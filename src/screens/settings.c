@@ -54,7 +54,7 @@ static void draw_wheel(void) {
     vita2d_texture_set_filters(wheel_tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   }
   title(38, 56, TEXT, 28, "Your colour");
-  text(38 + title_w(28, "Your colour") + 16, 56, FAINT, 13, "Touch the wheel  \u00b7  \u2190\u2192 hue  \u00b7  \u2191\u2193 colourfulness  \u00b7  L R brightness  \u00b7  \u25cb done");
+  text(38 + title_w(28, "Your colour") + 16, 56, FAINT, 13, "Touch the wheel  \u00b7  \u2194 hue  \u00b7  \u2195 colourfulness  \u00b7  \u24c1 \u24c7 brightness  \u00b7  \u25cb done");
   const float cx = 250, cy = 290, R = D / 2.f, turn_in = win_item(0);
   if (wheel_tex) { // (it turns into its place as the window opens)
     const float s = 0.82f + 0.18f * turn_in;
@@ -295,32 +295,32 @@ static void draw_settings(void) {
   enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
-    {"Video volume", v3, "← → to change; past 100% it's made louder than the video itself"},
+    {"Video volume", v3, "↔ to change; past 100% it's made louder than the video itself"},
     {"Interface sounds", v4, "The Vita's own clicks and chimes"},
     {"Double tap in the full view", cfg.dbltap ? "Heart" : "Zoom", "Zooms in, or gives it a heart"},
-    {"Behind pictures", cfg.glow == 1 ? "Glow" : cfg.glow == 2 ? "Its colour" : cfg.glow == 3 ? "Its colour, fading" : "Black", "In the full view: black, the picture's colours glowing, or its main colour (\u2190\u2192)"},
+    {"Behind pictures", cfg.glow == 1 ? "Glow" : cfg.glow == 2 ? "Its colour" : cfg.glow == 3 ? "Its colour, fading" : "Black", "In the full view: black, the picture's colours glowing, or its main colour (\u2194)"},
     {"Google Drive", !drive_here() ? "" : cfg.dauto ? "Syncs by itself" : "Signed in", "Keep this vault in step with your PC's, both ways"},
     {"Wi-Fi transfer", "", "Send pictures and videos from a phone or PC on the same Wi-Fi"},
-    {"Lock with a PIN", !pin.on || decoy_session ? "Off" : pin.on_wake ? "On, and when it wakes" : "On, when it starts", pin.on ? "✕ a new PIN · ←→ when · □ turns it off" : "A PIN pad before anything shows"},
-    {"Decoy PIN", vd, pin.on ? "Another PIN that opens a harmless vault (←→ which, □ off)" : "Needs the PIN lock on"},
-    {"SELECT hides the app behind", cfg.hide ? "A calculator" : "A lock screen", cfg.hide ? "It calculates; SELECT again gets back (through the PIN pad, if there's a PIN), or your PIN and =" : "Date, clock and widgets; SELECT again comes back"},
-    {"Touch lock", TL_NAMES[cfg.tlock & 3], "Hold L and R for a second: touch and buttons do nothing (again to unlock)"},
+    {"Lock with a PIN", !pin.on || decoy_session ? "Off" : pin.on_wake ? "On, and when it wakes" : "On, when it starts", pin.on ? "✕ a new PIN · ↔ when · □ turns it off" : "A PIN pad before anything shows"},
+    {"Decoy PIN", vd, pin.on ? "Another PIN that opens a harmless vault (↔ which, □ off)" : "Needs the PIN lock on"},
+    {"Ⓔ hides the app behind", cfg.hide ? "A calculator" : "A lock screen", cfg.hide ? "It calculates; Ⓔ again gets back (through the PIN pad, if there's a PIN), or your PIN and =" : "Date, clock and widgets; Ⓔ again comes back"},
+    {"Touch lock", TL_NAMES[cfg.tlock & 3], "Hold Ⓛ and Ⓡ for a second: touch and buttons do nothing (again to unlock)"},
     {"Your stats", "", "What's here and how it's been looked at"},
     {"Clean up", "", "One at a time: swipe away what you don't want any more"},
     {"Health check", "", "What's wrong in the vault, and what can be put right"},
-    {"Theme", vtheme, "The accent colour (\u2190\u2192): the vault's own, ten more, or your own"},
-    {"Background", BGS[cfg.bgstyle].name, "\u2190\u2192: dark, black (OLED), midnight or plum"},
-    {"Sound pack", SND_NAMES[cfg.sndpack], "The interface sounds (\u2190\u2192, a sound plays to hear them)"},
-    {"Video conversion", vconv, cfg.conv ? "Big booru videos made 480p by a service for offline (your key; it sees the address) \u00b7 \u2190\u2192 Off or which \u00b7 \u2715 key \u00b7 \u25a1 remove" : "Off: \u2190\u2192 to turn it on (big booru videos made 480p by a service, for offline)"},
+    {"Theme", vtheme, "The accent colour (\u2194): the vault's own, ten more, or your own"},
+    {"Background", BGS[cfg.bgstyle].name, "\u2194: dark, black (OLED), midnight or plum"},
+    {"Sound pack", SND_NAMES[cfg.sndpack], "The interface sounds (\u2194, a sound plays to hear them)"},
+    {"Video conversion", vconv, cfg.conv ? "Big booru videos made 480p by a service for offline (your key; it sees the address) \u00b7 \u2194 Off or which \u00b7 \u2715 key \u00b7 \u25a1 remove" : "Off: \u2194 to turn it on (big booru videos made 480p by a service, for offline)"},
     {"Open another vault", "", "The vaults on the memory card"},
     {"Clear the thumbnail cache", "", "They're made again as you scroll"},
     {"Reading comics", cfg.cmode ? "Strip" : "Pages", "Pages or a strip, two pages side by side, portrait, page turns, direction, taps, the rear touchpad"},
-    {"Viewing pictures and videos", vview, "Fit, fill, original size or fit width (in the full view: \u2191 or the size button)"},
-    {"Text size", vtext, "\u2190\u2192: smaller or bigger, everywhere"},
+    {"Viewing pictures and videos", vview, "Fit, fill, original size or fit width (in the full view: \u21e7 or the size button)"},
+    {"Text size", vtext, "\u2194: smaller or bigger, everywhere"},
     {"Accent from the picture", cfg.accpic ? "On" : "Off", "The accent colour takes the picture's own, as you look through them"},
     {"Find duplicates", "", "The same picture more than once: one kept, the rest to the vault's trash"},
     {"Rear touchpad", vrear, "What each half of the back does: scroll, swipe, volume, zoom or nothing (\u2715 to choose)"},
-    {"Orientation", VOR_SHORT[cfg.iorient], cfg.iorient == VOR_AUTO ? "Tall pictures and videos upright, for the Vita held on its side; wide ones across" : cfg.iorient ? "All pictures and videos upright, for the Vita held on its side" : "All pictures and videos across \u00b7 \u2190\u2192: Auto (tall ones upright) or Portrait"},
+    {"Orientation", VOR_SHORT[cfg.iorient], cfg.iorient == VOR_AUTO ? "Tall pictures and videos upright, for the Vita held on its side; wide ones across" : cfg.iorient ? "All pictures and videos upright, for the Vita held on its side" : "All pictures and videos across \u00b7 \u2194: Auto (tall ones upright) or Portrait"},
     {"Decorations", cfg.nodecor ? "Off" : cfg.eco ? "Off \u00b7 saver" : "On", "The little anime girls by empty screens and in corners, in the accent's colour (tap one)"},
     {"Your tags when saving", cfg.notags ? "Off" : "On", "After a save: pick tags you've given before or type new ones (yours come first)"},
     {"Storage used", vstore, "What the app takes on the card \u00b7 \u2715 the Library, largest files first"},

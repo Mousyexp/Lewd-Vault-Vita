@@ -547,7 +547,7 @@ int main(void) {
       if (r == 1 && (ime_for == 12 || ime_for == 13)) {
         int ok = strlen(got) >= 4 && strlen(got) <= 6 && strspn(got, "0123456789") == strlen(got);
         if (!ok) { sfx_nope(); say("A PIN is 4 to 6 digits"); }
-        else { pin_set(got, ime_for == 13); sfx(SFX_DONE); say(ime_for == 12 ? "PIN lock on" : "Decoy PIN set: \u2190\u2192 on its row picks the vault it opens"); }
+        else { pin_set(got, ime_for == 13); sfx(SFX_DONE); say(ime_for == 12 ? "PIN lock on" : "Decoy PIN set: \u2194 on its row picks the vault it opens"); }
         memset(got, 0, sizeof got);
       }
       if (r == 1 && ime_for == 8 && got[0]) drive_key_typed(1, got);

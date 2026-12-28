@@ -498,6 +498,18 @@ int main(void) {
     CHECK(!strcmp(LV_SITES[before].base, "https://my.example") && !strcmp(LV_SITES[before].name, "My booru"), "its address, trimmed");
     lv_booru_url(&LV_SITES[before], "x", LV_R_ALL, LV_SORT_LATEST, 1, u, sizeof u);
     CHECK(!strncmp(u, "https://my.example/post.json?", 29), "its searches: %s", u);
+    // one taken out: the others stay themselves, also once another's added
+    CHECK(lv_booru_add_site("Second", BK_DANBOORU, "https://two.example") == 0 && lv_booru_add_site("Third", BK_E621, "https://three.example") == 0, "two more");
+    CHECK(lv_booru_remove_site(before) == 0 && LV_NSITES == before + 2, "the first taken out");
+    CHECK(lv_booru_add_site("Fourth", BK_GELBOORU, "https://four.example") == 0, "another in its room");
+    CHECK(!strcmp(LV_SITES[before].name, "Second") && !strcmp(LV_SITES[before].base, "https://two.example") && LV_SITES[before].kind == BK_DANBOORU, "the second, a place up: %s", LV_SITES[before].name);
+    CHECK(!strcmp(LV_SITES[before + 1].name, "Third") && !strcmp(LV_SITES[before + 1].base, "https://three.example") && LV_SITES[before + 1].kind == BK_E621, "the third: %s", LV_SITES[before + 1].name);
+    CHECK(!strcmp(LV_SITES[before + 2].name, "Fourth"), "the fourth: %s", LV_SITES[before + 2].name);
+    CHECK(lv_booru_remove_site(LV_NBUILTIN - 1) != 0 && lv_booru_remove_site(LV_NSITES) != 0 && lv_booru_remove_site(-1) != 0, "not one that's built in, nor one that isn't there");
+    int room = 0;
+    while (LV_NSITES < LV_MAX_SITES && lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") == 0) room++;
+    CHECK(lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") != 0 && LV_NSITES == LV_MAX_SITES, "full is said");
+    CHECK(LV_MAX_SITES - LV_NBUILTIN >= 15 && LV_MAX_SITES <= 64, "as much room for your own as there ever was (%d)", LV_MAX_SITES - LV_NBUILTIN);
     LV_NSITES = before;
   }
   // Top's spans and an account's key
