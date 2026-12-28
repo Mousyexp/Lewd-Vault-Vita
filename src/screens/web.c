@@ -2350,18 +2350,30 @@ static void tags_from_page(int k) {
   free(posts[k].tags); posts[k].tags = t;
   pthread_mutex_unlock(&wmx);
 }
-static void web_search(void);
+static void web_search(void), vb_open(int k), vb_open_grid(int k);
+static int src_failing(int tab, const char *name), vsource_short(int k), vsource_listed(int k), vsource_site(int k), nvsources(void);
+static const char *vsource_name(int k);
+static int wvgrid, sheet, kind_up(void);
 // "Taking long: try <next>?" with a countdown; ✕ or a tap switches now, it switches by itself at 0
 static void src_next_offer(int y) {
-  static unsigned shown_at; static int for_gen = -1;
+  static unsigned shown_at, was_at; static int for_gen = -1;
   if (for_gen != (int)wgen) { for_gen = (int)wgen; shown_at = now_at(); }
-  int vis[LV_MAX_SITES], nv = sites_visible(vis), at = 0;
-  for (int k = 0; k < nv; k++) if (vis[k] == cfg.site) at = k;
-  if (nv < 2) return;
-  int next = vis[(at + 1) % nv];
-  int left = 5 - (int)((frame_no - shown_at) / 60);
+  if (sheet != 0) shown_at += now_at() - was_at; // (a window's open over it: it waits)
+  was_at = now_at();
+  // (the next of the same kind: clips after clips, pictures after pictures; not one that didn't answer when they were checked, nor one whose key isn't there)
+  const int video = wvgrid >= 0, kind = video && vsource_short(wvgrid);
+  int vis[LV_MAX_SITES], nv = video ? nvsources() : sites_visible(vis), at = 0, next = -1;
+  for (int k = 0; k < nv; k++) if (video ? k == wvgrid : vis[k] == cfg.site) at = k;
+  for (int pass = 0; pass < 2 && next < 0; pass++) for (int j = 1; j < nv && next < 0; j++) {
+    const int k = (at + j) % nv, site = video ? vsource_site(k) : vis[k];
+    if (site < 0 || (video && (vsource_short(k) != kind || !vsource_listed(k) || site == cfg.site)) || (LV_SITES[site].needs_key && !wkeys[site][0])) continue;
+    if (!pass && src_failing(video, video ? vsource_name(k) : LV_SITES[site].name)) continue;
+    next = k;
+  }
+  if (next < 0) return;
+  int left = 5 - (int)((now_at() - shown_at) / 60);
   char l[120];
-  snprintf(l, sizeof l, "Try %s instead?  (%d)", LV_SITES[next].name, left < 0 ? 0 : left);
+  snprintf(l, sizeof l, "Try %s instead?  (%d)", video ? vsource_name(next) : LV_SITES[vis[next]].name, left < 0 ? 0 : left);
   int bw = text_w(16, l) + 48, bx = W / 2 - bw / 2;
   const float e = cv_out3(run(shown_at, 18));
   GROUP(0, 20 * (1 - e), (0.94f + 0.06f * e) * sink(key_of(1, bx, y), in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + bw && in.down_y >= y && in.down_y < y + 44), W / 2, y + 22, e);
@@ -2369,13 +2381,14 @@ static void src_next_offer(int y) {
   text_center(W / 2, y + 28, TEXT, 16, l);
   { SOFT(1); rrect(bx + 16, y + 38, (bw - 32) * run(shown_at, 300), 3, 1, ACC); } // (the countdown, filling)
   if (hit(bx, y, bw, 44) || (in.pressed & SCE_CTRL_CROSS) || left <= 0) {
-    in.pressed = 0; sfx(SFX_OPEN); cfg.site = next; for_gen = -1;
+    in.pressed = 0; sfx(SFX_OPEN); for_gen = -1;
+    if (video) { if (kind) vb_open(next); else vb_open_grid(next); return; }
+    cfg.site = vis[next];
     if (!LV_SITES[cfg.site].hot && cfg.wsort == LV_SORT_HOT) cfg.wsort = LV_SORT_LATEST;
     web_search();
   }
 }
-static int nvsources(void);
-static int wvgrid = -1; // (a short-video source shown as the Browser's own fast grid, its videos as cards: its index; -1 the photo Browser)
+static int wvgrid = -1; // (declared above. A short-video source shown as the Browser's own fast grid, its videos as cards: its index; -1 the photo Browser)
 // (the photo Browser's own search, site and order, kept aside while a video row's are in their place:
 //  back when the Browser is gone to on its own, never the row's category left in its search bar)
 static struct { char q[sizeof cfg.wquery]; int site, sort, span, on; } wq_stash;
@@ -3167,6 +3180,11 @@ static int source_chip(int x, int y, int h, int slot, const char *ic, const char
     icon_turned(mark, x + wide - 17, y + h / 2, on_off(key_of(24, 21, y), open) * 1.5708f, fg);
   }
   return w;
+}
+// (which kind the list on the screen is of, whatever way it was come to: 0 pictures, 1 clips, 3 episodes)
+static int kind_up(void) {
+  if (wvgrid >= 0) return vsource_short(wvgrid) ? 1 : 3;
+  return cfg.site >= 0 && cfg.site < LV_NSITES && LV_SITES[cfg.site].hidden ? (lv_site_episodes(&LV_SITES[cfg.site]) ? 3 : 1) : 0;
 }
 static void sites_open(int tab, int from) { // (on the source that's up; from: the videos' or the comics' page: it stays, behind the window)
   sfx(SFX_OPEN);
@@ -4323,7 +4341,7 @@ static void draw_web(void) {
   int ws;
   ws = 6 + 36 + 10 + text_w(17, site) + 30; if (ws > 236) ws = 236; // (logo, name, chevron; a long name fades)
   ws = source_chip(10, hy + 9, 46, chip_slot, chip_ic, site, ws, ACC, RGBA(20, 12, 16, 255));
-  if (!sheet_open && hit(10, hy + 8, ws, 48)) sites_open(wvgrid >= 0, 0);
+  if (!sheet_open && hit(10, hy + 8, ws, 48)) sites_open(kind_up(), 0);
   // filter, sort and the light on the right
   char filt[40];
   int nr = 0;
@@ -4345,7 +4363,7 @@ static void draw_web(void) {
   rx -= head_button(rx, "sliders", filt, nr == 4 ? SURF2 : with_alpha(ACC, 110), &hb) + 8;
   if (!sheet_open && (hb || (in.pressed & SCE_CTRL_SQUARE))) { sfx(SFX_OPEN); head_pop("sliders"); sheet = SH_FILTER; sheet_sel = 0; in.pressed &= ~SCE_CTRL_SQUARE; in.tap = 0; } // (the tap that opened it isn't also a tap outside it: that closed it at once)
   int kx = 10 + ws + 8;
-  { const Input keep = in; if (sheet_open) in_none(); kx += kind_buttons(kx, hy + 10, wvgrid < 0 ? 0 : vsource_short(wvgrid) ? 1 : 2) + 8; if (sheet_open) in = keep; }
+  { const Input keep = in; if (sheet_open) in_none(); kx += kind_buttons(kx, hy + 10, kind_up() == 3 ? 2 : kind_up()) + 8; if (sheet_open) in = keep; }
   // the search field: the room between, less a round ✕ while something's typed
   int qshow = cfg.wquery[0] && !wq_hidden;
   const float qcl = follow(key_of(24, 9, 9), qshow);
@@ -4390,7 +4408,7 @@ static void draw_web(void) {
     }
     if ((in.pressed & SCE_CTRL_CROSS) && nposts) { sfx(SFX_SELECT); web_view(wsel, S_WEB); return; }
     if (in.pressed & SCE_CTRL_CIRCLE) { sfx(SFX_TAB); screen = S_SHOW; plan_sel = 0; }
-    if (in.pressed & SCE_CTRL_START) sites_open(wvgrid >= 0, 0);
+    if (in.pressed & SCE_CTRL_START) sites_open(kind_up(), 0);
   }
   { // (the sources window open: a tap anywhere is the window's first (outside it closes it), never the bar's)
     int keep_tap = in.tap; if (sheet == SH_SITES) in.tap = 0;

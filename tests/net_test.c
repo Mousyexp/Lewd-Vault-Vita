@@ -27,11 +27,11 @@ int sceNetInit(SceNetInitParam *p) { return 0; }
 int sceNetCtlInit(void) { return 0; }
 int sceNetCtlInetGetState(int *st) { *st = online ? SCE_NETCTL_STATE_CONNECTED : 0; return 0; }
 int sceNetCtlInetGetInfo(int code, SceNetCtlInfo *i) { i->rssi_percentage = 71; return code == SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE ? 0 : -1; }
-SceUID sceIoOpen(const char *path, int flags, int mode) { return -1; } // (no certificates: plain HTTP here)
-int sceIoClose(SceUID f) { return 0; }
-int sceIoRead(SceUID f, void *b, SceSize n) { return -1; }
+SceUID sceIoOpen(const char *path, int flags, int mode) { return open(path, O_RDONLY); } // (no certificates but t_elsewhere's: plain HTTP here)
+int sceIoClose(SceUID f) { return close(f); }
+int sceIoRead(SceUID f, void *b, SceSize n) { return (int)read(f, b, n); }
 int sceIoPread(SceUID f, void *b, SceSize n, SceOff at) { return (int)pread(f, b, n, (off_t)at); }
-SceOff sceIoLseek(SceUID f, SceOff at, int whence) { return -1; }
+SceOff sceIoLseek(SceUID f, SceOff at, int whence) { return lseek(f, at, whence); }
 
 static char base[100], dir_of[200], path[300];
 static int bad;
@@ -349,6 +349,55 @@ static void t_said(void) { // (a search that's sent, "...#lv-json:{...}"; and a 
   lv_http_set_bearer(NULL, NULL);
   CHECK(!bearer_to("https://api.a.test/v2/x", say, sizeof say), "still said");
 }
+static int looked(const char *name) { // (how often its address was asked for over https)
+  char u[300];
+  uint8_t *b = NULL;
+  size_t n = 0;
+  snprintf(u, sizeof u, "%s/looked/0/%s", base, name);
+  const int k = lv_http_get(h, u, &b, &n, 100, NULL, NULL, NULL) == 200 && b ? atoi((char *)b) : -1;
+  free(b);
+  return k;
+}
+static int from_host(const char *how, const char *host, const char *what, const char **err) {
+  char u[300];
+  uint8_t *b = NULL;
+  size_t n = 0;
+  snprintf(u, sizeof u, "%s://%s%s/plain/70000/%s", how, host, strrchr(base, ':'), what);
+  const int st = lv_http_get(h, u, &b, &n, 1 << 20, NULL, NULL, err);
+  CHECK(st != 200 || (n == 70000 && right(b, 0, 70000)), "%s: %u bytes", u, (unsigned)n);
+  free(b);
+  return st;
+}
+static void t_elsewhere(void) { // (a host the network's name server doesn't know: its address from elsewhere, over https; its certificate checked as ever)
+  uint8_t *b = NULL;
+  size_t n = 0;
+  char u[300];
+  static char pem[640], dns[2][300];
+  const char *err = "";
+  setenv("no_proxy", "*", 1);
+  snprintf(u, sizeof u, "%s/cert/0/x", base);
+  CHECK(lv_http_get(h, u, &b, &n, 8000, NULL, NULL, NULL) == 200 && b && n > 100, "no certificate");
+  snprintf(pem, sizeof pem, "%s/ca.pem", dir_of);
+  FILE *f = fopen(pem, "wb");
+  if (f && b) { fwrite(b, 1, n, f); fclose(f); }
+  free(b);
+  snprintf(cafile, sizeof cafile, "%s", pem);
+  ca_tried = 0;
+  snprintf(dns[0], sizeof dns[0], "https://127.0.0.1%s/dns-query", strrchr(base, ':'));
+  snprintf(dns[1], sizeof dns[1], "https://127.0.0.1:1/dns-query");
+  outside[0] = dns[1]; outside[1] = dns[0]; // (the first doesn't answer: the second does)
+  CHECK(from_host("http", "far.test", "a", &err) == 200 && looked("far.test") >= 1, "%s", err);
+  CHECK(out_by("http://far.test:1") == 0 && out_by((snprintf(u, sizeof u, "http://far.test%s/x", strrchr(base, ':')), u)) == 2, "not kept: %d", out_by(u));
+  CHECK(from_host("http", "far.test", "b", &err) == 200, "%s", err);
+  outside[0] = dns[0];
+  CHECK(from_host("https", "far.test", "c", &err) == 200, "over https: %s", err);
+  // (a certificate that isn't its own: never taken, wherever its address is from)
+  CHECK(from_host("https", "wrong.test", "d", &err) == -1 && looked("wrong.test") == 1 && !strstr(err, "found"), "%s", err);
+  // (one that's nowhere: said so, and not asked for again for a while)
+  CHECK(from_host("http", "gone.test", "e", &err) == -1 && !strcmp(err, "gone.test can't be found: it's gone, or this network blocks it"), "%s", err);
+  const int k = looked("gone.test");
+  CHECK(k >= 1 && from_host("http", "gone.test", "f", &err) == -1 && looked("gone.test") == k, "%d, then %d", k, looked("gone.test"));
+}
 static void t_cancel(void) {
   pthread_t t;
   pthread_create(&t, NULL, cancel_soon, NULL);
@@ -362,7 +411,7 @@ static void t_cancel(void) {
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {
     {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"counted", t_counted}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
-    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"said", t_said}, {"cancel", t_cancel}};
+    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"said", t_said}, {"elsewhere", t_elsewhere}, {"cancel", t_cancel}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

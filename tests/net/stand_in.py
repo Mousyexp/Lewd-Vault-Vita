@@ -3,9 +3,10 @@
 # Every file is /WHAT/N/NAME: N bytes, each worked out from its place, so a wrong or missing one shows.
 # NAME counts the requests for that file (each test has its own). /sent/0/PATH says how many bytes of it went out,
 # /opened/0/ how many connections there have been.
-import select, socketserver, sys, threading, time
+import os, select, shutil, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
 
 asked, sent, going, opened, lock = {}, {}, {}, [0], threading.Lock()
+looked, tls, tls_lock = {}, {}, threading.Lock()  # (the names asked for over https; its own certificate, made when first wanted)
 BLOCK = bytes((i * 167 + (i >> 8) * 31 + 7) & 255 for i in range(65536))
 
 
@@ -19,7 +20,41 @@ def piece(a, b):  # (bytes a to b, b not counted in: a block's every byte shifte
     return bytes(out)
 
 
+def certificate():
+    with tls_lock:
+        if not tls:
+            d = tempfile.mkdtemp()
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2", "-subj", "/CN=stand in", "-addext",
+                            "subjectAltName=IP:127.0.0.1,DNS:far.test", "-keyout", d + "/key", "-out", d + "/pem"], check=True, capture_output=True)
+            tls["pem"] = open(d + "/pem", "rb").read()
+            tls["ctx"] = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls["ctx"].load_cert_chain(d + "/pem", d + "/key")
+            shutil.rmtree(d)
+    return tls
+
+
+def named(q):  # (a question about a name over https, RFC 8484: every .test but one is here)
+    at, words = 12, []
+    while q[at]:
+        words.append(q[at + 1:at + 1 + q[at]].decode())
+        at += 1 + q[at]
+    name = ".".join(words)
+    with lock:
+        looked[name] = looked.get(name, 0) + 1
+    is_a, there = q[at + 1:at + 3] == b"\0\1", name != "gone.test"
+    out = q[:2] + (b"\x81\x80" if there else b"\x81\x83") + b"\0\1\0" + (b"\1" if there and is_a else b"\0") + b"\0\0\0\0" + q[12:at + 5]
+    return out + (b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x7f\0\0\1" if there and is_a else b"")
+
+
 class Site(socketserver.StreamRequestHandler):
+    def setup(self):
+        try:
+            if self.request.recv(1, socket.MSG_PEEK) == b"\x16":  # (https, on the same port)
+                self.request = certificate()["ctx"].wrap_socket(self.request, server_side=True)
+        except OSError:
+            pass
+        super().setup()
+
     def handle(self):
         with lock:
             opened[0] += 1
@@ -50,6 +85,16 @@ class Site(socketserver.StreamRequestHandler):
             return False
         if path.startswith("/sent/0/") or path.startswith("/opened/0/"):
             s = b"%d" % (sent.get(path[7:], 0) if path[1] == "s" else opened[0])
+            self.head(200, "Content-Length: %d" % len(s))
+            self.wfile.write(s)
+            return True
+        if path == "/dns-query":
+            s = named(self.rfile.read(int(hd.get("content-length", 0))))
+            self.head(200, "Content-Type: application/dns-message", "Content-Length: %d" % len(s))
+            self.wfile.write(s)
+            return True
+        if path.startswith("/cert/0/") or path.startswith("/looked/0/"):
+            s = certificate()["pem"] if path[1] == "c" else b"%d" % looked.get(path[10:], 0)
             self.head(200, "Content-Length: %d" % len(s))
             self.wfile.write(s)
             return True

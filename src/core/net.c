@@ -747,6 +747,8 @@ typedef struct {
   Piece piece;
   size_t n0;                   // (how much of it there was before)
   int fresh, heard, again;     // (it connected anew for this; the answer's begun; it's been asked for a second time)
+  int asked_out, first;        // (its host's address asked for elsewhere, `outside` below: 1 and 2 whom; what went wrong before that,)
+  char first_why[160];         // (and that in words)
   int done, held;              // (held: nothing more is to come for now, lv_many_hold)
   CURLcode r;
   uint64_t begun, moved, seen; // (when it was asked for; when anything last came or went, and how much had by then)
@@ -851,6 +853,32 @@ static int bearer_to(const char *url, char *out, size_t cap) {
   if (l && !strncmp(url + 8, bearer.host, l) && url[8 + l] == '/') is = snprintf(out, cap, "%s", bearer.say) < (int)cap;
   pthread_mutex_unlock(&bearer_mx);
   return is;
+}
+
+// A host whose address the network's own name server doesn't give: it's slow with sites few people ask for (the Vita asks it
+// once and that's that), or it won't say, or says somewhere else, as some providers do with sites like these (then a certificate
+// that isn't the site's comes back). Its address is asked for once more over https, from Cloudflare or else Google, as browsers
+// do; which hosts needed that is kept, and so is for which it was no help, for five minutes. The site's certificate is
+// checked as ever
+static const char *outside[2] = {"https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"};
+enum { OUT_HOSTS = 24 };
+static struct { uint32_t host; int by; uint64_t at; } out_to[OUT_HOSTS]; // (by: whom to ask, 1 or 2; -1: no use asking)
+static pthread_mutex_t out_mx = PTHREAD_MUTEX_INITIALIZER;
+static int out_by(const char *url) {
+  const uint32_t host = host_of(url);
+  int by = 0;
+  pthread_mutex_lock(&out_mx);
+  for (int k = 0; k < OUT_HOSTS; k++) if (out_to[k].host == host && (out_to[k].by > 0 || sceKernelGetProcessTimeWide() - out_to[k].at < 300000000ull)) by = out_to[k].by;
+  pthread_mutex_unlock(&out_mx);
+  return by;
+}
+static void out_note(const char *url, int by) {
+  const uint32_t host = host_of(url);
+  int at = 0;
+  pthread_mutex_lock(&out_mx);
+  for (int k = 0; k < OUT_HOSTS; k++) { if (out_to[k].host == host) { at = k; break; } if (out_to[k].at < out_to[at].at) at = k; }
+  out_to[at].host = host; out_to[at].by = by; out_to[at].at = sceKernelGetProcessTimeWide();
+  pthread_mutex_unlock(&out_mx);
 }
 
 // Asked for: what it's to be like, and on its way with whatever else is on that lane (its handle k). 0, or
@@ -965,6 +993,8 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
     curl_easy_setopt(c, CURLOPT_HTTPHEADER, a->hl);
     if (rq->location && rq->location_cap) { rq->location[0] = 0; curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L); }
   }
+  const int by = proxy[0] ? 0 : out_by(url);
+  if (by > 0) { curl_easy_setopt(c, CURLOPT_DOH_URL, outside[by - 1]); a->asked_out = by; }
   a->begun = a->moved = sceKernelGetProcessTimeWide();
   uint64_t used = lane_to(l, host_of(url));
   a->idle = used ? a->begun - used + 1 : 0;
@@ -998,7 +1028,15 @@ static int ask_over(Ask *a) {
   Sink *s = a->s;
   CURLcode r = a->r;
   int plain = 0;
-  if (r == CURLE_BAD_CONTENT_ENCODING && !no_compress) { no_compress = plain = 1; s->n = a->n0; if (s->f) fseeko(s->f, (off_t)s->n, SEEK_SET); }
+  // (no such host, or somebody else there: its address from elsewhere)
+  const int lost = r == CURLE_COULDNT_RESOLVE_HOST, wrong = r == CURLE_PEER_FAILED_VERIFICATION || r == CURLE_COULDNT_CONNECT || r == CURLE_SSL_CONNECT_ERROR;
+  if ((lost || (wrong && !a->asked_out && (r == CURLE_PEER_FAILED_VERIFICATION || a->again))) && a->asked_out < 2 && !proxy[0] && !s->came && s->n == a->n0 && !(s->cancel && *s->cancel) && lv_net_online() &&
+      (a->asked_out || out_by(a->url) >= 0)) {
+    LOG("net: %.60s: %s; its address asked for from %s\n", a->url, a->why[0] ? a->why : curl_easy_strerror(r), outside[a->asked_out]);
+    if (!a->asked_out) { a->first = (int)r; snprintf(a->first_why, sizeof a->first_why, "%s", a->why); }
+    curl_easy_setopt(a->c, CURLOPT_DOH_URL, outside[a->asked_out++]);
+    curl_easy_setopt(a->c, CURLOPT_DNS_CACHE_TIMEOUT, 0L);
+  } else if (r == CURLE_BAD_CONTENT_ENCODING && !no_compress) { no_compress = plain = 1; s->n = a->n0; if (s->f) fseeko(s->f, (off_t)s->n, SEEK_SET); }
   else if (a->again || !ask_gets(a) || s->n != a->n0 || (s->cancel && *s->cancel) || !lv_net_online() ||
            !(r == CURLE_RECV_ERROR || r == CURLE_SEND_ERROR || r == CURLE_GOT_NOTHING || r == CURLE_SSL_CONNECT_ERROR || r == CURLE_PARTIAL_FILE || r == CURLE_COULDNT_CONNECT)) return 1;
   s->begun = 0; s->all = 0; s->at = -1; s->skip = 0; s->came = 0;
@@ -1030,6 +1068,11 @@ static int ask_end(Ask *a) {
   curl_off_t wait = 0;
   if (busy((int)status) && curl_easy_getinfo(c, CURLINFO_RETRY_AFTER, &wait) == CURLE_OK) s->wait = (int)(wait > 3600 ? 3600 : wait);
   if (r == CURLE_HTTP_RETURNED_ERROR && status >= 400) r = CURLE_OK; // (the site's answer, said below)
+  if (a->asked_out && !(s->cancel && *s->cancel)) { // (its address asked for elsewhere: was that any use?)
+    if (r == CURLE_OK) out_note(a->url, a->asked_out);
+    else if (lv_net_online() && (a->first || r == CURLE_COULDNT_RESOLVE_HOST)) out_note(a->url, a->first ? -1 : 0);
+    if (r == CURLE_COULDNT_RESOLVE_HOST && a->first && a->first != (int)r) { r = (CURLcode)a->first; snprintf(a->why, sizeof a->why, "%s", a->first_why); }
+  }
   if (r == CURLE_OK) {
     char *went = NULL;
     lane_note(a->l, a->url);
@@ -1046,6 +1089,13 @@ static int ask_end(Ask *a) {
     snprintf(host, sizeof host, "%s", hp ? hp + 3 : a->url);
     host[strcspn(host, "/?")] = 0;
     LOG("net fail %s: %d %s\n", host, (int)r, a->why);
+  }
+  if (r == CURLE_COULDNT_RESOLVE_HOST) { // (curl's words are for who knows what resolving is)
+    char host[120];
+    const char *hp = strstr(a->url, "://");
+    snprintf(host, sizeof host, "%s", hp ? hp + 3 : a->url);
+    host[strcspn(host, "/?:")] = 0;
+    snprintf(a->why, sizeof a->why, "%s can't be found: it's gone, or this network blocks it", host);
   }
   // (a certificate "not yet valid" or "expired" everywhere is usually the Vita's own clock: it's
   //  said so, and the check stays on)
