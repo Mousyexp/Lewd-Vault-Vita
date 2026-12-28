@@ -3387,7 +3387,8 @@ static void draw_sites_sheet(void) {
       tile_label(x + 8, y + 8, LV_MK_NAME[msource_kind(src)], KC[msource_kind(src)], TEXT);
     }
     if (!vt && !add && site >= 0 && !lv_site_is_booru(&LV_SITES[site])) tile_label(x + 8, y + 8, "IMAGE SITE", RGBA(70, 150, 220, 220), TEXT);
-    if (!vt && !add && site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0]) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
+    const int its = add ? -1 : !vt ? site : vt == 1 && !vsrc_is_added(src) ? vsource_site(src) : -1;
+    if (its >= 0 && LV_SITES[its].needs_key && !wkeys[its][0]) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
     if (blocked) tile_label(x + 8, y + 8, "locked", RGBA(0, 0, 0, 170), DIM);
     // (a source that didn't answer when checked: grey; one being asked: a small spinner)
     const int st = add ? 0 : src_state(vt, name);
