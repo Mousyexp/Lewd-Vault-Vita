@@ -682,6 +682,27 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
   return 1;
 }
 static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm};
+// (a banner's memory, kept for the next one: taking a megabyte and a half anew each time cost the page's first frames)
+static struct { vita2d_texture *t; unsigned at; } ep_spare[3];
+static void banner_let(vita2d_texture *t) {
+  if (!t) return;
+  for (int k = 0; k < COUNT(ep_spare); k++) if (!ep_spare[k].t) { ep_spare[k].t = t; ep_spare[k].at = drawn_no; return; }
+  release_tex(t);
+}
+static vita2d_texture *banner_tex(int w, int h) {
+  for (int k = 0; k < COUNT(ep_spare); k++) {
+    vita2d_texture *t = ep_spare[k].t;
+    if (!t || drawn_no - ep_spare[k].at < 4 || (int)vita2d_texture_get_width(t) != w || (int)vita2d_texture_get_height(t) != h) continue; // (the GPU may still be reading it)
+    ep_spare[k].t = NULL;
+    return t;
+  }
+  return tex_raw(w, h);
+}
+static void banners_ready(void) { // (from the Browser, nothing going on there: one at a time, unless the page has some)
+  int has = 0;
+  for (int k = 0; k < EPICS; k++) has += epics[k].t != NULL;
+  for (int k = 0; k < COUNT(ep_spare) && has < COUNT(ep_spare); k++, has++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return; }
+}
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
 static EPic *epic(const char *url, int size, int made, int ask) {
   if (!url || !url[0]) return NULL;
@@ -697,7 +718,7 @@ static EPic *epic(const char *url, int size, int made, int ask) {
       if (q->st != 4 && drawn_no - q->used > 4 && (!e || q->used < e->used)) e = q;
     }
     char *u = e ? strdup(url) : NULL;
-    if (u) { tray_let(&ep_tray, e->ref); release_tex(e->t); free(e->url); *e = (EPic){.url = u, .key = key, .size = (signed char)size, .made = (signed char)made}; }
+    if (u) { tray_let(&ep_tray, e->ref); banner_let(e->t); free(e->url); *e = (EPic){.url = u, .key = key, .size = (signed char)size, .made = (signed char)made}; }
     pthread_mutex_unlock(&epmx);
     if (!u) return NULL;
   }
@@ -718,16 +739,16 @@ static Pic *epic_pic(EPic *e) { return e ? tray_find(&ep_tray, e->ref) : NULL; }
 static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
 static struct { Stage s; int at; unsigned key; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. all: the pictures' memory given back)
-  for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || drawn_no - epics[k].used > 240)) { release_tex(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
+  for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || drawn_no - epics[k].used > 240)) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
   if (all && ep_in.s.t) { if (epics[ep_in.at].key == ep_in.key) epics[ep_in.at].st = 0; stage_drop(&ep_in.s); }
-  if (all) tray_release(&ep_tray);
+  if (all) { tray_release(&ep_tray); for (int k = 0; k < COUNT(ep_spare); k++) { release_tex(ep_spare[k].t); ep_spare[k].t = NULL; } }
 }
 static int poster_odd(const char *url); // (not upright, or not to be had: 1, another one's looked for)
 static void epics_take(void) { // (those that came: a big one or three small a frame)
   if (ep_in.s.t) {
     vita2d_texture *t = stage_step(&ep_in.s, sceKernelGetProcessTimeWide(), 1500);
     EPic *e = &epics[ep_in.at];
-    if (t && e->key == ep_in.key && e->st == 4) { release_tex(e->t); e->t = t; e->at = now_at(); e->st = 2; } else release_tex(t);
+    if (t && e->key == ep_in.key && e->st == 4) { banner_let(e->t); e->t = t; e->at = now_at(); e->st = 2; } else banner_let(t);
   }
   if (!nep_got || !lock_now(&epmx)) return;
   int n = 0, banner = ep_in.s.t != NULL; size_t px = 0;
@@ -748,7 +769,7 @@ static void epics_take(void) { // (those that came: a big one or three small a f
       e->held = 0;
       if (g[k].flat && !e->made && (e->size == EP_POSTER || e->size == EP_TALL) && poster_odd(e->url)) { e->held = 1; e->at = now_at() + 90; }
       if (!g[k].px.rgba) { e->st = 3; e->failed = frame_no; }
-      else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, tex_raw(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; } else { e->st = 3; e->failed = frame_no; } }
+      else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, banner_tex(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; } else { e->st = 3; e->failed = frame_no; } }
       else { e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
     }
     free(g[k].px.rgba);
