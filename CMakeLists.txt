@@ -231,5 +231,12 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/blacked.png sites/blacked.png
   FILE sites/drunkenpumken.png sites/drunkenpumken.png
   FILE sites/comicporn.png sites/comicporn.png
+  FILE sites/animesex.png sites/animesex.png
+  FILE sites/debrid.png sites/debrid.png
+  FILE sites/hentaiplay.png sites/hentaiplay.png
+  FILE sites/hentaiprn.png sites/hentaiprn.png
+  FILE sites/hentaisea.png sites/hentaisea.png
+  FILE sites/hentaiuncensored.png sites/hentaiuncensored.png
+  FILE sites/rule34s.png sites/rule34s.png
   FILE sites/add.png sites/add.png
 )

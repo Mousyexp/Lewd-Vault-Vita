@@ -12,6 +12,10 @@ fixtures=tests/fixtures
 if grep -rlE '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com|GOCSPX-[A-Za-z0-9_-]{20,}|LV_GOOGLE_TV' AGENTS.md README.md CMakeLists.txt .github src tools docs tests --exclude=run.sh; then
   echo "A Google key, or a way for one to get into a build: see the files above"; exit 1
 fi
+# Every site's icon is in the package (they're listed there one by one)
+for f in sites/*.png ui/*.png decor/*.png; do
+  [ ! -f "$f" ] || grep -q "FILE $f " CMakeLists.txt || { echo "Not in the package (CMakeLists.txt): $f"; exit 1; }
+done
 # build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME
 build() {
   name=$1; shift
