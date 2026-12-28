@@ -148,10 +148,10 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 }
 // (as it was saved; those new since then after them, off. The first time: SHOWS_FIRST's order. The comics': the sites with
 //  whole series in chapters, then a few with galleries)
-typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue's episodes, of 100, on 240 of its shows in December 2026; 0: not known)
+typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue's episodes, of 100, on 211 of its shows in December 2026; 0: not known)
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
-  {"Hentai Moon", 1, 46}, {"HentaiSea", 1, 36}, {"MioHentai", 1, 52}, {"Hentai Uncensored", 1, 13}, {"HentaiWorld", 1, 16}, {"Hentaigasm", 1, 22}, {"HentaiPlay", 1, 38}, {"HentaiMama", 1, 42}, {"AnimeSex", 1, 0},
-  {"HentaiOcean", 0, 12}, {"HentaiCity", 0, 20}, {"HentaiPRN", 0, 18}, {"HentaiCloud", 0, 8}},
+  {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
+  {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}}, // (AnimeSex answered with a page that checks the browser half the time)
   COMICS_FIRST[] = {{"MangaDistrict", 1}, {"Manga18fx", 1}, {"Manhwa18", 1}, {"MangaDex", 1}, {"ManhwaDen", 1}, {"HentaiZap", 1}, {"E-Hentai", 1}, {"Multporn", 1}};
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
 static int es_has(const char *name) { for (int k = 0; k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].has; return 0; }

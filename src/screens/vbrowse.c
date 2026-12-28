@@ -163,8 +163,8 @@ static int vsource_short(int k) {
 static int vsource_listed(int k) { const int s = vsource_site(k); return !vsource_blocked(k) && (s < 0 || LV_SITES[s].kind != BK_DEBRID); }
 // Its account's key, typed in; none: it's taken out
 static void ep_debrid_on(void); // (episodes.c)
-static void debrid_key_ask(void) { if (!ime_open) { sfx(SFX_OPEN); ime_start(26, "Your TorBox or Real-Debrid API key", "", 0); } }
 static int debrid_site(void) { static int at = -1; if (at < 0) for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) at = k; return at; }
+static void debrid_key_ask(void) { if (!ime_open) { sfx(SFX_OPEN); ime_start(26, debrid_site() >= 0 && wkeys[debrid_site()][0] ? "A new API key (left empty, the one you have is removed)" : "Your TorBox or Real-Debrid API key", "", 0); } }
 static void debrid_key_set(const char *got) {
   char key[100]; size_t n = 0;
   for (; *got && n + 1 < sizeof key; got++) if (isalnum((unsigned char)*got) || *got == '-') key[n++] = *got;
