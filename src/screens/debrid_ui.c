@@ -269,6 +269,6 @@ static void debrid_setup(float x, float y, float w, unsigned since, int dir, int
   if (*at >= 0 && (in.pressed & SCE_CTRL_CROSS)) act = *at;
   in.pressed &= ~way;
   if (act < 0) return;
-  in.tap = 0; in.pressed = 0;
+  in.tap = 0; in.pressed = 0; *at = -1; // (back with a key, ✕ is the window's own again: on to the next step)
   if (!act) debrid_key_ask(); else debrid_phone();
 }

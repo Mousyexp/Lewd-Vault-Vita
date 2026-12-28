@@ -96,6 +96,13 @@ static void bs_chosen(void) { // (one of the pills: that's the main one, whateve
 }
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
+  { // (back from another screen, where a key was sent from a phone: once the Browser's there again, so it's that behind the window)
+    static unsigned seen, back_at;
+    if (bs_open_at && drawn_no - seen > 3) back_at = now_at();
+    seen = drawn_no;
+    if (!bs_open_at) back_at = 0;
+    if (back_at && run(back_at, 26) < 1) { live(); return; }
+  }
   bs_start();
   enum { ww = 640, wh = BS_H, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
   WINDOW(122, GO_DOWN, wx, wy, ww, wh);
