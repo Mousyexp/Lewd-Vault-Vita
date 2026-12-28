@@ -61,7 +61,18 @@ static void bs_start(void) {
   { int m = cm_main_src(); bs_sel[BS_COMIC] = m >= 0 ? m : mg.src; }
   bs_sel[BS_SORT] = cfg.wsort;
 }
+// The best order asked for here has come, on whichever step the window is by now: its main one's the chosen one
+static void bs_best(void) {
+  for (int c = 0; c < 2; c++) {
+    const int step = c ? BS_COMIC : BS_EP;
+    if (!(bs_asked >> step & 1) || best.said[c] <= 0 || best.want >> c & 1) continue;
+    bs_asked &= ~(1 << step); bs_mine &= ~(1 << step);
+    const int p = c ? cm_main_src() : ep_main_src();
+    if (p >= 0) bs_sel[step] = p;
+  }
+}
 static void bs_finish(void) {
+  bs_best();
   int site = bs_sel[BS_PIC];
   snprintf(cfg.bclip, sizeof cfg.bclip, "%s", bs_sel[BS_CLIP] >= 0 ? vsource_name(bs_sel[BS_CLIP]) : "");
   snprintf(cfg.bep, sizeof cfg.bep, "%s", bs_sel[BS_EP] >= 0 ? vsource_name(bs_sel[BS_EP]) : "");
@@ -104,6 +115,7 @@ static void draw_browser_setup(void) {
     if (back_at && run(back_at, 26) < 1) { live(); return; }
   }
   bs_start();
+  bs_best();
   enum { ww = 640, wh = BS_H, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
   WINDOW(122, GO_DOWN, wx, wy, ww, wh);
   popup_backdrop(110, win_up);
@@ -147,7 +159,6 @@ static void draw_browser_setup(void) {
     char l[160]; float far;
     const int r = best_told(comics, l, sizeof l, &far), cx = wx + 24, cy = ty + 40, cw = ww - 48, ch = 58;
     const float d = cv_out3(run(bs_step_at, 16)), part = follow(key_of(46, 60 + comics, 6), far), set = on_off(key_of(46, 60 + comics, 7), r == 2);
-    if (r == 2 && bs_asked >> bs_step & 1) { bs_asked &= ~(1 << bs_step); bs_mine &= ~(1 << bs_step); const int p = comics ? cm_main_src() : ep_main_src(); if (p >= 0) bs_sel[bs_step] = p; } // (it's here: its main one's the chosen one)
     GROUP((1 - d) * 70 * (bs_dir < 0 ? -1 : 1), 0, sink(key_of(46, 60 + comics, 5), touch_on(cx, cy, cw, ch)), cx + cw / 2, cy + ch / 2, d);
     rrect_round(cx, cy, cw, ch, 18, with_alpha(ACC, bs_up == 0 ? 120 : 76));
     sheen(cx, cy, cw, ch, 18, 0, 0.5f, 26);
