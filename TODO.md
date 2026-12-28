@@ -56,6 +56,11 @@ Commits since `main`, oldest first:
     its card is chosen, on the first frame when that's been looked at for some seconds. A show it has: on the first frame.
 23. A 4K video in the vault had the Library's previews made over and over again, none ever there (`loops_short` in
     `src/app/loops.c`, `lv_big_spare` in `src/media/bigmem.c`).
+24. After the owner's first days with it on a real Vita: 2x and 4x smooth, loop on or off under the bar, the D-pad's ten seconds with a bar that
+    doesn't jitter, a Library video that goes on after a sleep, the LiveArea's heart up. Previews that go on softly, show all of an upright video
+    and are made as it's saved (`src/app/loops.c`); sharper files and conversions. Episodes and Comics open without a missed screen (`cat_make`);
+    no page at thirty a second while nobody touches it. The save's page by D-pad and stick. Clean up anew (`src/screens/clean.c`).
+25. Wide pictures for most new episodes and comics (`pics_main` in `src/screens/shows.c`, `LV_WIDE_OF`), Hentai Moon's old uploads last (`lv_old_moon`).
 
 ## To do, in this order
 
@@ -92,7 +97,7 @@ Commits since `main`, oldest first:
 - **Episodes' stills**: hstream.moe has them for about a quarter of all episodes, the sources for most others; about 5 % have only a poster (39 % before).
   An episode that's only there at 1080p may take up to ten seconds longer to start: a smaller one is looked for first.
 - **How large the sources' videos are** (December 2026, by the headers of 6 shows each): Hentai Moon and HentaiMama 480p, Hentaigasm and MioHentai 720p,
-  HentaiWorld 480p or 720p, HentaiCity and HentaiCloud 360p to 480p, HentaiPlay 400p to 576p; HentaiSea 360p to 1080p, Hentai Uncensored 480p to 1080p,
+  HentaiWorld 480p or 720p, HentaiCity 720p since its larger file is asked for, HentaiCloud 360p to 480p, HentaiPlay 400p to 576p; HentaiSea 360p to 1080p, Hentai Uncensored 480p to 1080p,
   HentaiPRN 408p to 1080p, HentaiOcean mostly 1080p. AnimeSex says 1080p; it couldn't be measured (its browser check).
 - **Previews 10x faster: reached for scrolling, not for the first page.** Measured in the emulator on a made-up site
   (20 Mbit/s, 0.12 s an answer), against commit f5321e8, two or three runs each. Scrolling down three pages: all 27 cards

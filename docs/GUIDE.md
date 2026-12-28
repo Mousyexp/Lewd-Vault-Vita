@@ -78,7 +78,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
 | Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
 | A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ heart; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
-| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s in the Browser, the next in the Library; ↑ 2× / 4× (no sound); ↓ A-B loop (A, B, off); L/R next |
+| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R next |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
 | Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
@@ -259,8 +259,9 @@ the Browser, and a swipe across it moves through the full view.
 the PIN and = gets back in, or with no PIN, holding the display for a second. **Touch lock**: hold L
 and R for a second and touch and buttons do nothing (for the time chosen, or until L and R are held
 again) while a picture, video or slideshow carries on (`src/screens/privacy.c`). **Clean up** (Settings) shows
-the Library one at a time, the least looked-at first: swipe away (or ←) what you don't want, keep (→),
-undo (△); the ones let go go into the vault's `_trash` at the end, after asking. **Health check** finds
+the Library one at a time, the least looked-at first: a card that turns as it's dragged, a video playing on it (without its
+sound), the side it's going to glowing. Swipe left (or ←) to let go, right (or →) to keep, up (or ↑) for a heart, △ takes the last one back;
+the next ones' pictures and moving previews are ready before they're there. The ones let go go into the vault's `_trash` at the end, after asking. **Health check** finds
 items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
 screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
 
@@ -361,7 +362,10 @@ are asked too, in their order, and the first that has it at 720p or less is take
 says so within ten seconds, the 1080p one plays. A file that's gone, or doesn't come, gives way to another source's in the same
 way (`lv_episode_rank` in `src/core/shows.c`, `sp_less` in `src/screens/episodes.c`). It's looked at for each episode, not by source: HentaiSea, Hentai Uncensored, HentaiPRN
 and HentaiOcean have some at 1080p and some at 480p. A torrent goes by its name. A source chosen by hand plays whatever its size, and the size stands beside each.
-Where one page names several sizes of a video, it's 720p, else 480p (`cards_file`, `lv_kvs_video` in `src/core/booru.c`).
+Where one page names several sizes of a video, it's 720p, as sharp as the Vita's screen, else 480p (`cards_file`, `lv_kvs_video` in `src/core/booru.c`); HentaiCity's page names only
+its copy for phones, so its 720p file beside that is asked for, then its 480p one (`lv_video_fallback`).
+**Hentai Moon's first uploads** go after the other sources: some of them are spoken in Russian, a few more in English, with no Japanese to choose, and nothing on their page says which.
+Two of about a hundred listened to were in Russian, all of them old (numbered below 5300, till the middle of 2021), of 80 later ones none (`lv_old_moon`). Where nobody else has the episode, it plays all the same.
 **Best order** (△) in the sources' list does the ordering: those that are on are measured, a
 little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
 (`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and
@@ -399,18 +403,20 @@ answers are kept in `ux0:data/LWDV00001/shows.tsv` (not in Untraceable). Setting
 those two and the pictures below off (`src/core/shows.c`, `src/screens/shows.c`).
 
 **Pictures from elsewhere** (only pictures; names, scores, tags and stories stay the catalogue's and AniList's). AniList has a banner for a quarter of the
-popular shows and an eighth of the rest. The others get one, in this order: a 960x540 still of an episode from **hstream.moe**, one from the show's page on
-**HentaiMama** if it's wide enough, the catalogue's own picture where that's a wide one, and last one made of the poster. Of 120 shows looked at,
-45 of 60 popular ones and 27 of 60 others have a banner that way, and 45 and 32 a wide picture for their card. A poster that turns out to be a wide picture, or that
-can't be had, is replaced by AniList's cover or hstream.moe's. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (38 KB) and HentaiMama's of its shows (27 KB) are read
-once a week (`shows_hs.tsv`, `shows_hm.tsv`) and looked through here; only the pictures themselves, and HentaiMama's page of a show nobody else has a picture of, are asked for.
+popular shows and an eighth of the rest. The others get one, in this order: a 960x540 still of an episode from **hstream.moe**, one from **HentaiOcean** (up to 1920x1080, the newest episodes
+first), from **HentaiWorld** (1280x720) or **HentaiPlay** (704x400), one from the show's page on
+**HentaiMama** if it's wide enough, the catalogue's own picture where that's a wide one, and last one made of the poster. Of the 48 newest shows
+37 have a wide picture that way (22 without the three), of the 57 most popular 56 (December 2026). A poster that turns out to be a wide picture, or that
+can't be had, is replaced by AniList's cover or hstream.moe's. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (47 KB) and HentaiMama's of its shows (27 KB) are read
+once a week (`shows_hs.tsv`, `shows_hm.tsv`), HentaiOcean's each day (7 KB, `shows_ho.tsv`), HentaiWorld's and HentaiPlay's (`shows_hw.tsv`, 0.4 MB; `shows_hp.tsv`) once a week too, and looked through here;
+only the pictures themselves, and HentaiMama's page of a show nobody else has a picture of, are asked for. One that nobody had a picture of is looked for again after three days.
 It's a thread of its own, so a banner waits for nobody's answer: the first source that's known gives it, and one that can't be had makes room for the next. What was found is
 kept in `show_pics.tsv`. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
 
 **An episode's own still** (`sp_pic` in `src/screens/episodes.c`). What the sites have for their episodes differs (December 2026): stills 320 to 1280 across on Hentai Moon,
 HentaiMama, HentaiPlay, HentaiSea, HentaiCity and Hentai Uncensored, 192 on Hentaigasm, and only upright posters on MioHentai, HentaiWorld, HentaiPRN and HentaiOcean
 (`lv_still_worth` in `src/core/shows.c`). So **hstream.moe's of that very episode** comes first (960x540, for 26 % of the catalogue's episodes): its address is made of the show's
-name, so it's there before any source has answered. Then the source's own; where that's only a poster, one more source that's on and has real stills is asked for the show (one at a
+name, so it's there before any source has answered. Where hstream.moe hasn't the show, HentaiOcean's still of the episode, at an address made the same way. Then the source's own; where that's only a poster, one more source that's on and has real stills is asked for the show (one at a
 time, three at most, not in Battery saver). Of the episodes found, 39 % had a cropped poster before; now about 5 % have one, made into a wide picture instead of cut to its middle.
 The stills of the show that's chosen on the page are fetched before it's opened, and the next four rows' before they're scrolled to; the sources' own are kept by address for the last 60 shows (`episode_stills.tsv`, not in Untraceable),
 so they're there at once the next time too. Until one's here its row shows the show's own picture, and the still fades up out of that.
@@ -421,7 +427,9 @@ real stills is asked right beside the main one, before AniList has said the show
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and
-categories. It isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
+categories. One without a banner (four of ten of the page's first rows, nearly all of the new ones) has the wide picture its publisher's own page names
+(TOPTOON, Toomics, Bomtoon; 750x400): the page's address comes with AniList's answer, and it's read only as the comic is about to be shown (`LV_WIDE_OF`, `src/app/netpics.c`). Of 157 comics 63 had
+a wide picture, now 125. It isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
@@ -478,7 +486,7 @@ own `inet_pton` (`src/core/net.c`): the Vita C library's answers -1 for a host n
 for "an IP address" and then sends no server name (SNI) in its TLS hello, which most sites refuse.
 
 **Favourites and long videos.** A long video (8 minutes or more, or from a source of whole episodes:
-**HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its 480p MP4 found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
+**HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its MP4, 720p where the player names one, found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
 its title, description, categories or tags checked against the never-shown words, its MP4 found
 there; the answers kept for the session), Hentai Episodes and Uncensored Episodes (xvideos' hentai
 search of 10 minutes and longer), R34V Longest (Rule34Video's longest), **Hentai Moon** (a KVS site like
@@ -789,7 +797,8 @@ high and every touch target has a few pixels of slack.
 seconds of each in the Library, seven and a half in the Browser (from a tenth of the way in; all of a short one), thirty
 pictures a second, are taken once, as fast as they decode, and shown one and a half times as fast, round and round, each
 picture as big as its card shows it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
-pixel, and `src/media/reel.c` keeps them on the memory card (`loops7`, up to 256 MB, encrypted for an Untraceable vault).
+pixel, and `src/media/reel.c` keeps them on the memory card (`loops7`, up to 384 MB, the Library's; `loops7w`, up to 128 MB, the Browser's, so that browsing never pushes the
+Library's out; encrypted for an Untraceable vault). A video that's saved has its own made right then, before anything else's.
 A video that moves is then a picture drawn. It goes back to a picture that looks like the one after its last, with no
 crossfade. In memory they lie in leaves,
 textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
@@ -942,9 +951,8 @@ per-frame work grows with the size of the vault; `app/` and `screens/` are compi
 the compiler inlines across them); textures are only freed after the frame that may still draw them.
 
 **Light on the battery.** Nothing runs in the background that the app doesn't need: no logs, trails
-or watchers in the app (those are the test kit's). With nothing pressed, touched, moving or playing
-for two seconds, a frame is drawn every other beat (half the drawing), and every beat again the
-moment anything moves. A window opened again over the same screen reuses its blur.
+or watchers in the app (those are the test kit's). Every page is drawn sixty times a second, touched or not; only with
+the battery saver on does an idle one make do with thirty. A window opened again over the same screen reuses its blur.
 
 **Battery low.** The first time the battery is at 15% or less and not charging (looked at every ten
 seconds), a glass card says so, with a little battery and the percentage. It goes after seven
@@ -954,8 +962,8 @@ runs just as fast.
 **Battery saver** (Settings · Appearance, its first row, with a leaf by a battery; also on the
 first start's last card; off unless chosen). The clocks go to the system's usual steps (CPU 333,
 bus 222, GPU and crossbar 111 MHz), the decorations and the glow behind pictures are hidden,
-idle frames (every other beat) start after under a second instead of two, and nothing is fetched
-ahead. Turned off, it's all back at once.
+a page where nothing's pressed, touched, moving or playing for three quarters of a second is drawn every other beat
+(every beat again the moment anything moves), and nothing is fetched ahead. Turned off, it's all back at once.
 
 **Icons.** The small marks in glass bubbles (Settings' section headers, the first start's kickers)
 are their own 18 px filled glyphs with their details cut out, drawn at that size; icons that pop or

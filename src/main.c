@@ -770,14 +770,14 @@ int main(void) {
     vita2d_end_drawing();
     loops_run(); // (the videos that move on their cards: what's next for them)
     vita2d_common_dialog_update();
-    // (idle: nothing pressed or touched for two seconds, nothing playing, and nothing in the picture moving: the
-    //  same one is drawn every other beat, half the work and half the power. The moment anything moves it's every
-    //  beat again, so no motion is ever shown at half its frames; only in the battery saver do the things that
-    //  float or breathe for ever make do with that)
+    // (sixty a second, always. Only with the battery saver on, and nothing pressed or touched for three quarters of a second,
+    //  nothing playing and nothing in the picture moving but what floats or breathes for ever, is the same one drawn every
+    //  other beat, half the work and half the power; the moment anything moves it's every beat again. It was so without the
+    //  saver too, after two seconds: a page that nobody touched was at thirty)
     {
       int playing = vid || wv_vid || wv_gif || slideshow || fade_tex || (drive.state == DRV_SYNCING && !drive.quiet) || ime_open
                     || fabsf(in.lx) > 0.1f || fabsf(in.ly) > 0.1f || fabsf(in.rx) > 0.1f || in.back_on; // (a stick held, or the rear pad: moving)
-      idle_beat = !playing && still_frames > (eco_on ? 45u : 120u) && live_no != drawn_no && (eco_on || float_no != drawn_no);
+      idle_beat = eco_on && !playing && still_frames > 45 && live_no != drawn_no;
       if (idle_beat) sceDisplayWaitVblankStartCB();
     }
     sceDisplayWaitVblankStartCB(); // (the frame's wait, letting callbacks run: vita2d's own is off)

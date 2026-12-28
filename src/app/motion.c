@@ -36,8 +36,8 @@ static int just(unsigned at, unsigned n) { unsigned a = frame_no - at; return a 
 static int fresh(unsigned *seen) { int f = !*seen || drawn_no - *seen > 2; *seen = drawn_no; return f; }
 
 // (whether anything moved in the frame drawn: as long as something does, every one of the screen's frames is
-//  drawn. What only breathes or floats, for ever, is kept apart: the battery saver doesn't draw more for it)
-static unsigned live_no, float_no;
+//  drawn. What only breathes or floats, for ever, doesn't count: the battery saver doesn't draw more for it)
+static unsigned live_no;
 static void live(void) { live_no = drawn_no; }
 // How far something begun at `at` (0: never) and n frames long has come, 0 to 1. One that's to begin later: 0.
 static float run(unsigned at, float n) {
@@ -49,11 +49,11 @@ static float run(unsigned at, float n) {
 }
 static unsigned now_at(void) { return frame_no ? frame_no : 1; } // (when something begins: never 0, which is "not at all")
 // Up and down for ever, -1 to 1: a breath, something floating. `by`: how much of a turn (6.28) each frame
-static float wave(float by, float from) { float_no = drawn_no; return sinf(fmodf(frame_no * by, 6.2831853f) + from); }
+static float wave(float by, float from) { return sinf(fmodf(frame_no * by, 6.2831853f) + from); }
 // Up and back down for `n` frames, then still until `each` frames have gone by since it began: a heart that beats now and then
-static float beat(float each, float n) { float_no = drawn_no; return cv_bump(fmodf((float)frame_no, each) / n); }
+static float beat(float each, float n) { return cv_bump(fmodf((float)frame_no, each) / n); }
 // On and on for ever, `by` each frame, from 0 again at `round`: stripes sliding, hearts rising
-static float drift(double by, double round) { float_no = drawn_no; return (float)fmod(frame_no * by, round); }
+static float drift(double by, double round) { return (float)fmod(frame_no * by, round); }
 // Round and round, 0 to 1, once every n frames: a wait, a shine passing
 static float turning(float n) { live(); return fmodf((float)frame_no, n) / n; }
 

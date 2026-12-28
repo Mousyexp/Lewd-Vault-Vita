@@ -85,7 +85,6 @@ static int peace_now(void) { // (which of them now. She begins as her page comes
   static unsigned seen, from;
   if (fresh(&seen)) from = now_at();
   const int t = (int)((now_at() - from) % (PEACE_WAY * 2 + PEACE_UP));
-  float_no = drawn_no; // (every one of the screen's frames, while she's there)
   const float u = t < PEACE_WAY ? (float)t / PEACE_WAY : t < PEACE_WAY + PEACE_UP ? 1 : (float)(PEACE_WAY * 2 + PEACE_UP - t) / PEACE_WAY;
   return PEACE_LOW + (int)((PEACE_N - 1 - PEACE_LOW) * u * u * (3 - 2 * u) + 0.5f);
 }
