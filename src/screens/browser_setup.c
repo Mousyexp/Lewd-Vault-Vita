@@ -108,11 +108,13 @@ static void bs_chosen(void) { // (one of the pills: that's the main one, whateve
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
   { // (back from another screen, where a key was sent from a phone: once the Browser's there again, so it's that behind the window)
-    static unsigned seen, back_at;
-    if (bs_open_at && drawn_no - seen > 3) back_at = now_at();
+    static unsigned seen, back_at, back_no;
+    if (bs_open_at && drawn_no - seen > 3) { back_at = now_at(); back_no = drawn_no; }
     seen = drawn_no;
     if (!bs_open_at) back_at = 0;
-    if (back_at && run(back_at, 26) < 1) { live(); return; }
+    if (back_at && (run(back_at, 26) < 1 || drawn_no - back_no < 10)) { // (some pictures of it, too: the display's a few behind)
+      live(); return;
+    }
   }
   bs_start();
   bs_best();

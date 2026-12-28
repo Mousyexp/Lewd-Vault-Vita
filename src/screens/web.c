@@ -3484,6 +3484,11 @@ static void draw_sites_sheet(void) {
 
 static int ai_moved; // (the switch for what's AI-made was: the comics' list is made again when it's next seen)
 static void open_search_sheet(void);
+static void filter_says(float cx, const char *s) { // (what the row chosen is for, at the foot: on a pill of its own, over the bar)
+  const int tw = text_w(13, s);
+  rrect_round(cx - tw / 2.0f - 16, H - 40, tw + 32, 30, 15, SURF);
+  text_center((int)cx, H - 20, DIM, 13, s);
+}
 static void draw_filter_sheet(void) {
   // (the Library's filter strip: thin, tall, very rounded, two columns of big icons (three with an API key's), their names and
   //  values in small type; ←→↑↓ move, ✕ or a tap the next value, ← / → on a value the one before or after)
@@ -3573,9 +3578,9 @@ static void draw_filter_sheet(void) {
     else if (sheet_sel == R_HIDDEN && (in.pressed & SCE_CTRL_CROSS) && !ime_open) { sheet = SH_NONE; ime_start(9, "Hidden tags (spaces between)", whidden, 0); }
     else if (sheet_sel == R_KEY && (in.pressed & SCE_CTRL_CROSS) && !ime_open) { sheet = SH_NONE; ime_start(10, "User ID (a number)", "", 0); }
   }
-  if (sheet_sel == R_KEY && needs_key) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, !strcmp(LV_SITES[cfg.site].name, "Rule34") ? "rule34.xxx → My Account → Options: API Access Credentials" : "gelbooru.com → My Account → Options: API Access Credentials");
-  if (sheet_sel == R_AI) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, cfg.noai ? "What's tagged or named as AI-made is left out, on every source" : "What's AI-made is shown like the rest");
-  if (sheet_sel == R_HIDDEN) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, "Posts with any of these tags never show");
+  if (sheet_sel == R_KEY && needs_key) filter_says(W / 2 - w / 2 - 6, !strcmp(LV_SITES[cfg.site].name, "Rule34") ? "rule34.xxx → My Account → Options: API Access Credentials" : "gelbooru.com → My Account → Options: API Access Credentials");
+  if (sheet_sel == R_AI) filter_says(W / 2 - w / 2 - 6, cfg.noai ? "What's tagged or named as AI-made is left out, on every source" : "What's AI-made is shown like the rest");
+  if (sheet_sel == R_HIDDEN) filter_says(W / 2 - w / 2 - 6, "Posts with any of these tags never show");
   if ((in.pressed & SCE_CTRL_CIRCLE) || (in.pressed & SCE_CTRL_SQUARE) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) { sfx(SFX_CLOSE); sheet = SH_NONE; }
   in.pressed = 0;
   in.tap = 0;

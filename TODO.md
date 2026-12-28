@@ -30,6 +30,8 @@ Commits since `main`, oldest first:
 12. **Best order** for the episode and comic sources (`best_ask` in `src/screens/ep_sources.c`), in their lists and in the Browser's
     first window, which asks for Debrid's key, too. How much of the catalogue the comic sites have was measured for it.
     AsmHentai searched for in English found nothing: its own English list, and each book's language, now.
+13. **Hide AI-made**, a switch in the Browser's Filter (off to begin with; it was always hidden before). A page of which everything is
+    left out no longer ends a list, nor makes its site look like one that doesn't answer (`lv_left_out`, `lv_ms_left_out`).
 
 ## To do, in this order
 
