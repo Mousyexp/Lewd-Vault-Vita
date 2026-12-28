@@ -1,6 +1,5 @@
 // The Comics page's database: what's asked, what's taken from the answer and what's never to be shown, how it's kept,
 // how the pool grows, and which of a site's books is which comic. All of it made up.
-#include "booru.h"
 #include "../src/core/comics.h"
 #include "../src/core/json.h"
 #include <stdio.h>
