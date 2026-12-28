@@ -40,14 +40,11 @@ static void es_told(int id, int ms) { // (a search it answered: its time counts 
   Speed *s = ms > 0 && id >= 0 && id < nes_tab ? srs_of(es_tab[id].name, 0) : NULL;
   if (s && s->ms > 0) s->ms += (ms - s->ms) / 8;
 }
-// The faster of two: a video's speed counts up to what the largest of them needs, then who answers first. Those not
-// measured yet after those that were, those that failed last
+// The better of two: a video's speed counts up to what the largest of them needs, then who answers first; and the
+// Episodes' by how much of the catalogue each has, too: a fast one that has little is asked in vain most of the time
 static int srs_worth(int id) {
   const Speed *s = srs_of(es_tab[id].name, 0);
-  if (!s || (!s->ms && !s->kbps)) return 1;
-  if (s->ms < 0 || (!cp->comics && s->kbps < 0)) return 0;
-  const int quick = s->ms > 9000 ? 0 : (9000 - s->ms) / 300; // (steps: as fast as each other, they stay as they were)
-  return 2 + quick + (cp->comics ? 0 : (s->kbps > 2000 ? 2000 : s->kbps) / 250 * 100);
+  return !s ? 1 : cp->comics ? lv_source_worth(s->ms, 0, 100) : lv_source_worth(s->ms, s->kbps, es_has(es_tab[id].name));
 }
 static void es_sort(void) { // (those that are on first)
   for (int k = 1; k < nes; k++)

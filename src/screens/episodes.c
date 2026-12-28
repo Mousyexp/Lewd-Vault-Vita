@@ -122,6 +122,7 @@ static CatPage cat_pages[2] = {
 //            a line, the main one first) ----------
 static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if (!vsource_short(k) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
 static int es_site(int id) { return vsource_site(es_vsrc(id)); }
+static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key && !wkeys[s][0]; } // (it takes a key of yours, and there's none)
 static int es_id(const char *name) { for (int k = 0; k < nes_tab; k++) if (!strcmp(es_tab[k].name, name)) return k; return -1; }
 static int es_add(const char *name, int on) {
   if (nes_tab >= ES_MAX || !name[0]) return -1;
@@ -145,13 +146,15 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
   for (int k = 0; k < nes; k++) if (es_ord[k] == id) return;
   es_ord[nes++] = id;
 }
-// (as it was saved; those new since then after them, off. The first time: the ones that have the most of the
-//  catalogue first; those that name it otherwise, or are slow to say what they have, off. The comics': the sites with
+// (as it was saved; those new since then after them, off. The first time: SHOWS_FIRST's order. The comics': the sites with
 //  whole series in chapters, then a few with galleries)
-typedef struct { const char *name; int on; } First;
-static const First SHOWS_FIRST[] = {{"Hentai Moon", 1}, {"Hentaigasm", 1}, {"MioHentai", 1}, {"HentaiPlay", 1}, {"AnimeSex", 1}, {"HentaiMama", 1}, {"HentaiWorld", 1}, {"HentaiSea", 1}, {"Hentai Uncensored", 1}, {"HentaiPRN", 0}, {"HentaiCity", 0}, {"HentaiCloud", 0}, {"HentaiOcean", 0}},
+typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue's episodes, of 100, on 240 of its shows in December 2026; 0: not known)
+static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
+  {"Hentai Moon", 1, 46}, {"HentaiSea", 1, 36}, {"MioHentai", 1, 52}, {"Hentai Uncensored", 1, 13}, {"HentaiWorld", 1, 16}, {"Hentaigasm", 1, 22}, {"HentaiPlay", 1, 38}, {"HentaiMama", 1, 42}, {"AnimeSex", 1, 0},
+  {"HentaiOcean", 0, 12}, {"HentaiCity", 0, 20}, {"HentaiPRN", 0, 18}, {"HentaiCloud", 0, 8}},
   COMICS_FIRST[] = {{"MangaDistrict", 1}, {"Manga18fx", 1}, {"Manhwa18", 1}, {"MangaDex", 1}, {"ManhwaDen", 1}, {"HentaiZap", 1}, {"E-Hentai", 1}, {"Multporn", 1}};
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
+static int es_has(const char *name) { for (int k = 0; k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].has; return 0; }
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
   int sum = 0;
@@ -259,7 +262,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
   *out = NULL; *epn = NULL;
   {
     char w[128], u[2048];
-    for (int nth = 0; nth < 9 && lv_show_search(j->title, j->alt, nth, w, sizeof w); nth++) {
+    for (int nth = 0; nth < LV_SHOW_ASKS && lv_show_search(j->title, j->alt, nth, w, sizeof w); nth++) {
       uint8_t *b = NULL; size_t bn = 0;
       LvPost *p = NULL; int n = 0;
       if (!ef_still(j->gen)) return -1;
@@ -273,6 +276,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
       LOG("episodes: \"%s\" on %s -> %d, %d posts\n", w, s.name, st, n);
       free(b);
       if (st == 404) { heard = 1; continue; } // (nothing by that name)
+      if (st == 403 && heard) return -1; // (it has had enough of being asked, or wants a browser: no more of it)
       if (st != 200) { if (st < 0 || !heard) return st <= 0 && lv_net_online() ? -2 : -1; continue; }
       heard = 1;
       int *ep = p ? calloc((size_t)n + 1, sizeof *ep) : NULL;
@@ -1543,7 +1547,7 @@ static void sp_sort(void) {
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e];
 }
 static const LvPost *sp_post(int e) { return e >= 1 && e <= sp.n && sp.src[e] ? &ef_of(sp.key)->at[sp.src[e] - 1].p[(int)sp.ix[e]] : NULL; }
-static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st != FS_GOT; } return n; } // (sources that are off, and haven't been asked)
+static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
 static void sp_begin(int e, int off, int from) { // (all its episodes that were found, this one first shown)
   Watch *w = calloc((size_t)sp.n, sizeof *w); const LvPost *src[EPL_MAX];
   int n = 0, at = 0;
@@ -1612,7 +1616,7 @@ static void sp_step(void) {
   if (sp.hunt && (sp.hunt > sp.n || sp.src[sp.hunt])) sp.hunt = 0;
   for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all); pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; FoundAt *a = &f->at[id];
-    if (es_tab[id].on == pass) continue;
+    if (es_tab[id].on == pass || (pass && es_locked(id))) continue;
     const int renamed = a->st == FS_GOT && !a->n && !a->alt && sp.alt[0];
     if ((a->st == FS_GOT && !renamed) || a->st == FS_FAILED) continue;
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);

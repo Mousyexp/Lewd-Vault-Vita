@@ -992,7 +992,7 @@ int lv_name_ep(const char *s) {
   while (a && isdigit((unsigned char)s[a - 1])) a--;
   return a && n - a >= 1 && n - a <= 2 && !isalnum((unsigned char)s[a - 1]) ? atoi(s + a) : 0;
 }
-// ("08", "08v2", "1-4", "01~02 END" from s on, up to e: how much of it; 0: it's no such thing)
+// ("08", "08v2", "1-4", "01~02 END", "01 a 08" from s on, up to e: how much of it; 0: it's no such thing)
 static size_t ep_num(const char *s, const char *e, int *a, int *b) {
   const char *p = s;
   int n = 0, v = 0;
@@ -1002,7 +1002,7 @@ static size_t ep_num(const char *s, const char *e, int *a, int *b) {
   if (p + 1 < e && *p == 'v' && isdigit((unsigned char)p[1])) p += 2;
   const char *q = p;
   while (q < e && *q == ' ') q++;
-  if (q < e && (*q == '-' || *q == '~' || *q == '&' || *q == '+')) {
+  if (q < e && (*q == '-' || *q == '~' || *q == '&' || *q == '+' || (q > p && q + 2 < e && *q == 'a' && q[1] == ' ' && isdigit((unsigned char)q[2])))) {
     q++;
     while (q < e && (*q == ' ' || *q == 'E' || *q == 'e')) q++;
     int m = 0, w = 0;
@@ -2125,6 +2125,25 @@ void lv_posts_free(LvPost *p, int n) {
 }
 
 // (a video's name from its page's address: "/videos/some-title-1" as "Some title 1")
+int lv_page_asks(const char *html) {
+  while (html && isspace((unsigned char)*html)) html++;
+  const char *t = html && *html == '<' ? strstr(html, "<title>") : NULL;
+  if (!t) return 0;
+  for (t += 7; isspace((unsigned char)*t); ) t++;
+  return !strncasecmp(t, "Just a moment", 13) || !strncasecmp(t, "One moment, please", 18);
+}
+// ("ep-11", where its title says "Ep.1": an address that was taken gets a digit more on some sites. 1: that's all there is between them)
+static int digit_more(const char *name, const char *title) {
+  const size_t n = strlen(name);
+  if (n < 2 || !isdigit((unsigned char)name[n - 1]) || !isalnum((unsigned char)name[n - 2])) return 0;
+  const char *a = name, *b = title, *end = name + n - 1;
+  for (;;) {
+    while (a < end && !isalnum((unsigned char)*a)) a++;
+    while (*b && !isalnum((unsigned char)*b)) b++;
+    if (a == end || !*b) return a == end && !*b;
+    if (tolower((unsigned char)*a++) != tolower((unsigned char)*b++)) return 0;
+  }
+}
 void lv_post_name(const LvPost *p, char *out, size_t cap) {
   const char *pg = p && p->page ? p->page : "";
   size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;
@@ -2141,6 +2160,7 @@ void lv_post_name(const LvPost *p, char *out, size_t cap) {
   size_t j = 0;
   for (size_t i = ps; i < pl && j < cap - 1 && pg[i] != '?' && pg[i] != '.'; i++) out[j++] = pg[i] == '-' || pg[i] == '_' ? ' ' : pg[i];
   out[j] = 0;
+  if (p && p->tags && digit_more(out, p->tags)) out[--j] = 0;
   // (an address like /posts/123 or /video/123 names no title: then its first few tags, spelled out)
   static const char *const GENERIC[] = {"posts", "post", "video", "videos", "watch", "view", "show", "play", "index", "index php", "page", "embed", "v", "p", NULL};
   for (int k = 0; GENERIC[k]; k++) if (!strcasecmp(out, GENERIC[k])) { out[0] = 0; break; }

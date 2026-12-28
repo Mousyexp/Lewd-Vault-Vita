@@ -450,8 +450,9 @@ static int list_ask_n(int most, LvHttp *h, const char *url, const LvReq *rq, uin
     while (!lv_net_online() && on(g) && worker_run) sceKernelDelayThread(250000);
     *b = NULL; *n = 0;
     const int st = rq ? lv_http_req(h, url, rq, b, n, max, cancel, err) : lv_http_get(h, url, b, n, max, cancel, NULL, err);
+    if (*b && lv_page_asks((const char *)*b)) { *err = "The site is asking for a browser check"; return 403; } // (whatever it's sent as)
     if (st == 200) load_took(LD_LIST, t0);
-    if (st == 200 || !lv_http_passing(h) || k > most || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000 || (*b && strstr((const char *)*b, "Just a moment"))) return st;
+    if (st == 200 || !lv_http_passing(h) || k > most || !on(g) || sceKernelGetProcessTimeWide() - t0 > 20000000) return st;
     LOG("list: %d, again (%d): %s\n", st, k, url);
     *again = k;
     for (int w = 0; w < k * 10 && on(g) && !(cancel && *cancel); w++) sceKernelDelayThread(100000);
@@ -541,7 +542,7 @@ static void *list_main(void *arg) {
       if (st != 200 || !got) {
         snprintf(page_ready.err, sizeof page_ready.err, "%s", st == 200 ? "The site's answer couldn't be read" : err && err[0] ? err : "No answer from the site");
         // (Cloudflare's "checking your browser" page: say so)
-        if (b && strstr((const char *)b, "Just a moment")) snprintf(page_ready.err, sizeof page_ready.err, "The site is asking for a browser check: try again later");
+        if (b && lv_page_asks((const char *)b)) snprintf(page_ready.err, sizeof page_ready.err, "The site is asking for a browser check: try again later");
       }
       got = NULL;
     }
@@ -760,6 +761,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
     uint8_t *b = NULL;
     size_t n = 0;
     int ok = lv_http_get(h, page, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b && (kind == BK_XV ? lv_xv_video((char *)b, url, cap, &nev) : lv_kvs_video((char *)b, url, cap, &nev)) == 0;
+    if (!ok && b && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
     free(b);
     if (ok) return 0;
   }
@@ -2631,7 +2633,7 @@ static void *find_main(void *arg) {
     LvPost *p = g.st == 200 && g.b ? lv_booru_parse(&o->site, (char *)g.b, g.n, LV_R_ALL, &np) : NULL;
     if (!o->pass) {
       if (p && np > 0) o->state = 2;
-      else if (g.st == 403 || g.st == 503 || (g.b && g.n > 15 && strstr((char *)g.b, "Just a moment"))) snprintf(o->why, sizeof o->why, "browser check (Cloudflare)");
+      else if (g.st == 403 || g.st == 503 || (g.b && lv_page_asks((char *)g.b))) snprintf(o->why, sizeof o->why, "browser check (Cloudflare)");
       else if (g.st == 200) snprintf(o->why, sizeof o->why, "answers, but not as a booru");
     } else for (int q = 0; q < np; q++) o->videos += lv_post_is_video(&p[q]);
     lv_posts_free(p, np);

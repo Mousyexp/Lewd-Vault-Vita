@@ -346,11 +346,13 @@ list and can't be switched on.
 the top left opens them, to be put in order (L, R), switched on or off (✕), or browsed on their own (□).
 A show opened is looked for on the main source; what it hasn't got, on the backups that are on, in
 their order; and if an episode's on none of them, **Search the other sources** asks those that are off.
-A show is looked for by all its names, on three sources at once; one that says nothing goes to the end of the
-list, still on. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
+A show is looked for by its names, then by parts of them, four searches at most a source (`LV_SHOW_ASKS`: a fifth found
+next to nothing), on three sources at once; one that says nothing goes to the end of the
+list, still on, and one that answers with a page that checks the browser is said to do so, not to lack the show. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
 **Play** on a card stays on the page: a small window says how the search goes and grows into the player
 (`src/screens/ep_play.c`). **Check speed** in the sources' list fetches a little of a video from each, and **Fastest
-first** orders them by it (`src/screens/ep_sources.c`); once a week it's done by itself. One that didn't answer is asked
+first** orders them by it (`src/screens/ep_sources.c`), the Episodes' by how much of the catalogue each has, too
+(`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` in `src/screens/episodes.c`); once a week it's done by itself. One that didn't answer is asked
 again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
 Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. A source's
 answers are kept for as long as the app runs. Favourite shows, the sources' order and what's being watched are kept on

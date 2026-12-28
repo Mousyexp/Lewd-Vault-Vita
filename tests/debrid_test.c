@@ -57,6 +57,9 @@ int main(void) {
   name_is("[Group] Copper Sky - 01v2 (720p)", "Copper Sky", 1, 1);
   name_is("[Group] Copper Sky 1-4 [BD]", "Copper Sky", 1, 4);
   name_is("Copper Sky [01~02 END][720p]", "Copper Sky", 1, 2);
+  name_is("Copper Sky 01 a 08 Sub espa\u00f1ol", "Copper Sky", 1, 8);
+  name_is("Copper Sky 2 01 a 08", "Copper Sky 2", 1, 8);
+  name_is("Copper Sky - 03 a tale", "Copper Sky", 3, 3);
   name_is("Copper Sky Episodes", "Copper Sky Episodes", 0, 0);
   name_is("Copper.Sky.Ep.2.mkv", "Copper Sky", 2, 2);
   name_is("Copper Sky 2 1080p", "Copper Sky 2", 0, 0);

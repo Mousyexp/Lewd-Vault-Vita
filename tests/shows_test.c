@@ -166,6 +166,11 @@ int main(void) {
     CHECK(lv_show_alike("Shoujo no Yuuhi wo Miru", "Shojo no Yuhi o Miru") >= 0.95f && lv_show_alike("Harbour Nights II", "Harbour Nights 2") >= 0.95f && lv_show_alike("Tsuki to Kaze", "Tuki Kaze") >= 0.95f, "spelt another way: %.2f %.2f %.2f",
           lv_show_alike("Shoujo no Yuuhi wo Miru", "Shojo no Yuhi o Miru"), lv_show_alike("Harbour Nights II", "Harbour Nights 2"), lv_show_alike("Tsuki to Kaze", "Tuki Kaze"));
     CHECK(lv_show_alike("Harbour Nights II", "Harbour Nights") < LV_SHOW_SAME && lv_show_alike("Harbour Nights 2", "Harbour Nights 3") < LV_SHOW_SAME && lv_show_alike("Morning Garden", "Evening Garden") < LV_SHOW_SAME, "others taken for the same");
+    // the sources' order: speed, by how much of the catalogue each has
+    CHECK(lv_source_worth(800, 1500, 60) > lv_source_worth(800, 700, 60) && lv_source_worth(400, 700, 60) > lv_source_worth(4000, 700, 60), "the faster one first");
+    CHECK(lv_source_worth(1500, 1000, 60) > lv_source_worth(300, 2400, 10), "a fast one that has little, first");
+    CHECK(lv_source_worth(-1, 900, 90) == 0 && lv_source_worth(500, -1, 90) == 0 && lv_source_worth(0, 0, 90) == 1 && lv_source_worth(20000, 0, 1) > 1, "failed, not measured, slow");
+    CHECK(lv_source_worth(500, 1000, 0) == lv_source_worth(500, 1000, 30) && lv_source_worth(500, 9000, 500) == lv_source_worth(500, 2000, 100), "one that isn't known, and no more than all");
     { char q[16][128]; int nq = 0; while (nq < 16 && lv_show_search("Kohaku no Mizuumi", "Amber Lake|Kohaku no Mizuumi|The Lake of Amber and Gold", nq, q[nq], sizeof q[0])) nq++;
       CHECK(nq >= 5 && !strcmp(q[0], "kohaku no mizuumi") && !strcmp(q[1], "amber lake") && !strcmp(q[2], "the lake of amber and gold"), "%d: %s, %s, %s", nq, q[0], q[1], q[2]);
       for (int a = 0; a < nq; a++) for (int b = 0; b < a; b++) CHECK(strcmp(q[a], q[b]), "%s twice", q[a]); }

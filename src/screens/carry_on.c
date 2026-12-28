@@ -12,7 +12,8 @@ static void away_words(int comic, int k, char *name, size_t nc, char *at, size_t
   if (comic) {
     snprintf(name, nc, "%.*s", (int)nc - 1, cm_read_title(k));
     *far_ = cm_read_far(k);
-    if (prog[k].chlabel[0]) snprintf(at, ac, "%.*s", (int)ac - 1, prog[k].chlabel);
+    const char *ch = prog[k].chlabel;
+    if (ch[0]) { const int long_ = !strncasecmp(ch, "Chapter ", 8); snprintf(at, ac, "%s%.*s", long_ ? "Ch. " : "", (int)ac - 5, ch + (long_ ? 8 : 0)); } // (a small card: its number's to be seen)
     else if (prog[k].total > 0) snprintf(at, ac, "%d/%d", prog[k].page + 1, prog[k].total);
     else snprintf(at, ac, "p. %d", prog[k].page + 1);
     lv_utf8_whole(at);

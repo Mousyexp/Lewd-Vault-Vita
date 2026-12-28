@@ -112,6 +112,9 @@ const char *lv_post_res(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);
 // HentaiMama's page of a show: its episodes, as its lists give them (malloc'd; NULL: no memory)
 LvPost *lv_hmama_episodes(const char *html, int *n);
+// 1: it's no page of the site's own, but one that checks the browser first ("Just a moment...", "One moment, please..."),
+// often sent as if all were well: not an answer
+int lv_page_asks(const char *html);
 // What a post is called, from its page's address, or else from its first tags ("" for neither)
 void lv_post_name(const LvPost *p, char *out, size_t cap);
 // An episode's page: 1 when it may be shown (and post->file set to its MP4 where the page names one).

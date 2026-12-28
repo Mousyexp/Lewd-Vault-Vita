@@ -75,6 +75,11 @@ int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int mo
 int lv_show_words(const char *title, int nth, char *out, size_t cap);
 // (all there is to search for, one after another, the likeliest first: its names in full, then parts of them; each once)
 int lv_show_search(const char *title, const char *alts, int k, char *out, size_t cap);
+#define LV_SHOW_ASKS 4 // (as many of them as a source is asked for: of 562 asked for after those, one found a show)
+// What a source is worth among the others: how fast it is, times how much of the catalogue it has (has: of 100; 0: not
+// known). ms: its answer; kbps: its video, KB a second, 0 where there's none to it (comics); below 0: it didn't
+// answer, or gave no video. 0: last of all; 1: not measured yet, after those that were
+int lv_source_worth(int ms, int kbps, int has);
 // The k-th of the names in a list with "|" between. 0: there are no more
 int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 // Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.

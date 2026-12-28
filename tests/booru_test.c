@@ -203,6 +203,22 @@ int main(void) {
       CHECK(lv_kvs_video(mt, mp4, sizeof mp4, &nev) == 0 && strstr(mp4, "/get_file/") && !nev, "hm mp4 %s", mp4);
       free(mt);
     }
+    // (an address that was taken gets a digit more: the title says which episode it is)
+    {
+      static const struct { const char *page, *tags, *name; } N[] = {
+        {"https://x.test/videos/29/copper-sky-ep-11/", "copper sky   ep 1", "Copper sky ep 1"}, {"https://x.test/videos/29/copper-sky-the-view1/", "copper sky  the view", "Copper sky the view"},
+        {"https://x.test/videos/29/copper-sky-ep-11/", "copper sky   ep 11", "Copper sky ep 11"}, {"https://x.test/videos/29/copper-sky-2/", "copper sky", "Copper sky 2"},
+        {"https://x.test/videos/29/copper-sky-ep-1/", "copper sky   ep 1", "Copper sky ep 1"}, {"https://x.test/videos/29/copper-sky-ep-1/", "", "Copper sky ep 1"},
+      };
+      for (int k = 0; k < (int)(sizeof N / sizeof *N); k++) {
+        char nm[100]; LvPost q = {.page = (char *)N[k].page, .tags = (char *)N[k].tags};
+        lv_post_name(&q, nm, sizeof nm);
+        CHECK(!strcmp(nm, N[k].name), "name %d: \"%s\"", k, nm);
+      }
+    }
+    // A page that checks the browser, sent as if all were well: not an answer
+    CHECK(lv_page_asks("\n<!DOCTYPE html><html><head><title>One moment, please...</title>") && lv_page_asks("<html><title> Just a moment...</title>"), "a browser check");
+    CHECK(!lv_page_asks(NULL) && !lv_page_asks("") && !lv_page_asks("[{\"t\":\"<title>Just a moment\"}]") && !lv_page_asks("<html><title>Copper Sky</title><p>Just a moment") && !lv_page_asks("<html>"), "a page of its own");
     // Hentaigasm: its posts (the sidebar's repeats left out); an episode's file, spaces encoded
     {
       LvSite hg = {"Hentaigasm", BK_HGASM, "https://hentaigasm.com", NULL, 0, 0, NULL, NULL, NULL, 1};

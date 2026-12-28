@@ -165,7 +165,7 @@ static int mg_ask_books(const MgAsk *a, int src, const char *url, LvBook **books
     *books = calloc(60, sizeof **books);
     if (*st == 200 && *books) got = LV_MSRC[src].family == MF_HHAND ? lv_hh_parse_list((char *)b, n, *books, 60) : lv_ms_parse_list(src, (char *)b, *books, 60);
     if (*st == 404) got = 0; // (past the last page)
-    if (b && *st != 200 && strstr((char *)b, "Just a moment")) *err = "The site is asking for a browser check";
+    if (b && *st != 200 && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
     // (anything AI-made by its name: not shown, as everywhere in the app)
     int kept = 0;
     for (int k = 0; *books && k < got; k++) if (!lv_ai_made((*books)[k].title)) (*books)[kept++] = (*books)[k];
