@@ -4329,6 +4329,9 @@ static void draw_web(void) {
 // category, 3 stars and the site's tags, then the overview (a tap on a row goes back to its step)
 // and Save. The picture stays on the left all along. ← → change, ✕ next, ○ back, △ save now.
 static int sw_on, sw_step, sw_catsel, sw_tagsel;
+typedef struct { short x, y, w, row; } SwChip;
+static SwChip sw_lie[84]; static int sw_nlie, sw_free, sw_nmoved; // (free: scrolled by hand; nmoved: the chosen one has been gone to)
+static float sw_sy, sw_sv;
 static unsigned sw_open_at; // (when this save's steps were opened)
 static Spring sw_sp; static unsigned sw_step_at; static int sw_dir;
 #define SW_NSTEPS 5
@@ -4363,7 +4366,7 @@ static void sw_open(void) {
   sw_nsfw = 5; sw_stars = 1; // (unless chosen: level 5, one star)
   sw_cat[0] = 0; sw_catsel = 0; sw_cats_build();
   otag_load(); memset(otag_pick, 0, sizeof otag_pick); sw_tagsel = 0; sw_own[0] = 0;
-  sw_step = 0; sw_on = 1; sw_open_at = sw_step_at = now_at(); sw_dir = 1;
+  sw_step = 0; sw_on = 1; sw_open_at = sw_step_at = now_at(); sw_dir = 1; sw_sy = sw_sv = 0; sw_free = sw_nmoved = 0;
   sw_paused = wv_vid && !lv_video_paused(wv_vid);
   if (sw_paused) lv_video_pause(wv_vid, 1);
   sfx(SFX_OPEN);
@@ -4400,7 +4403,59 @@ static int big_btn(int x, int y, int w, int h, const char *label, unsigned bg, u
 // (its page: the picture goes from its place in the full view to the left, the questions come in from the right; and
 //  back the same way as it closes, over a full view that's live again)
 static Place wv_at; // (where the picture was last at rest in the full view, and how its texture was shown)
-static void sw_go(int k) { sw_dir = k > sw_step ? 1 : -1; sw_step = k; sw_step_at = now_at(); }
+static void sw_go(int k) { sw_dir = k > sw_step ? 1 : -1; sw_step = k; sw_step_at = now_at(); sw_sy = sw_sv = 0; sw_free = sw_nmoved = 0; }
+// The categories, and your tags: chips in rows, as many as there are. Where each lies is worked out first, so the D-pad (and
+// the left stick) goes along a row and up or down to the nearest one of the next, and what doesn't fit is scrolled to
+#define SW_TOP 158 // (between these two)
+#define SW_FOOT (H - 98)
+static void sw_lay(int k, int w, int rowh, int gap, int x0, int xr) { // (the k-th, w wide; the first one: from the top)
+  if (k >= COUNT(sw_lie)) return;
+  SwChip *c = &sw_lie[k];
+  if (w > xr - x0) w = xr - x0;
+  if (!k) *c = (SwChip){(short)x0, 0, (short)w, 0};
+  else {
+    const SwChip *b = c - 1;
+    const int x = b->x + b->w + gap, down = x + w > xr;
+    *c = (SwChip){(short)(down ? x0 : x), (short)(b->y + (down ? rowh : 0)), (short)w, (short)(b->row + down)};
+  }
+  sw_nlie = k + 1;
+}
+static void sw_chips_move(int *sel, int rowh) { // (what's pressed: another one; and the page along with it, or by a finger)
+  const int n = sw_nlie, high = SW_FOOT - SW_TOP;
+  if (n < 1) return;
+  if (*sel >= n) *sel = n - 1;
+  if (*sel < 0) *sel = 0;
+  const int was = *sel;
+  if (in.pressed & SCE_CTRL_RIGHT) *sel = (*sel + 1) % n;
+  else if (in.pressed & SCE_CTRL_LEFT) *sel = (*sel + n - 1) % n;
+  else if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+    const SwChip *o = &sw_lie[*sel];
+    const int to = o->row + (in.pressed & SCE_CTRL_DOWN ? 1 : -1);
+    float near_ = 1e9f;
+    for (int k = 0; k < n; k++) if (sw_lie[k].row == to) { const float d = fabsf(sw_lie[k].x + sw_lie[k].w / 2.0f - o->x - o->w / 2.0f); if (d < near_) { near_ = d; *sel = k; } }
+  }
+  if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_DOWN)) { sw_free = 0; if (*sel != was) sfx(SFX_TICK); else sfx_bump(); }
+  const float hi = fmaxf(0, sw_lie[n - 1].y + rowh - high);
+  if (in.touching && in.down_x > 360 && in.down_y > SW_TOP && in.down_y < SW_FOOT && in.moved) { scroll_drag(&sw_sy, -in.drag_dy, hi); sw_sv = 0; sw_free = 1; }
+  else if (in.flicked && sw_free) sw_sv = -in.fvy * 1.6f;
+  if (sw_free) { if (!in.touching) scroll_run(&sw_sy, &sw_sv, hi); return; }
+  const float y = sw_lie[*sel].y;
+  float go = sw_sy;
+  if (y - rowh * 0.6f < go) go = y - rowh * 0.6f;
+  if (y + rowh * 1.6f > go + high) go = y + rowh * 1.6f - high;
+  static Spring s;
+  s.x = sw_sy;
+  if (!sw_nmoved) { s.v = 0; s.x = sw_sy = fmaxf(0, fminf(go, hi)); sw_nmoved = 1; }
+  sw_sy = spring(&s, fmaxf(0, fminf(go, hi)), 0.2f, 1, 0.1f);
+}
+static int sw_chip_seen(int k, int h) { const float y = SW_TOP + sw_lie[k].y - sw_sy; return y < SW_FOOT && y + h > SW_TOP - 6; }
+static int sw_chip_hit(int k, int h) { return in.tap_y > SW_TOP - 6 && in.tap_y < SW_FOOT && hit(sw_lie[k].x, (int)(SW_TOP + sw_lie[k].y - sw_sy), sw_lie[k].w, h); }
+static int sw_chip_held(int k, int h) { const SwChip *c = &sw_lie[k]; const float y = SW_TOP + c->y - sw_sy; return in.touching && !in.moved && in.down_x >= c->x && in.down_x < c->x + c->w && in.down_y >= y && in.down_y < y + h && in.down_y < SW_FOOT; }
+static void sw_chips_edges(int rowh) { // (there's more, over or under what shows: it runs out into the page)
+  const float hi = sw_nlie ? sw_lie[sw_nlie - 1].y + rowh - (SW_FOOT - SW_TOP) : 0;
+  if (sw_sy > 1) grad(361, SW_TOP - 8, W - 361, 26, BG, (int)(255 * fminf(1, sw_sy / 30)), 0, 0);
+  if (sw_sy < hi - 1) grad(361, SW_FOOT - 26, W - 361, 26, BG, 0, (int)(255 * fminf(1, (hi - sw_sy) / 30)), 0);
+}
 // The k-th thing of a step: they come in one after another, from the side the step lies on
 static float sw_in(int k) { return cv_out3(run(sw_step_at + (unsigned)k * 2, 16)); }
 #define SW_ITEM(k) const float in_e = sw_in(k); GROUP(sw_dir * 46 * (1 - in_e), 0, 1, 0, 0, in_e)
@@ -4497,31 +4552,28 @@ static void draw_save_wizard(void) {
     }
     case 1: { // the category
       { SW_ITEM(1); text(x0, y + 30, DIM, 15, "Where it shows in the Library"); }
-      int n = sw_ncats(), cx = x0, cy = y + 56;
-      if (sw_catsel >= n) sw_catsel = n - 1;
-      for (int k = 0; k < n; k++) {
-        const char *nm = sw_cat_name(k);
-        char lb[80];
-        snprintf(lb, sizeof lb, "%s%s", nm, k == 0 ? "  (usual)" : "");
-        int w = text_w(17, lb) + 44;
-        if (w > xr - x0) w = xr - x0;
-        if (cx + w > xr) { cx = x0; cy += 58; }
-        if (cy > H - 140) break;
-        const float on = cv_01(on_off(key_of(26, 5, k), k == sw_catsel));
-        {
-          SW_ITEM(2 + k);
-          GROUP(0, 0, sink(key_of(26, 6, k), in.touching && !in.moved && in.down_x >= cx && in.down_x < cx + w && in.down_y >= cy && in.down_y < cy + 48), cx + w / 2.0f, cy + 24, 1);
-          rrect(cx, cy, w, 48, 24, mix_col4(k == n - 1 ? with_alpha(SURF2, 160) : SURF2, ACC, on));
-          text_fit(cx + 22, cy + 31, mix_col(TEXT, RGBA(20, 12, 16, 255), on), 17, lb, w - 34);
+      const int n = sw_ncats();
+      char lb[80];
+#define SW_CAT(k) snprintf(lb, sizeof lb, "%s%s", sw_cat_name(k), (k) == 0 ? "  (usual)" : "")
+      for (int k = 0; k < n; k++) { SW_CAT(k); sw_lay(k, text_w(17, lb) + 44, 58, 10, x0, xr); }
+      sw_chips_move(&sw_catsel, 58);
+      {
+        CLIP(361, SW_TOP - 8, W, SW_FOOT);
+        for (int k = 0; k < n; k++) {
+          if (!sw_chip_seen(k, 48)) continue;
+          SW_CAT(k);
+          const float on = cv_01(on_off(key_of(26, 5, k), k == sw_catsel)), cx = sw_lie[k].x, cy = SW_TOP + sw_lie[k].y - sw_sy, w = sw_lie[k].w;
+          {
+            SW_ITEM(2 + (k < 14 ? k : 14));
+            GROUP(0, 0, sink(key_of(26, 6, k), sw_chip_held(k, 48)), cx + w / 2, cy + 24, 1);
+            rrect(cx, cy, w, 48, 24, mix_col4(k == n - 1 ? with_alpha(SURF2, 160) : SURF2, ACC, on));
+            text_fit(cx + 22, cy + 31, mix_col(TEXT, RGBA(20, 12, 16, 255), on), 17, lb, (int)w - 34);
+          }
+          if (sw_chip_hit(k, 48)) { sw_catsel = k; sfx(SFX_TICK); if (k == n - 1 && !ime_open) ime_start(16, "The new category's name", "", 0); }
         }
-        if (hit(cx, cy, w, 48)) { sw_catsel = k; sfx(SFX_TICK); if (k == n - 1 && !ime_open) ime_start(16, "The new category's name", "", 0); }
-        cx += w + 10;
+        sw_chips_edges(58);
       }
-      if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT)) {
-        int d = (in.pressed & SCE_CTRL_RIGHT) ? 1 : n - 1;
-        sw_catsel = (sw_catsel + d) % n;
-        sfx(SFX_TICK);
-      }
+#undef SW_CAT
       if (sw_catsel == n - 1 && (in.pressed & SCE_CTRL_CROSS) && !ime_open) { ime_start(16, "The new category's name", "", 0); in.pressed &= ~SCE_CTRL_CROSS; }
       if (sw_catsel > 0 && sw_catsel < n - 1) { char c[64]; snprintf(c, sizeof c, "%s", sw_cat_name(sw_catsel)); snprintf(sw_cat, sizeof sw_cat, "%s", c); }
       else if (sw_catsel == 0) sw_cat[0] = 0;
@@ -4579,42 +4631,33 @@ static void draw_save_wizard(void) {
     }
     case 3: { // your own tags: the ones given before as chips, + New to type one
       { SW_ITEM(1); text(x0, y + 30, DIM, 15, otag_n ? "Pick any: they come before the site's" : "None yet: + New to give it your first"); }
-      int cx = x0, cy = y + 56, nplaces = otag_n + 1;
-      if (sw_tagsel >= nplaces) sw_tagsel = nplaces - 1;
       // (the focus ring only once the D-pad is used here: before that it sat on + New as if it were
       //  picked, which it isn't)
       static int pad_used; static unsigned pad_open;
       if (pad_open != sw_open_at) { pad_open = sw_open_at; pad_used = 0; }
-      static struct { float mid; int row; } lies[42]; int row = 0, laid = 0; // (where each lies: ↑ and ↓ go to the nearest of the row over or under it)
       if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_SQUARE)) pad_used = 1;
-      for (int k = -1; k < otag_n; k++) {
-        char lab[56];
-        if (k < 0) snprintf(lab, sizeof lab, "+ New"); else { snprintf(lab, sizeof lab, "%s", otag_list[k]); for (char *c = lab; *c; c++) if (*c == '_') *c = ' '; }
-        int cw = text_w(16, lab) + 34;
-        if (cx + cw > xr) { cx = x0; cy += 50; row++; }
-        if (cy > H - 150) break;
-        int place = k + 1, on = place == sw_tagsel;
-        if (place < 42) { lies[place].mid = cx + cw / 2.0f; lies[place].row = row; laid = place + 1; }
-        const float picked = cv_01(on_off(key_of(26, 11, place), k >= 0 && otag_pick[k]));
-        {
-          SW_ITEM(2 + place);
-          if (on && pad_used) focus_ring_round(cx, cy, cw, 40, 20);
-          GROUP(0, 0, (1 + 0.1f * cv_bump(picked)) * sink(key_of(26, 12, place), in.touching && !in.moved && in.down_x >= cx && in.down_x < cx + cw && in.down_y >= cy && in.down_y < cy + 40), cx + cw / 2.0f, cy + 20, 1);
-          rrect_round(cx, cy, cw, 40, 20, mix_col4(k < 0 ? with_alpha(ACC, 50) : SURF2, ACC, picked));
-          text(cx + 17, cy + 26, mix_col(TEXT, RGBA(20, 12, 16, 255), picked), 16, lab);
+      char lab[56];
+#define SW_TAG(place) do { if (!(place)) snprintf(lab, sizeof lab, "+ New"); else { snprintf(lab, sizeof lab, "%s", otag_list[(place) - 1]); for (char *c = lab; *c; c++) if (*c == '_') *c = ' '; } } while (0)
+      for (int k = 0; k <= otag_n; k++) { SW_TAG(k); sw_lay(k, text_w(16, lab) + 34, 50, 8, x0, xr); }
+      sw_chips_move(&sw_tagsel, 50);
+      {
+        CLIP(361, SW_TOP - 8, W, SW_FOOT);
+        for (int place = 0; place <= otag_n; place++) {
+          if (!sw_chip_seen(place, 40)) continue;
+          SW_TAG(place);
+          const float picked = cv_01(on_off(key_of(26, 11, place), place && otag_pick[place - 1])), cx = sw_lie[place].x, cy = SW_TOP + sw_lie[place].y - sw_sy, cw = sw_lie[place].w;
+          {
+            SW_ITEM(2 + (place < 14 ? place : 14));
+            if (place == sw_tagsel && pad_used) focus_ring_round(cx, cy, cw, 40, 20);
+            GROUP(0, 0, (1 + 0.1f * cv_bump(picked)) * sink(key_of(26, 12, place), sw_chip_held(place, 40)), cx + cw / 2, cy + 20, 1);
+            rrect_round(cx, cy, cw, 40, 20, mix_col4(!place ? with_alpha(ACC, 50) : SURF2, ACC, picked));
+            text_fit(cx + 17, cy + 26, mix_col(TEXT, RGBA(20, 12, 16, 255), picked), 16, lab, (int)cw - 24);
+          }
+          if (sw_chip_hit(place, 40)) { sw_tagsel = place; if (!place) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); } else { otag_pick[place - 1] ^= 1; sfx_toggle(otag_pick[place - 1]); } }
         }
-        if (hit(cx, cy, cw, 40)) { sw_tagsel = place; if (place == 0) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); } else { otag_pick[k] ^= 1; sfx_toggle(otag_pick[k]); } }
-        cx += cw + 8;
+        sw_chips_edges(50);
       }
-      if (laid && sw_tagsel >= laid) sw_tagsel = laid - 1;
-      if (laid && (in.pressed & SCE_CTRL_RIGHT)) { sw_tagsel = (sw_tagsel + 1) % laid; sfx(SFX_TICK); }
-      if (laid && (in.pressed & SCE_CTRL_LEFT)) { sw_tagsel = (sw_tagsel + laid - 1) % laid; sfx(SFX_TICK); }
-      if (laid && (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN))) {
-        const int to = lies[sw_tagsel].row + (in.pressed & SCE_CTRL_DOWN ? 1 : -1);
-        int best = -1;
-        for (int k = 0; k < laid; k++) if (lies[k].row == to && (best < 0 || fabsf(lies[k].mid - lies[sw_tagsel].mid) < fabsf(lies[best].mid - lies[sw_tagsel].mid))) best = k;
-        if (best >= 0) { sw_tagsel = best; sfx(SFX_TICK); } else sfx_bump();
-      }
+#undef SW_TAG
       if (in.pressed & SCE_CTRL_SQUARE) { // (□ picks or drops the chosen one; ✕ goes on)
         if (sw_tagsel == 0) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); }
         else { otag_pick[sw_tagsel - 1] ^= 1; sfx_toggle(otag_pick[sw_tagsel - 1]); }
@@ -4650,7 +4693,7 @@ static void draw_save_wizard(void) {
   int bk = big_btn(x0, fy, 150, 56, sw_step ? "Back" : "Cancel", SURF2, TEXT);
   int last = SW_NSTEPS - 1;
   int nx = big_btn(xr - 200, fy, 200, 56, sw_step == last ? "Save" : "Next", ACC, RGBA(20, 12, 16, 255));
-  text(x0, fy - 14, FAINT, 13, sw_step == last ? "\u2715 save   \u25cb back" : sw_step == 3 ? "\u2194 choose   \u25a1 pick   \u2715 next   \u25cb back   \u25b3 save now" : "\u2194 change   \u2715 next   \u25cb back   \u25b3 save now");
+  text(x0, fy - 14, FAINT, 13, sw_step == last ? "\u2715 save   \u25cb back" : sw_step == 3 ? "\u2723 choose   \u25a1 pick   \u2715 next   \u25cb back   \u25b3 save now" : sw_step < 2 ? "\u2723 change   \u2715 next   \u25cb back   \u25b3 save now" : "\u2194 change   \u2715 next   \u25cb back   \u25b3 save now");
   if (bk || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); if (sw_step) sw_go(sw_step - 1); else sw_close(); }
   else if (nx || (in.pressed & SCE_CTRL_CROSS)) {
     if (sw_step == last) { sfx(SFX_SELECT); sw_do_save(); }

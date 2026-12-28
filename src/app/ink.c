@@ -165,11 +165,11 @@ static unsigned utf8_next(const char **s) {
 }
 // ---------- the Vita's buttons, in a line of text ----------
 // ✕ ○ △ □ in any text are drawn as the buttons they are: a dark disc, the symbol on it in its own colour, whatever the
-// text's is (they're as faded as it is, no more). Ⓛ Ⓡ: the shoulder buttons. Ⓢ Ⓔ: START and SELECT. ↔ ↕ ⇦ ⇧ ⇨ ⇩: the
+// text's is (they're as faded as it is, no more). Ⓛ Ⓡ: the shoulder buttons. Ⓢ Ⓔ: START and SELECT. ↔ ↕ ⇦ ⇧ ⇨ ⇩ ✣: the
 // D-pad, the ways that are meant lit. (A plain arrow, ← → ↑ ↓, stays an arrow: "Filter → Saves")
 enum { PAD_NOT, PAD_CROSS, PAD_CIRCLE, PAD_TRIANGLE, PAD_SQUARE, PAD_L, PAD_R, PAD_START, PAD_SELECT, PAD_WAYS }; // (PAD_WAYS + 1 left, 2 up, 4 right, 8 down)
 static int pad_of(unsigned c) {
-  if (c < 0x2194 || c > 0x2715) return PAD_NOT;
+  if (c < 0x2194 || c > 0x2723) return PAD_NOT;
   switch (c) {
     case 0x2715: return PAD_CROSS;
     case 0x25CB: return PAD_CIRCLE;
@@ -181,6 +181,7 @@ static int pad_of(unsigned c) {
     case 0x24BA: return PAD_SELECT;
     case 0x2194: return PAD_WAYS + 1 + 4;
     case 0x2195: return PAD_WAYS + 2 + 8;
+    case 0x2723: return PAD_WAYS + 1 + 2 + 4 + 8;
     case 0x21E6: return PAD_WAYS + 1;
     case 0x21E7: return PAD_WAYS + 2;
     case 0x21E8: return PAD_WAYS + 4;
