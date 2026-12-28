@@ -305,7 +305,8 @@ gallery tagged as something never shown isn't opened (its own tags, not its "rel
 Where the page gives a strip's size, it's read as bands of about a page's shape (`#lvband=` in its
 address): the strip is downloaded once and cut top to bottom in one pass (`lv_decode_bands` in
 `src/media/image.c`), each band kept as a small JPEG for the last two strips, and the reader asks for one band
-at a time; Save keeps the bands as the chapter's pages. Comics are always 18+ (there's no switch). Where each book was left (its chapter and page) is kept
+at a time; Save keeps the bands as the chapter's pages. Where the page doesn't give it (MangaDistrict), the strip's own
+first bytes are asked. Comics are always 18+ (there's no switch). Where each book was left (its chapter and page) is kept
 (`comic_progress.tsv`): a book shows **Continue** (or R), and the top of a source's list has a
 **Continue reading** row of the books left part way, from any source: their covers, with a ring for
 how far (or the page, in a chapter), the chapter or "Page x of y" under each. **↓ All** on a book with
@@ -345,10 +346,22 @@ list and can't be switched on.
 the top left opens them, to be put in order (L, R), switched on or off (✕), or browsed on their own (□).
 A show opened is looked for on the main source; what it hasn't got, on the backups that are on, in
 their order; and if an episode's on none of them, **Search the other sources** asks those that are off.
-**Sources** on the show's page (△ on an episode) says which have it, and plays another's. A source's
+A show is looked for by all its names, on three sources at once; one that says nothing goes to the end of the
+list, still on. **Sources** on the show's page (△ on an episode) says which have it, plays another's, and looks on.
+**Play** on a card stays on the page: a small window says how the search goes and grows into the player
+(`src/screens/ep_play.c`). **Check speed** in the sources' list fetches a little of a video from each, and **Fastest
+first** orders them by it (`src/screens/ep_sources.c`). HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
+Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. A source's
 answers are kept for as long as the app runs. Favourite shows, the sources' order and what's being watched are kept on
 this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:data/LWDV00001`), not in the
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
+
+**Debrid** (off until it has a key) finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
+**TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
+link to the video. □ on it in the sources' list asks for the account's API key, or it's pasted on the Wi-Fi transfer
+page; it's kept on this Vita's card only, with the other sites' keys. What's likely to play well comes first (720p, H.264), and what TorBox has
+ready before the rest; a torrent it hasn't is fetched first, and the app says how far that is. Nothing's put into an
+account for a preview or a speed check (`src/core/debrid.c`).
 
 **The catalogue** is kept whole on the card (`shows_db.tsv`; fetched anew after a week), so looking through it sends
 no name anywhere; its posters come as WebP 160 wide, about 8 KB each (320 or 480 where they're shown
@@ -371,7 +384,8 @@ catalogue's, with that source asked first.
 **Where a comic is read**: a main source and backups, as with episodes (`comic_sources.txt`). A comic's page has its cover, story and
 buttons at the left, its chapters at the right, or on a gallery site the books of it (its name at the book's beginning). It's
 looked for by all its names, on one source after another until one has all of it; L and R go through those that have it, △ shows every
-source, asks one that hasn't been, or searches by hand (□). The place is kept with the source it was read on, and found again on
+source, asks one that hasn't been, or searches by hand (□). When a chapter's pages can't be had, the reader goes on to the
+next source that has it by itself. The place is kept with the source it was read on, and found again on
 another by the chapter's number. Favourites are in `comic_favs.tsv`, a site's own books among the Browser's; what's hidden is in
 `comic_hidden.txt`. What's never shown is looked for in names, categories and stories here, and more strictly than in a site's own
 list: the page is the app's own choice of what to offer.
@@ -693,12 +707,13 @@ The tab bar is a pill floating over the bottom, with icons in the manner of iOS'
 (`tools/make-ui-icons.mjs`, drawn at exactly their size); buttons, chips and rows are at least 36 px
 high and every touch target has a few pixels of slack.
 
-**Every video in sight moves.** The Vita decodes one video at a time, so the cards don't play theirs: seven and a half
-seconds of each (from a tenth of the way in; all of a short one), thirty pictures a second, are taken once, as fast as
-they decode, and shown one and a half times as fast, five seconds round and round, each picture as big as its card shows
-it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
+**Every video in sight moves.** The Vita decodes one video at a time, so the cards don't play theirs: twelve
+seconds of each in the Library, seven and a half in the Browser (from a tenth of the way in; all of a short one), thirty
+pictures a second, are taken once, as fast as they decode, and shown one and a half times as fast, round and round, each
+picture as big as its card shows it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
 pixel, and `src/media/reel.c` keeps them on the memory card (`loops7`, up to 256 MB, encrypted for an Untraceable vault).
-A video that moves is then a picture or two drawn; its end runs into its beginning. In memory they lie in leaves,
+A video that moves is then a picture drawn. It goes back to a picture that looks like the one after its last, with no
+crossfade. In memory they lie in leaves,
 textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
 in sight has its share of them (`src/app/loops.c`).
 One thread reads what's kept, another makes what isn't, while the page is still and nothing plays, and drops it the
@@ -716,6 +731,15 @@ there). All of it stops the moment a video or a picture is opened, and gives way
 once is read from the card the next time; with an Untraceable vault it's only kept in memory, and what was fetched is
 deleted. Where a site tells a video's tags on its own page only, that page is read first: one that's never shown doesn't
 move, and its still goes as well.
+
+**A card held** in the Library (`src/screens/held.c`) lifts out of the grid, larger, over a panel with its stars, level,
+category and what else there is to do; a video plays there from its start.
+
+**A finger held on the right half** of a playing video, its controls hidden, plays it twice as fast until it's lifted.
+
+**The rows above the Library's grid**: Continue watching and Continue reading also have what was left part way in the
+Browser (`src/screens/carry_on.c`), with a crossed-out save sign, as it isn't in the vault. The favourites' row ends in
+**All** when there are more than twenty.
 
 **A video's card has its video's shape**, a portrait one's too. Most video sites don't say a video's size
 (`guess` in `src/core/booru.h`): the Browser, the Videos page and the favourites take it from its preview, black or
@@ -1038,6 +1062,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
+| `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account |
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, and what AniList and HentaiMama say of a show |
 | `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
 | `core/net.c` | libcurl over the Vita's network |
@@ -1082,7 +1107,9 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/settings.c`, `screens/cover.c`, `screens/rear.c` | Settings; the cover clock; the rear touchpad |
 | `screens/web.c`, `screens/own_tags.c`, `screens/browser_setup.c` | The Browser's screens and threads; your own tags (picked on the save page); what it asks at its first start |
 | `screens/vbrowse.c`, `screens/shows.c`, `screens/episodes.c` | The video sources; the shows' catalogue, fetched and kept; the Episodes page, which the comics share |
+| `screens/ep_play.c`, `screens/ep_sources.c` | Play's window; the sources' list and their speed, for episodes and comics |
 | `screens/comics.c` | The Comics page's rows and sources, and a comic's page |
+| `screens/held.c`, `screens/carry_on.c` | A card held in the Library; what was left part way in the Browser, for the Library's rows |
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
@@ -1090,6 +1117,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
+| `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c` | The downloads against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |

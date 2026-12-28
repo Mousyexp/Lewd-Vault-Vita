@@ -40,15 +40,7 @@ Commits since `main`, oldest first:
       wifi haven't.
 - [ ] Never skip or switch off a test to get it green.
 
-### 3. The guide (`docs/GUIDE.md`), short and true
-- [ ] Previews: no crossfade, about 12 s of a video in the Library and 7.5 s in the Browser, kept on the card.
-- [ ] The held item's menu; the finger held on the right half for 2x; the Library's rows (`src/screens/carry_on.c`), the
-      favourites' All; names when the Browser's kind changes.
-- [ ] Episodes: `src/screens/ep_play.c` (the window for Play), `src/screens/ep_sources.c` (order, speed check, Fastest
-      first), searching by all of a show's names, three sources at a time, silent sources to the end, `CARD_SITES`,
-      Debrid and where its key is kept.
-- [ ] Comics: the reader's hop to the next source, strips measured (first 6 KB) and cut, no sounds while reading.
-- [ ] The files' list at its end, and `AGENTS.md`'s list of tests (`debrid`).
+### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
 - [ ] Run `.github/workflows/vita.yml` on this branch, then `.github/workflows/screenshots.yml` (the emulator); fix what
