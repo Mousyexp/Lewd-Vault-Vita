@@ -32,6 +32,13 @@ Commits since `main`, oldest first:
     AsmHentai searched for in English found nothing: its own English list, and each book's language, now.
 13. **Hide AI-made**, a switch in the Browser's Filter (off to begin with; it was always hidden before). A page of which everything is
     left out no longer ends a list, nor makes its site look like one that doesn't answer (`lv_left_out`, `lv_ms_left_out`).
+14. Under every "Debrid": the torrent the episode truly comes from (`lv_torrent_from` in `src/core/booru.c`): its site, who put it
+    there, how sharp it is, how many share it.
+15. Episodes' pictures, and only those, from three places (AniList, hstream.moe, HentaiMama: `src/screens/shows.c`); the next
+    banner is made ahead.
+16. The Library's cards and moving previews are there before they're wanted (`src/core/shelf.c`, `src/app/ahead.c`); the cards'
+    wave when the grid's filled anew is over in a fifth of a second.
+17. The test kit has a test of the locks (**Locks: six threads**), for the crash below.
 
 ## To do, in this order
 
