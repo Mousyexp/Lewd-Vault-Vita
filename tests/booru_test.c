@@ -156,6 +156,22 @@ int main(void) {
       if (tag) memcpy(tag + 1, "teen", 4);
       CHECK(tag && lv_item_check(cs, &q, ct) == 0, "card page: its tags aren't looked at");
       free(q.tags); free(q.file); free(ct);
+      // (several sizes of it: the one the Vita plays best, whatever their order)
+      static const struct { const char *in, *want; } SZ[] = {
+        {"<source src='https://c.test/a.mp4' size='1080'><source src='https://c.test/b.mp4' size='480'><source src='https://c.test/c.mp4' size='360'>", "https://c.test/b.mp4"},
+        {"<source src='https://c.test/a.mp4' label='1080p'><source src='https://c.test/b.mp4' label='720p'><source src='https://c.test/c.mp4' label='480p'>", "https://c.test/b.mp4"},
+        {"<source src='https://c.test/17205.mp4'><source src='https://c.test/x_1280x720.mp4'>", "https://c.test/x_1280x720.mp4"},
+        {"<source src='https://c.test/a.mp4' size='360'><source src='https://c.test/b.mp4' size='1080'>", "https://c.test/b.mp4"},
+        {"<source src='https://c.test/a.mp4'><source src='https://c.test/b.mp4'>", "https://c.test/a.mp4"},
+      };
+      for (int k = 0; k < (int)(sizeof SZ / sizeof *SZ); k++) {
+        char html[700]; size_t hn = 0;
+        for (const char *x = SZ[k].in; *x; x++) html[hn++] = *x == '\'' ? '"' : *x;
+        html[hn] = 0;
+        LvPost s = {.tags = strdup("x")};
+        CHECK(lv_item_check(cs, &s, html) == 1 && s.file && !strcmp(s.file, SZ[k].want), "of several sizes (%d): %s", k, s.file ? s.file : "none");
+        free(s.tags); free(s.file);
+      }
     }
     char *t = slurp("tests/booru/hworld_list.html", &n);
     int c = 0;

@@ -361,6 +361,7 @@ are asked too, in their order, and the first that has it at 720p or less is take
 says so within ten seconds, the 1080p one plays. A file that's gone, or doesn't come, gives way to another source's in the same
 way (`lv_episode_rank` in `src/core/shows.c`, `sp_less` in `src/screens/episodes.c`). It's looked at for each episode, not by source: HentaiSea, Hentai Uncensored, HentaiPRN
 and HentaiOcean have some at 1080p and some at 480p. A torrent goes by its name. A source chosen by hand plays whatever its size, and the size stands beside each.
+Where one page names several sizes of a video, it's 720p, else 480p (`cards_file`, `lv_kvs_video` in `src/core/booru.c`).
 **Best order** (△) in the sources' list does the ordering: those that are on are measured, a
 little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
 (`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and

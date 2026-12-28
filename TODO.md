@@ -47,6 +47,11 @@ Commits since `main`, oldest first:
     everything in them moves (`src/media/tween.h`), also where the Vita has no time for all of them. What's bigger than the
     screen is made smaller as it leaves the decoder (`src/media/less.h`), older kinds aren't decoded at full size, and
     HEVC and ten-bit H.264 have NEON code of our own in FFmpeg (`tools/ffmpeg`). 35 more kinds of video and 32 of sound open.
+20. **An FLV, MPG or TS that starts at 0** held up the player, whatever was opened after it and the Library's previews for a minute or
+    more, on every Vita and in every version before: `-ffast-math` took a check out of FFmpeg (`tools/build-ffmpeg.sh`).
+21. **Episodes: 1080p only when no source has it smaller** (`sp_less` in `src/screens/episodes.c`, `lv_episode_rank` in `src/core/shows.c`).
+22. A 4K video in the vault had the Library's previews made over and over again, none ever there (`loops_short` in
+    `src/app/loops.c`, `lv_big_spare` in `src/media/bigmem.c`).
 
 ## To do, in this order
 
@@ -78,6 +83,11 @@ Commits since `main`, oldest first:
   decoders (19 to 40 ms a picture), show something new on every screen. How long a real Vita's decoders take can't be known here:
   Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 
+- **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
+  files. A few seconds of fast, tangled motion may look soft: what's made up between two pictures is a blend there.
+- **How large the sources' videos are** (December 2026, by the headers of 6 shows each): Hentai Moon and HentaiMama 480p, Hentaigasm and MioHentai 720p,
+  HentaiWorld 480p or 720p, HentaiCity and HentaiCloud 360p to 480p, HentaiPlay 400p to 576p; HentaiSea 360p to 1080p, Hentai Uncensored 480p to 1080p,
+  HentaiPRN 408p to 1080p, HentaiOcean mostly 1080p. AnimeSex says 1080p; it couldn't be measured (its browser check).
 - **Previews 10x faster: reached for scrolling, not for the first page.** Measured in the emulator on a made-up site
   (20 Mbit/s, 0.12 s an answer), against commit f5321e8, two or three runs each. Scrolling down three pages: all 27 cards
   move at once, instead of 9 (a video site) or 6 (a booru) of 27. The first page, from its last thumbnail on: the first

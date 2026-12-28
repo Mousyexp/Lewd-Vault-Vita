@@ -1219,19 +1219,30 @@ static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
-// (its page's file: the player's, or what its data calls contentUrl; the smaller copy where there are two)
+// (its page's file: the player's, or what its data calls contentUrl. Of several sizes 720p, then what's next best on the Vita: 1080p only
+//  where there's nothing but that and less than 480p, or nothing said)
+static int source_worth(const char *p, const char *e) { // (p to e: its tag, whose size or label says how large it is, or its address does)
+  static const char *const SIZE[] = {"720", "480", "540", "576", "1080", "360", "1440", "2160"};
+  const int n = (int)(sizeof SIZE / sizeof *SIZE);
+  for (int k = 0; k < n; k++) for (const char *q = p; (q = strstr(q, SIZE[k])) && q < e; q++) {
+    const char after = q[strlen(SIZE[k])];
+    if (!isdigit((unsigned char)q[-1]) && !isdigit((unsigned char)after)) return n - k; // (a number of its own)
+  }
+  return 0;
+}
 static int cards_file(const char *html, char *out, size_t cap) {
   char raw[1000] = "";
   const char *v = strstr(html, "itemprop=\"contentUrl\"");
   if (v) attr(v, v + strlen(v), "content=", raw, sizeof raw);
   if (!strstr(raw, ".mp4")) {
     raw[0] = 0;
+    int best = -1;
     for (const char *p = strstr(html, "<source "); p; p = strstr(p + 8, "<source ")) {
       const char *e = strchr(p, '>');
       char one[1000];
       if (!e || !attr(p, e, "src=", one, sizeof one) || !strstr(one, ".mp4")) continue;
-      const char *hd = strstr(p, "720");
-      if (!raw[0] || (hd && hd < e)) snprintf(raw, sizeof raw, "%s", one);
+      const int worth = source_worth(p, e);
+      if (worth > best) { best = worth; snprintf(raw, sizeof raw, "%s", one); }
     }
   }
   if (!raw[0])
