@@ -40,6 +40,7 @@ static void t_rates(void) {
 //  long all the same, the two of a change mixed; the others aren't mixed, and never slip: fifty seconds
 //  of 60 a second on a screen of 59.94 left one out three times)
 static void t_even_motion(void) {
+  lv_video_smooth = 0; // (this alone: Settings, Smooth motion: Even)
   static const struct { const char *name; double fps; int mixes; } m[] = {{"r24000_1001.mov", 24000 / 1001.0, 1}, {"r24.mov", 24, 1}, {"r25.mov", 25, 1}, {"r50.mov", 50, 1}, {"a.mov", 30, 0}, {"long60.mov", 60, 0}, {"r30000_1001.mov", 30000 / 1001.0, 0}};
   for (int k = 0; k < 7; k++) {
     int whole = m[k].fps == (int)m[k].fps;
@@ -81,7 +82,64 @@ static void t_even_motion(void) {
   play(4);
   for (int s = 0; s < nshot; s++) CHECK(shot[s].mix < 0, "mixed with it off");
   close_it();
-  lv_video_even = 1;
+  lv_video_even = 1; lv_video_smooth = 1;
+}
+// ---- smooth motion: something new on every screen, whatever the video has ----
+// (every rate there is, every kind of video and of file, big and small, decoded by the chip or not)
+static void t_smooth(void) {
+  static const struct { const char *name; double fps, secs; } m[] = {
+    {"r24000_1001.mov", 24000 / 1001.0, 7}, {"r24.mov", 24, 7}, {"r25.mov", 25, 7}, {"a.mov", 30, 9}, {"r30000_1001.mov", 30000 / 1001.0, 7}, {"r50.mov", 50, 7}, {"r60.mov", 60, 7}, {"r60000_1001.mov", 60000 / 1001.0, 7},
+    {"vp9.mkv", 30, 8}, {"mp4v.avi", 30, 8}, {"big.mkv", 30, 5}, {"tall.mkv", 30, 5}, {"wide.mov", 30, 3.5}, {"up.mov", 30, 3.5}, {"low.mov", 24, 5}, {"ten.mov", 30, 1.7}, {"refs9.mov", 30, 5}, {"four.mkv", 30, 2.6},
+    {"hevc.mp4", 30, 3.6}, {"av1.webm", 30, 3.6}, {"ms.avi", 30, 3.6}, {"wm.mkv", 30, 3.6}, {"m2.mkv", 30, 3.6}, {"flv.mkv", 30, 3.6}, {"mj.avi", 30, 3.6}, {"h263.mkv", 30, 3.6}, {"flv.flv", 30, 3.6}, {"mpeg.mpg", 30, 3.6},
+    {"wm.wmv", 30, 3.6}, {"h264.ts", 30, 3.6}, {"h264.flv", 30, 3.6}, {"mute.mov", 30, 6}, {"offset.mkv", 30, 8}};
+  for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) {
+    if (access(media(m[k].name), F_OK)) continue;
+    if (!open_it(m[k].name, m[k].fps, 0)) continue;
+    play(m[k].secs);
+    const int a = first_shot(0) + (m[k].secs > 5 ? 90 : 30);
+    sixty_all(a, nshot, 3, m[k].name);
+    close_it();
+  }
+}
+// (standing still it's one of the video's own, and it goes on from there; and a seek is as smooth after it)
+static void t_smooth_stops(void) {
+  if (!open_it("r24.mov", 24, 0)) return;
+  play(3); lv_video_pause(V, 1); play(0.1);
+  int a = nshot;
+  play(0.5);
+  for (int k = a; k < nshot; k++) CHECK(shot[k].is == shot[a].is && fabs(shot[k].is - pic_ms(shot[k].num)) < 0.01, "made up while it stands still");
+  lv_video_pause(V, 0); play(0.3); a = nshot; play(1);
+  sixty_all(a, nshot, 1, "after a pause");
+  lv_video_seek(V, 1000); play(1); a = nshot; play(2);
+  sixty_all(a, nshot, 1, "after a seek");
+  close_it();
+  // (switched off as it plays, and on again)
+  if (!open_it("a.mov", 30, 0)) return;
+  play(2); lv_video_smooth = 0; play(0.1); a = nshot; play(1);
+  for (int k = a; k < nshot; k++) CHECK(shot[k].is == pic_ms(shot[k].num), "made up with it off");
+  lv_video_smooth = 1; play(0.3); a = nshot; play(1);
+  sixty_all(a, nshot, 1, "switched on again");
+  close_it();
+}
+// (more pictures than the hardware, or the processor, has time for: half of them left out, and it's sixty a second all the same)
+static void t_smooth_late(void) {
+  static const struct { const char *name; double fps; int hw, us; double secs; } m[] = {{"wide60.mov", 60, 1, 25000, 3.7}, {"sixty.mov", 60, 1, 19000, 12}, {"sixty.mov", 60, 1, 29000, 12}, {"wide.mov", 30, 1, 31000, 3.7}, {"longgop.mov", 30, 1, 40000, 11},
+    {"sixty.mov", 60, 0, 19000, 12}, {"sixty.mov", 60, 0, 23000, 12}, {"longgop.mov", 30, 0, 40000, 11}};
+  for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) {
+    hw_unknown(); avc_last_us = 0;
+    dec_us = dec_key_us = soft_us = m[k].us;
+    fps = m[k].fps; nshot = nheard = 0; room_was = room[1];
+    V = lv_video_open_as(media(m[k].name), NULL, NULL, 0, m[k].hw ? 0 : 2);
+    CHECK(V && V->sw && !V->hw == !m[k].hw, "%s didn't open as it should", m[k].name);
+    if (!V) return;
+    play(m[k].secs);
+    char what[90]; snprintf(what, sizeof what, "%s, %d us each %s", m[k].name, m[k].us, m[k].hw ? "by the chip" : "in software");
+    const int from = m[k].secs > 5 ? nshot - 300 : first_shot(0) + 75;
+    sixty_all(from, nshot - 20, 6, what);
+    in_sync(from, nshot - 20, what);
+    close_it();
+  }
+  dec_us = 7000; dec_key_us = 15000; soft_us = 9000;
 }
 static void t_rate60(void) { whole_film("r60000_1001.mov", 60000 / 1001.0, 8, 3); whole_film("r60.mov", 60, 8, 4); }
 static void t_vp9(void) { whole_film("vp9.mkv", 30, 12, 4); }
@@ -932,7 +990,7 @@ static void t_stuck_reader(void) {
     if (!open_it(next[m], 30, 0)) return;
     CHECK(vtime - t < 900000, "the next opened after %d ms", (int)((vtime - t) / 1000));
     CHECK(m == 1 || V->hw, "%s isn't in the hardware", next[m]);
-    CHECK(nthreads == 4, "%d threads: the stuck one's gone, or more are", nthreads);
+    CHECK(nthreads == 5, "%d threads: the stuck one's gone, or more are", nthreads);
     play(1.5);
     int s = first_shot(0);
     in_sync(s + 2, nshot, "after a stuck one"); smooth(s + 6, nshot, 3, "after a stuck one");
@@ -1666,7 +1724,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_late", t_smooth_late}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},

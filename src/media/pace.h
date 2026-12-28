@@ -14,6 +14,9 @@ typedef struct {
   int waiting;  // (pictures that were ready last time and not yet due)
   int64_t on;   // the picture on the screen: its time (lv_pace_mix), and
   int uneven;   // for how many more it counts that they don't last a whole number of screens
+  // the pictures between two (lv_pace_between):
+  double lead; int led; // (how far ahead of the clock they're made for; it has begun)
+  int64_t from; double from_ms; int evens; // (which one it's on the way from, the clock as that came up, and how many in a row went evenly into the screens)
 } LvPace;
 
 // The clock for the screen shown at `at`, the sound's being at `raw` ms then. It goes on by exactly the
@@ -97,6 +100,26 @@ static inline int lv_pace_mix(LvPace *p, int64_t prev, int64_t now, int64_t next
   return 1;
 }
 
+// Something new on every screen. Where a picture stays for more than a screen, what's shown on those after its first is
+// made up, on the way from it to the next (tween.h): how far along that way this screen is, from 0 (it, as it is) to 1.
+//   now, next: the times (ms) of the picture picked for this screen, and of the one after it
+// The pictures of a video that go evenly into the screens (30 a second, 20, 15; sixty with every other one left out) are
+// shown themselves, each on its first screen, sharp as they are. The others' (24, 25, 50) fall anywhere between two
+// screens: so each of those shows the moment it is itself, all of them the same way off the clock.
+#define LV_BETWEEN_MOST 200.0 // (ms: further apart than that and it's one picture after another, not a movement)
+static inline double lv_pace_between(LvPace *p, int64_t now, int64_t next, double speed) {
+  const double screen = LV_SCREEN_MS * speed / 100.0, gap = (double)(next - now), n = gap / screen;
+  const int whole = (int)(n + 0.5);
+  const double off = n - whole, want = p->early > 0 ? p->early : LV_SCREEN_MS / 2, d = want - p->lead;
+  if (now != p->from) { p->evens = off < 0.1 && off > -0.1 ? p->evens + 1 : 0; p->from = now; p->from_ms = p->ms; }
+  // (the clock goes ahead of itself by as much as the line they're picked by, which moves a little at times: not all at once)
+  if (!p->led) { p->lead = want; p->led = 1; } else p->lead += d > 0.5 ? 0.5 : d < -0.5 ? -0.5 : d;
+  if (n < 1.1 || gap > LV_BETWEEN_MOST * (speed > 100 ? speed / 100.0 : 1)) return 0;
+  if (p->evens > 1) { const int k = (int)((p->ms - p->from_ms) / screen + 0.5); return (double)(k < whole ? k : whole - 1) / whole; }
+  const double t = (p->ms + p->lead * speed / 100.0 - (double)now) / gap;
+  return t * gap < 1.2 ? 0 : (1 - t) * gap < 1.2 ? 1 - 1.2 / gap : t; // (that near one of its own: that one)
+}
+
 // The screen shows 59.94 pictures a second, not 60, so a video of 60, or 30, slips by one against it every
 // 17 seconds (24 and 25: their mixing wanders). One whose pictures come at such a whole rate is played a
 // thousandth slower, sound and all, as American television always showed films: nobody hears it (a
@@ -118,11 +141,12 @@ typedef struct {
   int by;                 // 0 every picture's shown, 1 every other one, 2 only those that others are decoded from
   int64_t at, stay;       // (when that last changed, us, and how long it stays so at least)
   double took[2], step;   // (what one takes that others are decoded from, and one that none is; from one to the next. ms)
-  double spare, odd;      // (how many of them none is decoded from, 0 to 1, and how many of those are odd ones)
+  double spare, odd, are[2]; // (how many of them none is decoded from, 0 to 1; how many of the last of those are odd ones; and how many of all are both, the even ones and the odd ones)
   int n, nt[2];           // (how many came, and how many of each were measured)
   double load, busy; int64_t t0; int in; // (the decoder's time against the video's; this stretch's, from t0 on)
   int64_t top; int itop;  // (the latest shown of those that came, and which one it is, counted from the start)
   int show, from;         // (which of two is shown, the even or the odd ones; up to `from` it was the others)
+  int supposed;           // (that they take too long is only a guess so far)
   double ease;            // (the caller's: what would be left of that time by easing the decoder first, 0 to 1; 0: there's no such way)
 } LvThin;
 enum { LV_SHOW, LV_LEAVE_OUT, LV_UNSEEN }; // (what's done with one. LV_UNSEEN: decoded, not shown)
@@ -150,6 +174,7 @@ static inline int lv_thin_came(LvThin *t, int64_t ms, int spare) {
   if (t->n < 1 << 30) t->n++;
   t->spare += ((spare ? 1 : 0) - t->spare) / (t->n < 48 ? t->n : 48);
   if (spare) t->odd += ((k & 1) - t->odd) / 8;
+  for (int e = 0; e < 2; e++) t->are[e] += ((spare && (k & 1) == e ? 1 : 0) - t->are[e]) / (t->n < 96 ? t->n : 96);
   if (t->by == 1 && t->from < t->itop && (t->show ? t->odd > 0.8 : t->odd < 0.2)) { t->show = !t->show; t->from = t->itop > k ? t->itop : k; } // (the ones that needn't be decoded are the others by now)
   if (t->top == INT64_MIN || ms > t->top) { t->top = ms; t->itop = k; }
   if (!t->by || t->step <= 0) return LV_SHOW;
@@ -169,6 +194,10 @@ static inline double lv_thin_all(const LvThin *t) {
   const double a = t->nt[0] || !t->nt[1] ? t->took[0] : t->took[1], b = t->nt[1] ? t->took[1] : a;
   return a * (1 - t->spare) + b * t->spare;
 }
+// (and with every other one shown: those of the others that needn't be decoded gone from that)
+static inline double lv_thin_half(const LvThin *t) {
+  return lv_thin_all(t) - (t->nt[1] ? t->took[1] : t->took[0]) * (t->are[0] > t->are[1] ? t->are[0] : t->are[1]);
+}
 // Asked at each picture, for ms, before lv_thin_came: how it goes on. speed: in percent; lead: how far ahead of the
 // sound that one is, ms; more: packets are waiting (else it's them that come too slowly, not the decoding)
 static inline void lv_thin_look(LvThin *t, int64_t now, int64_t ms, double speed, double lead, int more) {
@@ -181,13 +210,19 @@ static inline void lv_thin_look(LvThin *t, int64_t now, int64_t ms, double speed
     t->t0 = t->top; t->busy = 0; t->in = 0;
   }
   const double each = t->step * 100.0 / speed, all = lv_thin_all(t) * (t->ease > 0 ? t->ease : 1);
-  if (t->n < 24 || each <= 0 || all <= 0) return;
+  // (a dozen of them say enough where they take far longer than there is, or far less than was thought: the first second
+  //  of it isn't lost to finding out)
+  const int far = t->n >= 12 && (all > each * 1.15 || t->supposed);
+  if ((t->n < 24 && !far) || each <= 0 || all <= 0) return;
   const int behind = more && lead < each * 1.5;
+  if (t->supposed && t->nt[0] + t->nt[1] >= 8) { t->supposed = 0; if (t->by && all < each * 0.85) { t->by = 0; t->at = now; return; } }
   int by = t->by;
   if (by == 0) by = t->spare > 0.1 && (all > each || (behind && all > each * 0.85));
   else if (by == 1 && now - t->at > 1000000 && behind && t->load > 0.9) by = 2;
+  // (nor is there time for half of them, as they are: known from what they take, with a while of stutter saved)
+  if (by == 1 && t->spare > 0.1 && t->nt[0] >= 6 && lv_thin_half(t) * (t->ease > 0 ? t->ease : 1) > each * (t->by == 1 ? 0.97 : 1.05) && (t->by == 0 || t->supposed == 0) && behind) by = 2;
   // (more of them again: once there's clearly time for them, and later each time it turned out there wasn't)
-  if (by && by == t->by && now - t->at > t->stay && lead > each * 4 && (by == 2 ? t->took[0] * (1 - t->spare) + t->took[1] * t->spare / 2 < each * 0.8 : all < each * 0.9)) by--;
+  if (by && by == t->by && now - t->at > t->stay && lead > each * 4 && (by == 2 ? lv_thin_half(t) * (t->ease > 0 ? t->ease : 1) < each * 0.8 : all < each * 0.9)) by--;
   if (by == t->by) return;
   if (by > t->by && t->at) t->stay = now - t->at < 20000000 ? (t->stay < 75000000 ? t->stay * 4 : 300000000) : LV_THIN_STAY;
   if (by == 1 && !t->by) { t->show = t->odd <= 0.5; t->from = -1; }

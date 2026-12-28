@@ -229,9 +229,9 @@ static void draw_viewer(void) {
     const unsigned tint = RGBA(255, 255, 255, (int)(255 * fminf(fade, here) + 0.5f));
     if (cut) draw_place(t, all_w, all_h, &p, 1, tint);
     else if (!still || cover > 0 || lfly.phase || moves || before) draw_place(t, tw, th, &p, cover, tint);
+    else if (is_frame && tint == 0xFFFFFFFFu) view_film(vid, t, por, tw, th, por ? pan_x + mdx : p.x, por ? pan_y + mdy : p.y, sx, sy, avail_h);
     else if (por) view_draw(t, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h, tint);
     else vita2d_draw_texture_tint_part_scale(t, p.x, p.y, 0, 0, tw, th, sx, sy, tint);
-    if (is_frame && still && here >= 1) { if (por) view_mix(vid, 1, tw, th, pan_x + mdx, pan_y + mdy, sx, sy, avail_h); else view_mix(vid, 0, tw, th, p.x, p.y, sx, sy, avail_h); }
   } else {
     lfly.phase = FLY_NONE; lfly.was = (Place){0};
     if (film.passing) { // (its preview's still to come: its shape)

@@ -5177,10 +5177,10 @@ static void draw_webview(void) {
     const unsigned tint = RGBA(own, own, own, (int)(255 * here + 0.5f));
     if (cut) draw_place(t, all_w, all_h, &at, 1, tint);
     else if (!still || cover > 0) draw_place(t, tw, th, &at, cover, tint);
+    else if (is_frame && tint == 0xFFFFFFFFu) view_film(wv_vid, t, wv_por, tw, th, wv_por ? wpan_x : at.x, wv_por ? wpan_y : at.y, sx, sy, avail_h);
     else if (wv_por) view_draw(t, 1, tw, th, wpan_x, wpan_y, sx, sy, avail_h, tint);
     else if (tint == 0xFFFFFFFFu) vita2d_draw_texture_part_scale(t, at.x, at.y, 0, 0, tw, th, sx, sy);
     else vita2d_draw_texture_tint_part_scale(t, at.x, at.y, 0, 0, tw, th, sx, sy, tint);
-    if (is_frame && still && here >= 1) { if (wv_por) view_mix(wv_vid, 1, tw, th, wpan_x, wpan_y, sx, sy, avail_h); else view_mix(wv_vid, 0, tw, th, at.x, at.y, sx, sy, avail_h); }
   } else {
     wfly.phase = FLY_NONE; wfly.was = (Place){0};
     spring(&dark, waits, 0.17f, 1, 0.004f);

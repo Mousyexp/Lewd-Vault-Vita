@@ -910,7 +910,7 @@ static void loop_draw(Loop *l, float x, float y, float w, float h, float lift, i
   loop_pic(l, k, x, y, w, h, lift, on, a);
   // (the next one comes in the middle of this beat of the screen: as much of it as there'd be to see of it)
   const int round = k + 1 >= l->have || l->at[k + 1] >= l->end, next = round ? loop_pic_at(l, 0, l->to) : k + 1;
-  if (!cfg.uneven) {
+  if (cfg.uneven != 1) {
     const float s = (float)((l->t + LOOP_STEP - (round ? l->end : l->at[k + 1])) / LOOP_STEP);
     if (s > 0.06f) loop_pic(l, next, x, y, w, h, lift, on, a * fminf(1, s));
   }

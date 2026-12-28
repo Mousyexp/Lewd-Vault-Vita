@@ -36,6 +36,7 @@
 #include "h264_sps.h"
 #include "halve.h"
 #include "pace.h"
+#include "tween.h"
 #include "quiet.h"
 #include "ready.h"
 #include "small.h"
@@ -97,6 +98,10 @@ void lv_log_line(const char *b, int n);
 #else
 #define LOG(...) do { } while (0)
 #endif
+
+int lv_video_smooth = 1; // (Settings › Smooth motion)
+// (for each frame: the way to its picture from the one before it; which two those are)
+typedef struct Tweens { LvTween t[LV_PICS]; unsigned from[LV_PICS], to[LV_PICS]; LvSmallPic small[2]; unsigned small_no[2]; LvTweens k; int us, lines; LvTween shown; unsigned shown_no; } Tweens;
 
 #define GRAIN 1024 // samples per sound block (21 ms at 48 kHz)
 #define SHOWN 3    // (frames kept for the pictures last shown, which the GPU may still be drawing; the rest of them are for those ahead)
@@ -206,6 +211,16 @@ struct LvVideo {
   LvPace pace;                    // (the screen's: the drawing thread's own)
   vita2d_texture *mix;            // (the picture mixed into the one shown on this screen (lv_pace_mix), and how much of it)
   double mix_much;
+  // ---- the pictures between two (tween.h): made up, so there's something new on every screen ----
+  struct Tweens *tw;              // (NULL: none are made)
+  pthread_t tw_thread;
+  int tw_started; volatile int tw_done;
+  unsigned pic_no[LV_PICS], pic_nos; // (each picture decoded has its own, never 0: which two it is that one's been worked out for)
+  int pic_also[2];                // (what else was drawn on this screen and the one before, mixed in or made up with: the frame, -1 none)
+  int tw_hold[2];                 // (the frames that are being looked at for it, -1: nobody writes over those)
+  const LvTween *tw_now;          // (on this screen: the way from the picture shown to the next one, how far along it, and that one)
+  double tw_at; vita2d_texture *tw_to;
+  unsigned n_scr, n_new;          // (screens gone by while it played, and those something new was on)
   // a seek
   volatile int64_t seek_to;       // -1: none asked
   volatile int seek_fast;         // (it's a scrub's: the pictures on the way to it are shown)
@@ -776,7 +791,7 @@ static int vq_jump(LvVideo *v) {
 static int pic_free(const LvVideo *v) {
   if (v->speed >= 400 && v->pic_qn >= 6) return -1;
   for (int s = 0; s < v->npic; s++) {
-    if (s == v->pic_front || s == v->pic_prev || s == v->pic_prev2) continue;
+    if (s == v->pic_front || s == v->pic_prev || s == v->pic_prev2 || s == v->pic_also[0] || s == v->pic_also[1] || (v->tw && (s == v->tw_hold[0] || s == v->tw_hold[1]))) continue;
     int used = 0;
     for (int k = 0; k < v->pic_qn && !used; k++) used = v->pic_q[k] == s;
     if (!used) return s;
@@ -836,7 +851,10 @@ static void pic_put(LvVideo *v, int seen, int s, int64_t ms, int landed, volatil
     int k = v->pic_qn++;
     for (; k > 0 && v->pic_ms[v->pic_q[k - 1]] > ms; k--) v->pic_q[k] = v->pic_q[k - 1];
     v->pic_ms[s] = ms; v->pic_q[k] = s;
+    if (!++v->pic_nos) v->pic_nos = 1;
+    v->pic_no[s] = v->pic_nos;
     if (landed) v->landed++;
+    if (v->tw) pthread_cond_broadcast(&v->vcv); // (tween_main)
   }
   pthread_mutex_unlock(&v->mx);
 }
@@ -855,6 +873,60 @@ static int pics_sure(LvVideo *v) {
   }
   while (k < all && pic_there(v, v->pic_q[k])) k++;
   return k;
+}
+
+// ---- the pictures between two ----
+// (whether anything's to be made up between these two at all: more than a screen apart, and not so far that they're
+//  one picture after another)
+static int tween_due(const LvVideo *v, int a, int b) {
+  const double gap = (double)(v->pic_ms[b] - v->pic_ms[a]) * 100.0 / v->speed;
+  return gap > LV_SCREEN_MS * 1.1 && gap <= LV_BETWEEN_MOST && v->pic_w[a] == v->pic_w[b] && v->pic_h[a] == v->pic_h[b];
+}
+// Works out the way from each picture to the next, as soon as both are there: well before the first of them is shown,
+// mostly. On either of the two cores the drawing isn't on, ahead of the decoders: one takes it a few milliseconds,
+// and without it a hard picture's screens would be the ones with nothing new on them.
+static void *tween_main(void *arg) {
+  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2);
+  sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO - 2);
+  LvVideo *v = arg;
+  Tweens *w = v->tw;
+  pthread_mutex_lock(&v->mx);
+  while (v->run) {
+    int a = -1, b = -1;
+    if (lv_video_smooth && w->lines && v->seek_to < 0) {
+      const int sure = pics_sure(v);
+      for (int k = 0, was = v->pic_front; k < sure && b < 0; was = v->pic_q[k++])
+        if (was >= 0 && v->pic_no[was] && (w->from[v->pic_q[k]] != v->pic_no[was] || w->to[v->pic_q[k]] != v->pic_no[v->pic_q[k]]) && tween_due(v, was, v->pic_q[k])) { a = was; b = v->pic_q[k]; }
+    }
+    if (b < 0) { pthread_cond_wait(&v->vcv, &v->mx); continue; }
+    v->tw_hold[0] = a; v->tw_hold[1] = b;
+    const unsigned no[2] = {v->pic_no[a], v->pic_no[b]};
+    const int gap = (int)(v->pic_ms[b] - v->pic_ms[a]);
+    w->from[b] = w->to[b] = 0; // (nobody reads it while it's written)
+    pthread_mutex_unlock(&v->mx);
+    const int64_t began = now_us();
+    int at[2];
+    for (int k = 0; k < 2; k++) {
+      const int s = k ? b : a;
+      at[k] = w->small_no[0] == no[k] ? 0 : w->small_no[1] == no[k] ? 1 : -1;
+      if (at[k] >= 0) continue;
+      at[k] = k ? !at[0] : w->small_no[0] == no[1]; // (not where the other one is)
+      lv_small_pic(&w->small[at[k]], v->pic[s], v->hw ? v->avc_w16 : (v->pic_w[s] + 15) & ~15, v->pic_w[s], v->pic_h[s], w->lines);
+      w->small_no[at[k]] = no[k];
+    }
+    lv_tween(&w->k, &w->small[at[0]], &w->small[at[1]], &w->t[b]);
+    // (too much of the time there is: read less of each picture; and, where that isn't enough, none are made)
+    const int took = (int)(now_us() - began);
+    w->us += (took - w->us) / 8;
+    if (gap > 0 && w->us > gap * (w->lines > 1 ? 300 : 600)) { LOG("tween: %d us each, %d ms apart: %s\n", w->us, gap, w->lines > 1 ? "half the reading" : "none"); w->us = 0; w->lines--; }
+    pthread_mutex_lock(&v->mx);
+    v->tw_hold[0] = v->tw_hold[1] = -1;
+    if (v->pic_no[b] == no[1]) { w->from[b] = no[0]; w->to[b] = no[1]; }
+    pthread_cond_broadcast(&v->vcv); // (the frames may be written again)
+  }
+  pthread_mutex_unlock(&v->mx);
+  flag_set(v->tw_done, 1);
+  return NULL;
 }
 
 // ---- the sound ----
@@ -1689,9 +1761,12 @@ static void tell(const LvVideo *v) {
   if (v->was[0]) snprintf(what, sizeof what, "%s", v->was); else in_words(v, what, sizeof what);
   if (v->hw) snprintf(how, sizeof how, "chip %d, %.1f ms each%s", v->avc.way + 1, lv_thin_all(&v->thin), v->thin.by ? ", every other one shown" : "");
   else snprintf(how, sizeof how, "%s, %.1f ms each%s%s", v->was[0] ? "made ready" : "software", v->soft_us / 1000.0, v->nolf ? ", eased" : "", v->thin.by ? ", every other one shown" : "");
+  // (and how many times a second there was something new on the screen)
+  char seen[32] = "";
+  if (v->n_scr > 120) snprintf(seen, sizeof seen, " \u00b7 %.0f fps seen", 59.94 * v->n_new / v->n_scr);
   static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER; // (two may be closing at once)
   pthread_mutex_lock(&mx);
-  snprintf(last_told[!last_at], sizeof *last_told, "%s \u00b7 %s, %u of %u late", what, how, v->n_missed, v->n_seen + v->n_missed);
+  snprintf(last_told[!last_at], sizeof *last_told, "%s \u00b7 %s, %u of %u late%s", what, how, v->n_missed, v->n_seen + v->n_missed, seen);
   flag_set(last_at, !last_at);
   pthread_mutex_unlock(&mx);
 }
@@ -1856,7 +1931,10 @@ static void *avc_decode_main(void *arg) {
   const int mb = v->avc_w16 / 16 * (v->avc_h16 / 16);
   const AVRational per = v->fmt->streams[v->vs]->avg_frame_rate;
   const double step = per.den > 0 && per.num > 8LL * per.den && per.num < 130LL * per.den ? 1000.0 * per.den / per.num : 0;
-  lv_thin_new(&v->thin, step, !v->pictures && avc_last_us && avc_last_mb * 2 >= mb ? avc_last_us / 1000.0 * mb / avc_last_mb : 0);
+  // (a big one: 1080p takes the hardware some 25 ms, as other players found, until it's known)
+  const int known = avc_last_us && avc_last_mb * 2 >= mb;
+  lv_thin_new(&v->thin, step, v->pictures ? 0 : known ? avc_last_us / 1000.0 * mb / avc_last_mb : mb > AVC_MOST / 256 ? mb * 3.1e-3 : 0);
+  v->thin.supposed = !known;
   if (v->pictures && step > 0 && step < 21) v->thin.by = 1; // (sixty a second: every other one is plenty)
   while (v->run) {
     int slot, cut, more;
@@ -2366,7 +2444,7 @@ static int sw_open(LvVideo *v, Way *way) {
   v->sync_ok = 1;
   v->vs = v->as = -1;
   v->seek_to = -1;
-  v->pic_front = v->pic_prev = v->pic_prev2 = -1; // (none shown yet)
+  v->pic_front = v->pic_prev = v->pic_prev2 = v->pic_also[0] = v->pic_also[1] = v->tw_hold[0] = v->tw_hold[1] = -1; // (none shown yet)
   v->pic_last = v->avc_first = INT64_MIN;
   v->vq_dts = INT64_MAX;
   if (file_open(v) != 0) return -1;
@@ -2434,6 +2512,12 @@ static int sw_open(LvVideo *v, Way *way) {
   pthread_attr_t at;
   pthread_attr_init(&at);
   pthread_attr_setstacksize(&at, 512 * 1024);
+  // (no memory for it, or no thread: it plays without)
+  if (!v->pictures && (!v->hw || v->chip->nv12) && (v->tw = calloc(1, sizeof *v->tw))) {
+    v->tw->lines = 2;
+    v->tw_started = pthread_create(&v->tw_thread, &at, tween_main, v) == 0;
+    if (!v->tw_started) { free(v->tw); v->tw = NULL; }
+  }
   v->vdec_started = pthread_create(&v->vdec_thread, &at, v->hw ? avc_decode_main : soft_decode_main, v) == 0;
   v->dec_started = v->vdec_started && pthread_create(&v->dec_thread, &at, sw_read_main, v) == 0;
   // (only its pictures wanted: no sound thread. It took the one sound port there is, from a video opened meanwhile)
@@ -2459,9 +2543,11 @@ static int sw_close(LvVideo *v, int ms) {
   v->run = 0;
   if (v->sync_ok) { pthread_mutex_lock(&v->mx); pthread_cond_broadcast(&v->cv); pthread_cond_broadcast(&v->vcv); pthread_mutex_unlock(&v->mx); }
   const int decoded = v->vdec_started;
-  if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by)) { if (decoded) tell(v); pics_close(v); }
+  // (the frames go once nobody reads or writes them any more)
+  const int tweens = ended_by(&v->tw_done, &v->tw_started, v->tw_thread, by);
+  if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by) && tweens) { if (decoded) tell(v); pics_close(v); free(v->tw); v->tw = NULL; v->tw_now = NULL; }
   int snd = ended_by(&v->snd_done, &v->snd_started, v->snd_thread, by), dec = ended_by(&v->dec_done, &v->dec_started, v->dec_thread, by);
-  if (!snd || !dec || v->vdec_started) { LOG("video: closed but for its%s%s%s\n", v->vdec_started ? " pictures" : "", snd ? "" : " sound", dec ? "" : " reader"); return 0; }
+  if (!snd || !dec || v->vdec_started || v->tw_started) { LOG("video: closed but for its%s%s%s\n", v->vdec_started ? " pictures" : "", snd ? "" : " sound", dec ? "" : " reader"); return 0; }
   vq_drop(v, v->vq_n);
   if (v->actx) avcodec_free_context(&v->actx);
   if (v->swr) swr_free(&v->swr);
@@ -2491,6 +2577,9 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   int sure = pics_sure(v);
   for (int k = 0; k < sure; k++) ms[k] = v->pic_ms[v->pic_q[k]];
   int pick = lv_pace_pick(&v->pace, ms, sure, speed);
+  const int was = v->pic_front;
+  const int tween = v->tw_now != NULL;
+  const double tween_at = v->tw_at;
   if (pick < 0 && sure && (v->pic_front < 0 || v->pos_stale == 2)) { pick = 0; v->pace.waiting = 0; } // (the first picture, and the first from a seek: at once)
   if (pick >= 0) {
     int s = v->pic_q[pick];
@@ -2511,11 +2600,28 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   // (even motion: the picture before or after it, mixed in on a screen it has a part of. Not in a
   //  picture standing still: that's sharp)
   v->mix = NULL;
-  if (lv_video_even && !still && v->pic_front >= 0) {
+  // (or, better, what was between the two made up: something new on every screen, whatever the video has)
+  v->tw_now = NULL; v->tw_at = 0;
+  int between = 0, also = -1;
+  if (v->tw && lv_video_smooth && !still && v->pic_front >= 0 && sure) {
+    const int f = v->pic_front, b = v->pic_q[0];
+    const double at = lv_pace_between(&v->pace, v->pic_ms[f], v->pic_ms[b], speed);
+    between = v->tw->to[b] && v->tw->to[b] == v->pic_no[b] && v->tw->from[b] == v->pic_no[f];
+    between = between && v->tw->t[b].how != LV_TW_NONE;
+    if (between && at > 0 && v->tw->t[b].how == LV_TW_MOVES) {
+      if (v->tw->shown_no != v->pic_no[b]) { v->tw->shown_no = v->pic_no[b]; v->tw->shown = v->tw->t[b]; } // (one of its own: it's drawn after this, with nothing locked)
+      v->tw_now = &v->tw->shown; v->tw_at = at; v->tw_to = &v->pic_view[b]; also = b;
+    }
+  }
+  if (!still) { v->n_scr++; v->n_new += v->pic_front != was || (v->tw_now != NULL) != tween || v->tw_at != tween_at; }
+  if (lv_video_even && !between && !still && v->pic_front >= 0) {
     int a = v->pic_prev, b = sure ? v->pic_q[0] : -1, f = v->pic_front;
     int w = lv_pace_mix(&v->pace, a >= 0 ? v->pic_ms[a] : -1, v->pic_ms[f], b >= 0 ? v->pic_ms[b] : -1, speed, &v->mix_much), s = w < 0 ? a : b;
-    if (w && v->pic_w[s] == v->pic_w[f] && v->pic_h[s] == v->pic_h[f]) v->mix = &v->pic_view[s];
+    if (w && v->pic_w[s] == v->pic_w[f] && v->pic_h[s] == v->pic_h[f]) { v->mix = &v->pic_view[s]; also = s; }
   }
+  // (a seek empties the queue, and the GPU may still be drawing the one out of it that was on the last screen)
+  if (v->pic_also[1] != also || v->pic_also[0] != also) pthread_cond_broadcast(&v->vcv);
+  v->pic_also[1] = v->pic_also[0]; v->pic_also[0] = also;
   if (v->eof && !v->loop && v->seek_to < 0 && !v->vq_n && !v->pic_qn && !v->vbusy && !avc_last(v) && !(v->ring_n && by_sound(v))) v->ended = 1;
   pthread_mutex_unlock(&v->mx);
   if (v->has_frame) yuv_as(v->hd, v->full);
@@ -2527,6 +2633,11 @@ vita2d_texture *lv_video_mix(const LvVideo *v, double *much) {
   if (!v || !v->sw || !v->mix) return NULL;
   *much = v->mix_much;
   return v->mix;
+}
+const LvTween *lv_video_between(const LvVideo *v, double *at, vita2d_texture **to) {
+  if (!v || !v->sw || !v->tw_now) return NULL;
+  *at = v->tw_at; *to = v->tw_to;
+  return v->tw_now;
 }
 int lv_video_buffering(const LvVideo *v) { return v && v->buffering; }
 int lv_video_seeking(const LvVideo *v) { return v && (v->sw ? v->seek_to >= 0 || v->pos_stale : av_away(v)); }

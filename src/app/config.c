@@ -35,7 +35,7 @@ static struct {
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
   int noshows; // the episode sites' own pictures and names, no show looked up (screens/shows.c)
   int oneprev; // in the Library only the chosen video moves, not all of those in sight (app/loops.c)
-  int uneven;  // films as they are: not evened out on the 60 Hz screen (lv_video_even)
+  int uneven;  // smooth motion: 0 something new on every screen, made up between a video's pictures (lv_video_smooth); 2 only evened out on the 60 Hz screen (lv_video_even); 1 neither, as it is
   int rdim, rwarm; // the comic reader's dimming (0-6: tenths) and warmth (0-5: fifths)
   int cspread; // the comic reader, landscape: two pages side by side (0 off, 1 on, 2 on with the cover alone)
   int streak_day, streak_n, streak_best; // days the app was opened in a row (day number, count, longest)
@@ -107,7 +107,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "notags")) cfg.notags = atoi(eq) != 0;
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
     else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
-    else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) != 0;
+    else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) < 0 || atoi(eq) > 2 ? 0 : atoi(eq);
     else if (!strcmp(line, "dauto")) cfg.dauto = atoi(eq) != 0;
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
     else if (!strcmp(line, "oneprev")) cfg.oneprev = atoi(eq) != 0;

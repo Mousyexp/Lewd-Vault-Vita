@@ -337,7 +337,7 @@ static void draw_settings(void) {
     {"Date labels", cfg.datediv ? "On" : "Off", "Newest or Oldest first: a small label where each day, week or month begins"},
     {"Video player", cfg.vsys ? "System" : "Smooth", vplay},
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
-    {"Even motion", cfg.uneven ? "Off" : "On", "Videos of 24, 25 or 30 pictures a second kept in step with the screen's 60: no judder in what moves"},
+    {"Smooth motion", cfg.uneven == 1 ? "Off" : cfg.uneven ? "Even" : "60 fps", cfg.uneven == 1 ? "Videos exactly as they were made, 24, 25 or 30 pictures a second" : cfg.uneven ? "A video's own pictures, kept in step with the screen's 60: no judder" : "Every video at 60 a second: what's between its own pictures is made up, and made to match"},
     {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
     {"Banners and stories", cfg.noshows ? "Off" : "On", "Episodes: each show's score and story from AniList and HentaiMama (sent its name), its banner from them or hstream.moe"},
   };
@@ -704,7 +704,7 @@ static void draw_settings(void) {
       case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; lv_video_retry(); sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
       case ST_SHOWS: if (cross || d) { cfg.noshows = !cfg.noshows; sfx_toggle(!cfg.noshows); shows_changed(); cfg_save(); } break;
       case ST_LOOPS: if (cross || d) { cfg.oneprev = !cfg.oneprev; sfx_toggle(!cfg.oneprev); cfg_save(); } break;
-      case ST_EVEN: if (cross || d) { cfg.uneven = !cfg.uneven; lv_video_even = !cfg.uneven; sfx_toggle(!cfg.uneven); cfg_save(); } break;
+      case ST_EVEN: if (cross || d) { static const int NEXT[3] = {2, 0, 1}, BACK[3] = {1, 2, 0}; cfg.uneven = (d < 0 ? BACK : NEXT)[cfg.uneven]; lv_video_even = cfg.uneven != 1; lv_video_smooth = !cfg.uneven; if (cfg.uneven == 1) sfx_toggle(0); else sfx(SFX_TOGGLE); cfg_save(); } break; // (60 fps, even, off)
       case ST_DECOR: if (cross || d) { cfg.nodecor = !cfg.nodecor; sfx_toggle(!cfg.nodecor); cfg_save(); } break;
       case ST_OTAGS: if (cross || d) { cfg.notags = !cfg.notags; sfx_toggle(!cfg.notags); cfg_save(); } break;
       case ST_DELPICS: case ST_DELVIDS: case ST_DELCOMICS: case ST_DELALL:
