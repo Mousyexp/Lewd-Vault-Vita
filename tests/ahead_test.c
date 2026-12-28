@@ -125,8 +125,7 @@ int main(void) {
   CHECK(!foreign && uses > 100 && each < 100, "%ld wrong of %ld, %.1f ms each", foreign, uses, each);
   shelf_shut(); shelf_open("ux0:one", key);
   { LvShelf *s = shelf_take(); int all = 0; for (uint64_t k = 1; k <= 40; k++) all += lv_shelf_has(s, (LvShelfKey){k, 7}) != LV_SHELF_NO; CHECK(all == 40, "%d of 40 still there", all); shelf_give(s); }
-  shelf_shut(); for (int k = 0; k < 1000 && shelf; k++) usleep(1000);
-  CHECK(!shelf, "not left");
+  shelf_shut(); { int there = 1; for (int k = 0; k < 1000 && there; k++) { usleep(1000); pthread_mutex_lock(&sfmx); there = shelf != NULL; pthread_mutex_unlock(&sfmx); } CHECK(!there, "not left"); }
   if (chdir("/") == 0) { char c[260]; snprintf(c, sizeof c, "rm -rf '%s'", base); if (system(c)) {} }
   printf(bad ? "ahead: FAILED\n" : "ahead: all passed\n");
   return bad;

@@ -97,6 +97,7 @@ static void shelf_shut(void) { // (the vault's closed: what's not written yet is
 typedef struct { int item; unsigned char fine, own; short w, h; LvShelfKey k; } Want; // (item: whose, or -1, known by its copy only; fine: from the picture itself; own: it has one that could be crisper than its thumbnail)
 typedef struct { LvShelfKey k; short w, h; unsigned char coarse; LvPixels px; unsigned turn; } Near;
 static Near nears[NEAR_PICS]; static int nnear; static size_t near_bytes;
+static int near_out; static size_t near_due; // (those being decoded now, and their bytes: their room is theirs already)
 static Want fars[FAR]; static int nfar, far_at; static unsigned far_turn; // (what's wanted ahead, the nearest first; how far that's done)
 static int far_none; // (there's no room for more of them)
 static Want makes[40]; static int nmakes, makes_at; // (those whose copies are made next, for later)
@@ -119,7 +120,7 @@ static int near_heap(void) {
 // (room for one more: those no list has had as long, but none this one has. 0: there's none)
 static int near_room(size_t need) {
   const size_t most = lean() ? 0 : NEAR_BYTES;
-  while (nnear == NEAR_PICS || near_bytes + need > most || !near_heap()) {
+  while (nnear + near_out >= NEAR_PICS || near_bytes + near_due + need > most || !near_heap()) {
     int old = -1;
     for (int i = 0; i < nnear; i++) if (nears[i].turn != far_turn && (old < 0 || (int)(nears[i].turn - nears[old].turn) < 0)) old = i;
     if (old < 0) return 0;
@@ -139,18 +140,19 @@ static int far_next(Want *out) {
     if (at >= 0) nears[at].turn = far_turn;
     if (is || at >= 0) continue;
     if (!near_room((size_t)f->w * f->h * 4)) { far_none = 1; return 0; }
+    near_out++; near_due += (size_t)f->w * f->h * 4;
     *out = *f;
     return 1;
   }
   return 0;
 }
-static void near_put(const Want *f, LvPixels *px, int coarse, unsigned turn) { // (mx held; px taken)
-  if (!px->rgba || turn != far_turn || near_at(f->k, f->h) >= 0 || !near_room((size_t)px->w * px->h * 4)) {
-    // (asked for by a list before this one: kept still, if there's room without letting go of anything)
-    if (!px->rgba || nnear == NEAR_PICS || lean() || near_bytes + (size_t)px->w * px->h * 4 > NEAR_BYTES || near_at(f->k, f->h) >= 0 || !near_heap()) { free(px->rgba); px->rgba = NULL; return; }
-  }
-  nears[nnear++] = (Near){f->k, f->w, f->h, (unsigned char)coarse, *px, turn};
-  near_bytes += (size_t)px->w * px->h * 4;
+// (what far_next gave, decoded, or not: px empty. mx held; px taken)
+static void near_put(const Want *f, LvPixels *px, int coarse, unsigned turn) {
+  near_out--; near_due -= (size_t)f->w * f->h * 4;
+  // (asked for by a list before this one: kept still, if there's room without letting go of anything)
+  const size_t n = px->rgba ? (size_t)px->w * px->h * 4 : 0;
+  if (!n || near_at(f->k, f->h) >= 0 || !(turn == far_turn ? near_room(n) : nnear + near_out < NEAR_PICS && !lean() && near_bytes + near_due + n <= NEAR_BYTES && near_heap())) free(px->rgba);
+  else { nears[nnear++] = (Near){f->k, f->w, f->h, (unsigned char)coarse, *px, turn}; near_bytes += n; }
   px->rgba = NULL;
 }
 

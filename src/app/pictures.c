@@ -398,9 +398,9 @@ static void *worker(void *arg) {
       if (is > 0) doing[me] = w.k;
       pthread_mutex_unlock(&mx);
       if (is <= 0) continue;
-      const int r = card_pixels(&w, 1, my_vgen, &px, &coarse);
+      if (card_pixels(&w, 1, my_vgen, &px, &coarse) != 0) px.rgba = NULL;
       pthread_mutex_lock(&mx);
-      if (r == 0) near_put(&w, &px, coarse, turn);
+      near_put(&w, &px, coarse, turn);
       pthread_mutex_unlock(&mx);
     } else {
       const int is = last && makes_at < nmakes;
