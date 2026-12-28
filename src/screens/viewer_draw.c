@@ -536,7 +536,7 @@ static void draw_viewer(void) {
   if (vcu > 0.01f && player) {
     const int a = 240;
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
-    snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : "");
+    snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : ""); vctl_from[0] = 0;
     vctl_can_save = 0;
     vctl_can_lock = 1;
     vctl_draw(vid, vcu);

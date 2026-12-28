@@ -82,6 +82,7 @@ typedef struct {
   short own_w, own_h; // (where the site doesn't say: what the video itself said it is, once it was opened for its moving preview; 0: not yet)
   unsigned told;      // (... and when)
   signed char ready;  // (a torrent: 1 the account's service has it already, -1 it has to fetch it first, 0 it doesn't say)
+  char *from;         // (malloc'd, or NULL. A torrent: who put it there, how sharp it is, how many share it. lv_torrent_from)
 } LvPost;
 
 #define LV_PAGE 40
@@ -102,6 +103,9 @@ void lv_post_let(LvPost *p); // (what one holds; it's empty then)
 // Cleans a search: drops the tags that are never searched for. Returns out.
 char *lv_booru_clean(const char *query, char *out, size_t cap);
 int lv_post_is_video(const LvPost *p);
+// Where a torrent's episode truly comes from, said in a line: "sukebei.nyaa.si \u00b7 Group \u00b7 1080p \u00b7 52 seeders", or, where only its
+// page is known (one that was watched before), "sukebei.nyaa.si \u00b7 torrent 4242". 0: it's no torrent, and out is ""
+int lv_torrent_from(const char *page, const char *from, char *out, size_t cap);
 // (BK_DEBRID: sukebei.nyaa.si's list of torrents. A post's page: ".../view/<n>#<hash>/<episode>/<name>", its file "": debrid.h finds it)
 // Of a torrent's or a file's name, the show's (as much of it as is no group, quality or number) in show; the episode, or
 // the first of them with *last the last; 0: it doesn't say

@@ -180,10 +180,10 @@ static void draw_debrid(void) {
       if (dk.busy) spinner(sx - 16, y + 34, 7); else circle(sx - 13, y + 34, 5, dk.st == DK_GOOD ? DK_GREEN : DIM);
       text(sx, y + 39, TEXT, 15, s);
     } }
-  text_wrap(x + 28, y + 72, with_alpha(TEXT, 200), 15, !has ? "Episodes from torrents, streamed by your own TorBox or Real-Debrid account. Until you enter that account's API key, this source stays off: it's never searched and never used."
+  text_wrap(x + 28, y + 72, with_alpha(TEXT, 200), 15, !has ? "Episodes from sukebei.nyaa.si's torrents, streamed by your own TorBox or Real-Debrid account. Until you enter that account's API key, this source stays off: it's never searched and never used."
             : dk.st == DK_REFUSED ? "The service turns this key down, so the source is off. Keys end when they're made anew on the website: copy the one it shows now."
             : dk.st == DK_UNPAID ? "The key works, but its account has no paid plan, and the service streams nothing without one. The source is off until it has."
-            : "Episodes from torrents, streamed by your own account. What it has ready is taken first; the rest it has to fetch before it plays.", w - 56, 21);
+            : "Episodes from sukebei.nyaa.si's torrents, streamed by your own account. What it has ready is taken first; the rest it has to fetch before it plays.", w - 56, 21);
   const float ry = y + 140;
   if (!has) {
     dw_row(0, x + 24, ry, w - 48, "key", DK_AMBER, "TorBox", "The key: torbox.app \u203a Settings \u203a API key");

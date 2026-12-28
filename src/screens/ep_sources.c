@@ -399,7 +399,7 @@ static int es_list(float x, float y, float w, int fit) {
       if (k) { char l[8]; snprintf(l, sizeof l, "%d", k + 1); text_center(x + 38, ry + 29, with_alpha(TEXT, 150), 15, l); } else icon_sc("star", x + 38, ry + 23, 0.7f, ACC);
       es_logo(id, x + 58, ry + 6, 34);
       text_fit(x + 104, ry + 22, on ? TEXT : DIM, 16, es_tab[id].name, w - 480);
-      text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? "The main source" : lock ? "Torrents. Off until your account's key is in" : cp->comics ? LV_MSRC[v].about : vsource_about(v), w - 480);
+      text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? es_debrid(id) ? "The main source \u00b7 torrents from sukebei.nyaa.si" : "The main source" : lock ? "Torrents. Off until your account's key is in" : cp->comics ? LV_MSRC[v].about : vsource_about(v), w - 480);
       if (lock) { if (label) key_label(x + w - 356, ry + 11, label, lc); }
       else if (es_debrid(id)) { // (whose account, and for how long)
         char l[90], pl[64]; debrid_plan(pl, sizeof pl);

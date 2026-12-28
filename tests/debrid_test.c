@@ -96,6 +96,21 @@ int main(void) {
   CHECK(n == 3 && ep[0] == 1 && ep[1] == 2 && ep[2] == 3, "%d episodes", n);
   CHECK(n && strstr(p[0].page, "/view/4#" H "/1/Copper-Sky"), "the first: %s", n ? p[0].page : ""); // (720p before the rest)
   CHECK(n && lv_post_is_video(&p[0]) && lv_site_episodes(s), "a video");
+  // where a torrent truly comes from, in a line
+  { char f[120], sm[24];
+    CHECK(n && lv_torrent_from(p[0].page, p[0].from, f, sizeof f) && !strcmp(f, "sukebei.nyaa.si \u00b7 720p \u00b7 0 seeders"), "its torrent: %s", f);
+    CHECK(lv_torrent_from("https://sukebei.nyaa.si/view/42#" H "/1/a", NULL, f, sizeof f) && !strcmp(f, "sukebei.nyaa.si \u00b7 torrent 42"), "only its page known: %s", f);
+    CHECK(!lv_torrent_from("https://a.example/view/42", "x", f, sizeof f) && !f[0] && !lv_torrent_from(NULL, NULL, f, sizeof f) && !lv_torrent_from("", NULL, f, sizeof f), "no torrent: %s", f);
+    CHECK(lv_torrent_from("https://sukebei.nyaa.si/view/42#" H, "Group \u00b7 1080p", sm, sizeof sm) && strlen(sm) == sizeof sm - 1, "cut short");
+    static const struct { const char *t, *is; } T[] = {{"[Some Group] Copper Sky - 01 [1080p]", "Some Group \u00b7 1080p \u00b7 7 seeders"}, {"[1080p] Copper Sky", "1080p \u00b7 7 seeders"}, {"Copper Sky 2", "7 seeders"}, {"[030] Copper Sky 2160p", "4K \u00b7 7 seeders"},
+                                                       {"[\u5b57\u5e55\u7ec4\u5b57\u5e55\u7ec4\u5b57\u5e55\u7ec4\u5b57\u5e55\u7ec4] Copper Sky", "\u5b57\u5e55\u7ec4\u5b57\u5e55\u7ec4\u5b57\u5e55 \u00b7 7 seeders"}};
+    for (int k = 0; k < (int)(sizeof T / sizeof *T); k++) {
+      char it[900]; int m = 0;
+      snprintf(it, sizeof it, "<item><title>%s</title><guid>https://sukebei.nyaa.si/view/1</guid><nyaa:seeders>7</nyaa:seeders><nyaa:infoHash>" H "</nyaa:infoHash></item>", T[k].t);
+      LvPost *q = lv_booru_parse(s, it, strlen(it), LV_R_ALL, &m);
+      CHECK(m && q[0].from && !strcmp(q[0].from, T[k].is), "%s: %s", T[k].t, m ? q[0].from : "");
+      lv_posts_free(q, m);
+    } }
   lv_posts_free(p, n);
   // which file
   { const char *f[] = {"a/NCOP 1.mkv", "a/Copper Sky - 01.mkv", "a/Copper Sky - 02.mkv", "a/x.txt"}; const double z[] = {9, 5, 4, 99};

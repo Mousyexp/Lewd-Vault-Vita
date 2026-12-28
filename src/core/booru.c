@@ -63,7 +63,7 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"HentaiPRN", BK_CARDS, "https://hentaiprn.com", NULL, 0, 0, "hentaiprn", "Hentai episodes, a slow server", NULL, 1},
   {"Rule34s", BK_CARDS, "https://rule34s.com", NULL, 1, 0, "rule34s", "Hentai and game animations", NULL, 1},
   // (torrents, played through the account of whoever has one at TorBox or Real-Debrid: core/debrid.h)
-  {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents, by your TorBox or Real-Debrid", NULL, 1},
+  {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents from sukebei.nyaa.si, by TorBox or Real-Debrid", NULL, 1},
 };
 const int LV_NBUILTIN = 40; // (the entries above: counted by booru_test, so one added can't be left out again)
 int LV_NSITES = 40;
@@ -1073,6 +1073,35 @@ static int torrent_worth(const char *t) { // (what plays best here first)
   if (strcasestr(t, "hevc") || strcasestr(t, "x265") || strcasestr(t, "h265") || strcasestr(t, "h.265") || strcasestr(t, "av1") || strcasestr(t, "10bit") || strcasestr(t, "10-bit")) w -= 20;
   return w;
 }
+// ("Group \u00b7 1080p \u00b7 52 seeders", as much of it as the torrent's name says. The group's what's in brackets before all else)
+static void torrent_said(const char *t, int seeds, char *out, size_t cap) {
+  static const char *const SHARP[][2] = {{"2160p", "4K"}, {"4k", "4K"}, {"1080p", "1080p"}, {"720p", "720p"}, {"540p", "540p"}, {"480p", "480p"}};
+  size_t n = 0;
+  out[0] = 0;
+  while (*t == ' ') t++;
+  if (*t == '[') {
+    size_t l = strcspn(++t, "]");
+    if (t[l] == ']' && l > 1 && l < 200) {
+      if (l > 26) { l = 26; while (l && ((unsigned char)t[l] & 0xC0) == 0x80) l--; } // (never through the middle of a letter)
+      int says = 0; // (letters, and not how sharp it is)
+      for (size_t k = 0; k < l; k++) says |= isalpha((unsigned char)t[k]) || (unsigned char)t[k] >= 128;
+      for (int k = 0; k < (int)(sizeof SHARP / sizeof *SHARP); k++) if (!strncasecmp(t, SHARP[k][0], strlen(SHARP[k][0]))) says = 0;
+      if (says) n = (size_t)snprintf(out, cap, "%.*s", (int)l, t);
+    }
+  }
+  for (int k = 0; k < (int)(sizeof SHARP / sizeof *SHARP) && n < cap; k++) if (strcasestr(t, SHARP[k][0])) { n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? " \u00b7 " : "", SHARP[k][1]); break; }
+  if (n < cap) snprintf(out + n, cap - n, seeds == 1 ? "%s%d seeder" : "%s%d seeders", n ? " \u00b7 " : "", seeds);
+}
+int lv_torrent_from(const char *page, const char *from, char *out, size_t cap) {
+  if (!cap) return 0;
+  out[0] = 0;
+  const char *h = page ? strstr(page, "://") : NULL, *v = h ? strstr(h, "/view/") : NULL;
+  if (!v || !strchr(v, '#')) return 0;
+  h += 3;
+  const int host = (int)strcspn(h, "/"), no = (int)strspn(v + 6, "0123456789");
+  if (from && from[0]) snprintf(out, cap, "%.*s \u00b7 %s", host, h, from); else snprintf(out, cap, "%.*s \u00b7 torrent %.*s", host, h, no, v + 6);
+  return 1;
+}
 static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
   enum { MOST = 160, EACH = 24 };
   LvPost *out = calloc(MOST + 1, sizeof *out);
@@ -1092,6 +1121,7 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
     unent(title);
     if (lv_torrent_never(title)) continue;
     int last = 0, first = lv_torrent_name(title, show, sizeof show, &last), one = first;
+    char said[96]; torrent_said(title, atoi(seeds), said, sizeof said);
     if (!first) first = last = 1;
     if (last - first >= EACH) last = first + EACH - 1;
     // (its names, "one / another": each a post of its own, the first that fits the show is taken)
@@ -1110,8 +1140,8 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
         LvPost q = {0};
         q.id = (long long)fnv(page); q.score = torrent_worth(title) * 1000 + (atoi(seeds) > 999 ? 999 : atoi(seeds)); q.guess = 1; q.width = 1280; q.height = 720; q.rating = LV_R_EXPLICIT;
         snprintf(q.ext, sizeof q.ext, "mp4");
-        q.preview = sdup(""); q.sample = sdup(""); q.file = sdup(""); q.page = sdup(page); q.source = sdup(""); q.tags = sdup("");
-        if (!q.preview || !q.sample || !q.file || !q.page || !q.source || !q.tags) { lv_post_let(&q); break; }
+        q.preview = sdup(""); q.sample = sdup(""); q.file = sdup(""); q.page = sdup(page); q.source = sdup(""); q.tags = sdup(""); q.from = sdup(said);
+        if (!q.preview || !q.sample || !q.file || !q.page || !q.source || !q.tags || !q.from) { lv_post_let(&q); break; }
         int at = (*n)++;
         for (; at && out[at - 1].score < q.score; at--) out[at] = out[at - 1];
         out[at] = q;
@@ -2123,7 +2153,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
 }
 
 void lv_post_let(LvPost *p) {
-  free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); free(p->mid); free(p->clip);
+  free(p->preview); free(p->sample); free(p->file); free(p->page); free(p->source); free(p->tags); free(p->mid); free(p->clip); free(p->from);
   memset(p, 0, sizeof *p);
 }
 void lv_posts_free(LvPost *p, int n) {

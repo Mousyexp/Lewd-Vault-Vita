@@ -177,7 +177,7 @@ static void tri_badge(float bx, float by, float r, int a) {
   mark_sized(M_PAD_TRI, COUNT(M_PAD_TRI), bx, by, r, with_alpha(PAD_COL[PAD_TRIANGLE] | 0xFF000000u, a)); // (its own green)
 }
 // (what the controls say: set by the screen that plays before it draws them)
-static char vctl_title[160], vctl_sub[80];
+static char vctl_title[160], vctl_sub[80], vctl_from[120]; // (vctl_from: under what it's from, where that has it from: a torrent, for Debrid)
 static int vctl_can_save, vctl_saved, vctl_save_tri; static int vctl_save_tapped; // (a download button: shown, done, tapped)
 static float vc_spin(int dir) { // (round once for each, a little past the top and back; two quickly: both, one after the other)
   static Spring s[2]; static unsigned seen;
@@ -561,7 +561,8 @@ static void vctl_draw(const LvVideo *v, float u) {
   }
   GROUP(0, 34 * (1 - u), 1, 0, 0, u);
   // the title over the bar, at the left: what it's from, small, then its name, bold, with ›
-  if (vctl_sub[0] && ra > 3) text_fit(28, VC_BAR_Y - 54, with_alpha(TEXT, ra * 200 / 255), 15, vctl_sub, W / 2);
+  if (vctl_sub[0] && ra > 3) text_fit(28, VC_BAR_Y - (vctl_from[0] ? 73 : 54), with_alpha(TEXT, ra * 200 / 255), 15, vctl_sub, W / 2);
+  if (vctl_from[0] && ra > 3) text_fit(28, VC_BAR_Y - 54, with_alpha(TEXT, ra * 160 / 255), 13, vctl_from, W - 220);
   if (vctl_title[0] && ra > 3) { char t[180]; snprintf(t, sizeof t, "%s \u203a", vctl_title); text_fit(29, VC_BAR_Y - 26, with_alpha(TEXT, ra), 22, t, W - 220); text_fit(28, VC_BAR_Y - 26, with_alpha(TEXT, ra), 22, t, W - 220); }
   // the download button at the right, over the bar; saved, its check springs up in a disc that fills
   if (vctl_can_save && ra > 3) {

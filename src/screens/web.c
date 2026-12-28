@@ -684,7 +684,7 @@ static int post_copy(const LvPost *s, LvPost *d) {
   *d = *s;
   d->preview = sdup0(s->preview); d->sample = sdup0(s->sample); d->file = sdup0(s->file);
   d->page = sdup0(s->page); d->source = sdup0(s->source); d->tags = sdup0(s->tags);
-  d->mid = s->mid ? strdup(s->mid) : NULL; d->clip = s->clip ? strdup(s->clip) : NULL; d->pv_h = 0; d->larger = 0; // (a card's own: its copy starts anew)
+  d->mid = s->mid ? strdup(s->mid) : NULL; d->clip = s->clip ? strdup(s->clip) : NULL; d->from = s->from ? strdup(s->from) : NULL; d->pv_h = 0; d->larger = 0; // (a card's own: its copy starts anew)
   if (d->preview && d->sample && d->file && d->page && d->source && d->tags) return 1;
   lv_post_let(d);
   return 0;
@@ -5198,8 +5198,10 @@ static void draw_webview(void) {
       const float much = follow_from(key_of(98, 2, 9), pc, pc, 0.08f) / 100, bw = 300, cy = avail_h / 2 + 62;
       GROUP(0, 12 * (1 - fe), 1, 0, 0, fe);
       snprintf(m, sizeof m, "%s is getting this episode ready \u00b7 %d %%", debrid_service(), pc);
-      const float tw = fmaxf(bw, text_w(16, m)) + 44;
-      rrect_round(W / 2 - tw / 2, cy, tw, 84, 20, RGBA(0, 0, 0, 170));
+      char from[120]; const int tor = lv_torrent_from(p->page, p->from, from, sizeof from);
+      const float tw = fmaxf(fmaxf(bw, text_w(16, m)), tor ? fminf(text_w(13, from), 560) : 0) + 44;
+      rrect_round(W / 2 - tw / 2, cy, tw, tor ? 106 : 84, 20, RGBA(0, 0, 0, 170));
+      if (tor) text_fit(W / 2 - fminf(text_w(13, from), 560) / 2, cy + 90, with_alpha(TEXT, 170), 13, from, 560); // (which torrent)
       text_center(W / 2, cy + 28, TEXT, 16, m);
       rrect_round(W / 2 - bw / 2, cy + 40, bw, 6, 3, RGBA(255, 255, 255, 50));
       if (much > 0.005f) rrect_round(W / 2 - bw / 2, cy + 40, fmaxf(6, bw * cv_01(much)), 6, 3, ACC);
@@ -5304,7 +5306,10 @@ static void draw_webview(void) {
     res_badge(p->width, p->height, a); // (its resolution's rank)
     char pos[80];
     snprintf(pos, sizeof pos, "%s  ·  %d of %d%s", LV_SITES[wv_site()].name, wv + 1, nposts, wend ? "" : "+");
-    roll_text(key_of(23, 2, 1), W / 2, 36, with_alpha(TEXT, a), 16, pos, 0.5f);
+    char from[120];
+    const int tor = lv_torrent_from(p->page, p->from, from, sizeof from); // (Debrid: and under it the torrent it is)
+    roll_text(key_of(23, 2, 1), W / 2, tor ? 30 : 36, with_alpha(TEXT, a), 16, pos, 0.5f);
+    if (tor) text_fit(W / 2 - fminf(text_w(12, from), 330) / 2, 49, with_alpha(TEXT, a * 3 / 4), 12, from, 330);
     const char *l1, *l2;
     int x1, w1, x2, w2;
     wv_labels(&l1, &l2);
@@ -5348,6 +5353,7 @@ static void draw_webview(void) {
     vctl_title[j] = 0;
     if (vctl_title[0]) vctl_title[0] = (char)toupper((unsigned char)vctl_title[0]);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
+    if (lv_torrent_from(p->page, p->from, vctl_from, sizeof vctl_from)) snprintf(vctl_sub, sizeof vctl_sub, "%s \u00b7 played by %s", LV_SITES[wv_site()].name, debrid_service());
     vctl_can_save = 1; vctl_saved = is_saved(p); vctl_save_tri = !wv_is_long(); // (△: an episode's is ♥)
     vctl_draw(wv_vid, vcu);
   }
@@ -5384,7 +5390,9 @@ static void draw_webview(void) {
       int ri = p->rating == LV_R_EXPLICIT ? 3 : p->rating == LV_R_QUESTIONABLE ? 2 : p->rating == LV_R_SENSITIVE ? 1 : 0;
       snprintf(line, sizeof line, "%s  ·  %s  ·  score %d  ·  %d × %d", RATING_NAMES[ri], p->ext, p->score, p->width, p->height);
       text(30, top + 76, DIM, 15, line);
-      if (p->page) text_fit(30, top + 100, FAINT, 13, p->page, W - 60);
+      char from[120];
+      if (lv_torrent_from(p->page, p->from, from, sizeof from)) text_fit(30, top + 100, FAINT, 13, from, W - 60);
+      else if (p->page) text_fit(30, top + 100, FAINT, 13, p->page, W - 60);
     }
     LATER(3);
     float tx = 30, ty = top + 116;

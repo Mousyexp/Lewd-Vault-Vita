@@ -96,7 +96,15 @@ static void draw_ep_quick(void) {
   else snprintf(l, sizeof l, "Getting ready\u2026");
   { static char last[120]; static unsigned at; static int before; if (strcmp(last, l)) { before = last[0] != 0 && sq.was; snprintf(last, sizeof last, "%s", l); at = now_at(); sq.was = 1; }
     const float r = before ? cv_out3(run(at, 16)) : 1; GROUP(0, 12 * (1 - r), 1, 0, 0, r); bold(cx - fminf(title_w(16, l), 180) / 2, py + 176, sq.found ? ACC : TEXT, 16, l, 180); }
-  if (!sq.failed) text_center(cx, py + 196, with_alpha(TEXT, 150), 13, sq.found ? p && p->ready < 0 ? "It has to be fetched first" : "Starting\u2026" : now_ >= 0 ? "Checking the source" : "");
+  char from[120];
+  const int tor = sq.found && p && lv_torrent_from(p->page, p->from, from, sizeof from); // (Debrid: under it the torrent's own source, in two short lines)
+  if (tor) {
+    char *rest = strstr(from, " \u00b7 ");
+    if (rest) { *rest = 0; rest += strlen(" \u00b7 "); }
+    text_center(cx, py + 194, with_alpha(TEXT, 190), 13, from);
+    if (rest) text_fit(cx - fminf(text_w(12, rest), 196) / 2, py + 210, with_alpha(TEXT, 150), 12, rest, 196);
+  }
+  else if (!sq.failed) text_center(cx, py + 196, with_alpha(TEXT, 150), 13, sq.found ? p && p->ready < 0 ? "It has to be fetched first" : "Starting\u2026" : now_ >= 0 ? "Checking the source" : "");
   // ---- the sources, in the order they're asked ----
   const float ly = py + SQ_PH + 20;
   { int shown = 0; int l_[24];

@@ -1728,13 +1728,17 @@ static void sp_row(int i, float y, int tapped_ok) {
   GROUP(0, 10 * (1 - gin), 1, 0, 0, gin);
   if (p) {
     if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
-    text_fit(ty, y + 64, DIM, 15, l, bx - 30 - (int)ty);
-    if (is_saved(p)) { icon_sc("check", ty + 7, y + 85, 0.55f, ACC); text(ty + 20, y + 90, DIM, 14, "In your vault"); }
+    char from[120];
+    const int tor = lv_torrent_from(p->page, p->from, from, sizeof from), up = tor ? 5 : 0; // (Debrid: under it the torrent it truly comes from)
+    text_fit(ty, y + 64 - up, DIM, 15, l, bx - 30 - (int)ty);
+    if (tor) text_fit(ty, y + 79, FAINT, 13, from, bx - 30 - (int)ty);
+    if (is_saved(p)) { icon_sc("check", ty + 7, y + 85 + 2 * up, 0.55f, ACC); text(ty + 20, y + 90 + 2 * up, DIM, 14, "In your vault"); }
     if (dur > 0 && secs > 5) {
       left_words(secs, dur, m, sizeof m);
       const int done = dur - secs < 20 || dur - secs < dur / 20;
-      if (!done) vc_tri(ty + 6, y + 112, 5, ACC);
-      text(ty + (done ? 0 : 18), y + 117, done ? FAINT : ACC, 15, done ? "Watched" : m);
+      const float ly = y + 117 + (tor && is_saved(p) ? 4 : 0);
+      if (!done) vc_tri(ty + 6, ly - 5, 5, ACC);
+      text(ty + (done ? 0 : 18), ly, done ? FAINT : ACC, 15, done ? "Watched" : m);
       ep_bar_to(key_of(PK(34), i, 3), x + 12, y + ph - 6, pw - 24, done ? 1 : secs / (float)dur);
     }
     ring_btn(bx, y + h / 2, 21, "save", TEXT, sink(key_of(30, i, 3), touch_disc(bx, y + h / 2, 21)));
@@ -1899,7 +1903,11 @@ static void draw_ep_where(void) {
       GROUP(0, 12 * (1 - i), sink(key_of(43, id, 2), touch_on(x + 14, ry, w - 28, ih - 6)), W / 2, ry + ih / 2 - 3, i);
       rrect_round(x + 14, ry, w - 28, ih - 6, 15, mix_col4(RGBA(255, 255, 255, k == ew_sel && !touch_mode ? 26 : 12), with_alpha(ACC, 54), got));
       es_logo(id, x + 24, ry + 6, 40);
-      text_fit(x + 78, ry + 32, has >= 0 ? TEXT : with_alpha(TEXT, 190), 17, es_tab[id].name, 230);
+      char from[120];
+      const int tor = has >= 0 && lv_torrent_from(a->p[has].page, a->p[has].from, from, sizeof from);
+      const float two = follow_from(key_of(43, id, 4), tor, tor, 0.2f); // (Debrid: under its name the torrent's own source)
+      text_fit(x + 78, ry + 32 - 8 * two, has >= 0 ? TEXT : with_alpha(TEXT, 190), 17, es_tab[id].name, 230);
+      if (tor) text_fit(x + 78, ry + 42, with_alpha(TEXT, (int)(170 * two)), 13, from, w - 78 - 236);
       char l[72];
       if (has >= 0) { if (a->p[has].duration >= 60) snprintf(l, sizeof l, "%d min", (a->p[has].duration + 30) / 60); else snprintf(l, sizeof l, "%s", a->p[has].ready > 0 ? "Ready to play" : a->p[has].ready < 0 ? "Fetched first" : "Has it"); }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");
