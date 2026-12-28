@@ -52,6 +52,8 @@ Commits since `main`, oldest first:
 21. **Episodes: 1080p only when no source has it smaller** (`sp_less` in `src/screens/episodes.c`, `lv_episode_rank` in `src/core/shows.c`).
 22. **Episodes' stills**: hstream.moe's first, then a source with real stills, posters last; fetched before the page's opened (`sp_pic`, `sp_seek`).
     Where hstream.moe has none: the chosen card's show is looked for at its sources before the page is opened (`ep_look_ahead`).
+    Measured on made-up sites, a show hstream.moe hasn't: its stills 3.1 s after the page before, 1.2 s now when it's opened a second after
+    its card is chosen, on the first frame when that's been looked at for some seconds. A show it has: on the first frame.
 23. A 4K video in the vault had the Library's previews made over and over again, none ever there (`loops_short` in
     `src/app/loops.c`, `lv_big_spare` in `src/media/bigmem.c`).
 
@@ -70,7 +72,7 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit bba0b26;
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` (h264 and flv) pass on commit bb2eee7;
       only this list has changed since.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
@@ -87,6 +89,8 @@ Commits since `main`, oldest first:
 
 - **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
   files. Fast, tangled motion may look soft for a sixtieth of a second: what's made up between two pictures is a blend there.
+- **Episodes' stills**: hstream.moe has them for about a quarter of all episodes, the sources for most others; about 5 % have only a poster (39 % before).
+  An episode that's only there at 1080p may take up to ten seconds longer to start: a smaller one is looked for first.
 - **How large the sources' videos are** (December 2026, by the headers of 6 shows each): Hentai Moon and HentaiMama 480p, Hentaigasm and MioHentai 720p,
   HentaiWorld 480p or 720p, HentaiCity and HentaiCloud 360p to 480p, HentaiPlay 400p to 576p; HentaiSea 360p to 1080p, Hentai Uncensored 480p to 1080p,
   HentaiPRN 408p to 1080p, HentaiOcean mostly 1080p. AnimeSex says 1080p; it couldn't be measured (its browser check).
