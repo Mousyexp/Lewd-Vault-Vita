@@ -1,5 +1,6 @@
 // The Comics page's database: what's asked, what's taken from the answer and what's never to be shown, how it's kept,
 // how the pool grows, and which of a site's books is which comic. All of it made up.
+#include "booru.h"
 #include "../src/core/comics.h"
 #include "../src/core/json.h"
 #include <stdio.h>
@@ -220,12 +221,18 @@ static void books(void) {
   strcpy(b[4].id, "/g/9"); strcpy(b[4].title, "Six Lamps"); strcpy(b[4].tags, "Ships|Sea"); b[4].pages = 200;
   strcpy(b[5].id, "/g/10"); strcpy(b[5].title, "Student Lamps"); // (nothing says of what age)
   LvComics c;
+  // (what's AI-made is there until it's switched off; the never-shown ones, b[1], b[2] and so on, never are)
+  CHECK(lv_comics_split(lv_comics_books(MS_HENTAIZAP, LV_CROW_SRC + MS_HENTAIZAP, b, 6, 1), &c) == 3, "three of six (%d)", c.n);
+  for (int k = 0; k < c.n; k++) CHECK(strstr(c.l[k].slug, "/g/5") || strstr(c.l[k].slug, "/g/8") || strstr(c.l[k].slug, "/g/9"), "\"%s\" is never shown", c.l[k].slug);
+  lv_comics_free(&c);
+  lv_hide_ai(1);
   CHECK(lv_comics_split(lv_comics_books(MS_HENTAIZAP, LV_CROW_SRC + MS_HENTAIZAP, b, 6, 1), &c) == 2, "two of six (%d)", c.n);
   CHECK(c.nrow == 1 && c.row[0].code == LV_CROW_SRC && c.row[0].n == 2 && c.row[0].more, "a row of its own");
   char slug[64]; snprintf(slug, sizeof slug, "%s//g/5", LV_MSRC[MS_HENTAIZAP].name);
   CHECK(!strcmp(c.l[0].slug, slug) && c.l[0].src == MS_HENTAIZAP + 1 && c.l[0].episodes == 24 && !strcmp(c.l[0].by, "ab12") && !strcmp(c.l[0].poster, "https://t.example/5.jpg"), "\"%s\"", c.l[0].slug);
   CHECK(!strcmp(c.l[0].genres, "Sea \xc2\xb7 Keeper") && c.l[1].ntags == 2 && c.l[0].ntags == 2 && c.l[0].tag[0] == c.l[1].tag[1], "\"%s\"", c.l[0].genres);
   lv_comics_free(&c);
+  lv_hide_ai(0);
 }
 
 static void shorter(const char *title, const char *want) {
