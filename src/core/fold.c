@@ -265,6 +265,8 @@ static int about(const Fold *f, const Sheet *s, int r) {
   if (s == &f->a && f->in->file && row_of(&f->b, id) < 0 && !(bits_of(f, s, r, 1) & FOLD_HERE)) return 1;
   if (f->w.c.nrows) return 0; // (it's known what both had, and this wasn't there)
   const int bits = bits_of(f, s, r, 0);
+  // (its category was changed: its file lies in the old one's folder still, and both had it there)
+  if (s == &f->a && (bits_of(f, s, r, 1) & (FOLD_HERE | FOLD_STEP | FOLD_OTHER)) == (FOLD_HERE | FOLD_STEP)) return 1;
   // (deleted here, its file's gone from here as well: one that's here came by a sync that ended before the lists were)
   if (bits & FOLD_STEP) return s == &f->a || !(bits & FOLD_HERE);
   return f->in->synced ? 0 : f->kin;

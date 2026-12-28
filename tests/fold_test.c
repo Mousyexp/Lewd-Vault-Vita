@@ -66,6 +66,7 @@ static char *row(char *out, int uid, const char *name, const char *cat, int qual
 static char *cat_(char *out, const char *const *p) { *out = 0; for (; *p; p++) strcat(out, *p); return out; }
 #define J(out, ...) cat_(out, (const char *const[]){__VA_ARGS__, NULL})
 static int all_known(void *u, const char *rel, const char *uid) { (void)rel; (void)uid; return *(int *)u; }
+static int its_moved(void *u, const char *rel, const char *uid) { (void)u; (void)rel; return uid ? FOLD_HERE | FOLD_STEP : 0; } // (not at its place: only found by its number)
 // (a list's cell, by the id and the column)
 static const char *at(const char *text, const char *id, const char *col) {
   static char out[4][4000];
@@ -157,6 +158,12 @@ static void rules(void) {
   J(b, w, row(r2, 2, "theirs", "Clips", 5, T1, "x"), row(r3, 9, "ours", "Photos", 5, T2, "x y"));
   FOLD({a}, {b}, {a});
   CHECK(o.nnum == 1 && !strcmp(o.num[0].nid, "item-000009") && !strcmp(o.num[0].file, "000009_261201_i005_Photos.webp") && strstr(o.num[0].moves, "Photos/000002_261201_i005_Photos.webp\x01Photos/000009_"), "the number the PC gave it"); lv_fold_free(&o);
+  // deleted there, what both had isn't known any more (a sync was stopped as its lists went up), and since then its category
+  // was changed here: its file's still in the old one's folder, and both had it. It's that one: it goes
+  J(a, IH, row(r1, 1, "one", "Photos", 5, T1, "x"), row(r2, 2, "ours", "Clips", 5, T1, "x"));
+  J(b, IH, row(r1, 1, "one", "Photos", 5, T1, "x"));
+  FOLD({a, 0, DH}, {b, 0, DH "item-000002,000002,2026-12-05T10:00:00.000Z\r\n"}, .file = its_moved, .synced = 1);
+  CHECK(!o.nnum && rows_in(o.text[0]) == 1 && o.gone == 1, "deleted there, in another folder here: %s", o.text[0]); lv_fold_free(&o);
   // deleted there: another item that had the number of one of ours that never was in Drive
   known = FOLD_HERE;
   FOLD({a, 0, DH}, {w, 0, DH "item-000002,000002,2026-12-05T10:00:00.000Z\r\n"}, {w});
