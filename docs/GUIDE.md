@@ -1189,7 +1189,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/files_test.c` | The list of open files: no file to two threads at once |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
-| `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, and vaults opened and closed meanwhile |
+| `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, each handed over once and none past the end of their list, and vaults opened and closed meanwhile |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
 | `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |

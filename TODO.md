@@ -41,6 +41,8 @@ Commits since `main`, oldest first:
 17. A rare crash at the start, there in every version before: two threads opening files at the same moment could get the same one
     from the C library, which doesn't lock its list. It does now (`src/core/files.c`, by the linker's `--wrap`). The test kit's
     **Locks: six threads** tries it.
+18. A second one, also there before: more decoded pictures at once than their list had places for, as a vault opened (`done_put` and
+    `done_back` in `src/app/ahead.c`; tried by `tests/ahead_test.c`). The Library's quicker cards had made it likelier.
 
 ## To do, in this order
 
@@ -57,8 +59,8 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit 0279814;
-      only a comment and this list have changed since.
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit bba0b26;
+      only this list has changed since.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
@@ -75,6 +77,12 @@ Commits since `main`, oldest first:
   4.3 to 8.6 (a booru). What's left is new connections and one decoder for nine cards. The cards further down are fetched
   ahead, so a page of a booru takes about a fifth more data. Not measured on a real Vita; the owner's 40 seconds
   couldn't be reproduced.
+- **The Library 10x faster: reached for the cards while scrolling, not for everything.** Measured in the emulator with a made-up memory
+  card (8 ms to open a file, 12 MB/s) and a vault of 540, against commit 0279814. Flung through the Library, 1.3 to 1.7 % of the
+  grid is empty on average instead of 13 to 29 %. Another card size: complete after 0.33 s instead of 0.77. The Videos tab: its stills after
+  0.35 s instead of 0.87 to 1.73, half of its previews move after 0.45 s instead of 1.1, all after 1.2 instead of 2.4 to 4.7. After a
+  scroll there half of them move after 0.8 s instead of 1.0, the last ones as before. Opening the vault takes as long as it did.
+  The first time after the update is as before: the copies are put together then. The pictures are the same, byte for byte.
 - **A preview of the episode on the chosen poster: not done**, as the video would have to be found on a source first. The
   wide picture is there at once instead.
 - **Hentaigasm:** its newest entries are often only trailers of 1 or 2 minutes.
