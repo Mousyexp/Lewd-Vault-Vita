@@ -84,6 +84,7 @@
 // uses what comes before it; the few used earlier are declared ahead). core/ and media/ are compiled on
 // their own (CMakeLists.txt).
 #include "app/base.c"
+#include "app/aside.c"
 #include "app/theme.c"
 #include "app/motion.c"
 #include "app/ink.c"
@@ -731,6 +732,10 @@ int main(void) {
     } else beat_at = 0;
     rear_sign_draw();
     ev_sign_draw();
+#ifdef LV_DEBUG
+    if (ink_us > 2000) LOG("pn   %d letters drawn %.1fms\n", ink_fresh, ink_us / 1000.0);
+    ink_us = 0; ink_fresh = 0;
+#endif
     PT("the screen");
     if (screen != S_CALC && screen != S_COVER) draw_touch_lock();
 #ifdef LV_DEBUG

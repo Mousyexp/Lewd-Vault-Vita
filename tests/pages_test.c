@@ -129,6 +129,10 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
   *out = malloc(len + 1); memcpy(*out, b, len); (*out)[len] = 0; *n = len;
   return 200;
 }
+#ifndef LOG
+#define LOG(...) do { } while (0)
+#endif
+#include "../src/app/aside.c"
 #include "../src/screens/comic_pages.c"
 static int lc_file(const PgWant *w, uint8_t **b, size_t *n) { // (a page that's in the vault: the card fails as often as a download breaks off)
   usleep(200 + dice(1000));

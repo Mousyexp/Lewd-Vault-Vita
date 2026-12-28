@@ -223,7 +223,6 @@ static volatile int pg_nout;
 static pthread_mutex_t pgmx = PTHREAD_MUTEX_INITIALIZER; // (all of the above; held for moments only: no file, no connection, no picture under it)
 static pthread_cond_t pgcv = PTHREAD_COND_INITIALIZER;
 static volatile int pg_waited; // (the page shown is still coming: a save gives way)
-static int pg_threads;
 
 static int pg_is_band(const char *url) { char b[700]; int k, r, t; return lv_band_of(url, b, sizeof b, &k, &r, &t); }
 static int pg_same(const PgWant *a, const PgWant *b) { return a->page == b->page && a->how == b->how && a->seq == b->seq && a->fine == b->fine && a->src == b->src && !strcmp(a->url, b->url); }
@@ -570,15 +569,8 @@ static void pg_want(const PgWant *w, int n, int shown) {
   pg_taken = 0;
   if (n) memcpy(was, w, (size_t)n * sizeof *w);
   nwas = n; swas = shown;
-  if (n && pg_threads < 1 + PG_MAKERS) {
-    pthread_attr_t at;
-    pthread_t t;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 512 * 1024); // (they decode pages)
-    while (pg_threads < 1 + PG_MAKERS && pthread_create(&t, &at, pg_threads ? pg_make_main : pg_fetch_main, (void *)(intptr_t)(pg_threads - 1)) == 0) { pthread_detach(t); pg_threads++; }
-    pthread_attr_destroy(&at);
-    if (pg_threads < 1 + PG_MAKERS) nwas = -1; // (the memory's short for a moment: tried again next time)
-  }
+  static Threads fetch = {.what = pg_fetch_main, .kb = 512, .many = 1}, make = {.what = pg_make_main, .kb = 512, .many = PG_MAKERS}; // (they decode pages)
+  if (n) { threads_begin(&fetch); threads_begin(&make); if (fetch.state == -1 || make.state == -1) nwas = -1; } // (the memory's short for a moment: tried again next time)
   pthread_mutex_lock(&pgmx);
   if (n) memcpy(pg_list, w, (size_t)n * sizeof *w);
   pg_n = n; pg_shown = shown; pg_turn++;

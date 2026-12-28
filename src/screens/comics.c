@@ -196,13 +196,11 @@ static void *cm_site_main(void *arg) {
   return NULL;
 }
 static int cm_threads; // (1: the database's, and how many of the sites')
+static Threads cm_ani = {.what = cm_ani_main, .kb = 256, .many = 1}, cm_sites = {.what = cm_site_main, .kb = 256, .many = 2};
 static void cm_start(void) {
-  if (cm_threads) return;
-  pthread_t t; pthread_attr_t at;
-  pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-  if (pthread_create(&t, &at, cm_ani_main, NULL) == 0) { pthread_detach(t); cm_threads = 1; }
-  for (int k = 0; k < 2 && cm_threads; k++) if (pthread_create(&t, &at, cm_site_main, (void *)(intptr_t)k) == 0) { pthread_detach(t); cm_threads++; }
-  pthread_attr_destroy(&at);
+  if (!cm_threads) { cm_threads = 3; threads_begin(&cm_ani); threads_begin(&cm_sites); }
+  else if (threads_none(&cm_ani)) cm_threads = 0; // (tried again at the next look)
+  else if (threads_none(&cm_sites)) cm_threads = 1;
 }
 static int cm_ask(int kind, int code, int page, unsigned word, const char *words) { // (1: it's on its way)
   if (!cm_threads || !lock_now(&cgmx)) return 0;
@@ -549,6 +547,7 @@ static void cm_answers(void) { // (what they said, each to its comic)
 // ---------- the page, a frame of it: before it's drawn ----------
 static void cm_begin(void) { cm_start(); ep_stale = 1; }
 static void cm_tick(int still) {
+  if (cm_threads) cm_start(); // (whether they could be begun)
   if (cm_sec_was != ep_sec) { cm_sec_was = ep_sec; cm_sec_at = now_at(); }
   cm_answers();
   if (!still) return;

@@ -60,7 +60,6 @@ static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
 // ----- the threads -----
 enum { NP_THREADS = 2, NP_AT_ONCE = 3, NP_PAGES = 4, NP_LATE = 32 };
 static const NetPics *np_page[NP_PAGES];
-static int np_on;
 static volatile int np_pages, np_front; // (np_front: whose page asked last, the one on screen: served first)
 static volatile unsigned np_asked;    // (one more with each np_wake)
 static pthread_mutex_t np_mx = PTHREAD_MUTEX_INITIALIZER;
@@ -296,14 +295,7 @@ static void np_start(const NetPics *page) {
   int there = 0;
   for (int k = 0; k < np_pages; k++) there |= np_page[k] == page;
   if (!there && np_pages < NP_PAGES) { np_page[np_pages] = page; flag_set(np_pages, np_pages + 1); }
-  if (np_on < NP_THREADS) {
-    pthread_t t;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 512 * 1024); // (they decode pictures)
-    // (a thread that won't start, the memory being short for a moment: tried again next time)
-    while (np_on < NP_THREADS && pthread_create(&t, &at, np_main, (void *)(intptr_t)np_on) == 0) { pthread_detach(t); np_on++; }
-    pthread_attr_destroy(&at);
-  }
+  static Threads th = {.what = np_main, .kb = 512, .many = NP_THREADS}; // (they decode pictures)
+  threads_begin(&th); // (one that won't start, the memory being short for a moment: tried again next time)
   pthread_mutex_unlock(&np_mx);
 }

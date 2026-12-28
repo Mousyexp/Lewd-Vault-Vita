@@ -52,6 +52,8 @@ else
 fi
 # (which picture of a video is for which refresh of the screen)
 build pace && "$out-pace"
+# (small jobs and a page's threads, begun by helpers)
+build aside -D_GNU_SOURCE -lpthread && "$out-aside"
 # (what's made up between two of them)
 build tween && "$out-tween"
 # (a picture made as small as it's drawn, as it comes from the decoder)

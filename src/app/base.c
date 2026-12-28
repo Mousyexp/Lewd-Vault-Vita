@@ -139,46 +139,19 @@ static void pin_to_core(int core) {
 // The drawing thread's way in to what others hold for a moment, frame after frame: one of them may be off the
 // processor just then (the decoders go first), and the screen would wait along. Not now: the next frame, then.
 static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
-// Something short for another thread, on the other cores, that nobody waits for (kb: the stack it needs). 1: it's begun.
-// Two helpers stay for it once they've been there; a thread made for each cost the drawing thread its time, every second
-// and a half (whether there's Wi-Fi). Both busy, or a bigger stack wanted: a thread of its own, as before
-enum { HELPERS = 2, HELPER_KB = 64 };
-static struct { pthread_mutex_t mx; pthread_cond_t cv; struct { void *(*what)(void *); void *arg; } job[HELPERS]; int n, idle, made; } helpers = {.mx = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
-static void *helper_main(void *arg) {
-  (void)arg;
-  pin_to_core(1);
-  pthread_mutex_lock(&helpers.mx);
-  for (;;) {
-    while (!helpers.n) pthread_cond_wait(&helpers.cv, &helpers.mx);
-    void *(*const what)(void *) = helpers.job[0].what; void *const with = helpers.job[0].arg;
-    helpers.job[0] = helpers.job[1]; helpers.n--; helpers.idle--;
-    pthread_mutex_unlock(&helpers.mx);
-    what(with);
-    pthread_mutex_lock(&helpers.mx);
-    helpers.idle++;
-  }
-  return NULL;
+#ifdef LV_DEBUG
+// (and within one of them, what of it took 2 ms or more: PN0(), then PN("what") after each piece. The drawing thread's alone)
+static void pn_note(const char *label, int scr, uint64_t from) {
+  const uint64_t us = sceKernelGetProcessTimeWide() - from;
+  if (us < 2000) return;
+  pt_note(label, scr, (uint32_t)us); LOG("pn   %s %.1fms\n", label, us / 1000.0);
 }
-static int aside(void *(*what)(void *), void *arg, int kb) {
-  pthread_t t; pthread_attr_t at;
-  if (kb <= HELPER_KB) {
-    int ok = 0;
-    pthread_mutex_lock(&helpers.mx);
-    if (helpers.idle <= helpers.n && helpers.made < HELPERS) {
-      pthread_attr_init(&at); pthread_attr_setstacksize(&at, HELPER_KB * 1024);
-      if (pthread_create(&t, &at, helper_main, NULL) == 0) { pthread_detach(t); helpers.made++; helpers.idle++; }
-      pthread_attr_destroy(&at);
-    }
-    if (helpers.idle > helpers.n) { helpers.job[helpers.n].what = what; helpers.job[helpers.n].arg = arg; helpers.n++; ok = 1; pthread_cond_signal(&helpers.cv); }
-    pthread_mutex_unlock(&helpers.mx);
-    if (ok) return 1;
-  }
-  pthread_attr_init(&at); pthread_attr_setstacksize(&at, (size_t)kb * 1024);
-  const int ok = pthread_create(&t, &at, what, arg) == 0;
-  pthread_attr_destroy(&at);
-  if (ok) pthread_detach(t);
-  return ok;
-}
+#define PN0() uint64_t pn_at = sceKernelGetProcessTimeWide()
+#define PN(label) do { pn_note(label, (int)screen, pn_at); pn_at = sceKernelGetProcessTimeWide(); } while (0)
+#else
+#define PN(label) do { } while (0)
+#define PN0() do { } while (0)
+#endif
 // Work on the memory card that nobody's waiting for (core/card.h): a rest before each piece of it, and none
 // of it as long as a video's open
 static void card_rest(int ms) {
@@ -253,7 +226,18 @@ static vita2d_texture *tex_blocks(SceKernelMemBlockType type, unsigned side, int
 }
 static void make_room(size_t need); // (the parts not on screen let go, if memory is short: below)
 static int (*tex_no_room)(void); // (app/memory.c's release_hidden_now, once there is one; main thread only)
+static vita2d_texture *tex_take(unsigned w, unsigned h, int clear);
 static vita2d_texture *tex_get(unsigned w, unsigned h, int clear) {
+#ifdef LV_DEBUG
+  const uint64_t from = sceKernelGetProcessTimeWide();
+  vita2d_texture *t = tex_take(w, h, clear);
+  if (sceKernelGetProcessTimeWide() - from > 2000) LOG("pn   picture memory %ux%u %.1fms\n", w, h, (sceKernelGetProcessTimeWide() - from) / 1000.0);
+  return t;
+#else
+  return tex_take(w, h, clear);
+#endif
+}
+static vita2d_texture *tex_take(unsigned w, unsigned h, int clear) {
   // (video memory comes in 256 KiB granules: a small texture still takes a whole one)
   long need = ((long)((w + 7) & ~7u) * h * 4 + 4096 + 0x3FFFF) & ~0x3FFFFL;
   int user = 0, cdram = 0, known = mem_free(&user, &cdram) == 0;

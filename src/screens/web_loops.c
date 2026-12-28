@@ -33,7 +33,7 @@ typedef struct {
   char url[1200];      // (its address, just read from its page)
   char small[700];     // (its smaller copy, for these pictures only: kept by this name, not by the one it's watched by. "": there's none)
   char why[96];
-  int on;
+  Threads th;
   pthread_cond_t cv;
 } WebGet;
 static WebGet wget[WG_N] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}};
@@ -227,14 +227,7 @@ static void web_unshow(int at) { // (its still goes, too)
 }
 static int web_site_of(const LvPost *p) { return p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site; }
 static int wget_ask(WebGet *g, const Loop *l, int at) {
-  if (!g->on) {
-    pthread_t th; pthread_attr_t as;
-    pthread_attr_init(&as); pthread_attr_setstacksize(&as, 256 * 1024);
-    g->on = pthread_create(&th, &as, wget_main, g) == 0;
-    pthread_attr_destroy(&as);
-    if (!g->on) return 0;
-    pthread_detach(th);
-  }
+  if (g->th.state != 2) { g->th.what = wget_main; g->th.with = g; g->th.many = 1; g->th.kb = 256; threads_begin(&g->th); return 0; } // (on its way: asked again in a moment)
   const int site = web_site_of(&posts[at]), head = lv_head_find(l->name);
   if (site == debrid_site()) return 0; // (nothing's put into an account for a preview)
   if (!post_copy(&posts[at], &g->p)) return 0;

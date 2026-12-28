@@ -126,11 +126,26 @@ static FT_Face ink_face(int f, int size) {
   }
   return face;
 }
+static const uint8_t INK_FACE[3] = {INK_FONT, INK_SCRIPT, INK_TITLE};
+static Ink ink_letter_new(int f, int size, unsigned code, uint32_t key);
+#ifdef LV_DEBUG
+static uint64_t ink_us; static int ink_fresh; // (letters drawn into the sheet in this frame, and how long they took)
+#endif
 static Ink ink_letter(int f, int size, unsigned code) {
-  static const uint8_t KIND[3] = {INK_FONT, INK_SCRIPT, INK_TITLE};
-  uint32_t key = ink_key(KIND[f], size, code);
-  Ink *i = ink_find(key);
+  const uint32_t key = ink_key(INK_FACE[f], size, code);
+  const Ink *i = ink_find(key);
   if (i->key) return *i;
+#ifdef LV_DEBUG
+  const uint64_t from = sceKernelGetProcessTimeWide();
+  const Ink got = ink_letter_new(f, size, code, key);
+  ink_us += sceKernelGetProcessTimeWide() - from; ink_fresh++;
+  return got;
+#else
+  return ink_letter_new(f, size, code, key);
+#endif
+}
+static Ink ink_letter_new(int f, int size, unsigned code, uint32_t key) {
+  Ink *i;
   FT_Face face = ink_face(f, size);
   if (f == 2 && (!face || !FT_Get_Char_Index(face, code))) { // (one the titles' face hasn't: the text's, known as its own from then on)
     Ink o = ink_letter(0, size, code);

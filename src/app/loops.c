@@ -90,7 +90,8 @@ typedef struct {
   uint64_t name;
   struct { int loop, id, is; char file[120]; } ask[24]; int nask; // (THERE: those, and whether they are)
   struct { int loop, id, cw, ch; uint8_t *to; uint64_t name; volatile int have, over; uint16_t at[LOOP_FIRST]; uint8_t look[LOOP_FIRST][LV_REEL_LOOK]; } mo[24]; int nmo, nmo_to; // (MOMENTS: those, the first nmo_to into their leaves, the rest only into memory)
-  uint8_t pass[32]; int has_pass, on;
+  uint8_t pass[32]; int has_pass;
+  Threads th;
   pthread_cond_t cv;
 } LoopJob;
 static LoopJob lj[2] = {{.cv = PTHREAD_COND_INITIALIZER}, {.cv = PTHREAD_COND_INITIALIZER}}; // (who reads, who makes)
@@ -589,14 +590,10 @@ static void loop_anew(uintptr_t key) { // (its file has come: looked at again)
 // ---------- asked, and followed ----------
 static int loop_thread(int t) { // (1: it's there)
   LoopJob *j = &lj[t];
-  if (!j->on) {
-    pthread_t th; pthread_attr_t as;
-    pthread_attr_init(&as); pthread_attr_setstacksize(&as, t ? 512 * 1024 : 96 * 1024); // (one opens videos: FFmpeg wants room)
-    j->on = pthread_create(&th, &as, loop_main, j) == 0;
-    pthread_attr_destroy(&as);
-    if (j->on) pthread_detach(th);
-  }
-  return j->on;
+  if (j->th.state == 2) return 1;
+  j->th.what = loop_main; j->th.with = j; j->th.many = 1; j->th.kb = t ? 512 : 96; // (one opens videos: FFmpeg wants room)
+  threads_begin(&j->th);
+  return 0; // (it's on its way: asked again in a moment)
 }
 static void loop_begin(LoopJob *j) {
   pthread_mutex_lock(&lj_mx);

@@ -464,16 +464,11 @@ static void *shows_main(void *arg) {
   if (h) lv_http_free(h);
   return NULL;
 }
-static void shows_start(void) {
-  if (!shows_on) {
-    pthread_t t; pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 256 * 1024);
-    shows_on = pthread_create(&t, &at, shows_main, NULL) == 0 ? 1 : -1; // (no thread to be had: no page)
-    if (shows_on > 0) pics_on = pthread_create(&t, &at, pics_main, NULL) == 0 ? 1 : -1; // (none: AniList's alone)
-    pthread_attr_destroy(&at);
-    if (shows_on < 0) cat_state = 2;
-  }
+static void shows_start(void) { // (each frame of the page: nothing, once they're there)
+  static Threads th = {.what = shows_main, .kb = 256, .many = 1}, th_pics = {.what = pics_main, .kb = 256, .many = 1};
+  if (!shows_on) { shows_on = pics_on = 1; threads_begin(&th); threads_begin(&th_pics); }
+  if (shows_on > 0 && threads_none(&th)) { shows_on = -1; cat_state = 2; } // (no thread to be had: no page)
+  if (pics_on > 0 && threads_none(&th_pics)) pics_on = -1; // (none: AniList's alone)
 }
 // The place of a show here: asked for if it's new. -1: none; -2: not known yet, to be looked for again. The drawing thread's; it never waits
 static int show_of(const char *key, const char *slug) { // (slug: its name in the catalogue's addresses)

@@ -142,16 +142,13 @@ static vita2d_texture *blur_snap(void) {
     was = fp;
   }
   blur_tex = NULL; blur_at = 0;
+  static Threads th = {.what = blur_main, .kb = 32, .many = 1};
+  if (blur_job.th && threads_none(&th)) threads_begin(&th); // (it couldn't be begun: the window has the dim alone, and it's tried again)
   if (blur_job.th && blur_state()) return NULL; // (the last one's still being made: this window has the dim alone)
   vita2d_texture *t = grab_rows(0, H);
   if (!t || (!blur_job.out && !(blur_job.out = malloc(BLUR_W * BLUR_H * 4)))) return t;
-  if (!blur_job.th) {
-    pthread_t th; pthread_attr_t at;
-    pthread_attr_init(&at); pthread_attr_setstacksize(&at, 32 * 1024);
-    if (pthread_create(&th, &at, blur_main, NULL) != 0) return t;
-    pthread_detach(th);
-    blur_job.th = 1;
-  }
+  threads_begin(&th);
+  blur_job.th = 1;
   Grab *g = grab_of(t);
   g->busy = 1;
   pthread_mutex_lock(&blur_job.m);

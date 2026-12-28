@@ -471,13 +471,9 @@ static void ef_want(Found *f, int id, const char *title, const char *alt) {
   if (a->st == FS_ASKED || a->st == FS_GOT) return;
   if (site < 0) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Not there any more"); return; }
   if (es_locked(id)) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Needs your API key"); return; }
-  if (!ef_on) {
-    pthread_t t; pthread_attr_t at;
-    pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-    for (int k = 0; k < EF_N; k++) if (pthread_create(&t, &at, ef_main, (void *)(intptr_t)k) == 0) { pthread_detach(t); ef_on++; }
-    pthread_attr_destroy(&at);
-    if (!ef_on) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, NO_MEMORY); return; }
-  }
+  static Threads th = {.what = ef_main, .kb = 256, .many = EF_N};
+  if (ef_on && threads_none(&th)) { ef_on = 0; a->st = FS_FAILED; snprintf(a->err, sizeof a->err, NO_MEMORY); return; }
+  if (!ef_on) { ef_on = 1; threads_begin(&th); }
   if (!lock_now(&efmx)) return; // (next frame)
   if (nef_jobs < ES_MAX) {
     FindJob *j = &ef_jobs[nef_jobs++];
@@ -2757,17 +2753,22 @@ static unsigned cm_put_at; // (comics.c: a list of comics was taken in, in this 
 static void draw_cat_page(void) {
   const Input keep = in;
   const int me = ep_screen();
+  PN0();
   es_look();
   if (page_behind && !cp->comics) sq_behind();
-  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else { shows_start(); shows_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
-  if (!cp->comics) shows_wake(0);
+  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else shows_wake(1); np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!cp->comics) { shows_start(); shows_wake(0); }
+  PN("page: threads");
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
   else if (!sp.on && sp.u.x <= 0 && !ep_window() && !wfly.phase && !page_behind) cat_take();
   if (!cp->comics) { const int news = flag_get(shows_ver); if (cp->ep_ver != news) { cp->ep_ver = news; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } if (ep_feat_more) ep_feat_due = 1; } } // (what's just been found out of one: not to be shown)
   if (!cp->comics) ef_take();
+  PN("page: lists");
   epics_take(); epics_rest(0);
+  PN("page: pictures");
   if (ep_stale && !eq_on && !ec_on && !(cp->comics && cm_put_at == frame_no)) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; ep_feat_due = 0; }
   else if (ep_feat_due && !eq_on && !ec_on && !cp->comics && every(6)) { ep_feat_due = 0; ep_build_feats(); } // (the shows' facts come a few at a time, for seconds: only the banner stands on them, not every row)
+  PN("page: rows made");
   // a show's page, over it; once it's all in, that alone
   const float u = !cp->comics && (sp.on || sp.u.x > 0) ? spring(&sp.u, sp.on, sp.on ? 0.25f : 0.33f, 1, 0.002f) : 0;
   // (a window's up, the blur behind it all in: what's under that isn't drawn)
@@ -2803,8 +2804,11 @@ static void draw_cat_page(void) {
     ep_ring.on = 0;
     {
       SCROLLED(0, at - ep_y);
+      PN("page: scroll");
       ep_draw_hero(at);
+      PN("page: banner");
       ep_draw_tabs(at, lock);
+      PN("page: tabs");
       cards_begin(&ep_cards, ep_built, ep_fresh_list);
       ep_fresh_list = 0;
       if (ep_has_rows()) {
@@ -2821,6 +2825,7 @@ static void draw_cat_page(void) {
         }
       } else if (cat_.n || cp->comics) eg_draw(at);
       cards_end(&ep_cards);
+      PN("page: cards");
       if (!under) ep_empty(at); else { const unsigned p = in.pressed; in.pressed = 0; ep_empty(at); in.pressed = p; }
       if (ep_ring.on && !ep_free && !(page_behind && epl && epl->from == 3 && wfly.phase == FLY_OUT)) focus_ring_round(ep_ring.x, ep_ring.y, ep_ring.w, ep_ring.h, ep_ring.r);
     }
@@ -2829,6 +2834,7 @@ static void draw_cat_page(void) {
     else if (!sp.on) web_fly_draw(); // (a picture on its way home from the full view: under the bars)
     if (ep_header(at)) { in = keep; ring_off = 0; return; }
     draw_bar();
+    PN("page: bars");
     if (under) { in = keep; ring_off = 0; }
   }
   if (screen != me) return;
@@ -2847,12 +2853,14 @@ static void draw_cat_page(void) {
     if (ep_do.what && screen == me) ep_run();
   }
   if (!show) ew_on = 0;
+  PN("page: windows, keys");
   // the pictures wanted: those in sight have asked; then those just out of it
   const int ahead = !page_behind && !under && !alone && cat_.n;
   if (ahead) ep_ahead(0, 3);
   for (int k = 0; k < nep_later && !page_behind; k++) if (ep_later[k] < cat_.n) { char p[300]; ep_poster(&cat_.l[ep_later[k]], EP_POSTER, p, sizeof p); epic(p, EP_POSTER, 0, 1); }
   if (ahead) ep_ahead(3, 9);
   epics_ask();
+  PN("page: asking");
 }
 static void draw_videos(void) { cp = &cat_pages[0]; draw_cat_page(); }
 static void draw_comics(void) {
