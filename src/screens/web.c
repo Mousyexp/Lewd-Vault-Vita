@@ -5309,7 +5309,7 @@ static void draw_webview(void) {
     char from[120];
     const int tor = lv_torrent_from(p->page, p->from, from, sizeof from); // (Debrid: and under it the torrent it is)
     roll_text(key_of(23, 2, 1), W / 2, tor ? 30 : 36, with_alpha(TEXT, a), 16, pos, 0.5f);
-    if (tor) text_fit(W / 2 - fminf(text_w(12, from), 330) / 2, 49, with_alpha(TEXT, a * 3 / 4), 12, from, 330);
+    if (tor) text_fit(W / 2 - fminf(text_w(12, parts_fit(from, 12, 330)), 330) / 2, 49, with_alpha(TEXT, a * 3 / 4), 12, from, 330);
     const char *l1, *l2;
     int x1, w1, x2, w2;
     wv_labels(&l1, &l2);

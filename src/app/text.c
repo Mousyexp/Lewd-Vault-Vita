@@ -95,6 +95,16 @@ static void face_fit(int f, float x, float y, unsigned col, int size, const char
 }
 static void text_fit(float x, float y, unsigned col, int size, const char *s, int max_w) { face_fit(0, x, y, col, size, s, max_w); }
 static void title_fit(float x, float y, unsigned col, int size, const char *s, int max_w) { face_fit(TITLE, x, y, col, size, s, max_w); }
+// A line of parts ("a \u00b7 b \u00b7 c") that has to fit max_w: the last ones left out whole rather than the line cut inside a word
+static char *parts_fit(char *s, int size, int max_w) {
+  for (char *q; text_w(size, s) > max_w;) {
+    char *last = NULL;
+    for (q = s; (q = strstr(q, " \u00b7 ")); q++) last = q;
+    if (!last || strstr(s, " \u00b7 ") == last) break; // (the first two stay)
+    *last = 0;
+  }
+  return s;
+}
 static void face_center(int f, float cx, float y, unsigned col, int size, const char *s) {
   if (!soft_on) cx = (int)cx;
   face_text(f, cx - face_w(f, size, s) / 2, y, col, size, s);

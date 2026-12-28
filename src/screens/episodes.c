@@ -1786,7 +1786,7 @@ static void sp_row(int i, float y, int tapped_ok) {
     char from[120];
     const int tor = lv_torrent_from(p->page, p->from, from, sizeof from), up = tor ? 5 : 0; // (Debrid: under it the torrent it truly comes from)
     text_fit(ty, y + 64 - up, DIM, 15, l, bx - 30 - (int)ty);
-    if (tor) text_fit(ty, y + 79, FAINT, 13, from, bx - 30 - (int)ty);
+    if (tor) text_fit(ty, y + 79, FAINT, 13, parts_fit(from, 13, bx - 30 - (int)ty), bx - 30 - (int)ty);
     if (is_saved(p)) { icon_sc("check", ty + 7, y + 85 + 2 * up, 0.55f, ACC); text(ty + 20, y + 90 + 2 * up, DIM, 14, "In your vault"); }
     if (dur > 0 && secs > 5) {
       left_words(secs, dur, m, sizeof m);
@@ -1962,7 +1962,7 @@ static void draw_ep_where(void) {
       const int tor = has >= 0 && lv_torrent_from(a->p[has].page, a->p[has].from, from, sizeof from);
       const float two = follow_from(key_of(43, id, 4), tor, tor, 0.2f); // (Debrid: under its name the torrent's own source)
       text_fit(x + 78, ry + 32 - 8 * two, has >= 0 ? TEXT : with_alpha(TEXT, 190), 17, es_tab[id].name, 230);
-      if (tor) text_fit(x + 78, ry + 42, with_alpha(TEXT, (int)(170 * two)), 13, from, w - 78 - 236);
+      if (tor) text_fit(x + 78, ry + 42, with_alpha(TEXT, (int)(170 * two)), 13, parts_fit(from, 13, w - 78 - 236), w - 78 - 236);
       char l[72];
       if (has >= 0) { if (a->p[has].duration >= 60) snprintf(l, sizeof l, "%d min", (a->p[has].duration + 30) / 60); else snprintf(l, sizeof l, "%s", a->p[has].ready > 0 ? "Ready to play" : a->p[has].ready < 0 ? "Fetched first" : "Has it"); }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");
