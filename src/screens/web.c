@@ -4589,7 +4589,7 @@ static void draw_save_wizard(void) {
         int bx = x0 + (k - 1) * 84, by = y + 44;
         SW_ITEM(k);
         const float lit = on_off(key_of(26, 8, k), k <= sw_stars);
-        unsigned c = mix_col(SURF2, ACC, cv_01(lit)), bg = mix_col4(SURF2, with_alpha(ACC, 50), cv_01(lit));
+        unsigned c = mix_col(FAINT, ACC, cv_01(lit)), bg = mix_col4(SURF2, with_alpha(ACC, 50), cv_01(lit));
         float lift = 0;
         if (all > 0.01f) {
           const float a = cv_01(all), s = wave(0.09f, -k * 0.55f), w = 0.5f + 0.5f * s;
