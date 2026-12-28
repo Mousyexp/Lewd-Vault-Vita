@@ -98,6 +98,8 @@ if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec
   d=$(mktemp -d); sh tests/player_media.sh "$d"
   # (what FFmpeg says of a download broken off is no news)
   r=0; "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }
+  # (and as the app plays unless told otherwise: with nothing made up between a video's pictures)
+  [ $r != 0 ] || LV_PLAIN=1 "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }
   rm -rf "$d"; [ $r = 0 ]
 else
   echo "player: skipped (no FFmpeg or its libraries here)"

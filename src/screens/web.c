@@ -1365,7 +1365,7 @@ static void waside_drop(void) { release_tex(waside.t); waside.t = NULL; waside.p
 // ---------- where each Browser video was left (ux0:data/LWDV00001/web_resume.tsv) ----------
 // A line each, the most recent first: the seconds and the post's address. Noted when a video is
 // closed more than 10 s in and more than 10 s from its end (nearer the end: forgotten), and gone
-// back to once the same post's video opens again.
+// back to once the same post's video opens again. An episode's only: a clip starts at its start.
 typedef struct { int secs, dur; char key[300]; } WResume; // (dur: the video's length, for a bar of how far; 0 not known)
 static int wres_ver = 1; // (changed when a place is noted: what shows them, worked out again)
 #define WRES_MAX 200
@@ -1373,6 +1373,7 @@ static WResume *wres;
 static int nwres, wres_loaded;
 static int64_t wv_resume_to = -1; // (the open video: where to go once its length is known)
 static int64_t wv_on_from = -1;   // (it's opened anew: on from there)
+static int wv_on_quiet, wv_on_still; // (without a word; and it was stopped by hand: it's stopped there again)
 static int wv_rounds = -1;        // (its player told to go round and round, or not; -1: not told since it opened)
 static const char *wres_key(const LvPost *p) { return p->page && p->page[0] ? p->page : p->file ? p->file : ""; }
 static void wres_load(void) {
@@ -1408,7 +1409,8 @@ static void wres_write(void) { // (a video closed: written by the saver thread)
 static void wres_note(const char *key, uint64_t pos, uint64_t dur) {
   wres_load();
   if (!wres || !key[0] || strlen(key) >= sizeof wres[0].key || strpbrk(key, "\t\n\r")) return;
-  int k = wres_find(key), keep = pos > 10000 && goes_on_len(dur / 1000.0) && pos + 10000 < dur;
+  int k = wres_find(key), keep = pos > 10000 && is_episode_len(dur / 1000.0) && pos + 10000 < dur;
+  if (!dur) return; // (its player hadn't got that far: what's known of it stays)
   if (!keep && k < 0) return;
   if (k >= 0) { memmove(wres + k, wres + k + 1, (nwres - k - 1) * sizeof *wres); nwres--; }
   if (keep) {
@@ -1424,11 +1426,13 @@ static void wres_note(const char *key, uint64_t pos, uint64_t dur) {
 
 }
 // (a video just opened for post wv: where it was left, if anywhere)
+static int wv_is_long(void);
 static void wres_arm(void) {
   wv_resume_to = -1;
   if (wv < 0 || wv >= nposts) return;
   int k = wres_find(wres_key(&posts[wv]));
-  if (k >= 0 && wres[k].secs > 0 && (!wres[k].dur || goes_on_len(wres[k].dur))) wv_resume_to = (int64_t)wres[k].secs * 1000;
+  if (k >= 0 && wres[k].secs > 0 && (wres[k].dur ? is_episode_len(wres[k].dur) : wv_is_long())) wv_resume_to = (int64_t)wres[k].secs * 1000;
+  else if (!wv_is_long()) wv_resume_to = passed_take(wres_key(&posts[wv])); // (a clip: only one swiped past a moment ago)
 }
 
 // An Untraceable vault's files stay encrypted on the card; a video played from the Browser is
@@ -1458,6 +1462,7 @@ static void ep_watched(int k, uint64_t pos, uint64_t dur); // (episodes.c)
 static void wv_note(void) { // (where its video is: for next time)
   if (wv_vid && wv_vid_post >= 0 && wv_vid_post < nposts && wv_resume_to < 0) {
     wres_note(wres_key(&posts[wv_vid_post]), lv_video_pos(wv_vid), lv_video_duration(wv_vid));
+    if (!is_episode_len(lv_video_duration(wv_vid) / 1000.0)) passed_note(wres_key(&posts[wv_vid_post]), (int64_t)lv_video_pos(wv_vid), (int64_t)lv_video_duration(wv_vid));
     ep_watched(wv_vid_post, lv_video_pos(wv_vid), lv_video_duration(wv_vid));
   }
 }
@@ -1562,9 +1567,11 @@ static vita2d_texture *wv_exact(vita2d_texture *t, float dw, float dh) {
   vita2d_texture *f = fine_tex(&wfine, wv + 1, tw, dw);
   return f ? f : t;
 }
+static int web_slept; // (it was playing as the app was put away)
 static void wv_show(int k) {
   if (!nposts) return;
   wv_drop();
+  wv_on_still = 0;
   wv_dir = k == wv - 1 ? -1 : 1;
   wv = (k % nposts + nposts) % nposts;
   wv_how = 0; show_no++;
@@ -1611,8 +1618,20 @@ static void wv_again(void) {
   wv_fetch();
 }
 // The full view opened on a post, from the page that's up (back: where it goes when it closes): out of its card
+// The Vita slept, and a video here with it: its decoder, its file and its connection are gone. Opened anew on what's there of
+// it, and on from where it was: the place is taken from its player as it's let go of, or, should it have had no time to
+// get there, from where it was going
+static void web_woke(void) {
+  const int64_t at = wv_vid && wv_resume_to < 0 ? (int64_t)lv_video_pos(wv_vid) : wv_resume_to >= 0 ? wv_resume_to : wv_on_from;
+  const int still = wv_vid ? lv_video_paused(wv_vid) && !web_slept : wv_on_still;
+  web_slept = 0;
+  LOG("woke: a video at %lld ms\n", (long long)at);
+  wv_show(wv);
+  wv_on_from = at > 500 ? at : -1; wv_on_still = still;
+}
 static void web_view(int k, int back) {
   if (!nposts) return;
+  passed_forget();
   const int from = screen;
   loops_yield(); // (the Wi-Fi's for this one now, and the decoder)
   wdetails = 0; wdet_sp = wchrome = (Spring){0, 0}; wchrome_until = frame_no + 180;
@@ -5084,6 +5103,37 @@ static void wv_beside(int k, float off, int por) {
   const LvPost *p = &posts[k];
   view_aside(waside.t && waside.post == k ? waside.t : small_of(k), lv_post_is_video(p), p->guess ? 0 : p->width, p->guess ? 0 : p->height, 0, off, por);
 }
+// A post's name from its page's address: "/videos/some-title-episode-1" as "Some title episode 1"
+static void post_name(const LvPost *p, char *o, size_t cap) {
+  const char *pg = p->page ? p->page : "";
+  size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;
+  size_t ps = pl; while (ps && pg[ps - 1] != '/') ps--;
+  size_t j = 0;
+  for (size_t i = ps; i < pl && j < cap - 1 && pg[i] != '?'; i++) o[j++] = pg[i] == '-' || pg[i] == '_' ? ' ' : pg[i];
+  o[j] = 0;
+  if (o[0]) o[0] = (char)toupper((unsigned char)o[0]);
+}
+// (what comes after it, or before: of its show, episodes.c; else the next in the list it was opened from, never gone on to by itself)
+static int ep_next_of(int dir, NextUp *n), ep_next_go(int dir);
+static void wv_next_of(int dir, NextUp *n) {
+  if (ep_next_of(dir, n)) return;
+  const int k = wv + dir;
+  if (k < 0 || k >= nposts) return;
+  n->can = 1;
+  snprintf(n->tag, sizeof n->tag, "%s", dir > 0 ? "NEXT IN THE LIST" : "BEFORE IT IN THE LIST");
+  char name[120];
+  post_name(&posts[k], name, sizeof name);
+  char show[120];
+  const int ep = lv_show_split(name, show, sizeof show);
+  if (ep > 0 && show[0]) { snprintf(n->line, sizeof n->line, "Episode %d", ep); snprintf(n->show, sizeof n->show, "%s", show); }
+  else { snprintf(n->line, sizeof n->line, "%.*s", (int)sizeof n->line - 1, name); lv_utf8_whole(n->line); snprintf(n->show, sizeof n->show, "%s", LV_SITES[posts[k].site1 > 0 && posts[k].site1 <= LV_NSITES ? posts[k].site1 - 1 : cfg.site].name); }
+  n->pic = small_of(k); n->in = 1;
+}
+static int wv_next_go(int dir) { // (1: this view's been left for it)
+  const int went = ep_next_go(dir);
+  if (!went && wv + dir >= 0 && wv + dir < nposts) wv_go(dir, 0);
+  return went > 0;
+}
 static void draw_webview(void) {
   if (!nposts) { fly_end(&wfly); wv_to.on = 0; screen = wv_back; return; }
   if (wv >= nposts) wv = nposts - 1;
@@ -5102,7 +5152,8 @@ static void draw_webview(void) {
       wv_loading = 0;
       lv_video_set_volume(wv_vid, cfg.volume * 32768 / 100);
       wres_arm();
-      if (wv_on_from >= 0) wv_resume_to = wv_on_from;
+      wv_on_quiet = 0;
+      if (wv_on_from >= 0) { wv_resume_to = wv_on_from; wv_on_quiet = 1; } // (the same one, on from where it was: nothing to say)
       wv_on_from = -1;
       wv_rounds = -1;
     }
@@ -5146,14 +5197,14 @@ static void draw_webview(void) {
   //  where the network left it: opened anew)
   const int blind = vc_blind(wv_vid, is_frame);
   if (wv_vid && (blind || lv_video_failed(wv_vid))) {
-    const int64_t at = (int64_t)lv_video_pos(wv_vid);
+    const int64_t at = wv_resume_to >= 0 ? wv_resume_to : (int64_t)lv_video_pos(wv_vid); // (it hadn't got there yet: there)
     const int how = vc_other_way(wv_vid);
     if (how >= 0) {
       vid_trail("the player stalled (pos %lld ms%s): way %d next", (long long)at, blind ? ", no picture" : "", how);
       wres_note(wres_key(p), at, lv_video_duration(wv_vid));
       ep_watched(wv, at, lv_video_duration(wv_vid));
       video_close_later(wv_vid); wv_vid = NULL; t = NULL; is_frame = 0;
-      wv_asked = 3; wv_how = how;
+      wv_asked = 3; wv_how = how; wv_resume_to = -1;
       wv_on_from = at > 0 ? at : -1;
       if (how) web_video_open_async(wv_path, wv_grow, wv_round(), wv, how); else wv_cant();
     }
@@ -5170,12 +5221,14 @@ static void draw_webview(void) {
   if (wv_vid && wv_resume_to >= 0 && lv_video_duration(wv_vid) > 0) {
     uint64_t d = lv_video_duration(wv_vid);
     if ((uint64_t)wv_resume_to >= d) wv_resume_to = -1;
-    else if (vc_can(wv_vid, wv_resume_to) == wv_resume_to && !lv_video_in_turn(wv_vid, wv_resume_to)) {
+    else if (vc_can(wv_vid, wv_resume_to) == wv_resume_to) {
+      // (its site only sends it in its turn, and it hasn't come that far: it's waited for, and how far it is is shown.
+      //  It played from its beginning meanwhile, as if the place had been forgotten)
       lv_video_seek(wv_vid, wv_resume_to);
-      char a1[16], m[64];
-      fmt_time((uint64_t)wv_resume_to, a1, sizeof a1);
-      snprintf(m, sizeof m, "Picked up where it was left: %s", a1);
-      say(m);
+      if (lv_video_in_turn(wv_vid, wv_resume_to)) vc_in_turn(wv_vid, wv_resume_to);
+      if (wv_on_still) lv_video_pause(wv_vid, 1);
+      if (!wv_on_quiet) resumed_say(wv_resume_to);
+      wv_on_quiet = wv_on_still = 0;
       wv_resume_to = -1;
       wchrome_until = frame_no + 150;
     }
@@ -5294,16 +5347,23 @@ static void draw_webview(void) {
   }
 
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over it)
-  const int fast = vc_fast_hold(wv_vid, frame_no >= wchrome_until && wdetails_y < 0.05f && wzoom < 1.01f && go == 0 && !wfly.phase);
+  const int epi = wv_is_long() || (wv_vid && is_episode_len(lv_video_duration(wv_vid) / 1000.0)); // (an episode isn't swiped past, next_up.c)
+  const int fast = vc_fast_hold(wv_vid, !nu.on && frame_no >= wchrome_until && wdetails_y < 0.05f && wzoom < 1.01f && go == 0 && !wfly.phase);
   // --- touch: swipe, pinch, drag when zoomed, tap for the controls ---
-  if (fast) wtouch.paging = 0;
+  if (fast || nu_held()) wtouch.paging = 0;
   else if (wv_vid && vctl_owns_touch(frame_no < wchrome_until || lv_video_paused(wv_vid))) { wtouch.paging = 0; wchrome_until = frame_no + 180; } // (the bar or the volume: theirs alone, and the controls stay while it's held)
   else {
     float vel;
-    const int held = wfly.pulled, what = view_touch(&wtouch, &(ViewNow){wv_por, 0, nposts > 1, 1, 1, wv_aw, wv_ah, wv_mx, wv_my}, &vel);
+    const int held = wfly.pulled, what = view_touch(&wtouch, &(ViewNow){wv_por, 0, epi ? -1 : nposts > 1, 1, 1, wv_aw, wv_ah, wv_mx, wv_my}, &vel);
     if (wfly.pulled && !held) { wfly.id = web_key(wv); page_bring(wv); } // (its card brought into sight behind it, as it's first seen)
     if (what == T_HOME) { sfx(SFX_BACK); wv_leave(); return; }
     if (what != T_NONE) wv_go(what == T_NEXT ? 1 : -1, vel);
+  }
+  if (epi || nu.of) { // (L and R only ask)
+    const int ask = !epi || wdetails ? 0 : in.pressed & SCE_CTRL_RTRIGGER ? 1 : in.pressed & SCE_CTRL_LTRIGGER ? -1 : 0;
+    if (epi) in.pressed &= ~(SCE_CTRL_RTRIGGER | SCE_CTRL_LTRIGGER);
+    const int to = next_up(wv_vid, epi ? (unsigned)show_no | 1u << 30 : 0, ask, wv_round(), wv_next_of);
+    if (to && wv_next_go(to)) return;
   }
   int64_t vseek = INT64_MIN;
   const int shown_ = frame_no < wchrome_until, vchrome = shown_ || (wv_vid && lv_video_paused(wv_vid));
@@ -5336,9 +5396,9 @@ static void draw_webview(void) {
     if (sd) { vseek = lv_video_bar(wv_vid) + sd * 10000; vflash(sd); wchrome_until = frame_no + 150; }
     in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT);
   }
-  if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER)) wv_go(1, 0);
-  if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER)) wv_go(-1, 0);
-  if (!wdetails && wzoom < 1.01f) { // (the left stick across: the same, a video too)
+  if (!epi && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER))) wv_go(1, 0);
+  if (!epi && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER))) wv_go(-1, 0);
+  if (!epi && !wdetails && wzoom < 1.01f) { // (the left stick across: the same, a video too)
     const int st = stick_step_past(view_dx(wv_por, in.lx, in.ly), view_dy(wv_por, in.lx, in.ly), wpan_x, wv_vid ? 0 : wv_mx);
     if (st) wv_go(st, 0);
   }
@@ -5423,14 +5483,7 @@ static void draw_webview(void) {
   }
   const float vcu = cu * cv_01(1 - wdetails_y * 2); // (not under its details)
   if (vcu > 0.01f && wv_vid) {
-    // (its name from its page's address: "/videos/some-title-episode-1" as "Some title episode 1")
-    const char *pg = p->page ? p->page : "";
-    size_t pl = strlen(pg); while (pl && pg[pl - 1] == '/') pl--;
-    size_t ps = pl; while (ps && pg[ps - 1] != '/') ps--;
-    size_t j = 0;
-    for (size_t i = ps; i < pl && j < sizeof vctl_title - 1 && pg[i] != '?'; i++) vctl_title[j++] = pg[i] == '-' || pg[i] == '_' ? ' ' : pg[i];
-    vctl_title[j] = 0;
-    if (vctl_title[0]) vctl_title[0] = (char)toupper((unsigned char)vctl_title[0]);
+    post_name(p, vctl_title, sizeof vctl_title);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
     if (lv_torrent_from(p->page, p->from, vctl_from, sizeof vctl_from)) snprintf(vctl_sub, sizeof vctl_sub, "%s \u00b7 played by %s", LV_SITES[wv_site()].name, debrid_service());
     vctl_can_save = 1; vctl_saved = is_saved(p); vctl_save_tri = !wv_is_long(); // (△: an episode's is ♥)
@@ -5440,6 +5493,8 @@ static void draw_webview(void) {
   if (vctl_loop_tapped) { vctl_loop_tapped = 0; if (wv_vid) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); } }
   if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!is_saved(p)) sw_open(); }
   if (wv_vid) vctl_flash_draw();
+  resumed_draw(wv_vid);
+  next_up_draw(wv_vid, cu);
 
   // --- the details, pulled up ---
   if (wtouch.pull0 < 0) spring(&wdet_sp, wdetails != 0, 0.29f, wdetails ? 0.84f : 1, 0.002f);

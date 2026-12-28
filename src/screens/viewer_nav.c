@@ -22,6 +22,7 @@ static uintptr_t view_home(void) {
   return key;
 }
 static void slide_begin(void); // (slide_bar.c)
+static void passed_forget(void); // (next_up.c)
 static void open_viewer(int k, int show) {
   LOG("open_viewer %d show=%d\n", k, show);
   if (k >= 0 && k < nshown && is_locked(shown[k]) && !show) {
@@ -31,7 +32,7 @@ static void open_viewer(int k, int show) {
     say(m);
     return;
   }
-  slideshow = show;
+  slideshow = show; passed_forget();
   const int from_page = screen == S_LIBRARY;
   vmove_reset();
   details = 0;

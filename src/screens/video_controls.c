@@ -403,12 +403,12 @@ static void vc_waits_draw(LvVideo *v, int on, int shown_, float cy, const char *
 }
 static int vc_locked, vctl_can_lock; static unsigned vc_lock_seen; // (the lock: the screen's touches do nothing)
 // Held on the right half, its controls away: twice as fast for as long as the finger's there. (may: nothing else is going on
-// that a finger could be for.) 1 while it is
+// that a finger could be for.) 1 while it is. (A third of a second and all but still: the start of a slow swipe isn't meant)
 static int vc_fast_hold(LvVideo *v, int may) {
   static unsigned of, at, gone; static int was = 100;
   const int one = in.touching && in.tcount == 1;
   if (of && (!v || of != lv_video_id(v))) of = 0;
-  if (!of && v && may && one && !in.moved && in.down_x > W / 2 && frame_no - in.down_frame >= 13 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
+  if (!of && v && may && one && !in.moved && hypotf(in.tx - in.down_x, in.ty - in.down_y) < 5 && in.down_x > W / 2 && frame_no - in.down_frame >= 20 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
     was = lv_video_speed(v); lv_video_set_speed(v, 200); of = lv_video_id(v); at = now_at(); touch_used(); sfx(SFX_TICK);
   }
   if (of && !in.touching) { lv_video_set_speed(v, was); of = 0; gone = now_at(); in.tap = in.dbl = in.flicked = 0; }

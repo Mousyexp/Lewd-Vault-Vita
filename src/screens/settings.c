@@ -338,7 +338,7 @@ static void draw_settings(void) {
     {"Date labels", cfg.datediv ? "On" : "Off", "Newest or Oldest first: a small label where each day, week or month begins"},
     {"Video player", cfg.vsys ? "System" : "Smooth", vplay},
     {"Battery saver", cfg.eco ? "On" : "Off", "The usual clock speeds, no decorations or glow, idle sooner, nothing fetched ahead"},
-    {"Smooth motion", cfg.uneven == 1 ? "Off" : cfg.uneven ? "Even" : "60 fps", cfg.uneven == 1 ? "Videos exactly as they were made, 24, 25 or 30 pictures a second" : cfg.uneven ? "A video's own pictures, kept in step with the screen's 60: no judder" : "Every video at 60 a second: what's between its own pictures is made up, and made to match"},
+    {"Smooth motion", cfg.motion == 1 ? "Off" : cfg.motion ? "Made-up 60" : "Even", cfg.motion == 1 ? "Videos exactly as they were made, 24, 25 or 30 pictures a second" : cfg.motion ? "Extra pictures are made up between a video's own: smoother, but drawn scenes can bend and shimmer" : "A video's own pictures, kept in step with the screen: no judder, nothing made up"},
     {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
     {"Banners and stories", cfg.noshows ? "Off" : "On", "Episodes: each show's score and story from AniList and HentaiMama (sent its name), its banner from them or hstream.moe"},
   };
@@ -353,7 +353,7 @@ static void draw_settings(void) {
   changed[ST_COMICS] = cfg.cmode || cfg.corient || cfg.canim || cfg.cdir || cfg.ctap || cfg.cdbl || cfg.cback || cfg.cspread;
   changed[ST_VIEW] = cfg.ifit || cfg.vfit; changed[ST_TEXT] = text_pct != 100;
   changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_ORIENT] = cfg.iorient != 0;
-  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.uneven != 0; changed[ST_LOOPS] = cfg.oneprev != 0; changed[ST_SHOWS] = cfg.noshows != 0;
+  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.motion != 0; changed[ST_LOOPS] = cfg.oneprev != 0; changed[ST_SHOWS] = cfg.noshows != 0;
   // In sections, each with a header: the rows in the order shown (set_sel stays a row's ST_ id)
   static const signed char ORDER[] = {
     -1, ST_ECO, ST_THEME, ST_BGS, ST_DECOR, ST_TEXT, ST_SNDPACK, ST_SOUNDS, ST_GLOW, ST_DBL,
@@ -705,7 +705,7 @@ static void draw_settings(void) {
       case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; lv_video_retry(); sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
       case ST_SHOWS: if (cross || d) { cfg.noshows = !cfg.noshows; sfx_toggle(!cfg.noshows); shows_changed(); cfg_save(); } break;
       case ST_LOOPS: if (cross || d) { cfg.oneprev = !cfg.oneprev; sfx_toggle(!cfg.oneprev); cfg_save(); } break;
-      case ST_EVEN: if (cross || d) { static const int NEXT[3] = {2, 0, 1}, BACK[3] = {1, 2, 0}; cfg.uneven = (d < 0 ? BACK : NEXT)[cfg.uneven]; lv_video_even = cfg.uneven != 1; lv_video_smooth = !cfg.uneven; if (cfg.uneven == 1) sfx_toggle(0); else sfx(SFX_TOGGLE); cfg_save(); } break; // (60 fps, even, off)
+      case ST_EVEN: if (cross || d) { cfg.motion = (cfg.motion + (d < 0 ? 2 : 1)) % 3; lv_video_even = cfg.motion != 1; lv_video_smooth = cfg.motion == 2; if (cfg.motion == 1) sfx_toggle(0); else sfx(SFX_TOGGLE); cfg_save(); } break; // (even, off, made up)
       case ST_DECOR: if (cross || d) { cfg.nodecor = !cfg.nodecor; sfx_toggle(!cfg.nodecor); cfg_save(); } break;
       case ST_OTAGS: if (cross || d) { cfg.notags = !cfg.notags; sfx_toggle(!cfg.notags); cfg_save(); } break;
       case ST_DELPICS: case ST_DELVIDS: case ST_DELCOMICS: case ST_DELALL:

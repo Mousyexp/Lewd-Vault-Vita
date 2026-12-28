@@ -294,7 +294,6 @@ static const char *LMODE_ICONS[LMODE_N] = {"all", "image", "clip", "book", "came
 static const int MODE_ORDER[LMODE_N] = {0, 1, 2, 4, 3};
 static int mode_pos(int m) { for (int p = 0; p < LMODE_N; p++) if (MODE_ORDER[p] == m) return p; return 0; }
 static int is_episode_len(double secs) { return secs >= EPISODE_SECS; }
-static int goes_on_len(double secs) { return secs > 60; } // (longer than a minute: taken up where it was left; shorter ones start at their start)
 // (which items are its pages: vault.c, hot_page, as an item comes or is edited)
 static unsigned char *comic_flag; // per item: 1 a comic's page, 2 its book's cover (its first page)
 static int *cover_pages;          // per item (a cover): its book's pages

@@ -36,7 +36,7 @@ static struct {
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
   int noshows; // the episode sites' own pictures and names, no show looked up (screens/shows.c)
   int oneprev; // in the Library only the chosen video moves, not all of those in sight (app/loops.c)
-  int uneven;  // smooth motion: 0 something new on every screen, made up between a video's pictures (lv_video_smooth); 2 only evened out on the 60 Hz screen (lv_video_even); 1 neither, as it is
+  int motion;  // a video's pictures: 0 its own, evened out on the 60 Hz screen (lv_video_even); 1 as it is; 2 more made up between them (lv_video_smooth). It was `uneven` before, and 0 the made-up ones
   int rdim, rwarm; // the comic reader's dimming (0-6: tenths) and warmth (0-5: fifths)
   int cspread; // the comic reader, landscape: two pages side by side (0 off, 1 on, 2 on with the cover alone)
   int streak_day, streak_n, streak_best; // days the app was opened in a row (day number, count, longest)
@@ -109,7 +109,8 @@ static void cfg_load(void) {
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
     else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
     else if (!strcmp(line, "vloop")) cfg.vloop = atoi(eq) & 3;
-    else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) < 0 || atoi(eq) > 2 ? 0 : atoi(eq);
+    else if (!strcmp(line, "uneven")) cfg.motion = atoi(eq) == 1; // (from before: only "off" was somebody's choice)
+    else if (!strcmp(line, "motion")) cfg.motion = atoi(eq) < 0 || atoi(eq) > 2 ? 0 : atoi(eq);
     else if (!strcmp(line, "dauto")) cfg.dauto = atoi(eq) != 0;
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
     else if (!strcmp(line, "oneprev")) cfg.oneprev = atoi(eq) != 0;
@@ -172,7 +173,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags, site_base);
-  mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
+  mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nmotion=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.motion, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
   for (int k = 0; k < LD_N; k++) { float ms; const int n = load_of(k, &ms); mf_printf(&f, "%d:%d%s", n, (int)(ms * 100 + 0.5f), k < LD_N - 1 ? "," : "\n"); }

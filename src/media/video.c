@@ -101,7 +101,10 @@ void lv_log_line(const char *b, int n);
 
 int lv_video_smooth = 1; // (Settings › Smooth motion)
 // (for each frame: the way to its picture from the one before it; which two those are)
-typedef struct Tweens { LvTween t[LV_PICS]; unsigned from[LV_PICS], to[LV_PICS]; LvSmallPic small[2]; unsigned small_no[2]; LvTweens k; int us, lines; LvTween shown; unsigned shown_no; } Tweens;
+typedef struct Tweens { LvTween t[LV_PICS]; unsigned from[LV_PICS], to[LV_PICS]; LvSmallPic small[2]; unsigned small_no[2]; LvTweens k; int us, lines; LvTween shown; unsigned shown_no; int64_t rest[2]; int each; } Tweens;
+// (more of a made-up picture than this, percent, nothing like it was found for: it isn't shown, nor are any for a second and more
+//  (rest: from, to; each: how long, ms). A good picture and a bent one, turn about, is a shake that's far worse than thirty even ones)
+static int tw_sure = 5;
 
 #define GRAIN 1024 // samples per sound block (21 ms at 48 kHz)
 #define SHOWN 3    // (frames kept for the pictures last shown, which the GPU may still be drawing; the rest of them are for those ahead)
@@ -908,6 +911,7 @@ static int pics_sure(LvVideo *v) {
 // (whether anything's to be made up between these two at all: more than a screen apart, and not so far that they're
 //  one picture after another)
 static int tween_due(const LvVideo *v, int a, int b) {
+  if (v->tw && v->pic_ms[a] >= v->tw->rest[0] && v->pic_ms[a] < v->tw->rest[1]) return 0;
   // (going slower than it was asked to: that wanders a little, so they're ready before they're needed)
   const double gap = (double)(v->pic_ms[b] - v->pic_ms[a]) * 100.0 / (v->rate.now < v->speed * 0.97 ? v->rate.now * 0.94 : v->rate.now);
   return gap > LV_SCREEN_MS * 1.1 && gap <= LV_BETWEEN_MOST && v->pic_w[a] == v->pic_w[b] && v->pic_h[a] == v->pic_h[b];
@@ -931,7 +935,8 @@ static void *tween_main(void *arg) {
     if (b < 0) { pthread_cond_wait(&v->vcv, &v->mx); continue; }
     v->tw_hold[0] = a; v->tw_hold[1] = b;
     const unsigned no[2] = {v->pic_no[a], v->pic_no[b]};
-    const int gap = (int)(v->pic_ms[b] - v->pic_ms[a]);
+    const int64_t from = v->pic_ms[a];
+    const int gap = (int)(v->pic_ms[b] - from);
     w->from[b] = w->to[b] = 0; // (nobody reads it while it's written)
     pthread_mutex_unlock(&v->mx);
     const int64_t began = now_us();
@@ -951,6 +956,11 @@ static void *tween_main(void *arg) {
     if (gap > 0 && w->us > gap * (w->lines > 1 ? 300 : 600) * 100 / v->speed) { LOG("tween: %d us each, %d ms apart: %s\n", w->us, gap, w->lines > 1 ? "half the reading" : "none"); w->us = 0; w->lines--; }
     pthread_mutex_lock(&v->mx);
     v->tw_hold[0] = v->tw_hold[1] = -1;
+    if (w->t[b].how == LV_TW_MOVES && w->t[b].lost > tw_sure) {
+      w->t[b].how = LV_TW_NONE;
+      w->each = w->each ? (w->each < 8000 ? w->each * 2 : 16000) : 1200;
+      w->rest[0] = from; w->rest[1] = from + w->each;
+    } else if (w->each && from > w->rest[1] + 4000) w->each = 0; // (sure of them for four seconds: the next doubt is the first again)
     if (v->pic_no[b] == no[1]) { w->from[b] = no[0]; w->to[b] = no[1]; }
     pthread_cond_broadcast(&v->vcv); // (the frames may be written again)
   }

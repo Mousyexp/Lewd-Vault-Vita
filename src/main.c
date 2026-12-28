@@ -130,6 +130,7 @@
 #include "screens/viewer.c"
 #include "screens/video_controls.c"
 #include "screens/viewer_nav.c"
+#include "screens/next_up.c"
 #include "screens/held.c"
 #include "screens/clean.c"
 #include "screens/comic_pages.c"
@@ -281,7 +282,7 @@ int main(void) {
   rnd_state ^= (unsigned)time(NULL);
   cfg_load();
   apply_power(cfg.eco); // (the clocks: the battery saver's, or the highest)
-  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; lv_video_even = cfg.uneven != 1; lv_video_smooth = !cfg.uneven; lv_video_notes = DATA "/video.txt"; lv_video_ready = &READY; lv_trash_first = lv_video_forget; }
+  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; lv_video_even = cfg.motion != 1; lv_video_smooth = cfg.motion == 2; lv_video_notes = DATA "/video.txt"; lv_video_ready = &READY; lv_trash_first = lv_video_forget; }
   { // the days opened in a row (a day by the Vita's own clock)
     struct tm l; lv_local_tm(time(NULL), &l);
     int today = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; // (a day's number: only "the same" and "the next" matter)
@@ -435,7 +436,7 @@ int main(void) {
       tk_put_away();
 #endif
       if (vid && !lv_video_paused(vid)) { lv_video_pause(vid, 1); slept_playing = 1; }
-      if (wv_vid && !lv_video_paused(wv_vid)) lv_video_pause(wv_vid, 1);
+      if (wv_vid) { web_slept = !lv_video_paused(wv_vid); if (web_slept) lv_video_pause(wv_vid, 1); wv_note(); } // (kept now: it goes on from here even if the app's closed from the LiveArea)
       slideshow = 0;
       if (loaded_vault) { undo_commit(); save_edits_now(); views_save_async(); resume_save(); tint_save(cache_dir, vault.has_key); saver_flush(); } // (on the card before the app can be closed from the LiveArea: queued wasn't enough)
       flush_settings();
@@ -463,9 +464,9 @@ int main(void) {
       else if (screen == S_VIEWER || (screen == S_PIN && pin_return == S_VIEWER) || (screen == S_COVER && cover_return == S_VIEWER)) view_woke();
       else if (vid) stop_video();
       // (a Browser video playing when it slept: opened again on what's there of it, its download going on
-      //  from there, and played on from where it was (wv_drop notes the place, wres_arm takes it up))
-      if ((screen == S_WEBVIEW || (screen == S_PIN && pin_return == S_WEBVIEW)) && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);
-      else if (wv_vid) { video_close_later(wv_vid); wv_vid = NULL; }
+      //  from there, and played on from where it was (web_woke))
+      if ((screen == S_WEBVIEW || (screen == S_PIN && pin_return == S_WEBVIEW) || (screen == S_COVER && cover_return == S_WEBVIEW)) && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading || wv_asked)) web_woke();
+      else if (wv_vid) { wv_note(); video_close_later(wv_vid); wv_vid = NULL; }
       // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
       if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(WF_ALL); } // (Drive's page starts its own)
       synced_soon();

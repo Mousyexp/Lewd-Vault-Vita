@@ -87,6 +87,7 @@ static void t_even_motion(void) {
 // ---- smooth motion: something new on every screen, whatever the video has ----
 // (every rate there is, every kind of video and of file, big and small, decoded by the chip or not)
 static void t_smooth(void) {
+  lv_video_smooth = 1;
   static const struct { const char *name; double fps, secs; } m[] = {
     {"r24000_1001.mov", 24000 / 1001.0, 7}, {"r24.mov", 24, 7}, {"r25.mov", 25, 7}, {"a.mov", 30, 9}, {"r30000_1001.mov", 30000 / 1001.0, 7}, {"r50.mov", 50, 7}, {"r60.mov", 60, 7}, {"r60000_1001.mov", 60000 / 1001.0, 7},
     {"vp9.mkv", 30, 8}, {"mp4v.avi", 30, 8}, {"big.mkv", 30, 5}, {"tall.mkv", 30, 5}, {"wide.mov", 30, 3.5}, {"up.mov", 30, 3.5}, {"low.mov", 24, 5}, {"ten.mov", 30, 1.7}, {"refs9.mov", 30, 5}, {"four.mkv", 30, 2.6},
@@ -104,6 +105,7 @@ static void t_smooth(void) {
 }
 // (standing still it's one of the video's own, and it goes on from there; and a seek is as smooth after it)
 static void t_smooth_stops(void) {
+  lv_video_smooth = 1;
   if (!open_it("r24.mov", 24, 0)) return;
   play(3); lv_video_pause(V, 1); play(0.1);
   int a = nshot;
@@ -122,8 +124,20 @@ static void t_smooth_stops(void) {
   sixty_all(a, nshot, 1, "switched on again");
   close_it();
 }
+// (what's between two of them can't be told: none is made up then, nor for a while; never a good one and a bad one, turn about)
+static void t_smooth_unsure(void) {
+  lv_video_smooth = 1; tw_sure = 5;
+  if (!open_it("a.mov", 30, 0)) return;
+  play(11);
+  const int a = first_shot(0) + 60;
+  int made = 0, turns = 0;
+  for (int k = a; k < nshot; k++) { const int m = shot[k].is != pic_ms(shot[k].num); made += m; turns += m != (shot[k - 2].is != pic_ms(shot[k - 2].num)); }
+  CHECK(made < 40 && turns < 24, "%d of %d screens made up, off and on %d times", made, nshot - a, turns);
+  close_it();
+}
 // (more pictures than the hardware, or the processor, has time for: half of them left out, and it's sixty a second all the same)
 static void t_smooth_late(void) {
+  lv_video_smooth = 1;
   static const struct { const char *name; double fps; int hw, us; double secs; } m[] = {{"wide60.mov", 60, 1, 25000, 3.7}, {"sixty.mov", 60, 1, 19000, 12}, {"sixty.mov", 60, 1, 29000, 12}, {"wide.mov", 30, 1, 31000, 3.7}, {"longgop.mov", 30, 1, 40000, 11},
     {"sixty.mov", 60, 0, 19000, 12}, {"sixty.mov", 60, 0, 23000, 12}, {"longgop.mov", 30, 0, 40000, 11}};
   for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) {
@@ -145,6 +159,7 @@ static void t_smooth_late(void) {
 // (twice and four times as fast, by a decoder that hardly has the time for it as it is: as fast as it goes, and it's still
 //  something new on every screen, evenly on, with nothing that stands still. least: how fast that must be, percent)
 static void t_fast(void) {
+  lv_video_smooth = 1;
   static const struct { const char *name; double fps; int hw, us; double secs; int least[2]; } m[] = {
     {"a.mov", 30, 1, 7000, 4, {190, 340}}, {"a.mov", 30, 1, 14000, 4, {190, 320}}, {"longgop.mov", 30, 1, 14000, 4, {190, 320}}, {"longgop.mov", 30, 1, 25000, 4, {190, 190}}, {"sixty.mov", 60, 1, 7000, 6, {190, 340}}, {"sixty.mov", 60, 1, 14000, 6, {190, 210}},
     {"r24.mov", 24, 1, 25000, 2.4, {185, 220}}, {"a.mov", 30, 0, 24000, 4, {190, 195}}, {"longgop.mov", 30, 0, 24000, 4, {190, 195}}, {"vp9.mkv", 30, 0, 14000, 4, {190, 215}}, {"vp9.mkv", 30, 0, 24000, 4, {135, 135}}, {"vp9.mkv", 30, 0, 32000, 4, {95, 95}},
@@ -1892,7 +1907,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down}, {"pictures_no_chip", t_pictures_no_chip},
-  {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_late", t_smooth_late}, {"fast", t_fast}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_unsure", t_smooth_unsure}, {"smooth_late", t_smooth_late}, {"fast", t_fast}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},

@@ -1049,7 +1049,7 @@ static void loop_draw(Loop *l, float x, float y, float w, float h, float lift, i
   //  the longer one goes over into the next: at a crawl it's never seen to go picture by picture)
   const int last = k + 1 >= l->have || (l->goes == GO_ROUND && l->at[k + 1] >= l->end), next = last ? loop_pic_at(l, 0, l->to) : k + 1;
   if (last && l->goes != GO_ROUND) return;
-  if (cfg.uneven != 1) {
+  if (cfg.motion != 1) {
     const double then = last ? l->end : l->at[k + 1], gap = then - l->at[k], v = fabs(l->v) < LOOP_STEP ? fabs(l->v) : LOOP_STEP;
     const double over = gap > LOOP_STEP ? LOOP_STEP + (gap - LOOP_STEP) * (1 - v / LOOP_STEP) : LOOP_STEP;
     const float s = (float)((l->t + over - then) / over);

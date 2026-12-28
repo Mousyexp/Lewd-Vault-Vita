@@ -2924,6 +2924,48 @@ static vita2d_texture *ep_pic_of(int k) { // (its picture till the video's here:
   if (!epic_tex(e)) e = ep_wide(cat_slug(w->slug), w->poster, size, 0);
   return epic_tex(e) ? epic_tex(e) : size == EP_CARD ? ep_small(w->poster) : NULL;
 }
+// The next episode of the show that's playing (dir 1), or the one before: for the full view's window (next_up.c). 0: it isn't a show's
+static int ep_next_at(int dir) { for (int k = 0; k < epl->n && k < nposts; k++) if (epl->w[k].ep == epl->w[wv].ep + dir && !strcmp(epl->w[k].slug, epl->w[wv].slug)) return k; return -1; }
+static int ep_next_of(int dir, NextUp *n) {
+  cp = &cat_pages[0];
+  if (!epl_is(wv)) return 0;
+  const Watch *w = &epl->w[wv];
+  const int ep = w->ep + dir, k = ep_next_at(dir);
+  if (k < 0 && (ep < 1 || ep > w->eps)) return 1; // (there's none)
+  n->can = 1; n->by_itself = dir > 0;
+  snprintf(n->tag, sizeof n->tag, "%s", dir > 0 ? "NEXT EPISODE" : "PREVIOUS EPISODE");
+  snprintf(n->line, sizeof n->line, "Episode %d", ep);
+  snprintf(n->show, sizeof n->show, "%s", w->title);
+  n->pic = k >= 0 ? preview_of(k) : NULL; n->in = 1;
+  if (n->pic) return 1;
+  // (its own still, where one's known; else the show's picture)
+  static unsigned seen;
+  static Watch q;
+  if (fresh(&seen) || q.ep != ep || strcmp(q.slug, w->slug)) {
+    np_start(&ep_pics);
+    q = k >= 0 ? epl->w[k] : *w; q.ep = ep;
+    if (k < 0) { q.still[0] = 0; lv_stills_get(stills_kept(), w->slug, ep, q.still, sizeof q.still); }
+  }
+  EPic *e = watch_still(&q, EP_STILL, 1);
+  n->pic = epic_tex(e); n->in = n->pic ? epic_in(e) : 0;
+  if (nep_asked || nep_got) { epics_take(); epics_ask(); }
+  return 1;
+}
+static void sq_open(int k, const Watch *w, int ep, int off);
+// (gone to: here in the list, 0 for the view to do; or it's still to be looked for on the sources: the small window does, 1)
+static int ep_next_go(int dir) {
+  cp = &cat_pages[0];
+  if (!epl_is(wv)) return 0;
+  const int k = ep_next_at(dir);
+  if (k == wv + dir) return 0;
+  if (k >= 0) { wv_show(k); return -1; }
+  Watch one = epl->w[wv];
+  one.ep += dir; one.secs = one.dur = 0; one.page[0] = one.file[0] = one.still[0] = one.site[0] = 0;
+  wv_drop(); waside_drop(); fly_end(&wfly);
+  ep_open_page();
+  sq_open(cat_slug(one.slug), &one, one.ep, 0);
+  return 1;
+}
 static void ep_bring(int k) { // (another one's shown there now: its card in sight here)
   cp = &cat_pages[0];
   if (!epl_is(k) || epl->from || !sp.on) return;

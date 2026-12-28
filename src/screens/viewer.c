@@ -173,13 +173,13 @@ static void videos_close_now(void) {
 }
 static void video_open_cancel(void);
 static int vc_loops(int usual); // (video_controls.c)
-// Where a real video was left, for next time (as the PC: after 20 s; forgotten near the end). None for one of a minute
-// or less
-static int goes_on_len(double secs); // (library_tools.c)
+// Where an episode was left, for next time (as the PC: after 20 s; forgotten near the end). A clip starts at its start,
+// but for one swiped past and come back to (next_up.c)
+static void passed_note(const char *of, int64_t pos, int64_t dur);
 static void resume_note(void) {
   if (!vid || vid_clip || vid_item < 0 || vid_item >= vault.n || resume_to >= 0) return;
   uint64_t pos = lv_video_pos(vid), dur = lv_video_duration(vid);
-  if (dur > 0 && !goes_on_len(dur / 1000.0)) { if (resume_of(&vault.items[vid_item])) resume_set(&vault.items[vid_item], 0); }
+  if (dur > 0 && !is_episode_len(dur / 1000.0)) { if (resume_of(&vault.items[vid_item])) resume_set(&vault.items[vid_item], 0); if (!slideshow) passed_note(vault.items[vid_item].uid, (int64_t)pos, (int64_t)dur); }
   else if (dur > 0 && pos > dur * 95 / 100) resume_set(&vault.items[vid_item], 0);
   else if (pos > 20000) resume_set(&vault.items[vid_item], (int)(pos / 1000));
 }
@@ -384,7 +384,6 @@ static void res_badge(int w, int h, int a) {
   }
 }
 static void fmt_time(uint64_t ms, char *o, size_t n);
-static unsigned resumed_at; static char resumed_msg[48]; // (a video carried on from where it was stopped: when, and from where)
 static unsigned beat_at; // (a heart just given: the screen's pink beat, since)
 // "Similar to this": the two tags of these that say most what it is: specific ones (a character, a
 // series: long, with underscores or brackets) before generic ones, never the generic ones of a list,

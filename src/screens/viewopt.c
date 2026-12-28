@@ -272,7 +272,7 @@ typedef struct {
   unsigned spent;                       // (this one's done with: it was down as a button went on to the next)
 } Touches;
 static void touch_spent(Touches *t) { t->spent = in.touching ? in.down_frame : 0; t->paging = 0; t->pull0 = -1; t->d0 = 0; }
-typedef struct { int por, tall, many, flies, rises; float aw, ah, mx, my; } ViewNow; // (many: there are others beside it; flies: it can go home; rises: it has details)
+typedef struct { int por, tall, many, flies, rises; float aw, ah, mx, my; } ViewNow; // (many: there are others beside it, below 0: an episode, which isn't swiped past at all; flies: it can go home; rises: it has details)
 enum { T_NONE, T_NEXT, T_PREV, T_HOME };
 // (a frame of them; *vel: how fast it was going, let go, the way the pages lie)
 static int view_touch(Touches *t, const ViewNow *v, float *vel) {
@@ -298,7 +298,7 @@ static int view_touch(Touches *t, const ViewNow *v, float *vel) {
     else if (fly_pull(t->f, v->flies && !t->paging && up < 0.05f && m->go.x == 0, t->f->id)) {}
     else if (t->paging || across) to += view_dx(v->por, in.drag_dx, in.drag_dy);
     else if (dy < -24 && v->rises) { t->pull0 = 0; in.down_y = in.ty; *t->details = 1; } // (up: the details come with it)
-    if (to != m->go.x) { m->go = (Spring){m->go.x + (to - m->go.x) * (v->many ? 1 : 0.35f), 0}; t->paging = 1; live(); }
+    if (to != m->go.x && v->many >= 0) { m->go = (Spring){m->go.x + (to - m->go.x) * (v->many ? 1 : 0.35f), 0}; t->paging = 1; live(); }
     return T_NONE;
   }
   t->d0 = 0;
@@ -314,7 +314,7 @@ static int view_touch(Touches *t, const ViewNow *v, float *vel) {
   else if (in.flicked && !t->paging && !in.multi && (*t->zoom > 1.01f || v->mx > 1 || v->my > 1)) { m->vx = *vel; m->vy = view_dy(v->por, in.fvx, in.fvy); } // (flung: it glides on a little)
   if (t->paging) {
     t->paging = 0;
-    const int dir = v->many ? page_let_go(m, *vel) : 0;
+    const int dir = v->many > 0 ? page_let_go(m, *vel) : 0;
     if (dir) return dir > 0 ? T_NEXT : T_PREV;
     m->go.v = *vel;
   }

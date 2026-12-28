@@ -770,6 +770,8 @@ int main(int argc, char **argv) {
   if (argc < 2) return 2;
   snprintf(dir, sizeof dir, "%s", argv[1]);
   av_log_set_level(AV_LOG_ERROR);
+  lv_video_smooth = getenv("LV_PLAIN") == NULL; // (the app's own way is without the made-up pictures: tests/run.sh has it both ways)
+  tw_sure = 100;                                // (the bars turn all at once, as nothing in a film does)
   int n = (int)(sizeof tests / sizeof *tests), failed = 0, live = 0;
   if (argc > 2) {
     for (int k = 0; k < n; k++) if (!strcmp(tests[k].name, argv[2])) {

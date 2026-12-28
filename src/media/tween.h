@@ -22,6 +22,7 @@
 #define LV_TW_CELL 8   // (its squares, each with a way of its own)
 #define LV_TW_PAD 24   // (its edges go on so far: something can come in from outside)
 #define LV_TW_MOST 38  // (the longest way there is, in its pixels: half of it to each side, and the look around it, stay within the edges)
+#define LV_TW_LOST 7   // (so much light apart, along the best way there is: another thing altogether)
 #define LV_TW_SIDE (LV_TW_LONG / LV_TW_CELL)
 #define LV_TW_ROW (LV_TW_LONG + 2 * LV_TW_PAD)
 
@@ -39,6 +40,7 @@ enum { LV_TW_NONE, LV_TW_STILL, LV_TW_MOVES, LV_TW_CUT }; // (not known; nothing
 typedef struct LvTween {
   int how, by, w, h, gw, gh;  // (by, w, h: the small picture's; the squares, across and down)
   int off, was;               // (how unlike the two are along their ways, and as they are; a small pixel's light, in sixteenths)
+  int lost;                   // (percent of the squares nothing like them was found for: what's made up there is seen to bend)
   LvWay at[(LV_TW_SIDE + 1) * (LV_TW_SIDE + 1)]; // (the grid's corners: gw + 1 of them across, gh + 1 down)
 } LvTween;
 // (what's needed to work one out, kept from one to the next)
@@ -218,7 +220,7 @@ static inline int lv_tw_part(int lo, int mid, int hi) { // (between two of its s
 // From a to b, into *t. k: what was found the last time (all 0 at first)
 static inline void lv_tween(LvTweens *k, const LvSmallPic *a, const LvSmallPic *b, LvTween *t) {
   const int gw = a->w / LV_TW_CELL, gh = a->h / LV_TW_CELL;
-  t->how = LV_TW_NONE; t->by = a->by; t->w = a->w; t->h = a->h; t->gw = gw; t->gh = gh;
+  t->how = LV_TW_NONE; t->lost = 0; t->by = a->by; t->w = a->w; t->h = a->h; t->gw = gw; t->gh = gh;
   if (!a->w || a->w != b->w || a->h != b->h || a->by != b->by) { k->had = 0; return; }
   if (k->gw != gw || k->gh != gh) { k->gw = gw; k->gh = gh; k->had = 0; }
   if (!k->had) memset(k->v, 0, sizeof k->v);
@@ -293,6 +295,9 @@ static inline void lv_tween(LvTweens *k, const LvSmallPic *a, const LvSmallPic *
   // (a cut: along the best ways there are most of it is still nothing like it)
   int lost = 0;
   for (int n = 0; n < gw * gh; n++) lost += k->cost[n] > 128 * 12;
+  int far = 0;
+  for (int n = 0; n < gw * gh; n++) far += k->cost[n] > 128 * LV_TW_LOST;
+  t->lost = far * 100 / (gw * gh);
   if (t->off > 16 * 13 && lost * 5 > gw * gh * 2) { t->how = LV_TW_CUT; k->had = 0; memset(t->at, 0, sizeof t->at); return; }
   // each one's way to a fraction of a step; and one that's unlike all those around it, and no good, goes with them
   for (int gy = 0; gy < gh; gy++) for (int gx = 0; gx < gw; gx++) {
