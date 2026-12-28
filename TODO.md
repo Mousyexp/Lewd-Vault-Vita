@@ -26,7 +26,6 @@ Commits since `main`, oldest first:
 ### 1. Debrid: done but for a real account
 - [ ] Tested only against made-up services and the real torrent list. Tell the owner, and ask them to try it with
       their own key.
-- [ ] Nice to have: `torrents_parse` and `lv_strips_cut` in `tests/scarce_read_test.c` (memory failing).
 
 ### 2. Tests: `sh tests/run.sh` passes, all parts
 - [ ] Still useful: each new screen played through by hand or in the emulator.

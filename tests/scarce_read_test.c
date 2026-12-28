@@ -40,7 +40,7 @@ static void put(Got *g, const char *fmt, ...) {
 }
 static void drop(Got *g) { for (int k = 0; k < g->n; k++) free(g->l[k]); *g = (Got){0}; }
 
-enum { POSTS, ITEM, MD_LIST, MD_FEED, MD_PAGES, EH_GDATA, EH_PAGES, MS_LIST, MS_CHAPS, MS_GALLERY, MS_PAGES, HH_LIST, HH_PAGES };
+enum { POSTS, ITEM, MD_LIST, MD_FEED, MD_PAGES, EH_GDATA, EH_PAGES, MS_LIST, MS_CHAPS, MS_GALLERY, MS_PAGES, HH_LIST, HH_PAGES, STRIPS };
 typedef struct { const char *file; int how, kind, src; const char *base, *text; } Case; // (text: in place of a file)
 static const Case CASES[] = {
   {"booru/danbooru.json", POSTS, BK_DANBOORU}, {"booru/gelbooru.json", POSTS, BK_GELBOORU}, {"booru/moebooru.json", POSTS, BK_MOEBOORU},
@@ -61,10 +61,13 @@ static const Case CASES[] = {
   // (a webtoon's strips: many bands each, past the first room for addresses)
   {"a webtoon", MS_PAGES, 0, MS_HWEBTOON, NULL, "<img src=\"/assets/images/chapters/x/chapter-1/1.webp\" width=\"700\" height=\"99000\">"
                                                 "<img src=\"/assets/images/chapters/x/chapter-1/2.webp\" width=\"700\" height=\"99000\">"},
+  {"a list of torrents", POSTS, BK_DEBRID, 0, "https://sukebei.nyaa.si", "<item><title>[a] Copper Sky - 01 [720p]</title><guid isPermaLink=\"true\">https://sukebei.nyaa.si/view/1</guid><nyaa:seeders>9</nyaa:seeders><nyaa:infoHash>0123456789abcdef0123456789abcdef01234561</nyaa:infoHash></item>"
+                                                                         "<item><title>[a] Copper Sky - 02 [1080p]</title><guid isPermaLink=\"true\">https://sukebei.nyaa.si/view/2</guid><nyaa:seeders>9</nyaa:seeders><nyaa:infoHash>0123456789abcdef0123456789abcdef01234562</nyaa:infoHash></item>"},
+  {"strips measured, then cut", STRIPS, 0, 0, NULL, "x"},
   {"HentaiHand's list", HH_LIST, 0, 0, NULL, "{\"data\":[{\"slug\":\"a\",\"title\":\"A\",\"image_url\":\"https://x/a.jpg\",\"pages\":3},{\"slug\":\"b\",\"title\":\"B\",\"image_url\":\"https://x/b.jpg\",\"pages\":4}]}"},
   {"HentaiHand's pictures", HH_PAGES, 0, 0, NULL, "{\"images\":[{\"page\":1,\"source_url\":\"https://x/1.jpg\"},{\"page\":2,\"source_url\":\"https://x/2.jpg\"}]}"},
 };
-static int all_or_none(int how) { return how == MD_PAGES || how == EH_PAGES || how == MS_GALLERY || how == MS_PAGES || how == HH_PAGES; }
+static int all_or_none(int how) { return how == MD_PAGES || how == EH_PAGES || how == MS_GALLERY || how == MS_PAGES || how == HH_PAGES || how == STRIPS; }
 
 static LvBook books[200];
 static LvChapter chaps[600];
@@ -88,6 +91,14 @@ static void read_it(const Case *c, const char *t, size_t n, Got *g) {
     case MS_CHAPS: g->r = nc = lv_ms_parse_chapters(c->src, t, "/webtoon/a-tale", chaps, 600); break;
     case MS_GALLERY: g->r = lv_ms_parse_gallery(c->src, t, &u); break;
     case MS_PAGES: g->r = lv_ms_parse_pages(c->src, t, &u); break;
+    case STRIPS: { // (it's as it was, or cut: never something between)
+      static const int size[3][2] = {{1440, 10000}, {1440, 9000}, {1440, 700}};
+      F.on = 0; u = malloc(3 * sizeof *u);
+      for (int k = 0; k < 3; k++) { char a[60]; snprintf(a, sizeof a, "https://x.example/%d.jpg", k); u[k] = strdup(a); }
+      F.on = 1; g->r = lv_strips_cut(&u, 3, size);
+      if (F.hit && g->r == 3) { F.on = 0; for (int k = 0; k < 3; k++) if (!u[k] || strchr(u[k], '#')) SAY("not cut, and strip %d isn't as it was", k); lv_strings_free(u, 3); u = NULL; g->r = 0; }
+      break;
+    }
     case HH_LIST: g->r = nb = lv_hh_parse_list(t, n, books, 40); break;
     case HH_PAGES: g->r = lv_hh_parse_images(t, n, &u); break;
   }
