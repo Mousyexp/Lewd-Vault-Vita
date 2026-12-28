@@ -23,11 +23,16 @@ Commits since `main`, oldest first:
 7. The Vita's buttons drawn as they are in every hint; Check speed and the sites added by hand put right.
 8. Episodes' sources reviewed and measured: Hentai Moon's episodes numbered right, pages that check the browser said to be
    that, four searches a source at most, speed weighed by how much a source has, HentaiOcean on at first.
+9. Clips: the cards' previews made from the first KB of each video, in memory (`src/media/heads.c`), the next cards' too.
+10. Debrid locked and labelled until its API key is there (`src/screens/debrid_ui.c`): one window for the key, which is
+    checked with the service; a torrent that has to be fetched first is waited for, with how far it is.
+11. Google Drive: a deleted item that came back after a stopped sync (`about` in `src/core/fold.c`).
 
 ## To do, in this order
 
 ### 1. Debrid: done but for a real account
-- [ ] Tested only against made-up services and the real torrent list. Tell the owner, and ask them to try it with
+- [ ] Tested only against made-up services and the real torrent list: the key's check, its refusal, an account without a
+      paid plan, a torrent that's there and one that has to be fetched first. Tell the owner, and ask them to try it with
       their own key.
 
 ### 2. Tests: `sh tests/run.sh` passes, all parts

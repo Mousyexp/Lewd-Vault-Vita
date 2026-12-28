@@ -18,7 +18,7 @@
 enum {
   LOOP_MS = 12000, LOOP_GUESS = 360,   // (so much of a video, and how many pictures that mostly is)
   LOOP_WEB_MS = 7500, LOOP_WEB_GUESS = 225,
-  LOOP_FIRST = 24, LOOP_LEAST = 8,     // (its first moment: half a second as it's shown; with fewer than that it doesn't move yet)
+  LOOP_FIRST = 12, LOOP_LEAST = 8,     // (its first moment, played to and fro: half a second as it's shown; with fewer than that it doesn't move yet)
   LOOP_SEEN = 64, LOOP_NEXT = 12, LOOPS_MOST = 96,
   SLAB_N = 8, SLABS = 14, LEAVES = SLABS * SLAB_N, SLAB_BYTES = SLAB_N * LV_LEAF_BYTES,
   LEAF_SOON = -1, LEAF_NONE = -2,
@@ -143,19 +143,38 @@ static void loop_look(const uint8_t *y, int cw, int ch, uint8_t *look) {
     look[f] = (uint8_t)(n ? sum / n : 0);
   }
 }
+#define LOOP_BLOCKS(j) ((size_t)(j)->cw * (size_t)(j)->ch / 2) // (bytes of one)
 // One more picture of it, the n-th from `first` on, made blocks: onto the card, and where it goes in memory while there is a place
-static void loop_put(LoopJob *j, LvLook *look, const LvSmall *s, LvReelOut *o, int hd, int full, int n, int ms, int *into) {
+static void loop_place(LoopJob *j, const uint8_t *blocks, int n, int ms, int *into) {
   const int p = n / j->per, q = n % j->per;
-  lv_look_next(look, s->y, s->u, s->v, hd, full, !q); // (a part begins with a whole one)
-  if (o) lv_reel_add(o, lv_look_blocks(look), lv_look_changed(look));
   uint8_t *to = *into ? j->to[p] : NULL;
   for (int w = 0; *into && !to && !flag_get(j->none) && !j->stop && w < 15; w++) { sceKernelDelayThread(4000); to = j->to[p]; }
   if (*into && !to) to = j->to[p]; // (given just before that was said)
   j->at[n] = (uint16_t)ms;
-  loop_look(s->y, j->cw, j->ch, j->look[n]);
-  if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, lv_look_blocks(look), j->cw, j->ch); flag_set(j->have, n + 1); }
+  if (to) { lv_blocks_into(to, LV_LEAF, q % j->cols * j->cw, q / j->cols * j->ch, blocks, j->cw, j->ch); flag_set(j->have, n + 1); }
   else *into = 0;
 }
+static void loop_put(LoopJob *j, LvLook *look, const LvSmall *s, LvReelOut *o, uint8_t *kept, int hd, int full, int n, int ms, int *into) {
+  lv_look_next(look, s->y, s->u, s->v, hd, full, !(n % j->per)); // (a part begins with a whole one)
+  if (o) lv_reel_add(o, lv_look_blocks(look), lv_look_changed(look));
+  if (kept && n < LOOP_FIRST) memcpy(kept + (size_t)n * LOOP_BLOCKS(j), lv_look_blocks(look), LOOP_BLOCKS(j));
+  loop_look(s->y, j->cw, j->ch, j->look[n]);
+  loop_place(j, lv_look_blocks(look), n, ms, into);
+}
+// Its first moment to and fro: the same pictures once more, from the last but one back to the second. It lasts as long as
+// twice as many would, those of the next card are made that much sooner, and it never jumps. All of it takes their places
+// later, one by one. How many there are now
+static int loop_back(LoopJob *j, const uint8_t *kept, int n, int *into) {
+  const int last = j->at[n - 1];
+  int m = n;
+  for (int k = n - 2; kept && k > 0 && *into && !j->stop; k--, m++) {
+    memcpy(j->look[m], j->look[k], LV_REEL_LOOK);
+    loop_place(j, kept + (size_t)k * LOOP_BLOCKS(j), m, 2 * last - j->at[k], into);
+  }
+  return m;
+}
+// (as much of it as was asked for. A first moment has as many as it moves with, however few there are to a second)
+static int loop_enough(int most, int n, int ms, int all) { return n >= most || (most < LV_REEL_MOST ? n >= LOOP_LEAST && ms >= most * 1000 / 30 : ms >= all); }
 // From a tenth of the way in (all of a short one). From the key frame there on, wherever that is: decoded up to the very
 // place, one with few key frames took longer than all the rest. One whose site only sends it from its start on: from there
 static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
@@ -163,7 +182,7 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   const size_t one = (size_t)j->cw * (size_t)j->ch;
   const LvGrow *g = j->grow;
   int from = dur > (g ? 90000 : 20000) && !(g && g->whole) ? (int)(dur / 10) : 0; // (one that's fetched: a short one from its start, that's here already)
-  uint8_t *yuv = malloc(one * 3);
+  uint8_t *yuv = malloc(one * 3), *kept = most == LOOP_FIRST ? malloc(LOOP_FIRST * LOOP_BLOCKS(j)) : NULL; // (kept NULL: from its last one to its first, then)
   LvLook *look = lv_look_new(j->cw, j->ch);
   const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
   int n = 0, r = yuv && look ? LR_OK : LR_LATER, into = 1, ended = 0;
@@ -172,7 +191,7 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   if (j->get >= 0) { // (an upright one whose card lies down, or the other way: its card is made its shape first, or it's cut to a piece of itself)
     const int own = j->vw > 0 && j->vh > 0, w = own ? j->vw : lv_video_width(v), h = own ? j->vh : lv_video_height(v);
     const float off = w > 0 && h > 0 ? clamp_aspect((float)w / (float)h) * (float)j->ch / (float)j->cw : 1;
-    if (off < 0.84f ? own || j->loose : off > 1.19f && own) { j->odd = own ? 1 : 2; j->vw = w; j->vh = h; free(yuv); lv_look_free(look); return LR_STOPPED; }
+    if (off < 0.84f ? own || j->loose : off > 1.19f && own) { j->odd = own ? 1 : 2; j->vw = w; j->vh = h; free(yuv); free(kept); lv_look_free(look); return LR_STOPPED; }
   }
   if (from) lv_video_seek(v, from);
   while (r == LR_OK && !j->stop) {
@@ -189,15 +208,16 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
     came = now;
     if (!n) first = at;
     else if (at - last < 28) continue; // (sixty a second: every other one)
-    if (n && (n >= most || at - first >= (most < LV_REEL_MOST ? most * 1000 / 30 : j->get >= 0 ? LOOP_WEB_MS : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
+    if (n && (loop_enough(most, n, (int)(at - first), j->get >= 0 ? LOOP_WEB_MS : LOOP_MS) || now - began > (uint64_t)secs * 1000000)) { end = at; break; }
     int hd = 0, full = 0;
     if (lv_video_small(v, &small, &hd, &full) != 0) { r = LR_LATER; break; }
-    loop_put(j, look, &small, o, hd, full, n++, (int)(at - first), &into);
+    loop_put(j, look, &small, o, kept, hd, full, n++, (int)(at - first), &into);
     last = at;
   }
   if (ended && n > 1) end = last + (last - first) / (n - 1); // (its last one lasts as long as the others)
   if (!end) end = last + 33;
-  free(yuv);
+  if (r == LR_OK && !ended && n > 2) { const int k = loop_back(j, kept, n, &into); if (k > n) { n = k; end = 2 * last - first; last = first + j->at[n - 1]; } }
+  free(yuv); free(kept);
   lv_look_free(look);
   if (j->stop) return LR_STOPPED;
   if (r != LR_OK) { j->why = "not enough memory"; return r; }
@@ -213,29 +233,30 @@ static int loop_take_gif(LoopJob *j, int most, LvReelOut *o) {
   const size_t one = (size_t)j->cw * (size_t)j->ch;
   size_t size = 0;
   int w = 0, h = 0, n = 0, into = 1, over = 0, last = -100, at = 0, r = LR_LATER;
-  uint8_t *b = gif_bytes(j->path, j->has_pass ? j->pass : NULL, &size, &j->stop, 0), *px = NULL, *yuv = NULL;
+  uint8_t *b = gif_bytes(j->path, j->has_pass ? j->pass : NULL, &size, &j->stop, 0), *px = NULL, *yuv = NULL, *kept = most == LOOP_FIRST ? malloc(LOOP_FIRST * LOOP_BLOCKS(j)) : NULL;
   void *work = NULL;
   LvLook *look = NULL;
   gd_GIF *g = NULL;
-  if (j->stop) { free(b); return LR_STOPPED; }
-  if (!b || !gif_size(b, size, &w, &h) || w > 4096 || h > 4096) { free(b); j->why = "not a GIF that can be read"; return LR_CANT; }
+  if (j->stop) { free(b); free(kept); return LR_STOPPED; }
+  if (!b || !gif_size(b, size, &w, &h) || w > 4096 || h > 4096) { free(b); free(kept); j->why = "not a GIF that can be read"; return LR_CANT; }
   const GdMem m = {b, size, 0, 0};
   if (heap_room((size_t)w * h * 9 + (8u << 20)) && (px = malloc((size_t)w * h * 4 + 16)) && (yuv = malloc(one * 3)) && (work = calloc(1, LV_SMALL_ROOM(w))) && (look = lv_look_new(j->cw, j->ch)) && (g = gd_open_gif((const char *)&m))) r = LR_OK;
   const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
   while (r == LR_OK && !j->stop) {
     if (gd_get_frame(g) != 1) { over = 1; break; }
     if (at - last >= 28) { // (more than some thirty a second: not all of them)
-      if (n && (n >= most || at >= (most < LV_REEL_MOST ? most * 1000 / 30 : LOOP_MS))) break;
+      if (n && loop_enough(most, n, at, LOOP_MS)) break;
       gd_render_frame(g, px);
       gif_widen(px, (size_t)w * h);
       lv_small(&(LvWhole){.y = px, .yp = w * 4, .w = w, .h = h}, &small, work);
-      loop_put(j, look, &small, o, 0, 1, n++, at, &into);
+      loop_put(j, look, &small, o, kept, 0, 1, n++, at, &into);
       last = at;
     }
     at += g->gce.delay < 2 ? 100 : g->gce.delay * 10;
   }
   if (g) gd_close_gif(g);
-  lv_look_free(look); free(work); free(yuv); free(px); free(b);
+  if (r == LR_OK && !over && n > 2) { const int k = loop_back(j, kept, n, &into); if (k > n) { n = k; at = 2 * last; last = j->at[n - 1]; } }
+  lv_look_free(look); free(work); free(yuv); free(px); free(b); free(kept);
   if (j->stop) return LR_STOPPED;
   if (r != LR_OK) { j->why = "not enough memory"; return r; }
   if (n < 2) { j->why = n ? "only one picture came" : "no picture came"; return LR_CANT; }

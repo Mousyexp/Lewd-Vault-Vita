@@ -726,7 +726,7 @@ crossfade. In memory they lie in leaves,
 textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
 in sight has its share of them (`src/app/loops.c`).
 One thread reads what's kept, another makes what isn't, while the page is still and nothing plays, and drops it the
-moment a video's opened: the first second of each video in sight first, then each of them whole, then a few of those
+moment a video's opened: the first moment of each video in sight first (twelve pictures, played to and fro), then each of them whole, then a few of those
 further down, so that they're there when you get to them. One that couldn't be made is tried again, later each time; a
 video whose decoder needs more memory than there is to spare (4K without the hardware) stays still. Settings,
 Playback, **Moving previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
