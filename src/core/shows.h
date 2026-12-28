@@ -25,6 +25,7 @@ typedef struct {
 #define LV_HMAMA "https://hentaimama.io"
 #define LV_HDB "https://hentaidb.xyz"
 #define LV_SHOWS_FROM "https://"
+#define LV_HSTREAM "https://hstream.moe"
 #endif
 #define LV_SHOWS_AT_ONCE 6 // (in one question)
 
@@ -87,6 +88,28 @@ int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep);
 // HentaiMama is asked for the show, then its page read (lv_hmama_episodes): that page's address. 0, or -1
 int lv_hmama_show_page(const char *html, const char *title, const char *alt, char *url, size_t cap);
+// ----- its pictures, where neither the catalogue nor AniList has a good one -----
+// Only pictures are taken from these: hstream.moe (a still of every episode, 960x540, and an upright cover, at an address
+// made of the show's name there), and a show's page on HentaiMama. Each site's own list of what it has is read once a week,
+// so that nothing's asked of a site for a show it hasn't got.
+// Such a list (a sitemap), made small: "name episodes" a line, episodes a bit each, the first the lowest (0: it doesn't say).
+// malloc'd; NULL: it isn't one, or there's no memory
+char *lv_pics_pack(const char *xml, int *count);
+// A show in it, by its name in its address (slug) or by its names (alt: "|" between, or NULL). 1, its name there and its episodes
+int lv_pics_find(const char *pack, const char *slug, const char *title, const char *alt, char *name, size_t cap, unsigned *eps);
+enum { LV_PIC_WIDE, LV_PIC_TALL, LV_PIC_PAGE }; // (a still of an episode; its cover; HentaiMama's page of it)
+void lv_pics_url(int what, const char *name, int ep, char *out, size_t cap); // ("" if it won't fit)
+// Out of a show's page on HentaiMama: an episode's still, and its poster ("" for either that isn't there). How wide they are, only they say
+void lv_pics_hmama(const char *html, char *wide, size_t wcap, char *tall, size_t tcap);
+typedef struct {
+  char name[96];   // (on hstream.moe; "": it isn't there)
+  unsigned eps;
+  char wide[200];  // ("": none)
+  short ww;        // (how wide that one is; 0: 960)
+  char tall[200];
+} LvShowPics;
+void lv_pics_line(char *out, size_t cap, const char *key, const LvShowPics *p, int day);
+int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *day); // (0: not one)
 // One a line, as they're kept on the card (day: when it was asked for)
 void lv_show_line(char *out, size_t cap, const char *key, const LvShow *s, int day);
 int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day); // (0: not one)

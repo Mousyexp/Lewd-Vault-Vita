@@ -376,16 +376,28 @@ a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next
 The key is kept on this Vita's card only, with the other sites' keys. What's likely to play well comes first (720p, H.264), and what TorBox has
 ready before the rest; a torrent it would have to fetch first comes after every source that plays at once. Such a one is waited for in the
 player, with how much of it is there, as long as it gets further, and starts by itself. Nothing's put into an
-account for a preview or a speed check (`src/core/debrid.c`).
+account for a preview or a speed check (`src/core/debrid.c`). Wherever an episode's said to be by Debrid (its row on the show's page, **Where to watch**,
+Quick play, the player and its waiting box), the line under it says which torrent it truly is: "sukebei.nyaa.si · Group · 1080p · 52 seeders", or
+the torrent's number for one that's gone on with (`lv_torrent_from`).
 
 **The catalogue** is kept whole on the card (`shows_db.tsv`; fetched anew after a week), so looking through it sends
 no name anywhere; its posters come as WebP 160 wide, about 8 KB each (320 or 480 where they're shown
 larger). A show with a never-shown word among its tags or in its story is left out of it. **AniList**, its
 adult anime only, has the wide banners, scores and stories, and **HentaiMama**'s search is for shows it
 hasn't got: both are sent the show's name and nothing else, and a match counts only if the names are nearly
-the same (`LV_SHOW_SAME`; season numbers must agree). A show with no banner gets one made of its poster. The
+the same (`LV_SHOW_SAME`; season numbers must agree). The
 answers are kept in `ux0:data/LWDV00001/shows.tsv` (not in Untraceable). Settings, **Banners and stories** turns
-those two off (`src/core/shows.c`, `src/screens/shows.c`).
+those two and the pictures below off (`src/core/shows.c`, `src/screens/shows.c`).
+
+**Pictures from elsewhere** (only pictures; names, scores, tags and stories stay the catalogue's and AniList's). AniList has a banner for a quarter of the
+popular shows and an eighth of the rest. The others get one, in this order: a 960x540 still of an episode from **hstream.moe**, one from the show's page on
+**HentaiMama** if it's wide enough, the catalogue's own picture where that's a wide one, and last one made of the poster. Of 120 shows looked at,
+45 of 60 popular ones and 27 of 60 others have a banner that way, and 45 and 32 a wide picture for their card. A poster that turns out to be a wide picture, or that
+can't be had, is replaced by AniList's cover or hstream.moe's, and an episode whose site gives no still (a torrent) shows
+hstream.moe's of that very episode. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (38 KB) and HentaiMama's of its shows (27 KB) are read
+once a week (`shows_hs.tsv`, `shows_hm.tsv`) and looked through here; only the pictures themselves, and HentaiMama's page of a show nobody else has a picture of, are asked for.
+It's a thread of its own, so a banner waits for nobody's answer: the first source that's known gives it, and one that can't be had makes room for the next. What was found is
+kept in `show_pics.tsv`. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and
@@ -1089,7 +1101,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account, and whether that account can be used |
-| `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, and what AniList and HentaiMama say of a show |
+| `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, what AniList and HentaiMama say of a show, and its pictures from hstream.moe and HentaiMama |
 | `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
 | `core/net.c` | libcurl over the Vita's network |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |

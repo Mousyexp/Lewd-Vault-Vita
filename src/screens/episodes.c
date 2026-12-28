@@ -492,13 +492,13 @@ static const struct { short w, h, pw, fade, from; } EP_SIZE[] = { // (pw: how wi
   {EPO_W, EPO_H, 0, 0, 160}, {EPW_W, EPW_H, 232, 110, 320}, {W, EHP_H, 440, 220, 480}, {312, 158, 200, 90, 320}, {246, 138, 164, 76, 320}, {EPT_W, EPT_H, 0, 0, 320},
 };
 #define EPICS 224
-typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made; PicRef ref; vita2d_texture *t; unsigned at, used, failed; } EPic; // (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
+typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed; } EPic; // (held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
 static EPic epics[EPICS];
 static Tray ep_tray;
 static pthread_mutex_t epmx = PTHREAD_MUTEX_INITIALIZER;
 static short ep_asked[72], ep_want[72]; // (this frame's, the first the most wanted; what the picture threads were told)
 static int nep_asked, nep_want;
-static struct { int at; unsigned key; LvPixels px; } ep_got[8];
+static struct { int at, flat; unsigned key; LvPixels px; } ep_got[8];
 static volatile int nep_got;
 static int ep_next(PicAsk *a) {
   int got = 0;
@@ -510,6 +510,7 @@ static int ep_next(PicAsk *a) {
     e->st = 4;
     a->a = ep_want[k]; a->c = (int)e->key; a->kind = e->made;
     a->w = e->made ? EP_SIZE[s].pw : EP_SIZE[s].w; a->h = e->made ? EP_SIZE[s].pw * 3 / 2 : EP_SIZE[s].h;
+    if (e->made) { a->fw = EP_SIZE[s].w; a->fh = EP_SIZE[s].h; } else if (s == EP_POSTER || s == EP_TALL) a->fw = -1; // (the catalogue has a wide picture of some shows where the poster should be: that's the wide one then, whole)
     got = 1;
   }
   pthread_mutex_unlock(&epmx);
@@ -582,12 +583,12 @@ static void ep_shade(LvPixels *px, int size) {
   }
 }
 static void ep_here(PicAsk *a, LvPixels *px) {
-  if (px->rgba && a->kind && !ep_made(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
+  if (px->rgba && a->kind && !a->flat && !ep_made(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
   if (px->rgba) ep_shade(px, epics[a->a].size);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
   if (e->key == (unsigned)a->c && e->st == 4) {
-    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].key = e->key; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
+    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].flat = a->flat || !px->rgba; ep_got[nep_got].key = e->key; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
     else e->st = 0; // (no room to hand it over: asked for again)
   }
   pthread_mutex_unlock(&epmx);
@@ -600,7 +601,14 @@ static int ep_wanted(const PicAsk *a) {
   pthread_mutex_unlock(&epmx);
   return yes;
 }
-static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted};
+static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's being read: the connections its first pictures come over)
+  static int done[2];
+  if (screen != S_VIDEOS || cfg.noshows || me > 1 || done[me]) return 0;
+  done[me] = 1;
+  snprintf(url, cap, "%s", me ? LV_HSTREAM "/robots.txt" : LV_HDB "/robots.txt");
+  return 1;
+}
+static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm};
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
 static EPic *epic(const char *url, int size, int made, int ask) {
   if (!url || !url[0]) return NULL;
@@ -632,13 +640,14 @@ static EPic *epic(const char *url, int size, int made, int ask) {
   }
   return e;
 }
-static vita2d_texture *epic_tex(EPic *e) { return !e || e->st != 2 ? NULL : e->t ? e->t : tray_tex(&ep_tray, e->ref); }
+static vita2d_texture *epic_tex(EPic *e) { return !e || e->st != 2 || (e->held && (int)(now_at() - e->at) < 0) ? NULL : e->t ? e->t : tray_tex(&ep_tray, e->ref); }
 static Pic *epic_pic(EPic *e) { return e ? tray_find(&ep_tray, e->ref) : NULL; }
-static float epic_in(EPic *e) { return e->t ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
+static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. all: the pictures' memory given back)
   for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || drawn_no - epics[k].used > 240)) { release_tex(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
   if (all) tray_release(&ep_tray);
 }
+static int poster_odd(const char *url); // (not upright, or not to be had: 1, another one's looked for)
 static void epics_take(void) { // (those that came: a big one or three small a frame)
   if (!nep_got || !lock_now(&epmx)) return;
   int n = 0; size_t px = 0;
@@ -652,6 +661,8 @@ static void epics_take(void) { // (those that came: a big one or three small a f
   for (int k = 0; k < n; k++) {
     EPic *e = &epics[g[k].at];
     if (e->key == g[k].key && e->st == 4) {
+      e->held = 0;
+      if (g[k].flat && !e->made && (e->size == EP_POSTER || e->size == EP_TALL) && poster_odd(e->url)) { e->held = 1; e->at = now_at() + 90; }
       if (!g[k].px.rgba) { e->st = 3; e->failed = frame_no; }
       else if (e->size == EP_HERO) { release_tex(e->t); e->t = upload(&g[k].px); e->at = now_at(); e->st = e->t ? 2 : 3; if (!e->t) e->failed = frame_no; }
       else { e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
@@ -683,8 +694,13 @@ static void ep_drop_wants(void) { // (the page left)
 // ---------- the catalogue, as the page has it ----------
 static LvComicPool cpool; // (the comics that have come so far: comics.c)
 static int tag_at(const char *name) { if (cp->comics) return cpool.tagat.cap ? smap_get(&cpool.tagat, name) : -1; for (int k = 0; k < cat_.tags.n; k++) if (!strcmp(cat_.tags.name[k], name)) return k; return -1; }
+static const char *poster_other(const char *path);
 static void ep_poster(const LvCatShow *s, int size, char *u, size_t cap) {
-  if (!cp->comics) { lv_cat_poster(s, EP_SIZE[size].from, u, cap); return; }
+  if (!cp->comics) {
+    const char *t = size == EP_POSTER || size == EP_TALL ? poster_other(s->poster) : NULL;
+    if (t) snprintf(u, cap, "%s", t); else lv_cat_poster(s, size == EP_HERO && strstr(s->poster, "/cover.") ? 640 : EP_SIZE[size].from, u, cap); // (those called so are often wide: as large as there is)
+    return;
+  }
   // (a comic's: its address as it is; AniList has them 230 wide too, enough for all but the banner)
   static const char L[] = "/cover/large/", M[] = "/cover/medium/";
   const char *b = size == EP_HERO ? NULL : strstr(s->poster, L);
@@ -696,6 +712,7 @@ static int by_day(const void *a, const void *b) {
   const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
   return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
 }
+static unsigned cat_ver = 1; // (one more with each catalogue: the shows' places are other ones)
 static void cat_take(void) { // (a newer one than the page has, if it's come)
   char *pack; LvCatShow *l; LvCatTags t;
   const int n = shows_cat_take(&pack, &l, &t);
@@ -711,6 +728,7 @@ static void cat_take(void) { // (a newer one than the page has, if it's come)
     for (int i = 0; i < n && cat_.sec[k] >= 0; i++) if (lv_cat_has(&l[i], cat_.sec[k])) is[i] |= (unsigned short)(1u << k);
   }
   free(cat_.pack); free(cat_.l); free(cat_.show); free(cat_pop); free(cat_new);
+  cat_ver++;
   cat_.pack = pack; cat_.l = l; cat_.n = n; cat_.show = sh; cat_pop = p; cat_new = w;
   for (int k = 0; k < n; k++) p[k] = w[k] = k;
   qsort(p, (size_t)n, sizeof *p, by_rank);
@@ -728,12 +746,47 @@ static const LvShow *cat_info(int k) { // (a comic's own entry says it all)
   if (!cat_.show[k]) {
     char key[96]; int ep;
     if (!lv_show_key(cat_.l[k].title, 0, key, sizeof key, &ep)) cat_.show[k] = 1;
-    else { const int i = show_of(key); if (i >= 0) cat_.show[k] = i + 2; else if (i == -1) cat_.show[k] = 1; }
+    else { const int i = show_of(key, cat_.l[k].slug); if (i >= 0) cat_.show[k] = i + 2; else if (i == -1) cat_.show[k] = 1; }
   }
   return show_at(cat_.show[k] - 2);
 }
-static const char *cat_banner(int k) { if (cp->comics) return k >= 0 && k < cat_.n && cat_.l[k].banner[0] ? cat_.l[k].banner : NULL; cat_info(k); return k >= 0 && k < cat_.n && cat_.show[k] > 1 ? show_banner(cat_.show[k] - 2) : NULL; }
+static int cat_show(int k) { cat_info(k); return k >= 0 && k < cat_.n && cat_.show[k] > 1 ? cat_.show[k] - 2 : -1; } // (its place in shows[])
+static const char *cat_banner(int k, int size) { // (its wide picture, one that's large enough for this)
+  if (cp->comics) return k >= 0 && k < cat_.n && cat_.l[k].banner[0] ? cat_.l[k].banner : NULL;
+  return show_banner(cat_show(k), size == EP_HERO ? 900 : 300);
+}
 static int cat_settled(int k) { return cp->comics || cfg.noshows || cat_.show[k] == 1 || (cat_.show[k] > 1 && show_told(cat_.show[k] - 2)); } // (whether it has a banner is known, or won't be)
+static const char *cat_still(int k, int ep) { // (a still of one of its episodes, for one whose site gives none)
+  static char u[200];
+  const LvShowPics *p = cp->comics ? NULL : show_pics(cat_show(k));
+  if (!p || !p->name[0] || ep < 1 || ep > 32 || !(p->eps >> (ep - 1) & 1)) return NULL;
+  lv_pics_url(LV_PIC_WIDE, p->name, ep, u, sizeof u);
+  return u[0] ? u : NULL;
+}
+// The posters that turned out to be wide pictures, or couldn't be had: AniList's or another site's cover is shown instead.
+// By their place in the catalogue's addresses; which show it's of is looked up once
+static struct { unsigned key; int k; unsigned of; } podd[1024];
+static int npodd;
+static int poster_odd(const char *url) {
+  static const char FROM[] = LV_HDB "/i/";
+  const char *p = strncmp(url, FROM, sizeof FROM - 1) ? NULL : strchr(url + sizeof FROM - 1, '/');
+  if (!p || cfg.noshows) return 0;
+  const unsigned key = (unsigned)addr_key(p);
+  for (int i = 0; i < 8; i++) { const int at = (int)((key + (unsigned)i) & 1023); if (podd[at].key == key) return 1; if (!podd[at].key) { podd[at].key = key; podd[at].of = 0; npodd++; return 1; } }
+  return 0;
+}
+static const char *poster_other(const char *path) {
+  if (!npodd || !path[0] || cfg.noshows) return NULL;
+  const unsigned key = (unsigned)addr_key(path);
+  for (int i = 0; i < 8; i++) {
+    const int at = (int)((key + (unsigned)i) & 1023);
+    if (!podd[at].key) return NULL;
+    if (podd[at].key != key) continue;
+    if (podd[at].of != cat_ver) { podd[at].of = cat_ver; podd[at].k = -1; for (int k = 0; k < cat_.n; k++) if (!strcmp(cat_.l[k].poster, path)) { podd[at].k = k; break; } }
+    return podd[at].k < 0 ? NULL : show_tall(cat_show(podd[at].k));
+  }
+  return NULL;
+}
 static unsigned slug_key(const char *slug) { return (unsigned)addr_key(slug); }
 static const char *cat_title(int k) { const LvShow *i = cat_info(k); return i && i->title[0] ? i->title : cat_.l[k].title; }
 static int cat_score(int k) { const LvShow *i = cat_info(k); return cp->comics ? cat_.l[k].score : i && i->score > 0 ? i->score : 0; }
@@ -976,7 +1029,7 @@ static int sec_list(int code, int *o, int most) { // (its shows, in its order)
 }
 static int sec_off(int k) { return cat_.n && cat_.sec[k] >= 0 && cat_.hid[cat_.sec[k]]; } // (hidden)
 static void feat_put(int s, int wide) { // (one more for the banner. wide: only if it has a wide picture of its own)
-  if (nep_feat >= FEATS || !cat_.l[s].poster[0] || (wide && !cat_banner(s)) || cat_out(s)) return;
+  if (nep_feat >= FEATS || !cat_.l[s].poster[0] || (wide && !cat_banner(s, EP_HERO)) || cat_out(s)) return;
   for (int k = 0; k < nep_feat; k++) if (ep_feat[k] == s) return;
   ep_feat[nep_feat++] = s;
 }
@@ -1193,8 +1246,9 @@ static void square_btn(float x, float y, float s, const char *ic, unsigned col, 
 // had. (That one stood in for a banner that wasn't here yet: a poster, a blur of it, then the banner, each time one
 // was opened)
 static EPic *ep_wide(int k, const char *poster, int size, int ask) {
-  const char *b = k >= 0 ? cat_banner(k) : NULL;
+  const char *b = k >= 0 ? cat_banner(k, size) : NULL;
   EPic *w = b ? epic(b, size, 0, ask) : NULL;
+  if (w && w->st == 3 && !cp->comics && show_banner_bad(cat_show(k), b)) { b = cat_banner(k, size); w = b ? epic(b, size, 0, ask) : NULL; } // (it can't be had: the next source's)
   if (w && (w->st == 2 || (w->st != 3 && (size == EP_CARD || size == EP_HERO)))) return w;
   if (!b && k >= 0 && !cat_settled(k) && (size == EP_CARD || size == EP_HERO)) return NULL;
   char u[300];
@@ -1601,7 +1655,7 @@ static void sp_begin(int e, int off, int from) { // (all its episodes that were 
     if (site < 0) continue;
     snprintf(q->slug, sizeof q->slug, "%s", sp.slug); snprintf(q->title, sizeof q->title, "%s", sp.name); snprintf(q->poster, sizeof q->poster, "%s", sp.poster);
     snprintf(q->site, sizeof q->site, "%s", LV_SITES[site].name);
-    snprintf(q->page, sizeof q->page, "%s", p->page ? p->page : ""); snprintf(q->file, sizeof q->file, "%s", p->file ? p->file : ""); snprintf(q->still, sizeof q->still, "%s", p->preview ? p->preview : "");
+    snprintf(q->page, sizeof q->page, "%s", p->page ? p->page : ""); snprintf(q->file, sizeof q->file, "%s", p->file ? p->file : ""); { const char *u = p->preview && p->preview[0] ? p->preview : cat_still(sp.k, i); snprintf(q->still, sizeof q->still, "%s", u ? u : ""); }
     q->ep = i; q->eps = sp.n; q->dur = p->duration;
     if (i == e) at = n;
     src[n++] = p;
@@ -1709,6 +1763,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   GROUP(0, 26 * (1 - in_), sink(key_of(30, i, 2), touch_on(x, y, SP_W, h)), x + SP_W / 2, y + h / 2, in_);
   if (lit > 0.01f) rrect_round(x - 6, y, SP_W + 6, h, 14, with_alpha(SURF2, (int)(150 * lit)));
   EPic *w = p && p->preview && p->preview[0] ? epic(p->preview, EP_STILL, 0, on ? 2 : 1) : NULL;
+  if (!w || w->st == 3) { const char *u = cat_still(sp.k, e); w = u ? epic(u, EP_STILL, 0, on ? 2 : 1) : NULL; } // (its site gives none, as with a torrent: another's, of this very episode)
   if (!w || w->st == 3) w = ep_wide(sp.k, sp.poster, EP_STILL, 1);
   vita2d_texture *t = epic_tex(w);
   if (!(epl_flies(sp.slug, e, 0) && fly_card(&wfly, wfly.id, x, y + 6, pw, ph))) {
@@ -2410,6 +2465,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
 static void ep_ahead(int from, int to) {
   static const signed char NEAR[] = {0, 1, -1, 2, 3, -2, 4, 5, 6};
   if (lean() || eco_on) return;
+  if (!from && nep_feat > 1 && ep_y < 200) for (int d = 1; d >= -1; d -= 2) ep_wide(ep_feat[(ep_hero + d + nep_feat) % nep_feat], NULL, EP_HERO, 1); // (the banner's next and the one before: there before they're turned to)
   if (!ep_has_rows()) {
     static const signed char ROUND[] = {1, -1, EG_COLS, -EG_COLS, 2, -2, EG_COLS + 1, EG_COLS - 1, 0};
     for (int i = from; i < to; i++) { const int k = ep_grid_sel + ROUND[i]; char u[300]; if (k >= 0 && k < nep_grid) { ep_poster(&cat_.l[ep_grid[k]], EP_TALL, u, sizeof u); epic(u, EP_TALL, 0, 1); } }

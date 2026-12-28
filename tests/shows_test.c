@@ -215,6 +215,45 @@ int main(void) {
   lv_show_line(ln, sizeof ln, "dawn chorus", &s[0], 20812);
   CHECK(lv_show_unline(ln, kk, sizeof kk, &b, &day) && !strcmp(kk, "dawn chorus") && day == 20812 && !memcmp(&b, &s[0], sizeof b), "%s", ln);
   for (size_t c = 0; c + 2 < strlen(ln); c++) { char cut[1200]; snprintf(cut, sizeof cut, "%.*s", (int)c, ln); lv_show_unline(cut, kk, sizeof kk, &b, &day); }
+  // ----- pictures from elsewhere -----
+  static const char MAPE[] = "<urlset><url><loc>https://hstream.moe</loc></url><url><loc>https://hstream.moe/hentai/dawn-chorus-2</loc></url><url><loc>https://hstream.moe/hentai/misty-pier-ii-1</loc></url>"
+    "<url><loc>https://hstream.moe/hentai/dawn-chorus-1</loc></url><url><loc>https://hstream.moe/hentai/amber-lake-the-animation-10</loc></url><url><loc>https://hstream.moe/hentai/Odd..Name-1</loc></url>"
+    "<url><loc>https://hstream.moe/hentai/some-loli-thing-1</loc></url><url><loc>https://hstream.moe/hentai/no-number</loc></url><url><loc>https://hstream.moe/hentai/dawn-chorus-1</loc></url><url><loc>https://hstream.moe/hentai/77-1</loc></url></urlset>";
+  static const char MAPM[] = "<urlset><url><loc>https://hentaimama.io/tvshows/fern-valley/</loc></url><url><loc>https://hentaimama.io/tvshows/3-ships/</loc></url></urlset>";
+  { int c = 0, c2 = 0; char *pk = lv_pics_pack(MAPE, &c), *pm = lv_pics_pack(MAPM, &c2), nm[96], u[200], v[200]; unsigned eps = 0;
+    CHECK(pk && c == 4 && !strcmp(pk, "77 1\namber-lake-the-animation 200\ndawn-chorus 3\nmisty-pier-ii 1\n"), "%d: %s", c, pk ? pk : "");
+    CHECK(pm && c2 == 2 && !strcmp(pm, "3-ships 0\nfern-valley 0\n"), "%d: %s", c2, pm ? pm : "");
+    CHECK(!lv_pics_pack("<html>none</html>", &c) && !c && !lv_pics_pack("", &c), "a list out of nothing");
+    CHECK(lv_pics_find(pk, "dawn-chorus", "Something Else", NULL, nm, sizeof nm, &eps) && !strcmp(nm, "dawn-chorus") && eps == 3, "by its address: %s %x", nm, eps);
+    CHECK(lv_pics_find(pk, "x", "Misty Pier 2", NULL, nm, sizeof nm, &eps) && !strcmp(nm, "misty-pier-ii"), "by its name: %s", nm);
+    CHECK(lv_pics_find(pk, NULL, "Kohaku no Mizuumi", "Lake of Amber|Amber Lake", nm, sizeof nm, &eps) && !strcmp(nm, "amber-lake-the-animation") && eps == 0x200, "by its other name: %s %x", nm, eps);
+    CHECK(!lv_pics_find(pk, "misty-pier", "Misty Pier", NULL, nm, sizeof nm, &eps) && !nm[0] && !eps, "another part of it: %s", nm);
+    CHECK(!lv_pics_find(pk, "nope", "Copper Sky", NULL, nm, sizeof nm, &eps) && !lv_pics_find(NULL, "x", "x", NULL, nm, sizeof nm, &eps) && !lv_pics_find("", "x", "x", NULL, nm, sizeof nm, &eps), "found: %s", nm);
+    { char few[8]; CHECK(!lv_pics_find(pk, "dawn-chorus", "Dawn Chorus", NULL, few, sizeof few, &eps) && !few[0], "no room"); }
+    lv_pics_url(LV_PIC_WIDE, "dawn-chorus", 2, u, sizeof u); CHECK(!strcmp(u, "https://hstream.moe/images/hentai/dawn-chorus/gallery-ep-2-0-thumbnail.webp"), "%s", u);
+    lv_pics_url(LV_PIC_TALL, "dawn-chorus", 1, u, sizeof u); CHECK(!strcmp(u, "https://hstream.moe/images/hentai/dawn-chorus/cover-ep-1.webp"), "%s", u);
+    lv_pics_url(LV_PIC_PAGE, "fern-valley", 0, u, sizeof u); CHECK(!strcmp(u, "https://hentaimama.io/tvshows/fern-valley/"), "%s", u);
+    lv_pics_url(LV_PIC_WIDE, "a/../b", 2, u, sizeof u); CHECK(!u[0], "%s", u); lv_pics_url(LV_PIC_WIDE, "", 2, u, sizeof u); CHECK(!u[0], "%s", u); lv_pics_url(LV_PIC_WIDE, "dawn-chorus", 2, u, 30); CHECK(!u[0], "%s", u);
+    static const char PG[] = "<meta property=\"og:image\" content=\"https://hentaimama.io/wp-content/uploads/1/a-dtp300x750.webp\" /><span class=\"dt-se-thumb\"><img src=\"https://hentaimama.io/wp-content/uploads/1/b-dtp1280x720.webp\" srcset=\"x\">";
+    lv_pics_hmama(PG, u, sizeof u, v, sizeof v);
+    CHECK(!strcmp(u, "https://hentaimama.io/wp-content/uploads/1/b-dtp1280x720.webp") && !strcmp(v, "https://hentaimama.io/wp-content/uploads/1/a-dtp300x750.webp"), "%s %s", u, v);
+    lv_pics_hmama("<span class=\"dt-se-thumb\"><img src=\"https://elsewhere.example/a.jpg\"><meta property=\"og:image\" content=\"https://hentaimama.io/wp-content/uploads/1/a b\">", u, sizeof u, v, sizeof v); CHECK(!u[0] && !v[0], "%s %s", u, v);
+    LvShowPics p = {.name = "dawn-chorus", .eps = 0x80000003u, .wide = "https://a.example/w.webp", .ww = 450, .tall = "https://a.example/t.webp"}, q; char l2[800]; int d2 = 0;
+    lv_pics_line(l2, sizeof l2, "dawn chorus", &p, 20900);
+    CHECK(lv_pics_unline(l2, nm, sizeof nm, &q, &d2) && !strcmp(nm, "dawn chorus") && d2 == 20900 && !memcmp(&p, &q, sizeof p), "%s", l2);
+    CHECK(!lv_pics_unline("dawn chorus\t1\t../x\t0\t\t0\t\n", nm, sizeof nm, &q, &d2) && !lv_pics_unline("", nm, sizeof nm, &q, &d2), "an odd one taken");
+    srand(5);
+    for (int t = 0; t < 6000; t++) {
+      const char *from = t % 3 == 0 ? MAPE : t % 3 == 1 ? PG : l2; const size_t l = strlen(from), c = t & 4 ? l : (size_t)rand() % l;
+      char *x = malloc(c + 1); memcpy(x, from, c); x[c] = 0;
+      for (int m = rand() % 4; c && m >= 0; m--) x[(size_t)rand() % c] = (char)(1 + rand() % 255);
+      if (t % 3 == 0) { int n3; char *y = lv_pics_pack(x, &n3); if (y) lv_pics_find(y, "zz", "Dawn Chorus", x, nm, sizeof nm, &eps); lv_pics_find(x, "zz", "Dawn Chorus", NULL, nm, sizeof nm, &eps); free(y); }
+      else if (t % 3 == 1) lv_pics_hmama(x, u, sizeof u, v, sizeof v);
+      else lv_pics_unline(x, nm, sizeof nm, &q, &d2);
+      free(x);
+    }
+    free(pk); free(pm); }
+
   // answers cut short, and with any byte of them changed
   srand(3);
   for (size_t c = 0; c < sizeof ANI; c++) { char *x = malloc(c + 1); memcpy(x, ANI, c); x[c] = 0; lv_anilist_read(x, c, k, 3, s); free(x); }
