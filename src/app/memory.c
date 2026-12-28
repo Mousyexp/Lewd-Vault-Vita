@@ -107,7 +107,7 @@ static int release_hidden(const char *why, int at_once) {
   }
   // (and the video frames kept for the next video, ~30 MB of video memory, when no video has them)
   { int fu = 0, fc = 0; if (mem_free(&fu, &fc) == 0 && (size_t)fc < RESERVE_CDRAM + (32u << 20) && lv_video_pool_trim()) { n++; LOG("released the video frames (%s)\n", why); } }
-  if (n && at_once) free_due();
+  if (n && at_once) free_due(1);
 #ifdef LV_TESTKIT
   tk_released += n;
 #endif
@@ -141,7 +141,7 @@ static void shed_here(void) {
   pthread_mutex_lock(&mx); near_free(); pthread_mutex_unlock(&mx);
   turns_free();
   lv_video_pool_trim();
-  free_due();
+  free_due(1);
   LOG("lean: the screen shown let go of what it kept ahead\n");
 #ifdef LV_TESTKIT
   tk_released++;
@@ -159,7 +159,9 @@ static void janitor(void) {
   if (!every(10)) return; // (six times a second)
   drive_reap(); decor_rest();
   if (!mem_short(24u << 20)) return;
-  release_hidden("memory short", 1);
+  // (there are some megabytes yet: what's let go of goes a little each frame. All of it at once, just as the page
+  //  that's come needs the room, was a screen or two missed)
+  if (release_hidden("memory short", 0) || npending > 2) return;
   // (still short with the rest let go: the screen shown keeps only what it draws, and lean for a while)
   if (mem_short(24u << 20)) { int was = lean(); lean_until = frame_no + 600; if (!was) shed_here(); }
 }

@@ -443,11 +443,14 @@ static void free_later(vita2d_texture *t) {
 }
 // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
 // flight at most), so they're freed without waiting for it
-static void free_due(void) {
+// (all: at once, there's need of the memory. Else as many as go in a millisecond: a page left lets go of a dozen pieces of
+//  four megabytes each, and all of them in one frame was a screen missed)
+static void free_due(int all) {
+  const uint64_t from = sceKernelGetProcessTimeWide();
   pthread_mutex_lock(&fmx);
   int kept = 0;
   for (int k = 0; k < npending; k++) {
-    if (drawn_no - pending_at[k] >= 3) vita2d_free_texture(pending_free[k]);
+    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) vita2d_free_texture(pending_free[k]);
     else { pending_free[kept] = pending_free[k]; pending_at[kept++] = pending_at[k]; }
   }
   npending = kept;

@@ -45,7 +45,7 @@ typedef struct {
   struct { char name[48]; signed char on, dead, quiet; } es_tab[ES_MAX]; // (one keeps its place here for as long as the app runs: what was found on it is known by that)
   int nes_tab, es_ord[ES_MAX], nes; // (nes: those there are now)
   int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the best first, by what each has and how fast it is; 0: in your own order)
-  struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
+  struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh, *key; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
   int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
   int ep_stale;           // (what's on the page is to be put together again)
   char (*ehid)[48]; int nehid, ehid_read; // (the categories hidden here)
@@ -728,7 +728,7 @@ static int poster_odd(const char *url); // (not upright, or not to be had: 1, an
 static void epics_take(void) { // (those that came: a big one or three small a frame)
   if (!nep_got || !lock_now(&epmx)) return;
   int n = 0; size_t px = 0;
-  while (n < nep_got && n < 3 && (!n || px < 100000)) { px += (size_t)ep_got[n].px.w * ep_got[n].px.h; n++; }
+  while (n < nep_got && n < 3) { const size_t is = (size_t)ep_got[n].px.w * ep_got[n].px.h; if (n && px + is > 100000) break; px += is; n++; }
   typeof(ep_got[0]) g[3];
   memcpy(g, ep_got, (size_t)n * sizeof *g);
   memmove(ep_got, ep_got + n, (size_t)(nep_got - n) * sizeof *ep_got);
@@ -783,40 +783,26 @@ static void ep_poster(const LvCatShow *s, int size, char *u, size_t cap) {
   const char *b = size == EP_HERO ? NULL : strstr(s->poster, L);
   if (b) snprintf(u, cap, "%.*s%s%s", (int)(b - s->poster), s->poster, M, b + sizeof L - 1); else snprintf(u, cap, "%s", s->poster);
 }
-static int by_rank(const void *a, const void *b) { const LvCatShow *p = &cat_.l[*(const int *)a], *q = &cat_.l[*(const int *)b]; return p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b; }
-static int by_day(const void *a, const void *b) {
-  const LvCatShow *p = &cat_.l[*(const int *)a], *q = &cat_.l[*(const int *)b];
-  const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
-  return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
-}
 static unsigned cat_ver = 1; // (one more with each catalogue: the shows' places are other ones)
 static void cat_take(void) { // (a newer one than the page has, if it's come)
-  char *pack; LvCatShow *l; LvCatTags t;
-  const int n = shows_cat_take(&pack, &l, &t);
-  if (!n) return;
-  int *sh = calloc((size_t)n, sizeof *sh), *p = malloc((size_t)n * sizeof *p), *w = malloc((size_t)n * sizeof *w);
-  char *o = calloc((size_t)n, 1), *hd = calloc((size_t)t.n + 1, 1);
-  unsigned short *is = calloc((size_t)n, sizeof *is);
-  if (!sh || !p || !w || !o || !hd || !is) { free(is); free(sh); free(p); free(w); free(o); free(hd); free(pack); free(l); lv_cat_tags_free(&t); return; }
-  free(cat_.out); free(cat_.hid); free(cat_.in); lv_cat_tags_free(&cat_.tags);
-  cat_.out = o; cat_.hid = hd; cat_.in = is; cat_.tags = t; cat_.vbh = 0; cat_.tagged = 0;
-  for (int k = 0; k < LV_SECTIONS; k++) {
-    cat_.sec[k] = tag_at(LV_SECTION[k].tag);
-    for (int i = 0; i < n && cat_.sec[k] >= 0; i++) if (lv_cat_has(&l[i], cat_.sec[k])) is[i] |= (unsigned short)(1u << k);
-  }
-  free(cat_.pack); free(cat_.l); free(cat_.show); free(cat_pop); free(cat_new);
+  CatMade c;
+  if (!shows_cat_take(&c)) return;
+  CatMade *was = cat_.n ? calloc(1, sizeof *was) : NULL, old = {.pack = cat_.pack, .l = cat_.l, .n = cat_.n, .tags = cat_.tags, .pop = cat_pop, .fresh = cat_new, .show = cat_.show, .in = cat_.in, .out = cat_.out, .hid = cat_.hid, .key = cat_.key};
+  if (was) { *was = old; if (!aside(cat_let_main, was, 32)) { cat_let(was); free(was); } } else cat_let(&old);
   cat_ver++;
-  cat_.pack = pack; cat_.l = l; cat_.n = n; cat_.show = sh; cat_pop = p; cat_new = w;
-  for (int k = 0; k < n; k++) p[k] = w[k] = k;
-  qsort(p, (size_t)n, sizeof *p, by_rank);
-  qsort(w, (size_t)n, sizeof *w, by_day);
-  // (what's known already to be never shown isn't, before anything's drawn)
-  int nv = 0;
-  for (int i = 0, m = flag_get(nshows); i < m; i++) nv += show_never(i);
-  for (int k = 0; k < n && nv; k++) { char key[96]; int ep; if (lv_show_key(l[k].title, 0, key, sizeof key, &ep)) { const int i = show_find(key); if (i >= 0 && show_never(i)) sh[k] = i + 2; } }
+  cat_.pack = c.pack; cat_.l = c.l; cat_.n = c.n; cat_.tags = c.tags; cat_.show = c.show; cat_.in = c.in; cat_.out = c.out; cat_.hid = c.hid; cat_.key = c.key; cat_pop = c.pop; cat_new = c.fresh;
+  memcpy(cat_.sec, c.sec, sizeof c.sec);
+  cat_.vbh = 0; cat_.tagged = 0;
   ep_stale = 1;
 }
-static int cat_slug(const char *slug) { if (cp->comics) return lv_pool_find(&cpool, slug); for (int k = 0; k < cat_.n; k++) if (!strcmp(cat_.l[k].slug, slug)) return k; return -1; }
+static int cat_slug(const char *slug) {
+  if (cp->comics) return lv_pool_find(&cpool, slug);
+  char p[300];
+  snprintf(p, sizeof p, "show:%s", slug);
+  const unsigned h = vbh_hash(p);
+  for (int k = 0; k < cat_.n; k++) if (cat_.key[k] == h && !strcmp(cat_.l[k].slug, slug)) return k;
+  return -1;
+}
 // What AniList or HentaiMama says of it, asked for the first time it's looked at; NULL till it's known, or when it's nobody's
 static const LvShow *cat_info(int k) { // (a comic's own entry says it all)
   if (k < 0 || k >= cat_.n || cp->comics || cfg.noshows) return NULL;
@@ -915,7 +901,8 @@ static int ehid_flip(int tag) { // (hidden, or shown again: 1 if it's done)
 static void cat_outs(void) { // (which are hidden: looked up only once something's been changed)
   if (cat_.vbh != vbh_ver || !vbh_loaded) {
     vbh_load(); cat_.vbh = vbh_ver;
-    for (int k = 0; k < cat_.n; k++) { char p[300]; snprintf(p, sizeof p, "%s%s", cp->kind, cat_.l[k].slug); cat_.out[k] = (char)((cat_.out[k] & 2) | vbh_has_key(p)); }
+    if (cat_.key) for (int k = 0; k < cat_.n; k++) cat_.out[k] = (char)((cat_.out[k] & 2) | vbh_has_hash(cat_.key[k]));
+    else for (int k = 0; k < cat_.n; k++) { char p[300]; snprintf(p, sizeof p, "%s%s", cp->kind, cat_.l[k].slug); cat_.out[k] = (char)((cat_.out[k] & 2) | vbh_has_key(p)); }
   }
   if (!cat_.tagged) {
     ehid_load(); cat_.tagged = 1;
@@ -1131,7 +1118,7 @@ static void feat_put(int s, int wide) { // (one more for the banner. wide: only 
 }
 // For the banner: those with a wide picture of their own, out of these, in this order. What isn't known yet of a dozen of
 // them is asked for; the page is made again as that comes, till there are enough
-static int ep_feat_more; // (some of them aren't known yet)
+static int ep_feat_more, ep_feat_due; // (some of them aren't known yet; more's known since)
 static void feat_from(int (*nth)(int k), int n) {
   int waits = 0;
   ep_feat_more = 0;
@@ -1152,6 +1139,7 @@ static int feat_home(int k) { // (the newest, then the popular ones, each day fr
 static int feat_sec(int k) { return k < nep_grid ? ep_grid[k] : -1; }
 static float er_h(const ERow *r, float room);
 static float ep_rows_y(void);
+static void ep_build_feats(void);
 static void ep_build(void) {
   static ERow was[ER_MAX];
   static float wy[ER_MAX]; { float y = 0; for (int r = 0; r < nep_rows; r++) { wy[r] = y + ep_rows[r].from * ep_rows[r].off.x; y += er_h(&ep_rows[r], ep_rows[r].room.x); } }
@@ -1189,7 +1177,7 @@ static void ep_build(void) {
       r->code = code;
       if (r->code == SEC_HOME) { for (int k = 0; k < ew_n() && r->n < ER_SHOW; k++) { const int s = cat_slug(ew_slug(k)); if (s < 0 || !cat_out(s)) r->l[r->n++] = k; } }
       else {
-        const int m = sec_list(r->code, ep_grid, cat_.n);
+        const int most = sec_genre(r->code) ? (ER_MAX + 2) * ER_SHOW : ER_SHOW + 1, m = sec_list(r->code, ep_grid, most < cat_.n ? most : cat_.n); // (as many as a row takes, not all thousands)
         // (a genre's row: those no row above has first, so the page isn't the same few over and over)
         for (int pass = 0; pass < 2; pass++) for (int k = 0; k < m && r->n < ER_SHOW; k++) { const int s = ep_grid[k]; if (!sec_genre(r->code) ? !pass : (used[s] != 0) == pass) { if (r->n && pass && sec_genre(r->code) && r->n >= 8) break; r->l[r->n++] = s; } }
         for (int k = 0; k < r->n; k++) if (r->code != SEC_FAVS) used[r->l[k]] = 1;
@@ -1226,6 +1214,10 @@ static void ep_build(void) {
     nep_grid = sec_list(ep_sec, ep_grid, cat_.n);
     if (ep_grid_sel >= nep_grid) ep_grid_sel = nep_grid ? nep_grid - 1 : 0;
   }
+  ep_build_feats();
+}
+static void ep_build_feats(void) {
+  if (!cat_.n) { nep_feat = 0; return; }
   // the banner's: the newest and, another few each day, some of the most popular; elsewhere the section's first
   const int cur = ep_hero < nep_feat ? ep_feat[ep_hero] : -1;
   nep_feat = 0;
@@ -2692,7 +2684,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
   }
   bold(28, 130, TEXT, 26, "The catalogue couldn't be had", 700);
   text_fit(28, 160, DIM, 16, online_now() ? "hentaidb.xyz, where the shows come from, didn't answer." : "Offline: turn on Wi-Fi in the Vita's settings.", 700);
-  if (again_button(28 + again_w() / 2.0f, 184, 0) || (!page_behind && !ep_window() && (in.pressed & SCE_CTRL_CROSS))) { cat_state = 0; shows_wake(); in.pressed = 0; }
+  if (again_button(28 + again_w() / 2.0f, 184, 0) || (!page_behind && !ep_window() && (in.pressed & SCE_CTRL_CROSS))) { cat_state = 0; shows_wake(1); in.pressed = 0; }
   text(28, 262, FAINT, 14, "The sources can still be browsed on their own: \u24c8");
 }
 // The chosen one's neighbours: their wide pictures are here before they're chosen (n: how many of those nearest to it),
@@ -2760,18 +2752,21 @@ static void ep_ahead(int from, int to) {
   }
 }
 static void cm_begin(void); static void cm_tick(int still); // (comics.c. still: nothing's in the way of what's come being taken)
+static unsigned cm_put_at; // (comics.c: a list of comics was taken in, in this frame)
 static void draw_cat_page(void) {
   const Input keep = in;
   const int me = ep_screen();
   es_look();
   if (page_behind && !cp->comics) sq_behind();
-  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else { shows_start(); shows_wake(); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else { shows_start(); shows_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!cp->comics) shows_wake(0);
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
   else if (!sp.on && sp.u.x <= 0 && !ep_window() && !wfly.phase && !page_behind) cat_take();
-  if (!cp->comics) { const int news = flag_get(shows_ver); if (cp->ep_ver != news) { cp->ep_ver = news; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } if (ep_feat_more) ep_stale = 1; } } // (what's just been found out of one: not to be shown)
+  if (!cp->comics) { const int news = flag_get(shows_ver); if (cp->ep_ver != news) { cp->ep_ver = news; for (int k = 0; k < cat_.n; k++) if (cat_.show[k] > 1 && show_never(cat_.show[k] - 2)) { ep_stale = 1; break; } if (ep_feat_more) ep_feat_due = 1; } } // (what's just been found out of one: not to be shown)
   if (!cp->comics) ef_take();
   epics_take(); epics_rest(0);
-  if (ep_stale && !eq_on && !ec_on) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; }
+  if (ep_stale && !eq_on && !ec_on && !(cp->comics && cm_put_at == frame_no)) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; ep_feat_due = 0; }
+  else if (ep_feat_due && !eq_on && !ec_on && !cp->comics && every(6)) { ep_feat_due = 0; ep_build_feats(); } // (the shows' facts come a few at a time, for seconds: only the banner stands on them, not every row)
   // a show's page, over it; once it's all in, that alone
   const float u = !cp->comics && (sp.on || sp.u.x > 0) ? spring(&sp.u, sp.on, sp.on ? 0.25f : 0.33f, 1, 0.002f) : 0;
   // (a window's up, the blur behind it all in: what's under that isn't drawn)

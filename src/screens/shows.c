@@ -19,18 +19,26 @@ static volatile int shows_ver;                    // (one more with each answer,
 static void shows_news(void) { flag_set(shows_ver, shows_ver + 1); pthread_cond_broadcast(&shcv); } // (shmx held)
 static volatile int pics_on, pics_due = 1; // (the pictures' own thread: 1 there is one, -1 there's none to be had; the sites' lists are to be looked at)
 
-static int show_find(const char *key) { for (int k = 0, n = flag_get(nshows); k < n; k++) if (!strcmp(shows[k]->key, key)) return k; return -1; }
+static unsigned show_hash[SHOWS_MAX]; // (each one's key, hashed, side by side: the keys themselves lie all over the memory, and the page's first frame asks for some two hundred)
+static unsigned vbh_hash(const char *key); // (vbrowse.c)
+static int show_find(const char *key) {
+  const unsigned h = vbh_hash(key);
+  for (int k = 0, n = flag_get(nshows); k < n; k++) if (show_hash[k] == h && !strcmp(shows[k]->key, key)) return k;
+  return -1;
+}
 static int show_add(const char *key) { // (shmx held)
   Show *s = nshows < SHOWS_MAX && strlen(key) < sizeof s->key ? calloc(1, sizeof *s) : NULL;
   if (!s) return -1;
   strcpy(s->key, key);
   const int k = nshows;
-  shows[k] = s;
+  shows[k] = s; show_hash[k] = vbh_hash(key);
   flag_set(nshows, k + 1);
   return k;
 }
-static void shows_wake(void) { // (the page is back on screen: those that couldn't be asked for have another go)
-  pthread_mutex_lock(&shmx);
+static void shows_wake(int anew) { // (the page is back on screen: those that couldn't be asked for have another go. Called each frame, as nothing's waited for)
+  static int due;
+  if (!(due |= anew) || !lock_now(&shmx)) return;
+  due = 0;
   for (int k = 0; k < nshows; k++) if (shows[k]->state == 3) { shows[k]->tries = 0; shows[k]->state = 0; }
   for (int k = 0; k < nshows; k++) { shows[k]->bad = 0; if (shows[k]->pst == 2 && !shows[k]->pday) { shows[k]->ptries = 0; shows[k]->pst = 0; } } // (its pictures too)
   cat_due = pics_due = 1;
@@ -251,28 +259,70 @@ static void *pics_main(void *arg) {
 // The catalogue, made small: kept in shows_db.tsv (its day, then how it's written, in the first line), fetched anew
 // after a week. What's here is on the page at once; a newer one is, once the page is opened again
 #define CAT_FORM 3
-static struct { char *pack; LvCatShow *l; int n; LvCatTags tags; } cat_ready; // (shmx: for the page to take)
+// (what the page goes by, made here, on the thread that read it: thousands of shows sorted twice, looked through for each
+//  section and hashed took the page's first frame three screens' time and more)
+typedef struct {
+  char *pack; LvCatShow *l; int n; LvCatTags tags;
+  int *pop, *fresh, *show;          // (their order: the most popular first, the newest first; show: a place in shows[] and 2 more, of those known to be never shown)
+  unsigned short *in; char *out, *hid; // (which sections each is in; the page's own, empty)
+  unsigned *key;                    // (vbh_hash's, of each)
+  int sec[LV_SECTIONS];
+} CatMade;
+static CatMade cat_ready; // (shmx: for the page to take)
+static void cat_let(CatMade *c) { free(c->pack); free(c->l); lv_cat_tags_free(&c->tags); free(c->pop); free(c->fresh); free(c->show); free(c->in); free(c->out); free(c->hid); free(c->key); memset(c, 0, sizeof *c); }
+static const LvCatShow *cat_by; // (while they're sorted)
+static int by_rank(const void *a, const void *b) { const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b]; return p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b; }
+static int by_day(const void *a, const void *b) {
+  const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b];
+  const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
+  return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
+}
+static int cat_make(CatMade *c) {
+  const int n = c->n;
+  c->pop = malloc((size_t)n * sizeof *c->pop); c->fresh = malloc((size_t)n * sizeof *c->fresh); c->show = calloc((size_t)n, sizeof *c->show);
+  c->in = calloc((size_t)n, sizeof *c->in); c->out = calloc((size_t)n, 1); c->hid = calloc((size_t)c->tags.n + 1, 1); c->key = malloc((size_t)n * sizeof *c->key);
+  if (!c->pop || !c->fresh || !c->show || !c->in || !c->out || !c->hid || !c->key) return 0;
+  for (int k = 0; k < LV_SECTIONS; k++) {
+    c->sec[k] = -1;
+    for (int t = 0; t < c->tags.n && c->sec[k] < 0; t++) if (!strcmp(c->tags.name[t], LV_SECTION[k].tag)) c->sec[k] = t;
+    for (int i = 0; i < n && c->sec[k] >= 0; i++) if (lv_cat_has(&c->l[i], c->sec[k])) c->in[i] |= (unsigned short)(1u << k);
+  }
+  int nv = 0;
+  for (int i = 0, m = flag_get(nshows); i < m; i++) nv += show_never(i);
+  for (int k = 0; k < n; k++) {
+    char p[300], key[96]; int ep;
+    snprintf(p, sizeof p, "show:%s", c->l[k].slug);
+    c->key[k] = vbh_hash(p); c->pop[k] = c->fresh[k] = k;
+    // (what's known already to be never shown isn't, before anything's drawn)
+    if (nv && lv_show_key(c->l[k].title, 0, key, sizeof key, &ep)) { const int i = show_find(key); if (i >= 0 && show_never(i)) c->show[k] = i + 2; }
+  }
+  cat_by = c->l;
+  qsort(c->pop, (size_t)n, sizeof *c->pop, by_rank);
+  qsort(c->fresh, (size_t)n, sizeof *c->fresh, by_day);
+  return 1;
+}
 static volatile int cat_state; // (0 looked for, 1 one's been handed over, 2 there's none here and none to be had just now)
 static int cat_day;
 static void cat_give(char *pack) { // (pack's the page's from here on)
-  LvCatShow *l = NULL; LvCatTags t = {0};
-  const int n = pack ? lv_cat_split(pack, &l, &t) : 0;
-  if (!n) { free(l); free(pack); lv_cat_tags_free(&t); return; }
+  CatMade c = {.pack = pack};
+  c.n = pack ? lv_cat_split(pack, &c.l, &c.tags) : 0;
+  if (!c.n || !cat_make(&c)) { if (c.n && cat_state != 1) cat_state = 2; cat_let(&c); return; }
   pthread_mutex_lock(&shmx);
-  free(cat_ready.pack); free(cat_ready.l); lv_cat_tags_free(&cat_ready.tags);
-  cat_ready.pack = pack; cat_ready.l = l; cat_ready.n = n; cat_ready.tags = t;
+  CatMade was = cat_ready;
+  cat_ready = c;
   cat_state = 1;
   pthread_mutex_unlock(&shmx);
+  cat_let(&was);
 }
 // (the page's: one that's ready, its own from now on: how many it has, or 0)
-static int shows_cat_take(char **pack, LvCatShow **l, LvCatTags *t) {
+static int shows_cat_take(CatMade *c) {
   if (!cat_ready.n || !lock_now(&shmx)) return 0;
-  const int n = cat_ready.n;
-  *pack = cat_ready.pack; *l = cat_ready.l; *t = cat_ready.tags;
+  *c = cat_ready;
   memset(&cat_ready, 0, sizeof cat_ready);
   pthread_mutex_unlock(&shmx);
-  return n;
+  return c->n;
 }
+static void *cat_let_main(void *arg) { cat_let(arg); free(arg); return NULL; } // (the one before: megabytes in thousands of pieces, on a thread of its own)
 static void cat_look(LvHttp *h) {
   static int read;
   const int today = show_today();

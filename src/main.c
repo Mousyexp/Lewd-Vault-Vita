@@ -396,7 +396,7 @@ int main(void) {
     }
     // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
     // flight at most), so they're freed without waiting for it
-    if (npending) { free_due(); PT("textures freed"); }
+    if (npending) { free_due(0); PT("textures freed"); }
     gif_reap();
     ink_turn();
     ring_off = 0;

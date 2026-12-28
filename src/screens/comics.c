@@ -552,8 +552,8 @@ static void cm_tick(int still) {
   if (cm_sec_was != ep_sec) { cm_sec_was = ep_sec; cm_sec_at = now_at(); }
   cm_answers();
   if (!still) return;
-  CGot *g = cg_take(0); // (one a frame)
-  if (g) { cm_put(g); cg_drop(g); }
+  CGot *g = ep_stale && cat_.n ? NULL : cg_take(0); // (one a frame, and the page put together in the next)
+  if (g) { cm_put(g); cg_drop(g); cm_put_at = frame_no; }
   cm_names();
 }
 static void cm_afresh(void) { // (thousands looked through: let go of, and begun again)

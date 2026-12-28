@@ -222,12 +222,10 @@ static void vbh_load(void) {
   while (nvbh < VBH_MAX && line_next(&f, line, sizeof line)) { unsigned h = (unsigned)strtoul(line, NULL, 16); if (h) vbh[nvbh++] = h; }
   lines_end(&f);
 }
+static int vbh_has_hash(unsigned h) { for (int i = 0; i < nvbh; i++) if (vbh[i] == h) return 1; return 0; }
 static int vbh_has_key(const char *key) {
   vbh_load();
-  if (!nvbh) return 0;
-  const unsigned h = vbh_hash(key);
-  for (int i = 0; i < nvbh; i++) if (vbh[i] == h) return 1;
-  return 0;
+  return nvbh ? vbh_has_hash(vbh_hash(key)) : 0;
 }
 static void vbh_save(void) {
   MemF f = {0};
