@@ -1060,7 +1060,8 @@ times, memory held), memory (every part made to give its memory back, then visit
 network (every source asked once: answer, time, size), the memory card (16 MB written and read, the
 vault's files read), video formats (sample clips in the VPK: H.264 in MKV and AVI, MPEG-4 AVI, VP9
 WebM, each opened and its pictures a second counted), Google Drive (signed in: the Favourites both
-ways and a small report up) and a stress run (five tours of every screen, memory after each). The app drives
+ways and a small report up), locks (six threads at one lock of each kind, and at files of their own: does the
+system ever let two in at once?) and a stress run (five tours of every screen, memory after each). The app drives
 itself through the real screens; ○ and △ together stop a test. The settings are put back after.
 
 Each run writes a report to `ux0:data/LWDV00001/reports/`: the console (firmware, model, clocks,

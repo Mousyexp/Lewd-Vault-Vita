@@ -109,11 +109,11 @@ static void meas_frame(float work_ms, float len_ms) {
 }
 
 // ---------- the tests ----------
-enum { TK_NORMAL, TK_ALL, TK_LIB, TK_VIEW, TK_WEB, TK_VIDEOS, TK_COMICS, TK_WEBTOON, TK_MEM, TK_NET, TK_CARD, TK_STRESS, TK_VIDFMT, TK_DRIVE, TK_SAVE, TK_REPORTS, TK_N };
+enum { TK_NORMAL, TK_ALL, TK_LIB, TK_VIEW, TK_WEB, TK_VIDEOS, TK_COMICS, TK_WEBTOON, TK_MEM, TK_NET, TK_CARD, TK_STRESS, TK_VIDFMT, TK_DRIVE, TK_SAVE, TK_LOCKS, TK_REPORTS, TK_N };
 static const char *const TK_NAME[TK_N] = {
   "Open the app normally", "Run every test", "Library: scrolling", "Full view: pictures", "Browser: loading, scrolling",
   "Video browser", "Comics: MangaDex", "Webtoon strips", "Memory: give back, come back", "Network: every source",
-  "Memory card speed", "Stress: five tours", "Video formats", "Google Drive", "Saving pictures", "Reports and diagnostics",
+  "Memory card speed", "Stress: five tours", "Video formats", "Google Drive", "Saving pictures", "Locks: six threads", "Reports and diagnostics",
 };
 static const char *const TK_ABOUT[TK_N] = {
   "The app as usual: live numbers at the top, everything logged",
@@ -131,6 +131,7 @@ static const char *const TK_ABOUT[TK_N] = {
   "H.264 MP4/MKV/AVI, MPEG-4 AVI, VP9 WebM: play, seek, switch?",
   "Favourites both ways, a report up (signed in)",
   "Full view & queued saves (>60s uptime), stack safety + cleanup",
+  "Do two threads ever get into one lock at once? Files opened by six",
   "Diagnostics: can it write, its certificates, the LiveArea",
 };
 static struct {
@@ -145,7 +146,7 @@ static struct {
   float times[64];
   int ntimes;
 } T = {.menu_sel = 2};
-static const int TK_ORDER[] = {TK_LIB, TK_VIEW, TK_WEB, TK_VIDEOS, TK_COMICS, TK_WEBTOON, TK_MEM, TK_NET, TK_CARD, TK_VIDFMT, TK_DRIVE, TK_SAVE, TK_STRESS};
+static const int TK_ORDER[] = {TK_LIB, TK_VIEW, TK_WEB, TK_VIDEOS, TK_COMICS, TK_WEBTOON, TK_MEM, TK_NET, TK_CARD, TK_VIDFMT, TK_DRIVE, TK_SAVE, TK_LOCKS, TK_STRESS};
 #define TK_NORDER ((int)(sizeof TK_ORDER / sizeof *TK_ORDER))
 static typeof(cfg) tk_cfg; // (the settings as they were: back after each test)
 static int tk_auto_q[TK_N], tk_auto_n, tk_auto_pos = -1, tk_auto_exit, tk_auto_checked;
@@ -240,6 +241,38 @@ static void tk_thread(void *(*fn)(void *)) {
   pthread_attr_setstacksize(&at, 256 * 1024);
   if (pthread_create(&t, &at, fn, NULL) == 0) pthread_detach(t);
   else fn(NULL);
+}
+// Six threads at one lock of each kind the app and its libraries go by: whoever finds another inside counts it. Then all of
+// them opening files of their own and reading them: the C library's table of open files goes by the first kind
+static struct { SceKernelLwMutexWork lw; pthread_mutex_t pt; volatile int in_lw, in_pt, two_lw, two_pt, mixed, turns, files, left, stop, part; } lk = {.pt = PTHREAD_MUTEX_INITIALIZER};
+static void lk_in(volatile int *in, volatile int *two) { if (++*in != 1) __atomic_add_fetch(two, 1, __ATOMIC_RELAXED); for (volatile int w = 0; w < 40; w++) {} --*in; }
+static void *lk_main(void *arg) {
+  const int me = (int)(intptr_t)arg;
+  char p[64], was[17], b[17];
+  snprintf(p, sizeof p, TK_DIR "/lock%d.txt", me); snprintf(was, sizeof was, "thread %d's own..", me);
+  while (!lk.stop) {
+    if (lk.part == 0) {
+      sceKernelLockLwMutex(&lk.lw, 1, NULL);
+      if (lk.turns % 3 == 0) { sceKernelLockLwMutex(&lk.lw, 1, NULL); sceKernelUnlockLwMutex(&lk.lw, 1); } // (twice by one, as the C library does)
+      lk_in(&lk.in_lw, &lk.two_lw);
+      sceKernelUnlockLwMutex(&lk.lw, 1);
+      pthread_mutex_lock(&lk.pt); lk_in(&lk.in_pt, &lk.two_pt); pthread_mutex_unlock(&lk.pt);
+      if (pthread_mutex_trylock(&lk.pt) == 0) { lk_in(&lk.in_pt, &lk.two_pt); pthread_mutex_unlock(&lk.pt); }
+      __atomic_add_fetch(&lk.turns, 1, __ATOMIC_RELAXED);
+    } else {
+      FILE *f = fopen(p, "rb");
+      memset(b, 0, sizeof b);
+      if (!f || fread(b, 1, 16, f) != 16 || memcmp(b, was, 16)) __atomic_add_fetch(&lk.mixed, 1, __ATOMIC_RELAXED);
+      if (f) fclose(f);
+      __atomic_add_fetch(&lk.files, 1, __ATOMIC_RELAXED);
+    }
+  }
+  __atomic_sub_fetch(&lk.left, 1, __ATOMIC_RELEASE);
+  return NULL;
+}
+static void lk_say(void) { // (written at once: what comes next may end the app)
+  FILE *f = fopen(TK_DIR "/locks.txt", "w");
+  if (f) { fprintf(f, "part %d: %d turns; two at once: the system's lock %d, pthread's %d; %d files opened, %d mixed up\n", lk.part, lk.turns, lk.two_lw, lk.two_pt, lk.files, lk.mixed); fclose(f); }
 }
 static int count_previews(int upto) { int c = 0; for (int k = 0; k < nposts && k < upto; k++) c += wstate && wstate[k] == 2; return c; }
 static int count_thumbs(int upto) { int c = 0; for (int k = 0; k < nshown && k < upto; k++) c += thumb_of(shown[k]) != NULL; return c; }
@@ -400,6 +433,25 @@ static void tk_step(void) {
             tk_finish_test();
           }
           break;
+      }
+      break;
+    case TK_LOCKS:
+      snprintf(T.status, sizeof T.status, "Six threads at one lock\u2026");
+      switch (T.phase) {
+        case 0:
+          sceKernelCreateLwMutex(&lk.lw, "tk_lock", 2, 0, NULL); // (2: one may take it twice, like the C library's)
+          lk.turns = lk.files = lk.mixed = lk.two_lw = lk.two_pt = lk.stop = lk.part = 0; lk.left = 6;
+          for (int k = 0; k < 6; k++) { char p[64]; snprintf(p, sizeof p, TK_DIR "/lock%d.txt", k); FILE *f = fopen(p, "wb"); if (f) { fprintf(f, "thread %d's own..", k); fclose(f); } }
+          for (int k = 0; k < 6; k++) { pthread_t t; if (pthread_create(&t, NULL, lk_main, (void *)(intptr_t)k) == 0) pthread_detach(t); else lk.left--; }
+          tk_next(); break;
+        case 1: if (T.t > 480) { lk_say(); lk.part = 1; tk_next(); } break;
+        case 2: if (T.t % 60 == 0) lk_say(); if (T.t > 480) { lk.stop = 1; tk_next(); } break;
+        case 3:
+          if (__atomic_load_n(&lk.left, __ATOMIC_ACQUIRE)) break;
+          lk_say(); sceKernelDeleteLwMutex(&lk.lw);
+          for (int k = 0; k < 6; k++) { char p[64]; snprintf(p, sizeof p, TK_DIR "/lock%d.txt", k); sceIoRemove(p); }
+          rpf("  %-26s %d in %d turns\n  %-26s %d\n  %-26s %d in %d\n", "two in the system's lock", lk.two_lw, lk.turns, "two in pthread's", lk.two_pt, "files mixed up", lk.mixed, lk.files);
+          tk_finish_test(); break;
       }
       break;
     case TK_VIDFMT: {
@@ -938,14 +990,14 @@ static void draw_test_menu(void) {
   vita2d_draw_rectangle(0, 0, W, H, BG);
   title(30, 45, TEXT, 28, "Lewd Vault test kit");
   text(30, 70, FAINT, 14, "Runs the app through its paces and writes what it measured to ux0:data/LWDV00001/reports");
-  const int cols = 3, tw = 290, th = 76, gx = 30, gy = 92, gap = 10;
+  const int cols = 3, tw = 290, th = 62, gx = 30, gy = 88, gap = 8;
   for (int k = 0; k < TK_N; k++) {
     int x = gx + (k % cols) * (tw + gap), y = gy + (k / cols) * (th + gap);
     int on = k == T.menu_sel;
     rrect(x, y, tw, th, 16, on ? SURF2 : with_alpha(SURF2, 150));
     if (k == TK_ALL || k == TK_NORMAL) rrect(x, y, 6, th, 3, ACC);
-    text_fit(x + 16, y + 30, TEXT, 17, TK_NAME[k], tw - 28);
-    text_fit(x + 16, y + 54, FAINT, 13, TK_ABOUT[k], tw - 28);
+    text_fit(x + 16, y + 26, TEXT, 17, TK_NAME[k], tw - 28);
+    text_fit(x + 16, y + 47, FAINT, 13, TK_ABOUT[k], tw - 28);
     if (on) focus_ring_box(x, y, tw, th, 16);
     if (hit(x, y, tw, th)) { T.menu_sel = k; sfx(SFX_SELECT); tk_start(k); return; }
   }
@@ -984,6 +1036,7 @@ static void tk_frame_input(void) {
       while (tok) {
         if (!strcmp(tok, "exit")) tk_auto_exit = 1;
         else if (!strcmp(tok, "save") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_SAVE;
+        else if (!strcmp(tok, "locks") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_LOCKS;
         else if (!strcmp(tok, "vidfmt") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_VIDFMT;
         else if (!strcmp(tok, "all") && tk_auto_n < TK_N) tk_auto_q[tk_auto_n++] = TK_ALL;
         tok = strtok(NULL, ", \r\n\t");
