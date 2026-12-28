@@ -60,9 +60,14 @@ void lv_ms_url(int src, const char *path, char *out, size_t cap);
 
 // 1 when the tags (any separator) carry one of the never-shown words.
 int lv_manga_never(const char *tags);
+// How many books the lists have left out so far (lv_ms_leave_out counts one more, when yes, and hands it back): more after a
+// page is read than before, and it wasn't an empty one
+unsigned lv_ms_left_out(void);
+int lv_ms_leave_out(int yes);
 
 // MangaDex. order: 0 most followed, 1 latest updated, 2 newest. adult: erotica and pornographic too.
 void lv_md_list_url(const char *query, int adult, int order, int offset, char *out, size_t cap);
+enum { LV_MD_PAGE = 30 }; // (so many of MangaDex's at a time)
 int lv_md_parse_list(const char *json, size_t n, LvBook *out, int cap, int *total);
 void lv_md_feed_url(const char *manga_id, int adult, int offset, char *out, size_t cap);
 void lv_md_feed_url_lang(const char *manga_id, int adult, int offset, int any_lang, char *out, size_t cap);

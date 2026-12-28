@@ -82,7 +82,6 @@ int main(void) {
   lv_eh_list_url("english", 2, url, sizeof url);
   CHECK(strstr(url, "f_cats=993") && strstr(url, "page=2") && strstr(url, "lolicon"), "e-hentai url: %s", url);
 
-  printf(fails ? "%d FAILED\n" : "manga: all passed\n", fails);
   // other sources: a gallery's own tags are checked, a "related" block's aren't
   {
     char **u = NULL;
@@ -100,6 +99,11 @@ int main(void) {
     lv_strings_free(u, got);
   }
   // ComicPorn (an IMHentai-family gallery site): its list, and a gallery's pages from its server and folder
+  { // (a page of which all is left out: counted, so it isn't taken for an empty one)
+    const unsigned was = lv_ms_left_out(); LvBook b[2];
+    const int n = lv_ms_parse_list(MS_HENTAIFOX, "<a href=\"/gallery/77/\" title=\"A loli\"><img src=\"https://x.example/77/cover.jpg\"></a>", b, 2);
+    CHECK(n == 0 && lv_ms_left_out() == was + 1, "%d books, %u left out", n, lv_ms_left_out() - was);
+  }
   { // (AsmHentai: its English list, a search without that word, and the language each card says)
     char u[400]; LvBook b[4];
     lv_ms_list_url(MS_ASMHENTAI, "english", 3, u, sizeof u);
@@ -152,5 +156,6 @@ int main(void) {
     CHECK(!lv_band_of("https://a.example/1.jpg", base, sizeof base, &k, &rows, &total), "a plain page");
     lv_strings_free(u, got);
   }
+  printf(fails ? "%d FAILED\n" : "manga: all passed\n", fails);
   return fails != 0;
 }

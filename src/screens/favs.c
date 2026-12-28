@@ -49,9 +49,7 @@ static int favs_read(char *text) {
     snprintf(v->preview, sizeof v->preview, "%s", p[4]);
     snprintf(v->extra, sizeof v->extra, "%s", p[5]);
     v->length = atoi(p[6]);
-    // (checked once, here: one AI-made by its title, kept from before that was checked, is left out;
-    //  new ones come from posts already checked)
-    if (v->page[0] && !lv_ai_made(v->title)) nfavs++;
+    if (v->page[0]) nfavs++;
   }
   return 1;
 }

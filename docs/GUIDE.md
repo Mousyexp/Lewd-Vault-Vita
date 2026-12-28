@@ -511,7 +511,11 @@ A chapter's pages are fetched while the ones before are written. A page that doe
 four times, a few seconds apart, and lost Wi-Fi waited for (two minutes at most); six in a row that never
 came, and it stops asking. It says when some are missing, and the same comic saved again fetches just those.
 
-AI-made posts are left out everywhere: by their tags on the boorus, by their titles on the video sites.
+**Hide AI-made**, a switch in the Browser's Filter (off to begin with), leaves out what's AI-made on every source: by its tags on the boorus, by its
+title on the video sites and among the comics (`lv_hide_ai`). Your favourites stay as they are.
+
+The one filter that isn't a setting: anything involving minors is never shown. A page that's left out as a whole, by that, by your ratings, your hidden
+tags, Hide AI-made or English only, isn't the end of a list: the page after it is asked for (eight such in a row at most), and its site isn't taken for one that doesn't answer.
 
 ## Wi-Fi transfer
 
@@ -919,9 +923,8 @@ makes each at exactly the size it draws.
   Every drawing call refuses a coordinate that isn't a number or is absurdly far off.
 - **Lean:** nothing runs that isn't needed. Network threads start when the Browser, Drive and so on
   are first used, not at launch or when a vault opens. The sound mixer sleeps until a sound plays.
-  Each frame's hand-offs from the workers are skipped without locking when nothing is waiting. The
-  AI-made check runs once per post as it's read (and once over favourites when they load), never
-  per frame. A rounded box is one draw (`stretched` in `app/text.c`), and so is each mark of the video
+  Each frame's hand-offs from the workers are skipped without locking when nothing is waiting. What's
+  left out is looked for once per post as it's read, never per frame. A rounded box is one draw (`stretched` in `app/text.c`), and so is each mark of the video
   controls, drawn once into a small picture as the app starts (`Mark` in `screens/video_controls.c`).
 - **Threads waiting for each other:** the app has its own condition variables (`core/cond.c`). VitaSDK's
   lose a wake-up now and then (a save hung until something else woke its thread), and wake every

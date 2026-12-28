@@ -69,8 +69,10 @@ Commits since `main`, oldest first:
 - **Hentaigasm:** its newest entries are often only trailers of 1 or 2 minutes.
 - **"Couldn't be read" on MangaDistrict:** its pages are strips up to 10,000 pixels tall that don't say so.
 - **Comics' sources** are kept in the best order only once that was asked for (or "Keep the best first" is switched on).
+- **What the never-shown filter leaves out** (December 2026, the first three pages of every source): nothing on 40 of the 55 that answered, 1 to 6
+  posts on 13, 21 of 180 on HentaiSea, 32 of 120 on AIBooru; no source was left without results by it.
 - **How much of the comics' catalogue the sources have** (December 2026; 120 of the page's comics, 70 of the home page's and 50 from further on;
-  all of a comic counts as one, a part of it as that part): Manga18fx 68 %, Manhwa18 63 %, MangaDistrict 57 %, MangaDex 36 %, HentaiFox 18 %, AsmHentai 17 %, HentaiZap,
+  all of a comic counts as one, a part of it as that part): Manga18fx and Manhwa18 60 %, MangaDistrict 57 %, MangaDex 36 %, HentaiFox 18 %, AsmHentai 16 %, HentaiZap,
   HentaiRox and HentaiEnvy 15 %, 3Hentai 11 %, ManhwaDen 10 %, E-Hentai 8 %, the others 1 % or less. HentaiHand couldn't be measured: it turned every request
   down (from a data centre). Multporn, E-Hentai and the gallery sites have thousands of short comics that the catalogue hasn't got.
 - **How much of the catalogue the sources have** (December 2026; a sample of 240 shows, 211 of them displayed, weighed as
@@ -97,8 +99,8 @@ Commits since `main`, oldest first:
 - Short and strict answers; ask when something's unclear; a percentage now and then during long work.
 - Never load the next video ahead, nor suggest it. The video being watched comes first.
 - No Google key in the repository or in a build: everyone enters their own in the app.
-- The filter for anything involving minors is always on, for every source, and can't be switched off. Other categories
-  aren't hidden: the owner does that by hand.
+- The filter for anything involving minors is always on, for every source, and can't be switched off. Nothing else is
+  hidden without saying so: AI-made has its switch in the Filter, off to begin with.
 - Nothing below 60 pictures a second in the interface, and an animation for whatever changes.
 - Clips aren't in Continue watching; they loop, and start from the beginning unless they're over a minute long.
 - Offered, not answered yet: publishing as v1.1; new screenshots in the README (they show the old look).

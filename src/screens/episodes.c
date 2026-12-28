@@ -162,8 +162,8 @@ typedef struct { const char *name; int on, has; } First; // (has: how much of th
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
   {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
   {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time)
-  COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 68}, {"Manhwa18", 1, 63}, {"MangaDex", 1, 36}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
-  {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 17}, {"3Hentai", 0, 11}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand didn't let itself be measured)
+  COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 60}, {"Manhwa18", 1, 60}, {"MangaDex", 1, 36}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
+  {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 16}, {"3Hentai", 0, 11}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand didn't let itself be measured)
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
 static int es_has(const char *name) { // (this page's)
   const First *const F = cp->comics ? COMICS_FIRST : SHOWS_FIRST;

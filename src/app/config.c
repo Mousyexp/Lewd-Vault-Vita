@@ -46,6 +46,7 @@ static struct {
   int bsetup;  // the Browser's first-start window (default sources and order) done
   char bclip[48], bep[48], bcomic[48]; // the default Clips, Episodes and Comics sources, by name
   int dauto;   // Google Drive: the vault syncs by itself (synced.c)
+  int noai;    // the Browser's Filter: what's AI-made is left out (off unless chosen)
 } cfg = {"", 0, 0, 5, 0, 100, 1, 15, 2, "", "", 0, 0, 70, 0, 0, 0, 0, 0, 0, "", 0, 0, 0, 0, 0, 330, 65, 100, 0, 0, 0, 0, 0, 0, 0, 0};
 static int glow_v2; // (the config had glowv: its glow is the new one's)
 static int site_base; // (how many built-in sites there were when the site's number was written, sitev: your own come after them, and move along as that grows (custom_sites_load))
@@ -120,6 +121,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "cel")) cfg.cel = atoi(eq);
     else if (!strcmp(line, "owl")) cfg.owl = atoi(eq) != 0;
     else if (!strcmp(line, "bsetup")) cfg.bsetup = atoi(eq) != 0;
+    else if (!strcmp(line, "noai")) { cfg.noai = atoi(eq) != 0; lv_hide_ai(cfg.noai); }
     else if (!strcmp(line, "bclip")) snprintf(cfg.bclip, sizeof cfg.bclip, "%s", eq);
     else if (!strcmp(line, "bep")) snprintf(cfg.bep, sizeof cfg.bep, "%s", eq);
     else if (!strcmp(line, "bcomic")) snprintf(cfg.bcomic, sizeof cfg.bcomic, "%s", eq);
@@ -172,7 +174,7 @@ static void cfg_write(void) {
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
   for (int k = 0; k < LD_N; k++) { float ms; const int n = load_of(k, &ms); mf_printf(&f, "%d:%d%s", n, (int)(ms * 100 + 0.5f), k < LD_N - 1 ? "," : "\n"); }
-  mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic);
+  mf_printf(&f, "bsetup=%d\nbclip=%s\nbep=%s\nbcomic=%s\nnoai=%d\n", cfg.bsetup, cfg.bclip, cfg.bep, cfg.bcomic, cfg.noai);
   mf_printf(&f, "datediv=%d\nreader_light=%d,%d\nstreak=%d,%d,%d\n", cfg.datediv, cfg.rdim, cfg.rwarm, cfg.streak_day, cfg.streak_n, cfg.streak_best);
   file_save(DATA "/config.txt", &f);
 }

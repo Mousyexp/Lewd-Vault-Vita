@@ -161,8 +161,12 @@ static int never(const char *tag, size_t n) {
   return 0;
 }
 int lv_booru_never_tags(const char *tags);
-// AI-made pictures and videos aren't offered either: their tags (ai-generated, ...) or, for the video
-// sites read by their titles, the phrases ("ai generated", "stable diffusion", ...)
+// (what's left out is counted: a page all of whose posts were isn't an empty one, nor is its site one that doesn't answer)
+static unsigned nleft_out;
+unsigned lv_left_out(void) { return __atomic_load_n(&nleft_out, __ATOMIC_RELAXED); }
+static int left_out(int yes) { if (yes) __atomic_add_fetch(&nleft_out, 1, __ATOMIC_RELAXED); return yes; }
+// AI-made pictures and videos: their tags (ai-generated, ...) or, for the video sites read by their titles, the phrases
+// ("ai generated", "stable diffusion", ...). Left out only when the Filter's switch says so
 int lv_ai_made(const char *tags) {
   static const char *const tagw[] = {"ai-generated", "ai_generated", "ai-assisted", "ai_assisted", "aigenerated", "ai_art", "aiart",
                                      "stable_diffusion", "novelai", "midjourney", "ai-created", NULL};
@@ -181,7 +185,10 @@ int lv_ai_made(const char *tags) {
   }
   return 0;
 }
-static int any_never(const char *tags) { return lv_booru_never_tags(tags) || lv_ai_made(tags); }
+static int no_ai;
+void lv_hide_ai(int on) { __atomic_store_n(&no_ai, on != 0, __ATOMIC_RELAXED); }
+int lv_ai_hidden(const char *tags) { return __atomic_load_n(&no_ai, __ATOMIC_RELAXED) && lv_ai_made(tags); }
+static int any_never(const char *tags) { return left_out(lv_booru_never_tags(tags) || lv_ai_hidden(tags)); }
 int lv_booru_never_tags(const char *tags) {
   const char *p = tags;
   while (*p) {
@@ -985,7 +992,7 @@ int lv_torrent_never(const char *name) {
   char w[600];
   for (int k = 0; CJK[k]; k++) if (strstr(name, CJK[k])) return 1;
   words_of(name, w, sizeof w);
-  return any_never(w) || card_minors(w, 1);
+  return any_never(w) || left_out(card_minors(w, 1));
 }
 int lv_name_ep(const char *s) {
   size_t n = strlen(s), a = n;
@@ -1151,7 +1158,7 @@ static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
     words_of(title, tags, sizeof tags);
     // (a coming episode's trailer isn't the episode)
     const long long id = (long long)fnv(path);
-    if (any_never(tags) || card_minors(tags, 1)) { // (refused: by another link to it, under a shorter name, too)
+    if (any_never(tags) || left_out(card_minors(tags, 1))) { // (refused: by another link to it, under a shorter name, too)
       if (nno < 96) no[nno++] = id;
       for (int k = 0; k < *n; k++) if (out[k].id == id) { lv_post_let(&out[k]); memmove(out + k, out + k + 1, (size_t)(--*n - k) * sizeof *out); memset(out + *n, 0, sizeof *out); room--; break; }
       continue;
@@ -1970,7 +1977,7 @@ static LvPost *image_site_parse(const LvSite *s, const char *text, size_t len, i
     // minors never; a rating the search didn't want
     if (any_never(tags)) continue;
     p.rating = rating_from_tags(tags);
-    if (!(p.rating & ratings)) continue;
+    if (left_out(!(p.rating & ratings))) continue;
     if (!post_fill(&p, a, b, c, page, "", tags)) continue;
     p.mid = larger(mid);
     out[(*n)++] = p;
@@ -2099,7 +2106,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
       }
     }
     // hidden from guests or deleted; minors; a rating the search didn't want
-    if (!p.id || !c[0] || any_never(tags) || !(p.rating & ratings)) continue;
+    if (!p.id || !c[0] || any_never(tags) || left_out(!(p.rating & ratings))) continue;
     if (!b[0] || (!pic(b) && !lv_post_is_video(&p))) snprintf(b, sizeof b, "%s", c);
     if (!a[0]) snprintf(a, sizeof a, "%s", pic(b) ? b : c);
     char src[512];

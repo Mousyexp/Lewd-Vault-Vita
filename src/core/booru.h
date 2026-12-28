@@ -133,7 +133,10 @@ int lv_xv_video(const char *html, char *out, size_t cap, int *never);
 int lv_is_long(const LvSite *s, const LvPost *p);
 void lv_unent(char *s); // (HTML's &amp; &#8211; ... as they're read, in place)
 int lv_booru_never_tags(const char *tags); // (1: one of the never-shown words, as a whole tag)
-int lv_ai_made(const char *tags); // (1: AI-made, by its tags or title: not offered)
+int lv_ai_made(const char *tags); // (1: AI-made, by its tags or title)
+void lv_hide_ai(int on); // (whether those are left out: not to begin with)
+int lv_ai_hidden(const char *tags); // (1: AI-made, and they're left out)
+unsigned lv_left_out(void); // (how many posts have been left out so far, by a never-shown word, as AI-made or by their rating: more after a page is read than before, and it wasn't an empty one)
 // HentaiMama: the episode page's post number (for its players); the player to read, from the players'
 // answer (JSON, iframes: its MP4 one first); the MP4 named on that player's page (480p first). 0: found.
 int lv_hmama_post(const char *html, char *id, size_t cap);

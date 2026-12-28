@@ -378,6 +378,27 @@ int main(void) {
   // AI-made: by tag (the boorus) or by title (the video sites)
   CHECK(lv_ai_made("1girl ai-generated solo") && lv_ai_made("cum by snu snu island ai generated") && lv_ai_made("x stable diffusion y"), "ai tags and titles");
   CHECK(!lv_ai_made("1girl aiko solo") && !lv_ai_made("air guitar") && !lv_ai_made("ai"), "not ai: other words");
+  { // (what's left out is counted, so a page of nothing else isn't taken for an empty one; AI-made ones only go when that's switched on)
+    const LvSite db = {"Danbooru", BK_DANBOORU, "https://danbooru.donmai.us", NULL, 1, 0, NULL, NULL, NULL, 0};
+#define POST(id, tags, rating) "{\"id\":" id ",\"rating\":\"" rating "\",\"file_ext\":\"jpg\",\"image_width\":800,\"image_height\":600,\"tag_string\":\"" tags "\",\"file_url\":\"https://cdn.donmai.us/o/" id ".jpg\",\"large_file_url\":\"https://cdn.donmai.us/l/" id ".jpg\",\"preview_file_url\":\"https://cdn.donmai.us/p/" id ".jpg\"}"
+    static const struct { const char *is, *t; int ai, ratings, here, out; } P[] = {
+      {"never shown", "[" POST("1", "loli lake", "g") "," POST("2", "shota", "g") "]", 0, LV_R_ALL, 0, 2},
+      {"never shown, AI-made or not", "[" POST("1", "loli ai-generated", "g") "]", 0, LV_R_ALL, 0, 1},
+      {"another rating", "[" POST("3", "lake", "e") "]", 0, LV_R_GENERAL, 0, 1},
+      {"AI-made, shown", "[" POST("4", "lake ai-generated", "g") "]", 0, LV_R_ALL, 1, 0},
+      {"AI-made, hidden", "[" POST("4", "lake ai-generated", "g") "," POST("5", "lake", "g") "]", 1, LV_R_ALL, 1, 1},
+      {"an empty page", "[]", 0, LV_R_ALL, 0, 0}};
+#undef POST
+    for (int k = 0; k < (int)(sizeof P / sizeof *P); k++) {
+      int m = -1;
+      lv_hide_ai(P[k].ai);
+      const unsigned was = lv_left_out();
+      LvPost *q = lv_booru_parse(&db, P[k].t, strlen(P[k].t), P[k].ratings, &m);
+      CHECK(q && m == P[k].here && lv_left_out() - was == (unsigned)P[k].out, "%s: %d here, %u left out", P[k].is, m, lv_left_out() - was);
+      lv_posts_free(q, m);
+    }
+    lv_hide_ai(0);
+  }
   // xvideos (its hentai, ten minutes and longer): the search page and a video page
   {
     LvSite xv = {"XVideos Hentai", BK_XV, "https://www.xvideos.com", NULL, 1, 0, NULL, NULL, "hentai", 1};

@@ -148,7 +148,7 @@ static void draw_browser_setup(void) {
     if (r == 1) { arc(cx + 32, cy + ch / 2, 22, 3, 0, 1, with_alpha(TEXT, 60)); arc(cx + 32, cy + ch / 2, 22, 3, 0, part, TEXT); spinner(cx + 32, cy + ch / 2, 8); }
     else { if (set < 1) icon_sc("sparkle", cx + 32, cy + ch / 2, 0.9f * (1 - set), TEXT); if (set > 0) icon_sc("check", cx + 32, cy + ch / 2, 0.8f * cv_back(set), TEXT); }
     bold(cx + 64, cy + 26, TEXT, 17, r == 1 ? "Finding the best order\u2026" : r == 2 ? "The best order is set" : "\u25b3 Choose the best for me", cw - 80);
-    text_fit(cx + 64, cy + 45, with_alpha(TEXT, 200), 13, r ? l : comics ? "The one with the most comics and a quick answer leads, the rest follow the same way" : "The one with the most episodes and the best speed leads, the rest follow the same way", cw - 80);
+    text_fit(cx + 64, cy + 45, with_alpha(TEXT, 200), 13, r ? l : comics ? "Measures them: the one with the most comics and a quick answer leads" : "Measures them: the one with the most episodes and a good speed leads", cw - 80);
     if (bs_up == 0 && !touch_mode) focus_ring_round(cx, cy, cw, ch, 18);
     if (hit(cx, cy, cw, ch)) { bestof = 1; in.tap = 0; }
   }

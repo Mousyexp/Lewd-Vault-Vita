@@ -28,6 +28,11 @@ int lv_manga_never(const char *tags) {
   return strcasestr(tags, "aged down") != NULL;
 }
 
+// (what a list leaves out is counted, as in booru.c)
+static unsigned nleft_out;
+unsigned lv_ms_left_out(void) { return __atomic_load_n(&nleft_out, __ATOMIC_RELAXED); }
+int lv_ms_leave_out(int yes) { if (yes) __atomic_add_fetch(&nleft_out, 1, __ATOMIC_RELAXED); return yes; }
+
 // A chapter's pages put together: all of them, or with memory short none (-1), never a list with one missing unsaid
 typedef struct { char **u; int n, cap, lost; } Urls;
 static void urls_add(Urls *l, const char *s) {
@@ -89,8 +94,8 @@ void lv_md_list_url(const char *query, int adult, int order, int offset, char *o
   static const char *ORDER[] = {"&order[followedCount]=desc", "&order[latestUploadedChapter]=desc", "&order[createdAt]=desc"};
   char q[300] = "";
   if (query && query[0]) { char e[240]; enc(query, e, sizeof e); snprintf(q, sizeof q, "&title=%s", e); }
-  snprintf(out, cap, "https://api.mangadex.org/manga?limit=30&offset=%d&includes[]=cover_art&hasAvailableChapters=true&availableTranslatedLanguage[]=en%s%s%s",
-           offset, adult ? RATINGS_ALL : RATINGS_SAFE, order >= 0 && order < 3 ? ORDER[order] : ORDER[0], q);
+  snprintf(out, cap, "https://api.mangadex.org/manga?limit=%d&offset=%d&includes[]=cover_art&hasAvailableChapters=true&availableTranslatedLanguage[]=en%s%s%s",
+           LV_MD_PAGE, offset, adult ? RATINGS_ALL : RATINGS_SAFE, order >= 0 && order < 3 ? ORDER[order] : ORDER[0], q);
 }
 // a title: English if there is one, else the first
 static void md_title(const Json *j, int t, char *out, size_t cap) {
@@ -128,7 +133,7 @@ int lv_md_parse_list(const char *json, size_t n, LvBook *out, int cap, int *tota
       // (the 256 px one: a card is smaller than that)
       if (file[0]) snprintf(b.cover, sizeof b.cover, "https://uploads.mangadex.org/covers/%s/%s.256.jpg", b.id, file);
     }
-    if (!b.id[0] || lv_manga_never(b.tags) || lv_manga_never(b.title)) continue;
+    if (!b.id[0] || lv_ms_leave_out(lv_manga_never(b.tags) || lv_manga_never(b.title))) continue;
     out[got++] = b;
   }
   json_free(&j);
@@ -251,7 +256,7 @@ int lv_eh_parse_gdata(const char *json, size_t n, LvBook *out, int cap) {
       int w = snprintf(b.tags + o, sizeof b.tags - o, "%s%s", o ? "|" : "", tg);
       if (w > 0 && o + (size_t)w < sizeof b.tags) o += (size_t)w;
     }
-    if (!b.token[0] || lv_manga_never(b.tags)) continue;
+    if (!b.token[0] || lv_ms_leave_out(lv_manga_never(b.tags))) continue;
     out[got++] = b;
   }
   json_free(&j);
@@ -573,7 +578,7 @@ int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
   int kept = 0, any_cover = 0;
   for (int k = 0; k < got; k++) any_cover |= out[k].cover[0] != 0;
   for (int k = 0; k < got; k++) {
-    if (!out[k].title[0] || weak_title(out[k].title) || lv_manga_never(out[k].title)) continue;
+    if (!out[k].title[0] || weak_title(out[k].title) || lv_ms_leave_out(lv_manga_never(out[k].title))) continue;
     if (!out[k].cover[0] && any_cover) continue; // (a carousel's or a menu's link: the list's cards have covers)
     out[kept++] = out[k];
   }
@@ -779,7 +784,7 @@ int lv_hh_parse_list(const char *json, size_t n, LvBook *out, int cap) {
       json_gs(&j, t, "name", name, sizeof name);
       tl += snprintf(b.tags + tl, sizeof b.tags - tl, "%s, ", name);
     }
-    if (!slug[0] || lv_manga_never(b.tags) || lv_manga_never(b.title)) continue;
+    if (!slug[0] || lv_ms_leave_out(lv_manga_never(b.tags) || lv_manga_never(b.title))) continue;
     snprintf(b.id, sizeof b.id, "%s", slug);
     out[got++] = b;
   }

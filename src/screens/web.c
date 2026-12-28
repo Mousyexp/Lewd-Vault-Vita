@@ -55,7 +55,7 @@ static int wwant[48]; static volatile int nwwant;
 static volatile int wv; // (the post shown in the full view; netpics.c's threads look at it too)
 static short wwant_h[48]; // (the height its card wants each at: card_pic_h)
 // a page of results from the list thread, waiting to be added to the grid
-static struct { volatile int ready; int page, count, may; LvPost *posts; char err[160]; } page_ready; // (may: couldn't be had, but might be a little later)
+static struct { volatile int ready; int page, count, may, left; LvPost *posts; char err[160]; } page_ready; // (may: couldn't be had, but might be a little later; left: some of its posts were left out)
 static MoreAgain wmore;
 
 enum { WD_PREVIEW, WD_SAMPLE, WD_SAVE };
@@ -513,12 +513,14 @@ static void *list_main(void *arg) {
     // (no address: the site has no more pages. An answer that can't be read, cut short on its way: once more)
     int st = 200, count = 0;
     LvPost *got = NULL;
+    const unsigned was = lv_left_out();
     for (int k = 0; k < 2 && !got && st == 200 && gen == wgen; k++) {
       free(b); b = NULL; n = 0;
       if (url[0]) st = list_ask(h, url, NULL, &b, &n, 8 * 1024 * 1024, &list_cancel, list_on, gen, &list_again, &err);
       else { b = (uint8_t *)strdup(s->kind == BK_BOORUIO ? "{\"data\":[]}" : "[]"); n = b ? strlen((char *)b) : 0; }
       if (st == 200) got = lv_booru_parse(s, (const char *)b, n, ratings, &count);
     }
+    const int came = count;
     if (got && lv_site_checks_items(s)) count = check_items(m, s, got, count, &wgen, gen);
     // (the hidden tags: those posts never reach the grid)
     if (got && hidden[0]) {
@@ -538,6 +540,7 @@ static void *list_main(void *arg) {
       page_ready.page = page;
       page_ready.posts = got;
       page_ready.count = count;
+      page_ready.left = lv_left_out() != was || count < came;
       page_ready.may = st != 200 && lv_http_passing(h);
       page_ready.err[0] = 0;
       if (st != 200 || !got) {
@@ -1985,11 +1988,15 @@ static void web_take_results(void) {
   if ((!page_ready.ready && !nwdone) || !lock_now(&wmx)) return; // (nothing come: no lock taken, a look at two numbers)
   if (page_ready.ready) {
     LvPost *got = page_ready.posts;
-    int count = page_ready.count;
+    int count = page_ready.count, next = 0;
     if (page_ready.err[0] || !got) { snprintf(werr, sizeof werr, "%s", page_ready.err[0] ? page_ready.err : "No answer from the site"); wend = 1; more_failed(&wmore, page_ready.may); }
     else {
       wmore = (MoreAgain){0, 0};
-      if (count == 0) wend = 1;
+      // (all of a page left out: the page after it's asked for, below, eight such in a row at most)
+      static int bare;
+      if (count || page_ready.page <= 1) bare = 0;
+      if (count == 0 && (!page_ready.left || ++bare >= 8)) wend = 1;
+      next = !count && !wend;
       if (count > MAX_POSTS - nposts) count = MAX_POSTS - nposts;
       LvPost *np = realloc(posts, (nposts + count + 1) * sizeof *np);
       signed char *ns = realloc((void *)wstate, nposts + count + 1);
@@ -2004,7 +2011,7 @@ static void web_take_results(void) {
         nposts += count;
         web_regrid();
 
-        if (nposts > 0 && page_ready.page > 1) sfx(SFX_MORE);
+        if (nposts > 0 && count && page_ready.page > 1) sfx(SFX_MORE);
         free(got);
         got = NULL;
         wpage = page_ready.page;
@@ -2025,6 +2032,7 @@ static void web_take_results(void) {
       } else if (!wend && wpage < resume_pages) { wloading = 1; list_want = wpage + 1; pthread_cond_broadcast(&wcv); }
       else resume_sel = -1;
     }
+    if (next && !wend && !wloading) { wloading = 1; list_want = wpage + 1; pthread_cond_broadcast(&wcv); }
   }
   // (at most six a frame, two while the grid is flung fast: the rest the next)
   int wcap = fabsf(wscroll_v) > 30 ? 2 : 6;
@@ -3127,6 +3135,7 @@ static void *check_main(void *arg) {
     if (!j && !lv_many_next(m, 200, &g)) continue;
     if (!j) j = g.tag;
     int ok = 0;
+    const unsigned was = lv_left_out() + lv_ms_left_out();
     if (g.st == 200 && g.b) {
       if (j->tab == 2 && j->msrc == MS_MANGADEX) { LvBook *bk = calloc(40, sizeof *bk); int tot = 0; ok = bk && lv_md_parse_list((char *)g.b, g.n, bk, 40, &tot) > 0; free(bk); }
       else if (j->tab == 2 && j->msrc == MS_EHENTAI) { long long gi[25]; char t[25][16]; ok = lv_eh_parse_list((char *)g.b, gi, t, 25) > 0; }
@@ -3136,6 +3145,7 @@ static void *check_main(void *arg) {
         free(bk);
       }
       else { int np = 0; LvPost *p = lv_booru_parse(&j->site, (char *)g.b, g.n, LV_R_ALL, &np); ok = np > 0; lv_posts_free(p, np); }
+      ok |= lv_left_out() + lv_ms_left_out() != was; // (all it has there is left out: it does answer)
     }
     free(g.b);
     pthread_mutex_lock(&ssmx);
@@ -3472,16 +3482,17 @@ static void draw_sites_sheet(void) {
   in.tap = 0;
 }
 
+static int ai_moved; // (the switch for what's AI-made was: the comics' list is made again when it's next seen)
 static void open_search_sheet(void);
 static void draw_filter_sheet(void) {
-  // (the Library's filter strip: thin, tall, very rounded, two columns of big icons, their names and
+  // (the Library's filter strip: thin, tall, very rounded, two columns of big icons (three with an API key's), their names and
   //  values in small type; ←→↑↓ move, ✕ or a tap the next value, ← / → on a value the one before or after)
   int needs_key = LV_SITES[cfg.site].needs_key;
-  enum { R_SEARCH, R_G, R_S, R_Q, R_E, R_SPAN, R_CAT, R_FULL, R_HIDDEN, R_KEY, R_N };
-  static const char *const IC[R_N] = {"search", "eye", "eye_off", "info", "flame", "history", "album", "save", "tag", "gear"};
+  enum { R_SEARCH, R_G, R_S, R_Q, R_E, R_SPAN, R_CAT, R_FULL, R_HIDDEN, R_AI, R_KEY, R_N };
+  static const char *const IC[R_N] = {"search", "eye", "eye_off", "info", "flame", "history", "album", "save", "tag", "sparkle", "gear"};
   int nrows = needs_key ? R_N : R_N - 1;
   if (sheet_sel < 0 || sheet_sel >= nrows) sheet_sel = 0;
-  const int cols = 2, cw = 116, ch = 92, pad = 12, rows = (nrows + cols - 1) / cols;
+  const int cols = nrows > 10 ? 3 : 2, cw = 116, ch = 92, pad = 12, rows = (nrows + cols - 1) / cols;
   const int w = cols * cw + 2 * pad, h = rows * ch + 2 * pad, x = W - w - 12, y = (H - h) / 2;
   WINDOW(111, GO_RIGHT, x, y, w, h);
   popup_dim(SIDE_DIM, win_up);
@@ -3510,14 +3521,17 @@ static void draw_filter_sheet(void) {
         val = v; lit = nh > 0;
         break;
       }
+      case R_AI: name = "Hide AI-made"; lit = cfg.noai; break; // (a switch below its name, and no word)
       case R_KEY: name = "API key"; val = wkeys[cfg.site][0] ? "set" : "needed"; lit = !wkeys[cfg.site][0]; break;
     }
     unsigned ic_col = on || lit ? ACC : dim ? FAINT : TEXT;
     const float e = win_item(k), big = on_off(key_of(8, k, 1), on), lt = on_off(key_of(25, 7, k), on || lit);
     GROUP(0, (1 - e) * 22, 0.7f + 0.3f * e, cx + cw / 2, cy + 38, e); // (one after another, as it opens)
-    icon_sc(IC[k], cx + cw / 2, cy + (val[0] ? 30 : 36), 1.45f + 0.2f * big, lt > 0 && lt < 1 ? mix_col(dim ? FAINT : TEXT, ACC, lt) : ic_col);
+    const int sw = k == R_AI;
+    icon_sc(IC[k], cx + cw / 2, cy + (sw ? 24 : val[0] ? 30 : 36), (sw ? 1.2f : 1.45f) + 0.2f * big, lt > 0 && lt < 1 ? mix_col(dim ? FAINT : TEXT, ACC, lt) : ic_col);
     int nw = text_w(13, name); if (nw > cw - 12) nw = cw - 12;
-    text_fit(cx + (cw - nw) / 2, cy + (val[0] ? 64 : 72), on ? TEXT : DIM, 13, name, cw - 12);
+    if (sw) pill_switch(30, cx + cw / 2 - 23, cy + 62, 46, 24, cfg.noai);
+    text_fit(cx + (cw - nw) / 2, cy + (sw ? 54 : val[0] ? 64 : 72), on ? TEXT : DIM, 13, name, cw - 12);
     if (val[0]) { int vw = text_w(12, val); if (vw > cw - 14) vw = cw - 14; text_fit(cx + (cw - vw) / 2, cy + 82, lit ? ACC : FAINT, 12, val, cw - 14); }
     if (hit(cx, cy, cw, ch)) { sheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
@@ -3555,10 +3569,12 @@ static void draw_filter_sheet(void) {
       sfx(SFX_TOGGLE);
       cfg_save();
     } else if (sheet_sel == R_FULL && (in.pressed & SCE_CTRL_CROSS)) { cfg.wfull = !cfg.wfull; sfx_toggle(cfg.wfull); cfg_save(); }
+    else if (sheet_sel == R_AI && (in.pressed & SCE_CTRL_CROSS)) { cfg.noai = !cfg.noai; lv_hide_ai(cfg.noai); ai_moved = 1; sfx_toggle(cfg.noai); cfg_save(); web_search(); }
     else if (sheet_sel == R_HIDDEN && (in.pressed & SCE_CTRL_CROSS) && !ime_open) { sheet = SH_NONE; ime_start(9, "Hidden tags (spaces between)", whidden, 0); }
     else if (sheet_sel == R_KEY && (in.pressed & SCE_CTRL_CROSS) && !ime_open) { sheet = SH_NONE; ime_start(10, "User ID (a number)", "", 0); }
   }
   if (sheet_sel == R_KEY && needs_key) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, !strcmp(LV_SITES[cfg.site].name, "Rule34") ? "rule34.xxx → My Account → Options: API Access Credentials" : "gelbooru.com → My Account → Options: API Access Credentials");
+  if (sheet_sel == R_AI) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, cfg.noai ? "What's tagged or named as AI-made is left out, on every source" : "What's AI-made is shown like the rest");
   if (sheet_sel == R_HIDDEN) text_center(W / 2 - w / 2 - 6, H - 20, FAINT, 13, "Posts with any of these tags never show");
   if ((in.pressed & SCE_CTRL_CIRCLE) || (in.pressed & SCE_CTRL_SQUARE) || (in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h))) { sfx(SFX_CLOSE); sheet = SH_NONE; }
   in.pressed = 0;

@@ -99,10 +99,11 @@ static void srs_measure(LvHttp *h, LvMany *m, const SpdJob *j, int *ms, int *kbp
     const int md = LV_MSRC[j->place].family == MF_MANGADEX, eh = LV_MSRC[j->place].family == MF_EHENTAI;
     if (md) lv_md_list_url("", 1, 0, 0, u, sizeof u); else if (eh) lv_eh_list_url("", 0, u, sizeof u); else lv_ms_list_url(j->place, "", 1, u, sizeof u);
     int st = lv_http_get(h, u, &b, &bn, 4u << 20, &spj.off, NULL, &err), n = 0;
-    LvBook *k = st == 200 && b && !eh ? calloc(4, sizeof *k) : NULL;
-    if (k) n = md ? lv_md_parse_list((char *)b, bn, k, 4, &st) : LV_MSRC[j->place].family == MF_HHAND ? lv_hh_parse_list((char *)b, bn, k, 4) : lv_ms_parse_list(j->place, (char *)b, k, 4);
+    LvBook *k = st == 200 && b && !eh ? calloc(60, sizeof *k) : NULL; // (all of its first page: the first few might be left out)
+    const unsigned was = lv_ms_left_out();
+    if (k) n = md ? lv_md_parse_list((char *)b, bn, k, 60, &st) : LV_MSRC[j->place].family == MF_HHAND ? lv_hh_parse_list((char *)b, bn, k, 60) : lv_ms_parse_list(j->place, (char *)b, k, 60);
     free(b); b = NULL;
-    int good = eh ? st == 200 : n > 0;
+    int good = eh ? st == 200 : n > 0 || (k && lv_ms_left_out() != was);
     if (n > 0 && k[0].cover[0]) { lv_http_set_referer(h, LV_MSRC[j->place].base); good = lv_http_get(h, k[0].cover, &b, &bn, 6u << 20, &spj.off, NULL, &err) == 200; lv_http_set_referer(h, NULL); free(b); }
     free(k);
     if (good) { *ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000); *kbps = 0; }
@@ -132,13 +133,14 @@ static void srs_measure(LvHttp *h, LvMany *m, const SpdJob *j, int *ms, int *kbp
       if (lv_http_get(h, p[k].page, &b, &bn, 3u << 20, &spj.off, NULL, &err) != 200 || !b) { free(b); b = NULL; tried++; continue; }
       const int ok = lv_item_check(&s, &p[k], (char *)b);
       free(b); b = NULL;
-      if (!ok) { tried += k >= 6; continue; }
+      if (!ok) { if (k >= 12) break; continue; } // (left out: that's nothing against the site)
     }
     int kind = s.kind;
     char file[1200];
     snprintf(file, sizeof file, "%s", p[k].file);
     tried++;
-    if (paged_kind(kind) && page_video(h, p[k].page, file, sizeof file, &spj.off, &err, &kind)) continue;
+    const int no = paged_kind(kind) ? page_video(h, p[k].page, file, sizeof file, &spj.off, &err, &kind) : 0;
+    if (no) { tried -= no == -2 && k < 12; continue; }
     if (strncmp(file, "http", 4)) continue;
     *kbps = srs_video(m, file, p[k].page);
   }

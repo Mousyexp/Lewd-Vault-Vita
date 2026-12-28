@@ -308,7 +308,7 @@ char *lv_comics_pack(const char *json, size_t len, const LvComicAsk *q, int n, i
 }
 int lv_comic_book_ok(const LvBook *b) {
   Said said = {0};
-  if (lv_ai_made(b->title) || lv_ai_made(b->tags) || lv_never_name(b->tags) || lv_manga_never(b->tags) || lv_manga_never(b->title)) return 0;
+  if (lv_ai_hidden(b->title) || lv_ai_hidden(b->tags) || lv_never_name(b->tags) || lv_manga_never(b->tags) || lv_manga_never(b->title)) return 0;
   hear(&said, b->title, 0);
   return !not_shown(&said);
 }

@@ -66,7 +66,7 @@ static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
 static int mg_thread_on;
-typedef struct { int kind, a, b, gen, moved, seq; LvPixels px; LvBook *books; int n, total; LvChapter *ch; char **urls; char err[120]; } MDone;
+typedef struct { int kind, a, b, gen, moved, seq; LvPixels px; LvBook *books; int n, total, left; LvChapter *ch; char **urls; char err[120]; } MDone; // (left: of a list, whether some of its books were left out)
 enum { MDONE = 24 };
 static MDone mdone[MDONE];
 static volatile int nmdone;
@@ -167,9 +167,8 @@ static int mg_ask_books(const MgAsk *a, int src, const char *url, LvBook **books
     if (*st == 200 && *books) got = LV_MSRC[src].family == MF_HHAND ? lv_hh_parse_list((char *)b, n, *books, 60) : lv_ms_parse_list(src, (char *)b, *books, 60);
     if (*st == 404) got = 0; // (past the last page)
     if (b && *st != 200 && lv_page_asks((char *)b)) *err = "The site is asking for a browser check";
-    // (anything AI-made by its name: not shown, as everywhere in the app)
     int kept = 0;
-    for (int k = 0; *books && k < got; k++) if (!lv_ai_made((*books)[k].title) && !(mg_english && lv_ms_foreign(src, &(*books)[k]))) (*books)[kept++] = (*books)[k];
+    for (int k = 0; *books && k < got; k++) if (!lv_ms_leave_out(lv_ai_hidden((*books)[k].title) || (mg_english && lv_ms_foreign(src, &(*books)[k])))) (*books)[kept++] = (*books)[k];
     if (got > 0) got = kept;
   } else {
     // E-Hentai: the list's galleries, then their details from its API
@@ -291,7 +290,9 @@ static void *mg_main(void *arg) {
     const MgAsk a = {h, &mg_off, &mg_again, mg_list_on, j.gen, 4};
     switch (j.kind) {
       case MJ_LIST:
-        d.n = mg_ask_books(&a, j.src, j.url, &d.books, &d.total, &st, &err);
+        { const unsigned was = lv_ms_left_out();
+          d.n = mg_ask_books(&a, j.src, j.url, &d.books, &d.total, &st, &err);
+          d.left = lv_ms_left_out() != was; }
         if (d.n < 0) { snprintf(d.err, sizeof d.err, "%s", err); d.a = st != 200 && lv_http_passing(h); } // (a: it may work a little later)
         else if (d.n > 0) pics_seen(1000 + j.src, d.books[0].cover);
         break;
@@ -839,7 +840,7 @@ static void mg_list_more(void) {
   if (!mg.more && mg.lerr[0] && mg.nbooks && more_due(&mg_more)) { mg.more = 1; mg.lerr[0] = 0; mg_more.at = 0; } // (it couldn't be had a while ago)
   if (mg.loading || !mg.more) return;
   char url[1600];
-  mg_list_url(mg.src, mg.query, mg.order, mg.src == MS_MANGADEX ? mg.nbooks : mg.total, url, sizeof url); // (total: how many pages have been read)
+  mg_list_url(mg.src, mg.query, mg.order, mg.src == MS_MANGADEX ? mg.total * LV_MD_PAGE : mg.total, url, sizeof url); // (total: how many pages have been read)
   mg.loading = 1; mg_first = mg.nbooks ? -1 : mg.src;
   mg_push(MJ_LIST, 0, 0, url);
 }
@@ -1276,10 +1277,13 @@ static void mg_take(void) {
               mg.books[mg.nbooks] = d->books[i]; mg_cov[mg.nbooks] = (PicRef){0}; mg.cstate[mg.nbooks++] = 0; fresh++;
             }
             if (!fresh && !left_out) d->n = 0; // (nothing new: treated as the end below)
-            if (mg.src == MS_MANGADEX) mg.more = d->n > 0 && mg.nbooks < d->total && mg.nbooks < MG_MAX;
+            // (all of a page left out: the page after it's asked for, eight such in a row at most)
+            static int bare;
+            if (!mg.total++ || d->n) bare = 0;
+            const int on = d->n > 0 || (d->left && ++bare < 8);
+            if (mg.src == MS_MANGADEX) mg.more = on && mg.total * LV_MD_PAGE < d->total && mg.nbooks < MG_MAX;
             else {
-              mg.total++;
-              mg.more = d->n > 0 && mg.nbooks < MG_MAX;
+              mg.more = on && mg.nbooks < MG_MAX;
               // (a source whose list or search is one page only)
               const LvMSrc *ms = &LV_MSRC[mg.src];
               if (mg.src != MS_EHENTAI && (mg.query[0] ? !strstr(ms->search, "%d") : !ms->list)) mg.more = 0;
@@ -1767,6 +1771,7 @@ static void draw_manga(void) {
   if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, S_MANGA); return; }
   int kbw = kind_buttons(16 + sw + 10, 10, 3);
   if (screen != S_MANGA) return;
+  if (ai_moved) { ai_moved = 0; if (mg.nbooks && !mg_alone) mg_search(); } // (the Filter's switch was moved since this list was made)
   int rx = W - 16, hb;
   if (mg.src == MS_MANGADEX) { // (the order: MangaDex's own)
     rx -= head_button(rx, "sort", MD_ORDER[mg.order], SURF2, &hb) + 10;
