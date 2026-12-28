@@ -845,6 +845,19 @@ static void t_pictures(void) {
 }
 // (and while it's still coming: each as soon as it's there, from the hardware and the processor; at once let go of when
 //  nobody wants them any more, however little of it has come)
+static void t_pictures_no_chip(void) { // (a card's preview of one the hardware won't take: decoded without it, not given up)
+  static uint8_t cell[SMALL_MOST];
+  hw_gone = 1;
+  LvVideo *v = lv_video_open_pictures(media("a.mov"), NULL, NULL, NULL);
+  hw_gone = 0;
+  CHECK(v != NULL, "it didn't open");
+  if (!v) return;
+  int n = 0, last = -1, odd = 0; int64_t at = 0;
+  CHECK(!v->hw && !v->mem, "it isn't the software's, or it kept the videos' memory");
+  while (n < 30 && lv_video_next(v, 500, &at) > 0) { const int num = took_small(v, cell); odd += num != last + 1; last = num; n++; }
+  CHECK(n == 30 && !odd, "%d pictures, %d not in turn", n, odd);
+  lv_video_close(v);
+}
 static void t_pictures_grow(void) {
   static uint8_t cell[SMALL_MOST];
   static const char *const name[] = {"a.mov", "vp9.mkv", "end.mov"};
@@ -1878,7 +1891,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
-  {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
+  {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down}, {"pictures_no_chip", t_pictures_no_chip},
   {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_late", t_smooth_late}, {"fast", t_fast}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},

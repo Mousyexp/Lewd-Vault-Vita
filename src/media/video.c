@@ -1914,7 +1914,9 @@ static int avc_open(LvVideo *v, const AVCodecParameters *cp) {
   if (!v->mem && !(v->mem = lv_vmem_take(3000))) { LOG("avc: the video before still has the hardware\n"); return -1; }
   int way = 0;
   while (way < AVC_WAYS && avc_by(v, way, big, refs) != 0) way++;
-  if (way == AVC_WAYS) return big ? -2 : -1; // (a small one is played by the system's player then, which has the hardware too)
+  // (a small one is played by the system's player then, which has the hardware too. That one gives no pictures: a card's
+  //  moving preview is decoded without the hardware. Upright clips of 720 x 1280 never got one: it takes none that tall)
+  if (way == AVC_WAYS) return big || v->pictures ? -2 : -1;
   avc_fit(v, said ? sps.max_num_ref_frames : 1);
   v->hd = is_hd(said && sps.matrix != 2 ? sps.matrix : (int)cp->color_space, w, h);
   v->full = (said && sps.full_range) || cp->color_range == AVCOL_RANGE_JPEG;
