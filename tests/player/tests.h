@@ -758,6 +758,19 @@ static int mem_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
   return n;
 }
 static void mem_wait(LvGrow *g, int64_t pos, int ms) { sleep_us(ms * 1000); if (pos > g->have) g->failed = 1; }
+// (what a decoder may take of the main memory: a preview's leaves the app the 40 MB below which it lets go of all it keeps ahead)
+static void t_spare(void) {
+  for (int preview = 0; preview < 2; preview++) {
+    void *p[12];
+    room[3] = 120 << 20;
+    lv_big_spare(preview);
+    for (int k = 0; k < 12; k++) CHECK((p[k] = lv_malloc(13u << 20)) != NULL, "no room in the heap either");
+    CHECK(room[3] >= (preview ? 44 : 24) << 20 && room[3] < (preview ? 57 : 37) << 20, "%s: %d MB left", preview ? "a preview" : "a video", room[3] >> 20);
+    for (int k = 0; k < 12; k++) lv_free(p[k]);
+    CHECK(room[3] == 120 << 20, "not all given back");
+  }
+  lv_big_spare(0);
+}
 static void t_pictures_memory(void) {
   static uint8_t cell[SMALL_MOST];
   static const char *const name[] = {"a.mov", "vp9.mkv"};
@@ -1728,7 +1741,7 @@ static void t_why(void) { // (one that can't be played: why, and whether it neve
 
 const struct { const char *name; void (*f)(void); } tests[] = { // (the longest first)
   {"kinds", t_kinds}, {"one_at_a_time", t_one_at_a_time}, {"halved", t_halved}, {"sixty_soft", t_sixty_soft}, {"ready", t_ready}, {"ready_skips", t_ready_skips}, {"ready_locked", t_ready_locked}, {"ready_comes", t_ready_comes},
-  {"ready_unwanted", t_ready_unwanted}, {"ready_full", t_ready_full}, {"ready_forget", t_ready_forget}, {"why", t_why},
+  {"ready_unwanted", t_ready_unwanted}, {"ready_full", t_ready_full}, {"ready_forget", t_ready_forget}, {"why", t_why}, {"spare", t_spare},
   {"sys_skips", t_sys_skips}, {"sys_grow", t_sys_grow}, {"sys_offline", t_sys_offline},
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},

@@ -215,7 +215,7 @@ static int nblocks;
 SceUID sceKernelAllocMemBlock(const char *name, int type, unsigned size, SceKernelAllocMemBlockOpt *opt) {
   CHECK(size % (type == SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW ? 1u << 20 : type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 1u << 18 : 4096u) == 0, "a block of %u bytes", size);
   if (ROOM(type) < (int)size) return -1;
-  for (int k = 1; k < 24; k++) if (!blocks[k].p) { ROOM(type) -= (int)size; blocks[k].p = malloc(size); blocks[k].size = (int)size; blocks[k].type = type; nblocks++; return k; }
+  for (int k = 1; k < 24; k++) if (!blocks[k].p) { ROOM(type) -= (int)size; blocks[k].p = aligned_alloc(4096, size); blocks[k].size = (int)size; blocks[k].type = type; nblocks++; return k; }
   return -1;
 }
 int sceKernelGetMemBlockBase(SceUID m, void **base) { *base = blocks[m].p; return 0; }

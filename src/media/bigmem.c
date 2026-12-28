@@ -13,6 +13,7 @@
 #define BIG (1u << 20)
 #define PAGE 4096u
 #define LEFT (24u << 20)
+#define LEFT_SPARE (44u << 20)
 enum { BLOCKS = 160 };
 static struct { void *p; size_t n; SceUID uid; } blk[BLOCKS];
 static int nblk;
@@ -26,10 +27,13 @@ static size_t main_free(void) {
 }
 size_t lv_big_free(void) { const size_t n = main_free(); return n > LEFT ? n - LEFT : 0; }
 
+static volatile int spare;
+void lv_big_spare(int on) { spare = on; }
+
 static void *big_new(size_t n) {
   void *p = NULL;
   n = (n + PAGE - 1) & ~(size_t)(PAGE - 1);
-  if (main_free() < n + LEFT) return NULL;
+  if (main_free() < n + (spare ? LEFT_SPARE : LEFT)) return NULL;
   const SceUID uid = sceKernelAllocMemBlock("lv_decode", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, (SceSize)n, NULL);
   if (uid < 0) return NULL;
   int kept = 0;

@@ -2211,9 +2211,10 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
   because(0, "there's not enough memory for it now");
   size_t need = FRAME(cp->width, cp->height);
   if (v->pictures) { // (one in the taker's hands, the others for it to go on with)
-    // (a preview isn't worth the memory the rest of the app lives on: a 4K one's decoder keeps eight pictures of 13 MB. Less
-    //  than this left, and the app's let go of all it keeps ahead: every other preview, to begin with this one again)
-    if (lv_ready_each(cp) * 8 + (24u << 20) > lv_big_free()) return -1;
+    // (a preview isn't worth the memory the rest of the app lives on: a 4K one's decoder keeps eight pictures of 13 MB. With
+    //  less than this left, the app let go of all it keeps ahead: every other preview too, and began with this one again)
+    const size_t each = lv_ready_each(cp);
+    if (each > 6 << 20 ? each * 8 + (24u << 20) > lv_big_free() : each * 10 > lv_big_free() + (32u << 20)) return -1;
     v->npic = need > 6 << 20 ? 2 : 4;
     for (int k = 0; k < v->npic; k++) if (!(v->held[k] = av_frame_alloc())) return -1;
   } else {
@@ -2227,6 +2228,7 @@ static int soft_open(LvVideo *v, const AVCodecParameters *cp) {
     if (v->npic < SHOWN + 1) { LOG("sw: room for only %d frames\n", v->npic); return -1; }
   }
   if (!(v->vframe = av_frame_alloc())) return -1;
+  lv_big_spare(v->pictures);
   // (several pictures at a time, or, where there's no memory for that, one: slower, and there all the same)
   int r = -1;
   for (int one = 0; one < 2 && r < 0; one++) {
@@ -2359,6 +2361,7 @@ static void pics_close(LvVideo *v) {
   v->avc_hdr_n = 0; v->avc_cap = 0; v->hw = 0;
   if (v->vctx) avcodec_free_context(&v->vctx);
   if (v->vframe) av_frame_free(&v->vframe);
+  if (v->pictures) lv_big_spare(0);
   if (v->sws) { sws_freeContext(v->sws); v->sws = NULL; }
   for (int k = 0; k < LV_PICS; k++) if (v->held[k]) av_frame_free(&v->held[k]);
   if (v->plain) av_frame_free(&v->plain);
