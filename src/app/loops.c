@@ -146,7 +146,7 @@ static int moments_read(LoopJob *j) {
   LvShelf *s = shelf_take();
   if (!s) return LR_OK;
   for (int i = 0; i < j->nmo; i++) k[i] = (LvShelfKey){j->mo[i].name, KIND_MOVES(j->mo[i].cw, j->mo[i].ch)};
-  lv_shelf_bring(s, k, j->nmo, &j->stop);
+  lv_shelf_bring(s, k, j->nmo_to, &j->stop); // (those in sight, and on the screen; then the ones after them)
   for (int i = 0; i < j->nmo_to && !j->stop; i++) {
     const int cw = j->mo[i].cw, ch = j->mo[i].ch, cols = lv_reel_cols(cw);
     size_t n; void *hold;
@@ -164,6 +164,7 @@ static int moments_read(LoopJob *j) {
     lv_shelf_done(s, hold);
     flag_set(j->mo[i].over, 1);
   }
+  if (!j->stop) lv_shelf_bring(s, k + j->nmo_to, j->nmo - j->nmo_to, &j->stop);
   shelf_give(s);
   return j->stop ? LR_STOPPED : LR_OK;
 }
@@ -679,6 +680,16 @@ static void loop_follow(LoopJob *j) {
   else if (j->r == LR_LATER) loop_failed(l, 0);
   j->state = LJ_NONE;
 }
+static int moment_due(const Loop *l) { return l->what == LOOP_NEW && !l->job && !l->first && !l->have && l->per >= LOOP_FIRST; }
+// One has come into sight that doesn't move yet, and who reads is at something that can wait (the rest of one that plays
+// already; the first moments of cards further down): that's left for now
+static void moments_hurry(Loop **in, int n) {
+  LoopJob *const j = &lj[0];
+  if (flag_get(j->state) != LJ_ASKED || j->stop) return;
+  if (j->what == LJ_MOMENTS) { for (int k = 0; k < j->nmo_to; k++) if (!flag_get(j->mo[k].over)) return; }
+  else if (j->what != LJ_READ || j->kind || j->loop < 0 || loops[j->loop].have < LOOP_FIRST) return;
+  for (int k = 0; k < n; k++) if (moment_due(in[k])) { j->stop = 1; return; }
+}
 // The first moments of the Library's in sight, all at once, and with them those of the cards after, into memory. 1: asked
 static int moments_next(Loop **in, int n) {
   LoopJob *const j = &lj[0];
@@ -687,7 +698,7 @@ static int moments_next(Loop **in, int n) {
   int nm = 0, fresh = 0;
   for (int k = 0; k < n && nm < 24; k++) {
     Loop *l = in[k];
-    if (l->what != LOOP_NEW || l->job || l->first || l->have || l->per < LOOP_FIRST) continue;
+    if (!moment_due(l)) continue;
     const int leaf = leaf_for(l, 0);
     if (leaf < 0) { if (leaf == LEAF_SOON && !nm) return 1; continue; }
     j->mo[nm].loop = (int)(l - loops); j->mo[nm].id = l->id; j->mo[nm].cw = l->cw; j->mo[nm].ch = l->ch; j->mo[nm].to = leaf_mem(leaf); j->mo[nm].name = l->name; j->mo[nm].have = j->mo[nm].over = 0;
@@ -817,7 +828,7 @@ static void loops_run(void) {
   }
   for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
   const int go = loop_now.kind == 1 && loop_now.still & 4;
-  if (n && loop_now.kind == 0 && there && moments_next(in, n)) return;
+  if (n && loop_now.kind == 0 && there) { moments_hurry(in, n); if (moments_next(in, n)) return; }
   if (n && (there > 2 || go)) loop_read_next(in, at, all); // (the stills first: both come from the same memory card)
   web_loops_run(in, at, loop_now.kind == 1 ? n : 0, loop_now.kind == 1 ? all : 0, quiet, go);
   if (n && loop_now.kind == 0) loop_make_next(in, at, n, quiet);
