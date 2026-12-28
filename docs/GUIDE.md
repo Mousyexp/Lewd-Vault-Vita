@@ -270,12 +270,13 @@ vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it ca
 
 ## The Browser
 
-The first time the Browser opens, a small window over the blurred Browser sets it up in six steps
-(pills, like the sites window's tabs): the default picture site, clips source, whether you use Debrid (its key, typed in or sent from a
-phone; Skip leaves it off), the main episodes source, the main comics
-source, and the order picture results come in. For the last two sources **Choose the best for me** (△) measures them and puts the best
-first ("Best order", below); it goes on while you do, and once the window's closed. ✕ picks and goes on, ○ goes back, L / R or a tap on
-the step bar jumps; it's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomic`) and never asked again.
+The first time the Browser opens, a small window over the blurred Browser sets it up in five steps: a picture site, a clips
+source, the episodes, the comics, and extras. Each asks one thing, and what most won't need is folded away. Of the sites two
+rows are there, **More** unfolds the rest. For the episodes and the comics the app picks: **Choose the best for me** (△, or ✕ as the step opens) measures the
+sources and puts the best first ("Best order", below), which goes on while you do, and once the window's closed; **Choose it myself** unfolds
+them all. The extras are two folded rows: **Debrid** (its key, typed in or sent from a phone; the best order is then made once
+more, with it) and the **order of pictures**. ✕ goes on, or does what the arrows are on; ○ folds what's unfolded, then goes back; L / R or a tap on
+the step bar jumps. It's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomic`) and never asked again.
 
 Anime and hentai boorus: Danbooru, Yande.re, Konachan, Xbooru, Hypnohub, Safebooru, Sakugabooru,
 Gelbooru, and Xbooru's and Danbooru's comics, read through their JSON APIs; and **image sites** that

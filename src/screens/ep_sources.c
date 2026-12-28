@@ -298,6 +298,13 @@ static void srs_step(void) {
     cp = keep;
     break;
   }
+  { // (Debrid's key come after the best order was asked for: once more, with it. Those measured today aren't again)
+    static int had = -1, late;
+    const int has = debrid_usable();
+    if (has && !had && (best.want & 1 || best.said[0] > 0)) late = 1;
+    had = has;
+    if (late && !(best.want & 1) && !spj.busy && !spj.ndone) { late = 0; if (best.said[0] > 0) best_ask(0); }
+  }
   if (screen == S_VIDEOS) { static int had; const int has = debrid_usable(); if (has && !had) tried &= ~1; had = has; } // (Debrid's just come to them)
   if ((screen != S_VIDEOS && screen != S_COMICS) || ep_window() || sp.on || in.touching || in.pressed || !lv_net_online()) calm = now_at();
   if (cp->es_auto && !eco_on && !lean() && !spj.busy && !(tried & 1 << cp->comics) && now_at() - calm > 480) { tried |= 1 << cp->comics; srs_start(7); }

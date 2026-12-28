@@ -229,46 +229,28 @@ static void draw_debrid(void) {
   }
 }
 
-// The Browser's first window, its step for this: where a key's to be had and two buttons, or how the key there is does.
-// at: the button the arrows are on, -1 none of them (✕ is the window's own then)
-static void debrid_setup(float x, float y, float w, unsigned since, int dir, int *at) {
+// The Browser's first window, what's under Debrid's row there: where a key's to be had, or how the one there does, and two
+// buttons (lit: the one the arrows are on, below 0 none). The one tapped, -1 none
+static int debrid_setup(float x, float y, float w, int lit) {
   const char *key = dk_key();
   const size_t n = strlen(key);
-  const int was = dw.sel;
+  const int was = dw.sel, bad = dk.st == DK_REFUSED || dk.st == DK_UNPAID;
   int act = -1;
-  char l[160], p[64];
+  char l[200], p[64];
   debrid_step(1);
-  const float d = cv_out3(run(since, 16));
-  GROUP((1 - d) * 70 * (dir < 0 ? -1 : 1), 0, 1, 0, 0, d);
-  if (!n) {
-    dw_row(0, x, y, w, "key", DK_AMBER, "TorBox", "Your key: torbox.app \u203a Settings \u203a API key");
-    dw_row(1, x, y + 64, w, "key", DK_AMBER, "Real-Debrid", "Your key: real-debrid.com/apitoken");
-  } else {
-    const int bad = dk.st == DK_REFUSED || dk.st == DK_UNPAID;
+  if (!n) snprintf(l, sizeof l, "It works with your API key, from torbox.app \u203a Settings \u203a API key");
+  else {
     debrid_plan(p, sizeof p);
-    snprintf(l, sizeof l, "Key ending in \u2026%s", key + (n > 4 ? n - 4 : 0));
-    dw_row(0, x, y, w, "key", bad ? DK_RED : DK_GREEN, debrid_service(), l);
-    dw_row(1, x, y + 64, w, dk.st == DK_GOOD ? "check" : bad ? "xmark" : "info", dk.st == DK_GOOD ? DK_GREEN : bad ? DK_RED : DIM,
-           dk.st == DK_GOOD ? p[0] ? p : "Your account can be used" : dk.st == DK_REFUSED ? "The key isn't taken" : dk.st == DK_UNPAID ? "An account without a paid plan" : dk.busy ? "Asking the service\u2026" : "The account couldn't be looked at yet",
-           dk.st == DK_GOOD ? "Debrid is on" : bad ? "Debrid stays off" : "It's asked again by itself");
+    snprintf(l, sizeof l, "%s \u00b7 %s", debrid_service(), dk.st == DK_GOOD ? p[0] ? p : "your account can be used" : dk.st == DK_REFUSED ? "the key isn't taken" : dk.st == DK_UNPAID ? "an account without a paid plan" : dk.busy ? "asking the service\u2026" : "the account couldn't be looked at yet");
   }
-  { unsigned c; const char *no = debrid_label(&c); if (no) key_label(x + w - 14 - key_label_w(no), y + 16, no, c); }
-  dw.sel = touch_mode ? -1 : *at;
-  const float bw = (w - 10) / 2, by = y + 134;
-  const unsigned dark = RGBA(16, 10, 14, 255);
-  if (dw_btn(0, x, by, bw, "key", n ? "Change the key" : "Enter the key", !debrid_usable(), debrid_usable() ? TEXT : dark)) act = 0;
+  text_fit(x + 14, y + 16, n ? bad ? DK_RED : dk.st == DK_GOOD ? DK_GREEN : TEXT : TEXT, 14, l, (int)w - 28);
+  if (n) snprintf(l, sizeof l, "Key ending in \u2026%s", key + (n > 4 ? n - 4 : 0)); else snprintf(l, sizeof l, "or from real-debrid.com/apitoken");
+  text_fit(x + 14, y + 37, DIM, 14, l, (int)w - 28);
+  dw.sel = touch_mode || lit < 0 ? -1 : lit;
+  const float bw = (w - 10) / 2, by = y + 52;
+  const int first = !debrid_usable();
+  if (dw_btn(0, x, by, bw, "key", n ? "Change the key" : "Enter the key", first, first ? RGBA(16, 10, 14, 255) : TEXT)) act = 0;
   if (dw_btn(1, x + bw + 10, by, bw, "phone", n ? "From a phone" : "Send it from a phone", 0, TEXT)) act = 1;
   dw.sel = was;
-  if (win_up <= 0.5f) return;
-  in.pressed |= stick_dirs();
-  const unsigned way = in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
-  if (way && *at < 0) { if (way & SCE_CTRL_DOWN) sfx_bump(); else { *at = way & SCE_CTRL_RIGHT ? 1 : 0; sfx(SFX_TICK); } }
-  else if (way & SCE_CTRL_DOWN) { *at = -1; sfx(SFX_TICK); }
-  else if (way & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int to = way & SCE_CTRL_RIGHT ? 1 : 0; if (to != *at) { *at = to; sfx(SFX_TICK); } else sfx_bump(); }
-  else if (way) sfx_bump();
-  if (*at >= 0 && (in.pressed & SCE_CTRL_CROSS)) act = *at;
-  in.pressed &= ~way;
-  if (act < 0) return;
-  in.tap = 0; in.pressed = 0; *at = -1; // (back with a key, ✕ is the window's own again: on to the next step)
-  if (!act) debrid_key_ask(); else debrid_phone();
+  return act;
 }
