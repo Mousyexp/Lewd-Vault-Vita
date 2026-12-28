@@ -704,10 +704,11 @@ static vita2d_texture *banner_tex(int w, int h) {
   if (e) { vita2d_texture *t = e->t; e->t = NULL; e->st = 0; return t; }
   return tex_raw(w, h);
 }
-static void banners_ready(void) { // (from the Browser, nothing going on there: one at a time, unless the page has some)
+static int banners_ready(void) { // (from the Browser, nothing going on there: one at a time, unless the page has some. 1: they're there)
   int has = 0;
   for (int k = 0; k < EPICS; k++) has += epics[k].t != NULL;
-  for (int k = 0; k < COUNT(ep_spare) && has < COUNT(ep_spare); k++, has++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return; }
+  for (int k = 0; k < COUNT(ep_spare) && has < COUNT(ep_spare); k++, has++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return 0; }
+  return 1;
 }
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
 static EPic *epic(const char *url, int size, int made, int ask) {

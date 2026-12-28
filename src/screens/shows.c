@@ -15,6 +15,7 @@ static pthread_cond_t shcv = PTHREAD_COND_INITIALIZER;
 static Show *shows[SHOWS_MAX];
 static volatile int nshows, shows_read, shows_on; // (shows_read: what was kept is in)
 static volatile int cat_due = 1;                  // (the catalogue's to be looked at)
+static volatile int shows_open;                   // (Episodes has been opened: before that its threads only read what's kept on the card, nobody goes online)
 static volatile int shows_ver;                    // (one more with each answer, once it's there: the cards look again)
 static void shows_news(void) { flag_set(shows_ver, shows_ver + 1); pthread_cond_broadcast(&shcv); } // (shmx held)
 static volatile int pics_on, pics_due = 1; // (the pictures' own thread: 1 there is one, -1 there's none to be had; the sites' lists are to be looked at)
@@ -41,7 +42,7 @@ static void shows_wake(int anew) { // (the page is back on screen: those that co
   due = 0;
   for (int k = 0; k < nshows; k++) if (shows[k]->state == 3) { shows[k]->tries = 0; shows[k]->state = 0; }
   for (int k = 0; k < nshows; k++) { shows[k]->bad = 0; if (shows[k]->pst == 2 && !shows[k]->pday) { shows[k]->ptries = 0; shows[k]->pst = 0; } } // (its pictures too)
-  cat_due = pics_due = 1;
+  cat_due = pics_due = shows_open = 1;
   pthread_cond_broadcast(&shcv);
   pthread_mutex_unlock(&shmx);
 }
@@ -224,7 +225,10 @@ static void *pics_main(void *arg) {
   LvHttp *h = lv_http_new();
   if (!h) { pics_on = -1; return NULL; }
   for (int l = 0; l < PL_N; l++) pics_list(h, l, 0);
-  if (!pic_list[PL_HSTREAM].text) pics_list(h, PL_HSTREAM, 1); // (the first time: before anything's looked for in it)
+  pthread_mutex_lock(&shmx);
+  while (worker_run && !shows_open) pthread_cond_wait(&shcv, &shmx);
+  pthread_mutex_unlock(&shmx);
+  if (worker_run && !pic_list[PL_HSTREAM].text) pics_list(h, PL_HSTREAM, 1); // (the first time: before anything's looked for in it)
   int fresh_n = 0;
   while (worker_run) {
     int k;
@@ -373,7 +377,7 @@ static void cat_look(LvHttp *h) {
     else free(t);
   }
   read = 1;
-  if (cat_state == 1 && abs(today - cat_day) < 7) return;
+  if (!flag_get(shows_open) || (cat_state == 1 && abs(today - cat_day) < 7)) return;
   uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
   char u[200], *p = NULL; int n = 0;
   snprintf(u, sizeof u, "%s/", LV_HDB);
@@ -464,7 +468,7 @@ static void *shows_main(void *arg) {
   if (h) lv_http_free(h);
   return NULL;
 }
-static void shows_start(void) { // (each frame of the page: nothing, once they're there)
+static void shows_start(void) { // (from the Browser as nothing goes on there; then each frame of the page: nothing, once they're there)
   static Threads th = {.what = shows_main, .kb = 256, .many = 1}, th_pics = {.what = pics_main, .kb = 256, .many = 1};
   if (!shows_on) { shows_on = pics_on = 1; threads_begin(&th); threads_begin(&th_pics); }
   if (shows_on > 0 && threads_none(&th)) { shows_on = -1; cat_state = 2; } // (no thread to be had: no page)

@@ -202,6 +202,14 @@ static void cm_start(void) {
   else if (threads_none(&cm_ani)) cm_threads = 0; // (tried again at the next look)
   else if (threads_none(&cm_sites)) cm_threads = 1;
 }
+// (from the Browser, nothing going on there: Episodes' threads, then Comics', begun, and what the card keeps for them read. Opened
+//  for the first time, the page had all of that to do in its first two screens. Nobody goes online until it's opened)
+static void pages_ready(void) {
+  static int done;
+  if (done == 0) shows_start();
+  if (done == 1) cm_start();
+  if (done < 2) done++;
+}
 static int cm_ask(int kind, int code, int page, unsigned word, const char *words) { // (1: it's on its way)
   if (!cm_threads || !lock_now(&cgmx)) return 0;
   if (ncjobs == COUNT(cjobs)) { // (the oldest goes: it's asked for again when it's looked at)
