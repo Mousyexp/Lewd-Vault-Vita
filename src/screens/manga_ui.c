@@ -73,6 +73,7 @@ static volatile int nmdone;
 static const NetPics mg_pics;
 static int mg_on_kind; // (what kind of job is being done; under mgmx, as the two lists)
 static volatile int mg_off; // (that one isn't wanted any more: it stops at once, and the next begins)
+static int mg_shown; // (a page of what's being read has been there)
 static int mg_seq; // (a new one for each chapter opened: a page still on its way from the last isn't taken for this one's)
 
 static int mg_is_cover(int kind) { return kind == MJ_COVER || kind == MJ_BIGCOVER || kind == MJ_PCOVER || kind == MJ_LOW; }
@@ -312,6 +313,7 @@ static void *mg_main(void *arg) {
         }
         else d.n = -1;
         if (d.n == -2) { d.n = -1; err = "Not shown here: tagged as something never shown"; }
+        if (d.n > 0 && LV_MSRC[j.src].kind == MK_HWEBTOON) d.n = mg_strips(&d.urls, d.n, &mg_off);
         if (d.n < 0) snprintf(d.err, sizeof d.err, "%s", err && err[0] ? err : "The pages couldn't be read");
         else if (LV_MSRC[j.src].family == MF_GALLERY) lv_ms_small_end((char *)b, d.err, 8); // (how its small pictures' addresses end)
         break;
@@ -559,6 +561,7 @@ static void *msave_main(void *arg) {
       if (!ms_get(h, url, &b, &n)) break;
       j->n = j->src == MS_MANGADEX ? lv_md_parse_pages((char *)b, n, &j->urls) : LV_MSRC[j->src].family == MF_HHAND ? lv_hh_parse_images((char *)b, n, &j->urls) : lv_ms_parse_pages(j->src, (char *)b, &j->urls);
     }
+    if (j->n > 0 && LV_MSRC[j->src].kind == MK_HWEBTOON) j->n = mg_strips(&j->urls, j->n, NULL);
     free(b);
     msave_series_at = c + 1;
     if (j->n <= 0) { j->n = 0; j->urls = NULL; continue; }
@@ -948,7 +951,7 @@ static void mg_free_pages(int on) { // (on: into another one, whose files may be
   mg.pages = NULL;
   free(mg.pinfo); mg.pinfo = NULL;
   mg.npages = 0; mg.small[0] = mg.list_url[0] = 0;
-  mg.tall = 0;
+  mg.tall = 0; mg_shown = 0;
   memset(mg_bad, 0, sizeof mg_bad);
   mg_drop_pages();
   mg_low_drop();
@@ -968,7 +971,7 @@ static unsigned cb_key;              // (opened from the Comics page: what its c
 static int mg_stub;                  // (gone on with where it was left: only that chapter's known yet, all of them are asked for once its pages are here)
 static int mg_play_pending;          // (to be read as soon as its chapters are here)
 static int rd_over;                  // (the page the reader was opened straight from: it's behind it while the cover's on its way out)
-static void draw_comic(void); static void cb_tick(void); static vita2d_texture *cb_small(void);
+static void draw_comic(void); static void cb_tick(void); static const char *cb_hop(void); static void cb_hop_anew(void); static vita2d_texture *cb_small(void);
 static uintptr_t book_key(void) { return cb_key ? cb_key : addr_key(mg.books[mg.book].id); }
 static void mg_book_begin(int k) {
   mg.book = k; mg_book_at = now_at(); mg_from_cont = mg_stub = mg_play_pending = rd_over = 0;
@@ -1212,6 +1215,7 @@ static void mg_page_come(PgDone *d) {
     else if (here) {
       const float tall = mg.pinfo[w->page].tall = (float)d->px.h / d->px.w;
       if (tall > 0.9f) mg.tall = tall;
+      mg_shown = 1;
       mg.pinfo[w->page].w = d->own < 32767 ? d->own : 32767;
       if (bad >= 0) mg_bad[bad].tries = 0;
     }
@@ -1996,16 +2000,16 @@ static void draw_book(void) {
   #undef BK_IN
 }
 // ---------- the reader ----------
+// (no sounds as its pages go by: they came at each page's edge while it was scrolled, as if something had been pressed)
 static void mg_turn(int d) {
   int np = mg.page + d;
   if (np < 0 || (np >= mg.npages && np >= mg.pages_total)) {
     // past the ends: the chapter before or after (MangaDex)
-    if (mg_chapters(mg.src) && np >= mg.npages && mg.chapter + 1 < mg.nch) { sfx(SFX_MORE); mg_read(mg.chapter + 1); }
-    else if (mg_chapters(mg.src) && np < 0 && mg.chapter > 0) { sfx(SFX_MORE); mg_read(mg.chapter - 1); }
+    if (mg_chapters(mg.src) && np >= mg.npages && mg.chapter + 1 < mg.nch) mg_read(mg.chapter + 1);
+    else if (mg_chapters(mg.src) && np < 0 && mg.chapter > 0) mg_read(mg.chapter - 1);
     return;
   }
   if (np >= mg.npages) return; // (still coming)
-  sfx(SFX_TICK);
   mg.page = np; mg_front = 0; mg_dir = d < 0 ? -1 : 1;
   mg_replace();
   fine_drop(&vfine);
@@ -2083,6 +2087,7 @@ static void draw_reader(void) {
   // (E-Hentai: the next gallery page of picture pages, before they run out)
   static unsigned gal_no; // (it couldn't be had: not asked for again at once)
   if (mg.npages && mg.err[0]) { gal_no = now_at(); mg.err[0] = 0; }
+  const char *hop = cb_on ? cb_hop() : NULL; // (it can't be read here: the next source that has it)
   if (gal_no && frame_no - gal_no > 600) gal_no = 0;
   if (mg.src == MS_EHENTAI && !gal_no && !mg.pages_loading && mg.npages && mg.npages < mg.pages_total && mg.page + 10 >= mg.npages) {
     char url[600];
@@ -2115,7 +2120,7 @@ static void draw_reader(void) {
   else snprintf(sl, sizeof sl, "Save %s  □", mg_chapters(mg.src) ? "chapter" : "gallery");
   int sbw = text_w(15, sl) + 48;
   src.room = sbw + 12;
-  if (!mg.npages && mg.err[0]) {
+  if (hop || (!mg.npages && mg.err[0])) {
     vita2d_texture *c = mg_rd_front(mg.page);
     rfly.phase = FLY_NONE;
     vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, 255));
@@ -2126,9 +2131,10 @@ static void draw_reader(void) {
       glide(&rd.dim, 1.25f, 0.1f, 0.004f);
       rd_front(c, &p);
     }
-    text_center(W / 2, H / 2 - 20, ACC2, 16, mg.err);
+    if (hop) { spinner(W / 2, H / 2 - 62, 18); text_center(W / 2, H / 2 - 16, TEXT, 18, "Trying another source"); text_center(W / 2, H / 2 + 12, DIM, 15, hop); }
+    else text_center(W / 2, H / 2 - 20, ACC2, 16, mg.err);
     { GROUP(0, 0, sink(key_of(35, 0, 0), touch_on(8, 4, 56, 52)), 34, 30, 1); rrect(12, 10, 44, 40, 20, RGBA(255, 255, 255, 26)); icon("back", 34, 30, TEXT); }
-    if (again_button(W / 2, H / 2 + 4, 1)) mg_read(mg.chapter);
+    if (!hop && again_button(W / 2, H / 2 + 4, 1)) { if (cb_on) cb_hop_anew(); mg_read(mg.chapter); }
     else if (hit(8, 4, 56, 52) || (in.pressed & SCE_CTRL_CIRCLE)) { sfx(SFX_BACK); mg_rd_close(); }
     return;
   }

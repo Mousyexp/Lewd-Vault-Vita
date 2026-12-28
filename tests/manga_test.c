@@ -114,6 +114,19 @@ int main(void) {
     free(t);
   }
   // a webtoon's strip with its size: bands about a page's shape; a plain page stays one
+  { // strips whose page doesn't say how big they are: cut once it's known; and pages in Manga18fx's newer folder
+    const char *pg = "<img src=\"https://img01.manga18fx.com/online/3905/148/1-9.jpg\"><img src=\"https://img01.manga18fx.com/chapters/3/2.jpg\"><img src=\"https://img01.manga18fx.com/x/3.jpg\">";
+    char **u = NULL, base[700];
+    int n = lv_ms_parse_pages(MS_MANGA18FX, pg, &u), k, rows, total;
+    CHECK(n == 2 && strstr(u[0], "/online/"), "the newer folder: %d", n);
+    const int size[2][2] = {{1440, 10000}, {0, 0}};
+    n = lv_strips_cut(&u, n, size);
+    CHECK(n == 6 && lv_band_of(u[4], base, sizeof base, &k, &rows, &total) && k == 4 && rows == 2000 && total == 10000 && !strcmp(base, "https://img01.manga18fx.com/online/3905/148/1-9.jpg"), "cut: %d", n);
+    CHECK(!strchr(u[5], '#'), "one whose size isn't known");
+    const int none[6][2] = {{0}};
+    CHECK(lv_strips_cut(&u, n, none) == 6, "cut twice"); // (cut already: as they are)
+    lv_strings_free(u, n);
+  }
   {
     char **u = NULL;
     const char *st = "<img src=\"/assets/images/chapters/x/chapter-1/0001.webp\" width=\"700\" height=\"900\">"

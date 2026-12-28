@@ -345,10 +345,8 @@ static void rd_turn(ComicSrc *s, int dir, float vel) {
   if (s->cur == was && !other) { // (there's none that way: a nudge)
     m->scr = NULL;
     if (!by_hand && cfg.canim != 3) m->go.v = way * -11;
-    sfx_bump();
     return;
   }
-  if (!s->part) sfx(SFX_TICK); // (one with chapters has its own)
   rd.was.zoom = rd.zoom; rd.was.x = rd.pan_x; rd.was.y = rd.pan_y;
   rd.soft_at = 0;
   if (cfg.canim == 3) page_rest(m); // (none wanted)

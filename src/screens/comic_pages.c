@@ -98,6 +98,46 @@ static int mg_fetch_band(LvHttp *h, const char *url, int k, int rows, int total,
   pthread_mutex_unlock(&strip_cut_mx);
   return strip_copy(url, k, b, n) > 0;
 }
+// ----- strips whose page doesn't say how big they are: the first few kilobytes of each say it, four at a time. So they're
+//       cut too: a strip of 1440 x 10000 as one page was too small to read, or more than the memory has -----
+typedef struct { uint8_t b[6144]; size_t n; } Head;
+static int head_begins(void *u, int64_t at, int64_t all, int part, const char *url) { (void)u; (void)all; (void)part; (void)url; return at == 0; }
+static int head_comes(void *u, const uint8_t *b, size_t n) {
+  Head *h = u;
+  const size_t room = sizeof h->b - h->n, k = n < room ? n : room;
+  memcpy(h->b + h->n, b, k); h->n += k;
+  return n <= room; // (more than was asked for: the site sends whole files only, that's enough of it)
+}
+static int mg_strips(char ***urls, int n, volatile int *off) { // (how many pages there are then)
+  enum { AT_ONCE = 4, MOST = 400 };
+  for (int k = 0; k < n; k++) if (strchr((*urls)[k], '#')) return n; // (it said so)
+  if (n < 1 || n > MOST) return n;
+  int (*size)[2] = calloc((size_t)n, sizeof *size), at[AT_ONCE], next = 0, out = 0;
+  Head *h = calloc(AT_ONCE, sizeof *h);
+  LvMany *m = size && h ? lv_many_new(AT_ONCE) : NULL;
+  LvFlow f[AT_ONCE];
+  for (int i = 0; i < AT_ONCE; i++) at[i] = -1;
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  while (m && worker_run && !(off && *off) && (next < n || out) && sceKernelGetProcessTimeWide() - t0 < 8000000) {
+    for (int i = 0; i < AT_ONCE && next < n; i++) {
+      if (at[i] >= 0 || !lv_many_room(m)) continue;
+      h[i].n = 0; f[i] = (LvFlow){head_begins, head_comes, &h[i], NULL};
+      if (lv_many_flow(m, (*urls)[next], NULL, 0, sizeof h->b, &f[i], NULL, &h[i])) { at[i] = next; out++; }
+      next++;
+    }
+    LvGot g;
+    if (!lv_many_next(m, 50, &g)) continue;
+    const int i = (int)((Head *)g.tag - h);
+    free(g.b);
+    if (at[i] < 0) continue;
+    if (!lv_image_size(h[i].b, h[i].n, &size[at[i]][0], &size[at[i]][1])) size[at[i]][0] = size[at[i]][1] = 0;
+    at[i] = -1; out--;
+  }
+  lv_many_free(m);
+  if (m) n = lv_strips_cut(urls, n, (const int (*)[2])size);
+  free(h); free(size);
+  return n;
+}
 
 // A page's file, here and now. E-Hentai: the picture page first, for the picture's address; a picture server
 // that doesn't answer: the page again, asking for another server (its "reload"), twice at most.

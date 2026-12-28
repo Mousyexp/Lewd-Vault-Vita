@@ -777,9 +777,69 @@ static void cb_read(int c, int page) { // (a chapter, or one of the books, from 
   if (!a || c < 0 || c >= cb_n()) { sfx_bump(); return; }
   cb.picked = 1; cb.play = cb.off = 0;
   mg.ch_sel = c;
+  cb_hop_anew();
   if (a->n) cb_book(cb.gal ? c : 0); // (gone on with before it was looked for: it's there already)
   mg_resume_page = page > 0 ? page : -1;
   mg_read(cb.gal ? 0 : c);
+}
+// ----- it can't be read on that source (its list of pages, or the page it opens at): the same chapter on the next one that
+//       has it, in the order they're asked in, without leaving the reader -----
+static struct { uint64_t tried; float no, part; int on, wait; unsigned since; char say[160]; } cbh; // (tried: a bit each. part: how far in it was. wait: whose answer is waited for)
+static void cb_hop_anew(void) { memset(&cbh, 0, sizeof cbh); cbh.wait = -1; }
+static int cb_hop_lost(void) {
+  if (!mg.npages) return mg.err[0] != 0;
+  if (mg_resume_page >= 0) return 0;
+  const int bad = mg_bad_of(mg.page);
+  if (bad < 0 || mg_bad[bad].tries < 2 || mg_shown) return 0; // (some of it has been shown: only that page is missing)
+  return !mg_rd_full(mg.page);
+}
+static const char *cb_hop(void) { // (what's to be said while it looks; NULL: nothing's wrong, or there's no other)
+  if (mg.npages && mg_shown) { if (cbh.tried) cb_hop_anew(); return NULL; } // (it's read)
+  if (mg.npages && cbh.part > 0 && mg_resume_page < 0) { mg_resume_page = (int)(cbh.part * mg.npages); cbh.part = 0; } // (about where it was: another site cuts it up its own way)
+  if (cb.src < 0 || msave_from_book || mg_offline_pending || (!cbh.on && !cb_hop_lost())) return NULL;
+  if (!cbh.on) {
+    if (!online_now()) return NULL;
+    if (!cbh.tried) {
+      cbh.no = !cb.gal && mg.ch && mg.chapter < mg.nch ? lv_chapter_no(mg.ch[mg.chapter].label) : -1;
+      cbh.part = mg.npages > 1 ? (float)mg.page / mg.npages : cb.total > 1 && cb.page > 0 ? (float)cb.page / cb.total : 0;
+    }
+    cbh.on = 1; cbh.wait = -1;
+    cbh.tried |= 1ull << cb.src;
+  }
+  int o[ES_MAX];
+  const int n = cb_order(o);
+  for (int k = 0; k < n; k++) {
+    const int id = o[k];
+    CmAt *a = cb_at(id);
+    if (cbh.tried >> id & 1 || (!es_tab[id].on && !cm_has(a, id))) continue;
+    if (cbh.wait != id) { cbh.wait = id; cbh.since = now_at(); }
+    if (a->st == FS_NOT) cb_ask_at(id);
+    if ((a->st == FS_NOT || a->st == FS_ASKED) && now_at() - cbh.since < 480) {
+      snprintf(cbh.say, sizeof cbh.say, "%s couldn't open it. Looking on %s", es_tab[cb.src].name, es_tab[id].name);
+      return cbh.say;
+    }
+    cbh.tried |= 1ull << id;
+    if (!cm_has(a, id)) continue;
+    int c = -1;
+    if (mg_chapters(es_msrc(id))) {
+      for (int i = 0; i < a->nch && c < 0; i++) if (cbh.no >= 0 && lv_chapter_no(a->ch[i].label) == cbh.no) c = i;
+      if (c < 0 && (a->nch == 1 || (cbh.no < 0 && cb.eps < 2))) c = 0; // (one that's only one chapter long)
+    } else if (cbh.no <= 1 && (cbh.no < 0 || cb.eps < 2)) c = 0;
+    if (c < 0) continue;
+    const int was = cb.src;
+    cb_show(id);
+    if (cb.src != id) continue; // (no memory for its chapters)
+    cbh.on = 0; cbh.wait = -1;
+    const typeof(cbh) kept = cbh;
+    cb_read(c, 0);
+    cbh = kept;
+    snprintf(cbh.say, sizeof cbh.say, "%s couldn't open it: on %s now", es_tab[was].name, es_tab[id].name);
+    say(cbh.say);
+    return NULL;
+  }
+  cbh.on = 0; cbh.wait = -1; // (none of the others has it: what went wrong is said, and Try again starts over)
+  if (!mg.err[0] && !mg.npages) snprintf(mg.err, sizeof mg.err, "The pages couldn't be read");
+  return NULL;
 }
 static void cb_keep(int c, int all) { // (chapter c, or all of them, into the vault)
   if (msave_on) { sfx_nope(); say("Something's being saved already"); return; }

@@ -324,7 +324,7 @@ const LvMSrc LV_MSRC[MS_N] = {
   {"FreeAdultComix", "freeadultcomix", "Short adult comics", MF_SERIES, MK_SHORT, "https://freeadultcomix.com", "/page/%d/", "/page/%d/?s=%s", "*", NULL, "/wp-content/uploads/", 1},
   {"HentaiRox", "hentairox", "Hentai manga and doujinshi", MF_GALLERY, MK_HMANGA, "https://hentairox.com", "/?page=%d", "/search/?q=%s&page=%d", "/gallery/"},
   {"HentaiManga", "hentaimanga", "Hentai manga, in chapters", MF_SERIES, MK_HMANGA, "https://hentaimanga.me", NULL, "/manga/?q=%s", "/manga/", NULL, "/assets/images/chapters/", 0, 0, 0, 1},
-  {"Manga18fx", "manga18fx", "Adult webtoons, some raw (Korean)", MF_SERIES, MK_HWEBTOON, "https://manga18fx.com", "/page/%d", "/search?q=%s&page=%d", "/manga/", NULL, "/chapters/|/uploads/"},
+  {"Manga18fx", "manga18fx", "Adult webtoons, some raw (Korean)", MF_SERIES, MK_HWEBTOON, "https://manga18fx.com", "/page/%d", "/search?q=%s&page=%d", "/manga/", NULL, "/chapters/|/uploads/|/online/"},
   {"ManhwaDen", "manhwaden", "Adult manhwa", MF_SERIES, MK_HWEBTOON, "https://www.manhwaden.com", "/page/%d/", "/page/%d/?s=%s&post_type=wp-manga", "/manga/", NULL, "-Chapter-|/WP-manga/data/|/manga_", 0, 1},
   {"ComicPorn", "comicporn", "Hentai manga and doujinshi", MF_GALLERY, MK_HMANGA, "https://comicporn.xxx", "/?page=%d", "/search/?key=%s&page=%d", "/gallery/"},
 };
@@ -697,6 +697,16 @@ static int path_in(const char *a, const char *list) {
   }
   return 0;
 }
+static void urls_strip(Urls *u, const char *url, int iw, int ih) { // (one picture: a page, or a strip's bands)
+  int nb = 1, rows = 0;
+  if (iw > 0 && ih > iw * 2.5f && ih < 1000000) { nb = (int)((ih + iw * 1.5f - 1) / (iw * 1.5f)); if (nb > 400) nb = 400; rows = (ih + nb - 1) / nb; }
+  for (int k = 0; k < nb; k++) {
+    char one[760];
+    if (rows) snprintf(one, sizeof one, "%s#lvband=%d,%d,%d", url, k, rows, ih);
+    else snprintf(one, sizeof one, "%s", url);
+    urls_add(u, one);
+  }
+}
 int lv_ms_parse_pages(int src, const char *html, char ***urls) {
   *urls = NULL;
   if (src < 0 || src >= MS_N || !html || !LV_MSRC[src].base || !LV_MSRC[src].item) return 0;
@@ -724,16 +734,19 @@ int lv_ms_parse_pages(int src, const char *html, char ***urls) {
     char ws[16] = "", hs[16] = "";
     attr(p, "width", ws, sizeof ws);
     attr(p, "height", hs, sizeof hs);
-    int iw = atoi(ws), ih = atoi(hs), nb = 1, rows = 0;
-    if (iw > 0 && ih > iw * 2.5f && ih < 1000000) { nb = (int)((ih + iw * 1.5f - 1) / (iw * 1.5f)); if (nb > 400) nb = 400; rows = (ih + nb - 1) / nb; }
-    for (int k = 0; k < nb; k++) {
-      char one[760];
-      if (rows) snprintf(one, sizeof one, "%s#lvband=%d,%d,%d", full, k, rows, ih);
-      else snprintf(one, sizeof one, "%s", full);
-      urls_add(&u, one);
-    }
+    urls_strip(&u, full, atoi(ws), atoi(hs));
   }
   return urls_give(&u, urls, -1);
+}
+int lv_strips_cut(char ***urls, int n, const int (*size)[2]) {
+  Urls u = {0};
+  char **now = NULL;
+  for (int k = 0; k < n; k++) urls_strip(&u, (*urls)[k], strchr((*urls)[k], '#') ? 0 : size[k][0], size[k][1]);
+  const int m = urls_give(&u, &now, -1);
+  if (m < n) { if (m > 0) lv_strings_free(now, m); return n; } // (no memory: as they were)
+  lv_strings_free(*urls, n);
+  *urls = now;
+  return m;
 }
 
 int lv_hh_parse_list(const char *json, size_t n, LvBook *out, int cap) {

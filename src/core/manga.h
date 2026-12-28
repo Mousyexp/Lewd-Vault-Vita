@@ -92,3 +92,6 @@ void lv_strings_free(char **s, int n);
 // band k, of <rows> rows of the <total> the page said it has. Returns 1 and fills them (base: the
 // address without it), 0 for a plain address.
 int lv_band_of(const char *url, char *base, size_t cap, int *k, int *rows, int *total);
+// The same for strips whose page didn't say how big they are, once it's known: size[k] is picture k's width and
+// height (0, 0: not known, it stays one page). *urls becomes the longer list; how many there are now (n: as they were).
+int lv_strips_cut(char ***urls, int n, const int (*size)[2]);

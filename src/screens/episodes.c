@@ -38,7 +38,7 @@ typedef struct {
   int code, n, l[ER_SHOW], more, wait; // (code: the section it's of; SEC_HOME: what's being watched. l: shows, or places in watch; more: there's a last tile, the whole section; wait: it's on its way still)
   int col, free_x; float x, vx;  // (the chosen one; how far along)
   Spring xs, room, lift[ER_SHOW];
-  Spring off; float from;        // (its heading, on its way from where it was: as the cards go)
+  Spring off; float from; unsigned off_at; // (its heading, on its way from where it was: as the cards go; since when)
 } ERow;
 typedef struct {
   const int comics; const char *const f_src, *const f_hid, *const f_fav, *const kind; // (its files on the card, all in DATA; what the key of one that's hidden begins with)
@@ -937,6 +937,7 @@ static int feat_home(int k) { // (the newest, then the popular ones, each day fr
 }
 static int feat_sec(int k) { return k < nep_grid ? ep_grid[k] : -1; }
 static float er_h(const ERow *r, float room);
+static float ep_rows_y(void);
 static void ep_build(void) {
   static ERow was[ER_MAX];
   static float wy[ER_MAX]; { float y = 0; for (int r = 0; r < nep_rows; r++) { wy[r] = y + ep_rows[r].from * ep_rows[r].off.x; y += er_h(&ep_rows[r], ep_rows[r].room.x); } }
@@ -991,12 +992,20 @@ static void ep_build(void) {
       nep_rows++;
     }
     ep_row = 0;
-    float y = 0;
+    float y = 0, by = 0;
+    if (ep_free && nwas) { // (scrolled by hand: what's in sight stays where it is when rows come in over it)
+      const float top = ep_y - ep_rows_y();
+      int o = 0, n = -1;
+      while (o + 1 < nwas && wy[o] + er_h(&was[o], was[o].room.x) < top) o++;
+      for (float a = 0; n < nep_rows - 1 && by == 0;) { n++; if (ep_rows[n].code == was[o].code) { by = a - wy[o]; break; } a += er_h(&ep_rows[n], ep_rows[n].room.x); }
+      if (top < 0) by = 0;
+      ep_y = fmaxf(0, ep_y + by);
+    }
     for (int r = 0; r < nep_rows; r++) {
       if (ep_rows[r].code == wk) ep_row = r;
       int o = -1;
       for (int w = 0; w < nwas; w++) if (was[w].code == ep_rows[r].code) o = w;
-      ep_rows[r].from = o >= 0 ? wy[o] - y : 40; ep_rows[r].off = (Spring){nwas > 0 && fabsf(ep_rows[r].from) > 0.5f, 0};
+      ep_rows[r].from = o >= 0 ? wy[o] + by - y : 40; ep_rows[r].off = (Spring){nwas > 0 && fabsf(ep_rows[r].from) > 0.5f, 0}; ep_rows[r].off_at = now_at();
       y += er_h(&ep_rows[r], ep_rows[r].room.x);
     }
   } else {
@@ -1141,6 +1150,14 @@ static void ep_ask(int what, int k) { ep_do.what = what; ep_do.k = k; }
 // ---------- a card: a poster; the chosen one opened into a wide one, with what can be done with it ----------
 static int ep_top(void) { return (int)(64 * (1 - chrome_hide)); } // (the header's foot: nothing above it is tapped)
 static int ep_tap(float x, float y, float w, float h) { return in.tap && in.tap_y > ep_top() && in.tap_y < H - BAR && hit((int)x, (int)y, (int)w, (int)h); }
+// (a comic's a book: the edges of its pages at its foot and its right side)
+static void ep_pages(float x, float y, float w, float h, float r, float a) {
+  if (!cp->comics || a <= 0) return;
+  rrect_round(x + 4, y + 4, w, h, r, RGBA(176, 168, 162, (int)(255 * a)));
+  rrect_round(x + 3, y + 3, w, h, r, RGBA(74, 68, 70, (int)(255 * a)));
+  rrect_round(x + 2, y + 2, w, h, r, RGBA(226, 219, 210, (int)(255 * a)));
+  rrect_round(x + 0.75f, y + 0.75f, w, h, r, RGBA(24, 18, 24, (int)(255 * a)));
+}
 static void ep_card(int k, float x, float y, float w, float h, float L, int chosen, float dim) {
   const LvCatShow *s = &cat_.l[k];
   char u[300];
@@ -1150,6 +1167,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   const float r = 10, full = wt ? cv_01(L * 1.6f) * epic_in(wd) : 0, lit = 1 - 0.55f * dim;
   round_exp = 2;
   if (L > 0.01f) { rrect_round(x - 3 * L, y + 8 * L, w + 6 * L, h, 16, RGBA(0, 0, 0, (int)(70 * cv_01(L)))); }
+  if (t) ep_pages(x, y, w, h, r, epic_in(p) * (1 - cv_01(L * 1.6f)) * lit);
   if (full < 1) {
     if (t) {
       const float in_ = epic_in(p);
@@ -1205,6 +1223,7 @@ static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
   const float full = gt ? cv_01(L * 1.5f) * epic_in(g) : 0, a = cv_part(L, 0.4f, 1);
   round_exp = 2;
   rrect_round(x - 3 * L, y + 8 * L, w + 6 * L, h, 16, RGBA(0, 0, 0, (int)(110 * cv_01(L))));
+  if (t) ep_pages(x, y, w, h, 10, epic_in(p));
   if (full < 1) {
     if (t) { const int c = (int)(255 * (1 - 0.35f * cv_01(L))); draw_cover_round(t, x, y, w, h, 10, RGBA(c, c, c, (int)(255 * epic_in(p)))); }
     else if (p && p->st != 3) skeleton(x, y, w, h, 10);
@@ -1290,14 +1309,40 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   if (t) draw_cover_round(t, x, y, cw, ch, 18, RGBA(255, 255, 255, (int)(255 * epic_in(e))));
   round_exp = 3.5f;
   char l[96];
+  enum { CO_W = 92, CO_H = 138 }; // (a comic's cover, whole and sharp, on what's made of it)
+  const float tx = cp->comics ? x + 10 + CO_W + 16 : x + 18, tw = x + cw - 18 - tx;
+  if (cp->comics) {
+    char u[300];
+    const int s = cat_slug(slug);
+    const LvCatShow own = {.poster = (char *)ew_poster(w)};
+    ep_poster(s >= 0 ? &cat_.l[s] : &own, EP_POSTER, u, sizeof u);
+    EPic *p = epic(u, EP_POSTER, 0, on ? 2 : 1);
+    vita2d_texture *c = epic_tex(p);
+    const float px = x + 10, py = y + 10;
+    round_exp = 2;
+    rrect_round(x, y, cw, ch, 18, RGBA(8, 6, 10, 120));
+    rrect_round(px - 2, py + 4, CO_W + 4, CO_H, 11, RGBA(0, 0, 0, 90));
+    if (!c || epic_in(p) < 1) skeleton(px, py, CO_W, CO_H, 10);
+    if (c) draw_cover_round(c, px, py, CO_W, CO_H, 10, RGBA(255, 255, 255, (int)(255 * epic_in(p))));
+    round_exp = 3.5f;
+  }
   if (!cp->comics && watch[w].eps <= 1 && watch[w].dur > watch[w].secs) left_words(watch[w].secs, watch[w].dur, l, sizeof l); // (the only one there is)
   else ew_words(w, l, sizeof l);
-  text_fit(x + 18, y + ch - 39, TEXT, 14, l, (int)cw - 36);
-  bold(x + 18, y + ch - 16, TEXT, 19, ew_title(w), (int)cw - 36);
+  if (cp->comics) { // (its name in two lines, if it needs them, over how far it's been read)
+    const char *nm = ew_title(w);
+    short b[2]; char one[160];
+    const int n = in_lines(TITLE, nm, 18, (int)tw, 2, b);
+    text_fit(tx, y + ch - 20, DIM, 14, l, (int)tw);
+    if (n == 2) { snprintf(one, sizeof one, "%.*s", b[0], nm); bold(tx, y + ch - 68, TEXT, 18, one, (int)tw); bold(tx, y + ch - 45, TEXT, 18, nm + b[0] + 1, (int)tw); }
+    else bold(tx, y + ch - 45, TEXT, 18, nm, (int)tw);
+  } else {
+    text_fit(tx, y + ch - 39, TEXT, 14, l, (int)tw);
+    bold(tx, y + ch - 16, TEXT, 19, ew_title(w), (int)tw);
+  }
   if (on) { ep_ring = (typeof(ep_ring)){x, y - 2 * L, cw, ch, 18, 1}; if (L > 0.3f && !touch_mode) white_play(x + cw - 34, y + 34, 18 * cv_01(L), 1); }
   ep_bar_to(key_of(PK(34), slug_key(slug) & 4095, 2), x + 18, y + ch + 14, cw - 36, ew_far(w));
   const int tapped = ep_tap(x, y, cw, ch);
-  if (cp->comics && !page_behind && (on || tapped)) { const float pw = floorf(ch * 2 / 3); ep_from = on_screen(x + (cw - pw) / 2, y, pw, ch); ep_from_at = drawn_no; } // (its cover comes out of the middle of it)
+  if (cp->comics && !page_behind && (on || tapped)) { ep_from = on_screen(x + 10, y + 10, CO_W, CO_H); ep_from_at = drawn_no; } // (its cover sets off from there)
   if (ep_held(x, y, cw, ch)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_ask(DO_WMENU, r->l[k]); }
   else if (tapped) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; in.tap = 0; ep_ask(DO_WATCH, r->l[k]); }
 }
@@ -1309,6 +1354,7 @@ static void er_draw(int ri, float y, int lock) {
   // its name, and a way to all of it
   const float lit = on_off(key_of(PK(29), 200 + r->code, 1), mine);
   const char *nm = sec_name(r->code);
+  if (r->off.x > 0 && now_at() - r->off_at > 30) r->off = (Spring){0, 0}; // (it was out of sight as the rows changed: scrolled to later, it's in its place)
   const float off = spring(&r->off, 0, 0.25f, 1, 0.0015f);
   GROUP(0, r->from * off, 1, 0, 0, r->from == 40 ? 1 - cv_01(off) : 1);
   const float he = section_head(ER_AT, y + 22, sec_icon(r->code), nm, -1);
