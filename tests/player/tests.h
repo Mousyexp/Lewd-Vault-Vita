@@ -1635,7 +1635,11 @@ static void t_why(void) { // (one that can't be played: why, and whether it neve
   char dir[200], cmd[1200], f[300];
   int ever = -1;
   snprintf(dir, sizeof dir, "/tmp/player-why-%d", (int)getpid());
-  snprintf(cmd, sizeof cmd, "mkdir %s && cd %s && head -c 200000 /dev/urandom > noise.mkv && cp noise.mkv noise.mp4 && : > empty.webm && sed 's#V_VP9#V_XP9#' '%s' > kind.mkv", dir, dir, media("four.mkv"));
+  // (the same noise each time: now and then /dev/urandom's held the start of a sound file, and FFmpeg opened it)
+  CHECK(!mkdir(dir, 0700), "no folder made");
+  snprintf(f, sizeof f, "%s/noise.mkv", dir);
+  { FILE *o = fopen(f, "wb"); uint32_t r = 2463534242u; for (int k = 0; o && k < 200000; k++) { r ^= r << 13; r ^= r >> 17; r ^= r << 5; fputc((int)(r >> 11 & 255), o); } if (o) fclose(o); }
+  snprintf(cmd, sizeof cmd, "cd %s && cp noise.mkv noise.mp4 && : > empty.webm && sed 's#V_VP9#V_XP9#' '%s' > kind.mkv", dir, media("four.mkv"));
   CHECK(!system(cmd), "no such files made");
   static const struct { const char *f, *why; int ever; } y[] = {{"noise.mkv", "damaged", 0}, {"noise.mp4", "damaged", 0}, {"empty.webm", "damaged", 0}, {"kind.mkv", "a kind the app doesn't know", 1}, {"none.mkv", "", 0}};
   for (int k = 0; k < 5; k++) {
