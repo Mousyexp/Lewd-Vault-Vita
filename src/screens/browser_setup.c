@@ -128,7 +128,7 @@ static int bs_fold(int id, float x, float y, float w, const char *ic, const char
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
   { // (the Browser's just come, for the first time or back from where a key was sent from a phone: once it's there and still, so
-    // it's that behind the window, blurred. Its way in has the copies of the screen the blur's made from)
+    // it's that behind the window, blurred, not the page before. An emulator that doesn't sync its surfaces shows no blur, or an old one)
     static unsigned seen, here_at, here_no;
     if (drawn_no - seen > 3) { here_at = now_at(); here_no = drawn_no; }
     seen = drawn_no;
