@@ -127,14 +127,13 @@ static int bs_fold(int id, float x, float y, float w, const char *ic, const char
 }
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
-  { // (back from another screen, where a key was sent from a phone: once the Browser's there again, so it's that behind the window)
-    static unsigned seen, back_at, back_no;
-    if (bs_open_at && drawn_no - seen > 3) { back_at = now_at(); back_no = drawn_no; }
+  { // (the Browser's just come, for the first time or back from where a key was sent from a phone: once it's there and still, so
+    // it's that behind the window, blurred. Its way in has the copies of the screen the blur's made from)
+    static unsigned seen, here_at, here_no;
+    if (drawn_no - seen > 3) { here_at = now_at(); here_no = drawn_no; }
     seen = drawn_no;
-    if (!bs_open_at) back_at = 0;
-    if (back_at && (run(back_at, 26) < 1 || drawn_no - back_no < 10)) { // (some pictures of it, too: the display's a few behind)
-      live(); return;
-    }
+    if (here_at && (run(here_at, 32) < 1 || drawn_no - here_no < 12)) { live(); in.pressed = 0; in.tap = 0; return; }
+    here_at = 0;
   }
   bs_start();
   bs_best();
@@ -163,7 +162,7 @@ static void draw_browser_setup(void) {
     if (hit(segx + s * tw5, segy, tw5, segh)) { bs_go(s); in.tap = 0; }
   }
   // the question
-  static const char *ask[BS_N] = {"Pick a picture site", "Pick a clips source", "Where to watch episodes", "Where to read comics", "Extras"};
+  static const char *ask[BS_N] = {"Pick a picture site", "Pick a clips source", "Where to watch episodes", "Where to read comics", "Anything else?"};
   static const char *sub[BS_N] = {"The one the Browser opens with. The others stay a tap away.", "The one the Clips tab opens with.", "What one source hasn't got is looked for on the others.", "What one source hasn't got is looked for on the others.", "Nothing here is needed, and all of it can be changed later."};
   // (from step to step, the way it's gone: the one before goes out as this one comes in)
   const float su = run(bs_step_at, 20), se = cv_out3(su);
@@ -206,7 +205,7 @@ static void draw_browser_setup(void) {
     const char *no = debrid_label(&c);
     if (u2 < 1) {
       GROUP((1 - in1) * from, -20 * u2, 1, 0, 0, in1 * (1 - u2));
-      if (bs_fold(2, px0, r0, pw, "key", "Debrid", "More episodes, with your own TorBox or Real-Debrid account", no ? "" : "On", no, no ? c : DK_GREEN, open == 1, bs_up == 0) && open != 2) { act = 0; in.tap = 0; }
+      if (bs_fold(2, px0, r0, pw, "key", "Debrid", "More episodes, with your own account", no ? "" : "On", no, no ? c : DK_GREEN, open == 1, bs_up == 0) && open != 2) { act = 0; in.tap = 0; }
     }
     if (u1 > 0) {
       GROUP(0, -14 * (1 - u1), 1, 0, 0, u1);

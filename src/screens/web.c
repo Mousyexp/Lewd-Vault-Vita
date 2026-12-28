@@ -3900,7 +3900,7 @@ static void draw_web(void) {
   PT("web_start");
   const int bs_live = !page_behind && bs_active();
   Input bs_in = in; // (the first start's window up: it has the input, the Browser none)
-  if (bs_live) in_none();
+  if (bs_live) { in_none(); ring_off = 1; }
   if (!page_behind) add_site_poll();
   saved_look();
   PT("saved_build");
@@ -3980,7 +3980,7 @@ static void draw_web(void) {
     if (in.touching) wglide.on = 0;
     {
       const int was = wsel;
-      wsel = hold_run(&whold, &wgrid, wsel, hold_push(), &wscroll, &wscroll_v, view_h, max_scroll, &wglide);
+      wsel = hold_run(&whold, &wgrid, wsel, bs_live || qm_open || own_open || pane_input ? 0 : hold_push(), &wscroll, &wscroll_v, view_h, max_scroll, &wglide);
       if (wsel != was) { sfx(SFX_TICK); chrome_lead(whold.dir, max_scroll); }
     }
     // (by a spring: held down, the D-pad moves the page on without a stop at every row)
@@ -4292,7 +4292,7 @@ static void draw_web(void) {
   else if (sheet == SH_SEARCH) draw_search_sheet();
   else if (sheet == SH_FIND) draw_find_sheet();
   if (wkey_ask && !ime_open) { wkey_ask = 0; ime_start(11, "API key", "", 0); }
-  if (bs_live) { in = bs_in; draw_browser_setup(); }
+  if (bs_live) { in = bs_in; ring_off = 0; draw_browser_setup(); }
 }
 
 // ---------- the full view's drawing ----------
