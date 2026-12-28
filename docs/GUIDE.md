@@ -732,7 +732,8 @@ takes longer than reading a small one. So the cards' copies don't lie in a file 
 screen's in a read or two, and the last ones read stay in memory (20 MB of it at most). Three threads decode them. With
 nothing left to do they go on with the screens before and after the one shown, three quarters of it the way the page
 is going (`src/app/ahead.c`: up to 36 MB, only while 40 MB more is free, given back when memory runs short or the
-Library's left), so a page scrolled or flung only copies them into their sheet. What the Library shows first is noted;
+Library's left), so a page scrolled or flung only copies them into their sheet: 3 ms of a frame at most for those in sight, and for the rows after
+them a millisecond, so that a row coming into view costs that frame nothing. What the Library shows first is noted;
 the next time the vault's opened those cards are decoded while its lists are read. With all of that done and the page
 still, the cards further down that have no copy yet get one. The first moment of each moving preview lies on the shelf as
 well, all of a page's come at once, and the rest of each is read while that plays. The copies are the same pictures as

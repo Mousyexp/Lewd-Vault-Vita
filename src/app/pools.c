@@ -328,20 +328,24 @@ static int thumb_wants(int i, float w, float h) {
 }
 // ---------- those decoded ahead (ahead.c) ----------
 // A card without its picture, or with one of another size, and it's been decoded already: into the tray at once, some
-// milliseconds' worth of them a frame. 1: it's there. (Not faded in: nobody has seen its place empty but for a frame or two)
+// milliseconds' worth of them a frame, and for those not in sight yet what's left of one. 1: it's there; -1: it's decoded,
+// and its turn comes in a frame or two. (Not faded in: nobody has seen its place empty but for a frame or two)
+static int near_later; // (1: those asked for now aren't in sight yet)
 static int near_put_in(int i, int h) {
   static unsigned at; static uint64_t spent;
   if (!nnear) return 0;
   if (at != drawn_no) { at = drawn_no; spent = 0; }
-  if (spent > 4000 || (lib_tray.full_at && frame_no - lib_tray.full_at < 30)) return 0;
+  if (lib_tray.full_at && frame_no - lib_tray.full_at < 30) return 0;
+  const int not_now = spent > (near_later ? 1000 : 3000) || (near_later && frame_busy());
   const Want w = card_want(i, h, 0);
   if (!lock_now(&mx)) return 0;
   int k = -1;
   for (int j = 0; j < nnear && k < 0; j++) if (key_is(nears[j].k, w.k) && nears[j].h + 1 >= h && nears[j].h <= h + h / 8 + 2) k = j;
   Near n = {0};
-  if (k >= 0) { n = nears[k]; nears[k].px.rgba = NULL; near_drop(k); }
+  if (k >= 0 && !not_now) { n = nears[k]; nears[k].px.rgba = NULL; near_drop(k); }
   pthread_mutex_unlock(&mx);
   if (k < 0) return 0;
+  if (not_now) return -1;
   const uint64_t t0 = sceKernelGetProcessTimeWide();
   Pic *had = tray_pic(&lib_tray, slot_of, i);
   const int was = had != NULL, p = tray_put(&lib_tray, i, &n.px, n.h, n.coarse && w.own);

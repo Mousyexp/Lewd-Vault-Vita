@@ -616,7 +616,8 @@ static void draw_library(void) {
     { float hw, hh; if (held_card(i, &hw, &hh)) { tfine[i] = 1; thumb_ask(i, hw, hh, wanted, &nw, 64); continue; } }
     LvItem *it = &vault.items[i];
     vita2d_texture *t = thumb_of(i);
-    if (!t && near_here(i, cw, ch)) t = thumb_of(i);
+    const int soon = t ? 0 : near_here(i, cw, ch); // (-1: decoded already, there in a frame or two: not asked for again)
+    if (soon > 0) t = thumb_of(i);
     if (t && !flinging) { // (made for another size of card, or from a thumbnail smaller than this one)
       int w8 = thumb_wants(i, cw, ch);
       if (w8 == 2 && nb < 64) { want_size(i, cw, ch); better[nb++] = i; }
@@ -664,7 +665,7 @@ static void draw_library(void) {
         // (still coming: a shimmering card with a small loading ring; the grid never waits for it)
         { unsigned tc; if (tint_get(it->id, &tc)) skeleton_c(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8, mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f)); else skeleton(x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 8); }
         spinner(x + cw / 2, y + ch / 2, 8);
-        if (!flinging && nw < 64) { want_size(i, cw, ch); wanted[nw++] = i; }
+        if (!flinging && nw < 64 && soon >= 0) { want_size(i, cw, ch); wanted[nw++] = i; }
       }
     }
     if (lp) loop_draw(lp, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, grow / 3, on);
@@ -781,6 +782,7 @@ static void draw_library(void) {
   if (fr_x >= -2) focus_ring(fr_x, fr_y, fr_w, fr_h);
   // (and the next screenful the way it's going, ready before it's needed: below going down, above
   //  going up)
+  near_later = 1;
   if (!flinging) {
     for (int j = 0; j < nb && nw < 64; j++) wanted[nw++] = better[j];
     int up = scroll_v < -1 || in.ly < -0.2f || (in.touching && in.drag_dy > 2), ahead = tray_ahead(&lib_tray, 18);
@@ -807,6 +809,7 @@ static void draw_library(void) {
     }
     near_ask(k0, k, scroll_v < 0);
   }
+  near_later = 0;
   if (!nw && scroll < 2 && !scroll_v && cat == -1 && !query[0] && !smart && !selecting && !book_inside && every(60)) first_note();
   ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)
   PT("lib: grid");
