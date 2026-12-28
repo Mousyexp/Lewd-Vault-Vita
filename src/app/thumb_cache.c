@@ -1,6 +1,7 @@
 // The copies kept on the card: made room for, and those of older versions let go.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// (the Library's cards and the Browser's previews (CARDS, PREVIEWS: pictures.c); a while after a vault
+// (the Browser's previews, and the Library's cards as they were kept before the shelf (PREVIEWS, CARDS: pictures.c); other vaults'
+//  shelves too (core/shelf.h; the open one's keeps itself in bounds); a while after a vault
 //  opens, a thread of its own goes through them, a little at a time and never while a video's open
 //  (core/card.h). Nothing waits for it: one it took is made, or fetched, again the next time it's wanted)
 static void keeper_rest(int ms) {

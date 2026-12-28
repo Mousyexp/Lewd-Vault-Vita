@@ -52,7 +52,7 @@ static Card *card_here(Cards *g, uintptr_t id, float x, float y, float w, float 
       c->go = (Spring){1, far > 1 ? c->go.v * (c->dx * dx + c->dy * dy) / far : 0}; // (sent elsewhere on the way: at the speed it had)
       c->dx = dx; c->dy = dy; c->ds = ds;
     }
-  } else if (g->again) c->in = now_at() + (unsigned)g->nth * 2;
+  } else if (g->again) c->in = now_at() + (unsigned)(13 * (1 - expf(-(float)g->nth / 9))) + 1; // (one after another, the later ones closer together: the last sets out a fifth of a second after the first, however many there are)
   g->nth++;
   const float u = spring(&c->go, 0, 0.25f, 1, 0.0015f);
   float e = 1;

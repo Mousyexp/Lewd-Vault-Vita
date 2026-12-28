@@ -37,9 +37,10 @@ Needs a Vita (or PS TV) with HENkaku/Ensō, and VitaShell.
 
 The app keeps its own settings and a thumbnail cache in `ux0:data/LWDV00001/` (the Title ID). An
 Untraceable vault's cached thumbnails are encrypted with its key, like everything else of it. The
-cache keeps itself in bounds: a while after a vault opens, a low-priority thread adds it up, and past
-384 MB its oldest files go, oldest first, until it's under 300 MB (each vault's `tints.txt` stays; a
-thumbnail it took is made again when it's next wanted).
+cache keeps itself in bounds: a vault's cards take 384 MB at most, the ones longest unseen going first, and
+other vaults' 192 MB together; the Browser's previews are added up a while after a vault opens, and past
+384 MB the oldest go until they're under 300 MB (each vault's `tints.txt` stays; a thumbnail that went is made again
+when it's next wanted).
 
 ## Using it
 
@@ -725,6 +726,19 @@ going. A card still loading is its picture's own colour once that picture has be
 thumbnail's average, kept by id in the vault's cache folder as `tints.txt`; never written for an
 Untraceable vault), and the picture fades up from it.
 
+**The Library's cards are there before they're wanted.** What takes a Vita long is its memory card: opening a file
+takes longer than reading a small one. So the cards' copies don't lie in a file each: they're put together on a *shelf*
+(`src/core/shelf.c`: batches of up to 4 MB in `ux0:data/LWDV00001/shelf`, encrypted for an Untraceable vault), a
+screen's in a read or two, and the last ones read stay in memory (20 MB of it at most). Three threads decode them. With
+nothing left to do they go on with the screens before and after the one shown, three quarters of it the way the page
+is going (`src/app/ahead.c`: up to 36 MB, only while 40 MB more is free, given back when memory runs short or the
+Library's left), so a page scrolled or flung only copies them into their sheet. What the Library shows first is noted;
+the next time the vault's opened those cards are decoded while its lists are read. With all of that done and the page
+still, the cards further down that have no copy yet get one. The first moment of each moving preview lies on the shelf as
+well, all of a page's come at once, and the rest of each is read while that plays. The copies are the same pictures as
+before, decoded in the same way; the ones an earlier version kept (`cards/`) are taken over as they're met, and that
+folder goes three weeks later.
+
 **Memory, with a margin.** Never right up to a limit: the C heap is 128 MB (measured in use: a few MB,
 ~30 MB while a big picture is decoded) and a big decode that would take it past 95% is made at the
 screen's size instead; textures keep 8 MB of video memory and 16 MB of main memory free, going to main
@@ -889,8 +903,8 @@ pinned to one core and throttled to a quarter of it with a cgroup.
 Tuned for the Cortex-A9 (and checked against the optimisation guide the port was given):
 `-O3 -mcpu=cortex-a9 -mfpu=neon`, unused code dropped at link time; sorting and filtering read a
 32-byte record per item (one line of the cache) instead of its strings; the index's strings stay in the file's
-own text, read once and cut up where it lies (`lv_csv_take`), not in thousands of small allocations; thumbnails decode on a worker thread at card size and are cached
-as small JPEGs; circles and round corners are one textured quad each instead of 100-triangle fans; no
+own text, read once and cut up where it lies (`lv_csv_take`), not in thousands of small allocations; thumbnails decode on three threads of their own at card size and are kept
+as small JPEGs (what's in "The Library's cards are there before they're wanted"); circles and round corners are one textured quad each instead of 100-triangle fans; no
 per-frame work grows with the size of the vault; `app/` and `screens/` are compiled inside `main.c` (one unit, so
 the compiler inlines across them); textures are only freed after the frame that may still draw them.
 
@@ -1105,6 +1119,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, what AniList and HentaiMama say of a show, and its pictures from hstream.moe and HentaiMama |
 | `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
 | `core/net.c` | libcurl over the Vita's network |
+| `core/shelf.c` | The Library's kept cards, many in a file, read a screenful at a time |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
 | `core/drive.c`, `core/drive_files.c`, `core/drive_sync.c`, `core/md5.c` | Google Drive: the sign-in; its files and folders, transfers checked and gone on with; the sync |
@@ -1128,6 +1143,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/theme.c`, `app/text.c`, `app/grid.c` | Colours; text; the justified grid |
 | `app/config.c`, `app/vault_state.c` | The app's settings (`config.txt`); the vault open and what the Library shows |
 | `app/speed.c`, `screens/wifi_check.c` | What comes and goes over the Wi-Fi, load times, the check itself; its window |
+| `app/ahead.c` | The Library's cards decoded before they're wanted, and the shelf their copies lie on |
 | `app/pictures.c`, `app/tray.c`, `app/pools.c`, `app/thumb_cache.c` | Pictures decoded off the drawing thread; the grids' pictures in their sheets; screen buffers and the finer copy of the picture shown; the thumbnail cache |
 | `app/input.c`, `app/hold.c`, `app/screens.c` | Buttons, sticks, the keyboard; lists gone through with a direction held; the screens and notices |
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
@@ -1170,6 +1186,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
+| `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, and vaults opened and closed meanwhile |
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
 | `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |
