@@ -1798,8 +1798,8 @@ static void sp_keep(void) { // (its page left, or one begun: the sources' stills
   }
   if (news) stills_keep(sp.slug, s, n);
 }
-// Episodes with nothing but a poster or a small picture, or none at all: another source that's on and has real stills is asked for the show, for those alone. One at
-// a time and three at most, with nothing else to look for. 1: better ones may come
+// Episodes with nothing but a poster or a small picture, or none at all: another source that's on and has real stills is asked for the show, for those alone, beside
+// one that has none (it's known to have none before it has answered). One at a time and three at most. 1: better ones may come
 static int sp_seek(Found *f) {
   const int t = (int)(now_at() - sp.at);
   int miss = 0;
@@ -1807,7 +1807,7 @@ static int sp_seek(Found *f) {
   for (int e = 1; e <= sp.n; e++) miss += sp_worth(e) < 2 && !sp.stay[e] && !sp_still(e, 0) && !sp_still(e, 1);
   if (!miss) return 0;
   if (sp.k >= 0 && !cfg.noshows && pics_on > 0 && t < 180 && !show_pics(cat_show(sp.k))) return 1; // (whether hstream.moe has it isn't known yet)
-  if (sp.busy >= 0 || sp.play || sp.less) return 1; // (that first)
+  if (sp.play || (sp.busy >= 0 && lv_still_worth(es_name(sp.busy)) == 2)) return 1; // (that first)
   for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
     if (!es_tab[id].on || es_locked(id) || lv_still_worth(es_name(id)) < 2) continue;
@@ -1984,7 +1984,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (!w || (!epic_tex(w) && epic_tex(under))) { w = under; under = NULL; }
   vita2d_texture *t = epic_tex(w), *ut = epic_tex(under);
   if (!(epl_flies(sp.slug, e, 0) && fly_card(&wfly, wfly.id, x, y + 6, pw, ph))) {
-    const int c = 110 + (int)(145 * cv_01(got));
+    const int c = 110 + (int)(100 * cv_01(on_off(key_of(30, i, 6), p || sp.busy >= 0)) + 45 * cv_01(got)); // (dark only when it's nowhere to be had)
     round_exp = 2; epic_under(ut ? under : w, x, y + 6, pw, ph, 10); if (ut) draw_cover_round(ut, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(under)))); if (t) draw_cover_round(t, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(w)))); round_exp = 3.5f;
     if (sp.play == e) { circle(x + pw / 2, y + h / 2, 26, RGBA(0, 0, 0, 150)); spinner(x + pw / 2, y + h / 2, 14); }
     else if (p && lit > 0.01f) white_play(x + pw / 2, y + h / 2, 22 * lit * cv_01(got), 1);
