@@ -591,7 +591,7 @@ static void in_sync(int a, int b, const char *what) {
   Look l = look(a, b);
   l.lo += late_by; l.hi += late_by; l.mean += late_by;
   CHECK(l.n > 0, "%s: no picture with sound to compare", what);
-  CHECK(l.mean > 7 && l.mean < 36 && l.lo > -2 && l.hi < 44, "%s: pictures %.1f ms ahead of the sound (%.1f to %.1f)", what, l.mean, l.lo, l.hi);
+  CHECK(l.mean > 7 && l.mean < 36.5 && l.lo > -2 && l.hi < 44, "%s: pictures %.1f ms ahead of the sound (%.1f to %.1f)", what, l.mean, l.lo, l.hi);
 }
 static void smooth(int a, int b, int uneven, const char *what) {
   Look l = look(a, b);

@@ -14,7 +14,7 @@ static void held_play(const LvItem *it) { // (once it's come up: opening one tak
   char clip[800];
   const int can = is_video(it) && it->path, has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
   held.plays = 1;
-  if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1);
+  if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, vc_loops(1));
   else vopen_fail_gen = vopen_gen; // (a GIF plays its own file)
 }
 static vita2d_texture *held_frame(const LvItem *it) {

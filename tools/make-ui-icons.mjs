@@ -59,6 +59,7 @@ const ICONS = {
   tag: `<path d="M3.5 4.8 V11 L12.8 20.3 L20.3 12.8 L11 3.5 H4.8 Z" ${S}/><circle cx="8" cy="8" r="1.5" ${F}/>`,
   chev_l: `<path d="M14.5 5 L7.5 12 L14.5 19" ${S} stroke-width="2.6"/>`,
   chev_r: `<path d="M9.5 5 L16.5 12 L9.5 19" ${S} stroke-width="2.6"/>`,
+  loop: `<path d="M4 11.4 V10 A3.9 3.9 0 0 1 7.9 6.1 H19.2 M16.2 2.9 L19.4 6.1 L16.2 9.3 M20 12.6 V14 A3.9 3.9 0 0 1 16.1 17.9 H4.8 M7.8 14.7 L4.6 17.9 L7.8 21.1" ${S}/>`,
   refresh: `<path d="M19.5 12 A7.5 7.5 0 1 1 16.8 6.2 M17.5 2.8 V6.8 H13.5" ${S}/>`,
   // the filter and order lists, the comic reader's options (22 px)
   flame: `<path d="M12 2.8 C13.2 6.4 17.8 8.6 17.8 14 A5.8 5.8 0 0 1 6.2 14 C6.2 11.2 7.8 9.6 9 8.4 C9.2 10.4 10.1 11.6 11.2 12 C10.6 8.8 11.2 5.4 12 2.8 Z" ${S}/>`,

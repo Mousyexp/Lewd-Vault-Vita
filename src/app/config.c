@@ -32,6 +32,7 @@ static struct {
   int nodecor; // the little anime girls (decor.c) hidden
   int notags;  // a save doesn't ask for your own tags
   int datediv; // the Library's date labels (Newest/Oldest): off unless chosen
+  int vloop;   // which videos go round and round isn't as usual: 1 the Library's and the Browser's clips don't, 2 the Browser's episodes do (the button under the bar)
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
   int noshows; // the episode sites' own pictures and names, no show looked up (screens/shows.c)
   int oneprev; // in the Library only the chosen video moves, not all of those in sight (app/loops.c)
@@ -107,6 +108,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "notags")) cfg.notags = atoi(eq) != 0;
     else if (!strcmp(line, "datediv")) cfg.datediv = atoi(eq) != 0;
     else if (!strcmp(line, "vplayer")) cfg.vsys = atoi(eq) != 0;
+    else if (!strcmp(line, "vloop")) cfg.vloop = atoi(eq) & 3;
     else if (!strcmp(line, "uneven")) cfg.uneven = atoi(eq) < 0 || atoi(eq) > 2 ? 0 : atoi(eq);
     else if (!strcmp(line, "dauto")) cfg.dauto = atoi(eq) != 0;
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
@@ -170,7 +172,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags, site_base);
-  mf_printf(&f, "vplayer=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
+  mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nuneven=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.uneven, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
   for (int k = 0; k < LD_N; k++) { float ms; const int n = load_of(k, &ms); mf_printf(&f, "%d:%d%s", n, (int)(ms * 100 + 0.5f), k < LD_N - 1 ? "," : "\n"); }

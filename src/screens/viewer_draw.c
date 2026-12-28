@@ -66,7 +66,9 @@ static void draw_viewer(void) {
       vid = vopen_ready; vid_clip = vopen_ready_clip; vopen_ready = NULL;
       vid_item = shown[vk];
       lv_video_set_volume(vid, cfg.volume * 32768 / 100);
-      if (!vid_clip && !slideshow) { const int t = resume_of(it); if (t > 0 && (it->duration <= 0 || goes_on_len(it->duration))) resume_to = (int64_t)t * 1000; }
+      if (on_still) lv_video_pause(vid, 1);
+      if (!vid_clip && on_from >= 0) resume_to = on_from;
+      else if (!vid_clip && !slideshow) { const int t = resume_of(it); if (t > 0 && (it->duration <= 0 || goes_on_len(it->duration))) resume_to = (int64_t)t * 1000; }
     }
     pthread_mutex_unlock(&cmx);
   }
@@ -114,18 +116,20 @@ static void draw_viewer(void) {
     // (no picture of it comes: the same file again, played another way, while there is one)
     const int how = vc_other_way(vid);
     if (how >= 0) {
-      if (lv_video_pos(vid) > 10000) resume_to = (int64_t)lv_video_pos(vid); // (on from here)
+      if (lv_video_pos(vid) > 3000) { on_from = (int64_t)lv_video_pos(vid); on_still = lv_video_paused(vid); } // (on from here)
       video_close_later(vid);
       vid = NULL; t = NULL; is_frame = 0;
       char clip[800];
       const int has_clip = how != OPEN_SYS && lv_clip_name(&vault, it, clip, sizeof clip);
       vopen_how_next = how; // (opened on the closer's thread, as any video: never on this one)
-      if (how || has_clip) video_open_async(how ? it->path : NULL, has_clip ? clip : NULL, 1);
+      if (how || has_clip) video_open_async(how ? it->path : NULL, has_clip ? clip : NULL, vc_loops(1));
       else { vopen_how_next = 0; video_open_cancel(); vopen_fail_gen = vopen_gen; }
     }
   }
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
   int no_open = is_video(it) && !vid && !vopen_ready && flag_get(vopen_fail_gen) == vopen_gen; // (no player takes it: said, not a spinner for good)
+  if (vid && is_frame) anew_left = 0;
+  if (no_open && anew_left) { if (now_at() - anew_at > 60) { anew_left--; anew_at = now_at(); view_open(it); } no_open = 0; }
   if (no_open && !vno[0]) vc_cant(vno, sizeof vno, "");
   if (!t) t = film.passing ? big_of(shown[vk]) : big_item == shown[vk] ? big_tex : NULL;
   if (!t && xfade_wanted && big_tex && big_item >= 0 && !vid) t = big_tex;
@@ -264,12 +268,14 @@ static void draw_viewer(void) {
   }
   if (vid && !vid_clip && resume_to >= 0 && lv_video_duration(vid) > 0) {
     lv_video_seek(vid, resume_to);
-    char a1[16], m[64];
-    fmt_time((uint64_t)resume_to, a1, sizeof a1);
-    snprintf(resumed_msg, sizeof resumed_msg, "Carrying on from %s", a1);
-    (void)m;
+    if (on_from >= 0) { on_from = -1; on_still = 0; } // (the same one, on from where it was: nothing to say)
+    else {
+      char a1[16];
+      fmt_time((uint64_t)resume_to, a1, sizeof a1);
+      snprintf(resumed_msg, sizeof resumed_msg, "Carrying on from %s", a1);
+      resumed_at = frame_no ? frame_no : 1;
+    }
     resume_to = -1;
-    resumed_at = frame_no ? frame_no : 1;
   }
   // (just carried on: one glass box saying from where, its right part starting from the beginning)
   if (vid && resumed_at && frame_no - resumed_at < 300) {
@@ -284,7 +290,7 @@ static void draw_viewer(void) {
     text(bx + w1 + 14, by + 27, TEXT, 15, l2);
     if (hit(bx + w1, by, w2, 42)) { lv_video_seek(vid, 0); resumed_at = 0; sfx(SFX_SELECT); in.tap = 0; }
   } else resumed_at = 0;
-  if (vid && !vid_clip && ab_a >= 0 && ab_b > ab_a && (int64_t)lv_video_pos(vid) >= ab_b) lv_video_seek(vid, ab_a);
+  if (vid && !vid_clip && !slideshow && vc_loops(1) && lv_video_ended(vid) && !lv_video_paused(vid)) lv_video_seek(vid, 0); // (told to go round once it had ended)
   if (vid && vid_clip && is_video(it)) text_center(W / 2, 30, with_alpha(TEXT, 200), 15, "Preview clip: the Vita can't play this video's own file");
 
   // (the one shown is here: the next picture decoded ahead, kept for when it's swiped to)
@@ -380,7 +386,7 @@ static void draw_viewer(void) {
   else if (in.dbl && vid && !vid_clip && details_y < 0.5f && vctl_dbl_side(in.tap_x)) {
     // (a double tap at a side of a video: ten seconds back or on)
     int s = vctl_dbl_side(in.tap_x);
-    vseek = (int64_t)lv_video_pos(vid) + s * 10000;
+    vseek = lv_video_bar(vid) + s * 10000;
     vflash(s);
   }
   else if (in.dbl && cfg.dbltap && details_y < 0.5f) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; heart_at = frame_no ? frame_no : 1; }
@@ -404,10 +410,11 @@ static void draw_viewer(void) {
     if (back_sw < -160 || back_sw > 160) { int dir = back_sw < 0 ? 1 : -1; back_sw = 0; sfx(SFX_TICK); if (slideshow) slide_go(dir); else view_go(vk + dir, dir, 0); }
   }
   // --- buttons ---
-  int playing_real = vid && !vid_clip;
-  (void)playing_real; // (←→ go to the next or previous one, a video too: skipping is on the screen's buttons)
-  unsigned next_b = details ? SCE_CTRL_RTRIGGER : (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER);
-  unsigned prev_b = details ? SCE_CTRL_LTRIGGER : (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER);
+  // (a video: ←→ ten seconds back or on; L / R the next or the one before)
+  const int skips = player && !details && zoom < 1.01f && lv_video_duration(vid) > 0;
+  { const int s = skips ? vc_pad_skip() : 0; if (s) { vseek = lv_video_bar(vid) + s * 10000; vflash(s); } }
+  unsigned next_b = details || skips ? SCE_CTRL_RTRIGGER : (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER);
+  unsigned prev_b = details || skips ? SCE_CTRL_LTRIGGER : (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER);
   if ((in.pressed & next_b) && !(in.now & SCE_CTRL_LTRIGGER)) { sfx(SFX_TICK); if (slideshow) slide_go(1); else view_go(vk + 1, 1, 0); }
   if ((in.pressed & prev_b) && !(in.now & SCE_CTRL_RTRIGGER)) { sfx(SFX_TICK); if (slideshow) slide_go(-1); else view_go(vk - 1, -1, 0); }
   if (!details && zoom < 1.01f && !(in.now & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) { // (the left stick across: the same)
@@ -429,26 +436,19 @@ static void draw_viewer(void) {
   }
   if ((in.pressed & SCE_CTRL_CROSS) && !details) {
     if (slideshow) slide_pause();
-    else if (vid && !vid_clip) lv_video_pause(vid, !lv_video_paused(vid));
+    else if (vid && !vid_clip) vc_play_flip(vid);
     else if (zoom > 1.5f) zoom_go(&lmove, zoom, pan_x, pan_y, 1, 0, 0);
     else zoom_go(&lmove, zoom, pan_x, pan_y, 2.5f, 0, 0);
   }
   if (vid && !vid_clip && !details) {
-    // ←→ ten seconds; ↑ faster (2×, 4×, back); ↓ the A-B loop (A here, B here, off)
+    // ↑ faster (2×, 4×, back); ↓ round and round, or not
     if (in.pressed & SCE_CTRL_UP) {
       int sp = lv_video_speed(vid) == 100 ? 200 : lv_video_speed(vid) == 200 ? 400 : 100;
       lv_video_set_speed(vid, sp);
       sfx(SFX_TOGGLE);
-      say(sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+      say(lv_video_speed(vid) != sp ? "Faster only in the app's own player" : sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
     }
-    if (in.pressed & SCE_CTRL_DOWN) {
-      int64_t pos = (int64_t)lv_video_pos(vid);
-      sfx(SFX_TOGGLE);
-      if (ab_a < 0) { ab_a = pos; say("Loop: A set \u00b7 \u21e9 again for B"); }
-      else if (ab_b < 0 && pos > ab_a + 500) { ab_b = pos; lv_video_seek(vid, ab_a); say("Looping A to B \u00b7 \u21e9 to stop"); }
-      else { ab_a = ab_b = -1; say("Loop off"); }
-      chrome_until = frame_no + 360;
-    }
+    if ((in.pressed & SCE_CTRL_DOWN) && player) { vc_loop_flip(vid, 1); chrome_until = frame_no + 360; }
     if (vctl_stick(vid)) chrome_until = frame_no + 240; // (the right stick: along it)
   } else if (!vid && !details && !tall_fit && zoom < 1.01f && (in.pressed & SCE_CTRL_UP)) {
     view_options_open(0); return; // (↑ on a picture: Viewing)
@@ -534,24 +534,15 @@ static void draw_viewer(void) {
   }
   const float vcu = cu * cv_01(1 - details_y * 2) * follow_from(key_of(20, 4, 1), 0, !film.on, 0.3f); // (a video's own controls: not under its details, nor while the strip's on the move)
   if (vcu > 0.01f && player) {
-    const int a = 240;
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : ""); vctl_from[0] = 0;
     vctl_can_save = 0;
     vctl_can_lock = 1;
+    vctl_loop = vc_loops(1);
     vctl_draw(vid, vcu);
     vctl_can_lock = 0;
-    GROUP(0, 34 * (1 - vcu), 1, 0, 0, vcu);
-    uint64_t d = lv_video_duration(vid);
-    // the loop's ends, the speed, and what the buttons do
-    if (d && ab_a >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_a / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
-    if (d && ab_b >= 0) rrect(VC_BAR_X + VC_BAR_W * fminf(1, ab_b / (float)d) - 2, VC_BAR_Y - 17, 4, 34, 2, with_alpha(ACC2, a));
-    const int ha = (int)(a * (1 - vc_grow)); // (none while it's being moved along the bar)
-    char hint[96];
-    snprintf(hint, sizeof hint, "%s\u2194 next  \u00b7  \u21e7 speed  \u00b7  \u21e9 A-B loop",
-             lv_video_speed(vid) == 200 ? "2\u00d7  \u00b7  " : lv_video_speed(vid) == 400 ? "4\u00d7  \u00b7  " : "");
-    if (ha > 0) text_center(W / 2, H - 52, with_alpha(DIM, ha), 13, hint);
   }
+  if (vctl_loop_tapped) { vctl_loop_tapped = 0; if (vid) vc_loop_flip(vid, 1); }
 
   { // (a seek taking a moment, or it's being made ready)
     LvVideo *v = vid_clip ? NULL : vid;

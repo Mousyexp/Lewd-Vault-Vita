@@ -142,6 +142,114 @@ static void t_smooth_late(void) {
   }
   dec_us = 7000; dec_key_us = 15000; soft_us = 9000;
 }
+// (twice and four times as fast, by a decoder that hardly has the time for it as it is: as fast as it goes, and it's still
+//  something new on every screen, evenly on, with nothing that stands still. least: how fast that must be, percent)
+static void t_fast(void) {
+  static const struct { const char *name; double fps; int hw, us; double secs; int least[2]; } m[] = {
+    {"a.mov", 30, 1, 7000, 4, {190, 340}}, {"a.mov", 30, 1, 14000, 4, {190, 320}}, {"longgop.mov", 30, 1, 14000, 4, {190, 320}}, {"longgop.mov", 30, 1, 25000, 4, {190, 190}}, {"sixty.mov", 60, 1, 7000, 6, {190, 340}}, {"sixty.mov", 60, 1, 14000, 6, {190, 210}},
+    {"r24.mov", 24, 1, 25000, 2.4, {185, 220}}, {"a.mov", 30, 0, 24000, 4, {190, 195}}, {"longgop.mov", 30, 0, 24000, 4, {190, 195}}, {"vp9.mkv", 30, 0, 14000, 4, {190, 215}}, {"vp9.mkv", 30, 0, 24000, 4, {135, 135}}, {"vp9.mkv", 30, 0, 32000, 4, {95, 95}},
+    {"mute.mov", 30, 1, 25000, 2.4, {185, 175}}, {"mp4v.avi", 30, 0, 30000, 4, {105, 100}}};
+  for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) for (int sp = 200; sp <= 400; sp *= 2) {
+    hw_unknown(); avc_last_us = 0;
+    dec_us = dec_key_us = soft_us = m[k].us;
+    fps = m[k].fps; nshot = nheard = 0; room_was = room[1];
+    V = lv_video_open_as(media(m[k].name), NULL, NULL, 0, m[k].hw ? 0 : 2);
+    CHECK(V && V->sw && !V->hw == !m[k].hw, "%s didn't open as it should", m[k].name);
+    if (!V) return;
+    play(1.5);
+    lv_video_set_speed(V, sp);
+    const int a = nshot;
+    play(m[k].secs * 200 / sp);
+    char what[90]; snprintf(what, sizeof what, "%s at %d%%, %d us each %s", m[k].name, sp, m[k].us, m[k].hw ? "by the chip" : "in software");
+    int still = 0, run = 0, most = 0, back = 0;
+    for (int q = a + 1; q < nshot; q++) {
+      const double d = shot[q].is - shot[q - 1].is;
+      if (d < 0.5) { still++; if (++run > most) most = run; } else run = 0;
+      back += d < -0.01;
+    }
+    const double went = (shot[nshot - 1].is - shot[a].is) / ((nshot - 1 - a) * LV_SCREEN_MS) * 100;
+    if (getenv("LV_SHOW")) printf("%s: %d of %d screens with nothing new, %d in a row at most, %d back; it went at %.0f%%\n", what, still, nshot - a, most, back, went);
+    CHECK(!back && most <= 3 && still <= (nshot - a) / (sp == 200 ? 40 : 5) && went >= m[k].least[sp == 400] && went < sp * 1.05, "%s: %d of %d screens with nothing new, %d in a row, %d back, at %.0f%%", what, still, nshot - a, most, back, went);
+    close_it();
+  }
+  dec_us = 7000; dec_key_us = 15000; soft_us = 9000;
+}
+// (a clip told to go round no more: to the end of this round, though it's been read some rounds further, and there it
+//  stops, its sound too; and told so and back again on the way, it goes on as if nothing had been said)
+static void t_loop_off(void) {
+  static const char *const names[] = {"clip.mov", "vp9.mkv"};
+  static const int n[] = {60, 360};
+  for (int m = 0; m < 2; m++) for (int round = 0; round < 2; round++) {
+    if (!open_it(names[m], 30, 1)) return;
+    const double len = n[m] / 30.0;
+    play(len * round + len * 0.6);
+    lv_video_set_loop(V, 0);
+    int a = nshot;
+    play(len * 0.4 + 1.2);
+    CHECK(lv_video_ended(V), "%s: not at its end", names[m]);
+    CHECK(shot[nshot - 1].num == n[m] - 1, "%s: it stopped at %d of %d", names[m], shot[nshot - 1].num, n[m]);
+    for (int k = a + 1; k < nshot; k++) if (shot[k].num < shot[k - 1].num) { CHECK(0, "%s: from %d back to %d", names[m], shot[k - 1].num, shot[k].num); break; }
+    CHECK(heard[nheard - 1].media == -1 && heard[nheard - 20].media == -1, "%s: its sound goes on", names[m]);
+    lv_video_set_loop(V, 1);
+    lv_video_seek(V, 0);
+    a = nshot;
+    play(len + 1);
+    CHECK(!lv_video_ended(V) && shot[nshot - 1].num < 45, "%s: at %d, round again", names[m], shot[nshot - 1].num);
+    in_sync(nshot - 20, nshot, names[m]);
+    lv_video_set_loop(V, 0); play(0.2); lv_video_set_loop(V, 1);
+    int back = 0;
+    for (int k = 0; k < (int)(len * 1.5 * 59.94); k++) { play(1 / 59.94); back += shot[nshot - 1].num < shot[nshot - 2].num; }
+    CHECK(back >= 1 && back <= 2 && !lv_video_ended(V), "%s: round %d times, off and on again", names[m], back);
+    close_it();
+  }
+}
+// (the Vita slept: a file that was open can't be read any more. It's opened again by itself, and nothing's missed; and
+//  one opened anew, stopped, and sent to where it was, shows that picture and stays on it until it's let go on)
+static void t_woke(void) {
+  static const char *const names[] = {"a.mov", "vp9.mkv"};
+  for (int m = 0; m < 2; m++) {
+    if (!open_it(names[m], 30, 0)) return;
+    for (int k = 0; k < 3; k++) {
+      play(2);
+      const int none = open("/dev/null", O_RDONLY);
+      dup2(none, fileno(V->lf.f));
+      close(none);
+    }
+    play(4);
+    sixty_all(first_shot(0) + 30, nshot - 20, 4, names[m]);
+    in_sync(first_shot(0) + 30, nshot - 20, names[m]);
+    close_it();
+    if (!open_it(names[m], 30, 1)) return;
+    lv_video_pause(V, 1);
+    lv_video_seek(V, 5000);
+    play(1.5);
+    const int at = shot[nshot - 1].num;
+    CHECK(abs(at - 150) <= 2 && lv_video_paused(V), "%s: stopped on %d, not on 150", names[m], at);
+    play(1);
+    CHECK(shot[nshot - 1].num == at, "%s: it went on by itself, to %d", names[m], shot[nshot - 1].num);
+    lv_video_pause(V, 0);
+    play(2);
+    CHECK(abs(shot[nshot - 1].num - at - 60) <= 4, "%s: on from %d, two seconds later at %d", names[m], at, shot[nshot - 1].num);
+    close_it();
+  }
+}
+// (a download that comes little faster than it plays, at twice the speed: slower then, never stopping to wait)
+static void t_fast_coming(void) {
+  static const double comes[] = {1.4, 1.7, 2.6};
+  for (int m = 0; m < 3; m++) {
+    if (!grow_it("vp9.mkv", 30, 12, comes[m], 60000, 0)) { grow_end(); continue; }
+    play(2.5);
+    lv_video_set_speed(V, 200);
+    const int a = nshot;
+    play(4);
+    int waits = 0, still = 0;
+    for (int k = a + 1; k < nshot; k++) { waits += shot[k].buf; still += shot[k].is - shot[k - 1].is < 0.2; }
+    const double went = (shot[nshot - 1].is - shot[a].is) / ((nshot - 1 - a) * LV_SCREEN_MS) * 100;
+    if (getenv("LV_SHOW")) printf("coming at %.1f: %d screens waiting, %d with nothing new, at %.0f%%\n", comes[m], waits, still, went);
+    CHECK(waits <= 6 && still <= 24 && went > (comes[m] < 1.5 ? 115 : comes[m] < 2 ? 140 : 185), "coming at %.1f: %d screens waiting, %d with nothing new, at %.0f%%", comes[m], waits, still, went);
+    grow_end();
+  }
+}
 static void t_rate60(void) { whole_film("r60000_1001.mov", 60000 / 1001.0, 8, 3); whole_film("r60.mov", 60, 8, 4); }
 static void t_vp9(void) { whole_film("vp9.mkv", 30, 12, 4); }
 static void t_mpeg4(void) { late_by = 33.3; whole_film("mp4v.avi", 30, 12, 4); late_by = 0; } // (an AVI's times are those of the decoding: a picture later with B-frames)
@@ -382,23 +490,42 @@ static void t_pause(void) {
   close_it();
 }
 static void t_speed(void) {
-  static const char *const names[] = {"a.mov", "vp9.mkv", "mute.mov"};
-  for (int m = 0; m < 3; m++) {
-    if (!open_it(names[m], 30, 0)) return;
+  static const char *const names[] = {"a.mov", "vp9.mkv", "mute.mov", "clip.mov", "longgop.mov"};
+  for (int m = 0; m < 5; m++) {
+    const int round = m == 3; // (two seconds, over and over: read several rounds ahead by the time its sound is wanted again)
+    if (!open_it(names[m], 30, round)) return;
     play(1);
     for (int sp = 200; sp <= 400; sp *= 2) {
       lv_video_set_speed(V, sp);
+      play(0.4); // (it gets there in a moment, not at once)
       int a = nshot;
-      play(1);
-      int gone = shot[nshot - 1].num - shot[a].num, want = 30 * sp / 100;
-      CHECK(gone > want * 8 / 10 && gone < want * 12 / 10, "%s: %d pictures in a second at %d%%", names[m], gone, sp);
+      play(0.6);
+      int gone = shot[nshot - 1].num - shot[a].num, want = 30 * 6 / 10 * sp / 100;
+      if (!round) CHECK(gone > want * 8 / 10 && gone < want * 12 / 10, "%s: %d pictures in 0.6 s at %d%%", names[m], gone, sp);
     }
     int at = shot[nshot - 1].num, a = nshot;
     lv_video_set_speed(V, 100);
-    play(1.5);
-    CHECK(shot[a + 30].num >= at - 2 && shot[a + 30].num < at + 40, "%s: from picture %d to %d on slowing down", names[m], at, shot[a + 30].num);
-    if (V->as >= 0) in_sync(nshot - 45, nshot, names[m]);
-    smooth(nshot - 45, nshot, 2, names[m]);
+    play(m == 2 ? 1.5 : 2);
+    // (back at its usual speed it goes right on, nothing stands still, and its sound is there again within half a second)
+    if (!round) CHECK(shot[a + 30].num >= at - 2 && shot[a + 30].num < at + 40, "%s: from picture %d to %d on slowing down", names[m], at, shot[a + 30].num);
+    if (!round) { sixty_all(a + 1, nshot, 4, names[m]); smooth(nshot - 30, nshot, 2, names[m]); }
+    for (int n = 0; n < 2; n++) {
+      int none = 0;
+      for (int k = n ? nshot - 60 : a + 30; k < nshot && V->as >= 0; k++) {
+        const double h = heard_ms(shot[k].at);
+        none = h < 0 ? none + 1 : 0;
+        CHECK(none < (round ? 4 : 1), "%s: no sound %d screens after", names[m], k - a); // (the block with the end of a round and the start of the next has no one time)
+        if (none && round) continue;
+        if (none) break;
+        if (round && shot[k].num != shot[k - 1].num) { const double off = fmod(pic_ms(shot[k].num) - h + 3000, 2000) - 1000; CHECK(off > -2 && off < 44, "%s: a picture %.1f ms ahead of the sound", names[m], off); }
+      }
+      if (V->as >= 0 && !round) in_sync(nshot - 45, nshot, names[m]);
+      if (n) break;
+      // (and twice as fast for a moment, again and again)
+      if (!round) { lv_video_seek(V, 1000); play(1); }
+      for (int k = 0; k < 4; k++) { lv_video_set_speed(V, 200); play(0.12 + 0.2 * k); lv_video_set_speed(V, 100); play(0.05 + 0.13 * k); }
+      play(1.5);
+    }
     close_it();
   }
 }
@@ -1375,6 +1502,7 @@ static void t_any(void) {
         case 2: lv_video_set_speed(V, 100 << rand_to(3)); break;
         case 3: for (int q = rand_to(30); q > 0; q--) { lv_video_scrub(V, rand_to(12000)); screen_goes_by(); } break;
         case 4: card_stops = rand_to(700000); break;
+        case 5: lv_video_set_loop(V, rand_to(2)); break;
         default: break;
       }
       play(rand_to(60) / 60.0);
@@ -1746,12 +1874,12 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
   {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},
-  {"loop", t_loop}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
+  {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
   {"card_stops", t_card_stops}, {"busy_decoder", t_busy_decoder}, {"breaks_down", t_breaks_down},
-  {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_late", t_smooth_late}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
+  {"even_motion", t_even_motion}, {"smooth", t_smooth}, {"smooth_stops", t_smooth_stops}, {"smooth_late", t_smooth_late}, {"fast", t_fast}, {"order", t_order}, {"key_drops", t_key_drops}, {"written_late", t_written_late}, {"last_ones", t_last_ones}, {"pictures_grow", t_pictures_grow}, {"pictures_memory", t_pictures_memory}, {"pictures", t_pictures}, {"own_memory", t_own_memory}, {"nv12", t_nv12}, {"many_refs", t_many_refs}, {"too_many_refs", t_too_many_refs}, {"ten_bits", t_not_for_the_hardware},
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},

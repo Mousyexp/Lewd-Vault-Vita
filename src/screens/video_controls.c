@@ -13,6 +13,34 @@ static void vflash(int dir) {
   vflash_at = now_at(); vflash_dir = dir;
   vspin_to[dir > 0]++;
 }
+// (the pad's ← and →: ten seconds; held, on and on, four times a second)
+static int vc_pad_skip(void) {
+  static unsigned last;
+  const int d = in.pressed & SCE_CTRL_RIGHT ? 1 : in.pressed & SCE_CTRL_LEFT ? -1 : 0;
+  if (!d || (in.held_ms[__builtin_ctz(d > 0 ? SCE_CTRL_RIGHT : SCE_CTRL_LEFT)] > 200 && now_at() - last < 14)) return 0;
+  last = now_at();
+  return d;
+}
+// Round and round, or once to its end: the button under the bar, ↓ on the pad. It's kept for the videos to come: the
+// Library's and the Browser's clips go round unless it's off, the Browser's episodes (usual 0) only once it's on
+static int vc_loops(int usual) { return usual ? !(cfg.vloop & 1) : (cfg.vloop & 2) != 0; }
+static int vctl_loop, vctl_loop_tapped; // (what the button says; tapped)
+static unsigned vc_loop_at;
+static void vc_loop_flip(LvVideo *v, int usual) {
+  cfg.vloop ^= usual ? 1 : 2;
+  const int on = vc_loops(usual);
+  vc_loop_at = now_at();
+  if (v) lv_video_set_loop(v, on);
+  sfx_toggle(on);
+  cfg_save();
+}
+// (✕, or a tap in the middle: stopped, on; at its end, from the start again)
+static void vc_play_flip(LvVideo *v) {
+  slept_playing = 0;
+  if (lv_video_ended(v)) { lv_video_seek(v, 0); lv_video_pause(v, 0); sfx_toggle(1); return; }
+  lv_video_pause(v, !lv_video_paused(v));
+  sfx_toggle(!lv_video_paused(v));
+}
 #define VC_BTN_Y (H / 2)
 // ----- the marks: play, pause, the round arrows, the padlock, the speaker -----
 // Each is drawn once, by how far each pixel is from its outline, into a small picture of its own (white,
@@ -211,6 +239,16 @@ static void vctl_flash_draw(void) {
 #define VC_BAR_X 28
 #define VC_BAR_W (W - 56)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
+#define VC_LOOP_Y (VC_BAR_Y + 36) // (loop on, loop off: a button under the bar)
+#define VC_LOOP_W 124
+#define VC_LOOP_HIT(x, y) (fabsf((x) - W / 2.0f) < VC_LOOP_W / 2 + 14 && (y) > VC_BAR_Y + 17)
+// (what it goes at, in words: 1.6×, where that's all this video can be decoded in time for; looked at twice a second, it wanders)
+static void vc_speed_said(const LvVideo *v, char *s, size_t n) {
+  static unsigned of, at; static int sp, said;
+  if (of != lv_video_id(v) || sp != lv_video_speed(v)) { of = lv_video_id(v); sp = said = lv_video_speed(v); at = now_at(); }
+  if (now_at() - at >= 45) { at = now_at(); const int r = lv_video_rate(v); said = r * 100 < sp * 93 ? (r + 5) / 10 * 10 : sp; }
+  if (said % 100) snprintf(s, n, "%d.%d\u00d7", said / 100, said / 10 % 10); else snprintf(s, n, "%d\u00d7", said / 100);
+}
 static int vc_scrub; static float vc_scrub_f; // (moved along the bar: by a finger (1) or the left stick (2); where to)
 static unsigned vc_of, vc_from;               // (the video the controls are for, by its number; the frame it came)
 static float vc_grow;                         // (0-1: the bar grows as it's moved, and what its pictures would cover fades out)
@@ -379,16 +417,13 @@ static int vc_fast_hold(LvVideo *v, int may) {
   if (u > 0.01f && (of || gone)) {
     GROUP(0, -18 * (1 - u), 0.8f + 0.2f * u, W / 2, 44, cv_01(u));
     rrect_round(W / 2 - 58, 26, 116, 38, 19, RGBA(0, 0, 0, 165));
-    text(W / 2 - 40, 52, TEXT, 20, "2\u00d7");
+    { char sl[12] = "2\u00d7"; if (of) vc_speed_said(v, sl, sizeof sl); text(W / 2 - (strlen(sl) > 4 ? 48 : 40), 52, TEXT, 20, sl); }
     for (int k = 0; k < 3; k++) mark(&M_RPLAY[0], W / 2 + 6 + k * 15, 45, 0.55f, 0.55f, 0, with_alpha(ACC, (int)(110 + 145 * cv_bump(fmodf((now_at() - at) / 42.0f + 1 - k * 0.22f, 1)))));
     live();
   }
   return of != 0;
 }
 static float vc_dim; // (darker, from a drag on the left: 0 to 0.7)
-#define VC_PILL_X (W / 2 - 44)
-#define VC_PILL_Y (VC_BAR_Y + 18)
-static int vc_in_pill(int x, int y) { (void)x; (void)y; return 0; } // (the speed pill is gone: ↑ on the pad still changes it)
 #define VC_DL_UP 74 // (the download button: this far over the bar's middle)
 #define VC_LOCK_X 44
 #define VC_LOCK_Y 108
@@ -499,7 +534,7 @@ static void vctl_draw(const LvVideo *v, float u) {
   if (!v || u <= 0.004f) return;
   vc_meet(v);
   const int a = 240;
-  uint64_t d = lv_video_duration(v), q = lv_video_pos(v);
+  uint64_t d = lv_video_duration(v), q = (uint64_t)lv_video_bar((LvVideo *)v);
   float f = d ? fminf(1, q / (float)d) : 0;
   {
     GROUP(0, 0, 1, 0, 0, u);
@@ -517,7 +552,7 @@ static void vctl_draw(const LvVideo *v, float u) {
   //  goes round there)
   if (ra > 3) {
     GROUP(0, 0, 0.88f + 0.12f * u, W / 2, VC_BTN_Y, u * rest);
-    const float pz = follow_from(key_of(30, 10, 1), !lv_video_paused(v), !lv_video_paused(v), 0.34f), wait = follow_from(key_of(30, 11, 1), lv_video_buffering(v), lv_video_buffering(v), 0.3f);
+    const float pz = follow_from(key_of(30, 10, 1), !lv_video_paused(v) && !lv_video_ended(v), !lv_video_paused(v) && !lv_video_ended(v), 0.34f), wait = follow_from(key_of(30, 11, 1), lv_video_buffering(v), lv_video_buffering(v), 0.3f);
 #define VC_DOWN_ON(x, r) (in.touching && !in.moved && hypotf(in.down_x - (x), in.down_y - VC_BTN_Y) < (r))
     if (wait < 0.99f) {
       GROUP(0, 0, sink(key_of(30, 12, 1), VC_DOWN_ON(W / 2, 70)) * (1 - 0.3f * wait), W / 2, VC_BTN_Y, 1 - wait);
@@ -601,11 +636,27 @@ static void vctl_draw(const LvVideo *v, float u) {
   t2[0] = '-';
   text(bx, VC_BAR_Y + 40, with_alpha(TEXT, a * 200 / 255), 17, t1);
   text(bx + bw - text_w(17, t2), VC_BAR_Y + 40, with_alpha(TEXT, a * 200 / 255), 17, t2);
-  // (the speed: no button any more; when it isn't 1×, a small mark under the bar says so, springing up as it changes)
+  // (under the bar, in its middle: whether it goes round and round. Either side of it what the pad does, and the speed: when
+  //  it isn't 1×, that's said in the accent, springing up as it changes)
   { static int was = 100; static unsigned sp_at;
-    int sp = lv_video_speed(v);
+    const int sp = lv_video_speed(v);
     if (sp != was) { was = sp; sp_at = now_at(); }
-    if (sp != 100) { char sl[8]; snprintf(sl, sizeof sl, "%d\u00d7", sp / 100); GROUP(0, 0, pop_sc_at(sp_at), W / 2, VC_BAR_Y + 34, 1); text_center(W / 2, VC_BAR_Y + 40, with_alpha(ACC, a), 17, sl); } }
+    const float cy = VC_LOOP_Y, on = follow_from(key_of(30, 22, (int)(vc_of & 511)), vctl_loop, vctl_loop, 0.3f);
+    char sl[12];
+    vc_speed_said(v, sl, sizeof sl);
+    GROUP(0, 0, 1, 0, 0, cv_01(1 - vc_grow)); // (gone while it's moved along the bar)
+    {
+      GROUP(0, 0, sink(key_of(30, 23, 1), VC_LOOP_HIT(in.down_x, in.down_y) && in.touching && !in.moved) * (1 + (pop_sc_at(vc_loop_at) - 1) * 0.35f), W / 2, cy, 1);
+      SOFT(run(vc_loop_at, 34) < 1);
+      rrect(W / 2 - VC_LOOP_W / 2, cy - 15, VC_LOOP_W, 30, 15, mix_col4(with_alpha(TEXT, a / 6), with_alpha(ACC, a * 7 / 8), on));
+      const unsigned c = mix_col4(with_alpha(TEXT, a * 7 / 8), RGBA(20, 12, 16, a), on);
+      icon_turned(icon_find("loop"), W / 2 - VC_LOOP_W / 2 + 22, cy, (1 - cv_out3(run(vc_loop_at, 26))) * -3.14159265f, c);
+      text(W / 2 - VC_LOOP_W / 2 + 40, cy + 5, c, 15, vctl_loop ? "Loop on" : "Loop off");
+    }
+    text(W / 2 + VC_LOOP_W / 2 + 14, cy + 5, with_alpha(DIM, a), 13, "\u21e9");
+    text(W / 2 - VC_LOOP_W / 2 - 14 - text_w(13, "\u2194 10 s"), cy + 5, with_alpha(DIM, a), 13, "\u2194 10 s");
+    text(W / 2 + VC_LOOP_W / 2 + 46, cy + 5, with_alpha(DIM, a), 13, "\u21e7");
+    { const float sx = W / 2 + VC_LOOP_W / 2 + 46 + text_w(13, "\u21e7 "); GROUP(0, 0, pop_sc_at(sp_at), sx + 12, cy, 1); text(sx, cy + 5, with_alpha(sp != 100 ? ACC : DIM, a), sp != 100 ? 15 : 13, sl); } }
   // (dragging: a small picture of where it is floats over the finger: it swells up out of the bar as that's taken
   //  hold of, and goes back into it. The video itself goes there too, a key frame at a time as they're ready. The
   //  system player can't: it's moved now and then instead, twice a second, and only for a real change)
@@ -640,7 +691,7 @@ static void vctl_draw(const LvVideo *v, float u) {
     text_center((int)pcx, (int)(py + ph - 12), with_alpha(TEXT, a), 15, pt); }
   }
   // (dragging the bar: the place follows the finger; let go, it plays from there)
-  if (in.touching && (int)(in.down_frame - vc_from) >= 0 && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !vc_in_pill(in.down_x, in.down_y)) {
+  if (in.touching && (int)(in.down_frame - vc_from) >= 0 && in.down_y > VC_BAR_Y - VC_BAND + 8 && in.down_y < VC_BAR_Y + VC_BAND && d && !VC_LOOP_HIT(in.down_x, in.down_y)) {
     static int told;
     if (vc_scrub != 1) { vc_scrub = 1; told = 0; }
     const float to = cv_01((in.tx - bx) / bw), can = vc_can_f(v, d, to);
@@ -657,10 +708,11 @@ static int vctl_owns_touch(int shown) {
 // A tap while the controls show: 1 if it was theirs (play/pause, a skip, the bar, the volume, download)
 static int vctl_tap(LvVideo *v, int x, int y, int64_t *seek_to) {
   if (!v) return 0;
-  if (hypotf(x - W / 2, y - VC_BTN_Y) < 70) { lv_video_pause(v, !lv_video_paused(v)); sfx_toggle(!lv_video_paused(v)); return 1; }
+  if (hypotf(x - W / 2, y - VC_BTN_Y) < 70) { vc_play_flip(v); return 1; }
+  if (VC_LOOP_HIT(x, y)) { vctl_loop_tapped = 1; return 1; }
   if (vctl_can_lock && hypotf(x - VC_LOCK_X, y - VC_LOCK_Y) < 38) { vc_locked = 1; vc_lock_seen = frame_no; sfx_toggle(1); say("Screen locked: hold the padlock to unlock"); return 1; }
   for (int s = -1; s <= 1; s += 2)
-    if (hypotf(x - (W / 2 + s * VC_SKIP_DX), y - VC_BTN_Y) < 60) { *seek_to = (int64_t)lv_video_pos(v) + s * 10000; vflash(s); return 2; }
+    if (hypotf(x - (W / 2 + s * VC_SKIP_DX), y - VC_BTN_Y) < 60) { *seek_to = lv_video_bar((LvVideo *)v) + s * 10000; vflash(s); return 2; }
   if (vctl_can_save && hypotf(x - (W - 60), y - (VC_BAR_Y - VC_DL_UP)) < 36) { vctl_save_tapped = 1; return 1; } // (before the bar: it sits just over it)
   if (y > VC_BAR_Y - VC_BAND + 8 && y < VC_BAR_Y + VC_BAND) return 2; // (the bar: dragged, handled as it's drawn)
   if (y > VC_VOL_Y - 34 && y < VC_VOL_Y + 34 && x > W - 290) { // (the volume: where it's tapped)

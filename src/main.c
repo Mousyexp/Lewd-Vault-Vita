@@ -9,7 +9,7 @@
 //   Library  D-pad/stick move · ✕ open (hold: quick actions) · L/R category · △ choose · □ filters ·
 //            START slideshow · ○ next tab · SELECT cover
 //   Viewer   ←/→ or L/R previous/next · ✕ play/pause or zoom · △ details · □ heart · ○ back
-//   Video    ←/→ 10 s · stick scrubs · ↑ 2×/4× · ↓ A-B loop · L/R previous/next
+//   Video    ←/→ 10 s · stick scrubs · ↑ 2×/4× · ↓ loop on/off · L/R previous/next
 //   Slideshow tab: the PC's level sessions (slideshow.c) or a simple one; Continue watching is shared
 //            with the PC through the vault's _app/kv/resume.json
 #include <psp2/apputil.h>
@@ -421,7 +421,7 @@ int main(void) {
 #ifdef LV_TESTKIT
       tk_put_away();
 #endif
-      if (vid && !lv_video_paused(vid)) lv_video_pause(vid, 1);
+      if (vid && !lv_video_paused(vid)) { lv_video_pause(vid, 1); slept_playing = 1; }
       if (wv_vid && !lv_video_paused(wv_vid)) lv_video_pause(wv_vid, 1);
       slideshow = 0;
       if (loaded_vault) { undo_commit(); save_edits_now(); views_save_async(); resume_save(); tint_save(cache_dir, vault.has_key); saver_flush(); } // (on the card before the app can be closed from the LiveArea: queued wasn't enough)
@@ -445,7 +445,10 @@ int main(void) {
       // (the vault's card looked at once: an SD2Vita can take a moment to come back after a sleep, or not
       //  come back; then it's said, before a change fails to be written unexplained)
       if (loaded_vault) card_ask(vault.root);
-      if (vid) { stop_video(); say("Paused while the Vita slept"); }
+      // (the Library's video: opened again, on from where it was. One in a held card starts anew by itself)
+      if (held.plays) held_stop();
+      else if (screen == S_VIEWER || (screen == S_PIN && pin_return == S_VIEWER) || (screen == S_COVER && cover_return == S_VIEWER)) view_woke();
+      else if (vid) stop_video();
       // (a Browser video playing when it slept: opened again on what's there of it, its download going on
       //  from there, and played on from where it was (wv_drop notes the place, wres_arm takes it up))
       if ((screen == S_WEBVIEW || (screen == S_PIN && pin_return == S_WEBVIEW)) && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading)) wv_show(wv);

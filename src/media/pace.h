@@ -35,6 +35,27 @@ static inline void lv_pace_clock(LvPace *p, double raw, int64_t at, double speed
   p->at = at;
 }
 
+// Faster than usual (2x, 4x): as fast as its pictures come, and no faster. A decoder with just enough time for a video
+// as it is hasn't got twice that; the clock ran away from it all the same, and what was shown were pictures from
+// here and there, each long too late, a few a second. So the clock goes by how many are ready ahead of it: full speed
+// while there are plenty, slower as they get fewer, and what's seen moves evenly whatever the video takes.
+//   have, most: how many are ready, and how many there's room for; speed: what's asked for, percent
+//   far: how far it could go at all (1), less where a download only just keeps ahead of it
+typedef struct { double at, now; } LvRate; // (what it has settled at, and what it goes at on this screen, percent)
+static inline void lv_rate_new(LvRate *r) { r->at = r->now = 100; }
+static inline double lv_rate_step(LvRate *r, int have, int most, double speed, double far) {
+  const double x = most > 1 ? (have < most ? (double)have / most : 1) * 2 - 1 : have ? 1 : -1; // (-1 none, 0 half of them, 1 all)
+  r->at *= 1 + (x > 0 ? 0.05 : 0.025) * x;
+  if (!have) r->at *= 0.96;
+  const double top = 100 + (speed - 100) * (far < 0 ? 0 : far > 1 ? 1 : far);
+  if (r->at > top) r->at = top;
+  if (r->at < 40) r->at = 40;
+  double to = r->at * (1 + 0.35 * (x < 0 ? x : 0));
+  r->now += (to - r->now) * 0.2;
+  if (r->now > top) r->now = top;
+  return r->now;
+}
+
 // Which of the pictures waiting (their times, ms, in the order they're shown) goes on this screen: the
 // last one that's due, -1 none yet (the one before stays).
 // Due is half a screen before its time. A 30 a second video whose pictures all fall right on that line

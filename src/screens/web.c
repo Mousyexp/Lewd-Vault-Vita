@@ -4663,10 +4663,11 @@ static void draw_save_wizard(void) {
 static int wv_site(void) { return wv < nposts && posts[wv].site1 > 0 && posts[wv].site1 <= LV_NSITES ? posts[wv].site1 - 1 : cfg.site; }
 static int wv_is_long(void) { return wv < nposts && lv_is_long(&LV_SITES[wv_site()], &posts[wv]); }
 // (it goes round and round: a clip, by its own length once that's known, by the site's word till then)
-static int wv_round(void) {
+static int wv_short(void) {
   const double s = wv_vid && lv_video_duration(wv_vid) > 0 ? lv_video_duration(wv_vid) / 1000.0 : wv < nposts ? posts[wv].duration : 0;
   return s > 0 ? !is_episode_len(s) : !wv_is_long();
 }
+static int wv_round(void) { return vc_loops(wv_short()); } // (or as the button under its bar says)
 static void wv_labels(const char **l1, const char **l2) {
   const LvPost *p = &posts[wv];
   int saved = is_saved(p);
@@ -5263,7 +5264,7 @@ static void draw_webview(void) {
   if (in.tap && wv_save_pill_hit()) { if (!is_saved(p) && !is_saving(p)) sw_open(); else sfx(SFX_TICK); return; }
   else if (in.dbl && wv_vid && wdetails_y < 0.5f && vctl_dbl_side(in.tap_x)) {
     int sd = vctl_dbl_side(in.tap_x);
-    vseek = (int64_t)lv_video_pos(wv_vid) + sd * 10000;
+    vseek = lv_video_bar(wv_vid) + sd * 10000;
     vflash(sd);
   }
   else if (in.dbl) { float ox, oy; view_tap_off(wv_por, wv_aw, wv_ah, &ox, &oy); if (wzoom > 1.5f) zoom_go(&wmove, wzoom, wpan_x, wpan_y, 1, 0, 0); else zoom_go(&wmove, wzoom, wpan_x, wpan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
@@ -5285,8 +5286,8 @@ static void draw_webview(void) {
   // --- buttons ---
   // (a video: ←→ ten seconds back or on, as the system's player; L / R the next or the one before)
   if (wv_vid && lv_video_duration(wv_vid) > 0 && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT)) && wzoom < 1.01f) {
-    int sd = (in.pressed & SCE_CTRL_RIGHT) ? 1 : -1;
-    vseek = (int64_t)lv_video_pos(wv_vid) + sd * 10000; vflash(sd); wchrome_until = frame_no + 150;
+    const int sd = vc_pad_skip();
+    if (sd) { vseek = lv_video_bar(wv_vid) + sd * 10000; vflash(sd); wchrome_until = frame_no + 150; }
     in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT);
   }
   if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER)) wv_go(1, 0);
@@ -5303,16 +5304,22 @@ static void draw_webview(void) {
   if ((in.pressed & SCE_CTRL_START) && wv_is_long()) { wv_offline(); wchrome_until = frame_no + 120; }
   if ((in.pressed & SCE_CTRL_CROSS) && wdetails) { if (wv_similar(p)) return; }
   else if (in.pressed & SCE_CTRL_CROSS) {
-    if (wv_vid) lv_video_pause(wv_vid, !lv_video_paused(wv_vid));
+    if (wv_vid) vc_play_flip(wv_vid);
     else if (wzoom > 1.5f) zoom_go(&wmove, wzoom, wpan_x, wpan_y, 1, 0, 0);
     else zoom_go(&wmove, wzoom, wpan_x, wpan_y, 2.5f, 0, 0);
   }
   if (wzoom > 1.01f || ((wv_mx > 1 || wv_my > 1) && !wv_vid)) { wpan_x -= view_dx(wv_por, in.lx, in.ly) * 12 * ft; wpan_y -= view_dy(wv_por, in.lx, in.ly) * 12 * ft; }
-  // (a video: the right stick scrubs, further for a harder push; ↑ / ↓ ten seconds back or on)
+  // (a video: the right stick scrubs, further for a harder push; ↑ faster, ↓ round and round or not, as in the Library)
   else if (wv_vid && lv_video_duration(wv_vid) > 0) {
     if (vctl_stick(wv_vid)) wchrome_until = frame_no + 120;
-    if (in.pressed & SCE_CTRL_UP) { vseek = (int64_t)lv_video_pos(wv_vid) + 10000; vflash(1); wchrome_until = frame_no + 120; }
-    if (in.pressed & SCE_CTRL_DOWN) { vseek = (int64_t)lv_video_pos(wv_vid) - 10000; vflash(-1); wchrome_until = frame_no + 120; }
+    if ((in.pressed & SCE_CTRL_UP) && !wdetails) {
+      const int sp = lv_video_speed(wv_vid) == 100 ? 200 : lv_video_speed(wv_vid) == 200 ? 400 : 100;
+      lv_video_set_speed(wv_vid, sp);
+      sfx(SFX_TOGGLE);
+      say(lv_video_speed(wv_vid) != sp ? "Faster only in the app's own player" : sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+      wchrome_until = frame_no + 150;
+    }
+    if ((in.pressed & SCE_CTRL_DOWN) && !wdetails) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); wchrome_until = frame_no + 240; }
   }
   if (vseek != INT64_MIN && wv_vid) { wv_seek(vseek < 0 ? 0 : vseek); wchrome_until = frame_no + 150; }
 
@@ -5381,8 +5388,10 @@ static void draw_webview(void) {
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
     if (lv_torrent_from(p->page, p->from, vctl_from, sizeof vctl_from)) snprintf(vctl_sub, sizeof vctl_sub, "%s \u00b7 played by %s", LV_SITES[wv_site()].name, debrid_service());
     vctl_can_save = 1; vctl_saved = is_saved(p); vctl_save_tri = !wv_is_long(); // (△: an episode's is ♥)
+    vctl_loop = wv_round();
     vctl_draw(wv_vid, vcu);
   }
+  if (vctl_loop_tapped) { vctl_loop_tapped = 0; if (wv_vid) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); } }
   if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!is_saved(p)) sw_open(); }
   if (wv_vid) vctl_flash_draw();
 

@@ -3,7 +3,8 @@
 // heart) that starts the app when it's tapped.
 // Style ad0 has no gate, so no Start rectangle, and one frame, 840 x 414 along the page's foot (from its row 86).
 // The heart's picture is no larger than the heart, so that the system's selection goes round just that, and lies at the
-// frame's top, in its middle: no offsets, whichever way the system counts them. Its shadow and its glow are in the background.
+// frame's top: the Vita puts it in the frame's middle, valign="top" or not, so template.xml moves it up by y="71", which is
+// (FRAME.height - PIC.height) / 2 (y counts upwards). Its shadow and its glow are in the background.
 // Rendered by Chromium (Playwright); the system wants 8-bit palette PNGs, made by libimagequant.
 //   pip install pillow imagequant; node tools/make-livearea.mjs
 import { createRequire } from 'node:module';

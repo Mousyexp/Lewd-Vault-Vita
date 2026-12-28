@@ -19,9 +19,11 @@ static Spring details_sp, view_chrome; // (the controls: how much they're there)
 static unsigned chrome_until;
 static LvVideo *vid;
 static int vid_item = -1, vid_clip;
-static int64_t ab_a = -1, ab_b = -1; // the A-B loop (ms; -1: not set)
 static unsigned show_no;             // (one more each time something's opened in a full view, or gone on to)
 static int64_t resume_to = -1;       // Continue watching: where to go once the video is open
+static int64_t on_from = -1;         // (or on from where it was: the same video, opened anew)
+static int on_still, slept_playing;  // (and stopped there, as it was by hand; one was playing as the Vita was put to sleep)
+static int anew_left; static unsigned anew_at; // (right after a sleep the card can take a moment: asked again so many times)
 static float mo_x, mo_y;             // the slide's motion: which way it drifts (-1..1)
 static unsigned heart_at;            // (a double tap's heart, shown big for a moment)
 static unsigned view_started;
@@ -170,6 +172,7 @@ static void videos_close_now(void) {
   pthread_mutex_unlock(&cmx);
 }
 static void video_open_cancel(void);
+static int vc_loops(int usual); // (video_controls.c)
 // Where a real video was left, for next time (as the PC: after 20 s; forgotten near the end). None for one of a minute
 // or less
 static int goes_on_len(double secs); // (library_tools.c)
@@ -226,8 +229,8 @@ static void stop_video(void) {
     vid = NULL;
   }
   vid_item = -1;
-  ab_a = ab_b = -1;
-  resume_to = -1;
+  resume_to = on_from = -1;
+  on_still = anew_left = 0;
 }
 static void account_time(void) {
   if (view_started && vk < nshown) {
@@ -239,6 +242,28 @@ static void account_time(void) {
 static int lib_reading_comic(void), lc_comes(void); // (reader.c)
 static void film_opens(int k); // (filmstrip.c)
 static void view_anew(void) { zoom = 1; pan_x = pan_y = 0; tall_top = 1; tall_v = 0; fine_drop(&vfine); } // (another one: whole, from its top)
+// a video: its own file, or if that can't be played its preview clip; a GIF: its clip, or if it has none its own file
+static void view_open(const LvItem *it) {
+  char clip[800];
+  const int can = is_video(it) && it->path, has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
+  if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, vc_loops(1)); // (the Library's videos go round and round, unless that's off)
+  else vopen_fail_gen = vopen_gen; // (no player for it: a GIF plays its own file, vgif_run)
+}
+// The Vita slept, and the video in the full view with it: its decoder and its open file are gone. Opened anew, on from
+// where it was; stopped there if it was stopped by hand
+static void view_woke(void) {
+  const int playing = slept_playing;
+  slept_playing = 0;
+  if (nshown <= 0 || vk < 0 || vk >= nshown) return;
+  const LvItem *it = &vault.items[shown[vk]];
+  if (!is_video(it) && !(is_gif(it) && vid)) return;
+  const int64_t at = vid ? (int64_t)lv_video_pos(vid) : resume_to >= 0 ? resume_to : on_from;
+  const int still = vid && lv_video_paused(vid) && !playing;
+  stop_video();
+  on_from = at > 500 ? at : -1; on_still = still;
+  anew_left = 4; anew_at = frame_no;
+  view_open(it);
+}
 static void show_item(int k) {
   account_time();
   stop_video();
@@ -256,14 +281,7 @@ static void show_item(int k) {
   now_iso(now, sizeof now);
   lv_viewed(&vault, it, now);
   view_started = frame_no;
-  // a video: its own file, or if that can't be played its preview clip; a GIF: its clip, or if it has none its own file
-  if (is_video(it) || is_gif(it)) {
-    char clip[800];
-    int can = is_video(it) && it->path;
-    int has_clip = lv_clip_name(&vault, it, clip, sizeof clip);
-    if (can || has_clip) video_open_async(can ? it->path : NULL, has_clip ? clip : NULL, 1); // (the Library's videos always go round and round)
-    else vopen_fail_gen = vopen_gen; // (no player for it: a GIF plays its own file, vgif_run)
-  }
+  if (is_video(it) || is_gif(it)) view_open(it);
   if (!lib_reading_comic()) ask_big(shown[vk]); else big_lost = 1; // (a comic's page: the reader asks for it; should it be shown here after all, it's asked for then)
 }
 // The full views' back button (the Library's and the Browser's): a round glass button with the back

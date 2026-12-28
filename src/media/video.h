@@ -88,6 +88,7 @@ int lv_video_width(const LvVideo *v);
 int lv_video_height(const LvVideo *v);
 int lv_video_file_size(const LvVideo *v, int *w, int *h); // (its pictures' size in its file, whatever they're shown as. 0: not known: it's a lighter copy made of it that plays)
 uint64_t lv_video_pos(const LvVideo *v);      // ms (during a seek: where it goes)
+int64_t lv_video_bar(LvVideo *v);             // ms, for the bar: the same, but during a seek the very place asked for, until it's there (the drawing thread's)
 int64_t lv_video_shown(const LvVideo *v);     // ms: when the picture on the screen is from (during a seek: still the one before), -1 with none
 uint64_t lv_video_duration(const LvVideo *v); // ms, 0 until known
 // What's here of it, for the bar: so many pieces, in order, each from ms[k][0] to ms[k][1]. 0: all of it;
@@ -98,7 +99,7 @@ int lv_video_anywhere(const LvVideo *v);       // 1: it can go to where nothing 
 int lv_video_in_turn(LvVideo *v, int64_t ms);  // 1: there it has to wait until all before that is here (the site only sends it from its start on)
 int lv_video_waits(const LvVideo *v);          // how near a wait for its download is to being over, in percent; below 0: it doesn't wait for that
 int lv_video_ended(const LvVideo *v);
-void lv_video_set_loop(LvVideo *v, int on); // (round and round, or to its end: said before it gets there)
+void lv_video_set_loop(LvVideo *v, int on); // (round and round, or to the end of this round and no further. Told to go round once it has ended: lv_video_seek to 0)
 int lv_video_sys(const LvVideo *v);    // (1: it's the system's player)
 int lv_video_failed(const LvVideo *v); // (it couldn't be played: the system player couldn't read it, or the hardware turned its picture down)
 // 1: waiting on its download (the picture still, a spinner over it), or a start or seek taking a moment
@@ -114,9 +115,11 @@ void lv_video_seek(LvVideo *v, int64_t ms);
 // go, to go there exactly and play on. 0: this player can't (seek now and then instead).
 int lv_video_scrub(LvVideo *v, int64_t ms);
 void lv_video_set_volume(LvVideo *v, int vol);
-// 100 (normal), 200 or 400: faster, without sound.
+// 100 (normal), 200 or 400: faster, without sound; as fast as that where its pictures can be decoded in time, and else as
+// fast as they can, always smoothly (lv_video_rate: what it really goes at just now, percent)
 void lv_video_set_speed(LvVideo *v, int pct);
 int lv_video_speed(const LvVideo *v);
+int lv_video_rate(const LvVideo *v);
 // 1 when the player swaps frame buffers synchronously with the caller (sceAvPlayer), 0 for lockstep ring buffers.
 int lv_video_needs_gpu_sync(const LvVideo *v);
 void lv_video_close(LvVideo *v);
