@@ -139,9 +139,40 @@ static void pin_to_core(int core) {
 // The drawing thread's way in to what others hold for a moment, frame after frame: one of them may be off the
 // processor just then (the decoders go first), and the screen would wait along. Not now: the next frame, then.
 static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
-// Something short for a thread of its own, on the other cores, that nobody waits for (kb: its stack). 1: it's begun
+// Something short for another thread, on the other cores, that nobody waits for (kb: the stack it needs). 1: it's begun.
+// Two helpers stay for it once they've been there; a thread made for each cost the drawing thread its time, every second
+// and a half (whether there's Wi-Fi). Both busy, or a bigger stack wanted: a thread of its own, as before
+enum { HELPERS = 2, HELPER_KB = 64 };
+static struct { pthread_mutex_t mx; pthread_cond_t cv; struct { void *(*what)(void *); void *arg; } job[HELPERS]; int n, idle, made; } helpers = {.mx = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+static void *helper_main(void *arg) {
+  (void)arg;
+  pin_to_core(1);
+  pthread_mutex_lock(&helpers.mx);
+  for (;;) {
+    while (!helpers.n) pthread_cond_wait(&helpers.cv, &helpers.mx);
+    void *(*const what)(void *) = helpers.job[0].what; void *const with = helpers.job[0].arg;
+    helpers.job[0] = helpers.job[1]; helpers.n--; helpers.idle--;
+    pthread_mutex_unlock(&helpers.mx);
+    what(with);
+    pthread_mutex_lock(&helpers.mx);
+    helpers.idle++;
+  }
+  return NULL;
+}
 static int aside(void *(*what)(void *), void *arg, int kb) {
   pthread_t t; pthread_attr_t at;
+  if (kb <= HELPER_KB) {
+    int ok = 0;
+    pthread_mutex_lock(&helpers.mx);
+    if (helpers.idle <= helpers.n && helpers.made < HELPERS) {
+      pthread_attr_init(&at); pthread_attr_setstacksize(&at, HELPER_KB * 1024);
+      if (pthread_create(&t, &at, helper_main, NULL) == 0) { pthread_detach(t); helpers.made++; helpers.idle++; }
+      pthread_attr_destroy(&at);
+    }
+    if (helpers.idle > helpers.n) { helpers.job[helpers.n].what = what; helpers.job[helpers.n].arg = arg; helpers.n++; ok = 1; pthread_cond_signal(&helpers.cv); }
+    pthread_mutex_unlock(&helpers.mx);
+    if (ok) return 1;
+  }
   pthread_attr_init(&at); pthread_attr_setstacksize(&at, (size_t)kb * 1024);
   const int ok = pthread_create(&t, &at, what, arg) == 0;
   pthread_attr_destroy(&at);

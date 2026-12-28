@@ -373,6 +373,7 @@ int main(void) {
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
+    if (frame_no < splash_until && frame_no > 24 && frame_no % 4 == 0 && cfg.vault[0]) tray_ready(&lib_tray); // (the Library's)
     logos_take();
 #ifdef LV_TESTKIT
     if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }

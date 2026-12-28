@@ -183,7 +183,7 @@ static void near_put(const Want *f, LvPixels *px, int coarse, unsigned turn) {
 static void shelf_open(const char *root, const uint8_t *key) {
   static int on;
   char dir[128];
-  if (!on) on = aside(shelf_main, NULL, 64);
+  if (!on) on = aside(shelf_main, NULL, HELPER_KB + 1); // (it never ends: not one of the helpers)
   if (!on) return;
   pthread_mutex_lock(&sfmx);
   while (shelf) { shelf_leave = 1; pthread_cond_broadcast(&sfcv); shelf_wait(200); }
