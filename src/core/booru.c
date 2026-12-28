@@ -62,9 +62,11 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Hentai Uncensored", BK_CARDS, "https://hentaiuncensored.to", NULL, 0, 0, "hentaiuncensored", "Hentai episodes, uncensored", NULL, 1},
   {"HentaiPRN", BK_CARDS, "https://hentaiprn.com", NULL, 0, 0, "hentaiprn", "Hentai episodes, a slow server", NULL, 1},
   {"Rule34s", BK_CARDS, "https://rule34s.com", NULL, 1, 0, "rule34s", "Hentai and game animations", NULL, 1},
+  // (torrents, played through the account of whoever has one at TorBox or Real-Debrid: core/debrid.h)
+  {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents, by your TorBox or Real-Debrid", NULL, 1},
 };
-const int LV_NBUILTIN = 39; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 39;
+const int LV_NBUILTIN = 40; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 40;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
 typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before; } CardSite; // (before: the picture's ahead of the link)
 static const CardSite CARD_SITES[] = {
@@ -97,7 +99,7 @@ static const CardSite *card_site(const LvSite *s) {
 }
 int lv_site_episodes(const LvSite *s) {
   if (s->kind == BK_CARDS) { const CardSite *c = card_site(s); return c && !c->clips; }
-  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA;
+  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID;
 }
 int lv_site_checks_items(const LvSite *s) { return s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS; }
 int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && lv_site_episodes(s))); }
@@ -319,6 +321,14 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     int pg = sort == LV_SORT_RANDOM ? 2 + (int)(time(NULL) / 60 % 40) + page - 1 : page;
     if (pg > 1) snprintf(out, cap, "%s/page/%d/", s->base, pg);
     else snprintf(out, cap, "%s/", s->base);
+    return;
+  }
+  if (s->kind == BK_DEBRID) { // (its anime part, the ones most are giving away first)
+    char w[300], e[900] = "";
+    snprintf(w, sizeof w, "%s", clean);
+    for (char *x = w; *x; x++) if (*x == '_') *x = ' ';
+    enc(w, e, sizeof e);
+    snprintf(out, cap, "%s/?page=rss&c=1_1&f=0&q=%s&s=seeders&o=desc", s->base, e);
     return;
   }
   if (s->kind == BK_CARDS) {
@@ -955,6 +965,142 @@ static int card_clock(const char *p, const char *end) { // (">16:29<" in the car
     if (c < end && *c == '<' && n && n <= 2 && d == 2) return n == 2 ? v[0] * 3600 + v[1] * 60 + v[2] : v[0] * 60 + v[1];
   }
   return 0;
+}
+// ---------- torrents (BK_DEBRID) ----------
+int lv_torrent_never(const char *name) {
+  // (names there are often in Japanese or Chinese)
+  static const char *const CJK[] = {"\u30ed\u30ea", "\u30b7\u30e7\u30bf", "\u5e7c\u5973", "\u5c0f\u5b66", "\u4e2d\u5b66", "\u9ad8\u6821", "\u5c0f\u5b78", "\u4e2d\u5b78", "\u5973\u5b50\u6821\u751f", "\u5973\u5b50\u9ad8\u751f", "\u5b66\u5712", "\u5b66\u6821", "\u751f\u5f92",
+                                    "\u5b66\u56ed", "\u5b78\u5712", "\u5b78\u6821", "\u5b66\u751f", "\u5b78\u751f", "\u841d\u8389", "\u863f\u8389", "\u6b63\u592a", "\u5150\u7ae5", "\u513f\u7ae5", "\u5c11\u5973", NULL};
+  char w[600];
+  for (int k = 0; CJK[k]; k++) if (strstr(name, CJK[k])) return 1;
+  words_of(name, w, sizeof w);
+  return any_never(w) || card_minors(w, 1);
+}
+int lv_name_ep(const char *s) {
+  size_t n = strlen(s), a = n;
+  while (a && isdigit((unsigned char)s[a - 1])) a--;
+  return a && n - a >= 1 && n - a <= 2 && !isalnum((unsigned char)s[a - 1]) ? atoi(s + a) : 0;
+}
+// ("08", "08v2", "1-4", "01~02 END" from s on, up to e: how much of it; 0: it's no such thing)
+static size_t ep_num(const char *s, const char *e, int *a, int *b) {
+  const char *p = s;
+  int n = 0, v = 0;
+  while (p < e && isdigit((unsigned char)*p) && n < 4) { v = v * 10 + (*p++ - '0'); n++; }
+  if (!n || n > 3 || !v) return 0;
+  *a = *b = v;
+  if (p + 1 < e && *p == 'v' && isdigit((unsigned char)p[1])) p += 2;
+  const char *q = p;
+  while (q < e && *q == ' ') q++;
+  if (q < e && (*q == '-' || *q == '~' || *q == '&' || *q == '+')) {
+    q++;
+    while (q < e && (*q == ' ' || *q == 'E' || *q == 'e')) q++;
+    int m = 0, w = 0;
+    while (q < e && isdigit((unsigned char)*q) && m < 4) { w = w * 10 + (*q++ - '0'); m++; }
+    if (m && m < 4 && w > v && w - v < 40) { *b = w; p = q; }
+  }
+  return (p < e && (isalnum((unsigned char)*p) || *p == '.')) ? 0 : (size_t)(p - s);
+}
+int lv_torrent_name(const char *name, char *show, size_t cap, int *last) {
+  static const char *const CUT[] = {"1080p", "720p", "480p", "2160p", "540p", "4k", "web", "webrip", "web-dl", "bd", "bdrip", "bdremux", "dvd", "dvdrip", "x264", "x265", "h264", "hevc", "uncensored", "censored", "subbed", "raw", "raws",
+                                    "eng", "english", "multi", "subfrench", "vostfr", "batch", "complete", "remux", NULL};
+  char t[400]; size_t o = 0;
+  int a = 0, b = 0, season = 0;
+  if (cap) show[0] = 0;
+  // (what's in brackets: a number of its own is the episode; the rest is the group, the quality)
+  for (const char *p = name; *p && o + 2 < sizeof t; ) {
+    const int wide = !strncmp(p, "\u3010", 3);
+    if (*p == '[' || *p == '(' || wide) {
+      const char *s = p + (wide ? 3 : 1), *e = wide ? strstr(s, "\u3011") : strchr(s, *p == '[' ? ']' : ')');
+      if (!e) { p = s; continue; }
+      int x, y;
+      while (s < e && *s == ' ') s++;
+      if (!a && o && ep_num(s, e, &x, &y)) { a = x; b = y; }
+      p = e + (wide ? 3 : 1);
+      if (o && t[o - 1] != ' ') t[o++] = ' ';
+      continue;
+    }
+    t[o++] = *p == '_' ? ' ' : *p; p++;
+  }
+  t[o] = 0;
+  { char *d = strrchr(t, '.'); if (d && strlen(d) >= 3 && strlen(d) <= 5 && d > t && !strchr(d, ' ')) *d = 0; } // (a file's ending)
+  if (!strchr(t, ' ')) for (char *c = t; *c; c++) if (*c == '.') *c = ' ';
+  // (where its number stands, or the first word about the file: the name ends there)
+  size_t end = strlen(t);
+  for (size_t k = 0; k < end; k++) {
+    if (k && t[k - 1] != ' ') continue;
+    const char *w = t + k, *stop = t + end;
+    const size_t l = strcspn(w, " ");
+    int x = 0, y = 0, s1, e1, at = 0;
+    if ((*w == 'S' || *w == 's') && sscanf(w + 1, "%2dE%n%2d", &s1, &at, &e1) == 2 && at) { season = s1; ep_num(w + 1 + at, stop, &x, &y); if (!x) x = y = e1; }
+    else if (k && (!strncasecmp(w, "episode ", 8) || !strncasecmp(w, "ep ", 3) || !strncasecmp(w, "ep. ", 4) || !strncasecmp(w, "vol ", 4) || !strncasecmp(w, "vol. ", 5))) ep_num(w + l + 1, stop, &x, &y);
+    else if (k && *w == '#') ep_num(w + 1, stop, &x, &y);
+    else if (k > 2 && !strncmp(w, "- ", 2)) ep_num(w + 2, stop, &x, &y);
+    else if (k && isdigit((unsigned char)*w) && ep_num(w, stop, &x, &y) && y == x) x = y = 0; // (a bare number may be the show's own: "name 2"; "1-4" isn't)
+    int cut = x > 0;
+    for (int c = 0; k && CUT[c] && !cut; c++) cut = strlen(CUT[c]) == l && !strncasecmp(w, CUT[c], l);
+    if (!cut) continue;
+    if (x) { a = x; b = y; }
+    end = k;
+  }
+  while (end && (t[end - 1] == ' ' || t[end - 1] == '-' || t[end - 1] == '/' || t[end - 1] == '|')) end--;
+  t[end] = 0;
+  char *s = t;
+  while (*s == ' ' || *s == '-') s++;
+  if (season > 1) snprintf(show, cap, "%s %d", s, season); else snprintf(show, cap, "%s", s);
+  *last = b;
+  return a;
+}
+static int torrent_worth(const char *t) { // (what plays best here first)
+  int w = strcasestr(t, "720p") ? 40 : strcasestr(t, "2160p") || strcasestr(t, "4k") ? 0 : strcasestr(t, "1080p") ? 30 : 34;
+  if (strcasestr(t, "hevc") || strcasestr(t, "x265") || strcasestr(t, "h265") || strcasestr(t, "h.265") || strcasestr(t, "av1") || strcasestr(t, "10bit") || strcasestr(t, "10-bit")) w -= 20;
+  return w;
+}
+static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
+  enum { MOST = 160, EACH = 24 };
+  LvPost *out = calloc(MOST + 1, sizeof *out);
+  if (!out) return NULL;
+  for (const char *p = strstr(text, "<item>"), *next; p && *n < MOST; p = next) {
+    next = strstr(p + 6, "<item>");
+    const char *end = next ? next : p + strlen(p);
+    char title[400] = "", no[24] = "", hash[48] = "", seeds[12] = "", show[400];
+    const char *t = strstr(p, "<title>"), *g = strstr(p, "/view/"), *h = strstr(p, "<nyaa:infoHash>"), *d = strstr(p, "<nyaa:seeders>");
+    if (!t || !g || !h || t > end || g > end || h > end) continue;
+    snprintf(title, sizeof title, "%.*s", (int)strcspn(t + 7, "<"), t + 7);
+    snprintf(no, sizeof no, "%.*s", (int)strspn(g + 6, "0123456789"), g + 6);
+    snprintf(hash, sizeof hash, "%.*s", (int)strcspn(h + 15, "<"), h + 15);
+    if (d && d < end) snprintf(seeds, sizeof seeds, "%.*s", (int)strspn(d + 14, "0123456789"), d + 14);
+    if (!no[0] || strlen(hash) != 40 || strspn(hash, "0123456789abcdefABCDEF") != 40) continue;
+    for (char *c = hash; *c; c++) *c = (char)tolower((unsigned char)*c);
+    unent(title);
+    if (lv_torrent_never(title)) continue;
+    int last = 0, first = lv_torrent_name(title, show, sizeof show, &last), one = first;
+    if (!first) first = last = 1;
+    if (last - first >= EACH) last = first + EACH - 1;
+    // (its names, "one / another": each a post of its own, the first that fits the show is taken)
+    for (char *nm = show, *sep; nm && *nm; nm = sep) {
+      sep = strstr(nm, " / ");
+      char *bar = strstr(nm, " | ");
+      if (bar && (!sep || bar < sep)) sep = bar;
+      if (sep) { *sep = 0; sep += 3; }
+      for (int e = first; e <= last && *n < MOST; e++) {
+        char page[700], plain[300]; size_t o = 0;
+        for (const char *c = nm; *c && o + 1 < sizeof plain; c++) plain[o++] = *c == ' ' || *c == '/' || *c == '?' || *c == '.' || *c == '#' ? '-' : *c;
+        plain[o] = 0;
+        if (!o) break;
+        if (one) snprintf(page, sizeof page, "%s/view/%s#%s/%d/%s-episode-%d", s->base, no, hash, e, plain, e);
+        else snprintf(page, sizeof page, "%s/view/%s#%s/0/%s", s->base, no, hash, plain);
+        LvPost q = {0};
+        q.id = (long long)fnv(page); q.score = torrent_worth(title) * 1000 + (atoi(seeds) > 999 ? 999 : atoi(seeds)); q.guess = 1; q.width = 1280; q.height = 720; q.rating = LV_R_EXPLICIT;
+        snprintf(q.ext, sizeof q.ext, "mp4");
+        q.preview = sdup(""); q.sample = sdup(""); q.file = sdup(""); q.page = sdup(page); q.source = sdup(""); q.tags = sdup("");
+        if (!q.preview || !q.sample || !q.file || !q.page || !q.source || !q.tags) { lv_post_let(&q); break; }
+        int at = (*n)++;
+        for (; at && out[at - 1].score < q.score; at--) out[at] = out[at - 1];
+        out[at] = q;
+      }
+    }
+  }
+  return out;
 }
 static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
   const CardSite *c = card_site(s);
@@ -1836,6 +1982,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   if (s->kind == BK_MIO) return mio_parse(s, text, len, n);
   if (s->kind == BK_HMAMA) return hmama_parse(s, text, n);
   if (s->kind == BK_CARDS) return cards_parse(s, text, n);
+  if (s->kind == BK_DEBRID) return torrents_parse(s, text, n);
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_HOCEAN) return hocean_parse(text, n);
   if (s->kind == BK_ESHUU || s->kind == BK_BOORUIO) return image_site_parse(s, text, len, ratings, n);

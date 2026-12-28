@@ -33,6 +33,7 @@ static void web_gone(int p) {
 static Tray web_tray = {.gone = web_gone};
 static float post_aspect(int k) { return posts[k].width > 0 && posts[k].height > 0 ? (float)posts[k].width / posts[k].height : 0.75f; }
 static float post_shape(int k) { return clamp_aspect(post_aspect(k)); } // (as its card shows it)
+static int vsource_listed(int k), debrid_site(void); static void debrid_key_set(const char *got); // (vbrowse.c)
 static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
 static volatile int wgen = 1;
@@ -742,6 +743,13 @@ static long long room_ux0(void) { return free_room("ux0:"); }
 static const char *wres_key(const LvPost *p);
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
+  if (kind == BK_DEBRID) { // (by the account's own key)
+    char key[100] = "";
+    pthread_mutex_lock(&wmx);
+    for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) snprintf(key, sizeof key, "%s", wkeys[k]);
+    pthread_mutex_unlock(&wmx);
+    return lv_debrid_link(h, key, page, url, cap, cancel, err);
+  }
   if (kind == BK_HMAMA) { if (hmama_video(h, page, url, cap, cancel, err) == 0) return 0; }
   else {
     uint8_t *b = NULL;
@@ -754,7 +762,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   else if (!*err || !(*err)[0]) *err = "The video's page couldn't be read";
   return nev ? -2 : -1;
 }
-static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA; }
+static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA || kind == BK_DEBRID; }
 static LvWant video_want(const LvPost *p, int *kind) {
   return (LvWant){.key = wres_key(p), .page = p->page, .file = p->file, .find = paged_kind(*kind) ? page_video : NULL, .u = kind, .other = lv_video_fallback, .ext = p->ext};
 }
@@ -3118,6 +3126,7 @@ static void check_sources(int tab) {
         continue;
       }
       j->site = LV_SITES[site];
+      if (j->site.kind == BK_DEBRID) continue;
       // (one that wants a key is asked all the same: without one, as the Browser would ask it)
       lv_booru_url_ex(&j->site, tab ? vsource_tags(k) : "", LV_R_ALL, LV_SORT_LATEST, 0, wkeys[site][0] ? wkeys[site] : NULL, 1, j->url, sizeof j->url);
       j->nokey = j->site.needs_key && !wkeys[site][0];
@@ -4167,7 +4176,7 @@ static void draw_web(void) {
     // the sites are tabs: L / R go through them
     if ((in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) && wvgrid >= 0) { // (a video grid: the next source of its kind)
       int n = nvsources(), d = (in.pressed & SCE_CTRL_RTRIGGER) ? 1 : n - 1, k = wvgrid, kind = vsource_short(k);
-      for (int t = 0; t < n; t++) { k = (k + d) % n; if (vsource_short(k) == kind && !vsource_blocked(k)) break; }
+      for (int t = 0; t < n; t++) { k = (k + d) % n; if (vsource_short(k) == kind && vsource_listed(k)) break; }
       in.pressed &= ~(SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER);
       if (k != wvgrid) { sfx(SFX_TAB); if (kind) vb_open(k); else vb_open_grid(k); say(vsource_name(k)); }
     }

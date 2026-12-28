@@ -174,7 +174,7 @@ static void srs_start(int old_only) { // (this page's; old_only: just those on t
     for (int k = 0; k < nes; k++) {
       const int id = es_ord[k], place = es_place(id), site = cp->comics ? 0 : es_site(id);
       const Speed *s = srs_of(es_tab[id].name, 0);
-      if (place < 0 || site < 0 || (!cp->comics && LV_SITES[site].needs_key && !wkeys[site][0])) continue;
+      if (place < 0 || site < 0 || (!cp->comics && LV_SITES[site].needs_key)) continue;
       if (old_only && (!es_tab[id].on || (s && s->day && day - s->day < 7 && day >= s->day))) continue;
       SpdJob *j = &spj.job[spj.n++];
       *j = (SpdJob){.comics = cp->comics, .place = place, .site = site};
@@ -221,6 +221,7 @@ static void srs_step(void) {
 
 // ---------- the list ----------
 static void es_open(void) { es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
+static int es_debrid(int id) { return !cp->comics && id >= 0 && es_site(id) == debrid_site(); }
 static void es_browse(int id) { // (its own list, on its own)
   const int v = es_place(id);
   if (v < 0) return;
@@ -287,7 +288,8 @@ static int es_list(float x, float y, float w, int fit) {
       es_logo(id, x + 58, ry + 6, 34);
       text_fit(x + 104, ry + 22, on ? TEXT : DIM, 16, es_tab[id].name, w - 480);
       text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? "The main source" : cp->comics ? LV_MSRC[v].about : vsource_about(v), w - 480);
-      es_speed(es_tab[id].name, x + w - 356, ry + 28);
+      if (es_debrid(id)) { const char *own = wkeys[debrid_site()]; text(x + w - 356, ry + 28, with_alpha(TEXT, own[0] ? 220 : 140), 13, own[0] ? lv_debrid_name(lv_debrid_svc(own)) : "\u25a1 Your key"); }
+      else es_speed(es_tab[id].name, x + w - 356, ry + 28);
       const float ux = x + w - 196, dx = ux + 46;
       if (k) { GROUP(0, 0, sink(key_of(PK(31), id, 2), touch_on(ux - 20, ry, 40, ih)), ux, ry + 23, 1); icon_turned(icon_find("chev_r"), ux, ry + 23, -1.5707963f, DIM); }
       if (k < nes - 1) { GROUP(0, 0, sink(key_of(PK(31), id, 3), touch_on(dx - 20, ry, 40, ih)), dx, ry + 23, 1); icon_turned(icon_find("chev_r"), dx, ry + 23, 1.5707963f, DIM); }
@@ -314,7 +316,9 @@ static int es_list(float x, float y, float w, int fit) {
     if (up > 0) { es_move(up, -1); es_sel = up - 1; } else { es_move(down, 1); es_sel = down + 1; }
     sfx(SFX_TICK);
   } else if (up == 0 || down >= 0) sfx_bump();
-  if (flip > 0) { es_tab[es_ord[flip]].on = !es_tab[es_ord[flip]].on; sfx_toggle(es_tab[es_ord[flip]].on); es_save(); }
+  if (browse && es_debrid(es_ord[es_sel])) { browse = 0; debrid_key_ask(); }
+  if (flip > 0 && es_debrid(es_ord[flip]) && !es_tab[es_ord[flip]].on && !wkeys[debrid_site()][0]) debrid_key_ask();
+  else if (flip > 0) { es_tab[es_ord[flip]].on = !es_tab[es_ord[flip]].on; sfx_toggle(es_tab[es_ord[flip]].on); es_save(); }
   else if (!flip) { sfx_bump(); say("The main source is always on: move another one to the top instead"); }
   return browse;
 }

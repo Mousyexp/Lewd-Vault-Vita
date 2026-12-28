@@ -180,8 +180,9 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
     if (!g->on) return 0;
     pthread_detach(th);
   }
-  if (!post_copy(&posts[at], &g->p)) return 0;
   const int site = posts[at].site1 > 0 && posts[at].site1 <= LV_NSITES ? posts[at].site1 - 1 : job_q.site;
+  if (site == debrid_site()) return 0; // (nothing's put into an account for a preview)
+  if (!post_copy(&posts[at], &g->p)) return 0;
   g->kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1;
   g->loop = (int)(l - loops); g->id = l->id; g->name = l->name;
   g->known = names_has(&wknown, l->name);

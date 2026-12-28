@@ -234,6 +234,21 @@ static int ef_still(int g) { return ef_gen == g; }
 // (each page is asked for twice at most: another source may have it)
 // What a site has of a show: its names searched for, then the first few words of each when that finds nothing. *n of them, in order, each one's page read where the site says too little of it in its lists. -1: it can't
 // say; -2: no answer at all
+static void ef_ready(LvHttp *h, const char *key, LvPost *p, int n, volatile int *cancel) { // (torrents: those the account's service has ready before the others)
+  char (*hash)[41] = calloc((size_t)n, sizeof *hash);
+  signed char *has = calloc((size_t)n, 1);
+  LvPost *q = malloc((size_t)n * sizeof *q);
+  if (hash && has && q) {
+    for (int k = 0; k < n; k++) { const char *f = p[k].page ? strchr(p[k].page, '#') : NULL; snprintf(hash[k], sizeof *hash, "%.40s", f ? f + 1 : ""); }
+    if (n > 90) memset(has, 0, (size_t)n);
+    if (!lv_debrid_ready(h, key, (const char (*)[41])hash, n, has, cancel)) {
+      int at = 0;
+      for (int w = 1; w >= 0; w--) for (int k = 0; k < n; k++) if ((has[k] != 0) == w) q[at++] = p[k];
+      memcpy(p, q, (size_t)n * sizeof *p);
+    }
+  }
+  free(hash); free(has); free(q);
+}
 static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, int **epn, const char **err) {
   pthread_mutex_lock(&wmx); // (the list of sites can change on the drawing thread)
   const LvSite s = LV_SITES[j->site];
@@ -262,6 +277,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
       heard = 1;
       int *ep = p ? calloc((size_t)n + 1, sizeof *ep) : NULL;
       if (!ep) { lv_posts_free(p, n); continue; }
+      if (s.kind == BK_DEBRID && n) ef_ready(h, ukey, p, n, &ef_cancel[me]);
       n = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, p, n, ep);
       if (n && lv_site_checks_items(&s)) { n = check_items(m, &s, p, n, &ef_gen, j->gen); if (n) n = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, p, n, ep); }
       if (n) { *out = p; *epn = ep; return n; }
@@ -308,6 +324,14 @@ static Found *ef_of(unsigned key) { // (one let go of for it, if need be: the on
   memset(old, 0, sizeof *old);
   old->key = key; old->used = drawn_no;
   return old;
+}
+static void ep_debrid_on(void) { // (its key's just been given)
+  CatPage *const keep = cp;
+  cp = &cat_pages[0];
+  es_look();
+  const int id = es_id("Debrid");
+  if (id >= 0) { es_tab[id].on = 1; es_save(); for (int k = 0; k < COUNT(founds); k++) if (founds[k].at[id].st == FS_FAILED) founds[k].at[id].st = FS_NOT; }
+  cp = keep;
 }
 static int ef_ver; // (one more with each answer)
 // A source that doesn't answer at all, while others do: to the end of the list, still on (it may only be down for now)
@@ -357,7 +381,7 @@ static void ef_want(Found *f, int id, const char *title, const char *alt) {
   if (a->st == FS_GOT && !a->n && !a->alt && alt[0]) a->st = FS_NOT; // (not found by the one name, and now there's another)
   if (a->st == FS_ASKED || a->st == FS_GOT) return;
   if (site < 0) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Not there any more"); return; }
-  if (LV_SITES[site].needs_key && !wkeys[site][0]) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Needs your API key"); return; }
+  if (LV_SITES[site].needs_key && !wkeys[site][0]) { a->st = FS_FAILED; snprintf(a->err, sizeof a->err, "Needs your key"); return; }
   if (!ef_on) {
     pthread_t t; pthread_attr_t at;
     pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
@@ -2310,7 +2334,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
       char l[96]; snprintf(l, sizeof l, "Search %s for it", es_name(es_ord[0]));
       const int w = text_w(16, l) + 44, x = (W - w) / 2;
       rrect_round(x, y + 104, w, 42, 21, ACC); text_center(W / 2, y + 131, RGBA(20, 12, 16, 255), 16, l);
-      if (ep_tap(x, y + 104, w, 42) || (ep_zone == EZ_ROWS && !page_behind && (in.pressed & SCE_CTRL_CROSS))) { in.tap = 0; in.pressed = 0; sfx(SFX_SELECT); const int v = es_vsrc(es_ord[0]); if (v >= 0) { vb_open_grid(v); snprintf(cfg.wquery, sizeof cfg.wquery, "%s", ep_words); web_search(); } }
+      if (ep_tap(x, y + 104, w, 42) || (ep_zone == EZ_ROWS && !page_behind && (in.pressed & SCE_CTRL_CROSS))) { in.tap = 0; in.pressed = 0; sfx(SFX_SELECT); int v = -1; for (int k = 0; k < nes && v < 0; k++) { v = es_vsrc(es_ord[k]); if (v >= 0 && !vsource_listed(v)) v = -1; } if (v >= 0) { vb_open_grid(v); snprintf(cfg.wquery, sizeof cfg.wquery, "%s", ep_words); web_search(); } }
     }
     return;
   }

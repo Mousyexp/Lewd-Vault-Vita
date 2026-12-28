@@ -39,10 +39,10 @@ typedef struct { LvNew nw; LvAdded added; char *words; int reads; } WfDone; // (
 static WfDone wf_done[8];
 static volatile int nwf_done;
 static pthread_mutex_t wfmx = PTHREAD_MUTEX_INITIALIZER;
-static char wf_key[CV_N][2048]; // (conversion keys pasted on the page, for the drawing thread)
+static char wf_key[CV_N + 1][2048]; // (conversion keys pasted on the page, for the drawing thread)
 static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
-static volatile int wf_key_set[CV_N];
+static volatile int wf_key_set[CV_N + 1]; // (the last: Debrid's)
 
 static volatile int wf_drive_key; // (Drive's key has come and is kept: the drawing thread signs in with it)
 
@@ -687,7 +687,7 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     while (len > 0 && (long long)have < len && have < sizeof key - 1 && wf_run) { int r = recv(c, key + have, sizeof key - 1 - have, 0); if (r <= 0) break; have += (size_t)r; }
     key[have] = 0;
     while (have && (key[have - 1] == ' ' || key[have - 1] == '\n' || key[have - 1] == '\r')) key[--have] = 0;
-    if (svc < 0 || svc >= CV_N || len > (long long)sizeof key - 1) { wf_text(c, 400, "Not a key the Vita can keep"); return; }
+    if (svc < 0 || svc > CV_N || len > (long long)sizeof key - 1) { wf_text(c, 400, "Not a key the Vita can keep"); return; }
     pthread_mutex_lock(&wfmx);
     snprintf(wf_key[svc], sizeof wf_key[svc], "%s", key);
     wf_key_set[svc] = 1;
@@ -856,13 +856,14 @@ static void wf_stop(void) {
 static void wf_take(void) {
   // (nothing from the Wi-Fi page: back at once, no lock: most frames, and every one while it's off)
   int keys = 0;
-  for (int s = 0; s < CV_N; s++) keys |= wf_key_set[s];
+  for (int s = 0; s <= CV_N; s++) keys |= wf_key_set[s];
   if (!nwf_done && !keys) return;
   // (the vault taken by a thread writing a file with it: these wait for the next frame, the screen not
   //  held up meanwhile)
   int vlock = nwf_done && pthread_mutex_trylock(&vmx) == 0;
   pthread_mutex_lock(&wfmx);
   if (keys && !conv_loaded) conv_keys_load(); // (the others kept: saving writes them all)
+  if (wf_key_set[CV_N]) { wf_key_set[CV_N] = 0; debrid_key_set(wf_key[CV_N]); }
   for (int s = 0; s < CV_N; s++)
     if (wf_key_set[s]) { wf_key_set[s] = 0; snprintf(conv_keys[s], sizeof conv_keys[s], "%s", wf_key[s]); conv_keys_save(); sfx(SFX_DONE); say(conv_keys[s][0] ? "A conversion key came from the Wi-Fi page" : "A conversion key was removed"); }
   int n = vlock ? nwf_done : 0;

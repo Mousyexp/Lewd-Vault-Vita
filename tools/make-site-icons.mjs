@@ -63,6 +63,7 @@ const SITES = {
   hentaiplay: ['#d6a4ff', '#5b2a9d', 'HP'],
   hentaiuncensored: ['#ffd166', '#c2410c', 'HU'],
   hentaiprn: ['#ff9a9e', '#8a1538', 'PR'],
+  debrid: ['#7ee8c4', '#0f6b5c', 'DB'],
   rule34s: ['#9af0c0', '#1f6f54', '34'],
   '4chan': ['#9be38f', '#2f7a2b', '4'],
   allgirl: ['#ffb3d9', '#b83280', 'AG'],

@@ -1,0 +1,109 @@
+// Torrents' names, and TorBox and Real-Debrid as debrid.c asks them: both made up here, no network.
+#include "../src/core/debrid.c"
+#include "../src/core/shows.h"
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define H "0123456789abcdef0123456789abcdef01234567"
+static const char TB[] = "01234567-89ab-cdef-0123-456789abcdef", RD[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST";
+
+// ---------- the services ----------
+static struct { int ready, badkey, deny, adds, picks, polls, gone, chosen, junk; const char *file2; } sv;
+static char why[LV_WHY];
+char *lv_http_why(LvHttp *h) { (void)h; return why; }
+int usleep(useconds_t us) { (void)us; return 0; }
+int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err) {
+  (void)h; (void)max; (void)cancel; (void)err;
+  char a[1500] = ""; int st = 200;
+  const char *body = rq && rq->body ? rq->body : "";
+  CHECK(rq && rq->headers && !strncmp(rq->headers[0], "Authorization: Bearer ", 22), "no key sent to %s", url);
+  const char *f2 = sv.file2 ? sv.file2 : "Copper Sky - 02.mkv";
+  if (sv.badkey) { st = 401; snprintf(a, sizeof a, "{\"error\":\"bad_token\",\"error_code\":8}"); }
+  else if (sv.junk) snprintf(a, sizeof a, "%s", sv.junk == 1 ? "<html>busy</html>" : sv.junk == 2 ? "[]" : "{\"data\":{\"torrent_id\":\"x\"},\"id\":7}");
+  else if (strstr(url, "/createtorrent")) { sv.adds++; CHECK(strstr(body, "btih:" H) && strstr(body, "form-data; name=\"magnet\""), "body: %s", body); CHECK(rq->body_len == strlen(body), "length");
+    if (sv.deny) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"detail\":\"Too many active torrents\",\"data\":null}"); } else snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"torrent_id\":77}}"); }
+  else if (strstr(url, "/mylist?id=77")) { sv.polls++; const int r = sv.polls >= sv.ready;
+    snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"id\":77,\"progress\":%s,\"download_finished\":%s,\"files\":%s", r ? "1" : "0.42", r ? "true" : "false", r ? "" : "null}}");
+    if (r) snprintf(a + strlen(a), sizeof a - strlen(a), "[{\"id\":0,\"name\":\"x/readme.txt\",\"size\":10},{\"id\":3,\"name\":\"x/Copper Sky - 01.mkv\",\"size\":500000000},{\"id\":4,\"name\":\"x/%s\",\"size\":400000000}]}}", f2); }
+  else if (strstr(url, "/requestdl?")) { CHECK(strstr(url, TB) && strstr(url, "torrent_id=77&file_id=4"), "asked: %s", url); snprintf(a, sizeof a, "{\"success\":true,\"data\":\"https:\\/\\/store.example\\/f.mkv?t=1\"}"); }
+  else if (strstr(url, "/checkcached")) snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"" H "\":{\"name\":\"x\"}}}");
+  else if (strstr(url, "/addMagnet")) { sv.adds++; sv.chosen = 0; CHECK(!strncmp(body, "magnet=magnet%3A%3Fxt%3Durn%3Abtih%3A" H, 37 + 40), "body: %s", body); st = 201; snprintf(a, sizeof a, "{\"id\":\"T%d\",\"uri\":\"x\"}", sv.adds); }
+  else if (strstr(url, "/torrents/info/")) {
+    if (sv.gone) { sv.gone = 0; st = 404; snprintf(a, sizeof a, "{\"error\":\"unknown_ressource\"}"); }
+    else { sv.polls++; const int r = sv.polls >= sv.ready;
+      snprintf(a, sizeof a, "{\"id\":\"T1\",\"status\":\"%s\",\"progress\":%d,\"files\":[{\"id\":1,\"path\":\"/x/Copper Sky - 01.mkv\",\"bytes\":5},{\"id\":2,\"path\":\"/x/%s\",\"bytes\":4}],\"links\":[%s]}",
+               !sv.chosen ? "waiting_files_selection" : r ? "downloaded" : "downloading", r ? 100 : 42, f2, sv.chosen && r ? "\"https://real-debrid.com/d/ABC\"" : ""); } }
+  else if (strstr(url, "/selectFiles/")) { sv.picks++; sv.chosen = 1; CHECK(!strcmp(body, "files=2"), "chosen: %s", body); st = 204; }
+  else if (strstr(url, "/unrestrict/link")) { CHECK(!strcmp(body, "link=https%3A%2F%2Freal-debrid.com%2Fd%2FABC"), "body: %s", body); snprintf(a, sizeof a, "{\"download\":\"https://store.example/f.mkv\"}"); }
+  else CHECK(0, "asked: %s", url);
+  *n = strlen(a); *out = (uint8_t *)strdup(a);
+  return st;
+}
+static int link_of(const char *key, int ep, char *url, const char **err) {
+  char page[200]; *err = NULL;
+  snprintf(page, sizeof page, "https://sukebei.nyaa.si/view/12#" H "/%d/Copper-Sky-episode-%d", ep, ep);
+  return lv_debrid_link(NULL, key, page, url, 300, NULL, err);
+}
+static void name_is(const char *t, const char *show, int a, int b) {
+  char s[300]; int last = -1; const int e = lv_torrent_name(t, s, sizeof s, &last);
+  CHECK(!strcmp(s, show) && e == a && (!a || last == b), "\"%s\": \"%s\", %d to %d", t, s, e, last);
+}
+int main(void) {
+  // names
+  name_is("[Group] - Copper Sky - S01E08 [1080p WEB-DL] [The Sky]", "Copper Sky", 8, 8);
+  name_is("[Group] \u94dc / Copper Sky [08][1080P][x]", "\u94dc / Copper Sky", 8, 8);
+  name_is("[Group] Copper Sky [1080p]", "Copper Sky", 0, 0);
+  name_is("[030] Copper Sky (2011) [BDRemux + WEB-DL 1080p]", "Copper Sky", 0, 0);
+  name_is("Copper Sky S02E03 SUBFRENCH 1080p WEB-DL AAC2.0 x264-Raws", "Copper Sky 2", 3, 3);
+  name_is("[Group] Copper Sky - 01v2 (720p)", "Copper Sky", 1, 1);
+  name_is("[Group] Copper Sky 1-4 [BD]", "Copper Sky", 1, 4);
+  name_is("Copper Sky [01~02 END][720p]", "Copper Sky", 1, 2);
+  name_is("Copper Sky Episodes", "Copper Sky Episodes", 0, 0);
+  name_is("Copper.Sky.Ep.2.mkv", "Copper Sky", 2, 2);
+  name_is("Copper Sky 2 1080p", "Copper Sky 2", 0, 0);
+  name_is("", "", 0, 0); name_is("[", "", 0, 0); name_is("[[(((", "", 0, 0);
+  CHECK(lv_torrent_never("[x] Some Loli Thing") && lv_torrent_never("\u30ed\u30ea x") && lv_torrent_never("x Gakuen y") && !lv_torrent_never("Copper Sky - 01"), "what's never shown");
+  // the list
+  const LvSite *s = NULL;
+  for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) s = &LV_SITES[k];
+  char u[600];
+  lv_booru_url(s, "copper sky", LV_R_ALL, LV_SORT_LATEST, 1, u, sizeof u);
+  CHECK(!strncmp(u, "https://sukebei.nyaa.si/?page=rss&c=1_1", 39) && strstr(u, "copper"), "url: %s", u);
+#define ITEM(t, no, h, sd) "<item><title>" t "</title><guid isPermaLink=\"true\">https://sukebei.nyaa.si/view/" no "</guid><nyaa:seeders>" sd "</nyaa:seeders><nyaa:infoHash>" h "</nyaa:infoHash></item>"
+  static const char L[] = "<rss><channel>" ITEM("[a] Copper Sky - 01 [2160p]", "1", H, "90") ITEM("[a] Copper Sky - 01 [1080p HEVC]", "2", H, "80") ITEM("[a] Copper Sky - 01 [1080p]", "3", "ABCDEF6789abcdef0123456789abcdef01234567", "7")
+    ITEM("[b] Copper Sky 1-3 [720p]", "4", H, "0") ITEM("[a] Copper Sky Loli - 02", "5", H, "9") ITEM("[a] Copper Sky - 02", "6", "short", "9") ITEM("[a] Other Thing - 02", "7", H, "9") "<item><title>cut";
+  int n = 0; LvPost *p = lv_booru_parse(s, L, strlen(L), LV_R_ALL, &n);
+  int ep[40] = {0};
+  CHECK(p && n == 7, "%d posts", n);
+  n = lv_show_episodes("Copper Sky", NULL, p, n, ep);
+  CHECK(n == 3 && ep[0] == 1 && ep[1] == 2 && ep[2] == 3, "%d episodes", n);
+  CHECK(n && strstr(p[0].page, "/view/4#" H "/1/Copper-Sky"), "the first: %s", n ? p[0].page : ""); // (720p before the rest)
+  CHECK(n && lv_post_is_video(&p[0]) && lv_site_episodes(s), "a video");
+  lv_posts_free(p, n);
+  // which file
+  { const char *f[] = {"a/NCOP 1.mkv", "a/Copper Sky - 01.mkv", "a/Copper Sky - 02.mkv", "a/x.txt"}; const double z[] = {9, 5, 4, 99};
+    CHECK(lv_debrid_pick(f, z, 4, 2) == 2 && lv_debrid_pick(f, z, 4, 1) == 1 && lv_debrid_pick(f, z, 4, 3) == -1 && lv_debrid_pick(f, z, 4, 0) == 1 && lv_debrid_pick(f + 3, z, 1, 1) == -1, "the file"); }
+  // the keys
+  CHECK(lv_debrid_svc(TB) == DB_TORBOX && lv_debrid_svc(RD) == DB_REAL && !lv_debrid_svc("") && !lv_debrid_svc("hello") && !lv_debrid_svc("1 2"), "keys");
+  // both services: ready at once; after a while; not yet; the key refused; nothing sensible answered
+  char url[300]; const char *err; signed char has[2];
+  const char both[2][41] = {H, "ffffffffffffffffffffffffffffffffffffffff"};
+  CHECK(lv_debrid_ready(NULL, TB, both, 2, has, NULL) == 0 && has[0] == 1 && !has[1], "ready"); CHECK(lv_debrid_ready(NULL, RD, both, 2, has, NULL) == -1 && !has[0], "it doesn't say");
+  for (int k = 0; k < 2; k++) {
+    const char *key = k ? RD : TB;
+    memset(&sv, 0, sizeof sv);
+    CHECK(link_of(key, 2, url, &err) == 0 && !strncmp(url, "https://store.example/f.mkv", 27), "%d: %s (%s)", k, url, err ? err : "");
+    const int adds = sv.adds; link_of(key, 2, url, &err); CHECK(k ? sv.adds == adds : 1, "added twice"); // (Real-Debrid makes a new entry each time)
+    if (k) { sv.gone = 1; CHECK(link_of(key, 2, url, &err) == 0 && sv.adds == adds + 1, "deleted since: %s", err ? err : ""); }
+    memset(&sv, 0, sizeof sv); sv.chosen = 1; sv.ready = 3; CHECK(link_of(key, 2, url, &err) == 0, "after a while: %s", err ? err : "");
+    sv.polls = 0; sv.ready = 99; sv.chosen = 1; CHECK(link_of(key, 2, url, &err) == -1 && !url[0] && strstr(err, "is fetching it (42 %)"), "not yet: %s", err ? err : "");
+    memset(&sv, 0, sizeof sv); sv.badkey = 1; CHECK(link_of(key, 2, url, &err) == -1 && strstr(err, "didn't take your key"), "the key: %s", err ? err : "");
+    for (int j = 1; j < 4; j++) { memset(&sv, 0, sizeof sv); sv.junk = j; CHECK(link_of(key, 5, url, &err) == -1 && !url[0], "junk %d", j); }
+    memset(&sv, 0, sizeof sv); CHECK(link_of(key, 6, url, &err) == -1 && strstr(err, "isn't in"), "no such episode: %s", err ? err : "");
+    sv.file2 = "Copper Sky Loli - 07.mkv"; CHECK(link_of(key, 7, url, &err) == -2 && !url[0], "never shown");
+  }
+  sv.deny = 1; CHECK(link_of(TB, 2, url, &err) == -1 && !strcmp(err, "TorBox: Too many active torrents"), "%s", err);
+  CHECK(link_of("", 2, url, &err) == -1 && link_of("nonsense", 2, url, &err) == -1, "no key");
+  CHECK(lv_debrid_link(NULL, TB, "https://x/1#12/2/a", url, sizeof url, NULL, &err) == -1 && lv_debrid_link(NULL, TB, "", url, sizeof url, NULL, &err) == -1, "no torrent");
+  printf(fails ? "%d FAILED\n" : "debrid: all passed\n", fails);
+  return fails != 0;
+}

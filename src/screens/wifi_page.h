@@ -120,6 +120,9 @@ static const char WF_PAGE[] =
   "<button class=\"btn ghost\" id=\"all\">Select all</button><button class=\"btn\" id=\"dl\" disabled>Download</button><button class=\"btn ghost\" id=\"zip\" disabled>As one ZIP</button><span class=\"count\" id=\"count\"></span></div>\n"
   "<div id=\"grid\"></div>\n"
   "</section>\n"
+  "<section class=\"card\"><details><summary>TorBox or Real-Debrid key</summary>\n"
+  "<p class=\"lead\" style=\"margin-top:8px\">With an account at one of them, Episodes also looks among torrents. The key is on torbox.app under Settings, or at real-debrid.com/apitoken. It's kept on the Vita's memory card only. Save an empty box to remove it.</p>\n"
+  "<div id=\"dkey\"></div></details></section>\n"
   "<section class=\"card\"><details><summary>Video conversion keys</summary>\n"
   "<p class=\"lead\" style=\"margin-top:8px\">Offline copies of big videos are made 480p by a conversion service, with your own API key. It's kept on the Vita's memory card only; the service sees the video's address. Used in this order when Settings › Video conversion is on.</p>\n"
   "<div id=\"keys\"></div></details></section>\n"
@@ -204,9 +207,9 @@ static const char WF_PAGE[] =
   "$('dl').onclick=async()=>{for(const id of [...sel]){const i=items.find(x=>x.id==id);const a=document.createElement('a');a.href='/file?id='+encodeURIComponent(id)+'&code='+code;\n"
   "a.download=i.name||i.file;document.body.append(a);a.click();a.remove();await new Promise(r=>setTimeout(r,1200))}};\n"
   "// conversion keys\n"
-  "['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)'].forEach((n,i)=>{const p=document.createElement('div');p.className='key';\n"
+  "['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)','TorBox or Real-Debrid'].forEach((n,i)=>{const p=document.createElement('div');p.className='key';\n"
   "p.innerHTML='<b></b><textarea rows=\"2\"></textarea><button class=\"btn ghost\">Save on the Vita</button> <span class=\"msg\"></span>';p.querySelector('b').textContent=n;\n"
-  "const t=p.querySelector('textarea'),s=p.querySelector('.msg');p.querySelector('button').onclick=()=>fetch('/key?svc='+i,{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='The Vita stopped answering');$('keys').append(p)});\n"
+  "const t=p.querySelector('textarea'),s=p.querySelector('.msg');p.querySelector('button').onclick=()=>fetch('/key?svc='+i,{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='The Vita stopped answering');$(i>2?'dkey':'keys').append(p)});\n"
   "</script></body></html>\n";
 static const char WF_KEY_PAGE[] =
   "<!doctype html>\n"

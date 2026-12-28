@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
@@ -99,6 +99,12 @@ void lv_post_let(LvPost *p); // (what one holds; it's empty then)
 // Cleans a search: drops the tags that are never searched for. Returns out.
 char *lv_booru_clean(const char *query, char *out, size_t cap);
 int lv_post_is_video(const LvPost *p);
+// (BK_DEBRID: sukebei.nyaa.si's list of torrents. A post's page: ".../view/<n>#<hash>/<episode>/<name>", its file "": debrid.h finds it)
+// Of a torrent's or a file's name, the show's (as much of it as is no group, quality or number) in show; the episode, or
+// the first of them with *last the last; 0: it doesn't say
+int lv_torrent_name(const char *name, char *show, size_t cap, int *last);
+int lv_name_ep(const char *name); // (a number at a name's end, or 0)
+int lv_torrent_never(const char *name); // (1: it's not to be shown, by its name)
 // What a video as large as this one is called, 1080p and up: "1080p", "1440p", "4K". NULL: it's smaller, or how large isn't known
 const char *lv_post_res(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);

@@ -23,6 +23,8 @@ build booru src/core/booru.c src/core/json.c && "$out-booru"
 build manga src/core/manga.c src/core/json.c && "$out-manga"
 build discover src/core/discover.c src/core/json.c && "$out-discover"
 build conv src/core/conv.c src/core/json.c && "$out-conv"
+# (a torrent by way of TorBox or Real-Debrid, both made up)
+build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/json.c -lpthread && "$out-debrid"
 build shows -D_GNU_SOURCE src/core/shows.c src/core/booru.c src/core/json.c && "$out-shows"
 build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
 build favmerge src/core/favmerge.c && "$out-favmerge"

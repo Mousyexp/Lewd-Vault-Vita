@@ -79,6 +79,9 @@
  <div id="grid"></div>
 </section>
 
+<section class="card"><details><summary>TorBox or Real-Debrid key</summary>
+ <p class="lead" style="margin-top:8px">With an account at one of them, Episodes also looks among torrents. The key is on torbox.app under Settings, or at real-debrid.com/apitoken. It's kept on the Vita's memory card only. Save an empty box to remove it.</p>
+ <div id="dkey"></div></details></section>
 <section class="card"><details><summary>Video conversion keys</summary>
  <p class="lead" style="margin-top:8px">Offline copies of big videos are made 480p by a conversion service, with your own API key. It's kept on the Vita's memory card only; the service sees the video's address. Used in this order when Settings › Video conversion is on.</p>
  <div id="keys"></div></details></section>
@@ -163,7 +166,7 @@ $('zip').onclick=async()=>{const ids=[...sel],parts=[],cen=[],enc=new TextEncode
 $('dl').onclick=async()=>{for(const id of [...sel]){const i=items.find(x=>x.id==id);const a=document.createElement('a');a.href='/file?id='+encodeURIComponent(id)+'&code='+code;
  a.download=i.name||i.file;document.body.append(a);a.click();a.remove();await new Promise(r=>setTimeout(r,1200))}};
 // conversion keys
-['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)'].forEach((n,i)=>{const p=document.createElement('div');p.className='key';
+['CloudConvert (cloudconvert.com)','FreeConvert (freeconvert.com)','Rendi (rendi.dev)','TorBox or Real-Debrid'].forEach((n,i)=>{const p=document.createElement('div');p.className='key';
  p.innerHTML='<b></b><textarea rows="2"></textarea><button class="btn ghost">Save on the Vita</button> <span class="msg"></span>';p.querySelector('b').textContent=n;
- const t=p.querySelector('textarea'),s=p.querySelector('.msg');p.querySelector('button').onclick=()=>fetch('/key?svc='+i,{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='The Vita stopped answering');$('keys').append(p)});
+ const t=p.querySelector('textarea'),s=p.querySelector('.msg');p.querySelector('button').onclick=()=>fetch('/key?svc='+i,{method:'POST',body:t.value.trim()}).then(r=>r.text()).then(m=>s.textContent=m).catch(()=>s.textContent='The Vita stopped answering');$(i>2?'dkey':'keys').append(p)});
 </script></body></html>
