@@ -856,6 +856,67 @@ void lv_pics_hmama(const char *html, char *wide, size_t wcap, char *tall, size_t
     if (p[n] == '"' && n < cap) { memcpy(out, p, n); out[n] = 0; }
   }
 }
+int lv_still_worth(const char *site) {
+  static const char *const WIDE[] = {"Hentai Moon", "HentaiMama", "HentaiPlay", "HentaiSea", "Hentai Uncensored", "HentaiCity"}, *const NOT[] = {"MioHentai", "HentaiWorld", "HentaiPRN", "HentaiOcean", "Debrid"};
+  for (size_t k = 0; k < sizeof WIDE / sizeof *WIDE; k++) if (!strcmp(site, WIDE[k])) return 2;
+  for (size_t k = 0; k < sizeof NOT / sizeof *NOT; k++) if (!strcmp(site, NOT[k])) return 0;
+  return 1;
+}
+static const char *stills_line(const char *all, const char *slug) { // (just after its name)
+  const size_t l = strlen(slug);
+  for (const char *p = all; p && *p && l; ) {
+    if (!strncmp(p, slug, l) && p[l] == '\t') return p + l;
+    p = strchr(p, '\n'); if (p) p++;
+  }
+  return NULL;
+}
+char *lv_stills_show(const char *all, const char *slug) {
+  const char *p = stills_line(all, slug);
+  if (!p) return NULL;
+  const size_t l = strlen(slug), n = l + strcspn(p, "\r\n");
+  char *o = malloc(n + 1);
+  if (o) { memcpy(o, p - l, n); o[n] = 0; }
+  return o;
+}
+int lv_stills_get(const char *all, const char *slug, int ep, char *out, size_t cap) {
+  if (cap) out[0] = 0;
+  for (const char *p = stills_line(all, slug); p && *p == '\t'; ) {
+    char *e;
+    const long k = strtol(p + 1, &e, 10);
+    const size_t n = strcspn(p + 1, "\t\r\n");
+    if (k == ep && *e == ' ' && !strncmp(e + 1, "https://", 8)) {
+      const size_t l = n - (size_t)(e - p);
+      if (l >= cap) return 0;
+      memcpy(out, e + 1, l); out[l] = 0;
+      return 1;
+    }
+    p += 1 + n;
+  }
+  return 0;
+}
+char *lv_stills_put(const char *all, const char *slug, const LvStill *s, int n, int most) {
+  const size_t was = all ? strlen(all) : 0;
+  size_t cap = was + strlen(slug) + 3, at = 0;
+  for (int k = 0; k < n; k++) cap += strlen(s[k].url) + 14;
+  char *o = malloc(cap);
+  if (!o) return NULL;
+  int shows = 0;
+  if (n > 0 && slug[0] && !slug[strcspn(slug, "\t\r\n")]) {
+    const size_t from = at;
+    int has = 0;
+    at += (size_t)sprintf(o + at, "%s", slug);
+    for (int k = 0; k < n; k++) if (s[k].ep > 0 && !strncmp(s[k].url, "https://", 8) && !s[k].url[strcspn(s[k].url, " \t\r\n")]) { at += (size_t)sprintf(o + at, "\t%d %s", s[k].ep, s[k].url); has = 1; }
+    if (has) { o[at++] = '\n'; shows = 1; } else at = from;
+  }
+  const char *const old = stills_line(all, slug);
+  for (const char *p = all; p && *p && shows < most; ) {
+    const char *e = strchr(p, '\n'); const size_t l = e ? (size_t)(e + 1 - p) : strlen(p);
+    if (!(old && old > p && old < p + l)) { memcpy(o + at, p, l); at += l; if (!e) o[at++] = '\n'; shows++; }
+    p += l;
+  }
+  o[at] = 0;
+  return o;
+}
 void lv_pics_line(char *out, size_t cap, const char *key, const LvShowPics *p, int day) {
   snprintf(out, cap, "%s\t%d\t%s\t%x\t%s\t%d\t%s\n", key, day, p->name, p->eps, p->wide, p->ww, p->tall);
 }

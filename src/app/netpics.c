@@ -11,6 +11,7 @@ typedef struct {
   int shape, iw, ih;    // (its own shape's wanted, whatever w x h says: as high, and as wide as that makes it; 2: with what's at its sides. And what it was, 0: not known)
   int least, most;      // (that wide at least, and at most; 0: as clamp_aspect has it)
   int kind, a, b, c, gen; // (the page's own: which one it is)
+  int uw, uh, up;       // (uw not 0: a wide one is meant. If what comes is higher than it's wide, up is 1 and it's made as big as that)
   int fw, fh, flat;     // (fw not 0: an upright one is meant. If what comes is wider than it's high, flat is 1, and with fw above 0 it's made as big as that)
   size_t cap;           // (no more bytes of it than that; 0: 4 MB)
   const NetPics *of;
@@ -167,6 +168,7 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   p->iw = p->ih = 0;
   if (b) own_shape(p, b, n);
   if (b && p->fw) { int w, h; if (pic_size(b, n, &w, &h) && w * 10 > h * 12) { p->flat = 1; if (p->fw > 0) { p->w = p->fw; p->h = p->fh; } } }
+  if (b && p->uw) { int w, h; if (pic_size(b, n, &w, &h) && h * 10 > w * 11) { p->up = 1; p->w = p->uw; p->h = p->uh; } }
   const int ok = b && decode_exact(b, n, p->w, p->h, &px) == 0;
   if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
   else if (p->iw && p->shape == 1) own_bars(p, &px);

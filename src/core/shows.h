@@ -115,6 +115,16 @@ typedef struct {
 } LvShowPics;
 void lv_pics_line(char *out, size_t cap, const char *key, const LvShowPics *p, int day);
 int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *day); // (0: not one)
+// ----- an episode's own still -----
+// What a video site's pictures of its episodes are (its name): 2 stills, wide and large enough for a card (320 to 1280 across), 1 small ones, or it
+// isn't known, 0 upright posters, or none at all. (December 2026, measured on up to nine shows of each)
+int lv_still_worth(const char *site);
+// Those a show's episodes had, kept for its page the next time: a show a line, "slug\tep address\tep address", the last one looked at first.
+// put: all of them with these in (malloc'd, NULL: no memory), `most` shows at most; show: that one's line alone (malloc'd; NULL: none); get: 1 and it's in out
+typedef struct { int ep; const char *url; } LvStill;
+char *lv_stills_put(const char *all, const char *slug, const LvStill *s, int n, int most);
+char *lv_stills_show(const char *all, const char *slug);
+int lv_stills_get(const char *all, const char *slug, int ep, char *out, size_t cap);
 // One a line, as they're kept on the card (day: when it was asked for)
 void lv_show_line(char *out, size_t cap, const char *key, const LvShow *s, int day);
 int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day); // (0: not one)

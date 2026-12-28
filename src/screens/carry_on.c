@@ -26,9 +26,7 @@ static void away_words(int comic, int k, char *name, size_t nc, char *at, size_t
 }
 static EPic *away_pic(int comic, int k) {
   if (comic) { char u[300]; const LvCatShow s = {.poster = prog[k].cover}; ep_poster(&s, EP_POSTER, u, sizeof u); return epic(u, EP_POSTER, 0, 1); }
-  const Watch *w = &watch[k];
-  EPic *e = w->still[0] ? epic(w->still, EP_STILL, 0, 1) : NULL;
-  return e && e->st != 3 ? e : ep_wide(cat_slug(w->slug), w->poster, EP_STILL, 1);
+  return watch_still(&watch[k], EP_STILL, 1);
 }
 static int away_n(int comic) { return comic ? nprog : nwatch; }
 static vita2d_texture *away_tex(int comic, int k, float *in_) {

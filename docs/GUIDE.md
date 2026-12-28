@@ -402,11 +402,18 @@ those two and the pictures below off (`src/core/shows.c`, `src/screens/shows.c`)
 popular shows and an eighth of the rest. The others get one, in this order: a 960x540 still of an episode from **hstream.moe**, one from the show's page on
 **HentaiMama** if it's wide enough, the catalogue's own picture where that's a wide one, and last one made of the poster. Of 120 shows looked at,
 45 of 60 popular ones and 27 of 60 others have a banner that way, and 45 and 32 a wide picture for their card. A poster that turns out to be a wide picture, or that
-can't be had, is replaced by AniList's cover or hstream.moe's, and an episode whose site gives no still (a torrent) shows
-hstream.moe's of that very episode. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (38 KB) and HentaiMama's of its shows (27 KB) are read
+can't be had, is replaced by AniList's cover or hstream.moe's. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (38 KB) and HentaiMama's of its shows (27 KB) are read
 once a week (`shows_hs.tsv`, `shows_hm.tsv`) and looked through here; only the pictures themselves, and HentaiMama's page of a show nobody else has a picture of, are asked for.
 It's a thread of its own, so a banner waits for nobody's answer: the first source that's known gives it, and one that can't be had makes room for the next. What was found is
 kept in `show_pics.tsv`. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
+
+**An episode's own still** (`sp_pic` in `src/screens/episodes.c`). What the sites have for their episodes differs (December 2026): stills 320 to 1280 across on Hentai Moon,
+HentaiMama, HentaiPlay, HentaiSea, HentaiCity and Hentai Uncensored, 192 on Hentaigasm, and only upright posters on MioHentai, HentaiWorld, HentaiPRN and HentaiOcean
+(`lv_still_worth` in `src/core/shows.c`). So **hstream.moe's of that very episode** comes first (960x540, for 26 % of the catalogue's episodes): its address is made of the show's
+name, so it's there before any source has answered. Then the source's own; where that's only a poster, one more source that's on and has real stills is asked for the show (one at a
+time, three at most, not in Battery saver). Of the episodes found, 39 % had a cropped poster before; now about 5 % have one, made into a wide picture instead of cut to its middle.
+The stills of the show that's chosen on the page are fetched before it's opened, and the next four rows' before they're scrolled to; the sources' own are kept by address for the last 60 shows (`episode_stills.tsv`, not in Untraceable),
+so they're there at once the next time too. Until one's here its row shows the show's own picture, and the still fades up out of that.
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and

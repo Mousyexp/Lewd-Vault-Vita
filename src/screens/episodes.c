@@ -585,6 +585,7 @@ static int ep_next(PicAsk *a) {
     a->a = ep_want[k]; a->c = (int)e->key; a->kind = e->made;
     a->w = e->made ? EP_SIZE[s].pw : EP_SIZE[s].w; a->h = e->made ? EP_SIZE[s].pw * 3 / 2 : EP_SIZE[s].h;
     if (e->made) { a->fw = EP_SIZE[s].w; a->fh = EP_SIZE[s].h; } else if (s == EP_POSTER || s == EP_TALL) a->fw = -1; // (the catalogue has a wide picture of some shows where the poster should be: that's the wide one then, whole)
+    if (!e->made && (s == EP_STILL || s == EP_CONT)) { a->uw = EP_SIZE[s].pw; a->uh = EP_SIZE[s].pw * 3 / 2; } // (some sites have a poster where an episode's still should be: made into a wide one, not cut to its middle)
     got = 1;
   }
   pthread_mutex_unlock(&epmx);
@@ -657,7 +658,7 @@ static void ep_shade(LvPixels *px, int size) {
   }
 }
 static void ep_here(PicAsk *a, LvPixels *px) {
-  if (px->rgba && a->kind && !a->flat && !ep_made(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
+  if (px->rgba && ((a->kind && !a->flat) || a->up) && !ep_made(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
   if (px->rgba) ep_shade(px, epics[a->a].size);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
@@ -836,6 +837,24 @@ static const char *cat_still(int k, int ep) { // (a still of one of its episodes
   if (!p || !p->name[0] || ep < 1 || ep > 32 || !(p->eps >> (ep - 1) & 1)) return NULL;
   lv_pics_url(LV_PIC_WIDE, p->name, ep, u, sizeof u);
   return u[0] ? u : NULL;
+}
+// The stills of the shows looked at last (lv_stills_put): a show's page has them at once the next time, before any source has answered
+#define STILLS_KEEP 60
+static char *stills_all; static signed char stills_read;
+static const char *stills_kept(void) {
+  if (no_traces) return NULL;
+  if (!stills_read) { stills_read = 1; stills_all = kept_text(DATA "/episode_stills.tsv"); }
+  return stills_all;
+}
+static void stills_keep(const char *slug, const LvStill *s, int n) {
+  if (no_traces) return;
+  char *t = lv_stills_put(stills_kept(), slug, s, n, STILLS_KEEP);
+  if (!t) return;
+  if (stills_all && !strcmp(t, stills_all)) { free(t); return; }
+  free(stills_all); stills_all = t;
+  MemF f = {0};
+  for (const char *c = t; *c; ) { const char *e = strchr(c, '\n'); const int l = e ? (int)(e + 1 - c) : (int)strlen(c); mf_printf(&f, "%.*s", l, c); c += l; }
+  file_save(DATA "/episode_stills.tsv", &f);
 }
 // The posters that turned out to be wide pictures, or couldn't be had: AniList's or another site's cover is shown instead.
 // By their place in the catalogue's addresses; which show it's of is looked up once
@@ -1483,11 +1502,24 @@ static void epic_under(EPic *e, float x, float y, float w, float h, float r) {
   if (epic_tex(e) ? epic_in(e) < 1 : e && e->st != 3) skeleton(x, y, w, h, r);
   else if (!epic_tex(e)) rrect_round(x, y, w, h, r, SURF);
 }
+// The picture of one being watched: hstream.moe's still of that episode where its own site has none, or only a poster; else its own; else the show's
+static int watch_place(const Watch *w) { // (in the catalogue, which is long: looked up once)
+  static struct { unsigned key, ver; int k; } at[32];
+  const unsigned key = slug_key(w->slug);
+  typeof(at[0]) *p = &at[key & 31];
+  if (p->key != key || p->ver != cat_ver + 1) { p->key = key; p->ver = cat_ver + 1; p->k = cat_slug(w->slug); }
+  return p->k;
+}
+static EPic *watch_still(const Watch *w, int size, int ask) {
+  const int k = watch_place(w);
+  const char *u = strncmp(w->still, LV_HSTREAM, sizeof LV_HSTREAM - 1) && (!w->still[0] || lv_still_worth(w->site) < 2) ? cat_still(k, w->ep) : NULL;
+  EPic *e = u ? epic(u, size, 0, ask) : NULL;
+  if ((!e || e->st == 3) && w->still[0]) e = epic(w->still, size, 0, ask);
+  return e && e->st != 3 ? e : ep_wide(k, w->poster, size, ask);
+}
 static EPic *watch_pic(int k, int ask) {
   if (cp->comics) return ep_wide(cat_slug(cm_read_slug(k)), cm_read_poster(k), EP_CONT, ask);
-  const Watch *w = &watch[k];
-  EPic *e = w->still[0] ? epic(w->still, EP_CONT, 0, ask) : NULL;
-  return e && e->st != 3 ? e : ep_wide(cat_slug(w->slug), w->poster, EP_CONT, ask);
+  return watch_still(&watch[k], EP_CONT, ask);
 }
 static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go, int on) {
   const int w = r->l[k];
@@ -1678,7 +1710,10 @@ static struct {
   char slug[160], title[200], poster[200], name[200], alt[320], sub[96], genres[96], story[440];
   signed char pick[EPL_MAX + 1]; // (a source chosen for an episode, + 1)
   signed char src[EPL_MAX + 1], ix[EPL_MAX + 1]; // (the source each episode's to come from, + 1, and which of its posts)
+  signed char still[EPL_MAX + 1], stix[EPL_MAX + 1], stay[EPL_MAX + 1]; // (the source with the best picture of it, + 1, and which of its posts; which of sp_still's it has been shown with, + 1)
+  int seek, seeks; // (better pictures may come: how many sources have been asked for those alone)
 } sp;
+static char *sp_had; // (the stills it had the last time: its line of episode_stills.tsv)
 static int ew_on, ew_sel; static unsigned ew_seen; // (the window with an episode's sources; the one with their order: es_on)
 static int es_on, es_sel; static float es_scroll;
 static int eq_on, eq_kind, eq_sel; static char eq_slug[260]; // (the menu of a card: 1 a show's, 2 of one being watched)
@@ -1695,7 +1730,7 @@ static void sp_sort(void) {
   Found *f = ef_of(sp.key);
   int n = sp.eps;
   signed char big[ES_MAX];
-  memset(sp.src, 0, sizeof sp.src);
+  memset(sp.src, 0, sizeof sp.src); memset(sp.still, 0, sizeof sp.still);
   for (int id = 0; id < ES_MAX; id++) big[id] = (signed char)ef_big(&f->at[id]);
   for (int rank = LV_EP_GOOD; rank <= LV_EP_GONE; rank++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
@@ -1717,14 +1752,81 @@ static void sp_sort(void) {
   sp.n = n;
   sp.missing = 0;
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e] || sp_late(e); // (another may have it to play at once)
+  signed char best[EPL_MAX + 1] = {0}; // (whose picture of each is the best: a real still before a small one before a poster; among equals its own source's)
+  for (int k = 0; k < nes; k++) {
+    const int id = es_ord[k], worth = 2 * lv_still_worth(es_name(id)) + 1; const FoundAt *a = &f->at[id];
+    for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
+      const int e = a->ep[i], w = e >= 1 && e <= sp.n ? worth + (sp.src[e] == id + 1) : 0;
+      if (w > best[e < 1 || e > sp.n ? 0 : e] && a->p[i].preview && !strncmp(a->p[i].preview, "http", 4)) { best[e] = (signed char)w; sp.still[e] = (signed char)(id + 1); sp.stix[e] = (signed char)i; }
+    }
+  }
 }
 static const LvPost *sp_post(int e) { return e >= 1 && e <= sp.n && sp.src[e] ? &ef_of(sp.key)->at[sp.src[e] - 1].p[(int)sp.ix[e]] : NULL; }
+// An episode's still, the best there is: 0 hstream.moe's of that very one (960 across, and known before any source has answered), 1 the one it had
+// the last time, 2 the best of the sources'. A poster only once there's nothing better to come
+static const char *sp_still(int e, int which) {
+  static char u[400];
+  if (e < 1 || e > sp.n) return NULL;
+  if (which == 0) return cat_still(sp.k, e);
+  if (which == 1) return sp_had && lv_stills_get(sp_had, sp.slug, e, u, sizeof u) ? u : NULL;
+  if (!sp.still[e] || (sp.seek && !lv_still_worth(es_name(sp.still[e] - 1)))) return NULL;
+  return ef_of(sp.key)->at[sp.still[e] - 1].p[(int)sp.stix[e]].preview;
+}
+static int sp_real(int e) { return sp.still[e] && lv_still_worth(es_name(sp.still[e] - 1)) > 0; } // (a source has a still of it, not only a poster)
+static EPic *sp_pic(int e, int ask) { // (the one that's been shown stays, whatever comes after it; one that can't be had makes room for the next)
+  const int was = sp.stay[e] - 1;
+  for (int k = was < 0 ? 0 : -1; k < 3; k++) {
+    const int which = k < 0 ? was : k;
+    if (k >= 0 && k == was) continue;
+    const char *u = sp_still(e, which);
+    EPic *p = u ? epic(u, EP_STILL, 0, ask) : NULL;
+    if (!p || p->st == 3) continue;
+    if (epic_tex(p) && (which < 2 || sp_real(e))) sp.stay[e] = (signed char)(which + 1);
+    return p;
+  }
+  return NULL;
+}
+static void sp_keep(void) { // (its page left, or one begun: the sources' stills it has are there at once the next time. hstream.moe's needn't be kept: their address is made of the name)
+  LvStill s[16]; char u[16][400];
+  int n = 0, news = 0;
+  if (cp->comics || !sp.slug[0]) return;
+  for (int e = 1; e <= sp.n && n < COUNT(s); e++) {
+    const int st = sp.stay[e];
+    const char *a = st == 3 && !sp_real(e) ? NULL : st > 1 ? sp_still(e, st - 1) : NULL;
+    if (!a || strlen(a) >= sizeof u[0]) continue;
+    strcpy(u[n], a); s[n].ep = e; s[n].url = u[n]; n++; news |= st == 3;
+  }
+  if (news) stills_keep(sp.slug, s, n);
+}
+// Episodes with nothing but a poster, or no picture at all: another source that's on and has real stills is asked for the show, for those alone. One at
+// a time and three at most, with nothing else to look for. 1: better ones may come
+static int sp_seek(Found *f) {
+  const int t = (int)(now_at() - sp.at);
+  int miss = 0;
+  if (sp.quick || t > 900) return 0;
+  for (int e = 1; e <= sp.n; e++) miss += !sp_real(e) && !(sp.stay[e] == 1 || sp.stay[e] == 2) && !sp_still(e, 0) && !sp_still(e, 1);
+  if (!miss) return 0;
+  if (sp.k >= 0 && !cfg.noshows && pics_on > 0 && t < 180 && !show_pics(cat_show(sp.k))) return 1; // (whether hstream.moe has it isn't known yet)
+  if (sp.busy >= 0) return t < 300;
+  if (sp.play || sp.less || eco_on || !online_now()) return 0;
+  for (int k = 0; k < nes; k++) {
+    const int id = es_ord[k]; const FoundAt *a = &f->at[id];
+    if (!es_tab[id].on || es_locked(id) || lv_still_worth(es_name(id)) < 2) continue;
+    if (a->st == FS_ASKED) return 1;
+    if (a->st != FS_NOT || sp.seeks >= 3) continue;
+    ef_want(f, id, sp.title, sp.alt);
+    sp.seeks += a->st == FS_ASKED;
+    return 1;
+  }
+  return 0;
+}
 static const char *sp_lines(const LvPost *p, char *o, size_t cap) { const int l = lv_post_lines(p); if (l >= 2160) snprintf(o, cap, "4K"); else if (l) snprintf(o, cap, "%dp", l); else o[0] = 0; return o; } // (how large its video is, "": that isn't known)
 static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
 static void sp_begin(int e, int off, int from) { // (all its episodes that were found, this one first shown)
   Watch *w = calloc((size_t)sp.n, sizeof *w); const LvPost *src[EPL_MAX];
   int n = 0, at = 0;
   if (!w) { sfx_nope(); say(NO_MEMORY); return; }
+  sp_keep();
   for (int i = 1; i <= sp.n; i++) {
     const LvPost *p = sp_post(i);
     if (!p) continue;
@@ -1733,7 +1835,12 @@ static void sp_begin(int e, int off, int from) { // (all its episodes that were 
     if (site < 0) continue;
     snprintf(q->slug, sizeof q->slug, "%s", sp.slug); snprintf(q->title, sizeof q->title, "%s", sp.name); snprintf(q->poster, sizeof q->poster, "%s", sp.poster);
     snprintf(q->site, sizeof q->site, "%s", LV_SITES[site].name);
-    snprintf(q->page, sizeof q->page, "%s", p->page ? p->page : ""); snprintf(q->file, sizeof q->file, "%s", p->file ? p->file : ""); { const char *u = p->preview && p->preview[0] ? p->preview : cat_still(sp.k, i); snprintf(q->still, sizeof q->still, "%s", u ? u : ""); }
+    snprintf(q->page, sizeof q->page, "%s", p->page ? p->page : ""); snprintf(q->file, sizeof q->file, "%s", p->file ? p->file : ""); { // (its picture)
+      const char *u = NULL;
+      for (int k = sp.stay[i] ? -1 : 0; k < 3 && !u; k++) { u = sp_still(i, k < 0 ? sp.stay[i] - 1 : k); const EPic *had = u ? epic(u, EP_STILL, 0, 0) : NULL; if (had && had->st == 3) u = NULL; }
+      if (!u && p->preview) u = p->preview;
+      snprintf(q->still, sizeof q->still, "%s", u ? u : "");
+    }
     q->ep = i; q->eps = sp.n; q->dur = p->duration;
     if (i == e) at = n;
     src[n++] = p;
@@ -1756,6 +1863,7 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   sp.n = sp.eps;
   if (s) ep_facts(s, sp.sub, sizeof sp.sub);
   sp.key = slug_key(sp.slug); sp.grown = EPL_MAX;
+  free(sp_had); sp_had = lv_stills_show(stills_kept(), sp.slug);
   const Watch *at = sp_watch();
   sp.sel = (play ? play : at ? at->ep : 1) - 1;
   if (sp.sel >= sp.n) sp.sel = sp.n - 1;
@@ -1767,7 +1875,7 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   lv_net_warm();
   sfx(SFX_OPEN);
 }
-static void sp_close(void) { sp.on = 0; sp.play = 0; ef_stop(); sfx(SFX_BACK); }
+static void sp_close(void) { sp_keep(); sp.on = 0; sp.play = 0; ef_stop(); sfx(SFX_BACK); }
 // An episode about to be played (or chosen on its page for a moment): how large is it where it was found? 720p and less starts sooner
 // over Wi-Fi and is easy for the Vita. If it's 1080p there, the other sources that are on are asked too, and the first that has it
 // smaller is taken; none, or none within ten seconds: that one after all. 0: nothing to wait for, 1: its size is on its way, 2: it's
@@ -1826,6 +1934,7 @@ static void sp_step(void) {
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
     if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = nes; pass = 2; } }
   }
+  sp.seek = sp_seek(f);
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
   if (sp.play && !sp.less && (sp.quick || !ep_window())) { // (less: it's there, but there may be a smaller one)
     if (sp.play <= sp.n && sp.src[sp.play] && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
@@ -1871,13 +1980,12 @@ static void sp_row(int i, float y, int tapped_ok) {
   const float in_ = i >= sp.grown ? cv_out3(run(sp.grown_at + (i - sp.grown) * 3, 18)) : cv_out3(run(sp.at + 4 + (i - (int)(sp.y / SP_ROW)) * 3, 18));
   GROUP(0, 26 * (1 - in_), sink(key_of(30, i, 2), touch_on(x, y, SP_W, h)), x + SP_W / 2, y + h / 2, in_);
   if (lit > 0.01f) rrect_round(x - 6, y, SP_W + 6, h, 14, with_alpha(SURF2, (int)(150 * lit)));
-  EPic *w = p && p->preview && p->preview[0] ? epic(p->preview, EP_STILL, 0, on ? 2 : 1) : NULL;
-  if (!w || w->st == 3) { const char *u = cat_still(sp.k, e); w = u ? epic(u, EP_STILL, 0, on ? 2 : 1) : NULL; } // (its site gives none, as with a torrent: another's, of this very episode)
-  if (!w || w->st == 3) w = ep_wide(sp.k, sp.poster, EP_STILL, 1);
-  vita2d_texture *t = epic_tex(w);
+  EPic *w = sp_pic(e, on ? 2 : 1), *under = w && epic_tex(w) && epic_in(w) >= 1 ? NULL : ep_wide(sp.k, sp.poster, EP_STILL, 1); // (till its still's here: the show's picture, which it comes up out of)
+  if (!w || (!epic_tex(w) && epic_tex(under))) { w = under; under = NULL; }
+  vita2d_texture *t = epic_tex(w), *ut = epic_tex(under);
   if (!(epl_flies(sp.slug, e, 0) && fly_card(&wfly, wfly.id, x, y + 6, pw, ph))) {
     const int c = 110 + (int)(145 * cv_01(got));
-    round_exp = 2; epic_under(w, x, y + 6, pw, ph, 10); if (t) draw_cover_round(t, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(w)))); round_exp = 3.5f;
+    round_exp = 2; epic_under(ut ? under : w, x, y + 6, pw, ph, 10); if (ut) draw_cover_round(ut, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(under)))); if (t) draw_cover_round(t, x, y + 6, pw, ph, 10, RGBA(c, c, c, (int)(255 * epic_in(w)))); round_exp = 3.5f;
     if (sp.play == e) { circle(x + pw / 2, y + h / 2, 26, RGBA(0, 0, 0, 150)); spinner(x + pw / 2, y + h / 2, 14); }
     else if (p && lit > 0.01f) white_play(x + pw / 2, y + h / 2, 22 * lit * cv_01(got), 1);
   }
@@ -1941,7 +2049,9 @@ static void draw_show(float u) {
   const float at = floorf(sp.y + 0.5f);
   {
     GROUP(60 * (1 - u), at - sp.y, 1, 0, 0, u);
-    for (int i = first < 0 ? 0 : first; i < sp.n; i++) { const float y = SP_Y + i * SP_ROW - at; if (y > H) break; if (y > -SP_ROW) sp_row(i, y, sp.on && u > 0.8f); }
+    int i = first < 0 ? 0 : first;
+    for (; i < sp.n; i++) { const float y = SP_Y + i * SP_ROW - at; if (y > H) break; if (y > -SP_ROW) sp_row(i, y, sp.on && u > 0.8f); }
+    if (sp.on && !page_behind && !lean() && !eco_on) for (int k = 0; k < 4 && i < sp.n; k++, i++) sp_pic(i + 1, 1); // (the next ones: here before they're scrolled to)
     if (ep_ring.on && sp.foc == 0) focus_ring_round(ep_ring.x, ep_ring.y, ep_ring.w, ep_ring.h, ep_ring.r);
   }
   { // (they go under the heading, fading into the page)
@@ -2581,9 +2691,19 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
 }
 // The chosen one's neighbours: their wide pictures are here before they're chosen (n: how many of those nearest to it),
 // and those of the rows above and below
+static void ep_stills_ahead(int k) { // (the stills the chosen show's page begins with: there before it's opened)
+  if (cp->comics || k < 0 || k >= cat_.n) return;
+  const LvCatShow *s = &cat_.l[k];
+  const int at = watch_of(s->slug), first = at >= 0 && watch[at].ep > 2 ? watch[at].ep - 1 : 1;
+  static int was = -1; static unsigned ver; static char had[4][400]; // (looked up once for each)
+  if (was != k || ver != cat_ver + 1) { was = k; ver = cat_ver + 1; char *l = lv_stills_show(stills_kept(), s->slug); for (int i = 0; i < 4; i++) lv_stills_get(l, s->slug, first + i, had[i], sizeof had[i]); free(l); }
+  for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (u) epic(u, EP_STILL, 0, 1); }
+}
 static void ep_ahead(int from, int to) {
   static const signed char NEAR[] = {0, 1, -1, 2, 3, -2, 4, 5, 6};
   if (lean() || eco_on) return;
+  if (from) ep_stills_ahead(ep_zone != EZ_ROWS ? ep_has_rows() && nep_feat && ep_y < 200 ? ep_feat[ep_hero] : -1 : !ep_has_rows() ? ep_grid_sel >= 0 && ep_grid_sel < nep_grid ? ep_grid[ep_grid_sel] : -1
+    : ep_row < nep_rows && ep_rows[ep_row].code != SEC_HOME && ep_rows[ep_row].col < ep_rows[ep_row].n ? ep_rows[ep_row].l[ep_rows[ep_row].col] : -1);
   if (!from && nep_feat > 1 && ep_y < 200) for (int d = 1; d >= -1; d -= 2) ep_wide(ep_feat[(ep_hero + d + nep_feat) % nep_feat], NULL, EP_HERO, 1); // (the banner's next and the one before: there before they're turned to)
   if (!ep_has_rows()) {
     static const signed char ROUND[] = {1, -1, EG_COLS, -EG_COLS, 2, -2, EG_COLS + 1, EG_COLS - 1, 0};

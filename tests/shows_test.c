@@ -44,7 +44,30 @@ static const char MAMA2[] = // (a search, and a show's page after it)
   "<a class=\"dt-se-item\" href=\"" LV_HMAMA "/episodes/dawn-chorus-episode-2/\"><img src=\"https://img.example/2.webp\"></a>"
   "<a class=\"dt-se-item\" href=\"" LV_HMAMA "/tvshows/dawn/\"><img src=\"https://img.example/3.webp\"></a>";
 
+static void stills(void) { // (an episode's own still: whose are worth having, and those kept)
+  CHECK(lv_still_worth("Hentai Moon") == 2 && lv_still_worth("Hentaigasm") == 1 && lv_still_worth("Some new site") == 1 && lv_still_worth("MioHentai") == 0 && lv_still_worth("Debrid") == 0, "worth");
+  int known = 0; // (every one of those is a source there is: a site renamed isn't forgotten here)
+  for (int k = 0; k < LV_NBUILTIN; k++) known += lv_still_worth(LV_SITES[k].name) != 1;
+  CHECK(known == 11, "%d of the sources known", known);
+  const LvStill a[] = {{1, "https://a.test/1.jpg"}, {2, "https://a.test/2.jpg?x=1&y"}, {12, "https://a.test/12.webp"}}, b[] = {{3, "https://b.test/3.jpg"}}, bad[] = {{1, "http://a.test/1.jpg"}, {2, "https://a.test/a b.jpg"}, {0, "https://a.test/0.jpg"}};
+  char u[64], *t = lv_stills_put(NULL, "paper-lanterns", a, 3, 3), *t2, *l;
+  CHECK(t && !strcmp(t, "paper-lanterns\t1 https://a.test/1.jpg\t2 https://a.test/2.jpg?x=1&y\t12 https://a.test/12.webp\n"), "%s", t);
+  CHECK(lv_stills_get(t, "paper-lanterns", 2, u, sizeof u) && !strcmp(u, a[1].url) && lv_stills_get(t, "paper-lanterns", 12, u, sizeof u) && !strcmp(u, a[2].url), "%s", u);
+  CHECK(!lv_stills_get(t, "paper-lanterns", 3, u, sizeof u) && !u[0] && !lv_stills_get(t, "paper", 1, u, sizeof u) && !lv_stills_get(t, "lanterns", 1, u, sizeof u) && !lv_stills_get(NULL, "paper-lanterns", 1, u, sizeof u) && !lv_stills_get(t, "paper-lanterns", 1, u, 10), "not there");
+  t2 = lv_stills_put(t, "paper", b, 1, 3); free(t); t = t2; // (one whose name begins as another's does)
+  CHECK(t && !strncmp(t, "paper\t3 ", 8) && lv_stills_get(t, "paper-lanterns", 1, u, sizeof u) && lv_stills_get(t, "paper", 3, u, sizeof u) && !lv_stills_get(t, "paper", 1, u, sizeof u), "%s", t);
+  t2 = lv_stills_put(t, "paper-lanterns", b, 1, 3); free(t); t = t2; // (looked at again: first, and only once)
+  CHECK(t && !strcmp(t, "paper-lanterns\t3 https://b.test/3.jpg\npaper\t3 https://b.test/3.jpg\n"), "%s", t);
+  l = lv_stills_show(t, "paper"); CHECK(l && !strcmp(l, "paper\t3 https://b.test/3.jpg") && lv_stills_get(l, "paper", 3, u, sizeof u) && !strcmp(u, b[0].url), "%s", l); free(l);
+  l = lv_stills_show(t, "pape"); CHECK(!l, "%s", l);
+  t2 = lv_stills_put(t, "x", bad, 3, 3); CHECK(t2 && !strcmp(t2, t), "nothing kept of those: %s", t2); free(t2);
+  t2 = lv_stills_put(t, "one", a, 1, 2); free(t); t = t2; // (the one looked at longest ago goes)
+  CHECK(t && !strcmp(t, "one\t1 https://a.test/1.jpg\npaper-lanterns\t3 https://b.test/3.jpg\n"), "%s", t);
+  t2 = lv_stills_put("cut\t1 https://a.test/1.jpg", "two", a, 1, 9); CHECK(t2 && !strcmp(t2, "two\t1 https://a.test/1.jpg\ncut\t1 https://a.test/1.jpg\n"), "%s", t2); free(t2); // (its last line cut off)
+  free(t);
+}
 int main(void) {
+  stills();
   key("Amber lake 2", 1, "amber lake", 2);
   key("Amber lake 2", 0, "amber lake 2", 0);
   key("amber lake episode 3 english subbed", 0, "amber lake", 3);
