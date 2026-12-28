@@ -61,6 +61,9 @@ Commits since `main`, oldest first:
     and are made as it's saved (`src/app/loops.c`); sharper files and conversions. Episodes and Comics open without a missed screen (`cat_make`);
     no page at thirty a second while nobody touches it. The save's page by D-pad and stick. Clean up anew (`src/screens/clean.c`).
 25. Wide pictures for most new episodes and comics (`pics_main` in `src/screens/shows.c`, `LV_WIDE_OF`), Hentai Moon's old uploads last (`lv_old_moon`).
+26. The drawing thread makes no thread any more while a page opens or is used (`src/app/aside.c`): in the emulator the Wi-Fi light alone cost up to
+    70 ms every second and a half, on every page. A banner goes into its texture in slices. Clean up: one push, one item, however long it's held.
+    A clip the video chip won't take (upright 720x1280) gets its moving preview too.
 
 ## To do, in this order
 
@@ -92,6 +95,12 @@ Commits since `main`, oldest first:
   decoders (19 to 40 ms a picture), show something new on every screen. How long a real Vita's decoders take can't be known here:
   Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 
+- **Dubbed uploads on Hentai Moon: made rare, not impossible.** Of 194 of its videos listened to, 2 were Russian and 16 English; nothing on the page says so.
+  Both Russian ones are among its oldest uploads, so those (below number 5300) are used only where no other source has the episode, and it says "may be dubbed".
+- **Wide pictures:** of the newest 48 shows 37 have one instead of 22, of the popular 57 it's 56 instead of 50; of 157 comics 125 instead of 63. The others
+  have none on any source that could be read: their poster is shown.
+- **Files saved or converted before stay as they were**: sharper only once they're saved again.
+- **A phone's upright video** (turned by a note in its file) has an upright preview, but lies on its side in the full player; upright files from the sites play upright.
 - **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
   files. Fast, tangled motion may look soft for a sixtieth of a second: what's made up between two pictures is a blend there.
 - **Episodes' stills**: hstream.moe has them for about a quarter of all episodes, the sources for most others; about 5 % have only a poster (39 % before).

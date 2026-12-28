@@ -362,6 +362,7 @@ int main(void) {
     //  now, so the first time a screen shows text at that size it isn't drawing them then)
     {
       static const short WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, FACED(TITLE, 22), FACED(TITLE, 15), 22, FACED(TITLE, 28), 10}; // (every size used more than a few times)
+      static const char LETTERS[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&";
       static unsigned warmed;
       if (pin_after_load && frame_no < splash_until && frame_no > 20 && frame_no < 25) { // (the PIN screen's own, if it's next)
         if (frame_no == 21) pin_make_keys();
@@ -370,7 +371,15 @@ int main(void) {
         else face_w_raw(0, 24, "OK\u232b");
       }
       if (warmed < COUNT(WARM) && frame_no < splash_until && frame_no > 2)
-        face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&"), warmed++;
+        face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, LETTERS), warmed++;
+      // (and the headings' of pages not opened yet, two letters a frame while nothing's being done: a page's first frame drew them all)
+      static const short LATER[] = {FACED(TITLE, 17), FACED(TITLE, 24), FACED(TITLE, 16), FACED(TITLE, 26)};
+      static unsigned letter;
+      for (int n = 0; n < 2 && letter < COUNT(LATER) * (sizeof LETTERS - 1) && frame_no >= splash_until && still_frames > 30; n++, letter++) {
+        const short of = LATER[letter / (sizeof LETTERS - 1)];
+        const char one[2] = {LETTERS[letter % (sizeof LETTERS - 1)], 0};
+        face_w_raw(of / 1000, of % 1000, one);
+      }
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
