@@ -146,6 +146,7 @@
 #include "screens/vbrowse.c"
 #include "screens/episodes.c"
 #include "screens/ep_play.c"
+#include "screens/ep_sources.c"
 #include "screens/manga_ui.c"
 #include "screens/favs.c"
 #include "screens/comics.c"
@@ -675,6 +676,7 @@ int main(void) {
     clip_reset();
     kind_name();
     wm_draw(); // (the Wi-Fi button's bubble, over its page)
+    srs_step();
     wc_draw(); // (and the Wi-Fi check's window, over both)
     if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }
     else turn_old();

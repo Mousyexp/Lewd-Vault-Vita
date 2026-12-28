@@ -3139,14 +3139,14 @@ static void check_sources(int tab) {
 // A switch: a rounded track and its knob gliding across on a spring, a little past and back (key: which
 // switch it is, so each keeps its own motion)
 static void pill_switch(int key, float x, float y, float w, float h, int on) {
-  static Spring kp[16]; static unsigned kseen[16];
-  key &= 15;
+  static Spring kp[32]; static unsigned kseen[32];
+  key &= 31;
   if (!kseen[key] || drawn_no - kseen[key] > 2) kp[key] = (Spring){on, 0}; // (just come into sight: there already)
   kseen[key] = drawn_no;
   spring(&kp[key], on, 0.34f, 0.6f, 0.002f);
   const float kpos = fminf(1.12f, fmaxf(-0.12f, kp[key].x)), mixv = cv_01(kp[key].x);
   SOFT(kp[key].v != 0);
-  rrect_round(x, y, w, h, h / 2, mix_col(SURF, ACC, mixv));
+  rrect_round(x, y, w, h, h / 2, mix_col(mix_col(SURF2, TEXT, 0.14f), ACC, mixv));
   sheen(x, y, w, h, h / 2, 0, 0.6f, 30);
   float kx = x + h / 2 + kpos * (w - h);
   circle(kx, y + h / 2 + 1.5f, h / 2 - 3, RGBA(0, 0, 0, 80));
@@ -3172,6 +3172,7 @@ static void tile_label(float x, float y, const char *s, unsigned bg, unsigned fg
 static int src_is_up(int vt, int k, const int *vis) { // (the source that's up now: the k-th of the pictures' (0), videos' or comics')
   return vt == 2 ? (screen == S_MANGA || sites_return == S_MANGA) && k == mg_src_now() : vt ? k == vb_cur : vis[k] == cfg.site;
 }
+static int es_tab_draw(int comics, float x, float y, float w, float h); // (ep_sources.c)
 static void draw_sites_sheet(void) {
   // (a new tab: its tiles come in from the side it lies on)
   static int seen_tab = -1, dir; static unsigned tab_at;
@@ -3183,8 +3184,9 @@ static void draw_sites_sheet(void) {
   int rows = (n + cols - 1) / cols, vis_rows = rows < 2 ? rows : 2;
   int pages = (rows + 1) / 2; // (pages of two rows: twelve tiles a page, every tab alike)
   const int segh = 76, top_gap = 14 + segh + 14; // (the tabs' row, then the tiles)
+  const int list = stab_pos(sites_tab) >= 2, body = 2 * th + gap + 44; // (Episodes, Comics: their sources as a list, not tiles)
   int foot = pages > 1 ? 56 : 18;                  // (the pages' dots under the tiles, when there are pages)
-  int ww = cols * tw + (cols - 1) * gap + 36, wh = top_gap + vis_rows * th + (vis_rows - 1) * gap + foot; // (every tile inside it)
+  int ww = cols * tw + (cols - 1) * gap + 36, wh = list ? top_gap + body + 12 : top_gap + vis_rows * th + (vis_rows - 1) * gap + foot; // (every tile inside it)
   int wx = (W - ww) / 2, wy = 14;
   const int opened = win_in.id != 110 || drawn_no - win_in.seen > 2; // (this very frame)
   WINDOW(110, GO_UP, wx, wy, ww, wh);
@@ -3232,9 +3234,19 @@ static void draw_sites_sheet(void) {
     win_done(26);
     in.tap = 0; in.pressed = 0; sfx(SFX_CLOSE); sites_close(); return;
   }
-  if (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
+  if (!list && (in.pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) {
     sites_tab = STAB_ORDER[(stab_pos(sites_tab) + ((in.pressed & SCE_CTRL_RTRIGGER) ? 1 : 3)) % 4];
     sheet_sel = 0; sites_scroll = 0; sfx(SFX_TAB);
+  } else if (list && (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) { // (there L and R move a source)
+    sites_tab = STAB_ORDER[(stab_pos(sites_tab) + ((in.pressed & SCE_CTRL_RIGHT) ? 1 : 3)) % 4];
+    sheet_sel = 0; sites_scroll = 0; sfx(SFX_TAB);
+  }
+  if (stab_pos(sites_tab) >= 2) {
+    if (!list) { win_done(26); in.pressed = 0; in.tap = 0; return; } // (its size is this tab's from the next frame on)
+    if (es_tab_draw(sites_tab == 2, wx, wy + top_gap - 4, ww, body + 12)) { sites_return = 0; sheet = SH_NONE; }
+    win_done(26);
+    in.pressed = 0; in.tap = 0;
+    return;
   }
   vt = stab_kind(sites_tab);
   // (the tab may have changed, by L/R or a tap: its own count, its list loaded)

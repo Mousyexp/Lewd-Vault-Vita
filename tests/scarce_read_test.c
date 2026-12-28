@@ -52,7 +52,7 @@ static const Case CASES[] = {
   {"booru/mio_list.json", POSTS, BK_MIO, 0, "https://miohentai.com"}, {"booru/xv_list.html", POSTS, BK_XV},
   {"booru/hcity_episode.html", ITEM, BK_HCITY}, {"booru/hcloud_episode.html", ITEM, BK_HCLOUD}, {"booru/hgasm_episode.html", ITEM, BK_HGASM},
   {"booru/hworld_episode.html", ITEM, BK_HWORLD}, {"booru/mio_episode.html", ITEM, BK_MIO}, {"booru/booruorg_view.html", ITEM, BK_BOORUORG},
-  {"booru/hocean_watch.html", ITEM, BK_HOCEAN}, {"booru/hmama_episode.html", ITEM, BK_HMAMA},
+  {"booru/hocean_watch.html", ITEM, BK_HOCEAN}, {"booru/cards_list.html", POSTS, BK_CARDS, 0, "https://rule34s.com"}, {"booru/cards_page.html", ITEM, BK_CARDS, 0, "https://rule34s.com"}, {"booru/hmama_episode.html", ITEM, BK_HMAMA},
   {"manga/mangadex_list.json", MD_LIST}, {"manga/mangadex_feed.json", MD_FEED}, {"manga/mangadex_athome.json", MD_PAGES},
   {"manga/ehentai_gdata.json", EH_GDATA}, {"manga/ehentai_gallery.html", EH_PAGES},
   {"manga/comicporn_list.html", MS_LIST, 0, MS_COMICPORN}, {"manga/comicporn_gallery.html", MS_GALLERY, 0, MS_COMICPORN},

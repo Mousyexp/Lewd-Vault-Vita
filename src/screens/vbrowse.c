@@ -17,10 +17,16 @@ static const VSource VSRC_BUILTIN[] = {
   {"Hentaigasm", "Hentaigasm", "", "hentaigasm", "Hentai episodes and 3D, 720p", 0},
   {"MioHentai", "MioHentai", "", "miohentai", "Hentai episodes, 720p", 0},
   {"HentaiMama", "HentaiMama", "", "hentaimama", "Hentai episodes, 480p", 0},
+  {"HentaiSea", "HentaiSea", "", "hentaisea", "Hentai episodes, 480p", 0},
+  {"AnimeSex", "AnimeSex", "", "animesex", "Hentai episodes, 1080p", 0},
+  {"HentaiPlay", "HentaiPlay", "", "hentaiplay", "Hentai episodes, new each week", 0},
+  {"Hentai Uncensored", "Hentai Uncensored", "", "hentaiuncensored", "Hentai episodes, uncensored", 0},
+  {"HentaiPRN", "HentaiPRN", "", "hentaiprn", "Hentai episodes, a slow server", 0},
   {"R34V Longest", "Rule34Video", "longest", "rule34video", "The longest hentai videos", 0},
   {"Rule34Video", "Rule34Video", "hentai", "rule34video", "Hentai animations", 0},
   {"Genshin Impact", "Rule34Video", "genshin-impact", "r34anime", "Genshin animations (Rule34Video)", 0},
   {"Blue Archive", "Rule34Video", "blue-archive", "r34anime", "Blue Archive animations (Rule34Video)", 0},
+  {"Rule34s", "Rule34s", "", "rule34s", "Hentai and game animations", 0},
   {"Rule34", "Rule34", "video -furry -3d -real", "rule34", "Hentai videos (your API key)", 0},
   {"Gelbooru", "Gelbooru", "video", "gelbooru", "Anime and hentai clips (your API key)", 0},
   {"Danbooru", "Danbooru", "filetype:mp4", "danbooru", "Anime clips", 0},
@@ -28,7 +34,7 @@ static const VSource VSRC_BUILTIN[] = {
 #define NVSRC_BUILTIN ((int)(sizeof VSRC_BUILTIN / sizeof *VSRC_BUILTIN))
 // The sources offered: the built-in ones that answer, the ones added (the site finder, web.c: saved
 // in ux0:data/LWDV00001/video_sources.txt, "<site name>\t<tags>" a line), then the locked ones.
-#define VSRC_MAX 32 // (the built-in ones, 16 now, and room for as many added: icon slots 32-63)
+#define VSRC_MAX 32 // (the built-in ones, 21 now, and room for as many added: icon slots 32-63)
 static VSource VSRC[VSRC_MAX];
 static int NVSRC, vsrc_built, nvs_added;
 static char vs_name[VSRC_MAX][48], vs_tags[VSRC_MAX][64], vs_title[VSRC_MAX][48]; // (vs_title: your own source's name; "" an added site's)
@@ -150,8 +156,7 @@ static int vb_key_src = -1; // (a source that needs your API key, asked for: ope
 static int vsource_short(int k) {
   int site = vsource_site(k);
   if (site < 0) return 0;
-  int kind = LV_SITES[site].kind;
-  return !(kind == BK_XV || kind == BK_HWORLD || kind == BK_HCLOUD || kind == BK_HCITY || kind == BK_HOCEAN || kind == BK_HMOON || kind == BK_HGASM || kind == BK_MIO || kind == BK_HMAMA);
+  return !lv_site_episodes(&LV_SITES[site]);
 }
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)
 static int vb_pref_of(int want_short); // (browser_setup.c: the default chosen for that kind, -1 none)

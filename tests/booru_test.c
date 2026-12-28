@@ -129,6 +129,34 @@ int main(void) {
     lv_booru_url_ex(&hc, "", LV_R_ALL, LV_SORT_LATEST, 0, NULL, 3, u, sizeof u);
     CHECK(!strcmp(u, "https://www.hentaicloud.com/videos?o=mr&page=3"), "hc url %s", u);
     size_t n;
+    { // the sites whose lists are cards: a link, its picture, its name, its length
+      const LvSite *cs = NULL;
+      int eps = 0;
+      for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_CARDS) {
+        char a[600], b[600], c[600];
+        lv_booru_url(&LV_SITES[k], "", 15, 0, 1, a, sizeof a); lv_booru_url(&LV_SITES[k], "", 15, 0, 3, b, sizeof b); lv_booru_url(&LV_SITES[k], "amber_lake", 15, 0, 3, c, sizeof c);
+        CHECK(!strncmp(a, LV_SITES[k].base, strlen(LV_SITES[k].base)) && strcmp(a, b) && strstr(b, "3") && strstr(c, "3") && strstr(c, "amber") && !strstr(c, "_"), "%s: %s, %s, %s", LV_SITES[k].name, a, b, c);
+        eps += lv_site_episodes(&LV_SITES[k]);
+        if (!strcmp(LV_SITES[k].name, "Rule34s")) cs = &LV_SITES[k];
+      }
+      CHECK(cs && eps == 5 && !lv_site_episodes(cs), "%d of the card sites have episodes", eps);
+      size_t cn; int c = 0;
+      char *ct = slurp("tests/booru/cards_list.html", &cn);
+      LvPost *cp = lv_booru_parse(cs, ct, cn, LV_R_ALL, &c);
+      CHECK(cp && c == 2, "cards: %d", c); // (once each; one refused by its name, one without a picture, an advert)
+      if (c == 2) {
+        CHECK(!strcmp(cp[0].page, "https://rule34s.com/watch/amber-lake-walk-1201") && !strcmp(cp[0].preview, "https://cdn.example.net/t/1201%20a.jpg") && cp[0].duration == 65 && strstr(cp[0].tags, "amber lake"), "card 1: %s %s %d", cp[0].page, cp[0].preview, cp[0].duration);
+        CHECK(!strcmp(cp[1].page, "https://rule34s.com/watch/copper-sky-dance-1202") && cp[1].duration == 3723 && !strstr(cp[1].tags, "thumbnail"), "card 2: %s %d [%s]", cp[1].page, cp[1].duration, cp[1].tags);
+      }
+      lv_posts_free(cp, c); free(ct);
+      ct = slurp("tests/booru/cards_page.html", &cn);
+      LvPost q = {.tags = strdup("x")};
+      CHECK(lv_item_check(cs, &q, ct) == 1 && q.file && !strcmp(q.file, "https://cdn.example.net/v/1201-720.mp4?a=1&b=2"), "card page: %s", q.file ? q.file : "none");
+      char *tag = strstr(ct, ">walk<");
+      if (tag) memcpy(tag + 1, "teen", 4);
+      CHECK(tag && lv_item_check(cs, &q, ct) == 0, "card page: its tags aren't looked at");
+      free(q.tags); free(q.file); free(ct);
+    }
     char *t = slurp("tests/booru/hworld_list.html", &n);
     int c = 0;
     LvPost *p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);

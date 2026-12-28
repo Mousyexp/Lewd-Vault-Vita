@@ -44,7 +44,7 @@ typedef struct {
   const int comics; const char *const f_src, *const f_hid, *const f_fav, *const kind; // (its files on the card, all in DATA; what the key of one that's hidden begins with)
   struct { char name[48]; signed char on, dead, quiet; } es_tab[ES_MAX]; // (one keeps its place here for as long as the app runs: what was found on it is known by that)
   int nes_tab, es_ord[ES_MAX], nes; // (nes: those there are now)
-  int es_seen, es_sites, es_again, es_read;
+  int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the fastest first; 0: in your own order)
   struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
   int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
   int ep_stale;           // (what's on the page is to be put together again)
@@ -66,7 +66,7 @@ typedef struct {
   unsigned ep_drawn, ep_idle; int ep_ver;
 } CatPage;
 static CatPage cat_pages[2] = {
-  {.f_src = "/episode_sources.txt", .f_hid = "/episode_hidden.txt", .f_fav = "/episode_favs.tsv", .kind = "show:", .es_seen = -1, .es_sites = -1, .ep_stale = 1, .ep_tag = -1, .ep_built = 1, .ep_was_hero = -1, .ep_open = 1, .ep_fresh_list = 1},
+  {.f_src = "/episode_sources.txt", .f_hid = "/episode_hidden.txt", .f_fav = "/episode_favs.tsv", .kind = "show:", .es_auto = 1, .es_seen = -1, .es_sites = -1, .ep_stale = 1, .ep_tag = -1, .ep_built = 1, .ep_was_hero = -1, .ep_open = 1, .ep_fresh_list = 1},
   {.comics = 1, .f_src = "/comic_sources.txt", .f_hid = "/comic_hidden.txt", .f_fav = "/comic_favs.tsv", .kind = "comic:", .es_seen = -1, .es_sites = -1, .ep_stale = 1, .ep_tag = -1, .ep_built = 1, .ep_was_hero = -1, .ep_open = 1, .ep_fresh_list = 1},
 }, *cp = cat_pages;
 #define es_tab cp->es_tab
@@ -135,6 +135,7 @@ static int es_place(int id) { return cp->comics ? es_msrc(id) : es_vsrc(id); } /
 static const char *es_nth(int k) { return cp->comics ? LV_MSRC[k].name : vsource_name(k); }
 static void es_save(void) {
   MemF f = {0};
+  mf_printf(&f, "*auto\t%d\n", cp->es_auto);
   for (int k = 0; k < nes; k++) mf_printf(&f, "%s\t%d\n", es_tab[es_ord[k]].name, es_tab[es_ord[k]].on);
   file_save(ep_file(cp->f_src), &f);
   if (nes) { char *b = cp->comics ? cfg.bcomic : cfg.bep; snprintf(b, sizeof cfg.bep, "%s", es_tab[es_ord[0]].name); cfg_save(); }
@@ -147,6 +148,10 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 // (as it was saved; those new since then after them, off. The first time: the ones that have the most of the
 //  catalogue first; those that name it otherwise, or are slow to say what they have, off. The comics': the sites with
 //  whole series in chapters, then a few with galleries)
+typedef struct { const char *name; int on; } First;
+static const First SHOWS_FIRST[] = {{"Hentai Moon", 1}, {"Hentaigasm", 1}, {"MioHentai", 1}, {"HentaiPlay", 1}, {"AnimeSex", 1}, {"HentaiMama", 1}, {"HentaiWorld", 1}, {"HentaiSea", 1}, {"Hentai Uncensored", 1}, {"HentaiPRN", 0}, {"HentaiCity", 0}, {"HentaiCloud", 0}, {"HentaiOcean", 0}},
+  COMICS_FIRST[] = {{"MangaDistrict", 1}, {"Manga18fx", 1}, {"Manhwa18", 1}, {"MangaDex", 1}, {"ManhwaDen", 1}, {"HentaiZap", 1}, {"E-Hentai", 1}, {"Multporn", 1}};
+static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
   int sum = 0;
@@ -155,10 +160,7 @@ static void es_look(void) {
   if (cp->es_read && cp->es_seen == sum && cp->es_sites == LV_NSITES) return;
   cp->es_seen = sum; cp->es_sites = LV_NSITES;
   if (!cp->es_read) {
-    typedef struct { const char *name; int on; } First;
-    static const First SHOWS[] = {{"Hentai Moon", 1}, {"Hentaigasm", 1}, {"MioHentai", 1}, {"HentaiMama", 1}, {"HentaiWorld", 1}, {"HentaiCity", 0}, {"HentaiCloud", 0}, {"HentaiOcean", 0}},
-      COMICS[] = {{"MangaDistrict", 1}, {"Manga18fx", 1}, {"Manhwa18", 1}, {"MangaDex", 1}, {"ManhwaDen", 1}, {"HentaiZap", 1}, {"E-Hentai", 1}, {"Multporn", 1}};
-    const First *const FIRST = cp->comics ? COMICS : SHOWS;
+    const First *const FIRST = cp->comics ? COMICS_FIRST : SHOWS_FIRST;
     cp->es_read = 1;
     Lines f = kept_lines(ep_file(cp->f_src));
     char ln[80];
@@ -166,6 +168,7 @@ static void es_look(void) {
       char *t = strchr(ln, '\t');
       if (!t) continue;
       *t = 0;
+      if (!strcmp(ln, "*auto")) { cp->es_auto = atoi(t + 1) != 0; continue; }
       if (es_id(ln) < 0) { es_add(ln, atoi(t + 1)); cp->es_again = 1; }
     }
     lines_end(&f);
@@ -174,7 +177,7 @@ static void es_look(void) {
       int series = 1;
       if (cp->comics) { series = 0; for (int k = 0; k < MS_N; k++) if (!strcmp(LV_MSRC[k].name, mine)) series = k == MS_MANGADEX || (LV_MSRC[k].family == MF_SERIES && !LV_MSRC[k].single); }
       if (mine[0] && series) es_add(mine, 1);
-      for (int k = 0; k < (cp->comics ? COUNT(COMICS) : COUNT(SHOWS)); k++) if (es_id(FIRST[k].name) < 0) es_add(FIRST[k].name, FIRST[k].on);
+      for (int k = 0; k < (cp->comics ? COUNT(COMICS_FIRST) : COUNT(SHOWS_FIRST)); k++) if (es_id(FIRST[k].name) < 0) es_add(FIRST[k].name, FIRST[k].on);
       if (mine[0] && es_id(mine) < 0) es_add(mine, 1);
     }
   }
@@ -183,7 +186,7 @@ static void es_look(void) {
   nes = 0;
   for (int k = 0; k < nwas; k++) es_put(was[k]);
   for (int k = 0; k < nes_tab; k++) es_put(k);
-  for (int k = 0; k < n; k++) if (cp->comics || (!vsource_short(k) && !vsource_blocked(k))) { int id = es_id(es_nth(k)); if (id < 0) id = es_add(es_nth(k), 0); es_put(id); }
+  for (int k = 0; k < n; k++) if (cp->comics || (!vsource_short(k) && !vsource_blocked(k))) { int id = es_id(es_nth(k)); if (id < 0) id = es_add(es_nth(k), es_at_first(es_nth(k))); es_put(id); }
   if (nes) es_tab[es_ord[0]].on = 1;
 }
 static void es_move(int at, int by) { // (one up or down; the first is the main one, and always on)
@@ -208,6 +211,9 @@ static int cm_main_src(void) { cp = &cat_pages[1]; es_look(); return nes ? es_ms
 static void cm_main_from(int k) { cp = &cat_pages[1]; es_main_is(LV_MSRC[k].name); }
 static const char *es_name(int id) { return id >= 0 ? es_tab[id].name : ""; }
 
+static void es_told(int id, int ms); // (ep_sources.c: how fast each is, and their window)
+static void es_open(void);
+static void draw_ep_sources(void);
 // ---------- a show's episodes looked for on the sources: three threads, a source each. Only pages are read: no video,
 //            and no episode's shown that the site's own words for it rule out ----------
 enum { FS_NOT, FS_ASKED, FS_GOT, FS_FAILED };
@@ -332,7 +338,7 @@ static void ef_take(void) {
     Found *f = NULL;
     for (int k = 0; k < COUNT(founds); k++) if (founds[k].key == d->key) f = &founds[k];
     FoundAt *a = f ? &f->at[d->id] : NULL;
-    if (d->id < nes_tab) { if (d->dead) es_tab[d->id].dead = 1; else if (d->ok) { es_tab[d->id].dead = es_tab[d->id].quiet = 0; heard = 1; } }
+    if (d->id < nes_tab) { if (d->dead) es_tab[d->id].dead = 1; else if (d->ok) { es_tab[d->id].dead = es_tab[d->id].quiet = 0; heard = 1; es_told(d->id, d->ms); } }
     if (a && a->st == FS_ASKED) {
       a->st = d->ok ? FS_GOT : d->err[0] ? FS_FAILED : FS_NOT; // (nothing said: it was given up, not looked for in vain)
       a->p = d->p; a->ep = d->ep; a->n = d->n;
@@ -1740,70 +1746,6 @@ static int row_pick(int *sel, int n) { // (up and down a window's list)
 }
 static int away(float x, float y, float w, float h) { return in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h); }
 static void es_logo(int id, float x, float y, float s) { const int v = es_place(id); if (v >= 0) draw_logo((cp->comics ? 64 : 32) + v, cp->comics ? LV_MSRC[v].icon : vsource_icon(v), es_tab[id].name, (int)x, (int)y, (int)s, 255); }
-static void es_browse(int id) { // (its own list, on its own)
-  const int v = es_place(id);
-  if (v < 0) return;
-  sfx(SFX_SELECT);
-  if (cp->comics) manga_open(v); else vb_open_grid(v);
-}
-// The sources: the main one first, then the backups in the order they're asked in
-static void draw_ep_sources(void) {
-  es_look();
-  const int ih = 50, fit = 7, seen = nes < fit ? nes : fit, w = 620, h = 104 + seen * ih + 44, x = (W - w) / 2, y = (H - h) / 2;
-  if (!nes) { es_on = 0; return; }
-  if (es_sel >= nes) es_sel = nes - 1;
-  WINDOW(125, GO_BACK, x, y, w, h);
-  popup_backdrop(120, win_up);
-  glass_ex(x, y, w, h, 1, 24);
-  bold(x + 28, y + 40, TEXT, 22, cp->comics ? "Comic sources" : "Episode sources", w - 60);
-  text_fit(x + 28, y + 64, with_alpha(TEXT, 190), 14, "The main one is searched first, then those that are on, in this order.", w - 56);
-  static int drag = -1; const int max_ = (nes - fit) * ih;
-  if (in.touching && in.down_y > y + 80 && in.moved) { drag = 1; scroll_drag(&es_scroll, -in.drag_dy, fmaxf(0, max_)); }
-  else { if (!in.touching) drag = -1; if (drag < 0) { const float top = es_sel * ih; if (!touch_mode) { if (top < es_scroll) glide(&es_scroll, top, 0.3f, 0.1f); else if (top > es_scroll + (fit - 1) * ih) glide(&es_scroll, top - (fit - 1) * ih, 0.3f, 0.1f); } if (es_scroll > max_) es_scroll = fmaxf(0, max_); if (es_scroll < 0) es_scroll = 0; } }
-  int up = -1, down = -1, flip = -1, browse = 0;
-  const float ly = y + 84;
-  {
-    CLIP(x, (int)ly - 4, x + w, (int)ly + seen * ih + 2);
-    for (int k = 0; k < nes; k++) {
-      const int id = es_ord[k], on = es_tab[id].on;
-      const float ry = follow_from(key_of(PK(31), id, 1), k * ih, k * ih, 0.3f) + ly - floorf(es_scroll);
-      if (ry < ly - ih || ry > ly + seen * ih) continue;
-      const float e = win_item(k < 8 ? k : 8);
-      GROUP(0, 12 * (1 - e), 1, 0, 0, e);
-      if (k == es_sel && !touch_mode) rrect_round(x + 14, ry, w - 28, ih - 4, 14, with_alpha(ACC, 40));
-      if (k) { char l[8]; snprintf(l, sizeof l, "%d", k + 1); text_center(x + 38, ry + 29, with_alpha(TEXT, 150), 15, l); } else icon_sc("star", x + 38, ry + 23, 0.7f, ACC);
-      es_logo(id, x + 58, ry + 6, 34);
-      text_fit(x + 104, ry + 22, on ? TEXT : DIM, 16, es_tab[id].name, 230);
-      { const int v = es_place(id); text_fit(x + 104, ry + 38, with_alpha(TEXT, 150), 12, !k ? "The main source" : cp->comics ? LV_MSRC[v].about : vsource_about(v), 260); }
-      const float ux = x + w - 196, dx = ux + 46;
-      if (k) { GROUP(0, 0, sink(key_of(PK(31), id, 2), touch_on(ux - 20, ry, 40, ih)), ux, ry + 23, 1); icon_turned(icon_find("chev_r"), ux, ry + 23, -1.5707963f, DIM); }
-      if (k < nes - 1) { GROUP(0, 0, sink(key_of(PK(31), id, 3), touch_on(dx - 20, ry, 40, ih)), dx, ry + 23, 1); icon_turned(icon_find("chev_r"), dx, ry + 23, 1.5707963f, DIM); }
-      if (k) pill_switch(id, x + w - 84, ry + 9, 50, 28, on); else text(x + w - 34 - text_w(14, "Main"), ry + 28, ACC, 14, "Main");
-      if (k == es_sel) focus_ring_round(x + 14, ry, w - 28, ih - 4, 14);
-      if (win_up > 0.5f && in.tap && in.tap_y > ly && in.tap_y < ly + seen * ih && hit(x + 14, (int)ry, w - 28, ih - 4)) {
-        es_sel = k;
-        if (k && fabsf(in.tap_x - ux) < 23) up = k; else if (k < nes - 1 && fabsf(in.tap_x - dx) < 23) down = k; else if (k && in.tap_x > x + w - 100) flip = k; else sfx(SFX_TICK);
-        in.tap = 0;
-      }
-    }
-  }
-  const char *foot = "\u2715 On or off    L R  Move up or down    \u25a1 Browse this source";
-  text_center(W / 2, y + h - 18, with_alpha(TEXT, 170), 13, foot);
-  if (win_up > 0.5f && hit(W / 2 - 200, y + h - 40, 400, 36) && in.tap_x > W / 2) { browse = 1; in.tap = 0; }
-  win_done(24);
-  if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START))) { es_on = 0; ep_stale = 1; sfx(SFX_CLOSE); if (sp.on) sp.news = -1; return; }
-  if (in.pressed & SCE_CTRL_LTRIGGER) up = es_sel;
-  if (in.pressed & SCE_CTRL_RTRIGGER) down = es_sel;
-  if (in.pressed & SCE_CTRL_SQUARE) browse = 1;
-  const int c = row_pick(&es_sel, nes);
-  if (c >= 0) flip = c;
-  if (up > 0) { es_move(up, -1); es_sel = up - 1; sfx(SFX_TICK); }
-  else if (down >= 0 && down < nes - 1) { es_move(down, 1); es_sel = down + 1; sfx(SFX_TICK); }
-  else if (up == 0 || down >= 0) sfx_bump();
-  if (flip > 0) { es_tab[es_ord[flip]].on = !es_tab[es_ord[flip]].on; sfx_toggle(es_tab[es_ord[flip]].on); es_save(); }
-  else if (!flip) { sfx_bump(); say("The main source is always on: move another one to the top instead"); }
-  if (browse) { es_on = 0; es_browse(es_ord[es_sel]); }
-}
 // Where an episode's to be had: each source and what it said; one that has it can be chosen for it, another's asked. And
 // two large buttons: all those not asked yet at once, or one after another till one has it
 static void draw_ep_where(void) {
@@ -2187,12 +2129,17 @@ static int ep_header(float at) { // (1: the page has changed)
   GROUP(0, hy - 30 * (1 - hu), 1, 0, 0, hu);
   const float gk = cv_01((at - 20) / 80.0f);
   if (gk > 0) { vita2d_draw_rectangle(0, 0, W, 64, RGBA(16, 12, 18, (int)(228 * gk))); vita2d_draw_rectangle(0, 64, W, 1, with_alpha(TEXT, (int)(24 * gk))); }
-  const int id = nes ? es_ord[0] : -1, v = id >= 0 ? es_place(id) : -1;
-  const int sw = source_chip(16, 9, 46, (cp->comics ? 64 : 32) + (v < 0 ? 0 : v), v < 0 ? NULL : cp->comics ? LV_MSRC[v].icon : vsource_icon(v), v >= 0 ? es_nth(v) : "Sources", 230, mix_col(SURF2, TEXT, 0.12f), TEXT);
-  if (hit(16, 7, sw, 50) && in.tap_y < 60) { in.tap = 0; es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
-  kind_buttons(16 + sw + 10, 10, cp->comics ? 3 : 2);
+  const char *const name = cp->comics ? "Comics" : "Episodes";
+  title(20, 41, TEXT, 26, name);
+  kind_buttons(20 + title_w(26, name) + 20, 10, cp->comics ? 3 : 2);
   if (screen != ep_screen()) return 1;
-  const int bx = W - 16 - 46;
+  const int bx = W - 16 - 46, sx = bx - 54;
+  { // (the main source: its logo, small; the window with all of them behind it)
+    GROUP(0, 0, sink(key_of(PK(28), 61, 2), touch_on(sx, 9, 46, 46)), sx + 23, 32, 1);
+    rrect(sx, 9, 46, 46, 13, mix_col(SURF2, TEXT, 0.06f));
+    if (nes && es_place(es_ord[0]) >= 0) es_logo(es_ord[0], sx + 9, 18, 28); else icon("gear", sx + 23, 32, TEXT);
+  }
+  if (hit(sx - 4, 5, 54, 54) && in.tap_y < 62) { in.tap = 0; es_open(); }
   { GROUP(0, 0, sink(key_of(PK(28), 61, 1), touch_on(bx, 9, 46, 46)), bx + 23, 32, 1); rrect(bx, 9, 46, 46, 13, mix_col(SURF2, TEXT, 0.06f)); icon("search", bx + 23, 32, TEXT); }
   if (hit(bx - 4, 5, 54, 54) && in.tap_y < 62 && !ime_open) { in.tap = 0; ep_ask_words(); }
   return 0;
@@ -2293,7 +2240,7 @@ static void ep_keys(void) {
   else if (in.pressed & SCE_CTRL_TRIANGLE) {
     if (ep_zone == EZ_ROWS && (k >= 0 || w >= 0)) ep_ask(w >= 0 ? DO_WMENU : DO_MENU, w >= 0 ? w : k);
     else if (!ime_open) ep_ask_words();
-  } else if (in.pressed & SCE_CTRL_START) { es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
+  } else if (in.pressed & SCE_CTRL_START) { es_open(); }
   else if (in.pressed & SCE_CTRL_CIRCLE) {
     if (ep_sec == SEC_FGRID) { ep_sec_go(SEC_FOUND); ep_zone = EZ_ROWS; ep_free = 0; sfx(SFX_BACK); } // (all of the catalogue's: back to the search)
     else if (ep_zone == EZ_ROWS || ep_y > 60) { ep_zone = ep_sec == SEC_HOME ? EZ_HERO : EZ_TABS; ep_free = 0; chrome_lead(-1, 1000); sfx(SFX_BACK); } // (to the top first)

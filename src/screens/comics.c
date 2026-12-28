@@ -1064,7 +1064,7 @@ static void draw_cb_where(void) { // (every source, and what it said: one that h
   text_center(W / 2, y + h - 17, with_alpha(TEXT, 170), 13, "\u2715 Choose, or look there    \u25a1 Search it by hand    START  Their order");
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE))) { cb.win = 0; in.tap = 0; sfx(SFX_CLOSE); return; }
-  if (in.pressed & SCE_CTRL_START) { cb.win = 0; es_on = 1; es_sel = 0; es_scroll = 0; in.pressed = 0; sfx(SFX_MORE); return; }
+  if (in.pressed & SCE_CTRL_START) { cb.win = 0; es_open(); in.pressed = 0; return; }
   if (in.pressed & SCE_CTRL_SQUARE) hand = 1;
   if (pick < 0) pick = row_pick(&cb.wsel, nes);
   const int id = es_ord[cb.wsel];
@@ -1239,7 +1239,7 @@ static void draw_comic(void) {
     else if (!cb_over()) cb_act(CB_READ);
   } else if (in.pressed & SCE_CTRL_SQUARE) cb_offline();
   else if (in.pressed & SCE_CTRL_TRIANGLE) cb_act(CB_WHERE);
-  else if (in.pressed & SCE_CTRL_START) { es_on = 1; es_sel = 0; es_scroll = 0; sfx(SFX_MORE); }
+  else if (in.pressed & SCE_CTRL_START) { es_open(); }
   #undef CB_IN
 }
 

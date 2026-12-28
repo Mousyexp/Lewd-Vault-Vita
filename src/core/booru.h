@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
@@ -14,6 +14,8 @@ enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOOR
 //  asked for (a form posted, lv_hmama_post/lv_hmama_embed), then the player's page read (lv_hmama_file))
 // (BK_MIO: miohentai.com, a WordPress site: its lists from the site's own JSON (wp-json), each episode's
 //  page naming its MP4 in data-video-src)
+// (BK_CARDS: the sites whose lists are plain cards, a link with a picture and a name, and whose pages name
+//  an MP4: one reader for them all, each site's addresses in booru.c's CARD_SITES)
 // (BK_HMOON: hentai-moon.com, a KVS site with its own list pages: each video's page names its MP4s
 //  (lv_kvs_video), the page's cookie going with it. BK_HGASM: hentaigasm.com, its episode pages name the
 //  MP4 (lv_item_check). BK_4CHAN: a 4chan board's catalog (JSON), its threads' pictures. BK_BOORUORG:
@@ -46,6 +48,7 @@ extern const int LV_NBUILTIN;
 // A site added by hand: 0, or -1 when there's no room. name and base are copied.
 int lv_booru_add_site(const char *name, int kind, const char *base);
 int lv_site_is_booru(const LvSite *s);
+int lv_site_episodes(const LvSite *s); // (1: whole episodes, not clips)
 // e-shuushuu: the address that finds a tag's number from a word, and the number in its answer
 // (an exact title first, else the most used): 0 and "#<n>" in out, or -1.
 void lv_esh_tag_url(const LvSite *s, const char *word, char *out, size_t cap);
