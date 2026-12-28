@@ -64,6 +64,10 @@ Commits since `main`, oldest first:
 26. The drawing thread makes no thread any more while a page opens or is used (`src/app/aside.c`): in the emulator the Wi-Fi light alone cost up to
     70 ms every second and a half, on every page. A banner goes into its texture in slices. Clean up: one push, one item, however long it's held.
     A clip the video chip won't take (upright 720x1280) gets its moving preview too.
+27. What a page needs is there before it's opened: the memory of the Library's first previews, of a sheet of posters and of six banners, made under the loading
+    screen (`slabs_ready`, `cat_room`); Episodes' and Comics' threads begun, and what the card keeps for them read, while the Browser's idle (`pages_ready`; nobody goes online
+    before the page is opened). In the emulator, on made-up sites: opened for the first time, Episodes misses one screen (39 ms) instead of five (60, 36, 34, 18 and 14 ms); after that every
+    change between Pictures, Episodes, Comics and the Library is under 10 ms. The stars not given in a save's steps can be seen.
 
 ## To do, in this order
 
@@ -80,8 +84,8 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` (h264 and flv) pass on commit bb2eee7;
-      only this list has changed since.
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit d2d11b4; only this list has changed since.
+- [ ] `.github/workflows/screenshots.yml` (h264 and flv) on that build: running (passed on 1d84b94).
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
@@ -99,6 +103,8 @@ Commits since `main`, oldest first:
   Both Russian ones are among its oldest uploads, so those (below number 5300) are used only where no other source has the episode, and it says "may be dubbed".
 - **Wide pictures:** of the newest 48 shows 37 have one instead of 22, of the popular 57 it's 56 instead of 50; of 157 comics 125 instead of 63. The others
   have none on any source that could be read: their poster is shown.
+- **Opening Episodes for the first time: one screen is still missed in the emulator** (39 ms). Each part of it is slow that once and under 2 ms from then on, as code the emulator translates
+  when it's first run; a real Vita needn't do that, but it couldn't be measured on one.
 - **Files saved or converted before stay as they were**: sharper only once they're saved again.
 - **A phone's upright video** (turned by a note in its file) has an upright preview, but lies on its side in the full player; upright files from the sites play upright.
 - **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
