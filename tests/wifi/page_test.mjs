@@ -32,6 +32,8 @@ const big = done.find(d => d.name === 'big.mp4');
 check(big && big.size === 9 * 1024 * 1024, 'the big file arrived whole, carried on after the cut');
 check(big && big.category === 'Cute' && big.tags === 'red_eyes' && big.nsfw === '6' && big.quality === '2', 'its details went with it');
 check(done.filter(d => d.collection === 'Trip').length === 2, 'the folder became a collection (and the text file was left out)');
+// (what arrived is written down before the page is told so: the last row has its answer a moment later)
+await p.waitForFunction(() => { const l = [...document.querySelectorAll('#queue li')]; return l.length === 3 && l.every(x => x.className === 'ok'); }, null, { timeout: 5000 }).catch(() => {});
 const rows = await p.$$eval('#queue li', l => l.map(x => x.className));
 check(rows.length === 3 && rows.every(c => c === 'ok'), 'every row says it arrived');
 await p.fill('#code', '000000'); await p.click('#open'); await p.waitForTimeout(500);
