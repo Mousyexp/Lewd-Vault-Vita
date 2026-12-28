@@ -344,6 +344,7 @@ static void draw_browser_setup(void) {
     bs_up = bs_unf[bs_step] ? more && which == 1 ? 2 : -1 : act;
   }
   if (act >= 0) { in.pressed = 0; in.tap = 0; return; }
+  if (!two && !more && open && (in.pressed & SCE_CTRL_CIRCLE)) { bs_unfold(0); in.pressed &= ~(unsigned)SCE_CTRL_CIRCLE; } // (the sites: two rows of them again)
   int cols_sel = sel;
   if (left && ((in.pressed & SCE_CTRL_RIGHT) ? sel == n - 1 : (in.pressed & SCE_CTRL_DOWN) && pys[sel] == pys[n - 1])) { bs_unfold(1); in.pressed &= ~dirs; } // (past the last one: the rest of them)
   if (n && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT))) {
