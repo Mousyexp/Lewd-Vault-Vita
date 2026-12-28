@@ -4,6 +4,12 @@
 enum { S_PICK, S_LOCKED, S_UNLOCKING, S_LIBRARY, S_VIEWER, S_SETTINGS, S_COVER, S_WEB, S_WEBVIEW, S_SHOW, S_DRIVE, S_PIN, S_STATS, S_WIFI, S_CALC, S_CLEAN, S_HEALTH, S_VIDEOS, S_MANGA, S_BOOK, S_READER, S_FAVS, S_TEST, S_DUPES, S_COMICS };
 static volatile int screen = S_PICK; static int cover_return = S_LIBRARY; // (screen: other threads look at it too)
 static int screen_now(void) { return screen; }
+// (screens/clean.c, for those before it: its page opened, the vault's items elsewhere; and the most room its card has)
+#define CL_PW 820
+#define CL_PH 396
+static void clean_open(void);
+static void clean_moved(const int *to, int n0);
+static void health_again(void);
 static char found[16][512];
 static unsigned char found_locked[16]; // (an Untraceable one)
 static int nfound, pick_sel;
