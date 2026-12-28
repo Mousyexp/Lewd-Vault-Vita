@@ -414,6 +414,9 @@ name, so it's there before any source has answered. Then the source's own; where
 time, three at most, not in Battery saver). Of the episodes found, 39 % had a cropped poster before; now about 5 % have one, made into a wide picture instead of cut to its middle.
 The stills of the show that's chosen on the page are fetched before it's opened, and the next four rows' before they're scrolled to; the sources' own are kept by address for the last 60 shows (`episode_stills.tsv`, not in Untraceable),
 so they're there at once the next time too. Until one's here its row shows the show's own picture, and the still fades up out of that.
+A card that stays chosen for half a second has its show looked for already (`ep_look_ahead`): on the main source and, where neither that nor hstream.moe has real stills, on the first
+that has. The page then opens with its episodes and their stills. Pages alone are read for it, no video and nothing of a debrid service; it's given up when another card is chosen, and it isn't done
+in Battery saver or for a banner that goes on by itself.
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and

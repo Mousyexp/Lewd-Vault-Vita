@@ -536,9 +536,10 @@ static void ef_quiet(int over) {
   }
   if (down) es_down();
 }
-// (nothing more looked for: a video's about to play, or the show's been left)
-static void ef_stop(void) {
-  ef_quiet(1);
+// (nothing more looked for: a video's about to play, or the show's been left. ef_drop: it's another that's looked for now)
+static unsigned ef_ahead; // (the show looked for before its page is open, 0: none)
+static void ef_drop(void) {
+  ef_ahead = 0;
   pthread_mutex_lock(&efmx);
   ef_gen++;
   for (int k = 0; k < nef_jobs; k++) for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key && founds[f].at[ef_jobs[k].id].st == FS_ASKED) founds[f].at[ef_jobs[k].id].st = FS_NOT;
@@ -550,6 +551,7 @@ static void ef_stop(void) {
   for (int k = 0; k < EF_N; k++) ef_cancel[k] = 1;
   pthread_mutex_unlock(&efmx);
 }
+static void ef_stop(void) { ef_quiet(1); ef_drop(); }
 
 // ---------- its pictures: each made as big as it's drawn (app/netpics.c fetches them). A show's poster, and wide ones:
 //            its banner or an episode's still, or with neither, made of the poster: sharp at the right, running out into
@@ -1806,7 +1808,7 @@ static int sp_seek(Found *f) {
   if (sp.quick || sp.sought || t > 900 || eco_on || !online_now()) return 0;
   for (int e = 1; e <= sp.n; e++) miss += sp_worth(e) < 2 && !sp.stay[e] && !sp_still(e, 0) && !sp_still(e, 1);
   if (!miss) return 0;
-  if (sp.k >= 0 && !cfg.noshows && pics_on > 0 && t < 180 && !show_pics(cat_show(sp.k))) return 1; // (whether hstream.moe has it isn't known yet)
+  if (sp.k >= 0 && !cfg.noshows && pics_on > 0 && t < 60 && !show_pics(cat_show(sp.k))) return 1; // (whether hstream.moe has it isn't known yet)
   if (sp.play || (sp.busy >= 0 && lv_still_worth(es_name(sp.busy)) == 2)) return 1; // (that first)
   for (int k = 0; k < nes; k++) {
     const int id = es_ord[k]; const FoundAt *a = &f->at[id];
@@ -1863,6 +1865,8 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   sp.n = sp.eps;
   if (s) ep_facts(s, sp.sub, sizeof sp.sub);
   sp.key = slug_key(sp.slug); sp.grown = EPL_MAX;
+  if (ef_ahead && ef_ahead != sp.key) ef_drop();
+  ef_ahead = 0;
   free(sp_had); sp_had = lv_stills_show(stills_kept(), sp.slug);
   const Watch *at = sp_watch();
   sp.sel = (play ? play : at ? at->ep : 1) - 1;
@@ -1906,12 +1910,13 @@ static int sp_less(Found *f, int e) {
 }
 // A frame of looking for them: the main source, then, as long as one's missing, the others that are on, each in its
 // turn, three at a time at most, the next after 1.2 s without a word; asked to look everywhere, all of them at once
+static void sp_names(const LvShow *i, const char *title, char *o, size_t cap) { const int own = strcmp(i->title, title) != 0; snprintf(o, cap, "%s%s%s", own ? i->title : "", i->alt[0] && own ? "|" : "", i->alt); } // (what else it's called)
 static void sp_step(void) {
   if (page_behind) return;
   const LvShow *i = cat_info(sp.k);
   if (cat_.n && sp.k >= 0 && cat_out(sp.k)) { sp_close(); say("This show isn't shown"); return; }
   if (i && !sp.alt[0]) {
-    snprintf(sp.alt, sizeof sp.alt, "%s%s%s", strcmp(i->title, sp.title) ? i->title : "", i->alt[0] && strcmp(i->title, sp.title) ? "|" : "", i->alt);
+    sp_names(i, sp.title, sp.alt, sizeof sp.alt);
     if (i->title[0]) { snprintf(sp.name, sizeof sp.name, "%s", i->title); tidy(sp.name); }
     if (i->genres[0]) snprintf(sp.genres, sizeof sp.genres, "%s", i->genres);
     snprintf(sp.story, sizeof sp.story, "%s", i->story);
@@ -2691,20 +2696,55 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
 }
 // The chosen one's neighbours: their wide pictures are here before they're chosen (n: how many of those nearest to it),
 // and those of the rows above and below
-static void ep_stills_ahead(int k) { // (the stills the chosen show's page begins with: there before it's opened)
+// The chosen show looked for while its card is only looked at: on the main source, and, where that has no real stills and hstream.moe hasn't either, on the first that
+// has. Pages alone are read, as when it's opened (no video, nothing of a debrid account), and it's given up when another is chosen
+static const char *ef_still_of(const Found *f, int e) { // (the best real still they have of an episode, as sp_sort has it)
+  const char *u = NULL;
+  int best = 0;
+  for (int k = 0; k < nes; k++) {
+    const int id = es_ord[k], worth = lv_still_worth(es_name(id)); const FoundAt *a = &f->at[id];
+    for (int i = 0; worth > best && a->st == FS_GOT && i < a->n && i < 127; i++) if (a->ep[i] == e && a->p[i].preview && !strncmp(a->p[i].preview, "http", 4)) { best = worth; u = a->p[i].preview; }
+  }
+  return u;
+}
+static Found *ep_look_ahead(int k, int still) { // (still: its page has one to begin with)
+  const LvCatShow *s = &cat_.l[k];
+  const unsigned key = slug_key(s->slug);
+  if (cat_out(k) || !online_now()) return NULL;
+  if (ef_ahead && ef_ahead != key) ef_drop();
+  ef_ahead = key;
+  const LvShow *info = cat_info(k);
+  char alt[sizeof sp.alt] = "";
+  if (info) sp_names(info, s->title, alt, sizeof alt);
+  Found *f = ef_of(key);
+  int main_ = -1, more = -1;
+  for (int i = 0; i < nes; i++) {
+    const int id = es_ord[i];
+    if (!es_use(id) || es_debrid(id)) continue;
+    if (main_ < 0) main_ = id;
+    if (more < 0 && lv_still_worth(es_name(id)) == 2) more = id;
+  }
+  if (main_ >= 0 && f->at[main_].st == FS_NOT) ef_want(f, main_, s->title, alt);
+  if (more >= 0 && more != main_ && !still && lv_still_worth(es_name(main_)) < 2 && f->at[more].st == FS_NOT) ef_want(f, more, s->title, alt);
+  return f;
+}
+static void ep_stills_ahead(int k, int look) { // (the stills the chosen show's page begins with: there before it's opened)
   if (cp->comics || k < 0 || k >= cat_.n) return;
   const LvCatShow *s = &cat_.l[k];
   const int at = watch_of(s->slug), first = at >= 0 && watch[at].ep > 2 ? watch[at].ep - 1 : 1;
   static int was = -1; static unsigned ver, since; static char had[4][400]; // (looked up once for each)
   if (was != k || ver != cat_ver + 1) { was = k; ver = cat_ver + 1; since = now_at(); char *l = lv_stills_show(stills_kept(), s->slug); for (int i = 0; i < 4; i++) lv_stills_get(l, s->slug, first + i, had[i], sizeof had[i]); free(l); }
   if (now_at() - since < 15) return; // (only passed by)
-  for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (u) epic(u, EP_STILL, 0, 1); }
+  const int known = cfg.noshows || pics_on <= 0 || show_pics(cat_show(k)) || now_at() - since > 90; // (whether hstream.moe has it)
+  const Found *f = look && now_at() - since > 30 && known ? ep_look_ahead(k, cat_still(k, first) || had[0][0]) : NULL;
+  for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes || f); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (!u && f) u = ef_still_of(f, first + i); if (u) epic(u, EP_STILL, 0, 1); }
 }
 static void ep_ahead(int from, int to) {
   static const signed char NEAR[] = {0, 1, -1, 2, 3, -2, 4, 5, 6};
   if (lean() || eco_on) return;
+  const int turns = ep_zone != EZ_ROWS && ep_has_rows() && frame_no - cp->ep_idle > 540; // (the banner going on by itself: nobody's looking for those)
   if (from) ep_stills_ahead(ep_zone != EZ_ROWS ? ep_has_rows() && nep_feat && ep_y < 200 ? ep_feat[ep_hero] : -1 : !ep_has_rows() ? ep_grid_sel >= 0 && ep_grid_sel < nep_grid ? ep_grid[ep_grid_sel] : -1
-    : ep_row < nep_rows && ep_rows[ep_row].code != SEC_HOME && ep_rows[ep_row].col < ep_rows[ep_row].n ? ep_rows[ep_row].l[ep_rows[ep_row].col] : -1);
+    : ep_row < nep_rows && ep_rows[ep_row].code != SEC_HOME && ep_rows[ep_row].col < ep_rows[ep_row].n ? ep_rows[ep_row].l[ep_rows[ep_row].col] : -1, !turns);
   if (!from && nep_feat > 1 && ep_y < 200) for (int d = 1; d >= -1; d -= 2) ep_wide(ep_feat[(ep_hero + d + nep_feat) % nep_feat], NULL, EP_HERO, 1); // (the banner's next and the one before: there before they're turned to)
   if (!ep_has_rows()) {
     static const signed char ROUND[] = {1, -1, EG_COLS, -EG_COLS, 2, -2, EG_COLS + 1, EG_COLS - 1, 0};

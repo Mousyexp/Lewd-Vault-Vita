@@ -51,6 +51,7 @@ Commits since `main`, oldest first:
     more, on every Vita and in every version before: `-ffast-math` took a check out of FFmpeg (`tools/build-ffmpeg.sh`).
 21. **Episodes: 1080p only when no source has it smaller** (`sp_less` in `src/screens/episodes.c`, `lv_episode_rank` in `src/core/shows.c`).
 22. **Episodes' stills**: hstream.moe's first, then a source with real stills, posters last; fetched before the page's opened (`sp_pic`, `sp_seek`).
+    Where hstream.moe has none: the chosen card's show is looked for at its sources before the page is opened (`ep_look_ahead`).
 23. A 4K video in the vault had the Library's previews made over and over again, none ever there (`loops_short` in
     `src/app/loops.c`, `lv_big_spare` in `src/media/bigmem.c`).
 
