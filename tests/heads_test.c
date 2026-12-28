@@ -148,9 +148,30 @@ static void h_memory(void) { // (none: its other way, no harm done; and one that
   CHECK(n == LV_HEADS - 2, "%d places", n);
   all_gone();
 }
+// A clip is closed while its reader waits for what comes after its first bytes: out at once, or each card's next one waited
+// for that long, and nothing more is asked for on its account
+static void *wakes(void *g) { usleep(20000); ((LvGrow *)g)->wake(g); return NULL; }
+static void h_woken(void) {
+  const int k = ask(0, 1, "plain", 300000, FIRST, MOST);
+  CHECK(k >= 0 && UNTIL(lv_head_ready(k), 5000), "its first bytes");
+  LvGrow *g = lv_head_grow(k);
+  const int64_t have = g->have;
+  g->held = 1;
+  pthread_t w;
+  pthread_create(&w, NULL, wakes, g);
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  g->wait(g, have, 400);
+  const int ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
+  pthread_join(w, NULL);
+  CHECK(ms >= 15 && ms < 60, "out after %d ms", ms);
+  usleep(150000);
+  CHECK(g->have == have, "%lld more bytes were fetched", (long long)(g->have - have));
+  g->held = 0;
+  all_gone();
+}
 static void *run(void *u) { lv_heads_main(&quit); return u; }
 int main(int argc, char **argv) {
-  static const struct { const char *name; void (*f)(void); } T[] = {{"together", h_together}, {"never", h_never}, {"read_on", h_read_on}, {"sites", h_sites}, {"stop", h_stop}, {"memory", h_memory}};
+  static const struct { const char *name; void (*f)(void); } T[] = {{"together", h_together}, {"never", h_never}, {"read_on", h_read_on}, {"sites", h_sites}, {"stop", h_stop}, {"woken", h_woken}, {"memory", h_memory}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

@@ -28,6 +28,7 @@ typedef struct {
   uint8_t *b; int64_t cap;
   int paging, coming, slow; // (its page, and its bytes, on their way; slow: that's its rest)
   int part, tries;          // (the site sent all of it, though a part was asked for: 0)
+  int woken;                // (whoever waits for its bytes is to look up: it's being closed, mostly)
   int64_t was;              // (so much of it was here when more was asked for)
   volatile int cancel;
   uint64_t since;
@@ -66,19 +67,20 @@ static void h_wait(LvGrow *g, int64_t pos, int ms) {
   Head *h = of(g);
   pthread_mutex_lock(&mx);
   if (pos > g->have + FAR) g->failed = 1; // (its index is at its end, or it's laid out like that: its other way, then)
-  for (int been = 0; g->have <= pos && !lv_grow_over(g) && been < ms; been += 40) {
+  for (int been = 0; g->have <= pos && !lv_grow_over(g) && !h->woken && been < ms; been += 40) {
     // (whoever reads is ahead of the pictures, and may have enough for those that are wanted: only after a moment is there more)
-    if (been >= 40 && !h->coming && h->goal <= pos + 1) {
+    if (been >= 80 && !h->coming && h->goal <= pos + 1) {
       if (pos + STEP > h->most && pos + STEP > 8 * h->first) { g->failed = 1; break; }
       h->goal = pos + STEP;
       pthread_cond_broadcast(&work);
     }
     soon(&more, ms - been < 40 ? ms - been : 40);
-    if (been >= 80 && g->have <= pos && !h->coming) break;
+    if (been >= 120 && g->have <= pos && !h->coming) break;
   }
+  h->woken = 0;
   pthread_mutex_unlock(&mx);
 }
-static void h_wake(LvGrow *g) { (void)g; pthread_mutex_lock(&mx); pthread_cond_broadcast(&more); pthread_mutex_unlock(&mx); }
+static void h_wake(LvGrow *g) { pthread_mutex_lock(&mx); of(g)->woken = 1; pthread_cond_broadcast(&more); pthread_mutex_unlock(&mx); }
 static void h_jump(LvGrow *g, int64_t pos) { (void)g; (void)pos; }
 static int64_t h_reach(LvGrow *g, int64_t pos) { return pos > g->have ? pos : g->have; }
 static int h_here(LvGrow *g, int64_t (*ab)[2], int most) { if (most < 1 || !g->have) return 0; ab[0][0] = 0; ab[0][1] = g->have; return 1; }
