@@ -38,12 +38,12 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [ ] Run `.github/workflows/vita.yml` on this branch, then `.github/workflows/screenshots.yml` (the emulator); fix what
-      fails. Look at the screenshots.
-- [ ] The VPK must hold no Google key (`tests/run.sh` looks for one).
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` pass on commit f5321e8;
+      only this list has changed since.
+- [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
-- [ ] Send the owner `LewdVault.vpk`, with an honest list of what couldn't be done (below), and that it's untested on a
+- [x] Sent to the owner `LewdVault.vpk`, with an honest list of what couldn't be done (below), and that it's untested on a
       real Vita.
 - [ ] Push only to this branch. `main`, a pull request or a new release only when the owner asks.
 
