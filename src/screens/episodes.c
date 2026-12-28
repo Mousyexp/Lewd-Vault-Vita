@@ -379,7 +379,10 @@ static void es_down(void) {
     LOG("episodes: %s doesn't answer: to the end\n", es_tab[id].name);
   }
   if (!moved) return;
-  es_tab[es_ord[0]].on = 1;
+  int k = 0; // (one that's switched off isn't made the main one by that)
+  while (k < nes && !es_use(es_ord[k])) k++;
+  if (k && k < nes) { const int id = es_ord[k]; memmove(es_ord + 1, es_ord, (size_t)k * sizeof *es_ord); es_ord[0] = id; }
+  es_lead();
   es_save();
 }
 static void ef_take(void) {

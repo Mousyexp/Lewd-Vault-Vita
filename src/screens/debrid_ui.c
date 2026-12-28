@@ -114,6 +114,18 @@ static void debrid_plan(char *o, size_t cap) {
   size_t n = (size_t)snprintf(o, cap, "%s", dk.st == DK_GOOD ? dk.plan : "");
   if (dk.st == DK_GOOD && days >= 0 && n < cap) snprintf(o + n, cap - n, days == 1 ? "%s%d day left" : "%s%d days left", n ? " \u00b7 " : "", days);
 }
+// (one line for the Wi-Fi screen it's sent through)
+static void debrid_told(char *o, size_t cap, unsigned *col) {
+  char plan[80];
+  debrid_plan(plan, sizeof plan);
+  *col = !dk_key()[0] ? DK_AMBER : dk.st == DK_REFUSED || dk.st == DK_UNPAID ? DK_RED : dk.st == DK_GOOD ? DK_GREEN : TEXT;
+  if (!dk_key()[0]) snprintf(o, cap, "No key here yet: Debrid is off");
+  else if (dk.busy) snprintf(o, cap, "Asking %s about the key\u2026", debrid_service());
+  else if (dk.st == DK_REFUSED) snprintf(o, cap, "%s doesn't take this key: Debrid is off", debrid_service());
+  else if (dk.st == DK_UNPAID) snprintf(o, cap, "That %s account has no paid plan: Debrid is off", debrid_service());
+  else if (dk.st == DK_GOOD) snprintf(o, cap, "Debrid is on: %s%s%s", debrid_service(), plan[0] ? "  \u00b7  " : "", plan);
+  else snprintf(o, cap, "The key is saved. %s hasn't been asked yet", debrid_service());
+}
 // The label: a key, and the words, dark on its colour, a light going over it now and then. Its width
 static float key_label(float x, float y, const char *l, unsigned col) {
   const float w = title_w(12, l) + 36;

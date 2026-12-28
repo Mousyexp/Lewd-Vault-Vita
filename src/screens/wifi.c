@@ -944,6 +944,7 @@ static int wf_offline(void) { // (no Wi-Fi: asked once a second, not every frame
   return !online && !wf_ip[0];
 }
 
+static void debrid_told(char *o, size_t cap, unsigned *col); // (screens/debrid_ui.c)
 static void draw_wifi(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
   static unsigned seen, born;
@@ -974,6 +975,13 @@ static void draw_wifi(void) {
     wf_address(url, lx, 146);
     text((int)lx, 222, with_alpha(DIM, a), 17, wf_debrid ? "(or scan the code) and paste your Debrid API key there." : "(or scan the code) and send pictures and videos.");
     char b[200];
+    if (wf_debrid) { // (how it is with that key)
+      unsigned col = TEXT;
+      debrid_told(b, sizeof b, &col);
+      icon("key", lx + 10, 258, with_alpha(col, a));
+      text_fit((int)lx + 30, 264, TEXT, 17, b, cw - 60);
+    }
+    else {
     snprintf(b, sizeof b, "They go into “%s”  ·  %d in so far%s", cfg.save_cat[0] ? cfg.save_cat : "Wi-Fi", wf_got, wf_failed ? ", some didn't" : "");
     { // (one more in: the count rolls on, and the mark pops)
       static int got_was; static unsigned got_at;
@@ -981,6 +989,7 @@ static void draw_wifi(void) {
       pop_ring_at(got_at, lx + 10, 258, 12, ACC);
       { GROUP(0, 0, pop_sc_at(got_at), lx + 10, 258, 1); icon("save", lx + 10, 258, ACC); }
       if (text_w(17, b) <= cw - 60) roll_text(key_of(51, 2, 1), lx + 30, 264, TEXT, 17, b, 0); else text_fit((int)lx + 30, 264, TEXT, 17, b, cw - 60);
+    }
     }
     const int64_t all = wf_total, here = wf_bytes;
     if (wf_busy && all > 0) {
