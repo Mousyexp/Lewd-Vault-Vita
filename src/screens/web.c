@@ -4126,6 +4126,7 @@ static void draw_web(void) {
       web_ahead(finger ? (frame_no - in.down_frame >= 3 ? web_card_at(in.down_x, in.down_y) : -1) : in.touching || touch_mode || fabsf(wscroll_v) >= 1 ? -1 : wsel, finger);
     }
   }
+  PT("web: cards");
   web_fly_draw(); // (a picture on its way home from the full view: over the cards, under the header and the bar)
   // (the next screenful the way it's going)
   if (!page_behind) {
@@ -4222,6 +4223,7 @@ static void draw_web(void) {
     if (au > 0.01f) { GROUP(0, 30 * (1 - au), 1, 0, 0, au); rrect(W - 210, H - BAR - 52, 194, 40, 20, with_alpha(SURF2, 240)); spinner(W - 186, H - BAR - 32, 10); text(W - 166, H - BAR - 26, DIM, 14, "Looking at the site\u2026"); }
   }
 
+  PT("web: under the cards");
   // --- the top: one row: the site (the tab button), the search, the filter, the sort, the light ---
   { const float hu = wfly.phase == FLY_HOME ? cv_out2(run(wfly.at, 16)) : 1; grp_push(grp_with(0, -30 * (1 - hu), 1, 0, 0, hu)); } // (back from the full view: it comes in again)
   int hy = HDR_Y;
@@ -4308,6 +4310,7 @@ static void draw_web(void) {
     in.tap = keep_tap; }
   if (!sheet_open) draw_dlp_tab();
   if (pane_input) in = pane_saved;
+  PT("web: top");
   draw_dlp();
   if (qm_open && qm_open_was) in = qm_saved; // (up since before this frame: the input's its own)
   if (qm_open || qm_s.x > 0) draw_qm(wscroll);

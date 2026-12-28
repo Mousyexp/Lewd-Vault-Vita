@@ -426,12 +426,14 @@ static int slab_new(void) { // (one a frame at most: where it is, -1 none)
   while (s < SLABS && slabs[s].all) s++;
   if (s == SLABS || last == drawn_no || !slab_room(&user, &vram)) return -1;
   last = drawn_no;
+  PN0();
   for (int go = 0; go < 2 && !slabs[s].all; go++) {
     const int in_vram = (user < vram) ^ go;
     if (in_vram ? !vram : !user) continue;
     slabs[s].all = tex_blocks(in_vram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, LV_LEAF, SLAB_N, slabs[s].leaf);
     slabs[s].vram = in_vram;
   }
+  PN("previews' memory");
   if (!slabs[s].all) { slabs_more = 0; return -1; }
   slabs[s].mem = vita2d_texture_get_datap(&slabs[s].leaf[0]);
   slabs[s].idle = drawn_no;
@@ -471,12 +473,18 @@ static int leaf_for(Loop *l, int p) {
 }
 // (six times a second or so: memory got short elsewhere, a piece of that kind goes back, the one with the least in sight; and
 //  one nobody has had anything in for four seconds)
+// (two stay for the next page's previews, as long as memory's plentiful: four megabytes taken anew was a screen missed)
+static int slab_spare(int s) {
+  int n = 0;
+  for (int k = 0; k < SLABS; k++) n += k != s && slabs[k].all && !slab_held(k);
+  return n < 2;
+}
 static void slabs_look(void) {
   int u = 0, v = 0, user = 0, vram = 0, any = 0;
   for (int s = 0; s < SLABS; s++) {
     if (!slabs[s].all) continue;
     any = 1;
-    if (slab_held(s)) slabs[s].idle = drawn_no; else if (drawn_no - slabs[s].idle > 240) slab_free(s);
+    if (slab_held(s)) slabs[s].idle = drawn_no; else if (drawn_no - slabs[s].idle > 240 && !slab_spare(s)) slab_free(s);
   }
   slabs_more = slab_room(&user, &vram);
   if (!any || mem_free(&u, &v) != 0) return;
@@ -498,10 +506,11 @@ static void slabs_look(void) {
   }
 }
 // (all of a page's let go of, or everybody's: -1. What a thread's writing into goes when that's over)
-static void loops_free(int kind) {
+static void loops_let(int kind, int spare) {
   for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && (kind < 0 || loops[k].kind == kind)) loop_drop(&loops[k]);
-  for (int s = 0; s < SLABS; s++) if (slabs[s].all && !slab_held(s)) slab_free(s);
+  for (int s = 0; s < SLABS; s++) if (slabs[s].all && !slab_held(s) && (!spare || !slab_spare(s))) slab_free(s);
 }
+static void loops_free(int kind) { loops_let(kind, 0); }
 
 // (an item's key may be another's by now: its loop is found by its name again)
 static void loops_vault(void) {
@@ -881,7 +890,7 @@ static void loops_run(void) {
   quiet = loop_now.still & 1 ? quiet + 1 : 0;
   // (from the Browser to the Library, or back: its memory's the other's at once. Kept, it stood in the way of the stills)
   static int page = -1, there;
-  if (loop_now.frame == drawn_no && loop_now.kind != page) { if (page >= 0) loops_free(page); page = loop_now.kind; }
+  if (loop_now.frame == drawn_no && loop_now.kind != page) { if (page >= 0) loops_let(page, 1); page = loop_now.kind; }
   there = loop_now.still & 2 ? there + 1 : 0;
   loops_vault();
   for (int k = 0; k < loop_now.n + (loop_now.kind == 1 ? loop_now.next : 0); k++) {

@@ -646,6 +646,7 @@ int main(void) {
     if (lv_video_needs_gpu_sync(vid) || lv_video_needs_gpu_sync(wv_vid)) vita2d_wait_rendering_done();
     static int page_was = -1; // (the page this frame was to draw, as of the end of the last one)
     if (page_was >= 0 && screen != page_was) turn_start(page_was, screen); // (changed between the two)
+    PT("the page turned");
     blur_take();
     vc_frame = NULL; // (each frame, set again by the screen that plays a video: never a closed one's)
     vita2d_start_drawing();
@@ -656,6 +657,7 @@ int main(void) {
     if (drawn_no % 3) vita2d_pool_malloc((drawn_no % 3) * (POOL_SIZE / 3));
     grp_reset(); clip_reset();
     vita2d_clear_screen();
+    PT("drawing begun");
     tally_tick();
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
     wc_input(); // (and the window it opens)
@@ -784,7 +786,9 @@ int main(void) {
 #endif
     scr_stamp(big_tex); scr_stamp(fade_tex); scr_stamp(wv_tex); scr_stamp(vfine.t); scr_stamp(wfine.t); // (drawn, or may have been: not written over for two frames)
     vita2d_end_drawing();
+    PT("drawing ended");
     loops_run(); // (the videos that move on their cards: what's next for them)
+    PT("the cards' videos");
     vita2d_common_dialog_update();
     // (sixty a second, always. Only with the battery saver on, and nothing pressed or touched for three quarters of a second,
     //  nothing playing and nothing in the picture moving but what floats or breathes for ever, is the same one drawn every

@@ -696,6 +696,12 @@ static vita2d_texture *banner_tex(int w, int h) {
     ep_spare[k].t = NULL;
     return t;
   }
+  EPic *e = NULL; // (else that of the one out of sight the longest: the page left a moment ago has some)
+  for (int k = 0; k < EPICS; k++) {
+    EPic *q = &epics[k];
+    if (q->t && q->st == 2 && drawn_no - q->used > 30 && (!e || (int)(q->used - e->used) < 0) && (int)vita2d_texture_get_width(q->t) == w && (int)vita2d_texture_get_height(q->t) == h) e = q;
+  }
+  if (e) { vita2d_texture *t = e->t; e->t = NULL; e->st = 0; return t; }
   return tex_raw(w, h);
 }
 static void banners_ready(void) { // (from the Browser, nothing going on there: one at a time, unless the page has some)
