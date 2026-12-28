@@ -20,9 +20,6 @@ static volatile int index_reads; // (one more each time an index.csv is read, ix
 
 static Want want[64]; static int nwant;
 static struct { int item, gen, max_w, max_h; } big_ask = {-1, 0, 0, 0};
-typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; // (ah: the height it was asked for at; coarse: tray.c)
-static Done done[16];
-static volatile int ndone; // (looked at without the lock: none, nothing to take)
 static volatile int worker_run = 1;
 // The copies kept on the card, each in many small folders, its oldest going when it's past its share
 // (core/card.h, thumb_cache.c): the Library's cards made to size as they were kept before the shelf (only read now), the Browser's pictures
@@ -338,13 +335,12 @@ static void card_make(const Want *w, int gen) {
   if (card_pixels(w, 0, gen, &px, &coarse) == 0) free(px.rgba);
   sceKernelDelayThread(60 * 1000);
 }
-enum { WORKERS = 3 }; // (the last one only decodes ahead, after everything else)
 static void *worker(void *arg) {
   const int me = (int)(intptr_t)arg, last = me == WORKERS - 1;
   pin_to_core(1); // (off the drawing thread's core)
   if (last) sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO + 12);
-#define DONE_FULL (ndone >= (int)(sizeof done / sizeof *done) - WORKERS) // (each may be at one)
-#define BIG_DUE (big_ask.item >= 0 && ndone < (int)(sizeof done / sizeof *done) - 2)
+#define DONE_FULL (ndone >= DONE_GO)
+#define BIG_DUE (big_ask.item >= 0 && ndone <= DONE_GO) // (one more, for what's being looked at)
   while (worker_run) {
     pthread_mutex_lock(&mx);
     doing[me] = (LvShelfKey){0, 0};
@@ -381,7 +377,7 @@ static void *worker(void *arg) {
       memset(ts.key, 0, sizeof ts.key);
       pthread_mutex_lock(&mx);
       if (my_vgen != vgen) free(px.rgba);
-      else done[ndone++] = (Done){item, 1, gen, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, ts.h, 0};
+      else done_put((Done){item, 1, gen, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, ts.h, 0});
       pthread_mutex_unlock(&mx);
     } else if (!last && nwant && !DONE_FULL) {
       w = want[0];
@@ -391,7 +387,7 @@ static void *worker(void *arg) {
       const int r = card_pixels(&w, 0, my_vgen, &px, &coarse);
       pthread_mutex_lock(&mx);
       if (my_vgen != vgen || r == -2) free(px.rgba);
-      else done[ndone++] = (Done){w.item, 0, 0, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, w.h, coarse};
+      else done_put((Done){w.item, 0, 0, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, w.h, coarse});
       pthread_mutex_unlock(&mx);
     } else if (far_on()) {
       const int is = far_next(&w);

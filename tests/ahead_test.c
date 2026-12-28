@@ -55,6 +55,18 @@ static void *decoder(void *arg) { // (as pictures.c's do)
   }
   return NULL;
 }
+enum { HANDED = 60000 };
+static void *hander(void *arg) { // (as pictures.c's threads hand theirs over: a place looked for first, then a while at it)
+  static int next; (void)arg;
+  for (;;) {
+    pthread_mutex_lock(&mx);
+    const int go = ndone < DONE_GO, item = go && next < HANDED ? next++ : -1, none = next >= HANDED;
+    pthread_mutex_unlock(&mx);
+    if (item < 0) { if (none) return NULL; usleep(1); continue; }
+    for (volatile int w = 0; w < item % 7 * 300; w++) {}
+    pthread_mutex_lock(&mx); done_put((Done){.item = item, .vgen = ~item}); pthread_mutex_unlock(&mx);
+  }
+}
 static void settle(void) { for (int k = 0, still = 0; k < 4000 && still < 20; k++) { usleep(500); pthread_mutex_lock(&mx); int busy = far_on(); for (int d = 0; d < 4; d++) busy |= doing[d].name != 0; pthread_mutex_unlock(&mx); still = busy ? 0 : still + 1; } }
 static int has(int k, int h) { Want w = want_of(k, 1, h); pthread_mutex_lock(&mx); const int r = near_at(w.k, h) >= 0; pthread_mutex_unlock(&mx); return r; }
 static size_t held(void) { size_t n = 0; pthread_mutex_lock(&mx); for (int k = 0; k < nnear; k++) n += (size_t)nears[k].px.w * nears[k].px.h * 4; const size_t said = near_bytes; pthread_mutex_unlock(&mx); return n == said ? n : (size_t)-1; }
@@ -103,6 +115,33 @@ int main(void) {
   // with a video on nothing's gone on with
   flag_set(far_go, 0); list(3000, 20, 300, 200); usleep(20000); CHECK(!has(3000, 200), "made behind a video"); flag_set(far_go, 1); settle(); CHECK(has(3019, 200), "not gone on with after it");
   flag_set(over, 1); for (int k = 0; k < 3; k++) pthread_join(t[k], NULL);
+
+  // those decoded, handed over: three threads at it, and a drawing thread that never has the time for all it takes
+  {
+    pthread_t p[WORKERS]; static unsigned char met[HANDED];
+    for (int k = 0; k < WORKERS; k++) pthread_create(&p[k], NULL, hander, NULL);
+    long came = 0, twice = 0, most = 0, refused = 0;
+    const uint64_t t0 = sceKernelGetProcessTimeWide();
+    while (came < HANDED && sceKernelGetProcessTimeWide() - t0 < 20000000) {
+      Done got[DONE_TAKE];
+      pthread_mutex_lock(&mx);
+      const int n = ndone < DONE_TAKE ? ndone : DONE_TAKE;
+      if (ndone > most) most = ndone;
+      done_take(got, n);
+      pthread_mutex_unlock(&mx);
+      if (!n) continue;
+      for (volatile int w = 0; w < (came & 1023 ? 2000 : 200000); w++) {} // (they go on meanwhile)
+      if (got[0].item < 0 || got[0].item >= HANDED || got[0].vgen != ~got[0].item || met[got[0].item]++) twice++;
+      came++;
+      pthread_mutex_lock(&mx);
+      if (n > 1 && !done_back(got + 1, n - 1)) refused += n - 1;
+      if (ndone > most) most = ndone;
+      pthread_mutex_unlock(&mx);
+    }
+    for (int k = 0; k < WORKERS; k++) pthread_join(p[k], NULL);
+    CHECK(came == HANDED && !twice && !refused && !ndone && most <= DONE_MOST, "%ld of %d handed over, %ld wrong, %ld refused, %ld at once", came, HANDED, twice, refused, most);
+    CHECK(most > DONE_MOST - WORKERS - DONE_TAKE, "never near full (%ld): nothing's shown", most);
+  }
 
   // what the page showed first: there the next time, whoever's vault it is only
   uint8_t key[32]; for (int k = 0; k < 32; k++) key[k] = (uint8_t)(k + 3);

@@ -92,6 +92,28 @@ static void shelf_shut(void) { // (the vault's closed: what's not written yet is
   pthread_mutex_unlock(&sfmx);
 }
 
+// ---------- those decoded, on their way to the drawing thread ----------
+// (mx for all of it. A thread starts on one only with fewer than DONE_GO there; what the drawing thread has no time left for
+//  goes back to the front; and each thread can be at one still, which has its place whatever has come meanwhile. With no
+//  places for those, a card's number was written over what lies behind the list: a crash, now and then, as a vault opened)
+enum { WORKERS = 3, DONE_GO = 13, DONE_TAKE = 6, DONE_MOST = 24 }; // (WORKERS: pictures.c's threads, the last only decodes ahead)
+typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; // (ah: the height it was asked for at; coarse: tray.c)
+static Done done[DONE_MOST];
+static volatile int ndone; // (looked at without the lock: none, nothing to take)
+static void done_put(Done d) { if (ndone < DONE_MOST) done[ndone++] = d; else free(d.px.rgba); }
+static void done_take(Done *got, int n) { // (the first n)
+  memcpy(got, done, (size_t)n * sizeof *got);
+  memmove(done, done + n, (size_t)(ndone - n) * sizeof *done);
+  ndone -= n;
+}
+static int done_back(const Done *got, int n) { // (0: no room but for those the threads are at)
+  if (ndone + n > DONE_MOST - WORKERS) return 0;
+  memmove(done + n, done, (size_t)ndone * sizeof *done);
+  memcpy(done, got, (size_t)n * sizeof *got);
+  ndone += n;
+  return 1;
+}
+
 // ---------- pictures decoded ahead ----------
 // (mx for all of it. name, kind: of its copy; w x h: the size it was made to. In turn: how many a list of those wanted has it as)
 typedef struct { int item; unsigned char fine, own; short w, h; LvShelfKey k; } Want; // (item: whose, or -1, known by its copy only; fine: from the picture itself; own: it has one that could be crisper than its thumbnail)

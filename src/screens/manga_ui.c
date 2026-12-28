@@ -137,7 +137,7 @@ static void mg_drop_covers(void) {
 static void mg_done(MDone *d) {
   pthread_mutex_lock(&mgmx);
   while (nmdone == MDONE && worker_run) pthread_cond_wait(&mgcv, &mgmx); // (woken when some are taken, not looking every 5 ms)
-  mdone[nmdone++] = *d;
+  if (nmdone < MDONE) mdone[nmdone++] = *d; // (full still: the app's closing)
   pthread_mutex_unlock(&mgmx);
 }
 // (a list of books, of chapters or of pages: asked for again by itself, web.c's list_ask, as long as nothing else waits

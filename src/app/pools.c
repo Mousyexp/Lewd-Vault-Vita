@@ -249,13 +249,11 @@ static void take_results(void) {
   if (!ndone || !lock_now(&mx)) return; // (nothing decoded since: no lock taken)
   // (at most six a frame, two while the grid is flung fast: the rest the next, so a flood of them
   //  never holds a frame up; and none more once this frame has spent 3 ms on them)
-  int cap = fabsf(scroll_v) > 30 ? 2 : 6;
+  int cap = fabsf(scroll_v) > 30 ? 2 : DONE_TAKE;
   int n = ndone < cap ? ndone : cap;
   for (int k = 0, big = big_in.s.t != NULL; k < n; k++) if (done[k].big && big++) n = k; // (the full view's one at a time)
-  Done got[16];
-  memcpy(got, done, n * sizeof *got);
-  memmove(done, done + n, (ndone - n) * sizeof *done);
-  ndone -= n;
+  Done got[DONE_TAKE];
+  done_take(got, n);
   if (n && (nwant || big_ask.item >= 0)) pthread_cond_broadcast(&cv); // (room again: the workers carry on)
   pthread_mutex_unlock(&mx);
   uint64_t t0 = sceKernelGetProcessTimeWide();
@@ -265,8 +263,7 @@ static void take_results(void) {
       // (out of time: back to the front of the queue for the next frame)
       pthread_mutex_lock(&mx);
       int rest = n - k;
-      if (ndone + rest <= 16) { memmove(done + rest, done, ndone * sizeof *done); memcpy(done, got + k, rest * sizeof *got); ndone += rest; }
-      else for (int j = k; j < n; j++) { if (got[j].item < vault.n && got[j].item >= 0 && !got[j].big) tstate[got[j].item] = 0; free(got[j].px.rgba); }
+      if (!done_back(got + k, rest)) for (int j = k; j < n; j++) { if (got[j].item < vault.n && got[j].item >= 0 && !got[j].big) tstate[got[j].item] = 0; free(got[j].px.rgba); }
       pthread_mutex_unlock(&mx);
       break;
     }
