@@ -383,8 +383,9 @@ int main(void) {
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)
     if (frame_no < splash_until && frame_no > 10) warm_icons();
-    if (frame_no < splash_until && frame_no > 24 && frame_no % 4 == 0 && cfg.vault[0]) { if (tray_sheets(&lib_tray) < SHEETS) tray_ready(&lib_tray, SHEETS); else slabs_ready(); } // (the Library's, and its moving previews')
-    if (screen == S_WEB && still_frames > 60 && every(20) && !mem_short(48u << 20)) { if (!tray_sheets(&ep_tray)) tray_ready(&ep_tray, 1); else if (banners_ready()) pages_ready(); } // (Episodes' and Comics', from the Browser)
+    if (frame_no < splash_until && frame_no > 24 && frame_no % 4 == 0 && cfg.vault[0]) { if (tray_sheets(&lib_tray) < SHEETS) tray_ready(&lib_tray, SHEETS); else if (slabs_ready()) cat_room(); } // (the Library's, its moving previews' and the catalogues')
+    if (screen == S_WEB && still_frames > 60 && every(20) && !mem_short(48u << 20)) { if (cat_room()) pages_ready(); } // (Episodes' and Comics', from the Browser)
+    if (ep_spare[0].t || ep_tray.sheet[0]) area_held[A_VIDEOS] = 1; // (made before the page was ever opened: given back all the same as memory gets short)
     logos_take();
 #ifdef LV_TESTKIT
     if (frame_no >= splash_until) { tk_frame_input(); PT("the kit's own tests"); }

@@ -683,7 +683,7 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
 }
 static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm};
 // (a banner's memory, kept for the next one: taking a megabyte and a half anew each time cost the page's first frames)
-static struct { vita2d_texture *t; unsigned at; } ep_spare[3];
+static struct { vita2d_texture *t; unsigned at; } ep_spare[6]; // (three a page: Episodes' and Comics')
 static void banner_let(vita2d_texture *t) {
   if (!t) return;
   for (int k = 0; k < COUNT(ep_spare); k++) if (!ep_spare[k].t) { ep_spare[k].t = t; ep_spare[k].at = drawn_no; return; }
@@ -704,11 +704,17 @@ static vita2d_texture *banner_tex(int w, int h) {
   if (e) { vita2d_texture *t = e->t; e->t = NULL; e->st = 0; return t; }
   return tex_raw(w, h);
 }
-static int banners_ready(void) { // (from the Browser, nothing going on there: one at a time, unless the page has some. 1: they're there)
+static int banners_ready(void) { // (under the loading screen, or from the Browser, nothing going on there: one at a time. 1: they're there)
   int has = 0;
   for (int k = 0; k < EPICS; k++) has += epics[k].t != NULL;
   for (int k = 0; k < COUNT(ep_spare) && has < COUNT(ep_spare); k++, has++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return 0; }
   return 1;
+}
+// (Episodes' and Comics' first sheet of posters, then their banners' memory, as long as there's plenty. 1: all there)
+static int cat_room(void) {
+  if (mem_short(48u << 20)) return 0;
+  if (!tray_sheets(&ep_tray)) { tray_ready(&ep_tray, 1); return 0; }
+  return banners_ready();
 }
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
 static EPic *epic(const char *url, int size, int made, int ask) {
