@@ -84,8 +84,8 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit d2d11b4; only this list has changed since.
-- [ ] `.github/workflows/screenshots.yml` (h264 and flv) on that build: running (passed on 1d84b94).
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` (h264 and flv) pass on commit d2d11b4;
+      only this list has changed since.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
