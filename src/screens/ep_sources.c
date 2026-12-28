@@ -333,7 +333,7 @@ static void draw_ep_sources(void) {
   bold(x + 28, y + 38, TEXT, 22, cp->comics ? "Comic sources" : "Episode sources", w - 60);
   text_fit(x + 28, y + 60, with_alpha(TEXT, 190), 14, "The main one is searched first, then those that are on, in this order.", w - 56);
   int browse = es_list(x, y + 76, w, fit);
-  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, "\u2715 On or off    L R  Move up or down    \u25a1 Browse this source");
+  text_center(W / 2, y + h - 15, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    L R  Move up or down    \u25a1 Your account's key" : "\u2715 On or off    L R  Move up or down    \u25a1 Browse this source");
   if (win_up > 0.5f && hit(W / 2 + 20, y + h - 38, 200, 36)) { browse = 1; in.tap = 0; }
   win_done(24);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_START))) { es_on = 0; ep_stale = 1; sfx(SFX_CLOSE); if (sp.on) sp.news = -1; return; }
@@ -349,7 +349,7 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   int gone = 0;
   const int browse = es_list(x, y, w, 5);
   const float fy = y + h - 34, bw = 188, bx = x + w - 14 - bw;
-  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, "\u2715 On or off    L R  Move    \u25a1 Browse this source", w - bw - 60);
+  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_debrid(es_ord[es_sel]) ? "\u2715 On or off    L R  Move    \u25a1 Your account's key" : "\u2715 On or off    L R  Move    \u25a1 Browse this source", w - bw - 60);
   { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, fy - 4, bw, 38)), bx + bw / 2, fy + 14, 1);
     rrect_round(bx, fy - 4, bw, 36, 18, ACC);
     sheen(bx, fy - 4, bw, 36, 18, 0, 0.55f, 34);

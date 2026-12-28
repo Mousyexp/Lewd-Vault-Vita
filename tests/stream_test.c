@@ -483,16 +483,16 @@ static void few_over(int k, pthread_t t) { fews[k].cancel = 1; pthread_join(t, N
 static void s_few(void) {
   enum { M = 13000000 };
   char u[300];
-  // (before anyone reads it: its first megabyte, and no more. Then a little ahead of who does; let go of, nothing's said to have failed)
+  // (before anyone reads it: its first piece, and no more. Then a little ahead of who does; let go of, nothing's said to have failed)
   snprintf(u, sizeof u, "%s", at("plain", M));
   pthread_t t = few_start(0, "a", u, 6 * MB);
   usleep(700000);
   LvGrow *g = few_reader("a");
-  CHECK(g->have == MB && sent(u) < MB + 200000 && !lv_net_watching && !lv_stream_busy(), "%lld here before it's read, %ld sent, %d watched", (long long)g->have, sent(u), lv_net_watching);
-  reads(g, fd_of, 0, 300000);
+  CHECK(g->have == PIECE && sent(u) < PIECE + 200000 && !lv_net_watching && !lv_stream_busy(), "%lld here before it's read, %ld sent, %d watched", (long long)g->have, sent(u), lv_net_watching);
+  reads(g, fd_of, 0, PIECE - AHEAD - 60000);
   usleep(200000);
-  CHECK(g->have == MB, "%lld here, though there was enough", (long long)g->have);
-  double a = reads(g, fd_of, 300000, 1500000);
+  CHECK(g->have == PIECE, "%lld here, though there was enough", (long long)g->have);
+  double a = reads(g, fd_of, PIECE - AHEAD - 60000, 1800000 - (PIECE - AHEAD - 60000));
   usleep(200000);
   CHECK(g->have == 2 * MB && a < 100, "%lld here", (long long)g->have);
   g->jump(g, 9000000);

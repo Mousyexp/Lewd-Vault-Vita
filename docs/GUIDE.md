@@ -724,7 +724,7 @@ Playback, **Moving previews**: all in sight, or only the chosen one, and why one
 
 **In the Browser too** (`src/screens/web_loops.c`), with a little of each video fetched for it: the few seconds its site
 made for its own cards, where it names them (HentaiCity, HentaiWorld, Rule34Video, XVideos: some hundred KB), else a part
-of the video itself, at most 6 MB and mostly one or two, a megabyte at a time and only a little ahead of what's being
+of the video itself, at most 6 MB and mostly one or two, half a megabyte at a time and only a little ahead of what's being
 made. Two are fetched at once, begun once the page rests and has all its stills: a second of each first, then the rest of
 each from where it had got to (up to fourteen such parts are kept on the card, and opened, such a video goes on from
 there). All of it stops the moment a video or a picture is opened, and gives way to whatever plays or is saved. What was made

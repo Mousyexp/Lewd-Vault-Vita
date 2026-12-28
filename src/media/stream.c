@@ -905,7 +905,10 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
       if (!w->find) snprintf(url, sizeof url, "%s", w->file ? w->file : "");
       else {
         const char *why = NULL;
-        if (w->find(h, w->page, url, sizeof url, cancel, &why, w->u) != 0) { snprintf(t.why, LV_WHY, "%s", why ? why : "The video's page couldn't be read"); st = -1; break; }
+        if (w->find(h, w->page, url, sizeof url, cancel, &why, w->u) != 0) {
+          if (why != t.why) snprintf(t.why, LV_WHY, "%s", why ? why : "The video's page couldn't be read"); // (said in this very place already, mostly)
+          st = -1; break;
+        }
       }
       if (!url[0]) { snprintf(t.why, LV_WHY, "The video has no address"); st = -1; break; }
       pthread_mutex_lock(&mx);
