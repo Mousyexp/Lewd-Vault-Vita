@@ -1344,7 +1344,7 @@ static void items_moved(const int *to, int n0); // (synced.c)
 static void library_shrank(void) {
   pthread_mutex_lock(&mx);
   vgen++;
-  nwant = 0;
+  nwant = nfar = far_at = nmakes = makes_at = 0;
   big_ask.item = -1;
   big_pref_item = -1; big_pref_bad = -1;
   int *to = lib_moves();

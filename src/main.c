@@ -57,6 +57,7 @@
 #include "media/small.h"
 #include "media/sfx.h"
 #include "core/card.h"
+#include "core/shelf.h"
 #include "core/lvcrypt.h"
 #include "core/threads.h"
 #include "core/vault.h"
@@ -91,6 +92,7 @@
 #include "app/config.c"
 #include "app/speed.c"
 #include "app/vault_state.c"
+#include "app/ahead.c"
 #include "app/pictures.c"
 #include "app/tray.c"
 #include "app/pools.c"
@@ -300,11 +302,7 @@ int main(void) {
   sfx_volume(cfg.sounds); // (on: the pack's read now, on a thread of its own, and the sound of the start plays once it's here)
   sfx(SFX_START);
 
-  pthread_t th;
-  pthread_attr_t at;
-  pthread_attr_init(&at);
-  pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes pictures and makes JPEGs)
-  if (pthread_create(&th, &at, worker, NULL) != 0) LOG("the thumbnail thread didn't start\n");
+  workers_start();
   SceUID pt = sceKernelCreateThread("lv_power", power_main, 0x10000100, 0x10000, 0, 0, NULL);
   if (pt >= 0) sceKernelStartThread(pt, 0, NULL);
   saver_start();
@@ -598,6 +596,7 @@ int main(void) {
       last_screen = screen;
     }
     janitor(); // (the parts not on screen give their memory back)
+    near_tick();
     accent_follow();
     // three fingers tapped together: the calculator, from anywhere, at once
     if (in.panic && screen != S_CALC && screen != S_UNLOCKING && screen != S_PICK) {

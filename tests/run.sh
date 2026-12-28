@@ -80,6 +80,10 @@ build blocks src/media/blocks.c && "$out-blocks"
 build reel -D_GNU_SOURCE src/media/reel.c src/core/lvcrypt.c && "$out-reel"
 # (the memory card's own upkeep)
 build card -I"$sdk" src/core/card.c && "$out-card"
+# (the Library's kept copies, many to a file: what's put there comes back as it was, or not at all; memory and card failing at every place)
+build shelf -std=gnu11 -D_GNU_SOURCE -include tests/scarce.h src/core/shelf.c src/core/lvcrypt.c -lpthread && "$out-shelf"
+# (the Library's cards decoded before they're wanted: what's gone on with, what makes room for what, and one vault left for another)
+build ahead -std=gnu11 -D_GNU_SOURCE src/core/shelf.c src/core/lvcrypt.c -lpthread && "$out-ahead"
 has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
 if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h; then
   build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c src/core/card.c src/media/bigmem.c src/media/vmem.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lpthread

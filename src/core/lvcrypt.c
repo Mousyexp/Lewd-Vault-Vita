@@ -238,7 +238,8 @@ int lv_write_all(const char *path, const uint8_t *key, const void *data, size_t 
       at += t;
     }
   } else {
-    ok &= fwrite(data, 1, n, f) == n;
+    // (a piece at a time: the card does one thing at a time, and somebody may be waiting for a read)
+    for (size_t at = 0; ok && at < n; ) { const size_t t = n - at < (128u << 10) ? n - at : 128u << 10; ok &= fwrite((const uint8_t *)data + at, 1, t, f) == t; at += t; }
   }
   // (on the card for good before the one it takes the place of goes)
   struct stat st;

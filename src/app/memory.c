@@ -39,6 +39,7 @@ static void area_release(int a) {
   switch (a) {
     case A_LIB: // (only when memory is short: the Library's thumbnails, made again as it's scrolled)
       tray_release(&lib_tray); loops_free(0);
+      pthread_mutex_lock(&mx); near_free(); pthread_mutex_unlock(&mx);
       break;
     case A_VIEWER: // (the Library's full view: the last picture, those kept either side of it, and the screen buffers they're in; a comic's pages)
       stage_drop(&big_in.s); fine_drop(&vfine);
@@ -74,6 +75,15 @@ static void area_release(int a) {
     case A_FAVS: fav_drop_textures(); tray_release(&fav_tray); break;
     case A_SETTINGS: if (wheel_tex) { free_later(wheel_tex); wheel_tex = NULL; } break;
   }
+}
+// Each frame: whether the threads may go on with what isn't wanted yet; and once the Library's been left for ten seconds, its
+// pictures' memory given back
+static void near_tick(void) { // (main.c)
+  static unsigned seen;
+  const int go = (screen == S_LIBRARY || !loaded_vault) && !lv_video_any();
+  if (go != flag_get(far_go) && lock_now(&mx)) { flag_set(far_go, go); if (go) pthread_cond_broadcast(&cv); pthread_mutex_unlock(&mx); }
+  if (screen == S_LIBRARY || screen == S_VIEWER || !loaded_vault) { seen = frame_no; return; }
+  if (nnear && frame_no - seen > 600 && lock_now(&mx)) { near_free(); pthread_mutex_unlock(&mx); }
 }
 static unsigned area_frame[A_N]; // (the frame each part was last drawn in)
 #ifdef LV_TESTKIT
@@ -128,6 +138,7 @@ static void make_room(size_t need) { if (mem_short(need)) release_hidden("making
 static void shed_here(void) {
   for (int c = 0; c < 2; c++) { if (bigc_tex[c]) release_tex(bigc_tex[c]); bigc_tex[c] = NULL; bigc_item[c] = -1; }
   web_shed(); loops_free(-1);
+  pthread_mutex_lock(&mx); near_free(); pthread_mutex_unlock(&mx);
   turns_free();
   lv_video_pool_trim();
   free_due();

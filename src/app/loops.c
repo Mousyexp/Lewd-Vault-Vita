@@ -46,6 +46,7 @@ typedef struct {
   unsigned again;             // (LOOP_BAD: tried again then, 0 never)
   unsigned seen, drawn, came; // (when it was last asked for, last drawn, and first shown)
   int there;                  // (one is kept on the card: LJ_THERE)
+  int first;                  // (its first moment's been looked for: moments_read)
   uint16_t at[LV_REEL_MOST + 1];
   uint8_t look[LV_REEL_MOST][LV_REEL_LOOK];
   // (which moment of it is up; the moment this round ends and the one it goes on at then, with so many pictures there)
@@ -63,7 +64,7 @@ static struct { unsigned frame, list; int kind, n, next, still; float rowh; Loop
 static volatile int wgen; // (web.c: which list of posts is there)
 static unsigned loop_list(int kind) { return kind ? (unsigned)wgen : vault.listed; }
 
-enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD, LJ_THERE };       // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card; which of some are kept)
+enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD, LJ_THERE, LJ_MOMENTS }; // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card; which of some are kept; the first moments of some: moments_read)
 enum { LJ_NONE, LJ_ASKED, LJ_OVER };                           // (its state: only while it's ASKED is it the thread's)
 enum { LR_OK, LR_NOT, LR_CANT, LR_LATER, LR_STOPPED };         // (what came of it)
 typedef struct {
@@ -83,6 +84,7 @@ typedef struct {
   char path[800], clip[800], file[200];
   uint64_t name;
   struct { int loop, id, is; char file[120]; } ask[24]; int nask; // (THERE: those, and whether they are)
+  struct { int loop, id, cw, ch; uint8_t *to; uint64_t name; volatile int have, over; uint16_t at[LOOP_FIRST]; uint8_t look[LOOP_FIRST][LV_REEL_LOOK]; } mo[24]; int nmo, nmo_to; // (MOMENTS: those, the first nmo_to into their leaves, the rest only into memory)
   uint8_t pass[32]; int has_pass, on;
   pthread_cond_t cv;
 } LoopJob;
@@ -103,6 +105,68 @@ static int head_judge(int kind, const char *html, char *url, size_t cap); // (me
 static void *head_main(void *arg);
 
 // ---------- the threads ----------
+// The first moment of each of the Library's lies on its shelf too (core/shelf.h), all in it: they come in a read or two for a
+// page, not a file opened for each and a megabyte read of it, and those of the next cards are in memory before they're
+// scrolled to. So what's on a page moves with its stills, and the rest of each is read while that plays
+typedef struct { uint16_t n, cw, ch, no; uint16_t at[LOOP_FIRST]; uint8_t look[LOOP_FIRST][LV_REEL_LOOK]; } Moment; // (then its pictures, as in a reel's part)
+static void moment_put(uint64_t name, const LvReel *r, const uint8_t *part, size_t len) { // (len: as far as its LOOP_FIRSTth ends)
+  Moment m = {LOOP_FIRST, (uint16_t)r->cw, (uint16_t)r->ch, 0, {0}, {{0}}};
+  uint8_t *b = len < (900u << 10) ? malloc(sizeof m + len) : NULL;
+  LvShelf *s = b ? shelf_take() : NULL;
+  if (s) {
+    memcpy(m.at, r->at, sizeof m.at); memcpy(m.look, r->look, sizeof m.look);
+    memcpy(b, &m, sizeof m); memcpy(b + sizeof m, part, len);
+    lv_shelf_put(s, (LvShelfKey){name, KIND_MOVES(r->cw, r->ch)}, b, sizeof m + len);
+  }
+  shelf_give(s);
+  free(b);
+}
+// (one just made: its first moment read from its file, for the next time)
+static void moment_of(const LoopJob *j) {
+  LvReelIn in;
+  if (lv_reel_open(&in, j->file, j->has_pass ? j->pass : NULL) != 0) return;
+  size_t n = 0;
+  const int per = lv_reel_per(in.r.cw, in.r.ch), most = in.r.n < per ? in.r.n : per;
+  uint8_t *b = most >= LOOP_FIRST ? lv_reel_part(&in, 0, &n) : NULL, *px = b ? malloc((size_t)in.r.cw * in.r.ch / 2) : NULL;
+  const uint8_t *at = b;
+  int k = 0;
+  while (px && k < LOOP_FIRST && lv_reel_next(&at, b + n, k == 0, px, in.r.cw, in.r.ch)) k++;
+  if (k == LOOP_FIRST) moment_put(j->name, &in.r, b, (size_t)(at - b));
+  free(px); free(b);
+  lv_reel_close(&in);
+}
+static void moment_new(const LoopJob *j, const LvReel *r, const uint8_t *part, size_t len) { // (one kept before there was a shelf, or let go of there)
+  LvShelf *s = shelf_take();
+  const int is = !s || lv_shelf_has(s, (LvShelfKey){j->name, KIND_MOVES(r->cw, r->ch)});
+  shelf_give(s);
+  if (!is) moment_put(j->name, r, part, len);
+}
+static int moments_read(LoopJob *j) {
+  LvShelfKey k[24];
+  LvShelf *s = shelf_take();
+  if (!s) return LR_OK;
+  for (int i = 0; i < j->nmo; i++) k[i] = (LvShelfKey){j->mo[i].name, KIND_MOVES(j->mo[i].cw, j->mo[i].ch)};
+  lv_shelf_bring(s, k, j->nmo, &j->stop);
+  for (int i = 0; i < j->nmo_to && !j->stop; i++) {
+    const int cw = j->mo[i].cw, ch = j->mo[i].ch, cols = lv_reel_cols(cw);
+    size_t n; void *hold;
+    const uint8_t *b = lv_shelf_get(s, k[i], &n, &hold), *at = b + sizeof(Moment);
+    Moment m;
+    uint8_t *px = b && n > sizeof m ? malloc((size_t)cw * ch / 2) : NULL;
+    if (px) memcpy(&m, b, sizeof m);
+    if (px && m.n == LOOP_FIRST && m.cw == cw && m.ch == ch && lv_reel_per(cw, ch) >= LOOP_FIRST) {
+      int q = 0;
+      memcpy(j->mo[i].at, m.at, sizeof m.at); memcpy(j->mo[i].look, m.look, sizeof m.look);
+      for (; q < LOOP_FIRST && !j->stop && lv_reel_next(&at, b + n, q == 0, px, cw, ch); q++) lv_blocks_into(j->mo[i].to, LV_LEAF, q % cols * cw, q / cols * ch, px, cw, ch);
+      flag_set(j->mo[i].have, q);
+    }
+    free(px);
+    lv_shelf_done(s, hold);
+    flag_set(j->mo[i].over, 1);
+  }
+  shelf_give(s);
+  return j->stop ? LR_STOPPED : LR_OK;
+}
 static int loop_read(LoopJob *j) {
   LvReelIn in;
   if (!j->file[0] || lv_reel_open(&in, j->file, j->has_pass ? j->pass : NULL) != 0) return LR_NOT;
@@ -120,6 +184,7 @@ static int loop_read(LoopJob *j) {
       if (!lv_reel_next(&at, b + n, k == 0, blocks, j->cw, j->ch)) { r = LR_NOT; break; } // (not as it was written)
       lv_blocks_into(j->to[p], LV_LEAF, k % j->cols * j->cw, k / j->cols * j->ch, blocks, j->cw, j->ch);
       flag_set(j->have, p * j->per + k + 1);
+      if (!p && k + 1 == LOOP_FIRST && j->kind == 0) moment_new(j, &in.r, b, (size_t)(at - b));
     }
     free(b);
   }
@@ -276,7 +341,17 @@ static LvVideo *loop_open_item(LoopJob *j) {
 }
 static int loop_make(LoopJob *j) {
   const uint8_t *key = j->has_pass ? j->pass : NULL;
-  if (j->what == LJ_AHEAD) { LvReelIn in; if (lv_reel_open(&in, j->file, key) == 0) { lv_reel_close(&in); return LR_OK; } }
+  if (j->what == LJ_AHEAD) {
+    LvReelIn in;
+    if (lv_reel_open(&in, j->file, key) == 0) {
+      lv_reel_close(&in);
+      LvShelf *s = j->kind == 0 ? shelf_take() : NULL;
+      const int is = !s || lv_shelf_has(s, (LvShelfKey){j->name, KIND_MOVES(j->cw, j->ch)});
+      shelf_give(s);
+      if (!is) moment_of(j);
+      return LR_OK;
+    }
+  }
   LvVideo *v = j->get >= 0 ? web_loop_open(j) : j->gif ? j->clip[0] && on_card(j->clip) ? loop_open(j, j->clip) : NULL : loop_open_item(j);
   if (!v && (!j->gif || !j->path[0])) { if (!j->why[0]) j->why = "didn't open"; return j->stop || (j->get >= 0 && web_loop_spoilt(j)) ? LR_STOPPED : LR_CANT; }
   LvReelOut *o = NULL;
@@ -292,6 +367,7 @@ static int loop_make(LoopJob *j) {
     is = (LvReel){.cw = j->cw, .ch = j->ch, .n = j->n, .ms = j->ms, .whole = j->whole, .vw = j->vw, .vh = j->vh};
     memcpy(is.at, j->at, sizeof is.at); memcpy(is.look, j->look, sizeof is.look);
     j->kept = lv_reel_end(o, r == LR_OK && !j->cut ? &is : NULL) == 0 && !j->cut;
+    if (j->kept && r == LR_OK && j->kind == 0) moment_of(j);
   }
   return r;
 }
@@ -302,7 +378,7 @@ static void *loop_main(void *arg) {
     pthread_mutex_lock(&lj_mx);
     while (j->state != LJ_ASKED) pthread_cond_wait(&j->cv, &lj_mx);
     pthread_mutex_unlock(&lj_mx);
-    j->r = j->what == LJ_READ ? loop_read(j) : j->what == LJ_THERE ? loop_there(j) : loop_make(j);
+    j->r = j->what == LJ_READ ? loop_read(j) : j->what == LJ_THERE ? loop_there(j) : j->what == LJ_MOMENTS ? moments_read(j) : loop_make(j);
     memset(j->pass, 0, sizeof j->pass);
     flag_set(j->state, LJ_OVER);
   }
@@ -545,6 +621,21 @@ static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint6
 static void loop_follow(LoopJob *j) {
   const int st = flag_get(j->state);
   if (st == LJ_NONE) return;
+  if (j->what == LJ_MOMENTS) {
+    int left = 0;
+    for (int k = 0; k < j->nmo_to; k++) {
+      Loop *l = j->mo[k].loop >= 0 ? &loops[j->mo[k].loop] : NULL;
+      if (!l) continue;
+      const int over = flag_get(j->mo[k].over) || st == LJ_OVER, have = flag_get(j->mo[k].have);
+      if (!over) { left = 1; continue; }
+      j->mo[k].loop = -1; l->job = 0;
+      if (l->dead) { l->dead = 0; loop_drop(l); continue; }
+      l->first = flag_get(j->mo[k].over); // (not come to, the thread stopped: looked for again)
+      if (have > l->have) { memcpy(l->at, j->mo[k].at, sizeof j->mo[k].at); memcpy(l->look, j->mo[k].look, sizeof j->mo[k].look); l->have = have; }
+    }
+    if (st == LJ_OVER && !left) j->state = LJ_NONE;
+    return;
+  }
   if (j->loop < 0) {
     if (st != LJ_OVER) return;
     for (int k = 0; j->what == LJ_THERE && k < j->nask; k++) {
@@ -587,6 +678,35 @@ static void loop_follow(LoopJob *j) {
   } else if (j->r == LR_CANT) { loop_why = j->why; loop_failed(l, 1); LOG("loops: %s %s\n", j->path, j->why); }
   else if (j->r == LR_LATER) loop_failed(l, 0);
   j->state = LJ_NONE;
+}
+// The first moments of the Library's in sight, all at once, and with them those of the cards after, into memory. 1: asked
+static int moments_next(Loop **in, int n) {
+  LoopJob *const j = &lj[0];
+  static uint64_t ahead[LOOP_NEXT]; // (those of the last time)
+  if (j->state != LJ_NONE || !loop_thread(0)) return 0;
+  int nm = 0, fresh = 0;
+  for (int k = 0; k < n && nm < 24; k++) {
+    Loop *l = in[k];
+    if (l->what != LOOP_NEW || l->job || l->first || l->have || l->per < LOOP_FIRST) continue;
+    const int leaf = leaf_for(l, 0);
+    if (leaf < 0) { if (leaf == LEAF_SOON && !nm) return 1; continue; }
+    j->mo[nm].loop = (int)(l - loops); j->mo[nm].id = l->id; j->mo[nm].cw = l->cw; j->mo[nm].ch = l->ch; j->mo[nm].to = leaf_mem(leaf); j->mo[nm].name = l->name; j->mo[nm].have = j->mo[nm].over = 0;
+    l->job = 1; nm++;
+  }
+  j->nmo_to = nm;
+  for (int k = loop_now.n; k < loop_now.n + loop_now.next && nm < 24; k++) {
+    const LoopOf o = loop_of(0, loop_now.c[k].at);
+    int cw, ch, i = nm - j->nmo_to;
+    loop_cell(&o, loop_now.rowh, &cw, &ch);
+    j->mo[nm].name = loop_name(0, loop_now.c[k].at); j->mo[nm].cw = cw; j->mo[nm].ch = ch; j->mo[nm].loop = -1; j->mo[nm].to = NULL;
+    if (ahead[i] != j->mo[nm].name) { ahead[i] = j->mo[nm].name; fresh = 1; }
+    nm++;
+  }
+  if (!j->nmo_to && !fresh) return 0;
+  j->nmo = nm;
+  j->what = LJ_MOMENTS; j->loop = -1; j->stop = 0;
+  loop_begin(j);
+  return 1;
 }
 // The next thing for who reads: what there is of each and its first part, then the rest of them
 static void loop_read_next(Loop **in, const int *at, int n) {
@@ -697,6 +817,7 @@ static void loops_run(void) {
   }
   for (int t = 0; t < 2; t++) loop_follow(&lj[t]);
   const int go = loop_now.kind == 1 && loop_now.still & 4;
+  if (n && loop_now.kind == 0 && there && moments_next(in, n)) return;
   if (n && (there > 2 || go)) loop_read_next(in, at, all); // (the stills first: both come from the same memory card)
   web_loops_run(in, at, loop_now.kind == 1 ? n : 0, loop_now.kind == 1 ? all : 0, quiet, go);
   if (n && loop_now.kind == 0) loop_make_next(in, at, n, quiet);

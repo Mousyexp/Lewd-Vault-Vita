@@ -1,15 +1,14 @@
 // Pictures decoded on a worker thread, and each picture's colour.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
-// ---------- pictures, decoded on a worker thread ----------
-// The worker takes what the screen wants most (the big picture first, then the cards in view, then
-// the ones about to scroll in) and hands back pixels; this thread turns them into textures.
-// Thumbnails are cached small as JPEGs in ux0:data/LWDV00001/cards (encrypted for an Untraceable
-// vault, with its key), so a card costs a few milliseconds after the first time.
+// ---------- pictures, decoded on threads of their own ----------
+// The workers take what the screen wants most (the big picture first, then the cards in view, then
+// the ones about to scroll in, then the screens around it: ahead.c) and hand back pixels; this thread turns
+// them into textures. The cards' are kept small, as JPEGs, on the vault's shelf in ux0:data/LWDV00001/shelf
+// (core/shelf.h; encrypted for an Untraceable vault, with its key).
 static unsigned lib_sel_at, lib_pop_at; static int lib_pop_item = -1; // (when the chosen card was last another; one just saved: its bounce)
 static signed char *tstate; // per item: 0 nothing, 1 asked, 2 in the tray (slot_of, pools.c), 3 failed
 static uintptr_t *tkey; static int tkeys; // per item: a key of its own that stays its own when others go or come back (library_shrank), and how many
 static unsigned char *picked; static int npicked, selecting; // per item: chosen, with others (pick_start: NULL until then); how many; choosing them
-static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 // The vault and the thumbnail thread: the thread holds vmx while it reads an item; whatever changes
 // the loaded vault (opening, closing, a save from the Browser) holds it too. vgen counts the vaults
 // opened: work for one that's gone is dropped, never used.
@@ -19,27 +18,20 @@ static volatile unsigned vault_no; // (which vault it is: one more when another'
 static volatile int vault_reads; // (one more each time one's let go of, vmx held: pointers into its strings are for nothing then)
 static volatile int index_reads; // (one more each time an index.csv is read, ixmx held: what was written into it before that is in its list)
 
-static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
-static int want[64], nwant;
-static unsigned char want_fine[64]; // (from the picture itself: its own thumbnail is smaller than its card)
+static Want want[64]; static int nwant;
 static struct { int item, gen, max_w, max_h; } big_ask = {-1, 0, 0, 0};
 typedef struct { int item, big, gen, vgen; LvPixels px; int ah, coarse; } Done; // (ah: the height it was asked for at; coarse: tray.c)
 static Done done[16];
 static volatile int ndone; // (looked at without the lock: none, nothing to take)
 static volatile int worker_run = 1;
 // The copies kept on the card, each in many small folders, its oldest going when it's past its share
-// (core/card.h, thumb_cache.c): the Library's cards made to size, the Browser's pictures
+// (core/card.h, thumb_cache.c): the Library's cards made to size as they were kept before the shelf (only read now), the Browser's pictures
 static const LvKeep CARDS = {DATA "/cards", 64, 384ll << 20};
 static const LvKeep PREVIEWS = {DATA "/previews", 32, 96ll << 20};
 static const LvKeep READY = {DATA "/ready", 1, 256ll << 20}; // (videos made ready for the Vita: media/ready.h)
 static const LvKeep LOOPS = {DATA "/loops7", 8, 256ll << 20}; // (videos that move on their cards: loops.c)
 static char cache_dir[600]; // (the vault's: its pictures' colours)
 
-static unsigned long fnv(const char *s) {
-  unsigned long h = 2166136261u;
-  while (*s) { h ^= (unsigned char)*s++; h *= 16777619u; }
-  return h;
-}
 // ---------- each picture's colour ----------
 // Its thumbnail's average colour, kept by its id once it's been seen: a card still loading is that
 // colour, not grey, so a grid coming in already looks like itself. Kept in the vault's cache folder
@@ -183,7 +175,15 @@ static float pic_aspect(const LvItem *it) { return clamp_aspect(it->width > 0 &&
 static int card_pic_w(int h, float aspect); // (tray.c)
 // (what a picture's decoding needs, copied holding the vault, so the slow part, reading the card and
 //  decoding, runs without it: the drawing thread, which takes it to add a saved picture, never waits)
-typedef struct { char cp[200]; uint64_t kept; char *path; int w, h, kw, kh, moving, has_key, has_th; uint8_t key[32]; LvThumbAt th; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept: cp, its name; th: its thumbnail in the vault)
+typedef struct { char cp[200]; LvShelfKey k; char *path; int w, h, kw, kh, moving, has_key, has_th; uint8_t key[32]; LvThumbAt th; } ThumbSnap; // (w x h what's wanted, kw x kh what's kept: k, its name on the shelf, cp, as it was before; th: its thumbnail in the vault)
+static LvShelfKey card_key(const LvItem *it, int kh, int kw) { return (LvShelfKey){lv_keep_name(vault.root, it->thumb, it->id), kh ? (uint32_t)kh << 16 | (uint32_t)(is_video(it) ? kw : 0) : 0}; } // (0: none's kept)
+static Want card_want(int i, int h, int fine) { // (the drawing thread's: what's asked for, so that whoever makes it needn't look at the vault)
+  const LvItem *it = &vault.items[i];
+  const float a = pic_aspect(it);
+  if (h <= 0) h = THUMB_H;
+  const int kh = kept_h(h);
+  return (Want){i, (unsigned char)(fine != 0), (unsigned char)(it->path && !is_video(it) && !is_gif(it)), (short)card_pic_w(h, a), (short)h, card_key(it, kh, card_pic_w(kh, a))};
+}
 static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   LvItem *it = &vault.items[i];
   float a = pic_aspect(it);
@@ -192,8 +192,8 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   char end[32];
   if (is_video(it)) snprintf(end, sizeof end, "-h%dw%d.jpg", t->kh, t->kw); // (its shape may turn out another: dur_fill_tick)
   else snprintf(end, sizeof end, "-h%d.jpg", t->kh);
-  t->kept = lv_keep_name(vault.root, it->thumb, it->id);
-  lv_keep_path(&CARDS, t->kept, end, t->cp, sizeof t->cp);
+  t->k = card_key(it, t->kh, t->kw);
+  lv_keep_path(&CARDS, t->k.name, end, t->cp, sizeof t->cp);
   t->moving = is_video(it) || is_gif(it);
   t->path = it->path ? strdup(it->path) : NULL;
   t->has_th = lv_thumb_at(&vault, it, &t->th);
@@ -202,25 +202,19 @@ static int thumb_snap(int i, ThumbSnap *t, int want_h) { // (vmx held)
   if (k) memcpy(t->key, k, 32);
   return 0;
 }
-static void thumb_write(const ThumbSnap *t, const uint8_t *enc, size_t en) {
-  const uint8_t *key = t->has_key ? t->key : NULL;
-  if (lv_write_all(t->cp, key, enc, en) == 0) return;
-  lv_keep_folder(&CARDS, t->kept); // (its folder's first)
-  lv_write_all(t->cp, key, enc, en);
-}
 // Kept small for next time, once the copy is known to come back right: it is decoded again and
 // compared, and if the encoder ever gets it wrong (Vita3K's does) nothing more is cached.
-static void thumb_keep(const ThumbSnap *t, const LvPixels *px) {
-  if (cache_broken) return;
+static void thumb_keep(const ThumbSnap *t, LvShelf *s, const LvPixels *px) {
+  if (cache_broken || !s) return;
   size_t en = 0;
   uint8_t *enc = lv_encode_card(px, &en);
-  if (enc && cache_proven >= 3) thumb_write(t, enc, en); // (the encoder's been right: no decoding again to check)
+  if (enc && cache_proven >= 3) lv_shelf_put(s, t->k, enc, en); // (the encoder's been right: no decoding again to check)
   else {
     LvPixels back;
     if (enc && lv_decode(enc, en, px->w, px->h, &back) == 0) {
       int ok = back.w == px->w && back.h == px->h && pixels_close(px, &back);
       free(back.rgba);
-      if (ok) { thumb_write(t, enc, en); cache_proven++; }
+      if (ok) { lv_shelf_put(s, t->k, enc, en); cache_proven++; }
       else cache_broken = 1;
     }
   }
@@ -239,13 +233,14 @@ static uint8_t *thumb_file(const ThumbSnap *t, size_t *n) {
 }
 // (vmx not held: the card is read, 5 to 20 ms, and the drawing thread would wait. fine: from the picture itself;
 //  *coarse: made from a thumbnail too small for it, the picture itself would be crisper)
-static int thumb_pixels(const ThumbSnap *t, int fine, LvPixels *px, int *coarse) {
+static int thumb_pixels(const ThumbSnap *t, LvShelf *s, int fine, LvPixels *px, int *coarse) {
   const uint8_t *key = t->has_key ? t->key : NULL;
   *coarse = 0;
   size_t n = 0;
-  uint8_t *b = t->kh ? lv_read_all(t->cp, key, &n) : NULL;
+  uint8_t *b = t->kh && cards_old ? lv_read_all(t->cp, key, &n) : NULL; // (kept as it was before)
   if (b) {
     int r = decode_exact(b, n, t->w, t->h, px);
+    if (r == 0 && s) lv_shelf_put(s, t->k, b, n);
     free(b);
     if (r == 0) return 0;
   }
@@ -259,8 +254,9 @@ static int thumb_pixels(const ThumbSnap *t, int fine, LvPixels *px, int *coarse)
   int sw = 0, sh = 0;
   float covers = lv_image_size(b, n, &sw, &sh) ? fminf((float)sw / t->w, (float)sh / t->h) : 4; // (under 1: the card stretches it)
   int r;
-  if (covers <= 1.5f && !own) { // (already card-sized, like the Browser's saves: nothing to gain from a copy)
+  if (covers <= 1.5f && !own) { // (already card-sized, like the Browser's saves: one made of it would be no better. As it is, then)
     r = decode_exact(b, n, t->w, t->h, px);
+    if (r == 0 && s && !fine && n <= (256u << 10)) lv_shelf_put(s, (LvShelfKey){t->k.name, KIND_RAW}, b, n);
     *coarse = covers < 0.95f && !fine && t->path && !t->moving;
     free(b);
     return r;
@@ -268,7 +264,7 @@ static int thumb_pixels(const ThumbSnap *t, int fine, LvPixels *px, int *coarse)
   r = decode_exact(b, n, t->kw, t->kh ? t->kh : t->h, px);
   free(b);
   if (r != 0) return -1;
-  if (t->kh) thumb_keep(t, px);
+  if (t->kh) thumb_keep(t, s, px);
   // (kept a little bigger than it's wanted: now to its card's own size)
   if (px->w > t->w && px->h > t->h) {
     uint8_t *o = malloc((size_t)t->w * t->h * 4);
@@ -279,38 +275,98 @@ static int thumb_pixels(const ThumbSnap *t, int fine, LvPixels *px, int *coarse)
   return 0;
 }
 
+// A card's copy brought into memory, and those of the cards after it along with it: they lie together, a screenful is a
+// read or two. (Another thread may be bringing it already, then it's only waited for)
+static void cards_bring(LvShelf *s, const Want *w, int ahead) {
+  LvShelfKey k[96];
+  int n = 0;
+  if (lv_shelf_has(s, w->k) == LV_SHELF_HERE || lv_shelf_has(s, (LvShelfKey){w->k.name, KIND_RAW}) == LV_SHELF_HERE) return;
+  pthread_mutex_lock(&mx);
+  for (int j = -1, m = ahead ? nfar - far_at : nwant; j < m && n + 2 <= 96; j++) {
+    const Want *o = j < 0 ? w : ahead ? &fars[far_at + j] : &want[j];
+    k[n++] = o->k; k[n++] = (LvShelfKey){o->k.name, KIND_RAW};
+  }
+  pthread_mutex_unlock(&mx);
+  lv_shelf_bring(s, k, n, NULL);
+}
+// A card's picture from the shelf: 0. -1: it isn't there
+static int shelf_pixels(LvShelf *s, const Want *w, LvPixels *px, int *coarse) {
+  *coarse = 0;
+  for (int raw = 0; raw < (w->fine ? 1 : 2); raw++) {
+    const LvShelfKey k = {w->k.name, raw ? KIND_RAW : w->k.kind};
+    size_t n; void *hold;
+    const uint8_t *b = k.kind ? lv_shelf_get(s, k, &n, &hold) : NULL;
+    if (!b) continue;
+    const int r = decode_exact(b, n, w->w, w->h, px);
+    int sw = 0, sh = 0;
+    if (raw && lv_image_size(b, n, &sw, &sh)) *coarse = w->own && fminf((float)sw / w->w, (float)sh / w->h) < 0.95f;
+    lv_shelf_done(s, hold);
+    if (r == 0) return 0;
+    lv_shelf_drop(s, k);
+  }
+  return -1;
+}
+// A card: from the shelf, else made (the vault looked at only then). r: 0 there it is, -1 it can't be had, -2 its vault's gone
+static int card_pixels(const Want *w, int ahead, int gen, LvPixels *px, int *coarse) {
+  LvShelf *s = shelf_take();
+  int r = -1;
+  if (s) { cards_bring(s, w, ahead); r = shelf_pixels(s, w, px, coarse); shelf_give(s); }
+  if (r == 0) return 0;
+  // (the shelf let go of before vmx is waited for: who opens a vault has that, and waits for the last one's shelf)
+  ThumbSnap ts;
+  int there = 0;
+  if (w->item < 0) return -2;
+  pthread_mutex_lock(&vmx);
+  there = gen == vgen && loaded_vault && w->item < vault.n;
+  s = NULL;
+  if (there) { thumb_snap(w->item, &ts, w->h); s = shelf_take(); }
+  pthread_mutex_unlock(&vmx);
+  if (!there) return -2;
+  r = thumb_pixels(&ts, s, w->fine, px, coarse);
+  shelf_give(s);
+  free(ts.path);
+  memset(ts.key, 0, sizeof ts.key);
+  return r;
+}
+// (the copies of cards further down, one at a time and in no hurry, with nothing else to be done: 1. The last thread's)
+static void card_make(const Want *w, int gen) {
+  LvShelf *s = shelf_take();
+  const int is = !s || lv_shelf_has(s, w->k) || lv_shelf_has(s, (LvShelfKey){w->k.name, KIND_RAW});
+  shelf_give(s);
+  if (is) return;
+  LvPixels px = {0}; int coarse;
+  if (card_pixels(w, 0, gen, &px, &coarse) == 0) free(px.rgba);
+  sceKernelDelayThread(60 * 1000);
+}
+enum { WORKERS = 3 }; // (the last one only decodes ahead, after everything else)
 static void *worker(void *arg) {
+  const int me = (int)(intptr_t)arg, last = me == WORKERS - 1;
   pin_to_core(1); // (off the drawing thread's core)
+  if (last) sceKernelChangeThreadPriority(sceKernelGetThreadId(), LV_PRIO + 12);
+#define DONE_FULL (ndone >= (int)(sizeof done / sizeof *done) - WORKERS) // (each may be at one)
+#define BIG_DUE (big_ask.item >= 0 && ndone < (int)(sizeof done / sizeof *done) - 2)
   while (worker_run) {
     pthread_mutex_lock(&mx);
-    // (asleep with nothing to do, or while its finished ones haven't been taken: the drawing thread
-    //  wakes it when it takes some, rather than it looking every few milliseconds)
-    while (worker_run && big_ask.item < 0 && (nwant == 0 || ndone >= (int)(sizeof done / sizeof *done))) pthread_cond_wait(&cv, &mx);
+    doing[me] = (LvShelfKey){0, 0};
+    // (asleep with nothing to do, or while the finished ones haven't been taken: the drawing thread
+    //  wakes them when it takes some, rather than their looking every few milliseconds)
+    while (worker_run && (last || (!BIG_DUE && (nwant == 0 || DONE_FULL))) && !far_on() && !(last && makes_at < nmakes && flag_get(far_go))) pthread_cond_wait(&cv, &mx);
     if (!worker_run) { pthread_mutex_unlock(&mx); break; }
-    int item = -1, big = 0, gen = 0, mw = 0, mh = 0, fine = 0, coarse = 0;
-    if (big_ask.item >= 0) {
-      item = big_ask.item; gen = big_ask.gen; mw = big_ask.max_w; mh = big_ask.max_h; big = 1;
-      big_ask.item = -1;
-    } else {
-      item = want[0]; fine = want_fine[0];
-      memmove(want, want + 1, --nwant * sizeof *want);
-      memmove(want_fine, want_fine + 1, nwant);
-      if (tsize_h && item >= 0 && item < tcap) mh = tsize_h[item];
-    }
-    int full = ndone >= (int)(sizeof done / sizeof *done);
-    int my_vgen = vgen;
-    pthread_mutex_unlock(&mx);
-    if (full) { sceKernelDelayThread(4000); pthread_mutex_lock(&mx); if (!big && my_vgen == vgen && item < tcap) tstate[item] = 0;
-      if (big && big_ask.item < 0) { big_ask.item = item; big_ask.gen = gen; big_ask.max_w = mw; big_ask.max_h = mh; } // (nor is this one lost: a moment later)
-      pthread_mutex_unlock(&mx); continue; }
+    const int my_vgen = vgen;
+    const unsigned turn = far_turn;
     LvPixels px = {0};
-    int r = -1;
-    ThumbSnap ts;
-    pthread_mutex_lock(&vmx);
-    if (my_vgen != vgen || !loaded_vault || item < 0 || item >= vault.n) { pthread_mutex_unlock(&vmx); continue; } // (that vault is gone)
-    thumb_snap(item, &ts, big ? 0 : mh);
-    pthread_mutex_unlock(&vmx);
-    if (big) {
+    int coarse = 0;
+    Want w;
+    if (!last && BIG_DUE) {
+      const int item = big_ask.item, gen = big_ask.gen, mw = big_ask.max_w, mh = big_ask.max_h;
+      big_ask.item = -1;
+      pthread_mutex_unlock(&mx);
+      int r = -1;
+      ThumbSnap ts;
+      pthread_mutex_lock(&vmx);
+      if (my_vgen != vgen || !loaded_vault || item < 0 || item >= vault.n) { pthread_mutex_unlock(&vmx); continue; } // (that vault is gone)
+      thumb_snap(item, &ts, 0);
+      pthread_mutex_unlock(&vmx);
       // (a video's or a GIF's own file isn't a picture to decode: reading it whole, maybe hundreds of
       //  megabytes, only to fail was slow and could run the memory out; its thumbnail is the picture)
       size_t n = 0;
@@ -321,17 +377,48 @@ static void *worker(void *arg) {
         b = ts.has_th ? lv_thumb_read(&ts.th, key, &n) : NULL;
         if (b) { r = lv_decode(b, n, mw, mh, &px); free(b); }
       }
+      free(ts.path);
+      memset(ts.key, 0, sizeof ts.key);
+      pthread_mutex_lock(&mx);
+      if (my_vgen != vgen) free(px.rgba);
+      else done[ndone++] = (Done){item, 1, gen, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, ts.h, 0};
+      pthread_mutex_unlock(&mx);
+    } else if (!last && nwant && !DONE_FULL) {
+      w = want[0];
+      memmove(want, want + 1, --nwant * sizeof *want);
+      doing[me] = w.k;
+      pthread_mutex_unlock(&mx);
+      const int r = card_pixels(&w, 0, my_vgen, &px, &coarse);
+      pthread_mutex_lock(&mx);
+      if (my_vgen != vgen || r == -2) free(px.rgba);
+      else done[ndone++] = (Done){w.item, 0, 0, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, w.h, coarse};
+      pthread_mutex_unlock(&mx);
+    } else if (far_on()) {
+      const int is = far_next(&w);
+      if (is > 0) doing[me] = w.k;
+      pthread_mutex_unlock(&mx);
+      if (is <= 0) continue;
+      const int r = card_pixels(&w, 1, my_vgen, &px, &coarse);
+      pthread_mutex_lock(&mx);
+      if (r == 0) near_put(&w, &px, coarse, turn);
+      pthread_mutex_unlock(&mx);
     } else {
-      r = thumb_pixels(&ts, fine, &px, &coarse);
+      const int is = last && makes_at < nmakes;
+      if (is) w = makes[makes_at++];
+      pthread_mutex_unlock(&mx);
+      if (is) card_make(&w, my_vgen);
     }
-    free(ts.path);
-    memset(ts.key, 0, sizeof ts.key);
-    pthread_mutex_lock(&mx);
-    if (my_vgen != vgen) { free(px.rgba); }
-    else done[ndone++] = (Done){item, big, gen, my_vgen, r == 0 ? px : (LvPixels){NULL, 0, 0}, ts.h, coarse};
-    pthread_mutex_unlock(&mx);
   }
   return NULL;
+}
+static void workers_start(void) {
+  for (int k = 0; k < WORKERS; k++) {
+    pthread_t th; pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 512 * 1024); // (they decode pictures and make JPEGs)
+    if (pthread_create(&th, &at, worker, (void *)(intptr_t)k) != 0) LOG("a thumbnail thread didn't start\n");
+    pthread_attr_destroy(&at);
+  }
 }
 
 // Textures are freed at the start of the next frame, once the GPU is done with the last one: never

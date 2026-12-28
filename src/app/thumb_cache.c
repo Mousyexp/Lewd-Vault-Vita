@@ -13,12 +13,43 @@ static void keeper_rest(int ms) {
     sceKernelDelayThread(50 * 1000);
   }
 }
+// The copies as they were kept before the shelf: put on it as they're met; three weeks on, those that nobody met go
+static void cards_let_go(void) {
+  if (!cards_old) return;
+  const long now = (long)(time(NULL) / 86400);
+  long since = 0;
+  FILE *f = fopen(SHELF_DIR "/since.txt", "r");
+  if (f) { if (fscanf(f, "%ld", &since) != 1) since = 0; fclose(f); }
+  if (since <= 0) { if ((f = fopen(SHELF_DIR "/since.txt", "w"))) { fprintf(f, "%ld\n", now); fclose(f); } }
+  else if (now - since > 21 || now < since) { lv_card_empty(CARDS.dir, NULL, keeper_rest); cards_old = 0; }
+}
+// (the shelves of the vaults that aren't open: half as much as one's most for all of them, the biggest going first)
+static void shelves_trim(void) {
+  char mine[32];
+  snprintf(mine, sizeof mine, "%08lx", fnv(cfg.vault));
+  for (int go = 0; go < 16; go++) {
+    char most[300] = ""; int64_t all = 0, top = 0;
+    DIR *d = opendir(SHELF_DIR);
+    for (struct dirent *e; d && (e = readdir(d)); ) {
+      char p[300];
+      if (e->d_name[0] == '.' || strlen(e->d_name) != 8 || !strcmp(e->d_name, mine)) continue;
+      snprintf(p, sizeof p, SHELF_DIR "/%.16s", e->d_name);
+      const int64_t n = lv_card_bytes(p, keeper_rest);
+      all += n;
+      if (n > top) { top = n; snprintf(most, sizeof most, "%s", p); }
+    }
+    if (d) closedir(d);
+    if (all <= SHELF_MOST / 2 || !most[0]) return;
+    lv_card_empty(most, NULL, keeper_rest);
+  }
+}
 static void *keeper_main(void *arg) {
   (void)arg;
   sceKernelDelayThread(25 * 1000000); // (after the opening's own work)
   la_strip_gone();
   int gone = lv_keep_trim(&READY, keeper_rest) + lv_keep_trim(&PREVIEWS, keeper_rest) + lv_keep_trim(&CARDS, keeper_rest) + lv_keep_trim(&LOOPS, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops5", 8, 0}, keeper_rest) + lv_keep_trim(&(LvKeep){DATA "/loops", 32, 0}, keeper_rest);
   (void)gone;
+  cards_let_go(); shelves_trim();
   LOG("the copies kept: %d of the oldest let go\n", gone);
   lv_card_empty(DATA "/cache", "tints.txt", keeper_rest); // (older versions', thousands in a folder; the colours stay)
   return NULL;

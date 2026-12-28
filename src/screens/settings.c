@@ -145,6 +145,10 @@ static volatile int cache_clearing;
 static void clear_rest(int ms) { (void)ms; card_rest(0); } // (asked for: as fast as it goes, but for a video)
 static void *cache_clear_main(void *arg) {
   (void)arg;
+  LvShelf *s = shelf_take();
+  if (s) lv_shelf_empty(s);
+  shelf_give(s);
+  lv_card_empty(SHELF_DIR, NULL, clear_rest); // (the other vaults')
   lv_card_empty(CARDS.dir, NULL, clear_rest);
   lv_card_empty(PREVIEWS.dir, NULL, clear_rest);
   lv_card_empty(LOOPS.dir, NULL, clear_rest);

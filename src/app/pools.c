@@ -256,7 +256,7 @@ static void take_results(void) {
   memcpy(got, done, n * sizeof *got);
   memmove(done, done + n, (ndone - n) * sizeof *done);
   ndone -= n;
-  if (n && nwant) pthread_cond_signal(&cv); // (room again: the worker carries on)
+  if (n && (nwant || big_ask.item >= 0)) pthread_cond_broadcast(&cv); // (room again: the workers carry on)
   pthread_mutex_unlock(&mx);
   uint64_t t0 = sceKernelGetProcessTimeWide();
   for (int k = 0; k < n; k++) {
@@ -326,12 +326,85 @@ static int thumb_wants(int i, float w, float h) {
   if (!p) return 1;
   return !pic_fits(p, card_wants_h(i, w, h, 0)) ? 2 : p->coarse ? 3 : 0;
 }
+// ---------- those decoded ahead (ahead.c) ----------
+// A card without its picture, or with one of another size, and it's been decoded already: into the tray at once, some
+// milliseconds' worth of them a frame. 1: it's there. (Not faded in: nobody has seen its place empty but for a frame or two)
+static int near_put_in(int i, int h) {
+  static unsigned at; static uint64_t spent;
+  if (!nnear) return 0;
+  if (at != drawn_no) { at = drawn_no; spent = 0; }
+  if (spent > 4000 || (lib_tray.full_at && frame_no - lib_tray.full_at < 30)) return 0;
+  const Want w = card_want(i, h, 0);
+  if (!lock_now(&mx)) return 0;
+  int k = -1;
+  for (int j = 0; j < nnear && k < 0; j++) if (key_is(nears[j].k, w.k) && nears[j].h + 1 >= h && nears[j].h <= h + h / 8 + 2) k = j;
+  Near n = {0};
+  if (k >= 0) { n = nears[k]; nears[k].px.rgba = NULL; near_drop(k); }
+  pthread_mutex_unlock(&mx);
+  if (k < 0) return 0;
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  Pic *had = tray_pic(&lib_tray, slot_of, i);
+  const int was = had != NULL, p = tray_put(&lib_tray, i, &n.px, n.h, n.coarse && w.own);
+  if (p >= 0) {
+    if (!was) { tint_learn(vault.items[i].id, &n.px); lib_tray.p[p].at = frame_no - 60; }
+    slot_of[i] = (short)p; tstate[i] = 2;
+  }
+  free(n.px.rgba);
+  spent += sceKernelGetProcessTimeWide() - t0;
+  return p >= 0;
+}
+static int near_here(int i, float w, float h) { return i >= 0 && i < vault.n && tstate[i] != 3 && w >= 1 && h >= 1 && near_put_in(i, card_wants_h(i, w, h, 0)); }
+// What to go on with once the cards wanted are there: the screens around the one shown (from its first card up to `last`), three
+// of those it's going to for one it comes from, as many as there's memory for; and with those done and the page still, the
+// copies of cards that have none yet
+static void near_ask(int first, int last, int up) {
+  static struct { int first, last, up, n, vgen; unsigned built, at; } was = {-1, 0, 0, 0, 0, 0, 0};
+  static struct { int at, n, vgen; unsigned built; } made;
+  static Want next[FAR];
+  if (frame_no - was.at < 4 || lean()) return;
+  const int same = was.first == first && was.last == last && was.up == up && was.n == nshown && was.vgen == vgen && was.built == lgrid.built;
+  if (!same) lib_busy_at = frame_no;
+  const int most = eco_on ? 30 : FAR;
+  int n = 0;
+  if (!same || frame_no - was.at > 180) {
+    size_t bytes = 0;
+    for (int turn = 0, a = 0, b = 0, out = 0; n < most && out != 3 && bytes < NEAR_BYTES / 10 * 9; turn++) {
+      const int back = (out & 1) || (turn % 4 == 3 && !(out & 2)), on = back ? b++ : a++, k = back != up ? first - 1 - on : last + on;
+      if (k < 0 || k >= nshown || k >= lgrid.n) { out |= back ? 2 : 1; continue; }
+      const int i = shown[k], own = card_pic_h(lgrid.r[k].w, lgrid.r[k].h, pic_aspect(&vault.items[i])), h = own > 640 ? 640 : own;
+      const Pic *p = tray_pic(&lib_tray, slot_of, i);
+      if ((p && pic_fits(p, h)) || tstate[i] == 3) continue;
+      next[n] = card_want(i, h, 0);
+      bytes += (size_t)next[n].w * h * 4; n++;
+    }
+    if (!lock_now(&mx)) return;
+    memcpy(fars, next, (size_t)n * sizeof *next);
+    nfar = n; far_at = far_none = 0; far_turn++;
+    was.first = first; was.last = last; was.up = up; was.n = nshown; was.vgen = vgen; was.built = lgrid.built; was.at = frame_no;
+    if (n) pthread_cond_broadcast(&cv);
+    pthread_mutex_unlock(&mx);
+    return;
+  }
+  if (made.n != nshown || made.vgen != vgen || made.built != lgrid.built) { made.at = 0; made.n = nshown; made.vgen = vgen; made.built = lgrid.built; }
+  if (made.at >= nshown || eco_on || cache_broken || frame_no - lib_busy_at < 300 || !every(20) || !lock_now(&mx)) return;
+  if (!nwant && !far_on() && makes_at >= nmakes) {
+    nmakes = makes_at = 0;
+    for (; made.at < nshown && made.at < lgrid.n && nmakes < 40; made.at++) {
+      const Rect r = lgrid.r[made.at];
+      const int h = card_pic_h(r.w, r.h, pic_aspect(&vault.items[shown[made.at]]));
+      if (kept_h(h)) makes[nmakes++] = card_want(shown[made.at], h, 0);
+    }
+    if (nmakes) pthread_cond_broadcast(&cv);
+  }
+  pthread_mutex_unlock(&mx);
+}
 // (a card's picture put on the list of what's asked for, when it wants one)
 static void thumb_ask_in(int i, float w, float h, int *list, int *n, int max, int in_row) {
   if (i < 0 || i >= vault.n || *n >= max || tstate[i] == 3 || w < 1 || h < 1) return;
   const Pic *p = tray_pic(&lib_tray, slot_of, i);
   const int ph = card_wants_h(i, w, h, in_row);
   if (p && pic_fits(p, ph)) return;
+  if (near_put_in(i, ph)) return;
   if (tsize_h) tsize_h[i] = (unsigned short)ph;
   list[(*n)++] = i;
 }
@@ -351,13 +424,13 @@ static void ask_thumbs(const int *items, int n) {
   nlast = n;
   memcpy(last, items, nlast * sizeof *items);
   if (!lock_now(&mx)) { nlast = -1; return; }
-  for (int k = 0; k < nwant; k++) if (tstate[want[k]] == 1) tstate[want[k]] = slot_of[want[k]] >= 0 ? 2 : 0;
+  for (int k = 0; k < nwant; k++) if (tstate[want[k].item] == 1) tstate[want[k].item] = slot_of[want[k].item] >= 0 ? 2 : 0;
   nwant = 0;
   int fresh = 0;
   for (int k = 0; k < n; k++) {
-    if (thumb_due(items[k])) { tstate[items[k]] = 1; want_fine[nwant] = tfine[items[k]]; want[nwant++] = items[k]; fresh = 1; }
+    if (thumb_due(items[k])) { tstate[items[k]] = 1; want[nwant++] = card_want(items[k], tsize_h[items[k]], tfine[items[k]]); fresh = 1; }
   }
-  if (fresh) pthread_cond_signal(&cv); // (the worker woken only when there's something for it)
+  if (fresh) { pthread_cond_broadcast(&cv); lib_busy_at = frame_no; } // (the workers woken only when there's something for them)
   pthread_mutex_unlock(&mx);
 }
 // The slideshow's next slide, known ahead so its picture is decoded before it's due (slideshow.c's session
@@ -394,7 +467,7 @@ static void ask_big(int item) {
   // (the decode and its copy must leave the heap under 95%: else the screen's size, which always fits)
   if (!heap_room((size_t)big_ask.max_w * big_ask.max_h * 8)) { big_ask.max_w = big_ask.max_w < W ? big_ask.max_w : W; big_ask.max_h = big_ask.max_h < H ? big_ask.max_h : H; }
   big_failed = 0;
-  pthread_cond_signal(&cv);
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mx);
 }
 // One decoded ahead, there at once if it's gone to: a picture, not a video or a tall page, while there's room to spare

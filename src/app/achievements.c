@@ -420,6 +420,7 @@ static void close_vault(void) {
   pthread_mutex_lock(&mx);
   vgen++; // (the thumbnail thread's work for this vault is dropped from now on)
   nwant = 0;
+  near_free();
   big_ask.item = -1;
   pthread_mutex_unlock(&mx);
   tint_save(cache_dir, vault.has_key);
@@ -432,6 +433,7 @@ static void close_vault(void) {
   vault_reads++;
   lv_vault_free(&vault);
   pthread_mutex_unlock(&vmx);
+  shelf_shut();
   tint_free();
   picks_clear(); selecting = 0;
 }
@@ -492,9 +494,10 @@ static void *load_main(void *arg) {
     if (ok != 1) st = ok == 0 ? 4 : 5;
   }
   index_reads++;
+  if (st == 2) shelf_open(vault.root, lv_key(&vault)); // (what the Library shows first is decoded while the rest is read)
   if (st == 2) lv_card_mend(vault.root, lv_key(&vault)); // (items that a sync was giving their new numbers as it was cut short)
   if (st == 2 && lv_vault_copies(&vault)) lv_vault_merge_conflicts(&vault, NULL, NULL);
-  if (st == 2 && lv_vault_load(&vault, &load_why) != 0) st = 3;
+  if (st == 2 && lv_vault_load(&vault, &load_why) != 0) { st = 3; shelf_shut(); }
   pthread_mutex_lock(&smx);
   rows_drop(fnv(vault.root), 1); // (all in it)
   pthread_mutex_unlock(&smx);

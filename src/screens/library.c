@@ -328,8 +328,8 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     twice_at(k, i);
     lhero_at[k] = on_screen(x, cy, w, h);
     const int away = fly_card(&lfly, item_key(i) + 1, x, cy, w, h); // (its picture's in the full view)
+    thumb_ask_in(i, w, h, want, &nw, nwant_max, 1); // (one decoded ahead is there at once)
     if (!away) lhero_card(k, x, cy, w, h, thumb_of(i), lhero_on && k == lhero_sel);
-    thumb_ask_in(i, w, h, want, &nw, nwant_max, 1);
     if (away) continue;
     if (lhero_on && k == lhero_sel) { ring_x = x; ring_w = w; }
     if (hit((int)x, (int)cy, (int)w, (int)(y + LHERO_H - 4 - cy)) && in.tap_y > TOP && in.tap_y < H - BAR) {
@@ -338,6 +338,33 @@ static int lhero_draw(float y, int *want, int nwant_max) {
   }
   if (ring_x > -1 && lsheet == LS_NONE) focus_ring_round(ring_x, cy, ring_w, h, LHERO_R);
   return nw;
+}
+
+// What the page shows first, noted while it's shown: it's what it begins with the next time (ahead.c)
+static void first_note(void) {
+  FirstCard f[FIRST_N];
+  int n = 0, stills = 0;
+  memset(f, 0, sizeof f);
+  for (int k = 0; k < nlhero + nshown && n < FIRST_N - 16; k++) {
+    if (k < nlhero ? LH_AWAY(k) || k >= 8 : k - nlhero >= lgrid.n) continue;
+    const int i = k < nlhero ? lhero[k] : shown[k - nlhero];
+    const Pic *p = tray_pic(&lib_tray, slot_of, i);
+    const Rect r = k < nlhero ? (Rect){0, 0, lhero_w[k], LHERO_CH} : lgrid.r[k - nlhero];
+    const Want w = card_want(i, p ? p->ah : card_pic_h(r.w, r.h, pic_aspect(&vault.items[i])), 0);
+    f[n++] = (FirstCard){w.k.name, w.k.kind, (uint16_t)w.w, (uint16_t)w.h};
+  }
+  stills = n;
+  for (int k = 0; k < nshown && k < lgrid.n && k < stills && n < FIRST_N; k++) {
+    const LvItem *it = &vault.items[shown[k]];
+    int cw, ch;
+    if ((!is_video(it) && !is_gif(it)) || is_locked(shown[k])) continue;
+    const LoopOf o = loop_of(0, shown[k]);
+    loop_cell(&o, (float)ROW_H, &cw, &ch);
+    f[n++] = (FirstCard){loop_name(0, shown[k]), KIND_MOVES(cw, ch), 0, 0};
+  }
+  if (!lock_now(&mx)) return;
+  if (n != first_n || memcmp(f, first_is, (size_t)n * sizeof *f)) { memcpy(first_is, f, (size_t)n * sizeof *f); first_n = n; first_new = 1; }
+  pthread_mutex_unlock(&mx);
 }
 
 // The thick scroll bar (Settings'): a dark rounded tube, lit faintly down its middle, with ▲ and ▼
@@ -589,6 +616,7 @@ static void draw_library(void) {
     { float hw, hh; if (held_card(i, &hw, &hh)) { tfine[i] = 1; thumb_ask(i, hw, hh, wanted, &nw, 64); continue; } }
     LvItem *it = &vault.items[i];
     vita2d_texture *t = thumb_of(i);
+    if (!t && near_here(i, cw, ch)) t = thumb_of(i);
     if (t && !flinging) { // (made for another size of card, or from a thumbnail smaller than this one)
       int w8 = thumb_wants(i, cw, ch);
       if (w8 == 2 && nb < 64) { want_size(i, cw, ch); better[nb++] = i; }
@@ -764,17 +792,22 @@ static void draw_library(void) {
     // (all of them there and nothing moving: one whose thumbnail is smaller than its card, as those saved
     //  on the Vita by earlier versions are, made again from the picture itself, crisper; then the next)
     if (!nw && finer >= 0 && !in.touching && fabsf(scroll_v) < 0.5f && !glide.on && !eco_on && !sheet_up) { tfine[finer] = 1; wanted[nw++] = finer; }
+    near_ask(first, last, up);
   }
   // (flung: where it'll stop is known from the start, the slowing being the same each frame: scroll +
   //  speed / (1 - 0.94). The cards there are asked for now, so they're ready as it lands, and none of
   //  the ones flown past are decoded for nothing)
   else if (!in.touching && scroll_v != 0) {
     float land = fminf(fmaxf(scroll + scroll_v / 0.06f, 0), max_scroll);
-    for (int k = grid_first(&lgrid, land - 8); k < nshown && k < lgrid.n && nw < 64; k++) {
+    const int k0 = grid_first(&lgrid, land - 8);
+    int k = k0;
+    for (; k < nshown && k < lgrid.n && nw < 64; k++) {
       if (TOP + LIB_PAD + lgrid.r[k].y - land > H) break;
       thumb_ask(shown[k], lgrid.r[k].w, lgrid.r[k].h, wanted, &nw, 64);
     }
+    near_ask(k0, k, scroll_v < 0);
   }
+  if (!nw && scroll < 2 && !scroll_v && cat == -1 && !query[0] && !smart && !selecting && !book_inside && every(60)) first_note();
   ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)
   PT("lib: grid");
   // (nothing to show: no saved ones, and no favourites in a row above either; with favourites there,
