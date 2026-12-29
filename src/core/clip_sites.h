@@ -6,7 +6,10 @@
 //    aren't said, the video's own page (lv_page_ask: JSON too) is looked through before anything of it moves or plays.
 //  - BK_RGIFS: wants a token of its own first, which anyone gets (lv_rgifs_token), sent with each question.
 //  - BK_EPORN: its list has each one's title and keywords; the files are on its page.
-enum { CL_PORNO, CL_TUBE, CL_FREE, CL_PERV, CL_HCG, CL_GIFZ, CL_WHEN };
+enum { CL_PORNO, CL_TUBE, CL_FREE, CL_PERV, CL_HCG, CL_GIFZ, CL_WHEN, CL_HGIF, CL_PGIF };
+enum { PG_EACH = 20 }; // (PornGifs: how many it sends at a time, of a tag's)
+#define HG_LIST "/wp-admin/admin-ajax.php#lv-form:action=pogination_builder&currentPage=%d&sortingMode=%s&searchQuery=%s&categoryId=&modelId=&button=next"
+#define PG_LIST "/ajax/scrolldown?loadcount=%d&tag=%s"
 typedef struct { const char *base, *list, *more, *find, *found, *card; int how; } ClipSite; // (as CARD_SITES; card: what each one starts with. find NULL: no search)
 static const ClipSite CLIP_SITES[] = {
   {"https://pornogifs.net", "/hentai/", "/hentai/page/%d/", "/?s=hentai+%s", "/page/%2$d/?s=hentai+%1$s", "<article class=\"card\"", CL_PORNO},
@@ -16,6 +19,9 @@ static const ClipSite CLIP_SITES[] = {
   {"https://hardcoregify.com", "/tag/uncensored-hentai/", "/tag/uncensored-hentai/page/%d/", "/?s=hentai+%s", "/page/%2$d/?s=hentai+%1$s", "class=\"post-holder\"", CL_HCG},
   {"https://hentaigifz.com", "/", "/page/%d/", "/?s=%s", "/page/%2$d/?s=%1$s", "<article class=\"post-item", CL_GIFZ},
   {"https://whentai.com", "/tags/gif/gif/1/date/desc/thumbs", "/tags/gif/gif/%d/date/desc/thumbs", NULL, NULL, "class=\"lazy lazy-item", CL_WHEN},
+  // (these two: what theirs are tagged with is asked for by itself, before a list's shown: lv_list_asks)
+  {"https://hentaigif.org", HG_LIST, HG_LIST, HG_LIST, HG_LIST, "<div class=\"item-post ", CL_HGIF}, // (sent, as its pages do: what's after "#lv-form:", net.c)
+  {"https://porngifs.com", PG_LIST, PG_LIST, NULL, NULL, NULL, CL_PGIF}, // (its other tags are of real people)
 };
 static const ClipSite *clip_site(const LvSite *s) {
   for (size_t k = 0; s->kind == BK_CLIPS && k < sizeof CLIP_SITES / sizeof *CLIP_SITES; k++) if (!strcmp(CLIP_SITES[k].base, s->base)) return &CLIP_SITES[k];
@@ -53,7 +59,9 @@ static void clip_url(const ClipSite *c, const char *words, int sort, int page, c
     if (!all) pg = 1; else if (pg > all) return; else pg = all - pg + 1;
     if (!all) { snprintf(out, cap, "%s%s", c->base, c->list); return; }
   }
-  if (e[0]) { if (pg > 1) snprintf(path, sizeof path, c->found, e, pg); else snprintf(path, sizeof path, c->find, e); }
+  if (c->how == CL_PGIF) snprintf(path, sizeof path, c->list, (pg - 1) * PG_EACH, "hentai"); // (counted in GIFs)
+  else if (c->how == CL_HGIF) snprintf(path, sizeof path, c->list, pg - 1, sort == LV_SORT_TOP || sort == LV_SORT_HOT ? "views" : "date", e);
+  else if (e[0]) { if (pg > 1) snprintf(path, sizeof path, c->found, e, pg); else snprintf(path, sizeof path, c->find, e); }
   else if (pg > 1 || (c->how == CL_PERV && page > 1)) snprintf(path, sizeof path, c->more, pg);
   else snprintf(path, sizeof path, "%s", c->list);
   snprintf(out, cap, "%s%s", c->base, path);
@@ -71,9 +79,22 @@ static int gif_of(const char *pic, char *out, size_t cap) {
   strcat(out, ".gif");
   return 1;
 }
+static LvPost *pgif_parse(const LvSite *s, const char *text, int *n);
 static LvPost *clips_parse(const LvSite *s, const char *text, int *n) {
   const ClipSite *c = clip_site(s);
   if (!c) return calloc(1, sizeof(LvPost));
+  if (c->how == CL_PGIF) return pgif_parse(s, text, n);
+  if (c->how == CL_HGIF && text[0] == '{') { // (its cards, as one string of an answer in JSON)
+    Json j;
+    if (json_parse(&j, text, strlen(text)) != 0) return NULL;
+    const size_t room = strlen(text) + 1;
+    char *in = malloc(room);
+    if (in) json_gs(&j, 0, "html", in, room);
+    json_free(&j);
+    LvPost *p = in ? clips_parse(s, in[0] == '{' ? "" : in, n) : NULL;
+    free(in);
+    return p;
+  }
   int cap = 0;
   for (const char *p = strstr(text, c->card); p && cap < 160; p = strstr(p + 1, c->card)) cap++;
   LvPost *out = calloc((size_t)cap + 1, sizeof *out);
@@ -138,6 +159,16 @@ static LvPost *clips_parse(const LvSite *s, const char *text, int *n) {
         tags_after(p, end, "/tag/", "/\"", tags, sizeof tags);
         break;
       }
+      case CL_HGIF: {
+        char ends[8] = "";
+        attr(p, end, "<img src=", img, sizeof img); attr(p, end, " alt=", title, sizeof title);
+        attr(p, end, "<a href=", href, sizeof href); attr(p, end, "data-format=", ends, sizeof ends);
+        const char *dot = strrchr(img, '.');
+        if (!dot || (strcmp(ends, ".webp") && strcmp(ends, ".gif"))) continue;
+        snprintf(file, sizeof file, "%.*s%s", (int)(dot - img), img, ends);
+        snprintf(q.ext, sizeof q.ext, "%s", ends + 1);
+        break;
+      }
       case CL_WHEN: {
         const char *h = p; // (its link starts a little before)
         while (h > text && p - h < 400 && strncmp(h, "href=\"", 6)) h--;
@@ -158,7 +189,7 @@ static LvPost *clips_parse(const LvSite *s, const char *text, int *n) {
     snprintf(both, sizeof both, "%s %s", title, tags);
     words_of(both, words, sizeof words);
     if (clip_never(words, 1)) continue;
-    if (!tags[0]) words_of(title, tags, sizeof tags);
+    if (!tags[0] && c->how != CL_HGIF) words_of(title, tags, sizeof tags); // (none: they're asked for)
     q.id = (long long)fnv(page);
     int dup = 0;
     for (int k = 0; k < *n && !dup; k++) dup = out[k].id == q.id;
@@ -197,7 +228,154 @@ static int clip_check(const LvSite *s, LvPost *post, const char *html) {
   return 1;
 }
 
-// ---- Rule34.xyz ----
+// ---- What a list's pictures are tagged with, where the list doesn't say (HentaiGif.org, PornGifs) ----
+// HentaiGif.org: its list names pictures and pages; its site's own data has the tags ("categories") of as many pages as
+// are asked for at once.
+// PornGifs: nothing is said of a GIF at all, but there's a list for each tag, newest first. So those of the tags that are
+// never shown are read as far back as the GIFs in question go, and theirs are left out. Kept for as long as the app runs.
+static const char *const PG_NEVER[] = {"schoolgirl", "student", "teen", "young+and+old"};
+enum { PG_NTAGS = 4 };
+static struct { long long *id; int n, cap, over; long long back; } pg_tag[PG_NTAGS]; // (over: all of that tag's are here; back: the oldest one of them)
+static long long pg_top; // (the newest GIF those lists were asked for of: a newer one, and they're read anew)
+static pthread_mutex_t pg_mx = PTHREAD_MUTEX_INITIALIZER;
+
+static LvPost *pgif_parse(const LvSite *s, const char *text, int *n) {
+  Json j;
+  if (json_parse(&j, text, strlen(text)) != 0) return calloc(1, sizeof(LvPost)); // ("false": there are no more)
+  LvPost *out = calloc((size_t)(j.t[0].type == J_ARR ? j.t[0].size : 0) + 1, sizeof *out);
+  for (int k = out && j.t[0].type == J_ARR ? json_at(&j, 0, 0) : -1; k >= 0; k = json_next(&j, 0, k)) {
+    char id[24], pic[160], file[120], page[120];
+    json_gs(&j, k, "id", id, sizeof id);
+    LvPost q;
+    memset(&q, 0, sizeof q);
+    q.id = atoll(id); q.width = 500; q.height = 281; q.guess = 1; q.rating = LV_R_EXPLICIT;
+    if (q.id <= 0) continue;
+    snprintf(q.ext, sizeof q.ext, "gif");
+    snprintf(file, sizeof file, "https://cdn.porngifs.com/img/%lld", q.id);
+    snprintf(pic, sizeof pic, "%s#lv-part:131072", file); // (its first picture is what a card shows: that's in the first 95 KB)
+    snprintf(page, sizeof page, "%s/tag/hentai/%lld", s->base, q.id);
+    if (post_fill(&q, pic, file, file, page, page, "hentai")) out[(*n)++] = q; else break;
+  }
+  json_free(&j);
+  return out;
+}
+// (one of HentaiGif.org's pages in its data: its tags. 0: it's never shown)
+static int hgif_tags(const Json *j, int at, char *tags, size_t cap) {
+  char t[400], title[400], words[1400], both[1400];
+  tags[0] = 0;
+  const int l = json_get(j, at, "class_list"), tt = json_get(j, at, "title");
+  for (int k = l >= 0 && j->t[l].type == J_ARR ? json_at(j, l, 0) : -1; k >= 0; k = json_next(j, l, k)) {
+    json_str(j, k, t, sizeof t);
+    if (!strncmp(t, "category-", 9)) site_tag(tags, cap, t + 9, strlen(t + 9));
+  }
+  title[0] = 0;
+  if (tt >= 0) json_gs(j, tt, "rendered", title, sizeof title);
+  unent(title);
+  snprintf(both, sizeof both, "%s %s", title, tags);
+  words_of(both, words, sizeof words);
+  if (clip_never(words, 1)) return 0;
+  site_tag(tags, cap, "animated", 8); // (what tells its WebPs from a still)
+  return 1;
+}
+int lv_site_asks_more(const LvSite *s) { const ClipSite *c = clip_site(s); return c && (c->how == CL_HGIF || c->how == CL_PGIF); }
+int lv_list_asks(const LvSite *s, const LvPost *p, int n, int k, char *url, size_t cap) {
+  const ClipSite *c = clip_site(s);
+  if (!c || n <= 0) return 0;
+  if (c->how == CL_PGIF) {
+    long long top = 0, low = p[0].id;
+    for (int i = 0; i < n; i++) { if (p[i].id > top) top = p[i].id; if (p[i].id < low) low = p[i].id; }
+    int got = 0;
+    pthread_mutex_lock(&pg_mx);
+    if (top > pg_top) { pg_top = top; for (int t = 0; t < PG_NTAGS; t++) pg_tag[t].n = pg_tag[t].over = 0; }
+    for (int t = 0; t < PG_NTAGS && !got; t++) {
+      if (pg_tag[t].over || (pg_tag[t].n && pg_tag[t].back < low) || k-- > 0) continue;
+      snprintf(url, cap, "%s" PG_LIST, s->base, pg_tag[t].n, PG_NEVER[t]);
+      got = 1;
+    }
+    pthread_mutex_unlock(&pg_mx);
+    return got;
+  }
+  if (c->how != CL_HGIF) return 0;
+  // (the tags of as many pages as fit an address: the k-th such address)
+  size_t o = 0;
+  const size_t most = cap < 1800 ? cap : 1800;
+  for (int i = 0; i < n; i++) {
+    const char *a = p[i].page + strlen(s->base) + 1;
+    const size_t l = strcspn(a, "/?#");
+    if (p[i].tags[0] || !l || l > 500) continue; // (one not to be asked for: left out in the end)
+    if (o && o + l + 2 > most) { if (!k--) return 1; o = 0; }
+    if (o) url[o++] = ','; else o = (size_t)snprintf(url, cap, "%s/wp-json/wp/v2/posts?per_page=100&_fields=link,title,class_list&slug=", s->base);
+    if (o + l + 1 > cap) return 0;
+    memcpy(url + o, a, l); url[o += l] = 0;
+  }
+  if (o && !k--) return 1;
+  return 0;
+}
+static void post_out(LvPost *p, int *n, int i) { lv_post_let(&p[i]); memmove(p + i, p + i + 1, (size_t)(--*n - i) * sizeof *p); }
+static int post_say(char **at, const char *t) { char *d = sdup(t); if (!d) return 0; free(*at); *at = d; return 1; }
+int lv_list_hears(const LvSite *s, const char *url, LvPost *p, int *n, const char *text) {
+  const ClipSite *c = clip_site(s);
+  if (!c || !text) return -1;
+  Json j;
+  if (c->how == CL_PGIF) {
+    const char *tag = strstr(url, "&tag="), *at = strstr(url, "loadcount=");
+    int t = 0, r = -1;
+    while (tag && t < PG_NTAGS && strcmp(tag + 5, PG_NEVER[t])) t++;
+    if (!tag || !at || t == PG_NTAGS || json_parse(&j, text, strlen(text)) != 0) return -1;
+    pthread_mutex_lock(&pg_mx);
+    if (atoi(at + 10) != pg_tag[t].n) r = 0; // (another list has asked for the same by now)
+    else if (j.t[0].type == J_FALSE) { pg_tag[t].over = 1; r = 0; }
+    else if (j.t[0].type == J_ARR) {
+      const int more = j.t[0].size, had = pg_tag[t].n;
+      long long *g = had + more > pg_tag[t].cap ? realloc(pg_tag[t].id, (size_t)(had + more + 200) * sizeof *g) : pg_tag[t].id;
+      if (g || !more) {
+        if (g != pg_tag[t].id) { pg_tag[t].id = g; pg_tag[t].cap = had + more + 200; }
+        for (int k = json_at(&j, 0, 0); k >= 0 && more; k = json_next(&j, 0, k)) {
+          char id[24];
+          json_gs(&j, k, "id", id, sizeof id);
+          const long long v = atoll(id);
+          if (!pg_tag[t].n || v < pg_tag[t].back) pg_tag[t].back = v;
+          pg_tag[t].id[pg_tag[t].n++] = v;
+        }
+        pg_tag[t].over = more < PG_EACH;
+        r = 0;
+      }
+    }
+    pthread_mutex_unlock(&pg_mx);
+    json_free(&j);
+    return r;
+  }
+  if (c->how != CL_HGIF) return -1;
+  if (json_parse(&j, text, strlen(text)) != 0 || j.t[0].type != J_ARR) return -1;
+  for (int k = json_at(&j, 0, 0); k >= 0; k = json_next(&j, 0, k)) {
+    char page[600], tags[900];
+    json_gs(&j, k, "link", page, sizeof page);
+    int i = 0;
+    while (i < *n && strcmp(p[i].page, page)) i++;
+    if (i == *n) continue;
+    if (!hgif_tags(&j, k, tags, sizeof tags) || !post_say(&p[i].tags, tags)) post_out(p, n, i);
+  }
+  json_free(&j);
+  // (those asked for that it says nothing of: not shown, whatever they are)
+  for (int i = *n - 1; i >= 0; i--) {
+    if (p[i].tags[0]) continue;
+    const char *a = p[i].page + strlen(s->base) + 1, *in = strstr(url, "&slug=");
+    const size_t l = strcspn(a, "/?#");
+    for (in = in ? in + 6 : NULL; in && *in; in += strcspn(in, ","), in += *in == ',') if (strcspn(in, ",") == l && !strncmp(in, a, l)) { post_out(p, n, i); break; }
+  }
+  return 0;
+}
+void lv_list_sift(const LvSite *s, LvPost *p, int *n) {
+  const ClipSite *c = clip_site(s);
+  if (!c) return;
+  pthread_mutex_lock(&pg_mx);
+  for (int i = *n - 1; i >= 0; i--) {
+    int out = c->how == CL_HGIF && !p[i].tags[0];
+    for (int t = 0; c->how == CL_PGIF && t < PG_NTAGS && !out; t++) for (int k = 0; k < pg_tag[t].n && !out; k++) out = left_out(pg_tag[t].id[k] == p[i].id);
+    if (out) post_out(p, n, i);
+  }
+  pthread_mutex_unlock(&pg_mx);
+}
 #define R34X_FILES "https://rule34xyz.b-cdn.net/posts"
 static void r34x_url(const LvSite *s, const char *clean, int sort, int page, char *out, size_t cap) {
   enum { EACH = 40 };

@@ -454,6 +454,29 @@ static int check_items(LvMany *m, const LvSite *s, LvPost *p, int n, volatile in
   free(c.ok);
   return kept;
 }
+// (what a list's pictures are tagged with, where that's asked for by itself: booru.h, lv_list_asks. 0: it isn't to be had, and
+//  the list isn't shown)
+static int list_tags(LvMany *m, const LvSite *s, LvPost *p, int *n, volatile int *gen, int g) {
+  enum { URL = 2000, MOST = 40 }; // (that many times: PornGifs' tag lists go back a few hundred GIFs at a time)
+  char *u = malloc(4 * URL);
+  volatile int off = 0;
+  int ok = u && m, asked = 1;
+  for (int k = 0; ok && asked && k < MOST; k++) {
+    asked = 0;
+    while (asked < 4 && lv_list_asks(s, p, *n, asked, u + asked * URL, URL) && lv_many_add(m, u + asked * URL, NULL, 2u << 20, &off, u + asked * URL)) asked++;
+    for (LvGot got; lv_many_running(m); free(got.b)) {
+      if (*gen != g) off = 1;
+      if (!lv_many_next(m, 100, &got)) { got.b = NULL; continue; }
+      const char *said = got.st == 200 ? (char *)got.b : got.st == 404 || got.st == 410 ? "" : NULL; // (gone: only that one's left out)
+      ok = ok && !off && said && lv_list_hears(s, got.tag, p, n, said) == 0;
+      off |= !ok;
+    }
+  }
+  free(u);
+  ok = ok && !asked;
+  if (ok) lv_list_sift(s, p, n);
+  return ok;
+}
 
 // A list asked for, and again by itself when what went wrong may be over in a moment: the site busy (429, 5xx), no
 // answer, the line dropped; without Wi-Fi, once that's back. 1, 2, 3 and 4 s later, none of it more than 20 s in.
@@ -537,6 +560,7 @@ static void *list_main(void *arg) {
       if (st == 200) got = lv_booru_parse(s, (const char *)b, n, ratings, &count);
     }
     const int came = count;
+    if (got && lv_site_asks_more(s) && !list_tags(m, s, got, &count, &wgen, gen)) { lv_posts_free(got, count); got = NULL; count = 0; st = -1; err = "What its GIFs are tagged with didn't come"; }
     if (got && lv_site_checks_items(s)) count = check_items(m, s, got, count, &wgen, gen);
     // (the hidden tags: those posts never reach the grid)
     if (got && hidden[0]) {
@@ -598,10 +622,11 @@ static int preview_other(LvPost *p) {
 // the small ones of what's scrolled to go first
 static short wlarge[24], wlarge_h[24]; static int nwlarge; // (those wanted, and how high; under wmx)
 static volatile int wlarge_on, wlarge_from, wlarge_to;     // (how many are on their way; the posts in sight)
+static int post_gif(const LvPost *p) { return !strcmp(p->ext, "gif") || (!strcmp(p->ext, "webp") && tagged(p->tags, "animated")); } // (or a WebP that moves)
 static const char *preview_larger(const LvPost *p) {       // (NULL: it hasn't one)
   if (p->mid) return p->mid;
   const char *u = p->sample;
-  if (lv_post_is_video(p) || !strcmp(p->ext, "gif") || !u || strncmp(u, "http", 4) || addr_moves(u) || !p->preview || !strcmp(u, p->preview)) return NULL;
+  if (lv_post_is_video(p) || post_gif(p) || !u || strncmp(u, "http", 4) || addr_moves(u) || !p->preview || !strcmp(u, p->preview)) return NULL;
   return p->file && !strcmp(u, p->file) && !p->guess && (float)p->width * p->height > 3e6f ? NULL : u; // (no copy made for screens: not the whole scan)
 }
 static float web_soft(void) { return cfg.wsize == 3 ? 1.12f : 1.5f; } // (stretched by more than that, it's too small)
@@ -708,7 +733,7 @@ static int post_copy(const LvPost *s, LvPost *d) {
 
 // A save: the file as the Vita wants it, and a card-sized thumbnail.
 static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, WDone *d, int full) {
-  int video = lv_post_is_video(p), gif = p->ext[0] && !strcmp(p->ext, "gif");
+  int video = lv_post_is_video(p), gif = !strcmp(p->ext, "gif") || (post_gif(p) && lv_webp_moves(raw, rawn, &(int){0}, &(int){0}));
   int w = 0, hh = 0;
   if (!video && (!raw || !rawn)) {
     snprintf(d->err, sizeof d->err, "The picture didn't download");
@@ -857,7 +882,7 @@ static LvWant video_want(const LvPost *p, int *kind) {
 // The save's files, written here on the save thread: the vault is locked only while it's touched.
 static long save_look(void *u, int64_t at, void *b, size_t n) { (void)u; return lv_stream_read(save_slot, save_fd, at, b, (int)n); } // (for its header)
 static void write_save(const LvPost *post, WDone *d, unsigned which, const char *cat, int nsfw, int stars, int notags, int site_idx, const char *own) {
-  int video = lv_post_is_video(post), gif = post->ext[0] && !strcmp(post->ext, "gif");
+  int video = lv_post_is_video(post), gif = !strcmp(post->ext, "gif");
   const char *sname = (site_idx >= 0 && site_idx < LV_NSITES) ? LV_SITES[site_idx].name : "web";
   snprintf(d->name, sizeof d->name, "%s %lld.%s", sname, post->id, d->ext[0] ? d->ext : "jpg");
   snprintf(d->cat, sizeof d->cat, "%s", cat && cat[0] ? cat : sname);
@@ -870,6 +895,11 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   if (both) sprintf(both, "%s%s%s", own, ptags0[0] ? " " : "", ptags0);
   else if (own && own[0]) { snprintf(d->err, sizeof d->err, "Not enough memory to save it"); free(paged); return; }
   if (both) free(paged); else both = paged; // (whoever has them lets them go below)
+  if (!strcmp(d->ext, "webp") && post_gif(post) && !tagged(both ? both : ptags0, "animated")) { // (what tells it from a still: vault_state.c, is_gif)
+    const char *had = both ? both : ptags0;
+    char *t = malloc(strlen(had) + 10);
+    if (t) { sprintf(t, "%s%sanimated", had, had[0] ? " " : ""); free(both); both = t; }
+  }
   const char *ptags = both ? both : ptags0;
   const char *ppage = post->page ? post->page : "";
   // (a video: how long it is and its picture's size as its own header has them. Many a site doesn't say the size)
@@ -930,7 +960,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
       if (!raw) snprintf(d->err, sizeof d->err, "%s", save_cancel ? "Cancelled" : "The picture didn't download");
     }
     // full size: the original instead of the sample (pictures; GIFs are whole anyway)
-    if (!d->err[0] && !save_cancel && j->full && strcmp(post->ext, "gif") && post->file[0] && strcmp(post->file, post->sample)) {
+    if (!d->err[0] && !save_cancel && j->full && !post_gif(post) && post->file[0] && strcmp(post->file, post->sample)) {
       uint8_t *b = NULL;
       size_t n = 0;
       const char *err = NULL;
@@ -1170,7 +1200,7 @@ static void *sample_main(void *arg) {
         snprintf(d.ext, sizeof d.ext, "%s", post.ext);
       } else {
         d.a = b; d.an = n;
-        if (!strcmp(post.ext, "gif") && heap_room(n + (8u << 20))) { uint8_t *c = malloc(n ? n : 1); if (c) d.gif = gif_play_ready(memcpy(c, b, n), n); } // (b itself may be saved)
+        if ((!strcmp(post.ext, "gif") || !strcmp(post.ext, "webp")) && heap_room(n + (8u << 20))) { uint8_t *c = malloc(n ? n : 1); if (c) d.gif = gif_play_ready(memcpy(c, b, n), n); } // (b itself may be saved)
         if (!d.px.rgba && !heap_room((size_t)bw * bh * 8)) { bw = bw < W ? bw : W; bh = bh < H ? bh : H; } // (memory short: the screen's size at most)
         if (!d.px.rgba && lv_decode(b, n, bw, bh, &d.px) != 0) {
           // (a GIF, or something else the Vita can't decode: the preview stands in)
@@ -2199,7 +2229,7 @@ static void web_take_results(void) {
         wv_raw_post = d->post;
         snprintf(wv_ext, sizeof wv_ext, "%s", d->ext);
         // (a GIF: played, its frames on a thread of their own; the preview meanwhile)
-        if (wv < nposts && !strcmp(posts[wv].ext, "gif") && wv_raw && !wv_gif) {
+        if (wv < nposts && (d->gif || post_gif(&posts[wv])) && wv_raw && !wv_gif) {
           wv_gif = gif_play_go(d->gif); d->gif = NULL;
           LOG("gif %dx%d -> %p\n", wv_gif ? wv_gif->w : 0, wv_gif ? wv_gif->h : 0, (void *)wv_gif);
           if (wv_gif) { wv_err[0] = 0; wv_failed = 0; }
@@ -4199,7 +4229,7 @@ static void draw_web(void) {
     if (lp) loop_draw(lp, x - g, y - g, cw + 2 * g, ch + 2 * g, g / 3, on);
     char vlen[16] = "";
     if (video && p->duration > 0) { int d = p->duration; snprintf(vlen, sizeof vlen, d >= 3600 ? "%d:%02d:%02d" : "%d:%02d", d >= 3600 ? d / 3600 : d / 60, d >= 3600 ? d / 60 % 60 : d % 60, d % 60); }
-    const char *badge = video ? (vlen[0] ? vlen : "VIDEO") : !strcmp(p->ext, "gif") ? "GIF" : NULL;
+    const char *badge = video ? (vlen[0] ? vlen : "VIDEO") : post_gif(p) ? "GIF" : NULL;
     if (wvgrid >= 0 && video && !(lp && lp->a >= 1)) round_tri(x + cw / 2 + 1, y + ch / 2, 15 * (1 + 0.16f * cv_01(lu)), RGBA(255, 255, 255, (int)(255 * (1 - (lp ? cv_soft(lp->a) : 0))))); // (a video grid: a play mark in the middle, just a rounded triangle, no ring round it. It goes once the video moves)
     if (badge) {
       int tw = text_w(12, badge);

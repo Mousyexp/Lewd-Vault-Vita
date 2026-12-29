@@ -43,11 +43,13 @@ static const VSource VSRC_BUILTIN[] = {
   {"HardcoreGify", "HardcoreGify", "", "hardcoregify", "Uncensored hentai GIFs", 0},
   {"HentaiGifz", "HentaiGifz", "", "hentaigifz", "Hentai GIFs", 0},
   {"Whentai", "Whentai", "", "whentai", "Hentai GIFs by their artists", 0},
+  {"HentaiGif", "HentaiGif", "", "hentaigif", "Hentai GIFs", 0},
+  {"PornGifs", "PornGifs", "", "porngifs", "Hentai GIFs", 0},
 };
 #define NVSRC_BUILTIN ((int)(sizeof VSRC_BUILTIN / sizeof *VSRC_BUILTIN))
 // The sources offered: the built-in ones that answer, the ones added (the site finder, web.c: saved
 // in ux0:data/LWDV00001/video_sources.txt, "<site name>\t<tags>" a line), then the locked ones.
-#define VSRC_MAX 48 // (the built-in ones, 31 now, and as many added as there's room for: icon slots VS_SLOT)
+#define VSRC_MAX 48 // (the built-in ones, 33 now, and as many added as there's room for: icon slots VS_SLOT)
 static VSource VSRC[VSRC_MAX];
 static int NVSRC, vsrc_built, nvs_added;
 static char vs_name[VSRC_MAX][48], vs_tags[VSRC_MAX][64], vs_title[VSRC_MAX][48]; // (vs_title: your own source's name; "" an added site's)

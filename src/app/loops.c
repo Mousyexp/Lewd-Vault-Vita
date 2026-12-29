@@ -297,7 +297,7 @@ static int loop_take(LoopJob *j, LvVideo *v, int most, int secs, LvReelOut *o) {
   j->at[n] = (uint16_t)j->ms;
   return LR_OK;
 }
-// A GIF without a clip: its own file, from its start, each picture for as long as it says (gifplay.c)
+// A GIF without a clip (or a WebP that moves): its own file, from its start, each picture for as long as it says (gifplay.c)
 static int loop_take_gif(LoopJob *j, int most, LvReelOut *o) {
   const size_t one = (size_t)j->cw * (size_t)j->ch;
   size_t size = 0;
@@ -305,26 +305,26 @@ static int loop_take_gif(LoopJob *j, int most, LvReelOut *o) {
   uint8_t *b = gif_bytes(j->path, j->has_pass ? j->pass : NULL, &size, &j->stop, 0), *px = NULL, *yuv = NULL;
   void *work = NULL;
   LvLook *look = NULL;
-  gd_GIF *g = NULL;
+  Anim g = {0};
   if (j->stop) { free(b); return LR_STOPPED; }
-  if (!b || !gif_size(b, size, &w, &h) || w > 4096 || h > 4096) { free(b); j->why = "not a GIF that can be read"; return LR_CANT; }
+  if (!b || !anim_size(b, size, &w, &h) || w > 4096 || h > 4096) { free(b); j->why = "not a GIF that can be read"; return LR_CANT; }
   if (loop_off(j, w, h)) { free(b); return j->loop < 0 ? LR_CANT : LR_STOPPED; }
-  const GdMem m = {b, size, 0, 0};
-  if (heap_room((size_t)w * h * 9 + (8u << 20)) && (px = malloc((size_t)w * h * 4 + 16)) && (yuv = malloc(one * 3)) && (work = calloc(1, LV_SMALL_ROOM(w))) && (look = lv_look_new(j->cw, j->ch)) && (g = gd_open_gif((const char *)&m))) r = LR_OK;
+  if (heap_room(anim_needs(w, h) + (size_t)w * h * 4 + (8u << 20)) && (px = malloc((size_t)w * h * 4 + 16)) && (yuv = malloc(one * 3)) && (work = calloc(1, LV_SMALL_ROOM(w))) && (look = lv_look_new(j->cw, j->ch)) && anim_open(&g, b, size)) r = LR_OK;
   const LvSmall small = {yuv, yuv + one, yuv + 2 * one, j->cw, j->ch};
   while (r == LR_OK && !j->stop) {
-    if (gd_get_frame(g) != 1) { over = 1; break; }
+    if (anim_next(&g) != 1) { over = 1; break; }
     if (at - last >= 28) { // (more than some thirty a second: not all of them)
       if (n && loop_enough(most, n, at, LOOP_MS)) break;
-      gd_render_frame(g, px);
-      gif_widen(px, (size_t)w * h);
-      lv_small(&(LvWhole){.y = px, .yp = w * 4, .w = w, .h = h}, &small, work);
+      int each;
+      const uint8_t *of = anim_px(&g, &each);
+      if (each == 3) { memcpy(px, of, (size_t)w * h * 3); gif_widen(px, (size_t)w * h); of = px; }
+      lv_small(&(LvWhole){.y = of, .yp = w * 4, .w = w, .h = h}, &small, work);
       loop_put(j, look, &small, o, 0, 1, n++, at, &into);
       last = at;
     }
-    at += g->gce.delay < 2 ? 100 : g->gce.delay * 10;
+    at += g.ms;
   }
-  if (g) gd_close_gif(g);
+  anim_close(&g);
   lv_look_free(look); free(work); free(yuv); free(px); free(b);
   if (j->stop) return LR_STOPPED;
   if (r != LR_OK) { j->why = "not enough memory"; return r; }

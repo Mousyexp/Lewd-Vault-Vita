@@ -121,6 +121,79 @@ static void clip_sites_test(void) {
     CHECK(n == 1 && lv_item_check(s, &p[0], "<article><a href=\"https://hentaigifz.com/tag/school-girl/\">x</a></article>") == 0, "its page's own tags count");
     lv_posts_free(p, n);
   }
+  { // HentaiGif.org: its list says no tags: asked for by itself, all at once. Its lists are sent for
+    const LvSite *s = named("HentaiGif");
+#define HG_CARD(slug, no, name) "<div class=\"item-post grid-item gif-item\"> <a href=\"https://hentaigif.org/" slug "/\" data-format=\".webp\"><img src=\"https://hentaigif.org/content/gifs/s/hentai/" no "_min.jpg\" alt=\"" name "\"></a></div>"
+    const char *list = HG_CARD("a-hat", "11", "a hat") HG_CARD("no-hat", "12", "no hat") HG_CARD("teen-hat", "13", "teen hat") HG_CARD("gone-hat", "14", "gone hat");
+    int n = 0;
+    CHECK(s && lv_site_asks_more(s) && !lv_site_asks_more(named("Whentai")) && !lv_site_checks_items(s), "asks for more");
+    LvPost *p = lv_booru_parse(s, list, strlen(list), LV_R_ALL, &n);
+    CHECK(n == 3 && !strcmp(p[0].file, "https://hentaigif.org/content/gifs/s/hentai/11_min.webp") && strstr(p[0].preview, "11_min.jpg") && !strcmp(p[0].ext, "webp") && !p[0].tags[0], "its list: %d", n);
+    CHECK(lv_list_asks(s, p, n, 0, u, sizeof u) && !strcmp(u, "https://hentaigif.org/wp-json/wp/v2/posts?per_page=100&_fields=link,title,class_list&slug=a-hat,no-hat,gone-hat") && !lv_list_asks(s, p, n, 1, t, sizeof t), "one address for all: %s", u);
+    CHECK(lv_list_hears(s, u, p, &n, "<html>") != 0 || n == 3, "no answer to go by");
+    CHECK(lv_list_hears(s, u, p, &n, "[{\"link\":\"https://hentaigif.org/no-hat/\",\"title\":{\"rendered\":\"no hat\"},\"class_list\":[\"post\",\"category-loli\"]},"
+                                      "{\"link\":\"https://hentaigif.org/a-hat/\",\"title\":{\"rendered\":\"a hat\"},\"class_list\":[\"post\",\"category-big-hat\",\"category-red\"]}]") == 0
+          && n == 1 && !strcmp(p[0].tags, "big_hat red animated"), "what's never shown, and what it says nothing of, are out: %d [%s]", n, n ? p[0].tags : "");
+    lv_list_sift(s, p, &n);
+    CHECK(n == 1 && !lv_list_asks(s, p, n, 0, u, sizeof u), "nothing more to ask for");
+    lv_posts_free(p, n);
+    // (many at once: more than one address, each one's asked for once)
+    char *many = calloc(1, 60000);
+    for (int k = 0; k < 90; k++) sprintf(many + strlen(many), HG_CARD("hat-number-%d-and-a-few-words-more", "%d", "hat"), k, k);
+    p = lv_booru_parse(s, many, strlen(many), LV_R_ALL, &n);
+    int asks = 0, named_ = 0;
+    while (lv_list_asks(s, p, n, asks, u, sizeof u)) { asks++; for (const char *c = u; (c = strstr(c, "hat-number-")); c++) named_++; CHECK(strlen(u) <= 1801, "too long: %d", (int)strlen(u)); }
+    CHECK(n == 90 && asks == 2 && named_ == 90, "%d in %d", named_, asks);
+    lv_posts_free(p, n);
+    free(many);
+    lv_booru_url(s, "big_hat", 15, LV_SORT_LATEST, 2, u, sizeof u); lv_booru_url(s, "", 15, LV_SORT_TOP, 1, t, sizeof t);
+    CHECK(!strcmp(u, "https://hentaigif.org/wp-admin/admin-ajax.php#lv-form:action=pogination_builder&currentPage=1&sortingMode=date&searchQuery=big+hat&categoryId=&modelId=&button=next")
+          && strstr(t, "&currentPage=0&sortingMode=views&searchQuery=&"), "a search that's sent: %s, %s", u, t);
+    const char *sent = "{\"html\":\"<div class=\\\"item-post grid-item\\\"> <a href=\\\"https:\\/\\/hentaigif.org\\/b-hat\\/\\\" data-format=\\\".gif\\\"><img src=\\\"https:\\/\\/hentaigif.org\\/content\\/gifs\\/s\\/hentai\\/21_min.jpg\\\" alt=\\\"b &#8211; hat\\\"><\\/a><\\/div>\",\"nextPage\":true}";
+    p = lv_booru_parse(s, sent, strlen(sent), LV_R_ALL, &n);
+    CHECK(n == 1 && !strcmp(p[0].file, "https://hentaigif.org/content/gifs/s/hentai/21_min.gif") && !strcmp(p[0].ext, "gif") && !strcmp(p[0].page, "https://hentaigif.org/b-hat/"), "its answer: %d %s", n, n ? p[0].file : "");
+    lv_posts_free(p, n);
+    p = lv_booru_parse(s, "{\"html\":\"\"}", 11, LV_R_ALL, &n);
+    CHECK(p && n == 0, "no more of them");
+    lv_posts_free(p, n);
+  }
+  { // PornGifs: a GIF's number is all there is: those in the lists of the tags that are never shown are left out, read as far back as they go
+    const LvSite *s = named("PornGifs");
+    lv_booru_url(s, "", 15, LV_SORT_LATEST, 1, u, sizeof u); lv_booru_url(s, "", 15, LV_SORT_LATEST, 3, t, sizeof t);
+    CHECK(s && !strcmp(u, "https://porngifs.com/ajax/scrolldown?loadcount=0&tag=hentai") && !strcmp(t, "https://porngifs.com/ajax/scrolldown?loadcount=40&tag=hentai"), "its pages: %s, %s", u, t);
+    lv_booru_url(s, "hat", 15, LV_SORT_LATEST, 1, u, sizeof u);
+    CHECK(!u[0], "no search: its other tags aren't drawn");
+    const char *list = "[{\"id\":\"900\",\"title\":\"\",\"src\":\"900\"},{\"id\":\"850\",\"src\":\"850\"},{\"id\":\"800\",\"src\":\"800\"}]";
+    int n = 0;
+    LvPost *p = lv_booru_parse(s, list, strlen(list), LV_R_ALL, &n);
+    CHECK(n == 3 && !strcmp(p[0].file, "https://cdn.porngifs.com/img/900") && !strncmp(p[0].preview, "https://cdn.porngifs.com/img/900#lv-part:", 41) && !strcmp(p[0].ext, "gif") && !strcmp(p[0].page, "https://porngifs.com/tag/hentai/900"), "%d", n);
+    int k = 0;
+    while (lv_list_asks(s, p, n, k, u, sizeof u)) k++;
+    CHECK(k == 4 && lv_list_asks(s, p, n, 0, u, sizeof u) && !strcmp(u, "https://porngifs.com/ajax/scrolldown?loadcount=0&tag=schoolgirl"), "%d tags: %s", k, u);
+    char full[2000] = "[";
+    for (k = 0; k < 20; k++) sprintf(full + strlen(full), "%s{\"id\":\"%d\"}", k ? "," : "", 1000 - k * 5); // (1000 to 905: not as far back as the list yet)
+    strcat(full, "]");
+    CHECK(lv_list_hears(s, u, p, &n, full) == 0 && lv_list_asks(s, p, n, 0, u, sizeof u) && !strcmp(u, "https://porngifs.com/ajax/scrolldown?loadcount=20&tag=schoolgirl"), "further back: %s", u);
+    CHECK(lv_list_hears(s, u, p, &n, "<html>") != 0 && lv_list_hears(s, u, p, &n, "{}") != 0, "an answer that isn't one");
+    CHECK(lv_list_hears(s, u, p, &n, "[{\"id\":\"850\"},{\"id\":\"700\"}]") == 0, "the rest of it");
+    CHECK(lv_list_asks(s, p, n, 0, u, sizeof u) && strstr(u, "loadcount=0&tag=student") && lv_list_hears(s, u, p, &n, "false") == 0, "none of that: %s", u);
+    CHECK(lv_list_asks(s, p, n, 0, u, sizeof u) && strstr(u, "&tag=teen") && lv_list_hears(s, u, p, &n, "[{\"id\":\"800\"}]") == 0, "%s", u);
+    CHECK(lv_list_asks(s, p, n, 0, u, sizeof u) && strstr(u, "&tag=young+and+old") && lv_list_hears(s, u, p, &n, "[]") == 0 && !lv_list_asks(s, p, n, 0, u, sizeof u), "%s", u);
+    lv_list_sift(s, p, &n);
+    CHECK(n == 1 && p[0].id == 900, "those in them are out: %d", n);
+    lv_posts_free(p, n);
+    p = lv_booru_parse(s, list, strlen(list), LV_R_ALL, &n);
+    CHECK(!lv_list_asks(s, p, n, 0, u, sizeof u), "asked for again: %s", u);
+    lv_list_sift(s, p, &n);
+    CHECK(n == 1, "kept from before: %d", n);
+    lv_posts_free(p, n);
+    p = lv_booru_parse(s, "[{\"id\":\"950\"}]", 14, LV_R_ALL, &n);
+    CHECK(n == 1 && lv_list_asks(s, p, n, 3, u, sizeof u) && !lv_list_asks(s, p, n, 4, u, sizeof u), "a newer one: from the start");
+    lv_posts_free(p, n);
+    p = lv_booru_parse(s, "false", 5, LV_R_ALL, &n);
+    CHECK(p && n == 0, "no more of them");
+    lv_posts_free(p, n);
+  }
   // Rule34.xyz: a search that's sent; a list with each one's tags, what's never shown not in it; its page's looked through too
   const LvSite *x = named("Rule34.xyz");
   lv_booru_url(x, "big_hat loli -red", 15, LV_SORT_LATEST, 3, u, sizeof u);

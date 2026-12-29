@@ -340,6 +340,16 @@ static void t_said(void) { // (a search that's sent, "...#lv-json:{...}"; and a 
   // (asked for after it, on the same connection: nothing of it left)
   CHECK(lv_http_get(h, at("said", 0), &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strcmp((char *)b, "GET|||"), "%s", b ? (char *)b : "nothing");
   free(b); b = NULL;
+  snprintf(u, sizeof u, "%s#lv-form:words=a+b&page=2", at("said", 0));
+  CHECK(lv_http_get(h, u, &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strcmp((char *)b, "POST|application/x-www-form-urlencoded||words=a+b&page=2"), "%s", b ? (char *)b : "nothing");
+  free(b); b = NULL;
+  // (no more of a file than its beginning; a site that sends whole ones only sends all of it)
+  snprintf(u, sizeof u, "%s#lv-part:5000", at("plain", N));
+  CHECK(lv_http_get(h, u, &b, &n, 1u << 20, NULL, NULL, NULL) == 200 && b && n == 5000 && right(b, 0, n), "%u bytes of its beginning", (unsigned)n);
+  free(b); b = NULL;
+  snprintf(u, sizeof u, "%s#lv-part:5000", at("fromstart", 300000));
+  CHECK(lv_http_get(h, u, &b, &n, 64u << 20, NULL, NULL, NULL) == 200 && b && n == 300000 && right(b, 0, n), "%u bytes of a whole one", (unsigned)n);
+  free(b); b = NULL;
   lv_http_set_bearer("127.0.0.1", "secret");
   CHECK(lv_http_get(h, at("said", 0), &b, &n, 4096, NULL, NULL, NULL) == 200 && b && !strstr((char *)b, "secret"), "in the clear: %s", b ? (char *)b : "nothing");
   free(b);

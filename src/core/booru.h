@@ -125,6 +125,14 @@ LvPost *lv_hmama_episodes(const char *html, int *n);
 // 1: it's no page of the site's own, but one that checks the browser first ("Just a moment...", "One moment, please..."),
 // often sent as if all were well: not an answer
 int lv_page_asks(const char *html);
+// Sites whose lists don't say what their pictures are tagged with, though it's to be had: asked for by itself before any of
+// a list is shown. lv_list_asks: the k-th address still to be read for it (1; 0: there's none), four at a time, say;
+// lv_list_hears: what one of them answered (-1: it can't be made out: the list isn't shown); asked again, until there are
+// none, there may be more. Then lv_list_sift takes out what's never shown.
+int lv_site_asks_more(const LvSite *s);
+int lv_list_asks(const LvSite *s, const LvPost *p, int n, int k, char *url, size_t cap);
+int lv_list_hears(const LvSite *s, const char *url, LvPost *p, int *n, const char *text);
+void lv_list_sift(const LvSite *s, LvPost *p, int *n);
 // What a post is called, from its page's address, or else from its first tags ("" for neither)
 void lv_post_name(const LvPost *p, char *out, size_t cap);
 // An episode's page: 1 when it may be shown (and post->file set to its MP4 where the page names one).

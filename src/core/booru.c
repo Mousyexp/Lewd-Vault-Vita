@@ -75,9 +75,11 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"HardcoreGify", BK_CLIPS, "https://hardcoregify.com", NULL, 0, 0, "hardcoregify", "Uncensored hentai GIFs", NULL, 1},
   {"HentaiGifz", BK_CLIPS, "https://hentaigifz.com", NULL, 0, 0, "hentaigifz", "Hentai GIFs", NULL, 1},
   {"Whentai", BK_CLIPS, "https://whentai.com", NULL, 0, 0, "whentai", "Hentai GIFs by their artists", NULL, 1},
+  {"HentaiGif", BK_CLIPS, "https://hentaigif.org", NULL, 0, 0, "hentaigif", "Hentai GIFs, as moving WebPs", NULL, 1},
+  {"PornGifs", BK_CLIPS, "https://porngifs.com", NULL, 0, 0, "porngifs", "Hentai GIFs, 500 pixels wide", NULL, 1},
 };
-const int LV_NBUILTIN = 50; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 50;
+const int LV_NBUILTIN = 52; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 52;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
 typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before; } CardSite; // (before: the picture's ahead of the link)
 static const CardSite CARD_SITES[] = {

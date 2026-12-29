@@ -1,4 +1,5 @@
-// Animated GIFs in the full views (the Library's: those without a preview clip) and on their cards (loops.c): gifdec
+// Animated GIFs, and WebP pictures that move (media/webpanim.h: some sites make those of their GIFs), in the full views
+// (the Library's: those without a preview clip) and on their cards (loops.c). GIFs: gifdec
 // (third_party/gifdec.c, public domain; changed to take GIF87a and GIFs without a global colour table) reading the
 // file's bytes from memory (its read/lseek/open/close mapped onto them here: a Vita file read per
 // byte would be a system call each), frames decoded on a thread of their own, at the GIF's own pace,
@@ -89,6 +90,40 @@ static int gif_still(const uint8_t *b, size_t n, int max_w, int max_h, LvPixels 
   return r;
 }
 
+// ----- either of the two, a picture at a time -----
+typedef struct { GdMem mem; gd_GIF *gif; LvWebpAnim *webp; int w, h, ms; uint8_t *rgb; } Anim; // (ms: how long the one just read stands; rgb: a GIF's picture is written there)
+static int anim_size(const uint8_t *b, size_t n, int *w, int *h) { return gif_size(b, n, w, h) || lv_webp_moves(b, n, w, h); }
+// (its memory: gifdec's canvas and frame, and the picture made of them; a WebP's canvas, and what lies over it)
+static size_t anim_needs(int w, int h) { return (size_t)w * h * 8; }
+static void anim_close(Anim *a) { if (a->gif) gd_close_gif(a->gif); lv_webpa_close(a->webp); free(a->rgb); memset(a, 0, sizeof *a); }
+static int anim_open(Anim *a, const uint8_t *b, size_t n) { // (b: the caller's, for as long as it's open; a stays where it is)
+  memset(a, 0, sizeof *a);
+  if (!anim_size(b, n, &a->w, &a->h) || a->w > 4096 || a->h > 4096) return 0;
+  if (memcmp(b, "GIF8", 4)) a->webp = lv_webpa_open(b, n);
+  else {
+    a->mem.b = b; a->mem.n = n;
+    if ((a->gif = gd_open_gif((const char *)&a->mem))) { a->w = a->gif->width; a->h = a->gif->height; a->rgb = malloc((size_t)a->w * a->h * 3 + 16); }
+  }
+  if (a->webp || (a->gif && a->rgb)) return 1;
+  anim_close(a);
+  return 0;
+}
+// 1: the next one; 0: there's none after the last; -1: it can't be read
+static int anim_next(Anim *a) {
+  if (a->webp) { const int r = lv_webpa_next(a->webp); a->ms = r > 0 ? r : 0; return r > 0 ? 1 : r; }
+  const int r = gd_get_frame(a->gif), cs = a->gif->gce.delay;
+  a->ms = cs < 2 ? 100 : cs * 10; // (a delay of 0 or 1 hundredths is shown as browsers do, a tenth of a second)
+  return r;
+}
+static void anim_again(Anim *a) { if (a->webp) lv_webpa_rewind(a->webp); else gd_rewind(a->gif); }
+// (its pixels, *each bytes for one: 3, or 4. A GIF's are made here)
+static const uint8_t *anim_px(Anim *a, int *each) {
+  *each = a->webp ? 4 : 3;
+  if (a->webp) return lv_webpa_px(a->webp);
+  gd_render_frame(a->gif, a->rgb);
+  return a->rgb;
+}
+
 // A GIF's file from the card, whole, as long as *now is what it was. NULL: it isn't, it can't be read, or it's too big
 static uint8_t *gif_bytes(const char *path, const uint8_t *key, size_t *n, const volatile int *now, int is) {
   LvFile f;
@@ -107,10 +142,8 @@ static uint8_t *gif_bytes(const char *path, const uint8_t *key, size_t *n, const
 // ----- the player -----
 typedef struct {
   uint8_t *bytes;
-  GdMem mem;
-  gd_GIF *gif;
+  Anim a;
   vita2d_texture *tex[3];
-  uint8_t *rgb;
   volatile int run, front, frames; // (front: the texture to show, -1 none yet)
   volatile int hold, over;         // (it stands still; its thread's through)
   int w, h;   // (the GIF's own size)
@@ -125,29 +158,29 @@ static void *gif_main(void *arg) {
   int back = 0, any = 0;
   while (g->run) {
     if (g->hold) { sceKernelDelayThread(16000); continue; }
-    int r = gd_get_frame(g->gif);
-    if (r == 0) { if (!any) break; gd_rewind(g->gif); continue; } // (the end: round again)
+    int r = anim_next(&g->a), each;
+    // (the end: round again. One that breaks off, or can't be read from somewhere on: as much of it as there is)
+    if (r == 0 || (r < 0 && any > 1 && g->a.webp)) { if (!any) break; any = 0; anim_again(&g->a); continue; }
     if (r < 0) break;
-    any = 1;
-    gd_render_frame(g->gif, g->rgb);
+    any++;
+    const uint8_t *px = anim_px(&g->a, &each);
     vita2d_texture *t = g->tex[back];
     uint8_t *d = vita2d_texture_get_datap(t);
     unsigned stride = vita2d_texture_get_stride(t);
     if (g->tw == g->w && g->th_ == g->h) {
       for (int y = 0; y < g->h; y++) {
-        const uint8_t *s = g->rgb + (size_t)y * g->w * 3;
+        const uint8_t *s = px + (size_t)y * g->w * each;
         uint8_t *o = d + (size_t)y * stride;
+        if (each == 4) { memcpy(o, s, (size_t)g->w * 4); continue; }
         for (int x = 0; x < g->w; x++) { o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255; o += 4; s += 3; }
       }
     } else { // (a big one: shrunk, nearest pixel: fast, and the screen shows it smaller anyway)
       for (int y = 0; y < g->th_; y++) {
-        const uint8_t *row = g->rgb + (size_t)(y * g->h / g->th_) * g->w * 3;
+        const uint8_t *row = px + (size_t)(y * g->h / g->th_) * g->w * each;
         uint8_t *o = d + (size_t)y * stride;
-        for (int x = 0; x < g->tw; x++) { const uint8_t *s = row + (size_t)(x * g->w / g->tw) * 3; o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255; o += 4; }
+        for (int x = 0; x < g->tw; x++) { const uint8_t *s = row + (size_t)(x * g->w / g->tw) * each; o[0] = s[0]; o[1] = s[1]; o[2] = s[2]; o[3] = 255; o += 4; }
       }
     }
-    // (its own pace: a delay of 0 or 1 hundredths is shown as browsers do, a tenth of a second)
-    int cs = g->gif->gce.delay;
     uint64_t now = sceKernelGetProcessTimeWide();
     // (asleep in short naps: closing waits for this thread, and a frame held for seconds kept the
     //  screen from answering that long)
@@ -156,24 +189,21 @@ static void *gif_main(void *arg) {
     flag_set(g->front, back);
     g->frames++;
     back = (back + 1) % 3;
-    due += (uint64_t)(cs < 2 ? 10 : cs) * 10000;
+    due += (uint64_t)g->a.ms * 1000; // (its own pace)
   }
   flag_set(g->over, 1);
   return NULL;
 }
-// The GIF in bytes, which it keeps (or frees), made ready by a thread: all but its textures. NULL when it isn't one, or is
+// The GIF (or the WebP that moves) in bytes, which it keeps (or frees), made ready by a thread: all but its textures. NULL when it isn't one, or is
 // too big for the Vita to animate
 static GifPlay *gif_play_ready(uint8_t *bytes, size_t n) {
   int w = 0, h = 0;
   GifPlay *g = NULL;
-  // (gifdec's canvas and frame, and the copy here: about 7 bytes a pixel. A big one on
-  //  a full heap is shown still rather than leaving nothing for the rest)
-  if (gif_size(bytes, n, &w, &h) && w <= 4096 && h <= 4096 && heap_room((size_t)w * h * 8 + (8u << 20)) && (g = calloc(1, sizeof *g)) && (g->rgb = malloc((size_t)w * h * 3 + 16))) {
-    g->mem.b = g->bytes = bytes; g->mem.n = n;
-    g->gif = gd_open_gif((const char *)&g->mem);
-  }
-  if (!g || !g->gif) { LOG("gif: %dx%d, not to be animated\n", w, h); if (g) free(g->rgb); free(g); free(bytes); return NULL; }
-  g->w = g->gif->width; g->h = g->gif->height;
+  // (a big one on a full heap is shown still rather than leaving nothing for the rest)
+  const int ok = anim_size(bytes, n, &w, &h) && heap_room(anim_needs(w, h) + (8u << 20)) && (g = calloc(1, sizeof *g)) && anim_open(&g->a, bytes, n);
+  if (!ok) { if (w) LOG("gif: %dx%d, not to be animated\n", w, h); free(g); free(bytes); return NULL; }
+  g->bytes = bytes;
+  g->w = g->a.w; g->h = g->a.h;
   const int big = g->w > g->h ? g->w : g->h;
   const float sc = big > 1024 ? 1024.0f / big : 1;
   g->tw = (int)(g->w * sc); g->th_ = (int)(g->h * sc);
@@ -184,9 +214,9 @@ static GifPlay *gif_play_ready(uint8_t *bytes, size_t n) {
 static void gif_free(GifPlay *g) {
   if (!g) return;
   if (g->th_on) pthread_join(g->th, NULL);
-  gd_close_gif(g->gif);
+  anim_close(&g->a);
   for (int k = 0; k < 3; k++) if (g->tex[k]) free_later(g->tex[k]);
-  free(g->bytes); free(g->rgb); free(g);
+  free(g->bytes); free(g);
 }
 // ... and begun, by the drawing thread. NULL: there's no room for it (it's let go of)
 static GifPlay *gif_play_go(GifPlay *g) {

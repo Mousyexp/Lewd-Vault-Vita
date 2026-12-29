@@ -896,14 +896,22 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   curl_easy_reset(c); // (the connections themselves stay open)
   curl_easy_setopt(c, CURLOPT_PRIVATE, a);
   // (a search that's sent, not asked for by its address: the JSON comes with it, "...#lv-json:{...}". Only what's before that is the address)
-  const char *const with = strstr(url, "#lv-json:");
-  if (with) {
+  // (or as much of a file as its beginning: "...#lv-part:131072". Enough of a GIF for its first picture)
+  // (or a form's fields: "...#lv-form:a=b&c=d")
+  const char *const json = strstr(url, "#lv-json:"), *const with = json ? json : strstr(url, "#lv-form:"), *const part = with ? NULL : strstr(url, "#lv-part:");
+  if (part) {
+    char at[1200], much[24];
+    snprintf(at, sizeof at, "%.*s", (int)(part - url), url);
+    snprintf(much, sizeof much, "0-%ld", atol(part + 9) - 1);
+    curl_easy_setopt(c, CURLOPT_URL, at);
+    if (!s->total && !s->flow && !s->from) curl_easy_setopt(c, CURLOPT_RANGE, much);
+  } else if (with) {
     char at[600];
     snprintf(at, sizeof at, "%.*s", (int)(with - url), url);
     curl_easy_setopt(c, CURLOPT_URL, at);
     if (!rq) {
       curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, with + 9);
-      a->hl = curl_slist_append(a->hl, "Content-Type: application/json");
+      if (json) a->hl = curl_slist_append(a->hl, "Content-Type: application/json"); // (a form is what curl says it is by itself)
     }
   } else curl_easy_setopt(c, CURLOPT_URL, url);
   if (!rq) { char say[sizeof bearer.say]; if (bearer_to(url, say, sizeof say)) a->hl = curl_slist_append(a->hl, say); }
@@ -1078,6 +1086,7 @@ static int ask_end(Ask *a) {
     lane_note(a->l, a->url);
     if (curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &went) == CURLE_OK && went && host_of(went) != host_of(a->url)) lane_note(a->l, went);
     if (status >= 400) snprintf(a->why, sizeof a->why, "The site answered %ld", status);
+    if (status == 206 && !s->total && !s->flow && strstr(a->url, "#lv-part:")) return 200; // (that part is all that was wanted)
     return (int)status;
   }
   if (s->too_big) snprintf(a->why, sizeof a->why, "Too big for the Vita");

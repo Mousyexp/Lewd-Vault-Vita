@@ -45,10 +45,11 @@ build gif && "$out-gif" tests/gif
 if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include <webp/encode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
   # (the libraries' own complaints about the broken copies, thousands of lines, aren't shown)
   build image src/media/image.c src/media/resize.c -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
+  build webpanim src/media/webpanim.c -lwebp && "$out-webpanim" tests/webp
   # (a comic's pages: which are fetched and made first, on a made-up site and card where everything goes wrong)
   build pages -std=gnu11 -Wno-clobbered -Wno-format-truncation src/media/image.c src/media/resize.c src/core/manga.c src/core/json.c -lpng -ljpeg -lwebp -lpthread && "$out-pages"
 else
-  echo "image, pages: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
+  echo "image, webpanim, pages: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi
 # (which picture of a video is for which refresh of the screen)
 build pace && "$out-pace"

@@ -67,6 +67,8 @@ const SITES = {
   hardcoregify: ['#d08bff', '#54209a', 'HG'],
   hentaigifz: ['#7fe8b0', '#17694a', 'GZ'],
   whentai: ['#ffb0a0', '#a5341f', 'W'],
+  hentaigif: ['#ff9fc0', '#b01e4e', 'HG'],
+  porngifs: ['#ff6a5a', '#3a0d10', 'PG'],
   hentaimama: ['#ffb3c7', '#b0204e', 'MA'],
   hentaisea: ['#7fe7f0', '#0f5f8a', 'HS'],
   animesex: ['#ffb199', '#b8325a', 'AS'],

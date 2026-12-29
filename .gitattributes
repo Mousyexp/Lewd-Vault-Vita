@@ -13,3 +13,4 @@ tests/fixtures/** -text
 # (the GIF and picture decoder tests: saved files and the pixels they decode to, byte for byte)
 tests/gif/** binary
 tests/image/** binary
+tests/webp/** binary

@@ -213,7 +213,7 @@ static int lib_pass(int i) {
   const LvHot *h = &vault.hot[i]; // (all there is to read for most of them: the item itself only when a filter needs it)
   if (cfg.lmode == 3) {} // (Comics: pages are pictures whatever the type filter says)
   else if (cfg.kind == 1 && h->kind != LV_IMAGE) return 0;
-  if (cfg.kind == 2 && h->kind != LV_GIF) return 0;
+  if (cfg.kind == 2 && h->kind != LV_GIF && !is_gif(&vault.items[i])) return 0;
   if (cfg.kind == 3 && h->kind != LV_VIDEO) return 0;
   const LvItem *it = &vault.items[i];
   if (lf.nsfw_max && h->nsfw > lf.nsfw_max) return 0;

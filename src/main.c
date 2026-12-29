@@ -51,6 +51,7 @@
 #include FT_MODULE_H
 
 #include "media/image.h"
+#include "media/webpanim.h"
 #include "media/resize.h"
 #include "media/cut.h"
 #include "media/blocks.h"

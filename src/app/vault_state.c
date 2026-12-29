@@ -121,7 +121,16 @@ static int lib_books(void);
 static int book_shelf, book_inside; // (library_tools.c: the Comics mode's shelf of books, or one book's pages)
 
 static int is_video(const LvItem *it) { return !strcmp(it->kind, "video"); }
-static int is_gif(const LvItem *it) { return !strcmp(it->kind, "gif"); }
+// (one of these words in a list of tags, whatever they're parted by)
+static int tagged(const char *tags, const char *w) {
+  const size_t n = strlen(w);
+  for (const char *p = tags ? strstr(tags, w) : NULL; p; p = strstr(p + 1, w))
+    if ((p == tags || !(isalnum((unsigned char)p[-1]) || strchr("_-(:", p[-1]))) && !(isalnum((unsigned char)p[n]) || (p[n] && strchr("_-):", p[n])))) return 1;
+  return 0;
+}
+static int ends_webp(const char *file) { const size_t n = file ? strlen(file) : 0; return n > 5 && !strcasecmp(file + n - 5, ".webp"); }
+// (a WebP that moves is a picture in the vault, as the PC shows it, with the tag that says so: played as a GIF is)
+static int is_gif(const LvItem *it) { return !strcmp(it->kind, "gif") || (it->kind[0] == 'i' && ends_webp(it->file) && tagged(it->tags, "animated")); }
 static unsigned rnd_state = 12345;
 static unsigned rnd(void) { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5; return rnd_state; }
 
