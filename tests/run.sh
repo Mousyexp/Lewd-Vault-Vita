@@ -27,7 +27,7 @@ build booru src/core/booru.c src/core/json.c && "$out-booru"
 build manga src/core/manga.c src/core/json.c && "$out-manga"
 build discover src/core/discover.c src/core/json.c && "$out-discover"
 build conv src/core/conv.c src/core/json.c && "$out-conv"
-# (a torrent by way of TorBox or Real-Debrid, both made up)
+# (a torrent by way of each of the five Debrid services, all made up, and which torrents are wanted)
 build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/logos.c src/core/json.c -lpthread && "$out-debrid"
 build shows -D_GNU_SOURCE src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c && "$out-shows"
 # (a show's own logo: where one's to be had, and what the pages that have one name)

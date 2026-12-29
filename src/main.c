@@ -387,13 +387,20 @@ int main(void) {
       }
       if (warmed < COUNT(WARM) && frame_no < splash_until && frame_no > 2)
         face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, LETTERS), warmed++;
-      // (and the headings' of pages not opened yet, two letters a frame while nothing's being done: a page's first frame drew them all)
-      static const short LATER[] = {FACED(TITLE, 17), FACED(TITLE, 24), FACED(TITLE, 16), FACED(TITLE, 26)};
-      static unsigned letter;
-      for (int n = 0; n < 2 && letter < COUNT(LATER) * (sizeof LETTERS - 1) && frame_no >= splash_until && still_frames > 30; n++, letter++) {
-        const short of = LATER[letter / (sizeof LETTERS - 1)];
-        const char one[2] = {LETTERS[letter % (sizeof LETTERS - 1)], 0};
-        face_w_raw(of / 1000, of % 1000, one);
+      // (and the headings' of pages not opened yet, their titles' as they grow, and what isn't a letter in a line of text, two a
+      //  frame while nothing's being done: a page's first frame drew them all)
+      static const char SIGNS[] = "\u00b7\u2026\u203a\u2605\u2713\u2019\u201c\u201d\u2013\u2014\u2665\u00d7\u00e9", GROWN[] = "EpisodesComicsJAVBrowser";
+      static const struct { short of; const char *l; } LATER[] = {{FACED(TITLE, 17), LETTERS}, {FACED(TITLE, 18), LETTERS}, {FACED(TITLE, 20), LETTERS}, {30, GROWN}, {31, GROWN}, {32, GROWN}, {33, GROWN}, {34, GROWN},
+        {13, SIGNS}, {14, SIGNS}, {15, SIGNS}, {16, SIGNS}, {17, SIGNS}, {18, SIGNS}, {12, SIGNS}, {FACED(TITLE, 24), LETTERS}, {FACED(TITLE, 16), LETTERS}, {FACED(TITLE, 26), LETTERS}, {FACED(TITLE, 19), LETTERS}, {FACED(TITLE, 14), LETTERS}};
+      static unsigned later, letter; // (which of those, and how far into its letters)
+      for (int n = 0; n < 2 && later < COUNT(LATER) && frame_no >= splash_until && still_frames > 30; n++) {
+        const unsigned char *at = (const unsigned char *)LATER[later].l + letter;
+        const int l = *at < 0x80 ? 1 : *at < 0xE0 ? 2 : 3;
+        char one[4] = "";
+        memcpy(one, at, (size_t)l);
+        face_w_raw(LATER[later].of / 1000, LATER[later].of % 1000, one);
+        letter += (unsigned)l;
+        if (!LATER[later].l[letter]) { later++; letter = 0; }
       }
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)

@@ -1382,6 +1382,7 @@ static void cm_resume(int w) {
   cm_into();
 }
 static void cm_open(int k, int play, int off) {
+  PN0();
   const LvCatShow *tile = k >= 0 ? &cat_.l[k] : NULL;
   int from = -1;
   if (tile && tile->src > 0 && mg_chapters(tile->src - 1) && cm_reading(tile->slug) < 0) { // (a site's series that the catalogue has by the same name: its page, with that site asked first)
@@ -1420,7 +1421,9 @@ static void cm_open(int k, int play, int off) {
     if (ep_from_at == drawn_no) { book_fly(ep_from, 0); book_soft = ep_from_soft; }
     return;
   }
+  PN("a comic opened: which");
   cb_from(k, s ? NULL : &prog[w]);
+  PN("a comic opened: what it is");
   if (from >= 0) {
     cb.want = from; cb_key = slug_key(tile->slug); // (its cover flies out of that tile, and back to it)
     memset(&cb_there, 0, sizeof cb_there);
@@ -1429,8 +1432,10 @@ static void cm_open(int k, int play, int off) {
   if (k >= 0 && cat_never(k)) { cb_on = 0; cb_key = 0; sfx_nope(); say("This comic isn't shown"); return; }
   snprintf(b.id, sizeof b.id, "%s", cb.slug); snprintf(b.title, sizeof b.title, "%s", cb.title); cb_cover(b.cover, sizeof b.cover);
   if (!cm_alone(nes && es_msrc(es_ord[0]) >= 0 ? es_msrc(es_ord[0]) : MS_MANGADEX, &b)) { cb_on = 0; return; }
+  PN("a comic opened: its book");
   sfx(SFX_SELECT);
   mg_book_begin(0);
+  PN("a comic opened: begun");
   mg_book_back = S_COMICS;
   cb.play = play; cb.off = off;
   if (ep_from_at == drawn_no) { book_fly(ep_from, 0); book_soft = ep_from_soft; }

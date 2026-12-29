@@ -451,7 +451,15 @@ static void free_due(int all) {
   pthread_mutex_lock(&fmx);
   int kept = 0;
   for (int k = 0; k < npending; k++) {
-    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) tex_gone(pending_free[k]);
+    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) {
+#ifdef LV_DEBUG
+      const uint64_t was = sceKernelGetProcessTimeWide(); const unsigned tw = vita2d_texture_get_width(pending_free[k]), th = vita2d_texture_get_height(pending_free[k]);
+#endif
+      tex_gone(pending_free[k]);
+#ifdef LV_DEBUG
+      if (sceKernelGetProcessTimeWide() - was > 2000) LOG("pn   given back %ux%u %.1fms\n", tw, th, (sceKernelGetProcessTimeWide() - was) / 1000.0);
+#endif
+    }
     else { pending_free[kept] = pending_free[k]; pending_at[kept++] = pending_at[k]; }
   }
   npending = kept;

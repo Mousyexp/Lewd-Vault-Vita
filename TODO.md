@@ -19,7 +19,7 @@ Commits since `main`, oldest first:
 3. Episodes: wide pictures fetched beforehand, sharp banners, upright cards in the sections, line icons, the window for Play.
 4. Six more sources, their speed measured, the fastest first; sources that don't answer go to the end, still on.
 5. Comics: the next source by itself in the reader, tall strips cut, page edges, no sounds while reading.
-6. Debrid: torrents by the user's own TorBox or Real-Debrid key.
+6. Debrid: torrents by the user's own account's key (five services by now: 10).
 7. The Vita's buttons drawn as they are in every hint; Check speed and the sites added by hand put right.
 8. Episodes' sources reviewed and measured: Hentai Moon's episodes numbered right, pages that check the browser said to be
    that, four searches a source at most, speed weighed by how much a source has, HentaiOcean on at first.
@@ -84,13 +84,16 @@ Commits since `main`, oldest first:
     lettered for it in one of 14 faces by its genres, in its banner's colour (`src/media/letter.c`); it moves on every 6 s instead of 9, one picture sliding over the other, and follows a finger. The banner or card pressed becomes the page of the
     show, a row's still the player's picture, a cover the comic's page, and back. Hearts burst, a plus and a save's arrow turn into a tick, switches write one (`src/app/spark.c`). For a finger only: a light on the card held, cards that
     lean apart as a row is drawn past its end, a glow at that end, the banner stretching as the page is drawn down.
+32. Settings › Debrid and Settings › TMDB key (`20627d9` and after). Debrid's window has five services, each with its own key, and what's wanted of the torrents (`lv_torrent_wish`); a TMDB key gives more shows their real logo
+    (`src/core/tmdb.c`). And 60 fps after 31: the memory of small pictures, banners and logos is taken once, before it's needed (`lots` in `src/app/base.c`, `src/media/pieces.h`), headings' letters are drawn beforehand, nothing's
+    given back only to be taken again. Nothing looks different. The test kit's log now says what each part of a frame costs (`parts`), what the GPU is given (`gpu`) and which letters are drawn late.
 
 ## To do, in this order
 
 ### 1. Debrid: done but for a real account
-- [ ] Tested only against made-up services and the real torrent list: the key's check, its refusal, an account without a
+- [ ] All five services tested only against made-up ones, and the real torrent list: the key's check, its refusal, an account without a
       paid plan, a torrent that's there and one that has to be fetched first. Tell the owner, and ask them to try it with
-      their own key.
+      their own key. The same for the TMDB key.
 
 ### 2. Tests: `sh tests/run.sh` passes, all parts
 - [x] Played through in the emulator (offline): both ways an older version's sites can be numbered, the Library with its
@@ -113,7 +116,7 @@ Commits since `main`, oldest first:
 
 ## What to tell the owner
 
-- **Logos:** there's no open source of them that the app may use without a key: fanart.tv checks the browser, TMDB's rules and robots.txt keep programs without a key out. In the app: 19 shows (and the comics they come from) looked up one by one, new shows whose
+- **Logos:** there's no open source of them that the app may use without a key: fanart.tv checks the browser, TMDB's rules and robots.txt keep programs without a key out (with the owner's own TMDB key in Settings the app asks there too: 32). In the app: 19 shows (and the comics they come from) looked up one by one, new shows whose
   own website shows its logo (AnimeFesta's), and comics on Manta and Tappytoon (33 of 395 popular ones). All the others get lettering made for them. With a TMDB key of the owner's own, more could come from there: offered.
 - **How long a real Vita's decoders take can't be known here**: Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 - **The app standing still after a ten-second skip** couldn't be made to happen here: what could have held the drawing up was taken out of its way. Ask whether it still does.

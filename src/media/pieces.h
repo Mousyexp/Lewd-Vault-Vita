@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define PIECE_PAGE 4096u
-#define PIECES_MOST 1024
+#define PIECES_MOST 1536
 #define PIECE_RUN 254 // (the longest run, in pages)
 typedef struct { int pages, held; unsigned char len[PIECES_MOST]; } Pieces; // (len: how long the run is that begins there; 0: free. Within a run it isn't looked at)
 

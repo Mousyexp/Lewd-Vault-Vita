@@ -233,7 +233,7 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
 // video memory are taken once, before the first frame, and they're cut from those (media/pieces.h)
 enum { LOT_MAIN, LOT_VIDEO, LOTS };
 #define LOT_TEX (512u << 10) // (the largest that's cut from the video memory's)
-static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 2u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 4u << 20}};
+static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 5u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6u << 20}}; // (every site's icon and fourteen names on a page; fourteen names on a banner, and what else is that large)
 static struct { Pieces p; uint8_t *mem; SceUID uid; unsigned no; } lots[LOTS]; // (no: when there was no room for it)
 static pthread_mutex_t lot_mx = PTHREAD_MUTEX_INITIALIZER;
 static unsigned lot_now(void) { return (unsigned)(sceKernelGetProcessTimeWide() >> 20) + 1; } // (about a second)

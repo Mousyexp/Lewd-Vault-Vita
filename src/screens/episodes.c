@@ -766,7 +766,7 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
 }
 static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
 // (a banner's memory, kept for the next one, whatever size that comes in: taking a megabyte and a half anew each time was a frame missed)
-enum { EP_BANNERS = 6, EP_LOGOS = 14 }; // (three a page: Episodes' and Comics'. And how many logos are kept)
+enum { EP_BANNERS = 8, EP_LOGOS = 14 }; // (three a page, Episodes' and Comics', and a show's own as it's opened and closed. And how many logos are kept)
 static vita2d_texture *ep_big[EP_BANNERS]; // (those pieces, each as large as the widest banner)
 static struct { vita2d_texture *t; unsigned at; } ep_spare[EP_BANNERS]; // (and the ones nothing's in)
 static int is_banner(const vita2d_texture *t) { for (int k = 0; t && k < EP_BANNERS; k++) if (ep_big[k] == t) return 1; return 0; }
@@ -2100,6 +2100,7 @@ static void sp_begin(int e, int off, int from) { // (all its episodes that were 
   free(w);
 }
 static void sp_open(int k, const Watch *w, int play, int off) { // (a show of the catalogue's, or, k < 0, one it hasn't any more)
+  PN0();
   memset(&sp, 0, sizeof sp);
   sp.on = 1; sp.k = k; sp.busy = -1; sp.news = -1; sp.play = play; sp.off = off; sp.at = sp.sel_at = now_at();
   const LvCatShow *s = k >= 0 ? &cat_.l[k] : NULL;
@@ -2117,7 +2118,9 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   if (sp.jav) { snprintf(sp.alt, sizeof sp.alt, "%s", sp.slug); if (s && s->story) snprintf(sp.story, sizeof sp.story, "%s", s->story); lv_utf8_whole(sp.story); } // (its slug is what the sources are asked by: ef_ask)
   if (ef_ahead && ef_ahead != sp.key) ef_drop();
   ef_ahead = 0;
+  PN("a show opened: what it is");
   free(sp_had); sp_had = lv_stills_show(stills_kept(), sp.slug);
+  PN("a show opened: its stills");
   const Watch *at = sp_watch();
   sp.sel = (play ? play : at ? at->ep : 1) - 1;
   if (sp.sel >= sp.n) sp.sel = sp.n - 1;
@@ -2131,6 +2134,7 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   if (ep_zone == EZ_HERO && !play && !off) { if (ep_spot[0].key == sp.key && drawn_no - ep_spot[0].at <= 1 && ep_y < 200) ep_flight.kind = SPOT_HERO; }
   else for (int i = SPOT_CARD; i <= SPOT_TALL; i++) if (ep_spot[i - 1].key == sp.key && drawn_no - ep_spot[i - 1].at <= 1) ep_flight.kind = i;
   ep_flight.key = sp.key; ep_flight.on = ep_flight.kind != SPOT_NO;
+  PN("a show opened");
   lv_net_warm();
   sfx(SFX_OPEN);
 }
@@ -3099,6 +3103,7 @@ static void ep_ask_words(void) { sfx(SFX_OPEN); ime_start(25, cp->comics ? "Sear
 static int ep_header(float at) { // (1: the page has changed)
   const float hy = -72 * chrome_hide, hu = wfly.phase == FLY_HOME && !sp.on ? cv_out2(run(wfly.at, 16)) : 1; // (back from the full view: it comes in again)
   if (chrome_hide >= 1) return 0;
+  PN0();
   GROUP(0, hy - 30 * (1 - hu), 1, 0, 0, hu);
   const float gk = cv_01((at - 20) / 80.0f);
   if (gk > 0) { vita2d_draw_rectangle(0, 0, W, 64, RGBA(16, 12, 18, (int)(228 * gk))); vita2d_draw_rectangle(0, 64, W, 1, with_alpha(TEXT, (int)(24 * gk))); }
@@ -3108,7 +3113,9 @@ static int ep_header(float at) { // (1: the page has changed)
     while (ts > 20 && text_w(ts, name) > KINDS_X - 34) ts--;
     page_title_ts(18, 41, ts, name, cp->comics ? 3 : 2, -1, 0, 255);
   }
+  PN("page: its name");
   kind_buttons(KINDS_X, 10, cp->comics ? 3 : 2);
+  PN("page: kinds");
   if (screen != ep_screen()) return 1;
   const int bx = W - 16 - 46, sx = bx - 54;
   { // (the main source: its logo, small; the window with all of them behind it)
@@ -3409,10 +3416,13 @@ static void draw_cat_page(void) {
       if (ep_ring.on && !ep_free && !(page_behind && epl && epl->from == 3 && wfly.phase == FLY_OUT)) focus_ring_round(ep_ring.x, ep_ring.y, ep_ring.w, ep_ring.h, ep_ring.r);
     }
     if (screen != me) { in = keep; ring_off = 0; return; }
+    PN("page: what's missing, the ring");
     { const float hi_ = ep_height(); if (ep_free && ep_y > hi_) edge_light(ep_y - hi_, 0, 0, W, H - BAR * (1 - chrome_hide), 1); }
     if (cp->comics) book_fly_draw(); // (a cover on its way home from its comic's page)
     else if (!sp.on) web_fly_draw(); // (a picture on its way home from the full view: under the bars)
+    PN("page: flights");
     if (ep_header(at)) { in = keep; ring_off = 0; return; }
+    PN("page: heading");
     draw_bar();
     PN("page: bars");
     if (under) { in = keep; ring_off = 0; }
@@ -3425,12 +3435,14 @@ static void draw_cat_page(void) {
     if (sp.on) sp_step();
     if (screen == S_VIDEOS && !hid) { draw_show(u); web_fly_draw(); }
     if (covered) { in = keep; ring_off = 0; }
+    PN("page: a show's");
   }
   if (!page_behind && screen == me) {
     if (ep_window()) ep_win_up = drawn_no;
     if (debrid_shown()) draw_debrid(); else if (sp.quick) draw_ep_quick(); else if (es_on) draw_ep_sources(); else if (ec_on) draw_ep_cats(); else if (ew_on && show) draw_ep_where(); else if (eq_on) draw_ep_menu();
     else if (!show && !ep_do.what && u <= 0) ep_keys();
-    if (ep_do.what && screen == me) ep_run();
+    PN("page: a window, its keys");
+    if (ep_do.what && screen == me) { ep_run(); PN("page: what was pressed"); }
   }
   if (!show) ew_on = 0;
   PN("page: windows, keys");

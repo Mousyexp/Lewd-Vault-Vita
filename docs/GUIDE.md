@@ -382,7 +382,7 @@ nothing else, it says so. Of Hentai Moon's videos 194 were listened to: the two 
 little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
 (`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and
 stand beside each one's speed). Those that are off stay off. Debrid with a key takes part: its speed is that of a file the service has for trying
-it (`lv_debrid_sample`), so nothing goes into the account; Real-Debrid doesn't say what it has ready, so its share counts half. **Keep the best first** has it done
+it (`lv_debrid_sample`), so nothing goes into the account; only TorBox and Real-Debrid have one, the others count as middling. Real-Debrid, AllDebrid and Debrid-Link don't say what they have ready, so their share counts half. **Keep the best first** has it done
 by itself once a week; one moved by hand, or a main one chosen by hand, switches that off. **Check speed** measures them all again (`src/screens/ep_sources.c`). One that didn't answer is asked
 again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
 Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. **Hentai.yoga** (`BK_HYOGA`: a card of its search page for each episode, its MP4 beside its picture; that page shows eight at most, so a longer show's come off the show's own page) and
@@ -404,14 +404,18 @@ wherever it stands among the episodes' sources. What was read is kept in `jav_db
 Settings › Subtitles switch them. An episode saved for offline has them kept with it on this Vita (not in the vault, and not in Untraceable).
 
 **Debrid** finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
-**TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
+**TorBox**, **Real-Debrid**, **AllDebrid**, **Premiumize** or **Debrid-Link** account: the Vita sends the torrent's address to the service, which fetches it and gives a
 link to the video. **It needs that account's API key, and without one it isn't used at all**: its row has one amber
 button, **Add key**, where the others have their switch, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
-`src/screens/episodes.c`). The **Debrid** button in the episode sources' window opens its own (`src/screens/debrid_ui.c`), and so does ✕ on its row (□ once there's a key); it has episodes only, so the comic sources' window has no such button. The key is typed there or sent from a phone
-(the Wi-Fi transfer page, its code leading to the right box), looked at by the service (TorBox's `/user/me`, Real-Debrid's `/user`), changed, checked again or
-removed. The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
+`src/screens/episodes.c`). Its window (`src/screens/debrid_ui.c`) opens from **Settings › Debrid**, from the **Debrid** button in the episode sources' window, with ✕ on its row there (□ once there's a key), and from the
+Browser's first window; it has episodes only, so the comic sources' window has no such button. On its left are the five services, each with a key of its own; the chosen one's is used. On its right:
+that one's key (typed there or sent from a phone, the Wi-Fi transfer page's code leading to the right box; looked at by the service, changed, checked again or removed) and what's wanted of the torrents
+(`lv_torrent_wish` in `src/core/booru.c`): **What's taken first** (best for the Vita, quality then seeders or size, most seeders, largest, smallest), the **Qualities** left out, the **Largest file** an episode may be,
+the language its **Subtitles** are first wanted in, **uncensored** ones first or only, **HEVC, AV1 and 10-bit** last, never or as any other, **Only what's ready** (what the service would have to fetch isn't shown;
+a service that doesn't say beforehand is asked, and it's passed over and left out of the account again when it hasn't got it), and how long one that isn't ready is waited for. They're in `config.txt` (`debrid=`), and take effect as the window's shut.
+The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
 a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.
-The key is kept on this Vita's card only, with the other sites' keys. What's likely to play well comes first (720p, H.264), and what TorBox has
+The keys are kept on this Vita's card only (`debrid_keys.txt`; the chosen one's also with the other sites' keys, its service before it: `tb:`, `rd:`, `ad:`, `pm:`, `dl:`). What's likely to play well comes first (720p, H.264), and what TorBox or Premiumize has
 ready before the rest; a torrent it would have to fetch first comes after every source that plays at once. Such a one is waited for in the
 player, with how much of it is there, as long as it gets further, and starts by itself. Nothing's put into an
 account for a preview or a speed check (`src/core/debrid.c`). Wherever an episode's said to be by Debrid (its row on the show's page, **Where to watch**,
@@ -439,6 +443,11 @@ It's a thread of its own, so a banner waits for nobody's answer: the first sourc
 kept in `show_pics2.tsv`.
 **The banner over the page takes only pictures drawn to be banners** (`show_proper`, `cat_proper`): AniList's, or that of what the show goes on from or was made of (about 3 of 10 popular ones have one). No still, no
 poster: a section where nobody has one shows popular shows that do, and while AniList is being asked its place is held. Posters are left for when AniList can't be reached, or is off in Settings. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
+
+**TMDB key** (Settings, `src/screens/tmdb_ui.c`): with the user's own free key for The Movie Database, a show whose logo isn't known otherwise has it looked up there (`src/core/tmdb.c`, asked for by the picture threads:
+`tmdb_next` in `src/app/netpics.c`). It's searched for by its first two names; taken is only what's animated, has exactly one of its names, is of the same year give or take one, and has no never-shown word in its own names; then its
+logo in English, else without a language, else in Japanese (PNG only). Asked is only about shows the catalogue lets through, and that there's none is kept for a month. The key is in `tmdb_key.txt`, goes to api.themoviedb.org only, and a refused one isn't used again till it's changed.
+Written from what's publicly known of TMDB's API (their site asks not to be read by programs like the one that wrote this), and tried against made-up answers only.
 
 **The banner's title is the show's own logo**, clear round its letters, in place of its name in the app's font (`ep_name` in `src/screens/episodes.c`, `src/core/logos.c`, `src/media/mark.c`). There's no list of
 them that may be read without a key of its own, so they come from three places: 19 that were looked at one by one (`KNOWN`: from the shows' own websites; the comics they were made of have them too), a show's
@@ -1207,7 +1216,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
-| `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account, and whether that account can be used |
+| `core/debrid.c` | TorBox, Real-Debrid, AllDebrid, Premiumize and Debrid-Link: a torrent's video by the user's own account, and whether that account can be used |
+| `core/tmdb.c` | A show's logo looked up at The Movie Database, by the user's own key |
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, what AniList and HentaiMama say of a show, and its pictures from hstream.moe and HentaiMama |
 | `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic; the wide pictures on two sites' front pages |
 | `core/jav.c` | The JAV films: their codes, which there are, what JAV Database says of each, and what's never shown |
@@ -1271,7 +1281,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
-| `tests/logos_test.c`, `tests/letter_test.c` | Where a show's logo is to be had, on made-up pages; made-up logos fitted, posters refused, every face lettering short, long and impossible names, broken files |
+| `tests/logos_test.c`, `tests/tmdb_test.c`, `tests/letter_test.c` | Where a show's logo is to be had, on made-up pages and answers; made-up logos fitted, posters refused, every face lettering short, long and impossible names, broken files |
 | `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c`, `tests/heads_test.c` | The downloads, and the first bytes for the cards, against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
