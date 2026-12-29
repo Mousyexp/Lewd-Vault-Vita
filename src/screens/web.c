@@ -3194,13 +3194,13 @@ static void sites_open(int tab, int from) { // (on the source that's up; from: t
 // ---------- Check sources: each source of a tab asked once; the ones that don't answer go grey, last ----------
 // (kept by name, for the next launch too: ux0:data/LWDV00001/source_status.txt, "<tab>\t<name>\t<0/1>")
 typedef struct { char name[48]; int tab, st; } SrcStat; // st: 1 asking, 2 answers, 3 doesn't
-static SrcStat srcstat[64];
+static SrcStat srcstat[128];
 static int nsrcstat, srcstat_loaded;
 static pthread_mutex_t ssmx = PTHREAD_MUTEX_INITIALIZER;
 static volatile int check_left; // (still to ask)
 static SrcStat *srcstat_of(int tab, const char *name, int make) {
   for (int k = 0; k < nsrcstat; k++) if (srcstat[k].tab == tab && !strcmp(srcstat[k].name, name)) return &srcstat[k];
-  if (!make || nsrcstat >= 64) return NULL;
+  if (!make || nsrcstat >= COUNT(srcstat)) return NULL;
   SrcStat *s = &srcstat[nsrcstat++];
   memset(s, 0, sizeof *s);
   snprintf(s->name, sizeof s->name, "%s", name);
@@ -3413,6 +3413,7 @@ static void draw_sites_sheet(void) {
     SOFT(l.x != want || r.x != want + tw4 - 8);
     glass(l.x, segy + 4, r.x - l.x, segh - 8, 1);
   }
+  if (opened) in.tap = 0; // (the tap that opened it isn't one in it: "Pictures" lies where the button for it does, and was gone to at once, whatever it was opened on)
   for (int p = 0; p < 4; p++) {
     int t = STAB_ORDER[p];
     const float on = on_off(key_of(25, 2, p), t == sites_tab);
@@ -3432,7 +3433,6 @@ static void draw_sites_sheet(void) {
     gloss(xcx, xcy, xr, with_alpha(TEXT, 50));                                     // (light from above)
     icon("xmark", xcx, xcy + 1, TEXT);
   }
-  if (opened) in.tap = 0; // (the tap that opened it isn't one outside it)
   if ((in.tap && (hypotf(in.tap_x - xcx, in.tap_y - xcy) < xr + 8 || in.tap_y > wy + wh || in.tap_x < wx || in.tap_x > wx + ww)) || (in.pressed & SCE_CTRL_CIRCLE)) {
     win_done(26);
     in.tap = 0; in.pressed = 0; sfx(SFX_CLOSE); sites_close(); return;

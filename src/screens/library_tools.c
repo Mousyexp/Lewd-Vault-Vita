@@ -762,6 +762,7 @@ static const char *cat_count_says(int n, char *o, size_t cap) {
 }
 // (the one that's on: the accent's glass, and a check that's dropped onto its corner)
 static void cat_tick(float x, float y, float e) { GROUP(0, 0, cv_back(e), x, y, cv_01(e * 2)); circle(x, y, 10, ACC); icon_sc("check", x, y, 0.62f, TEXT); }
+static int size_for(const char *s, int size, int least, int max_w) { while (size > least && text_w(size, s) > max_w) size--; return size; } // (a name that's a little too long: a little smaller, rather than cut)
 static void draw_cats_sheet(void) {
   static const char *const TOP_ICON[1 + NSMART] = {"all", "eye_off", "heart_fill", "flame", "clip", "newest"};
   static const unsigned TOP_COL[1 + NSMART] = {0, RGBA(124, 132, 248, 255), RGBA(240, 88, 140, 255), RGBA(246, 146, 60, 255), RGBA(62, 188, 200, 255), RGBA(88, 196, 116, 255)};
@@ -794,7 +795,8 @@ static void draw_cats_sheet(void) {
     icon_sc(TOP_ICON[k], cx, cy, 0.86f + 0.08f * big, RGBA(255, 255, 255, 255));
     snprintf(l, sizeof l, "%d", num);
     title_fit(x + 54, y + 36, num ? TEXT : FAINT, 22, l, (int)tw - 62);
-    text_fit(x + 13, y + 66, on ? TEXT : DIM, 13, k ? SMART[k - 1] : tops > 1 ? "Everything" : "All comics", (int)tw - 20);
+    const char *const nm = k ? SMART[k - 1] : tops > 1 ? "Everything" : "All comics";
+    text_fit(x + 13, y + 66, on ? TEXT : DIM, size_for(nm, 13, 11, (int)tw - 20), nm, (int)tw - 20);
     if (on) cat_tick(x + tw - 15, y + 15, on_off(key_of(72, k, 3), 1));
     if (lsheet_sel == k) ring = (Rect){x, y, tw, CS_TOP};
     if (hit((int)x, (int)y, (int)tw, CS_TOP)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
@@ -836,7 +838,7 @@ static void draw_cats_sheet(void) {
       else { rrect(px, py, pw, pic, 9, SURF); icon("folder", px + pw / 2, py + pic / 2, FAINT); }
       if (i >= 0 && i < vault.n && !t) thumb_ask(i, pw, pic, wanted, &nw, 40);
       const float tx = px + pw + 18, room_w = x + cw - tx - (on ? 32 : 12);
-      text_fit(tx, y + 32, on || cur ? TEXT : with_alpha(TEXT, 225), 17, vault.cats[cs_l[k].cat], (int)room_w);
+      text_fit(tx, y + 32, on || cur ? TEXT : with_alpha(TEXT, 225), size_for(vault.cats[cs_l[k].cat], 17, 14, (int)room_w), vault.cats[cs_l[k].cat], (int)room_w);
       text_fit(tx, y + 52, on ? with_alpha(TEXT, 190) : DIM, 13, cat_count_says(cs_l[k].n, l, sizeof l), (int)room_w);
       if (on) cat_tick(x + cw - 18, y + CS_ROW / 2.0f, on_off(key_of(72, 3, 3), 1));
       if (cur) ring = (Rect){x, y, cw, CS_ROW};
