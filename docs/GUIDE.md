@@ -489,6 +489,8 @@ The banner over the page shows only comics that have one, the trending first. Th
 (`src/media/cut.h`: skin tones, sooner near the top; 0.3 ms on a PC); the banner fades in over it. The catalogue isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
+Should Comics close the app twice in a row as it's opened (within a quarter of a minute), it's opened **plain** the next time: no banner, no logos, nothing read of the last time's rows, no large
+textures kept from page to page; it says so, and how far it got (`cm_net`; `comics_open.txt`). A week later it's opened whole again, once.
 **Featured**, after the trending ones, are the comics Omega Scans and MangaDistrict show on their front pages, with the wide pictures made for that (1080x400 to 3000x1600; `lv_comics_front`): asked twice a day,
 kept in `comics_3.tsv`; at home the banner over the page shows one of them after each trending one. Each opens on its own site.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
@@ -1221,7 +1223,7 @@ by screen. The app itself has none of this.
 
 **The strict kit** (`-DLV_STRICT=ON` too, or `strict` ticked when the workflow's run by hand; `src/core/strict.c`): slower, and it writes down in `log.txt` (`strict: …`), once for each place, what an emulator lets pass and a Vita stops at:
 addresses that aren't aligned, null, or outside their array (the compiler's own checks); textures and corners in memory the GPU hasn't got, or that's taken from it while it may still draw; memory used after it was given back, never filled
-in, or written past its end; threads that have used half their stack. With `ux0:data/LWDV00001/strict.txt` holding `SECONDS ONE_IN LEAST` one in so many of the pieces of memory asked for, of so many bytes or more, isn't given, from that second on.
+in, or written past its end; threads that have used half their stack. Locks that are only tried are refused one time in six, and threads held up before one in twenty they take, so that things happen in other orders than usual. With `ux0:data/LWDV00001/strict.txt` holding `SECONDS ONE_IN LEAST` one in so many of the pieces of memory asked for, of so many bytes or more, isn't given, from that second on.
 
 Crashes: where the app is (the test, its step, the screen) is kept in `testkit_marker.txt` as it
 goes, and the previous run's log is kept as `log-prev.txt`. A run that ended without saying it was put

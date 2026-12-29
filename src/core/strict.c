@@ -222,6 +222,19 @@ PLAIN void *__wrap_realloc(void *q, size_t n) {
   return p;
 }
 
+// ---- a Vita's three cores at work, not a PC's: a lock that's only tried is refused one time in six (the drawing thread goes
+// without what's behind it then), and the other threads are held up for a moment before one in twenty of those they take, so
+// that things happen in other orders than they usually do ----
+extern int sceKernelGetThreadId(void);
+extern int __real_pthread_mutex_lock(void *m);
+static int main_thread; static uint32_t odd_no;
+PLAIN static uint32_t odd(void) { uint32_t x = __atomic_add_fetch(&odd_no, 1, __ATOMIC_RELAXED) * 2654435761u; x ^= x >> 15; return x * 2246822519u >> 8; }
+PLAIN int lv_strict_refuse(void) { return main_thread && odd() % 6 == 0; }
+PLAIN int __wrap_pthread_mutex_lock(void *m) {
+  if (main_thread && sceKernelGetThreadId() != main_thread) { const uint32_t o = odd(); if (o % 20 == 0) sceKernelDelayThread(200 + (o >> 8) % 4000); }
+  return __real_pthread_mutex_lock(m);
+}
+
 // ---- how much of its stack each thread has used: a Vita stops where one runs out ----
 #include <pthread.h>
 #include <psp2/kernel/threadmgr.h>
@@ -263,7 +276,7 @@ PLAIN static void stacks_look(void) { // (one a frame; one that's ending waits u
   stack_look(s);
   __atomic_store_n(&s->on, 1, __ATOMIC_RELEASE);
 }
-PLAIN static void strict_main_stack(void) { stack_mine(1); }
+PLAIN static void strict_main_stack(void) { main_thread = sceKernelGetThreadId(); stack_mine(1); }
 typedef struct { void *(*what)(void *); void *arg; } Begin;
 PLAIN static void *begun(void *u) {
   const Begin b = *(Begin *)u;

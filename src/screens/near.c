@@ -526,7 +526,7 @@ static void nr_choices(int row, float x, float y, float w, const char *const *l,
   rrect_round(x, y, w, h, h / 2, with_alpha(SURF2, 170));
   const float at = follow(key_of(56, 1, row), *on);
   SOFT(fabsf(at - *on) > 0.001f);
-  glass_ex(x + 3 + at * each, y + 3, each - 6, h - 6, 1, 0);
+  glass(x + 3 + at * each, y + 3, each - 6, h - 6, 1);
   for (int k = 0; k < n; k++) {
     nr_mid(x + each * (k + 0.5f), y + 26, !there[k] ? with_alpha(TEXT, 70) : mix_col(DIM, TEXT, on_off(key_of(56, 2 + row, k), k == *on)), 14, l[k], (int)each - 16);
     if (hit((int)(x + k * each), (int)y, (int)each, (int)h)) { nr.row = row; if (there[k]) { *on = k; sfx(SFX_TICK); *acts = 1; } else sfx_nope(); in.tap = 0; }
@@ -671,7 +671,8 @@ static void nr_draw_go(float x, float y, int going) {
     nr_mid(cx, y + 312, TEXT, 14, m, NR_W - 140);
     nr_size(a, bytes); nr_size(c, total > bytes ? total : bytes);
     int o = snprintf(m, sizeof m, total > 0 ? "%d of %d \u00b7 %s of %s" : "%d of %d", k < n ? k + 1 : n, n, a, c);
-    if (nr.rate > 1000 && !away) { o += snprintf(m + o, sizeof m - (size_t)o, " \u00b7 %.1f MB/s", nr.rate / 1e6f); if (total > bytes) { nr_time(b, (float)(total - bytes) / nr.rate); snprintf(m + o, sizeof m - (size_t)o, " \u00b7 %s left", b); } }
+    // (no guess from the first small files: they're mostly waiting for an answer)
+    if (nr.rate > 50000 && !away) { o += snprintf(m + o, sizeof m - (size_t)o, " \u00b7 %.1f MB/s", nr.rate / 1e6f); if (total > bytes && run(nr.stage_at, 360) >= 1) { nr_time(b, (float)(total - bytes) / nr.rate); snprintf(m + o, sizeof m - (size_t)o, " \u00b7 %s left", b); } }
     nr_mid(cx, y + 336, DIM, 13, m, NR_W - 60);
   }
 }

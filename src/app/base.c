@@ -140,7 +140,12 @@ static void pin_to_core(int core) {
 }
 // The drawing thread's way in to what others hold for a moment, frame after frame: one of them may be off the
 // processor just then (the decoders go first), and the screen would wait along. Not now: the next frame, then.
+#ifdef LV_STRICT
+int lv_strict_refuse(void); // (core/strict.c: now and then, as if another thread had it)
+static int lock_now(pthread_mutex_t *m) { return !lv_strict_refuse() && pthread_mutex_trylock(m) == 0; }
+#else
 static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
+#endif
 #ifdef LV_DEBUG
 // (and within one of them, what of it took 2 ms or more: PN0(), then PN("what") after each piece. The drawing thread's alone)
 // (and what each comes to, over the frames of a `perf` line: how long in a frame, on the average and at most)
@@ -235,6 +240,7 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
 enum { LOT_MAIN, LOT_VIDEO, LOTS };
 #define LOT_TEX (512u << 10) // (the largest that's cut from the video memory's)
 static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 5u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6u << 20}}; // (every site's icon and fourteen names on a page; fourteen names on a banner, and what else is that large)
+static int plain_way; // (1: nothing's cut from those nor kept for the next page, each picture has memory of its own from the system: screens/comics.c, cm_net)
 static struct { Pieces p; uint8_t *mem; SceUID uid; unsigned no; } lots[LOTS]; // (no: when there was no room for it)
 static pthread_mutex_t lot_mx = PTHREAD_MUTEX_INITIALIZER;
 static unsigned lot_now(void) { return (unsigned)(sceKernelGetProcessTimeWide() >> 20) + 1; } // (about a second)
@@ -255,7 +261,7 @@ static int lot_make(int k) {
 static vita2d_texture *lot_tex(unsigned w, unsigned h, int clear) { // (NULL: it's not a small one, or there's no room)
   const size_t n = (size_t)((w + 7) & ~7u) * h * 4;
   const int k = n <= SMALL_TEX ? LOT_MAIN : LOT_VIDEO;
-  if (!n || n > LOT_TEX || !lock_now(&lot_mx)) return NULL;
+  if (!n || n > LOT_TEX || plain_way || !lock_now(&lot_mx)) return NULL;
   const int at = lot_make(k) ? pieces_take(&lots[k].p, n) : -1;
   pthread_mutex_unlock(&lot_mx);
   if (at < 0) return NULL;

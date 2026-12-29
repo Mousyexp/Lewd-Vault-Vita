@@ -12,7 +12,7 @@ enum { SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW };
 #define RESERVE_CDRAM (8u << 20)
 #define COUNT(a) (int)(sizeof(a) / sizeof *(a))
 static unsigned frame_no;
-static int cdram = 100 << 20, live, is_lean, video, refuse;
+static int cdram = 100 << 20, live, is_lean, video, refuse, plain_way;
 static unsigned vita2d_texture_get_width(const vita2d_texture *t) { return t->w; }
 static unsigned vita2d_texture_get_height(const vita2d_texture *t) { return t->h; }
 static void *vita2d_texture_get_datap(const vita2d_texture *t) { return t->data; }

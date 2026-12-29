@@ -71,6 +71,10 @@ static CatPage cat_pages[2] = {
   {.f_src = "/episode_sources.txt", .f_hid = "/episode_hidden.txt", .f_fav = "/episode_favs.tsv", .kind = "show:", .es_auto = 1, .es_seen = -1, .es_sites = -1, .ep_stale = 1, .ep_tag = -1, .ep_built = 1, .ep_was_hero = -1, .ep_open = 1, .ep_fresh_list = 1},
   {.comics = 1, .f_src = "/comic_sources.txt", .f_hid = "/comic_hidden.txt", .f_fav = "/comic_favs.tsv", .kind = "comic:", .es_seen = -1, .es_sites = -1, .ep_stale = 1, .ep_tag = -1, .ep_built = 1, .ep_was_hero = -1, .ep_open = 1, .ep_fresh_list = 1},
 }, *cp = cat_pages;
+// (how far Comics got as it was opened; cm_plain: it's opened the plain way: comics.c, cm_net)
+enum { CN_OPEN, CN_KEPT, CN_ROWS, CN_WIDE, CN_NAME, CNS };
+static void cm_step(int got);
+#define cm_plain (cp->comics && plain_way)
 #define es_tab cp->es_tab
 #define nes_tab cp->nes_tab
 #define es_ord cp->es_ord
@@ -1527,7 +1531,7 @@ static void ep_build(void) {
   ep_build_feats();
 }
 static void ep_build_feats(void) {
-  if (!cat_.n) { nep_feat = 0; return; }
+  if (!cat_.n || cm_plain) { nep_feat = ep_feat_more = 0; return; }
   // the banner's: another few each day of the most popular; elsewhere the section's first
   const int cur = ep_hero < nep_feat ? ep_feat[ep_hero] : -1;
   nep_feat = 0; ep_feat_more = 0;
@@ -1662,10 +1666,16 @@ static EPic *ep_cut_of(int k, const char *poster, int size, int ask) {
   return epic(u, size, 2, ask);
 }
 static EPic *ep_wide(int k, const char *poster, int size, int ask) {
+  if (cm_plain) { // (only a poster, for one being read)
+    if (size != EP_CONT || !poster) return NULL;
+    char u[300]; const LvCatShow s = {.poster = poster};
+    ep_poster(&s, EP_POSTER, u, sizeof u);
+    return epic(u, EP_POSTER, 0, ask);
+  }
   const char *b = k >= 0 ? cat_banner(k, size) : NULL;
   EPic *w = b ? epic(b, size, 0, ask) : NULL;
   if (w && w->st == 3 && !cp->comics && show_banner_bad(cat_show(k), b)) { b = cat_banner(k, size); w = b ? epic(b, size, 0, ask) : NULL; } // (it can't be had: the next source's)
-  if (w && w->st == 2) return w;
+  if (w && w->st == 2) { if (cp->comics) cm_step(CN_WIDE); return w; }
   if (w && w->st == 3 && cp->comics && size == EP_HERO && online_now() && nwide_bad < COUNT(wide_bad) && cat_proper(k)) { wide_bad[nwide_bad++] = vbh_hash(b); ep_stale = 1; } // (another one for the carousel)
   if (cp->comics && size != EP_HERO) { // (a comic's: cut out of its cover where it has none, till then where it's long in coming)
     EPic *c = !w || w->st == 3 || (w->since && now_at() - w->since > 30) ? ep_cut_of(k, poster, size, ask) : NULL;
@@ -2523,7 +2533,7 @@ static int sp_head(float u) {
     const Place c = {s->r.x, s->r.y, s->r.w, s->r.h, 0, 1};
     p = place_mix(&c, &p, u);
     r = kind == SPOT_HERO ? 0 : EP_R * (1 - u); a = 1;
-    if (kind == SPOT_HERO) { EPic *h = ep_wide(sp.k, NULL, EP_HERO, 0); from = epic_tex(h); fa = epic_in(h); }
+    if (kind == SPOT_HERO) { EPic *h = ep_wide(sp.k, NULL, EP_HERO, 0); from = epic_tex(h); fa = from ? epic_in(h) : 1; }
     else if (kind == SPOT_TALL) {
       char b[300]; const LvCatShow l = {.poster = sp.poster};
       ep_poster(&l, EP_TALL, b, sizeof b); from = epic_tex(epic(b, EP_TALL, 0, 0));
@@ -3064,7 +3074,7 @@ static const NameAt *ep_name_at(int k, unsigned tint) {
 static Named ep_name(int k, float x, float y, int size, int ask) {
   const unsigned WAIT = size == EP_MARK ? 24 : 50;
   Named o = {1, 0, 0, 0};
-  if (k < 0 || k >= cat_.n || lean()) return o;
+  if (k < 0 || k >= cat_.n || lean() || cm_plain) return o;
   const unsigned key = slug_key(cat_.l[k].slug) & 4095;
   const int h = EP_SIZE[size].h;
   const NameAt *at = ep_name_at(k, 0);
@@ -3083,6 +3093,7 @@ static Named ep_name(int k, float x, float y, int size, int ask) {
   for (int i = 0; i < 3 && o.left > 0; i++) {
     vita2d_texture *t = epic_tex(is[i]);
     if (!t) continue;
+    if (cp->comics) cm_step(CN_NAME);
     const float a = epic_in(is[i]) * (i ? cv_01(show) : 1);
     if (!o.high && a > 0) { o.high = h - EPG_RIM - is[i]->top; o.wide = is[i]->wide - EPG_RIM; o.foreign = !i && foreign; }
     vita2d_draw_texture_tint(t, x - EPG_RIM, y - h + EPG_RIM, RGBA(255, 255, 255, (int)(255 * a * o.left)));

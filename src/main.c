@@ -445,6 +445,7 @@ int main(void) {
     // flight at most), so they're freed without waiting for it
     if (npending) { free_due(0); PT("textures freed"); }
     bigs_look();
+    cm_net_tick();
     gif_reap();
     ink_turn();
     ring_off = 0;

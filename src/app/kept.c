@@ -8,7 +8,7 @@ static Kept kept[] = {
   {"video_sources.txt"}, {"web_sites.txt"}, {"favorites.tsv"}, {"web_resume.tsv"}, {"web_recent.txt"}, {"web_marks.txt"}, {"web_hidden.txt"},
   {"web_keys.txt"}, {"site_prefs.txt"}, {"source_status.txt"}, {"vb_hidden.txt"}, {"comic_progress.tsv"}, {"book_modes.tsv"}, {"filters.txt"},
   {"own_tags.txt"}, {"convert_keys.txt"}, {"debrid_keys.txt"}, {"tmdb_key.txt"}, {"slideshow_presets.txt"}, {"vault_looks.txt"}, {"episode_sources.txt"}, {"episode_favs.tsv"}, {"episode_hidden.txt"}, {"watching.tsv"}, {"episode_stills.tsv"},
-  {"comic_sources.txt"}, {"comic_favs.tsv"}, {"comic_hidden.txt"},
+  {"comic_sources.txt"}, {"comic_favs.tsv"}, {"comic_hidden.txt"}, {"comics_open.txt"},
 };
 enum { NKEPT = sizeof kept / sizeof *kept };
 static pthread_mutex_t kfmx = PTHREAD_MUTEX_INITIALIZER;

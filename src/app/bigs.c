@@ -16,7 +16,7 @@ static int big_put(int k, vita2d_texture *t) { // (bigs.mx held. 0: there are as
 static vita2d_texture *big_take(unsigned w, unsigned h) { // (one that's ready, whatever was in it. NULL: none like it)
   const int k = big_kind(w, h);
   vita2d_texture *t = NULL;
-  if (k < 0 || !lock_now(&bigs.mx)) return NULL;
+  if (k < 0 || plain_way || !lock_now(&bigs.mx)) return NULL;
   for (int i = 0; i < BIG_MOST && !t; i++) { t = bigs.t[k][i]; bigs.t[k][i] = NULL; }
   pthread_mutex_unlock(&bigs.mx);
   if (t) tex_over(t, vita2d_texture_get_datap(t), w, h); // (as a new one is)
@@ -31,11 +31,11 @@ static int big_room(int k) { // (memory for one more of those)
   int user = 0, cdram = 0;
   return mem_free(&user, &cdram) == 0 && cdram >= (int)(BIG_OF[k].w * BIG_OF[k].h * 4 + RESERVE_CDRAM + BIG_PLENTY);
 }
-static int big_comes(int k) { return !big_there(BIG_OF[k].w, BIG_OF[k].h) && !lean() && !lv_video_any() && (int)(frame_no - bigs.again) >= -1 && big_room(k); } // (none now, but in a frame or two)
+static int big_comes(int k) { return !plain_way && !big_there(BIG_OF[k].w, BIG_OF[k].h) && !lean() && !lv_video_any() && (int)(frame_no - bigs.again) >= -1 && big_room(k); } // (none now, but in a frame or two)
 static int big_keep(vita2d_texture *t) { // (one the GPU's done with. 1: it's kept for the next page)
   const int k = big_kind(vita2d_texture_get_width(t), vita2d_texture_get_height(t));
   int user = 0, cdram = 0;
-  if (k < 0 || lean() || lv_video_any() || mem_free(&user, &cdram) != 0 || cdram < (int)(RESERVE_CDRAM + BIG_PLENTY) || !lock_now(&bigs.mx)) return 0;
+  if (k < 0 || plain_way || lean() || lv_video_any() || mem_free(&user, &cdram) != 0 || cdram < (int)(RESERVE_CDRAM + BIG_PLENTY) || !lock_now(&bigs.mx)) return 0;
   const int kept = big_put(k, t);
   pthread_mutex_unlock(&bigs.mx);
   return kept;
@@ -59,7 +59,7 @@ static void *bigs_main(void *arg) { // (a helper: those that are missing)
   return NULL;
 }
 static void bigs_look(void) { // (every frame: whether some are missing, and there's the memory for them)
-  if (__atomic_load_n(&bigs.busy, __ATOMIC_ACQUIRE) || (int)(frame_no - bigs.again) < 0 || lean() || lv_video_any()) return;
+  if (__atomic_load_n(&bigs.busy, __ATOMIC_ACQUIRE) || (int)(frame_no - bigs.again) < 0 || plain_way || lean() || lv_video_any()) return;
   int want = 0;
   for (int k = 0; k < BIGS && !want; k++) for (int i = 0; i < BIG_OF[k].most; i++) if (!__atomic_load_n(&bigs.t[k][i], __ATOMIC_ACQUIRE)) { want = 1 + k; break; }
   if (!want) return;

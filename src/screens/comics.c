@@ -26,7 +26,7 @@ static int cm_src(int code) { return code >= SEC_FSRC ? code - SEC_FSRC : code >
 enum { CJ_HOME, CJ_PAGE, CJ_IDS, SJ_ROW, SJ_FIND }; // (the database's: the home page's rows, a section's page, what these are; a site's: a row of its own, a comic to be found there)
 typedef struct { int kind, code, page; unsigned word; char words[480]; } CJob;
 typedef struct { int kind, src, code, id, gen, alts, names; unsigned word; char words[128], book[200], token[16], title[256], alt[600]; } SJob; // (src: -1: the two front pages'. book: which one it is, known already; names: that many of its names are tried)
-typedef struct CGot { struct CGot *next; int kind, code, page, id, gen, ok, old, alts; unsigned word; LvComics c; LvBook *b; int n; LvChapter *ch; int nch; char err[72]; } CGot;
+typedef struct CGot { struct CGot *next; int kind, code, page, id, gen, ok, old, alts, kept; unsigned word; LvComics c; LvBook *b; int n; LvChapter *ch; int nch; char err[72]; } CGot;
 static pthread_mutex_t cgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cacv = PTHREAD_COND_INITIALIZER, cscv = PTHREAD_COND_INITIALIZER;
 static CJob cjobs[8]; static int ncjobs;
@@ -63,7 +63,7 @@ static void cm_keep(int p, const char *pack) { // (a question's rows, onto the c
 static void *cm_ani_main(void *arg) {
   (void)arg;
   pin_to_core(2);
-  for (int p = 0; p <= CM_FRONT && !no_traces; p++) { // (as they were the last time: there at once)
+  for (int p = 0; p <= CM_FRONT && !no_traces && !plain_way; p++) { // (as they were the last time: there at once)
     char f[64]; int hour = 0, form = 0;
     snprintf(f, sizeof f, DATA "/comics_%d.tsv", p);
     char *t = file_text(f), *e = t ? strchr(t, '\n') : NULL;
@@ -71,7 +71,7 @@ static void *cm_ani_main(void *arg) {
     if (!g) { free(t); continue; }
     memmove(t, e + 1, strlen(e + 1) + 1);
     g->kind = p == CM_FRONT ? SJ_ROW : CJ_HOME; g->code = p == CM_FRONT ? SEC_FEAT : p; g->old = abs(cm_hour() - hour) >= CM_HOURS;
-    g->ok = lv_comics_split(t, &g->c) > 0;
+    g->ok = lv_comics_split(t, &g->c) > 0; g->kept = 1;
     if (g->ok) cg_give(0, g); else free(g);
   }
   flag_set(cm_kept, 1);
@@ -225,9 +225,55 @@ static void *cm_site_main(void *arg) {
   if (h) lv_http_free(h);
   return NULL;
 }
+// ----- a net under the page -----
+// Comics closed the whole app on a real Vita as it was opened (December 2026), and nothing tried here made it do that. So the
+// first opening of each session is written down on the card, with how far it got, and that's taken back once the page has stood
+// for a quarter of a minute or been left. Two in a row that weren't taken back: it's opened the plain way (plain_way), without what had
+// come in with that: no banner, no logos, no large textures kept from page to page, nothing read of the last time's rows. A week
+// later it's opened whole again, once.
+#define CM_NET 1 // (one more when what closed it is put right: those written down till then don't count any more)
+static struct { int read, on, fell, got; unsigned at; } cm_net; // (fell: how many before this one; on: 1, this one's being looked at, 2, it's over; got: how far it, or the last that fell, came)
+static void cm_net_note(int fell, int got) {
+  if (no_traces) return;
+  MemF m = {0};
+  mf_printf(&m, "%d %d %d %d\n", CM_NET, fell, got, cm_hour() / 24);
+  file_save(DATA "/comics_open.txt", &m);
+}
+static void cm_net_read(void) { // (before anything of the page's is begun)
+  if (cm_net.read) return;
+  cm_net.read = 1;
+  char *t = kept_text(DATA "/comics_open.txt");
+  int form = 0, fell = 0, got = 0, day = 0;
+  if (t && sscanf(t, "%d %d %d %d", &form, &fell, &got, &day) == 4 && form == CM_NET && fell > 0) {
+    cm_net.fell = fell > 1 && abs(cm_hour() / 24 - day) < 7 ? 2 : 1;
+    cm_net.got = got >= 0 && got < CNS ? got : 0;
+  }
+  free(t);
+  plain_way = cm_net.fell > 1;
+}
+static void cm_step(int got) { // (this session's first opening has come that far)
+  if (cm_net.on != 1 || plain_way || got <= cm_net.got) return;
+  cm_net.got = got;
+  cm_net_note(cm_net.fell + 1, got);
+}
+static void cm_net_open(void) {
+  static const char *const GOT[CNS] = {"just opened", "the rows from last time", "new rows from AniList", "a wide picture", "a title's logo"};
+  if (cm_net.on) return;
+  cm_net.on = 1; cm_net.at = frame_no;
+  if (plain_way) { char m[160]; snprintf(m, sizeof m, "Comics closed the app twice, so it's plain now: no banner or logos (last seen: %s)", GOT[cm_net.got]); say(m); message_until = frame_no + 420; return; }
+  cm_net.got = 0;
+  cm_net_note(cm_net.fell + 1, 0);
+}
+static int cm_net_wait(void) { return cm_net.on == 1 && !plain_way && frame_no - cm_net.at < 12 && !saver_idle(); } // (nothing's taken in before that's on the card: a few frames, once a session)
+static void cm_net_tick(void) { // (every frame, whatever's shown)
+  if (cm_net.on != 1 || (screen == S_COMICS && frame_no - cm_net.at < 900)) return;
+  cm_net.on = 2;
+  if (!plain_way) cm_net_note(0, 0);
+}
 static int cm_threads; // (1: the database's, and how many of the sites')
 static Threads cm_ani = {.what = cm_ani_main, .kb = 256, .many = 1}, cm_sites = {.what = cm_site_main, .kb = 256, .many = 2};
 static void cm_start(void) {
+  cm_net_read();
   if (!cm_threads) { cm_threads = 3; threads_begin(&cm_ani); threads_begin(&cm_sites); }
   else if (threads_none(&cm_ani)) cm_threads = 0; // (tried again at the next look)
   else if (threads_none(&cm_sites)) cm_threads = 1;
@@ -588,9 +634,10 @@ static void cm_tick(int still) {
   if (cm_threads) cm_start(); // (whether they could be begun)
   if (cm_sec_was != ep_sec) { cm_sec_was = ep_sec; cm_sec_at = now_at(); }
   cm_answers();
-  if (!still) return;
+  cm_net_open();
+  if (!still || cm_net_wait()) return;
   CGot *g = ep_stale && cat_.n ? NULL : cg_take(0); // (one a frame, and the page put together in the next)
-  if (g) { cm_put(g); cg_drop(g); cm_put_at = frame_no; }
+  if (g) { if (g->ok) cm_step(g->kept ? CN_KEPT : CN_ROWS); cm_put(g); cg_drop(g); cm_put_at = frame_no; }
   cm_names();
 }
 static void cm_afresh(void) { // (thousands looked through: let go of, and begun again)

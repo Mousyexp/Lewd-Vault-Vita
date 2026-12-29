@@ -90,6 +90,16 @@ Commits since `main`, oldest first:
     Sheets and banners go from page to page instead of back to the system, a helper makes and gives back the rest (`src/app/bigs.c`); the moving previews' memory, Settings' girl and every thread a page wants are a helper's too. Debrid
     can be switched off in its window with its key kept. In the emulator, on one tour through the pages: 44 frames over 16 ms before, 9 after: 4 as the app starts, 5 the first time a page is opened, when the emulator also translates its code.
 
+33. The owner's list of 2026-12-29, after 965b78a (`682eb4d` and after). Sound at twice the speed, at its own pitch (`src/media/stretch.h`; it was left out because the sound is the player's clock). A torrent Debrid hasn't got yet is
+    waited for in the player, with how far it is, and plays by itself (`debrid_wait` in `src/screens/web.c`). JAV's tab is there as it's switched on. **The catalogue's "d" is an episode's length in seconds**, not its age in days as was
+    thought: sixty-second trailers looked like the newest episodes and filled the banner, which shows popular shows now; a trailer is said to be one and never plays as an episode. Pictures of episodes out of their videos where every
+    source has the same one for all (`src/media/shot.c`). The right PIN waits for its own file alone. The kinds in the Browser stay put, no count in the Library's top row, play signs in the full view's strip, Settings' icons, breathing
+    and peace sign. **From Vita to Vita** (`src/screens/near.c`, `src/core/near.c`).
+34. **Comics crashes on the owner's Vita as its tab is opened** (build of 965b78a; not in the emulator, whatever was tried). The strict test kit (`LV_STRICT`, `strict` in `vita.yml`) finds what the emulator lets pass: addresses that
+    aren't aligned, arrays' ends, memory used after it's given back or not filled in, what the GPU's given, the threads' stacks. Ask the owner for the newest `ux0:data/psp2core-*` if it still does; `LewdVault-symbols` of the same
+    build says which line it is. Tried without finding it: a Vita's old files of Comics' (every version's `comics_*.tsv`, favourites, sixty begun ones), broken ones, locks refused and threads held up at random. Till then there's a net
+    under it (`cm_net` in `src/screens/comics.c`): after two openings in a row that closed the app it's opened the plain way, and says how far it got. When the cause is found and put right, `CM_NET` goes up by one.
+
 ## To do, in this order
 
 ### 1. Debrid: done but for a real account
