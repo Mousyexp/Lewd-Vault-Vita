@@ -3,7 +3,7 @@
 For whoever goes on with this branch (`claude/zen-volta-ok8ova`, which has all of `claude/trusting-heisenberg-5s4jvx`)
 without having seen the work so far.
 Delete this file when the branch is merged. `AGENTS.md` has the rules, `docs/GUIDE.md` how the app works; read both
-first. State of 2026-12-28.
+first. State of 2026-12-29.
 
 ## Where things stand
 
@@ -68,6 +68,11 @@ Commits since `main`, oldest first:
     screen (`slabs_ready`, `cat_room`); Episodes' and Comics' threads begun, and what the card keeps for them read, while the Browser's idle (`pages_ready`; nobody goes online
     before the page is opened). In the emulator, on made-up sites: opened for the first time, Episodes misses one screen (39 ms) instead of five (60, 36, 34, 18 and 14 ms); after that every
     change between Pictures, Episodes, Comics and the Library is under 10 ms. The stars not given in a save's steps can be seen.
+28. After the owner's second round with it on a real Vita (`e7df18c` and after): made-up pictures were what smeared and stuttered, so Smooth motion starts at **Even** (the video's own
+    pictures) and Made-up 60 is a choice; episodes can't be swiped away from, a window near the end offers the next one with a countdown (`src/screens/next_up.c`); a streamed
+    episode goes on after a sleep (`web_woke`); clips forget their place. Dubs are never chosen by themselves (`LvMedia.lang`, `lv_dub_named`, `src/media/sound_of.h`). Names the network won't
+    look up are asked for over HTTPS (Hentaigasm). Clip sources: Rule34.xyz, Redgifs, Eporner and seven GIF sites, in place of Rule34Video. A landscape picture for every comic
+    (`src/media/cut.h`). A new window for the Library's categories; Settings' rows, the nav bar's icons, the card size's button.
 
 ## To do, in this order
 
@@ -95,12 +100,17 @@ Commits since `main`, oldest first:
 
 ## What to tell the owner
 
-- **Sixty a second: true of what reaches the screen, on a made-up Vita.** In `tests/player_test.c` all 48 kinds of file, and slow
-  decoders (19 to 40 ms a picture), show something new on every screen. How long a real Vita's decoders take can't be known here:
+- **Smooth motion on Made-up 60: sixty a second is true of what reaches the screen, on a made-up Vita.** In `tests/player_test.c` all 48 kinds of file, and slow
+  decoders (19 to 40 ms a picture), show something new on every screen then; Even shows the video's own pictures, evenly. How long a real Vita's decoders take can't be known here:
   Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 
-- **Dubbed uploads on Hentai Moon: made rare, not impossible.** Of 194 of its videos listened to, 2 were Russian and 16 English; nothing on the page says so.
-  Both Russian ones are among its oldest uploads, so those (below number 5300) are used only where no other source has the episode, and it says "may be dubbed".
+- **Hentai Moon isn't a dubbed source**: of 194 of its videos listened to, 2 were dubbed (Russian), and both say so in their files, which is looked at now before one plays.
+  An English dub whose file and title don't say so can't be told; none was found.
+- **Hentaigasm's "host" error**: its site and certificates are fine from here; what was left is the name look-up, which some networks refuse for such sites. Asked for over HTTPS now. Not provable
+  from here: ask the owner.
+- **Clip sites asked for that aren't in:** cartoonpornvideos.com and tiava.com (link to other sites, mostly Eporner, which is in); hentaigif.org, xgifsbr.com (moving WebP only); porngifs.com (nothing says what a GIF
+  shows, so the filter can't work); wetgif.com, tophentaigallery.com, npns.fr, gifyporn.com, hentaiporns.net (a handful of files each); truyen-hentai.com (shows Reddit's and Redgifs'); cartoonporn.to (comics);
+  xxxhentaipics.com (404); r34.app (a front for the same boorus); anihen.pro (articles); luscious.net (its API refuses).
 - **Wide pictures:** of the newest 48 shows 37 have one instead of 22, of the popular 57 it's 56 instead of 50; of 157 comics 125 instead of 63. The others
   have none on any source that could be read: their poster is shown.
 - **Opening Episodes for the first time: one screen is still missed in the emulator** (39 ms). Each part of it is slow that once and under 2 ms from then on, as code the emulator translates
@@ -165,5 +175,6 @@ Commits since `main`, oldest first:
 - The filter for anything involving minors is always on, for every source, and can't be switched off. Nothing else is
   hidden without saying so: AI-made has its switch in the Filter, off to begin with.
 - Nothing below 60 pictures a second in the interface, and an animation for whatever changes.
-- Clips aren't in Continue watching; they loop, and start from the beginning unless they're over a minute long.
+- Clips aren't in Continue watching; they loop, and start from the beginning; only one swiped away from and come back to goes on from where it was.
+- No dub is ever chosen by itself. Episodes are never left by a swipe.
 - Offered, not answered yet: publishing as v1.1; new screenshots in the README (they show the old look).

@@ -78,7 +78,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
 | Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
 | A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ heart; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
-| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R next |
+| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R the next or the one before (an episode: they only ask, and no swipe leaves it) |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
 | Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
@@ -102,9 +102,11 @@ In **All**, a row over the grid: **Continue watching** (episodes stopped part wa
 picture's shape makes it, its show and episode under it, how far as a bar along its foot; no clips). It scrolls away with the
 page, ↑ from the first row goes into it. Pinch the
 Library with two fingers to make the cards a size bigger or smaller (the three sizes of Filters' Card
-size). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
+size, whose button stands beside the filters': its nine tiles go together into four and one, and the cards set out in a wave from it). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
 
-The tab bar: its capsule stretches from tab to tab; the Library shows how many came in from the
+The tab bar: its capsule stretches from tab to tab, and each icon does what's its own when it's pressed (the Library's cards are
+shuffled, the compass' needle swings round, the Slideshow's play turns to a stop and back, the cog turns: `nav_act` in
+`src/app/tabbar.c`); the Library shows how many came in from the
 Browser since it was looked at; the Browser has a ring while a save, an offline copy or a conversion
 is going; hold Library for the Comics shelf, hold Browser for Favourites. A new tab slides in from its
 side; sheets spring open. Search: your recent searches on the site as chips; after typing,
@@ -265,9 +267,10 @@ the next ones' pictures and moving previews are ready before they're there. The 
 items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
 screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
 
-**Continue watching**: a video left part-way starts where it stopped; one of a minute or less always starts from its
-beginning. Its row and its smart album have only episodes (10 minutes or more, as the Library tells them from clips);
-clips go round and round, here and in the Browser. The places are kept in the
+**Continue watching**: an episode (10 minutes or more, as the Library tells them from clips) left part-way starts where it stopped. Clips, here
+and in the Browser, always start from their beginning and go round and round; only one swiped away from and come back to within two minutes
+goes on from where it was, and a pop-up says so ("Carrying on from 0:42", and beside it **From the start**; `src/screens/next_up.c`). After a sleep everything goes on from where it was, a streamed
+episode too (`web_woke` in `src/screens/web.c`). The row and its smart album have only episodes. The places are kept in the
 vault's `_app/kv/resume.json`, the same file the PC's Videos tab keeps, so it carries on across the two.
 
 ## The Browser
@@ -364,8 +367,10 @@ way (`lv_episode_rank` in `src/core/shows.c`, `sp_less` in `src/screens/episodes
 and HentaiOcean have some at 1080p and some at 480p. A torrent goes by its name. A source chosen by hand plays whatever its size, and the size stands beside each.
 Where one page names several sizes of a video, it's 720p, as sharp as the Vita's screen, else 480p (`cards_file`, `lv_kvs_video` in `src/core/booru.c`); HentaiCity's page names only
 its copy for phones, so its 720p file beside that is asked for, then its 480p one (`lv_video_fallback`).
-**Hentai Moon's first uploads** go after the other sources: some of them are spoken in Russian, a few more in English, with no Japanese to choose, and nothing on their page says which.
-Two of about a hundred listened to were in Russian, all of them old (numbered below 5300, till the middle of 2021), of 80 later ones none (`lv_old_moon`). Where nobody else has the episode, it plays all the same.
+**Dubbed episodes are never chosen by themselves.** Three things tell one: its title or address (dub, dubbed, dublado... as whole words, `lv_dub_named` in
+`src/core/shows.c`), the language its file names for its sound (MP4's `mdhd`, WebM's and MKV's Language: `LvMedia.lang` in `src/core/mediainfo.c`; "eng" isn't taken for a dub, as many
+files say so wrongly), and a file with two sounds plays the Japanese one (`src/media/sound_of.h`). A dub stands in the sources' list, marked, and plays only when it's chosen there; where there's
+nothing else, it says so. Of Hentai Moon's videos 194 were listened to: the two dubs among them, both Russian, say so in their files.
 **Best order** (△) in the sources' list does the ordering: those that are on are measured, a
 little of a video from each, unless they were today; the one that's best by how much of the catalogue it has and how fast it is becomes the main one, the others follow in the same way
 (`lv_source_worth`; the shares, measured in December 2026, are in `SHOWS_FIRST` and `COMICS_FIRST` in `src/screens/episodes.c`, and
@@ -429,7 +434,8 @@ real stills is asked right beside the main one, before AniList has said the show
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and
 categories. One without a banner (four of ten of the page's first rows, nearly all of the new ones) has the wide picture its publisher's own page names
 (TOPTOON, Toomics, Bomtoon; 750x400): the page's address comes with AniList's answer, and it's read only as the comic is about to be shown (`LV_WIDE_OF`, `src/app/netpics.c`). Of 157 comics 63 had
-a wide picture, now 125. It isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
+a wide picture, now 125. The rest, and any whose wide picture hasn't come within half a second, show a landscape piece of their own cover, cut where the faces are likely to be
+(`src/media/cut.h`: skin tones, sooner near the top; 0.3 ms on a PC); the banner fades in over it. The catalogue isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
@@ -445,10 +451,11 @@ another by the chapter's number. Favourites are in `comic_favs.tsv`, a site's ow
 `comic_hidden.txt`. What's never shown is looked for in names, categories and stories here, and more strictly than in a site's own
 list: the page is the app's own choice of what to offer.
 
-**Rule34Video** (its hentai, Genshin Impact and Blue Archive tags) is read as a
-KVS site: its list pages as HTML, each video's MP4 (the 360p one, quickest to come) from its own page,
+**Clips** come from the boorus' videos and from sites of their own (`src/core/clip_sites.h`): **Rule34.xyz** (its hentai, longer ones, 2D and Genshin Impact; its JSON answers a POST),
+**Redgifs** (a token for the session, as its own page gets one), **Eporner**, and seven GIF sites that have their GIFs as MP4 or WebM: PornoGifs, GifPornTube, ThatPervert, HardcoreGify, HentaiGifz, Whentai and
+Free-Hentai. (The Vita's decoder has no GIF or moving WebP in it: a site with only those isn't a clip source.) Rule34Video is gone: its certificate is broken for everybody (December 2026). What a list doesn't say, the video's own page does,
 whose tags are checked again. **Check sources** in the sites window asks every source of the tab, four at a time, and
-moves the ones that don't answer to the end, greyed (the button sits centred between the tabs' pill
+moves the ones that don't answer to the end, greyed; one that fails while it's shown offers the next of its own kind, clips after clips (`src_next_offer`) (the button sits centred between the tabs' pill
 and the ✕). Each site keeps its own order, time span and ratings (`site_prefs.txt` in the app's data):
 going back to a site brings back how it was last searched. hanime.tv and MissAV are listed but locked: both only answer after a
 Cloudflare browser check, which an app can't pass. Sakugabooru brings anime animation clips; Xbooru Comics and Danbooru Comics are those sites' comic pages. Gelbooru and Rule34 are there too, with your account's API key (Filter → API key: the user ID and the
@@ -484,13 +491,14 @@ the list is never loaded whole: each connection's store asks for an issuer by na
 one, made then (`src/core/net.c`). The test kit's Diagnostics say how it went. The app has its
 own `inet_pton` (`src/core/net.c`): the Vita C library's answers -1 for a host name, which libcurl takes
 for "an IP address" and then sends no server name (SNI) in its TLS hello, which most sites refuse.
+A name the network can't or won't look up is asked for over HTTPS at Cloudflare (1.1.1.1), then Google (8.8.8.8), their certificates checked as any other's, and the site is
+then reached by the address they give, its own certificate checked by its name: they learn that name and nothing else, and only when the network's own look-up failed.
 
 **Favourites and long videos.** A long video (8 minutes or more, or from a source of whole episodes:
 **HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its MP4, 720p where the player names one, found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
 its title, description, categories or tags checked against the never-shown words, its MP4 found
 there; the answers kept for the session), Hentai Episodes and Uncensored Episodes (xvideos' hentai
-search of 10 minutes and longer), R34V Longest (Rule34Video's longest), **Hentai Moon** (a KVS site like
-Rule34Video: a video's page names its MP4s, its cookie going along with the file)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
+search of 10 minutes and longer), **Hentai Moon** (a KVS site: a video's page names its MP4s, its cookie going along with the file)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
 only its link (□), **↓ Offline** downloads it into the vault (START; asked while it's still coming, the
 save goes on with its download). A comic's page has the same two (□ and △). The **Favourites**
 screen (the ♥ in the Library's Videos and Comics modes) lists them, a tab each: Play or Read, Make
@@ -501,7 +509,10 @@ opens, with its ↻ button or SELECT, and after each vault sync. It's kept as `f
 change), merged with the list both last agreed on (`src/core/favmerge.c`): one added on either side is
 kept, one removed on either side goes; up to 2,000 of them.
 
-**Picking up where you left off.** A Browser video of over a minute closed more than 10 seconds in (and more
+**The next episode.** Nothing is swiped to by accident: sideways a finger moves along the episode, L and R ask first. In the last twenty seconds a window comes up with the next one's
+picture, its show, name and number, and a ring counting down (eight seconds at least): ✕ plays it now, ○ stays (`src/screens/next_up.c`). Only its picture is fetched before that.
+
+**Picking up where you left off.** A Browser episode closed more than 10 seconds in (and more
 than 10 from its end) starts there next time (`ux0:data/LWDV00001/web_resume.tsv`, by the post's address, the
 last 200, each with the video's length for the catalogue's progress bars); while it's still
 downloading, once that far has come.
@@ -516,16 +527,13 @@ in Settings › Video conversion, or paste them on the Wi-Fi transfer page (they
 in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's address. With no key,
 such a video stays a favourite.
 
-**Smooth motion** (Settings, Playback; **60 fps**). The screen shows 59.94 pictures a second, and every video has something
-new on each of them, whatever it was made with (24, 25, 30, 50) and however many of its pictures the Vita had time for.
-Between two of its own pictures, others are made up: where everything in them moves is looked for on small copies of both, on the
-two cores that don't draw, and the graphics chip draws the one and the other moved along by as much as belongs to that
-moment, one fading into the other (`src/media/tween.h`, `film_mesh` in `src/screens/viewopt.c`). At a cut, or where nothing
-can be followed, the nearer picture is shown. Over fast, tangled motion an edge can look soft for a sixtieth of a second.
-Paused, a picture is itself, sharp. **Even**: only the video's own pictures; where one gives way to the next within a screen the
-two are drawn mixed, by how much of it is each one's, so all are seen equally long. **Off**: as they were made. With either of
-the first two, a video at a whole rate is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60
-one was left out every 17 seconds).
+**Smooth motion** (Settings, Playback). **Even**, as it comes: only the video's own pictures, whole and sharp, each up for as evenly long as the screen's 59.94 a second allow; where one gives way to the next
+within a screen the two are drawn mixed, by how much of it is each one's. **Off**: as they were made. **Made-up 60**: something new on every screen, whatever the video was made with (24, 25, 30) and
+however many of its pictures the Vita had time for: where everything moves is looked for on small copies of two pictures, on the two cores that don't draw, and the graphics chip draws the one and the other
+moved along by as much as belongs to that moment, one fading into the other (`src/media/tween.h`, `film_mesh` in `src/screens/viewopt.c`). At a cut, or where nothing can be followed, the nearer picture is
+shown. It costs the decoder time and can smear drawings and letters, which is why it isn't what the app starts with; when the decoder falls behind, it steps aside by itself. With Even or Made-up 60 a video at a whole
+rate is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60 one was left out every 17 seconds). Let go of 2x or 4x, a video slows down through the
+few pictures it had decoded for that, never standing still on one (`sw_slows` in `src/media/video.c`).
 
 **Videos play as they download.** The file goes straight to the card (`src/media/stream.c`) and its player
 reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
@@ -698,8 +706,8 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 - **Made smaller as it's decoded.** What's bigger than the screen has any use for (1080p: half; 4K: a quarter each way) is
   brought to that size in one go as it leaves the decoder (`src/media/less.h`), ten bits and full colour too, and the older
   kinds (MPEG-1, -2 and -4, WMV1, FLV, H.263, Motion JPEG) aren't even decoded at full size.
-- **More than there's time for:** the pictures nothing else is decoded from are left out, evenly, and Smooth motion makes up
-  what's missing: it plays at once, at sixty a second, and its motion is a little softer.
+- **More than there's time for:** the pictures nothing else is decoded from are left out, evenly; with Smooth motion on Made-up 60
+  what's missing is made up.
 - What's **too heavy** even so (4K, full HD of sixty a second in VP9) is made ready first: decoded
   once as fast as that goes, each picture made as big as the screen shows it, and put on the card as a light file, which
   plays from when the rest will be made in time ("Getting it ready for the Vita · 40%"). It's kept in
@@ -810,7 +818,7 @@ video whose decoder needs more memory than there is to spare (4K without the har
 Playback, **Moving previews**: all in sight, or only the chosen one, and why one couldn't be made; none in Battery saver.
 
 **In the Browser too** (`src/screens/web_loops.c`), with a little of each video fetched for it: the few seconds its site
-made for its own cards, where it names them (HentaiCity, HentaiWorld, Rule34Video, XVideos: some hundred KB), else a part
+made for its own cards, where it names them (HentaiCity, HentaiWorld, XVideos: some hundred KB), else a part
 of the video itself, at most 6 MB and mostly one or two, half a megabyte at a time and only a little ahead of what's being
 made. **The first moment of each comes first, from memory** (`src/media/heads.c`): as soon as the list is there, the first
 48 KB of each site's own clip, or the first 160 KB of a video, eight at once and on connections kept open, and the first
@@ -843,7 +851,10 @@ background, once for every video, since older saves have a made-up size (`dur_fi
 itself does once it's been opened, for its preview (which keeps it) or to be watched. A site the app plays a smaller
 version of has no turtle for the large one.
 
-**Smart collections** (first in the categories' list): Unseen, Hearted this month, Most viewed (in
+**Categories** (the button beside the modes): a window with everything and the smart collections as tiles along its top, and under them your categories, three across, the ones with
+the most in them first, each with a picture (one that's liked and looked at) and how many it has, counted with the mode and the filters as they are (`draw_cats_sheet` in `src/screens/library_tools.c`).
+
+**Smart collections** (first in the categories' window): Unseen, Hearted this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
 vault changes. **Find duplicates** (Settings, Library): each thumbnail made into a fingerprint (a
 difference hash), the ones that all but match grouped; the sharpest is kept, ✕ sends the rest to the
@@ -1038,7 +1049,7 @@ makes each at exactly the size it draws.
   which the app makes room for (`lv_video_wants`).
 - **Too heavy to decode in time.** How long a picture takes is guessed from its kind and size, measured on its first ones, and
   weighed against how long it's up (`LvLoad` in `media/pace.h`): it's played as it is, or with every other picture where
-  leaving those out is enough (or fewer yet with Smooth motion on, which makes up the others), or made ready first (`media/ready.c`), which is a player's download like any other
+  leaving those out is enough (or fewer yet with Smooth motion on Made-up 60, which makes up the others), or made ready first (`media/ready.c`), which is a player's download like any other
   (`LvGrow`): what's made is played while the rest comes. The biggest pieces of a decoder's memory come from beside the
   app's heap (`media/bigmem.c`): a 4K picture is 12 MB, and eight of them are kept. Which pictures nothing else is
   decoded from is read from the file (`media/spare.h`).
