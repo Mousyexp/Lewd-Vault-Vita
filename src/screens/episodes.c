@@ -436,14 +436,26 @@ static Found *ef_of(unsigned key) { // (one let go of for it, if need be: the on
   old->key = key; old->used = drawn_no;
   return old;
 }
-static void ep_debrid_on(void) { // (its key's just been given)
+// (whether it's among the sources that are asked; to: 1 or 0 makes it so, -1 leaves it. The main one, switched off, leaves its place to the next)
+static int ep_debrid_use(int to) {
   CatPage *const keep = cp;
   cp = &cat_pages[0];
   es_look();
   const int id = es_id("Debrid");
-  if (id >= 0) { es_tab[id].on = 1; es_save(); }
+  int on = id >= 0 && es_tab[id].on;
+  if (id >= 0 && to >= 0 && on != to) {
+    if (!to && nes && es_ord[0] == id) {
+      int k = 1;
+      while (k < nes && es_locked(es_ord[k])) k++;
+      if (k < nes) { const int next = es_ord[k]; memmove(es_ord + 1, es_ord, (size_t)k * sizeof *es_ord); es_ord[0] = next; es_tab[next].on = 1; } else to = 1; // (there's no other)
+    }
+    es_tab[id].on = (signed char)to; on = to;
+    es_save();
+  }
   cp = keep;
+  return on;
 }
+static void ep_debrid_on(void) { ep_debrid_use(1); } // (its key's just been given)
 static int ef_ver; // (one more with each answer)
 static void ep_debrid_anew(void) { // (another key, or none, or it's not taken any more: what was found with the one before is let go of)
   CatPage *const keep = cp;

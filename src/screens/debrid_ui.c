@@ -145,7 +145,7 @@ static void debrid_choose(int svc) { // (whose account from now on)
   dk_key();
   if (svc <= DB_NONE || svc >= DB_N || svc == debrid_chosen()) return;
   cfg.dsvc = svc;
-  if (dk_put()) wkeys_save();
+  if (dk_put()) dk_save(); // (all of them: the one chosen till now may be from a version that kept it with the Browser's alone)
   cfg_save();
   dk_other();
 }
@@ -250,7 +250,7 @@ static void debrid_phone(void) {
   sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; wf_debrid = 1; screen = S_WIFI;
 }
 // On its left the five services, on its right the chosen one's account and what's wanted of the torrents, a list that scrolls
-enum { IT_SVC = 1, IT_KEY, IT_SORT, IT_QUAL, IT_MOST, IT_LANG, IT_UNCUT, IT_HEAVY, IT_ONLY, IT_WAIT, IT_RESET };
+enum { IT_SVC = 1, IT_KEY, IT_SORT, IT_QUAL, IT_MOST, IT_LANG, IT_UNCUT, IT_HEAVY, IT_ONLY, IT_WAIT, IT_RESET, IT_USE };
 enum { B_TYPE, B_PHONE, B_CHECK, B_OUT };
 typedef struct { signed char kind; short val; float x, y, w, h; const char *l; } DwItem; // (y: in the list; w: worked out once)
 static struct { int on, sel, sure, n, laid, groups, follow; unsigned sure_at; float high, scroll, v; Spring go; int back; DwItem it[72]; struct { float y; const char *l, *say; } g[10]; } dw;
@@ -279,6 +279,7 @@ static void dw_lay(int has) {
     const int n = has ? 4 : 2; const float all = rw - 32 - 8 * (n - 1);
     x = 16; for (int k = 0; k < n; k++) { dw_add(IT_KEY, k, L[has][k], x, 100, all * P[has][k], 44); x += all * P[has][k] + 8; } }
   y = 160 + 16;
+  if (has) { dw_add(IT_USE, 0, "Use Debrid for episodes", 0, y, rw, 62); y += 62 + 22; }
 #define DW_GROUP(l_, say_) do { dw.g[dw.groups].y = y; dw.g[dw.groups].l = l_; dw.g[dw.groups++].say = say_; y += 52; x = 0; } while (0)
 #define DW_PILL(kind, v, l_) do { const float w_ = text_w(15, l_) + 32; if (x > 0 && x + w_ > rw) { x = 0; y += 46; } dw_add(kind, v, l_, x, y, w_, 38); x += w_ + 8; } while (0)
 #define DW_END() (y += 38 + 22)
@@ -349,6 +350,7 @@ static void dw_do(const DwItem *i) {
       return;
     case IT_QUAL: if ((cfg.dno ^ i->val) == LV_TQ_ALL) { sfx_nope(); say("One of them has to stay on"); return; } cfg.dno ^= i->val; sfx_toggle(!(cfg.dno & i->val)); break;
     case IT_ONLY: cfg.donly = !cfg.donly; sfx_toggle(cfg.donly); break;
+    case IT_USE: { const int now = ep_debrid_use(-1), is = ep_debrid_use(!now); if (is == now) sfx_nope(); else sfx_toggle(is); return; }
     case IT_RESET: cfg.dsort = cfg.dno = cfg.dmost = cfg.dlang = cfg.duncut = cfg.dheavy = cfg.donly = cfg.dwait = 0; sfx(SFX_DONE); break;
   }
   dk_changed = 1;
@@ -391,9 +393,10 @@ static void draw_debrid(void) {
   { unsigned c; const char *no = debrid_label(&c);
     if (no) key_label(x + w - 24 - key_label_w(no), y + 24, no, c);
     else {
-      const char *s = dk.busy ? "Checking" : dk.st == DK_GOOD ? "Ready" : "Not checked yet";
+      const int off = !ep_debrid_use(-1);
+      const char *s = dk.busy ? "Checking" : off ? "Switched off" : dk.st == DK_GOOD ? "Ready" : "Not checked yet";
       const float sw = text_w(14, s) + 40, sx = x + w - 24 - sw;
-      const unsigned sc = dk.st == DK_GOOD && !dk.busy ? DK_GREEN : DIM;
+      const unsigned sc = dk.st == DK_GOOD && !dk.busy && !off ? DK_GREEN : DIM;
       rrect_round(sx, y + 22, sw, 28, 14, with_alpha(sc, 40));
       if (dk.busy) spinner(sx + 16, y + 36, 6); else circle(sx + 16, y + 36, 4.5f, sc);
       text(sx + 28, y + 41, TEXT, 14, s);
@@ -451,7 +454,7 @@ static void draw_debrid(void) {
       } else {
         snprintf(l, sizeof l, "You find it at %s", lv_debrid_where(svc));
         text_fit(rx + 78, ly + 58, DK_AMBER, 15, l, (int)rw - 96);
-        text_fit(rx + 18, ly + 88, with_alpha(TEXT, 150), 13, "It stays on this memory card and is sent to nobody but that service. Without one the source is off.", (int)rw - 36);
+        text_fit(rx + 18, ly + 88, with_alpha(TEXT, 150), 13, "Kept on this memory card, sent to that service only. Without one Debrid is off.", (int)rw - 36);
       }
     }
     for (int g = 0; g < dw.groups; g++) {
@@ -466,7 +469,7 @@ static void draw_debrid(void) {
     static const char *const IC[4] = {"key", "phone", "refresh", "trash"};
     for (int k = DB_N - 1; k < dw.n; k++) {
       const DwItem *i = &dw.it[k];
-      const float ix = rx + i->x, iy = ly + i->y, e = win_item(k < 14 ? k - 1 : 12), is = i->kind == IT_KEY || i->kind == IT_RESET || i->kind == IT_ONLY ? 0 : on_off(key_of(99, 104 + i->kind, i->val ^ i->val >> 7), dw_is(i));
+      const float ix = rx + i->x, iy = ly + i->y, e = win_item(k < 14 ? k - 1 : 12), is = i->kind == IT_KEY || i->kind == IT_RESET || i->kind == IT_ONLY || i->kind == IT_USE ? 0 : on_off(key_of(99, 104 + i->kind, i->val ^ i->val >> 7), dw_is(i));
       const int on = dw.sel == k;
       if (iy > foot + 8 || iy + i->h < top - 8) continue;
       if (i->kind == IT_KEY) {
@@ -476,14 +479,15 @@ static void draw_debrid(void) {
       }
       if (i->kind == IT_RESET) { if (key_btn(2, 0, on, ix, iy, i->w, i->h, "undo", i->l, 0, TEXT, e) && in.tap_y < foot) { dw.sel = k; act = k; } continue; }
       GROUP(0, 16 * (1 - e), sink(key_of(99, 105, k), touch_on(ix, iy, i->w, i->h)), ix + i->w / 2, iy + i->h / 2, e);
-      if (i->kind == IT_ONLY) {
+      if (i->kind == IT_ONLY || i->kind == IT_USE) {
+        const int use = i->kind == IT_USE;
         rrect(ix, iy, i->w, i->h, 18, with_alpha(SURF2, 170));
         bold(ix + 18, iy + 27, TEXT, 17, i->l, (int)i->w - 110);
-        text_fit(ix + 18, iy + 48, DIM, 13, lv_debrid_tells(svc) ? "Nothing to wait for: the others aren't shown" : "One that turns out not to be is passed over, not waited for", (int)i->w - 110);
-        pill_switch(30, ix + i->w - 74, iy + 16, 54, 30, cfg.donly);
+        text_fit(ix + 18, iy + 48, DIM, 13, use ? "Among the episode sources: off, no torrent's looked for" : lv_debrid_tells(svc) ? "Nothing to wait for: the others aren't shown" : "One that turns out not to be is passed over, not waited for", (int)i->w - 110);
+        pill_switch(use ? 41 : 40, ix + i->w - 74, iy + 16, 54, 30, use ? ep_debrid_use(-1) : cfg.donly);
         if (on && !touch_mode) focus_ring_box(ix, iy, i->w, i->h, 18);
       } else {
-        rrect_round(ix, iy, i->w, i->h, i->h / 2, mix_col(RGBA(255, 255, 255, 24), with_alpha(ACC, 255), is));
+        rrect_round(ix, iy, i->w, i->h, i->h / 2, mix_col(mix_col(SURF2, TEXT, 0.07f), ACC, 0.86f * is)); // (the chosen ones lit, the rest gray)
         if (is > 0) sheen(ix, iy, i->w, i->h, i->h / 2, 0, 0.55f, (int)(38 * is));
         text(ix + 16, iy + 25, mix_col(with_alpha(TEXT, 205), RGBA(255, 255, 255, 255), is), 15, i->l);
         if (on && !touch_mode) focus_ring_round(ix, iy, i->w, i->h, i->h / 2);

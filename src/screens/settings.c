@@ -271,6 +271,7 @@ static void store_swatch(int k, float x, float y, float w, unsigned c) {
   vita2d_draw_texture_scale(t[k], x, y + 1, 1.0f / SC, 1.0f / SC);
 }
 static void draw_settings(void) {
+  PN0();
   if (cache_clearing == 2) { cache_clearing = 0; say("Thumbnail cache cleared"); }
   if (!conv_loaded) conv_keys_load();
   char vconv[80];
@@ -351,6 +352,7 @@ static void draw_settings(void) {
     {"Debrid", debrid_row(), "Torrents through your own account: the service, its key, quality, size, language and more"},
     {"TMDB key", tmdb_row(), "Shows' real logos from The Movie Database, with your own free key"},
   };
+  PN("settings: what's set");
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)
   int changed[ST_N] = {0};
@@ -468,6 +470,7 @@ static void draw_settings(void) {
     }
   }
   }
+  PN("settings: your card");
   // (which options are on, 0 to 1, on its way from one to the other: such a one's icon has its colour, its row is a shade lighter)
   float set_on[ST_N];
   for (int r = 0; r < ST_N; r++) {
@@ -601,6 +604,7 @@ static void draw_settings(void) {
     if (hit(30, y, RW, 54) && in.tap_y > top && in.tap_y < H - BAR && in.down_x <= W - 42) { if (set_sel != r) delete_armed = 0; set_sel = r; in.pressed |= SCE_CTRL_CROSS; }
   }
   grp_back_to(&list);
+  PN("settings: rows");
   if (set_follow) focus_ring_box(30, top + ypos[at] - set_to, RW, 54, 14); // (scrolled freely: it's for finding your place with the buttons)
   vita2d_draw_rectangle(0, 0, W, top - 4, BG);
   { // (the title as a logo, filling its row beside the girl: a soft drop in the accent's shade, the
@@ -610,9 +614,11 @@ static void draw_settings(void) {
     textf(31, ty + 36, FAINT, 14, "%d items%s", vault.n, vault.untraceable ? "  ·  Untraceable" : "");
   }
   // (the girl with the peace sign, all of her in the title row at the right, her animation playing)
+  PN("settings: title");
   clip_to(0, 0, W, top - 4);
   decor_draw(DEC_PEACE, W - 104, top - 4, PEACE_H, 255);
   clip_off();
+  PN("settings: the girl");
   // (a scroll bar beside the rows, the sections' starts marked on it. A finger on it drags it, a light
   //  pull onto each section's mark as it passes, the section's name in a bubble beside it; let go, it
   //  settles on the nearest section)

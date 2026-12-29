@@ -65,7 +65,6 @@ static volatile int nmjobs, nmcov; // (looked at without the lock: whether there
 static volatile int mg_gen = 1;
 static pthread_mutex_t mgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mgcv = PTHREAD_COND_INITIALIZER;
-static int mg_thread_on;
 typedef struct { int kind, a, b, gen, moved, seq; LvPixels px; LvBook *books; int n, total, left; LvChapter *ch; char **urls; char err[120]; } MDone; // (left: of a list, whether some of its books were left out)
 enum { MDONE = 24 };
 static MDone mdone[MDONE];
@@ -795,12 +794,8 @@ static void msave_series_start(void) {
   say(m);
 }
 static void mg_start_thread(void) {
-  if (mg_thread_on) return;
-  pthread_t t;
-  pthread_attr_t at;
-  pthread_attr_init(&at);
-  pthread_attr_setstacksize(&at, 512 * 1024); // (it decodes pages)
-  mg_thread_on = pthread_create(&t, &at, mg_main, NULL) == 0;
+  static Threads th = {.what = mg_main, .kb = 512, .many = 1}; // (it decodes pages)
+  threads_begin(&th);
   np_start(&mg_pics);
 }
 

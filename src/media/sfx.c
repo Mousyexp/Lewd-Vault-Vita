@@ -183,6 +183,9 @@ static void pack_ask(void) { // (the one wanted now, unless it's here or being r
   }
   sceKernelSignalSema(pack_sema, 1);
 }
+// (the thread that mixes and the pack that's chosen, as the app starts: with the first sound there was, both were made in the
+//  middle of what was pressed. Nothing while sounds are off)
+void sfx_warm(void) { if (ready && volume) { mixer_start(); if (flag_get(have_gen) != want_gen) pack_ask(); } }
 void sfx_pack(const char *pack) {
   sceKernelLockLwMutex(&mutex_work, 1, NULL);
   snprintf(want_pack, sizeof want_pack, "%s", pack ? pack : "");

@@ -20,16 +20,23 @@ static void *helper_main(void *arg) {
   }
   return NULL;
 }
+static void helper_more(void) { // (one more of them; helpers.mx held)
+  pthread_t t; pthread_attr_t at;
+  pthread_attr_init(&at); pthread_attr_setstacksize(&at, HELPER_KB * 1024);
+  if (pthread_create(&t, &at, helper_main, NULL) == 0) { pthread_detach(t); helpers.made++; helpers.idle++; }
+  pthread_attr_destroy(&at);
+}
+static void helpers_ready(void) { // (both, as the app starts: the first page that wanted one stood still while it was made)
+  pthread_mutex_lock(&helpers.mx);
+  while (helpers.made < HELPERS) { const int was = helpers.made; helper_more(); if (helpers.made == was) break; }
+  pthread_mutex_unlock(&helpers.mx);
+}
 static int aside(void *(*what)(void *), void *arg, int kb) {
   pthread_t t; pthread_attr_t at;
   if (kb <= HELPER_KB) {
     int ok = 0;
     pthread_mutex_lock(&helpers.mx);
-    if (helpers.idle <= helpers.n && helpers.made < HELPERS) {
-      pthread_attr_init(&at); pthread_attr_setstacksize(&at, HELPER_KB * 1024);
-      if (pthread_create(&t, &at, helper_main, NULL) == 0) { pthread_detach(t); helpers.made++; helpers.idle++; }
-      pthread_attr_destroy(&at);
-    }
+    if (helpers.idle <= helpers.n && helpers.made < HELPERS) helper_more();
     if (helpers.idle > helpers.n) { helpers.job[helpers.n].what = what; helpers.job[helpers.n].arg = arg; helpers.n++; ok = 1; pthread_cond_signal(&helpers.cv); }
     pthread_mutex_unlock(&helpers.mx);
     if (ok) return 1;

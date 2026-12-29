@@ -346,6 +346,7 @@ int main(void) {
   static int pin_after_load;
   pin_after_load = pin.on;
   open_start_vault();
+  helpers_ready();
   lv_net_warm(); // (the network's base, on a thread of its own: the online light and the Browser never wait for it)
 
   unsigned idle_save = 0;
@@ -373,27 +374,28 @@ int main(void) {
 
     undo_watch(); // (a delete's Undo: a tap on its pill, or △, puts the items back)
     batt_watch(); // (the battery low for the first time: a card saying so, once; a tap or a button puts it away)
-    // (under the loading screen, a size a frame: the letters the screens use most drawn into their sheet
+    // (under the loading screen, some of them a frame: the letters the screens use most drawn into their sheet
     //  now, so the first time a screen shows text at that size it isn't drawing them then)
     {
-      static const short WARM[] = {13, 14, 15, 16, 17, 18, 20, 12, 11, FACED(TITLE, 22), FACED(TITLE, 15), 22, FACED(TITLE, 28), 10}; // (every size used more than a few times)
       static const char LETTERS[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;!?'\"()-+/%&";
-      static unsigned warmed;
       if (pin_after_load && frame_no < splash_until && frame_no > 20 && frame_no < 25) { // (the PIN screen's own, if it's next)
         if (frame_no == 21) pin_make_keys();
         else if (frame_no == 22) face_w_raw(TITLE, 30, "Enter your PINot hamkWlcsi");
         else if (frame_no == 23) face_w_raw(0, 40, "0123456789");
         else face_w_raw(0, 24, "OK\u232b");
       }
-      if (warmed < COUNT(WARM) && frame_no < splash_until && frame_no > 2)
-        face_w_raw(WARM[warmed] / 1000, WARM[warmed] % 1000, LETTERS), warmed++;
-      // (and the headings' of pages not opened yet, their titles' as they grow, and what isn't a letter in a line of text, two a
+      // (then the headings' of pages not opened yet, their titles' as they grow, and what isn't a letter in a line of text, two a
       //  frame while nothing's being done: a page's first frame drew them all)
       static const char SIGNS[] = "\u00b7\u2026\u203a\u2605\u2713\u2019\u201c\u201d\u2013\u2014\u2665\u00d7\u00e9", GROWN[] = "EpisodesComicsJAVBrowser";
-      static const struct { short of; const char *l; } LATER[] = {{FACED(TITLE, 17), LETTERS}, {FACED(TITLE, 18), LETTERS}, {FACED(TITLE, 20), LETTERS}, {30, GROWN}, {31, GROWN}, {32, GROWN}, {33, GROWN}, {34, GROWN},
+      static const struct { short of; const char *l; } LATER[] = {
+        {13, LETTERS}, {14, LETTERS}, {15, LETTERS}, {16, LETTERS}, {17, LETTERS}, {18, LETTERS}, {20, LETTERS}, {12, LETTERS}, {11, LETTERS}, {FACED(TITLE, 22), LETTERS}, {FACED(TITLE, 15), LETTERS}, {22, LETTERS},
+        {FACED(TITLE, 28), LETTERS}, {10, LETTERS}, // (every size used more than a few times: under the loading screen)
+        {FACED(TITLE, 17), LETTERS}, {FACED(TITLE, 18), LETTERS}, {FACED(TITLE, 20), LETTERS}, {30, GROWN}, {31, GROWN}, {32, GROWN}, {33, GROWN}, {34, GROWN},
         {13, SIGNS}, {14, SIGNS}, {15, SIGNS}, {16, SIGNS}, {17, SIGNS}, {18, SIGNS}, {12, SIGNS}, {FACED(TITLE, 24), LETTERS}, {FACED(TITLE, 16), LETTERS}, {FACED(TITLE, 26), LETTERS}, {FACED(TITLE, 19), LETTERS}, {FACED(TITLE, 14), LETTERS}};
+      enum { UNDER = 14 };          // (how many of those the loading screen has the time for)
       static unsigned later, letter; // (which of those, and how far into its letters)
-      for (int n = 0; n < 2 && later < COUNT(LATER) && frame_no >= splash_until && still_frames > 30; n++) {
+      const int few = frame_no < splash_until ? frame_no > 2 && later < UNDER ? 26 : 0 : still_frames > 30 ? 2 : 0;
+      for (int n = 0; n < few && later < COUNT(LATER) && (few == 2 || later < UNDER); n++) {
         const unsigned char *at = (const unsigned char *)LATER[later].l + letter;
         const int l = *at < 0x80 ? 1 : *at < 0xE0 ? 2 : 3;
         char one[4] = "";
@@ -404,6 +406,7 @@ int main(void) {
       }
     }
     // (and the sites' logos, asked for now rather than the first time they're shown)
+    if (frame_no == 6) sfx_warm();
     if (frame_no < splash_until && frame_no > 10) warm_icons();
     if (frame_no < splash_until && frame_no > 24 && frame_no % 4 == 0 && cfg.vault[0]) { if (tray_sheets(&lib_tray) < SHEETS) tray_ready(&lib_tray, SHEETS); else if (slabs_ready()) cat_room(); } // (the Library's, its moving previews' and the catalogues')
     if (screen == S_WEB && still_frames > 60 && every(20) && !mem_short(48u << 20)) { if (cat_room()) pages_ready(); } // (Episodes' and Comics', from the Browser)

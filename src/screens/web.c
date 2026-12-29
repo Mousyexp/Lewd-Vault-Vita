@@ -1275,12 +1275,7 @@ static void web_start(void) {
   custom_sites_load();
   wlists_load(); // (the keys too: a source that takes one can be asked before anything's been searched for)
   lv_net_warm(); // (on a thread of its own; the rest on the worker that fetches)
-  pthread_t t;
-  pthread_attr_t at;
-  pthread_attr_init(&at);
-  pthread_attr_setstacksize(&at, 32 * 1024);
-  if (pthread_create(&t, &at, web_spawn, NULL) == 0) pthread_detach(t);
-  else web_spawn(NULL); // (no helper: made here, as before)
+  if (!aside(web_spawn, NULL, 32)) web_spawn(NULL); // (no helper: made here, as before)
 }
 
 // ---------- searches ----------
@@ -3407,8 +3402,8 @@ static void check_sources(int tab) {
 // A switch: a rounded track and its knob gliding across on a spring, a little past and back (key: which
 // switch it is, so each keeps its own motion)
 static void pill_switch(int key, float x, float y, float w, float h, int on) {
-  static Spring kp[32]; static unsigned kseen[32];
-  key &= 31;
+  static Spring kp[64]; static unsigned kseen[64];
+  key &= 63;
   if (!kseen[key] || drawn_no - kseen[key] > 2) kp[key] = (Spring){on, 0}; // (just come into sight: there already)
   kseen[key] = drawn_no;
   spring(&kp[key], on, 0.34f, 0.6f, 0.002f);

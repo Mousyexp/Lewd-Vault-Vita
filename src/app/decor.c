@@ -54,7 +54,7 @@ static pthread_mutex_t dec_mx = PTHREAD_MUTEX_INITIALIZER;
 static volatile int dec_busy;
 static int dec_job_k;
 static unsigned dec_job_acc;
-static LvPixels dec_done_px;
+static LvPixels dec_done_px; static vita2d_texture *dec_done_t; // (her picture; as a texture already, if there was the memory for it)
 static volatile int dec_done_k = -1; static int dec_done_fail;
 static unsigned dec_done_acc;
 // The animated one: a sheet of 8 x 8 pictures, one for each of the screen's as she swings her arm up to her eye, made at the
@@ -93,7 +93,11 @@ static void *dec_main(void *arg) {
   free(b);
   if (!fail) dec_tint(&px, acc);
   if (!fail && k == DEC_PEACE) peace_edge(&px);
+  // (three megabytes for the animated one: taken and filled here, not by the drawing thread as her page comes)
+  vita2d_texture *t = fail ? NULL : upload(&px);
+  if (t) { free(px.rgba); px.rgba = NULL; }
   pthread_mutex_lock(&dec_mx);
+  dec_done_t = t;
   dec_done_px = px; dec_done_k = k; dec_done_acc = acc; dec_done_fail = fail;
   pthread_mutex_unlock(&dec_mx);
   dec_busy = 0;
@@ -109,7 +113,8 @@ static vita2d_texture *dec_get(int k) {
     int dk = dec_done_k; dec_done_k = -1;
     if (dec_done_fail) dec_failed[dk] = 1;
     else {
-      vita2d_texture *t = upload(&dec_done_px);
+      vita2d_texture *t = dec_done_t ? dec_done_t : upload(&dec_done_px);
+      dec_done_t = NULL;
       if (dec_was[dk]) free_later(dec_was[dk]);
       dec_was[dk] = dec_tex[dk]; dec_tex[dk] = t; dec_acc[dk] = dec_done_acc; dec_came[dk] = now_at();
     }
@@ -120,8 +125,7 @@ static vita2d_texture *dec_get(int k) {
   if (dec_tex[k] && dec_acc[k] == acc) return dec_tex[k];
   if (!dec_busy && dec_done_k < 0) {
     dec_busy = 1; dec_job_k = k; dec_job_acc = acc;
-    pthread_t th; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 128 * 1024);
-    if (pthread_create(&th, &at, dec_main, NULL) == 0) pthread_detach(th); else dec_busy = 0;
+    if (!aside(dec_main, NULL, 128)) dec_busy = 0;
   }
   return dec_tex[k]; // (the one made for the accent before, meanwhile, if there is one)
 }

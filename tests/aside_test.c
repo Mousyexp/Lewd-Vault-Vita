@@ -29,6 +29,10 @@ static int settled(Threads *t) { for (int k = 0; k < 2000 && __atomic_load_n(&t-
 
 int main(void) {
   int want = 0;
+  refuse = 1; helpers_ready();
+  check(helpers.made == 0, "no helper to be had as the app starts: it goes on");
+  helpers_ready(); helpers_ready();
+  check(helpers.made == HELPERS, "both helpers are there before they're wanted, and no more of them");
   for (int r = 0; r < 3000; r++) {
     if (!aside(r < 300 && r % 9 == 0 ? slow : quick, (void *)1, r % 11 ? 32 : HELPER_KB + 32)) check(0, "a job wasn't taken");
     want++;
