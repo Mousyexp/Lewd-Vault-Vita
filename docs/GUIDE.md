@@ -379,7 +379,7 @@ stand beside each one's speed). Those that are off stay off. Debrid with a key t
 it (`lv_debrid_sample`), so nothing goes into the account; Real-Debrid doesn't say what it has ready, so its share counts half. **Keep the best first** has it done
 by itself once a week; one moved by hand, or a main one chosen by hand, switches that off. **Check speed** measures them all again (`src/screens/ep_sources.c`). One that didn't answer is asked
 again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
-Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. **Hentai.yoga** (`BK_HYOGA`: a card of its search page for each episode, its MP4 beside its picture) and
+Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. **Hentai.yoga** (`BK_HYOGA`: a card of its search page for each episode, its MP4 beside its picture; that page shows eight at most, so a longer show's come off the show's own page) and
 **Hanimu** (`BK_HANIMU`: its API for other programs, hanimu.tv/api/v1) have no tags that say whose episode has a minor in it, so they've no list to look through (`lv_site_shows_only`):
 they're only asked for a show the catalogue knows by its tags and lets through, and an episode's name, address and description go through the words after that. Hanimu lists more shows than any other
 without a key, but its server sent no more than the first seconds of any of ten episodes tried in December 2026: it's off to begin with, and gives way to the next source when nothing comes. A source's

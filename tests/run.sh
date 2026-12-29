@@ -119,7 +119,7 @@ else
   echo "player: skipped (no FFmpeg or its libraries here)"
 fi
 if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
-  port=$((20000 + ($$ + 1) % 20000))
+  port=$((20000 + ($$ + 1) % 12000))
   for t in net stream heads; do
     build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" $([ $t != stream ] || echo src/media/hls.c) -lcurl -lssl -lcrypto -lpthread
     d=$(mktemp -d); n=0; r=0; run=
@@ -166,7 +166,7 @@ rm -rf "$sdk" "$hlsd"
 pw=$(node -e 'try{console.log(require.resolve("playwright"))}catch{try{console.log(require("path").join(require("child_process").execSync("npm root -g").toString().trim(),"playwright","index.js"))}catch{}}' 2>/dev/null)
 if command -v python3 >/dev/null && [ -n "$pw" ] && [ -f "$pw" ]; then
   python3 tools/embed-wifi-page.py --check
-  d=$(mktemp -d); port=$((20000 + $$ % 20000)); r=0; run=
+  d=$(mktemp -d); port=$((20000 + $$ % 12000)); r=0; run=
   for t in page:wifi_page key:drive_page; do
     ( mkdir "$d/${t%:*}"
       python3 tools/embed-wifi-page.py ${t#*:}.html >"$d/${t%:*}.html"
