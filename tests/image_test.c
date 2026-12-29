@@ -8,6 +8,7 @@
 //   cc tests/image_test.c src/media/image.c src/media/resize.c -lm -lpng -ljpeg -lwebp -o image_test && ./image_test tests/image
 #include "../src/media/image.h"
 #include "../src/media/resize.h"
+#include "../src/media/cut.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -332,6 +333,23 @@ int main(int argc, char **argv) {
     CHECK(got == 7 && bd.n == 7 && !bd.bad, "%s: bands of 300: %d (%d called), not 7", strips[k], got, bd.n);
     CHECK(bd.grey_ok, "%s: a band's rows aren't its own", strips[k]);
     free(b);
+  }
+  // where a wide picture's cut out of an upright one: about a sixth of the way down, or where the most skin is above the middle
+  {
+    enum { CW = 312, CH = 416, BAND = 158 };
+    uint8_t *c = malloc(CW * CH * 4);
+    memset(c, 60, CW * CH * 4);
+    const int plain = lv_cut_from(c, CW, CH, BAND);
+    CHECK(plain > 25 && plain < 62, "cut out of a plain one from row %d", plain);
+    for (int low = 0; low < 2; low++) {
+      memset(c, 60, CW * CH * 4);
+      const int at = low ? 150 : 20;
+      for (int y = at; y < at + 70; y++) for (int x = 110; x < 200; x++) { uint8_t *q = c + (y * CW + x) * 4; q[0] = 236; q[1] = 196; q[2] = 172; }
+      const int from = lv_cut_from(c, CW, CH, BAND);
+      CHECK(from <= at && from + BAND >= at + 70, "a face at rows %d to %d: cut from %d", at, at + 70, from);
+    }
+    CHECK(lv_cut_from(c, CW, BAND, BAND) == 0 && lv_cut_from(c, CW, 40, BAND) == 0 && lv_cut_from(c, 4, CH, BAND) == 0, "one that isn't higher than that");
+    free(c);
   }
   // broken copies through every reader
   const char *all[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp", "strip.jpg", "strip.png"};

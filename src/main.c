@@ -52,6 +52,7 @@
 
 #include "media/image.h"
 #include "media/resize.h"
+#include "media/cut.h"
 #include "media/blocks.h"
 #include "media/reel.h"
 #include "media/small.h"

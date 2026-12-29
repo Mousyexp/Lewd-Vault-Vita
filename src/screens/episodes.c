@@ -564,7 +564,7 @@ static const struct { short w, h, pw, fade, from; } EP_SIZE[] = { // (pw: how wi
   {EPO_W, EPO_H, 0, 0, 160}, {EPW_W, EPW_H, 232, 110, 320}, {W, EHP_H, 440, 220, 480}, {312, 158, 200, 90, 320}, {246, 138, 164, 76, 320}, {EPT_W, EPT_H, 0, 0, 320},
 };
 #define EPICS 224
-typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed; } EPic; // (held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
+typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed, since; } EPic; // (since: first asked for. made: 1 of a poster at its right, 2 cut out of the poster, as wide as it is. held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
 static EPic epics[EPICS];
 static Tray ep_tray;
 static pthread_mutex_t epmx = PTHREAD_MUTEX_INITIALIZER;
@@ -581,7 +581,7 @@ static int ep_next(PicAsk *a) {
     const int s = e->size;
     e->st = 4;
     a->a = ep_want[k]; a->c = (int)e->key; a->kind = e->made;
-    a->w = e->made ? EP_SIZE[s].pw : EP_SIZE[s].w; a->h = e->made ? EP_SIZE[s].pw * 3 / 2 : EP_SIZE[s].h;
+    a->w = e->made == 1 ? EP_SIZE[s].pw : EP_SIZE[s].w; a->h = e->made == 2 ? a->w * 4 / 3 : e->made ? a->w * 3 / 2 : EP_SIZE[s].h;
     if (e->made) { a->fw = EP_SIZE[s].w; a->fh = EP_SIZE[s].h; } else if (s == EP_POSTER || s == EP_TALL) a->fw = -1; // (the catalogue has a wide picture of some shows where the poster should be: that's the wide one then, whole)
     if (!e->made && (s == EP_STILL || s == EP_CONT)) { a->uw = EP_SIZE[s].pw; a->uh = EP_SIZE[s].pw * 3 / 2; } // (some sites have a poster where an episode's still should be: made into a wide one, not cut to its middle)
     got = 1;
@@ -640,6 +640,15 @@ static int ep_made(LvPixels *px, int size) {
   *px = (LvPixels){o, w, h};
   return 1;
 }
+// The same, cut out of it: a comic's cover is drawn large enough for that, and it's a picture as wide as a banner's
+static int ep_cut(LvPixels *px, int size) {
+  const int band = px->w * EP_SIZE[size].h / EP_SIZE[size].w;
+  if (band < 2 || band >= px->h) return band >= px->h;
+  const int from = lv_cut_from(px->rgba, px->w, px->h, band);
+  memmove(px->rgba, px->rgba + (size_t)from * px->w * 4, (size_t)band * px->w * 4);
+  px->h = band;
+  return 1;
+}
 // (darker where words are drawn on it, once and for all: at the left of an opened card, at the foot of one being
 //  watched; the banner runs out into the page at its left and its foot)
 static void ep_shade(LvPixels *px, int size) {
@@ -656,7 +665,7 @@ static void ep_shade(LvPixels *px, int size) {
   }
 }
 static void ep_here(PicAsk *a, LvPixels *px) {
-  if (px->rgba && ((a->kind && !a->flat) || a->up) && !ep_made(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
+  if (px->rgba && ((a->kind && !a->flat) || a->up) && !(a->kind == 2 && !a->up ? ep_cut : ep_made)(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
   if (px->rgba) ep_shade(px, epics[a->a].size);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
@@ -719,7 +728,7 @@ static int cat_room(void) {
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
 static EPic *epic(const char *url, int size, int made, int ask) {
   if (!url || !url[0]) return NULL;
-  const unsigned key = (unsigned)addr_key(url) * 31 + (unsigned)(size * 2 + made) * 2;
+  const unsigned key = (unsigned)addr_key(url) * 31 + (unsigned)(size * 3 + made) * 2;
   static int hint;
   EPic *e = NULL;
   for (int j = 0, k = hint; j < EPICS; j++, k = k + 1 < EPICS ? k + 1 : 0) if (epics[k].key == key && epics[k].url) { e = &epics[k]; break; }
@@ -795,7 +804,7 @@ static void epics_ask(void) { // (once all that's drawn has been: what of it isn
   if (!same && lock_now(&epmx)) {
     int news = 0;
     for (int k = 0; k < nep_want; k++) if (epics[ep_want[k]].st == 1) epics[ep_want[k]].st = 0;
-    for (int k = 0; k < nep_asked; k++) { EPic *e = &epics[ep_asked[k]]; if (e->st == 0) { e->st = 1; news = 1; } }
+    for (int k = 0; k < nep_asked; k++) { EPic *e = &epics[ep_asked[k]]; if (e->st == 0) { e->st = 1; news = 1; if (!e->since) e->since = now_at() | 1; } }
     memcpy(ep_want, ep_asked, sizeof ep_want); nep_want = nep_asked;
     if (news) np_wake(&ep_pics);
     pthread_mutex_unlock(&epmx);
@@ -1374,11 +1383,22 @@ static void square_btn(float x, float y, float s, const char *ic, unsigned col, 
 // A show's wide picture: its banner; the one made of its poster only where it's known to have none, or that can't be
 // had. (That one stood in for a banner that wasn't here yet: a poster, a blur of it, then the banner, each time one
 // was opened)
+static EPic *ep_cut_of(int k, const char *poster, int size, int ask) {
+  char u[300];
+  const LvCatShow s = {.poster = k >= 0 ? cat_.l[k].poster : poster};
+  ep_poster(&s, EP_HERO, u, sizeof u); // (the large one: it's as wide as the card)
+  return epic(u, size, 2, ask);
+}
 static EPic *ep_wide(int k, const char *poster, int size, int ask) {
   const char *b = k >= 0 ? cat_banner(k, size) : NULL;
   EPic *w = b ? epic(b, size, 0, ask) : NULL;
   if (w && w->st == 3 && !cp->comics && show_banner_bad(cat_show(k), b)) { b = cat_banner(k, size); w = b ? epic(b, size, 0, ask) : NULL; } // (it can't be had: the next source's)
-  if (w && (w->st == 2 || (w->st != 3 && (size == EP_CARD || size == EP_HERO)))) return w;
+  if (w && w->st == 2) return w;
+  if (cp->comics && size != EP_HERO) { // (a comic's: cut out of its cover where it has none, till then where it's long in coming)
+    EPic *c = !w || w->st == 3 || (w->since && now_at() - w->since > 30) ? ep_cut_of(k, poster, size, ask) : NULL;
+    return c && (c->st == 2 || !w || w->st == 3) ? c : w ? w : c;
+  }
+  if (w && w->st != 3 && (size == EP_CARD || size == EP_HERO)) return w;
   if (!b && k >= 0 && !cat_settled(k) && (size == EP_CARD || size == EP_HERO)) return NULL;
   char u[300];
   const LvCatShow s = {.poster = k >= 0 ? cat_.l[k].poster : poster};
@@ -1429,6 +1449,8 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
       if (L < 0.5f) { short e[5]; const int n = in_lines(0, s->title, 13, (int)w - 16, 5, e); for (int i = 0, at = 0; i < n; at = e[i++] + 1) { char l[80]; snprintf(l, sizeof l, "%.*s", e[i] - at, s->title + at); text_center(x + w / 2, y + h / 2 - n * 8 + 12 + i * 17, DIM, 13, l); } }
     }
   }
+  vita2d_texture *under = full > 0 && cp->comics && !wd->made && epic_in(wd) < 1 ? epic_tex(ep_cut_of(k, NULL, EP_CARD, 0)) : NULL; // (its banner's come: over what was there till then)
+  if (under) draw_cover_round(under, x, y, w, h, r, RGBA(255, 255, 255, (int)(255 * cv_01(L * 1.6f))));
   if (full > 0) draw_cover_round(wt, x, y, w, h, r, RGBA(255, 255, 255, (int)(255 * full)));
   round_exp = 3.5f;
   const int at = ew_of(s->slug);
