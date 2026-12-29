@@ -1,6 +1,6 @@
 // The moving WebPs (src/media/webpanim.c): each picture as another reader (Pillow, by libwebp's own) makes it, and broken copies.
 //   webpanim_test <folder>: thin.webp (see-through pictures laid over each other, some cleared after, some covering) and solid.webp, 40 x 30, six pictures, their .rgb beside them
-#include "media/webpanim.h"
+#include "../src/media/webpanim.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
