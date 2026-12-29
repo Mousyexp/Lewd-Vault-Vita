@@ -3284,6 +3284,7 @@ static void draw_cat_page(void) {
   es_look();
   if (page_behind && !cp->comics) sq_behind();
   if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else { shows_wake(1); jav_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0;
+    ep_hero_at = now_at() - HERO_LONG; ep_hero_from = 0; ep_pull = 0; cp->ep_idle = frame_no; // (the banner stays for its whole time again: not on to the next as one's just back)
     cp->ep_in_at = turn.at && turn.kind == TURN_SIDE && !lean() ? now_at() : 0; cp->ep_in_dir = turn.dir; if (cp->ep_in_at) ep_fresh_list = 1; }
   if (!cp->comics) { shows_start(); shows_wake(0); jav_start(); }
   PN("page: threads");
@@ -3297,9 +3298,9 @@ static void draw_cat_page(void) {
   if (ep_stale && !eq_on && !ec_on && !(cp->comics && cm_put_at == frame_no)) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; ep_feat_due = 0; }
   else if (ep_feat_due && !eq_on && !ec_on && !cp->comics && every(6)) { ep_feat_due = 0; ep_build_feats(); } // (the shows' facts come a few at a time, for seconds: only the banner stands on them, not every row)
   PN("page: rows made");
-  if (!sp.on && sp.u.x <= 0) ep_flight.on = 0;
   // a show's page, over it; once it's all in, that alone
   const float u = !cp->comics && (sp.on || sp.u.x > 0) ? spring(&sp.u, sp.on, sp.on ? 0.25f : 0.33f, 1, 0.002f) : 0;
+  if (!sp.on && sp.u.x <= 0) ep_flight.on = 0; // (home with this very frame: the page draws it itself again)
   // (a window's up, the blur behind it all in: what's under that isn't drawn)
   const int hid = ep_window() && !page_behind && win_up >= 1 && ep_win_up == drawn_no - 1 && blur_tex && blur_at && run(blur_at, 14) >= 1 && drawn_no - blur_last <= 1;
   if (hid) cp->ep_idle = frame_no;
