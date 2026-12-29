@@ -1369,18 +1369,18 @@ static void ep_build(void) {
     if (ep_tag >= 0 && cat_.hid[ep_tag]) { ep_tag = -1; ep_tag_name[0] = 0; }
     if (ep_tag < 0 && !cp->comics) ep_tag_name[0] = 0;
     // (the section that's open has just been hidden, or isn't there any more)
-    if (ep_sec == SEC_TAG ? ep_tag < 0 && (!cp->comics || !ep_tag_name[0]) : (sec_genre(ep_sec) && sec_off(ep_sec - SEC_GENRE)) || (sec_jav(ep_sec) && !jav_n())) { ep_sec = SEC_HOME; ep_zone = EZ_HERO; ep_fresh_list = 1; ep_grid_sel = 0; }
+    if (ep_sec == SEC_TAG ? ep_tag < 0 && (!cp->comics || !ep_tag_name[0]) : (sec_genre(ep_sec) && sec_off(ep_sec - SEC_GENRE)) || (sec_jav(ep_sec) && (!cfg.jav || (ep_sec != SEC_JAV && !jav_n())))) { ep_sec = SEC_HOME; ep_zone = EZ_HERO; ep_fresh_list = 1; ep_grid_sel = 0; }
   }
 #define SEC(nm, c) (ep_secs[nep_secs].name = (nm), ep_secs[nep_secs++].code = (c))
   SEC("Home", SEC_HOME); if (ep_words[0]) SEC("Search", SEC_FOUND);
   if (ep_tag_name[0]) SEC(ep_tag_name, SEC_TAG);
+  if (!cp->comics && cfg.jav) SEC("JAV", SEC_JAV); // (from the moment it's switched on, whether there's anything in it yet or not)
   if (cp->comics) { SEC("Trending", SEC_TREND); SEC("Featured", SEC_FEAT); }
   SEC("New", SEC_NEW); SEC("Popular", SEC_POP); if (cp->comics) SEC("Top rated", SEC_TOP); SEC("Favourites", SEC_FAVS);
   if (cp->comics) SEC("On the sources", SEC_SRCS);
   const int jav = sec_jav(ep_sec); // (then the kinds of whichever of the two is looked at)
-  if (jav_n()) SEC("JAV", SEC_JAV);
-  if (jav) { SEC("Popular JAV", SEC_JPOP); SEC("New JAV", SEC_JNEW); }
-  for (int k = 0; k < ep_genres(); k++) if (!sec_off(k) && (cp->comics || (k >= LV_SECTIONS) == jav)) SEC(ep_genre_name(k), SEC_GENRE + k);
+  if (jav && jav_n()) { SEC("Popular JAV", SEC_JPOP); SEC("New JAV", SEC_JNEW); }
+  for (int k = 0; k < ep_genres(); k++) if (!sec_off(k) && (cp->comics || (k >= LV_SECTIONS) == jav) && (!jav || jav_n())) SEC(ep_genre_name(k), SEC_GENRE + k);
 #undef SEC
   memcpy(was, ep_rows, sizeof was);
   nep_rows = nep_grid = 0;
@@ -1441,7 +1441,8 @@ static void ep_build_feats(void) {
   if (!cat_.n) { nep_feat = 0; return; }
   // the banner's: the newest and, another few each day, some of the most popular; elsewhere the section's first
   const int cur = ep_hero < nep_feat ? ep_feat[ep_hero] : -1;
-  nep_feat = 0;
+  nep_feat = 0; ep_feat_more = 0;
+  if (!cp->comics && ep_sec == SEC_JAV && !jav_n()) return; // (none of them yet: no other's banner over that)
   if (!ep_has_rows()) { // (none of this section's: others that have one)
     feat_from(feat_sec, nep_grid);
     if (!nep_feat && !ep_feat_more) { if (cp->comics) for (int k = 0; k < cat_.n && nep_feat < FEATS; k++) feat_put(k, 1); else feat_from(feat_home, 170); }
@@ -3266,6 +3267,28 @@ static void ep_keys(void) {
 static void ep_empty(float at) { // (no catalogue yet, or nothing in this section)
   if (cp->comics) { cm_empty(at); return; }
   const float y = ep_rows_y() - at;
+  if (cat_.n && ep_sec == SEC_JAV && !jav_n()) { // (JAV just switched on: being looked for, or not to be had)
+    static unsigned seen, from; static float far_;
+    const int no = jav_st > 1 || jav_on < 0, n = jav_good, off = !online_now();
+    if (drawn_no - seen > 2) { from = now_at(); far_ = 0; }
+    seen = drawn_no;
+    const float e = cv_out3(run(from, 20)), top = 150 - at;
+    glide(&far_, no ? 0 : fminf(1, n / (float)JAV_FIRST), 0.08f, 0.002f);
+    GROUP(0, 24 * (1 - e), 0.96f + 0.04f * e, W / 2, top + 90, e);
+    draw_logo(ES_JAV_SLOT, "jav", "JAV", W / 2 - 32, top, 64, 255);
+    const char *const head = no ? "The films couldn't be had" : "Getting the films";
+    title(W / 2 - title_w(24, head) / 2, top + 104, TEXT, 24, head);
+    char l[120];
+    if (off) snprintf(l, sizeof l, "Offline: turn on Wi-Fi in the Vita's settings");
+    else if (no) snprintf(l, sizeof l, jav_on < 0 ? "The Vita is short of memory: close the app and open it again" : "%s didn't answer. It's tried again by itself", jav_st == 3 ? "JAV Database" : "Eporner");
+    else if (jav_seen_n) snprintf(l, sizeof l, "%d looked at, %d for the page. The first ones are here in a moment", jav_seen_n, n);
+    else snprintf(l, sizeof l, "Which there are from Eporner, what they are from JAV Database");
+    text_center(W / 2, top + 132, DIM, 15, l);
+    if (no && !off) { if (again_button(W / 2, top + 156, 0) || (ep_zone == EZ_ROWS && !page_behind && !ep_window() && (in.pressed & SCE_CTRL_CROSS))) { in.pressed = 0; jav_again(1); } }
+    else { rrect_round(W / 2 - 130, top + 156, 260, 6, 3, with_alpha(TEXT, 40)); rrect_round(W / 2 - 130, top + 156, fmaxf(6, 260 * far_), 6, 3, ACC); }
+    if (!no) for (int k = 0; k < 8; k++) skeleton(ER_AT + k * 112, y + 36, EPO_W, EPO_H, EP_R);
+    return;
+  }
   if (cat_.n) {
     static unsigned seen, from; static int of;
     if (ep_has_rows() || nep_grid) return;

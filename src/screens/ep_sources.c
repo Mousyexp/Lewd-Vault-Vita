@@ -394,7 +394,7 @@ static int es_list(float x, float y, float w, int fit) {
     rrect_round(x + 14, jy, w - 28, ES_JAV_H - 6, 14, mix_col4(RGBA(255, 255, 255, 16), with_alpha(ACC, 50), on));
     draw_logo(ES_JAV_SLOT, "jav", "JAV", x + 27, jy + 5, 32, 255);
     text_fit(x + 72, jy + 19, mix_col(DIM, TEXT, on), 16, "JAV films", 300);
-    text_fit(x + 72, jy + 35, with_alpha(TEXT, 150), 12, !cfg.jav ? "Off. Real films from Japan, on a tab of their own" : debrid_usable() ? "On Eporner, and through Debrid. What they are: JAV Database" : "On Eporner; more of them with Debrid. What they are: JAV Database", w - 220);
+    text_fit(x + 72, jy + 35, with_alpha(TEXT, 150), 12, !cfg.jav ? "Off. Real films from Japan, on a tab of their own" : !jav_good ? jav_st > 1 ? "They couldn't be had just now: tried again on their tab, beside Home" : "On: the first ones are on their way, on a tab beside Home" : debrid_usable() ? "On Eporner, and through Debrid. What they are: JAV Database" : "On Eporner; more of them with Debrid. What they are: JAV Database", w - 220);
     pill_switch(29, x + w - 84, jy + 7, 50, 28, cfg.jav);
     if (es_top == 4 && !touch_mode) focus_ring_round(x + 14, jy, w - 28, ES_JAV_H - 6, 14);
     if (hit((int)x + 14, (int)jy, (int)w - 28, ES_JAV_H - 6)) { jav = 1; in.tap = 0; }

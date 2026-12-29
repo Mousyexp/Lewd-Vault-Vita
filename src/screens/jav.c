@@ -5,11 +5,13 @@
 #define JAV_FILE DATA "/jav_db.tsv"
 #define JAV_FORM 1
 #define JAV_MOST 1200 // (known in all, those that aren't shown too)
-#define JAV_FIRST 30  // (so many looked at before the page has them the first time)
+#define JAV_FIRST 6   // (so many that can be shown before the page has them the first time: a few seconds)
+#define JAV_START 60  // (so many looked at of the best known labels' most watched, before every label's asked for its list)
 #define JAV_DAYS 3
 static pthread_mutex_t jvmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t jvcv = PTHREAD_COND_INITIALIZER;
 static LvJav *javs; static int njavs, jav_day; // (the thread's)
+static volatile int jav_st, jav_seen_n, jav_good; // (what the page says while it has none: 0 nothing yet, 1 being looked for, 2 Eporner didn't answer, 3 JAV Database didn't; how many were looked at, and how many of them can be shown)
 static volatile int jav_on, jav_due, jav_flip;  // (1 there's a thread, -1 none's to be had; the lists are to be looked at; it's been switched on or off)
 static char jav_ask[96];                        // (jvmx: what was searched for)
 static char jav_hits[20][LV_JAV_CODE]; static volatile int njav_hits; static unsigned jav_hits_of; // (jvmx: what the sites found for it, and what for: the page's own search goes by names alone)
@@ -44,7 +46,10 @@ static void jav_save(void) {
   for (int k = 0; k < njavs; k++) { lv_jav_line(&javs[k], l, sizeof l); mf_printf(&f, "%s\n", l); }
   file_save(JAV_FILE, &f);
 }
-static int jav_waits(void) { return worker_run && cfg.jav && !jav_flip && screen != S_VIDEOS; } // (a video's on, or another page: nothing's read beside it)
+static int jav_waits(void) { // (a video's on, or another page: nothing's read beside it. The very first ones go on on the Browser's quiet pages)
+  const int s = screen;
+  return worker_run && cfg.jav && !jav_flip && s != S_VIDEOS && !(jav_good < 24 && (s == S_WEB || s == S_COMICS || s == S_MANGA || s == S_SETTINGS));
+}
 static int jav_still(void) { return worker_run && cfg.jav && !jav_flip; }
 // The pages of these, three at a time; those that are known already aren't asked for. The page is given them now and then. How many were read
 static int jav_pages(LvMany *m, const LvJavSeen *l, int n, int first, volatile int *cancel, int asked) {
@@ -70,10 +75,10 @@ static int jav_pages(LvMany *m, const LvJavSeen *l, int n, int first, volatile i
       LvJav *o = jav_at(s->code) < 0 ? jav_add(s->code) : NULL;
       if (o) *o = j;
       pthread_mutex_unlock(&catmx);
-      read++; shown += !j.no; failed = 0;
+      read++; shown += !j.no; failed = 0; jav_seen_n++; jav_good += !j.no;
     } else failed++;
     free(g.b);
-    if (shown - given >= (!given ? first : given < 100 ? 60 : 120)) { given = shown; cat_put(); jav_save(); }
+    if (shown - given >= (!given ? first : given < 24 ? 9 : given < 100 ? 40 : 120)) { given = shown; cat_put(); jav_save(); }
   }
   LvGot g;
   while (lv_many_running(m)) if (lv_many_next(m, 200, &g)) free(g.b);
@@ -84,11 +89,11 @@ static int jav_pages(LvMany *m, const LvJavSeen *l, int n, int first, volatile i
 }
 static int by_views(const void *a, const void *b) { const LvJavSeen *p = a, *q = b; return p->views != q->views ? (p->views < q->views) - (p->views > q->views) : strcmp(p->code, q->code); }
 // Which there are: the most watched of every label, and the newest. How many, into l
-static int jav_lists(LvMany *m, LvJavSeen *l, int most, volatile int *cancel) {
+static int jav_lists(LvMany *m, LvJavSeen *l, int most, int lists, volatile int *cancel) { // (lists: so many of them. The labels' most watched come first)
   int n = 0, k = 0, heard = 0;
   static int at[2 * LV_JAV_LABELS];
-  while (jav_still() && (k < COUNT(at) || lv_many_running(m))) {
-    while (k < COUNT(at) && lv_many_room(m)) { char u[900]; at[k] = k; lv_jav_films_url(LV_JAV_LABEL[k % LV_JAV_LABELS], k >= LV_JAV_LABELS, u, sizeof u); if (!lv_many_add(m, u, NULL, 2u << 20, cancel, &at[k])) break; k++; }
+  while (jav_still() && (k < lists || lv_many_running(m))) {
+    while (k < lists && lv_many_room(m)) { char u[900]; at[k] = k; lv_jav_films_url(LV_JAV_LABEL[k % LV_JAV_LABELS], k >= LV_JAV_LABELS, u, sizeof u); if (!lv_many_add(m, u, NULL, 2u << 20, cancel, &at[k])) break; k++; }
     LvGot g;
     if (!lv_many_next(m, 200, &g)) continue;
     static LvJavSeen some[120];
@@ -99,7 +104,7 @@ static int jav_lists(LvMany *m, LvJavSeen *l, int most, volatile int *cancel) {
   }
   if (n) qsort(l, (size_t)n, sizeof *l, by_views);
   LOG("jav: %d lists read, %d films in them\n", heard, n);
-  return heard < LV_JAV_LABELS ? -n : n; // (below 0: not all of them, soon again)
+  return heard < (lists < LV_JAV_LABELS ? lists : LV_JAV_LABELS) ? -n : n; // (below 0: not all of them, soon again)
 }
 static void jav_search(LvHttp *h, LvMany *m, const char *words, volatile int *cancel) {
   static LvJavSeen l[60];
@@ -129,6 +134,7 @@ static void *jav_main(void *arg) {
   pin_to_core(2);
   static volatile int cancel;
   jav_load();
+  for (int k = 0; k < njavs; k++) jav_good += !javs[k].no;
   LvHttp *h = lv_http_new();
   LvMany *m = lv_many_new(3);
   static LvJavSeen *seen;
@@ -149,10 +155,18 @@ static void *jav_main(void *arg) {
     if (njavs && abs(today - jav_day) < JAV_DAYS) continue;
     enum { SEEN = 2000 };
     if (!seen && !(seen = malloc(SEEN * sizeof *seen))) continue;
-    int n = jav_lists(m, seen, SEEN, &cancel);
+    if (jav_good < 24) { // (none yet, or hardly any: a few lists alone, and the first films of them right away)
+      jav_st = 1;
+      const int few = abs(jav_lists(m, seen, SEEN, 3, &cancel));
+      if (!few) { if (jav_still()) jav_st = 2; continue; }
+      const int had = jav_good;
+      if (!jav_pages(m, seen, few < JAV_START ? few : JAV_START, JAV_FIRST, &cancel, 0) && !had && jav_still() && !jav_ask[0]) { jav_st = 3; continue; }
+      if (!jav_still() || jav_ask[0]) { jav_due = 1; continue; }
+    }
+    int n = jav_lists(m, seen, SEEN, 2 * LV_JAV_LABELS, &cancel);
     const int all = n > 0;
     n = abs(n);
-    if (!n) continue;
+    if (!n) { if (!jav_good && jav_still()) jav_st = 2; continue; }
     pthread_mutex_lock(&catmx);
     for (int k = 0; k < njavs; k++) { int at = 0; while (at < n && strcmp(seen[at].code, javs[k].code)) at++; javs[k].rank = at < n ? at : javs[k].rank < 20000 ? 10000 + javs[k].rank % 10000 : javs[k].rank; }
     pthread_mutex_unlock(&catmx);
@@ -173,16 +187,27 @@ static void jav_wake(int due) { // (the page is opened. due: the lists are looke
   pthread_cond_broadcast(&jvcv);
   pthread_mutex_unlock(&jvmx);
 }
+// (couldn't be had: asked again now, or by itself a little later, ever later)
+static void jav_again(int now) {
+  static unsigned at; static int goes;
+  if (jav_st < 2) { at = 0; if (jav_good) goes = 0; return; }
+  if (!at) at = now_at();
+  if (!now && (int)(now_at() - at) < 60 * (goes < 4 ? 5 << goes : 60)) return;
+  at = 0; goes = now ? 0 : goes + 1; jav_st = 1;
+  jav_wake(1);
+}
 static void jav_start(void) { // (each frame of the page: nothing, once it's there)
   static Threads th = {.what = jav_main, .kb = 256, .many = 1};
   if (cfg.jav && !jav_on) { jav_on = 1; threads_begin(&th); jav_wake(1); }
   if (jav_on > 0 && threads_none(&th)) jav_on = -1;
   jav_wake(0);
+  jav_again(0);
 }
 static void jav_set(int on) {
   if (cfg.jav == on) return;
   cfg.jav = on;
   cfg_save();
+  if (on) { jav_st = 1; jav_start(); say("JAV is on: its tab is beside Home, on the Episodes page"); }
   if (jav_on > 0) { pthread_mutex_lock(&jvmx); jav_flip = 1; if (on) jav_due = 1; pthread_cond_broadcast(&jvcv); pthread_mutex_unlock(&jvmx); }
 }
 static void jav_look_for(const char *words) { // (searched for: the sites are asked too, what they have is on the page once it's here)
