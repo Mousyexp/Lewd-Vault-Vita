@@ -3387,7 +3387,7 @@ static void draw_sites_sheet(void) {
   int rows = (n + cols - 1) / cols, vis_rows = rows < 2 ? rows : 2;
   int pages = (rows + 1) / 2; // (pages of two rows: twelve tiles a page, every tab alike)
   const int segh = 76, top_gap = 14 + segh + 14; // (the tabs' row, then the tiles)
-  const int list = stab_pos(sites_tab) >= 2, body = 2 * th + gap + 44; // (Episodes, Comics: their sources as a list, not tiles)
+  const int list = stab_pos(sites_tab) >= 2, body = 2 * th + gap + 44 + (list ? 28 : 0); // (Episodes, Comics: their sources as a list, not tiles, and a tall button under it)
   int foot = pages > 1 ? 56 : 18;                  // (the pages' dots under the tiles, when there are pages)
   int ww = cols * tw + (cols - 1) * gap + 36, wh = list ? top_gap + body + 12 : top_gap + vis_rows * th + (vis_rows - 1) * gap + foot; // (every tile inside it)
   int wx = (W - ww) / 2, wy = 14;
@@ -5229,6 +5229,7 @@ static void draw_webview(void) {
   if (sw_on || sw_sp.x > 0) { wfly.phase = FLY_NONE; draw_save_wizard(); if (sw_on || sw_sp.x > 0) return; }
   LvPost *p = &posts[wv];
   const int isv = lv_post_is_video(p);
+  tags_from_page(wv);
   if (!wv_vid && isv) wv_video_ask();
   if (vopen_ready && vopen_ready_web && !wv_vid) {
     pthread_mutex_lock(&cmx);

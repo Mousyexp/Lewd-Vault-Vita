@@ -482,13 +482,19 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   if (seen != comics) { seen = comics; es_sel = 0; es_top = -1; es_scroll = 0; }
   int gone = 0;
   const int browse = es_list(x, y, w, 5);
-  const float fy = y + h - 34, bw = 188, bx = x + w - 14 - bw;
-  text_fit(x + 28, fy + 22, with_alpha(TEXT, 170), 13, es_over() ? es_top_says() : es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
-  { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, fy - 4, bw, 38)), bx + bw / 2, fy + 14, 1);
-    rrect_round(bx, fy - 4, bw, 36, 18, ACC);
-    sheen(bx, fy - 4, bw, 36, 18, 0, 0.55f, 34);
-    text_center(bx + bw / 2, fy + 20, TEXT, 15, comics ? "Open Comics" : "Open Episodes"); }
-  const int go = win_up > 0.5f && (hit((int)bx, (int)fy - 6, (int)bw, 42) || (in.pressed & SCE_CTRL_START));
+  // (the way in: tall, to a little over the window's foot)
+  const float bh = 60, bw = 252, bx = x + w - 14 - bw, by = y + h - 8 - bh, mid = by + bh / 2;
+  text_fit(x + 28, mid + 5, with_alpha(TEXT, 170), 13, es_over() ? es_top_says() : es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);
+  { GROUP(0, 0, sink(key_of(PK(31), 901, 1), touch_on(bx, by, bw, bh)), bx + bw / 2, mid, 1);
+    const char *const l = comics ? "Open Comics" : "Open Episodes";
+    const int tw = text_w(19, l);
+    const float lx = bx + (bw - tw - 38) / 2;
+    glow_box(bx, by, bw, bh, 22, 12, with_alpha(ACC, 70));
+    rrect(bx, by, bw, bh, 18, ACC);
+    sheen(bx, by, bw, bh, 18, 1, 0.55f, 40);
+    icon_sc(comics ? "kind_book" : "kind_camera", lx + 14, mid, 1, TEXT);
+    bold(lx + 38, mid + 7, TEXT, 19, l, tw + 8); }
+  const int go = win_up > 0.5f && (hit((int)bx, (int)by - 4, (int)bw, (int)bh + 10) || (in.pressed & SCE_CTRL_START));
   if (browse) { es_browse(es_ord[es_sel]); gone = 1; }
   else if (go) { sfx(SFX_SELECT); if (comics) cm_open_page(); else ep_open_page(); return 1; } // (that page's own)
   cp = keep;

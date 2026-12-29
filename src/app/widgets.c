@@ -408,5 +408,4 @@ static int stats_corner(void) {
   }
   return 69 + 2;
 }
-static int cats_x; // (where the categories' list opens)
 static void favs_open(int tab); // (favs.c)

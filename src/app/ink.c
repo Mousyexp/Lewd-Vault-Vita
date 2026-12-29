@@ -570,6 +570,12 @@ static void icon_turned(int k, float cx, float cy, float turn, unsigned c) {
   const Ink i = ink_icon(k, ICONS[k].px, 0);
   if (i.w) vita2d_draw_texture_part_tint_scale_rotate(ink_page[i.page].t, cx, cy, i.x, i.y, i.w, i.h, 1, 1, turn, c);
 }
+// The same, `sc` times its size: a piece of an icon that's put together of a few, on its way somewhere
+static void icon_piece(int k, float cx, float cy, float sc, float turn, unsigned c) {
+  if (k < 0 || !(c >> 24)) return;
+  const Ink i = ink_icon(k, ICONS[k].px * 2 > ICON_CELL ? ICON_CELL : ICONS[k].px * 2, 0);
+  if (i.w) vita2d_draw_texture_part_tint_scale_rotate(ink_page[i.page].t, cx, cy, i.x, i.y, i.w, i.h, sc * ICONS[k].px / i.w, sc * ICONS[k].px / i.w, turn, c);
+}
 static void ink_start(void) {
   if (!ink_make_page(0)) LOG("no memory for the letters\n");
   icons_load();

@@ -28,6 +28,12 @@ const gear = (fill) => {
   return fill ? `<path d="${d} M12 8.6 a3.4 3.4 0 1 0 0.01 0 Z" ${F} fill-rule="evenodd"/>`
               : `<path d="${d}" ${S}/><circle cx="12" cy="12" r="3.2" ${S}/>`;
 };
+// the Slideshow's icon with its play (a triangle, a corner of a square drawn into one point) as far as u on its way to a stop, turning a quarter
+const stopping = (u) => {
+  const from = [[10.2, 9.2], [15, 12], [15, 12], [10.2, 14.8]], to = [[9.1, 9.1], [14.9, 9.1], [14.9, 14.9], [9.1, 14.9]], a = u * Math.PI / 2;
+  const p = from.map((f, k) => f.map((v, i) => v + (to[k][i] - v) * u - 12)).map(([x, y]) => [12 + x * Math.cos(a) - y * Math.sin(a), 12 + x * Math.sin(a) + y * Math.cos(a)]);
+  return `<path d="M5.9 5 h12.2 a3.4 3.4 0 0 1 3.4 3.4 v7.2 a3.4 3.4 0 0 1 -3.4 3.4 h-12.2 a3.4 3.4 0 0 1 -3.4 -3.4 v-7.2 a3.4 3.4 0 0 1 3.4 -3.4 Z M${p.map((q) => q.map((v) => v.toFixed(2)).join(' ')).join(' L')} Z" ${F} fill-rule="evenodd"/>`;
+};
 const ICONS = {
   // the tab bar
   photos: `<rect x="5.5" y="3.5" width="15" height="12" rx="2.6" ${S} opacity=".55"/><rect x="2.5" y="7" width="16" height="13" rx="2.8" ${S}/><path d="M5 17.5 l4 -4.2 l3 3 l2 -2 l3 3.2" ${S}/><circle cx="8" cy="11.2" r="1.3" ${F}/>`,
@@ -41,6 +47,12 @@ const ICONS = {
   play_fill: `<path d="M5.9 5 h12.2 a3.4 3.4 0 0 1 3.4 3.4 v7.2 a3.4 3.4 0 0 1 -3.4 3.4 h-12.2 a3.4 3.4 0 0 1 -3.4 -3.4 v-7.2 a3.4 3.4 0 0 1 3.4 -3.4 Z M10.2 9.2 v5.6 l4.8 -2.8 Z" ${F} fill-rule="evenodd"/>`,
   gear: gear(false),
   gear_fill: gear(true),
+  // (what they do when they're pressed, src/app/tabbar.c: the Library's cards one by one, each in the middle, upright: the front one, the
+  //  back one's outline, and what the front one hides of that; the Slideshow's play turning to a stop, in steps)
+  nav_card: `<path d="M8 4.5 h8 a2.8 2.8 0 0 1 2.8 2.8 v9.4 a2.8 2.8 0 0 1 -2.8 2.8 h-8 a2.8 2.8 0 0 1 -2.8 -2.8 v-9.4 a2.8 2.8 0 0 1 2.8 -2.8 Z M12 16 C9.8 14.5 9 13.4 9 12.2 C9 11.3 9.7 10.6 10.5 10.6 C11.1 10.6 11.6 10.9 12 11.4 C12.4 10.9 12.9 10.6 13.5 10.6 C14.3 10.6 15 11.3 15 12.2 C15 13.4 14.2 14.5 12 16 Z" ${F} fill-rule="evenodd"/>`,
+  nav_back: `<path d="M8.6 4.5 H16.4 a2.4 2.4 0 0 1 2.4 2.4 V17.1 a2.4 2.4 0 0 1 -2.4 2.4 H16" ${S}/>`,
+  nav_hid: `<path d="M8.6 4.5 H7.6 a2.4 2.4 0 0 0 -2.4 2.4 V17.1 a2.4 2.4 0 0 0 2.4 2.4 H16" ${S}/>`,
+  ...Object.fromEntries(Array.from({ length: 10 }, (_, k) => [`nav_stop${k}`, stopping((k + 1) / 10)])),
   // small ones
   search: `<circle cx="10.5" cy="10.5" r="6.3" ${S}/><path d="M15.2 15.2 L20.5 20.5" ${S} stroke-width="2.3"/>`,
   sliders: `<path d="M3.5 7 h17 M3.5 12 h17 M3.5 17 h17" ${S}/><circle cx="8" cy="7" r="2.1" ${F}/><circle cx="15.5" cy="12" r="2.1" ${F}/><circle cx="10" cy="17" r="2.1" ${F}/>`,
@@ -223,7 +235,7 @@ ICONS.turtle = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><ci
 ICONS.turtle_shell = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><g fill="none" stroke="#000"><path d="M10.1 7.5 L13.1 9.2 V12.5 L10.1 14.2 L7.1 12.5 V9.2 Z" stroke-width="1.05" stroke-linejoin="round"/><path d="M7.1 9.2 L5.2 8.1 M13.1 9.2 L15 8.1 M7.1 12.5 L4.6 13.9 M13.1 12.5 L15.6 13.9" stroke-width=".95"/></g></mask></defs><path d="M1.8 16 C1.8 9.2 5.3 4.6 10.1 4.6 C14.9 4.6 18.4 9.2 18.4 16 Z" ${F} mask="url(#m)"/>`;
 
 const SIZE = { heart_big: 96, turtle: 20, turtle_shell: 20 };
-for (const k of ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill']) SIZE[k] = 30; // (the tab bar's)
+for (const k of ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill', 'nav_card', 'nav_back', 'nav_hid', ...Array.from({ length: 10 }, (_, k) => `nav_stop${k}`)]) SIZE[k] = 30; // (the tab bar's)
 for (const k of Object.keys(ICONS)) {
   if (k.startsWith('big_')) SIZE[k] = 56;
   if (k.startsWith('sec_')) SIZE[k] = 18;

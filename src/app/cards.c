@@ -13,7 +13,8 @@ typedef struct {
   float dx, dy, ds; Spring go; // (gliding: how far off it set out, and how much of that is left, 1 to 0)
   unsigned in, pick_at;        // (coming in: when it begins; picked or let go: when)
   Spring lift, pick;           // (0 to 1: lifted, as the chosen one is; picked, with others)
-  unsigned char was_pick;
+  unsigned char was_pick, loose; // (loose: it swings a little past its place and back)
+  unsigned set_out;              // (when it goes there: 0, at once)
 } Card;
 typedef struct { Pic *pic; unsigned off, len, at; float cx, cy, w, h; } CardGone;
 typedef struct { Card c[CARDS_MAX]; CardGone gone[CARDS_MAX]; int hint, nth, ngone, again; unsigned built, seen; } Cards;
@@ -26,6 +27,9 @@ static void card_going(CardGone *g) {
   GROUP(0, 0, 1 - 0.32f * e, g->cx, g->cy, 1 - e);
   draw_cover(&g->pic->tex, g->cx - g->w / 2, g->cy - g->h / 2, g->w, g->h, 0xFFFFFFFFu);
 }
+// The next change of place goes through the cards as a wave from x, y: the nearest set out first, each swings a little into its place
+static struct { unsigned at; float x, y; } cards_wave;
+static void cards_wave_from(float x, float y) { cards_wave.at = now_at(); cards_wave.x = x; cards_wave.y = y; }
 // The grid's cards are about to be drawn. built: which layout of it this is; anew: all of it is another list
 static void cards_begin(Cards *g, unsigned built, int anew) {
   const int up = g->seen && drawn_no - g->seen <= 2;
@@ -51,10 +55,14 @@ static Card *card_here(Cards *g, uintptr_t id, float x, float y, float w, float 
     if (far > 0.4f || fabsf(ds) > 0.004f) {
       c->go = (Spring){1, far > 1 ? c->go.v * (c->dx * dx + c->dy * dy) / far : 0}; // (sent elsewhere on the way: at the speed it had)
       c->dx = dx; c->dy = dy; c->ds = ds;
+      c->loose = cards_wave.at && now_at() - cards_wave.at <= 2;
+      c->set_out = c->loose ? now_at() + (unsigned)(hypotf(c->cx - cards_wave.x, c->cy - cards_wave.y) / 75) : 0;
     }
   } else if (g->again) c->in = now_at() + (unsigned)(13 * (1 - expf(-(float)g->nth / 9))) + 1; // (one after another, the later ones closer together: the last sets out a fifth of a second after the first, however many there are)
   g->nth++;
-  const float u = spring(&c->go, 0, 0.25f, 1, 0.0015f);
+  if (c->set_out && (int)(now_at() - c->set_out) >= 0) c->set_out = 0;
+  if (c->set_out) live();
+  const float u = c->set_out ? c->go.x : spring(&c->go, 0, 0.25f, c->loose ? 0.62f : 1, 0.0015f);
   float e = 1;
   if (c->in) { e = run(c->in, 18); if (e >= 1) c->in = 0; e = cv_out3(e); }
   *o = (CardAt){c->dx * u, c->dy * u + (1 - e) * 26, (1 + c->ds * u) * (0.9f + 0.1f * e), e};

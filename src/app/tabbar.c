@@ -66,6 +66,44 @@ static int tab_of(int s) {
   }
   return -1;
 }
+// What a tab's icon does when it's pressed, t frames ago (0: just now); 0 back: nothing any more, it's drawn as it is.
+// The Library's two cards are shuffled, the compass' needle swings round and settles, the Slideshow's play turns to a stop in its
+// frame and back, the cog turns
+static int nav_act(int k, float t, int on, float x, float y, unsigned c) {
+  static int card = -2, back, hid, stop[10], pic[4][2];
+  if (card == -2) {
+    card = icon_find("nav_card"); back = icon_find("nav_back"); hid = icon_find("nav_hid");
+    for (int j = 0; j < 10; j++) { char n[12]; snprintf(n, sizeof n, "nav_stop%d", j); stop[j] = icon_find(n); }
+    pic[1][0] = icon_find("compass"); pic[1][1] = icon_find("compass_fill"); pic[3][0] = icon_find("gear"); pic[3][1] = icon_find("gear_fill");
+  }
+  static const float LAST[4] = {48, 66, 56, 40};
+  if (t < 0 || t >= LAST[k] || (!on && (k == 0 || k == 2))) return 0;
+  const float u = t / LAST[k];
+  SOFT(1);
+  if (k == 1) { icon_piece(pic[1][on], x, y, 1 + 0.10f * cv_bump(fminf(1, u * 2.2f)), 6.2832f * (1 - expf(-4.6f * u) * cosf(10.5f * u) * (1 - u)), c); return 1; }
+  if (k == 3) { icon_piece(pic[3][on], x, y, 1 + 0.10f * cv_bump(fminf(1, u * 1.6f)), 2.3562f * cv_back(u), c); return 1; } // (three of its teeth)
+  if (k == 2) {
+    const float far = t < 14 ? cv_soft(t / 14) : t < LAST[2] - 14 ? 1 : cv_soft((LAST[2] - t) / 14);
+    const int j = (int)(far * 10 + 0.5f);
+    if (j < 1) return 0;
+    icon_piece(stop[j - 1], x, y, 1 + 0.09f * far, 0, c);
+    return 1;
+  }
+  // (twice: the front card goes out to the left and in behind, the other out to the right and in front)
+  const float half = LAST[0] / 2, v = (t < half ? t : t - half) / half, e = cv_soft(v), out = sinf(3.14159f * v), px = ICONS[card].px / 24.f, f = cv_soft((v - 0.3f) / 0.4f);
+  const unsigned a = c >> 24;
+  for (int z = 0; z < 2; z++) {
+    const int is_front = v < 0.5f ? z == 1 : z == 0; // (which of the two: the one that was in front when this round began)
+    const float at = is_front ? e : 1 - e, fill = is_front ? 1 - f : f, side = is_front ? -1 : 1;
+    const float cx = x + (-2.2f + 5.3f * at + side * 6.6f * out) * px, cy = y + (2 - 2.65f * at + (is_front ? 1 : -1) * 0.8f * out) * px, r = -0.14f * at + side * 0.30f * out;
+    if (fill < 1) {
+      icon_piece(back, cx, cy, 1, r, with_alpha(c, (int)(a * 0.6f * (1 - fill))));
+      icon_piece(hid, cx, cy, 1, r, with_alpha(c, (int)(a * 0.6f * (1 - fill) * fminf(1, out * 1.6f))));
+    }
+    icon_piece(card, cx, cy, 1, r, with_alpha(c, (int)(a * fill)));
+  }
+  return 1;
+}
 static void draw_bar(void) {
   turn_old();   // (a page giving way to this one: under the bar)
   // (which stays where it is while the pages move and fade behind it. From a page without it, it comes up)
@@ -87,14 +125,14 @@ static void draw_bar(void) {
   // The chosen tab's capsule goes to it on two springs, its front edge the stronger: it stretches on the way and
   // settles to its size there. (In tabs, not pixels: it shrinks with the pill and never lags outside it.) Gone
   // from the bar's tabs (Your stats), it closes on itself, and opens again where the bar is taken up.
-  static Spring edge[2]; static float cap; static int was_tab = -1; static unsigned hop_at;
+  static Spring edge[2]; static float cap; static int was_tab = -1; static unsigned act_at[4];
   if (sel_tab >= 0) {
     if (was_tab < 0) { edge[0] = (Spring){sel_tab, 0}; edge[1] = (Spring){sel_tab + 1, 0}; }
-    if (was_tab >= 0 && was_tab != sel_tab) hop_at = now_at();
+    if (was_tab >= 0 && was_tab != sel_tab) act_at[sel_tab] = now_at();
     const int right = sel_tab > edge[0].x;
     spring(&edge[0], sel_tab, right ? 0.24f : 0.42f, 0.9f, 0.002f);
     spring(&edge[1], sel_tab + 1, right ? 0.42f : 0.24f, 0.9f, 0.002f);
-    if (tab_again_at && frame_no - tab_again_at > 40) tab_again_at = 0;
+    if (tab_again_at) { act_at[sel_tab] = tab_again_at; tab_again_at = 0; }
   }
   was_tab = sel_tab;
   glide(&cap, sel_tab >= 0, 0.24f, 0.01f);
@@ -132,12 +170,12 @@ static void draw_bar(void) {
     const float cx = px + k * tw + tw / 2, iy = py + 25 + (ph / 2 - 25) * t;
     const int on = k == sel_tab;
     const unsigned c = on ? TEXT : with_alpha(TEXT, 200); // (the chosen one white on its bubble)
-    // (one just chosen hops up as the capsule arrives under it; under the finger, it sinks)
-    const float hop = on ? cv_bump(cv_out2(run(hop_at + 3, 22))) + cv_bump(run(tab_again_at, 26)) : 0;
+    // (one just pressed does what's its own, a little after the capsule sets out to it; under the finger, it sinks)
+    if (act_at[k] && frame_no - act_at[k] > 110) act_at[k] = 0;
     const int held = in.touching && !in.moved && in.down_y >= py - 10 && in.down_x >= px + k * tw && in.down_x < px + (k + 1) * tw;
     {
-      GROUP(0, -5 * hop, sink(key_of(3, k, 0), held) + 0.14f * hop, cx, iy, 1);
-      icon(icons[k][on], cx, iy, c);
+      GROUP(0, 0, sink(key_of(3, k, 0), held), cx, iy, 1);
+      if (!act_at[k] || !nav_act(k, run(act_at[k] + 2, 100) * 100, on, cx, iy, c)) icon(icons[k][on], cx, iy, c);
     }
     if (t < 0.5f) text_center(cx, py + ph - 11, with_alpha(c, (int)(255 * (1 - 2 * t))), 12, labels[k]);
     // (the Library: how many came in from the Browser since it was looked at)
@@ -168,7 +206,7 @@ static void draw_bar(void) {
     // (the whole quarter of the pill, and a little round it, is the tab's)
     if (in.tap && in.tap_x >= px + k * tw - (k == 0 ? 20 : 0) && in.tap_x < px + (k + 1) * tw + (k == 3 ? 20 : 0) && in.tap_y >= py - 10) {
       sfx(SFX_TAB);
-      if (k == sel_tab) tab_again_at = now_at(); // (the one already chosen, pressed again: it hops)
+      if (k == sel_tab) tab_again_at = now_at(); // (the one already chosen, pressed again: its icon does it again)
       if (k == 0) { screen = S_LIBRARY; if (query[0]) { query[0] = 0; refilter(); } }
       if (k == 1) screen = browser_screen;
       if (k == 2) { screen = S_SHOW; plan_sel = 0; }

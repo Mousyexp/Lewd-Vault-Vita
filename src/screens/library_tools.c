@@ -699,83 +699,177 @@ static int shown_custom; // (the list is a chosen few, for a slideshow: refilter
 // Smart collections: lists that keep themselves up to date, first in the categories' list
 static const char *const SMART[] = {"Unseen", "Hearted this month", "Most viewed", "Short clips", "New this week"};
 #define NSMART 5
-static int smart_pass(int i) {
+static int smart_is(int i, int which, long long since) { // (which: 1.., as smart)
   const LvHot *h = &vault.hot[i];
-  const double secs = smart == 4 && h->kind == LV_VIDEO ? vault.items[i].duration : 0;
-  switch (smart) {
+  const double secs = which == 4 && h->kind == LV_VIDEO ? vault.items[i].duration : 0;
+  switch (which) {
     case 1: return views_at(h->view) == 0;
-    case 2: return h->view >= 0 && h->view < vault.nviews && lv_time_key(vault.views[h->view].last_like, 14) >= smart_since;
+    case 2: return h->view >= 0 && h->view < vault.nviews && lv_time_key(vault.views[h->view].last_like, 14) >= since;
     case 3: return views_at(h->view) >= 3;
     case 4: return h->kind == LV_GIF || (secs > 0 && secs <= 30);
-    case 5: return h->added >= smart_since;
+    case 5: return h->added >= since;
   }
   return 1;
 }
-// The categories: a list opening under their button, big chips that wrap (✕ or a tap picks, ○ closes);
-// the smart collections first
+static int smart_pass(int i) { return smart_is(i, smart, smart_since); }
+// The categories: a window opening under their button (✕ or a tap picks, ○ closes). Along its top all of them and the
+// smart collections, a tile each with its icon; under these your categories, three across, the ones with the most in them
+// first, each with a picture of its own and how many it has. Counted as the Library is set now (Photos, Videos..., the
+// filters): one with nothing to show there isn't listed
+enum { CS_MOST = 256, CS_W = 900, CS_PAD = 14, CS_GAP = 10, CS_TOP = 78, CS_ROW = 70 };
+static struct { int cat, n, cover; float score; } cs_l[CS_MOST];
+static int cs_n, cs_all, cs_smart[NSMART], cs_at = -1, cs_reads;
+static float cs_scroll, cs_v;
+static void cats_list(void) {
+  const long long month = days_ago(30), week = days_ago(7);
+  const int nc = vault.ncats < CS_MOST ? vault.ncats : CS_MOST;
+  for (int c = 0; c < nc; c++) { cs_l[c].cat = c; cs_l[c].n = 0; cs_l[c].cover = -1; cs_l[c].score = 0; }
+  cs_all = 0; memset(cs_smart, 0, sizeof cs_smart);
+  for (int i = 0; i < vault.n; i++) {
+    if (cfg.lmode == 3 ? !(i < comic_n && comic_flag[i] == 2) : !mode_pass(i)) continue; // (Comics: a book once)
+    if (!lib_pass(i)) continue;
+    const LvHot *h = &vault.hot[i];
+    cs_all++;
+    for (int s = 1; s <= NSMART; s++) cs_smart[s - 1] += smart_is(i, s, s == 2 ? month : week);
+    if (h->cat < 0 || h->cat >= nc) continue;
+    // (its picture: one that's liked and looked at, sooner a wide one, of these the newest)
+    const float score = 1 + likes_at(h->view) * 3.0f + logf(1 + views_at(h->view)) * 2 + (h->shape >= 3600 ? 3 : 0) + 2.0f * i / vault.n;
+    cs_l[h->cat].n++;
+    if (score > cs_l[h->cat].score && !(tstate && tstate[i] == 3)) { cs_l[h->cat].score = score; cs_l[h->cat].cover = i; }
+  }
+  cs_n = 0;
+  for (int c = 0; c < nc; c++) {
+    if (!cs_l[c].n && c != cat) continue;
+    __typeof__(cs_l[0]) x = cs_l[c];
+    int j = cs_n++;
+    for (; j > 0 && cs_l[j - 1].n < x.n; j--) cs_l[j] = cs_l[j - 1];
+    cs_l[j] = x;
+  }
+  cs_at = vault.n; cs_reads = vault_reads;
+}
+static int cats_tops(void) { return cfg.lmode == 3 ? 1 : 1 + NSMART; } // (the tiles along the top. Comics are books: no smart ones there)
+static void cats_open(void) {
+  cats_list();
+  lsheet = LS_CATS; cs_scroll = cs_v = 0;
+  lsheet_sel = smart && cats_tops() > 1 ? smart : 0;
+  if (!smart && cat >= 0) for (int k = 0; k < cs_n; k++) if (cs_l[k].cat == cat) lsheet_sel = cats_tops() + k;
+  sfx(SFX_OPEN);
+}
+static int library_asks(void) { return lsheet != LS_CATS && lsheet != LS_COLLS; } // (0: the window over the page asks for its own pictures)
+static const char *cat_count_says(int n, char *o, size_t cap) {
+  snprintf(o, cap, cfg.lmode == 3 ? n == 1 ? "%d comic" : "%d comics" : n == 1 ? "%d item" : "%d items", n);
+  return o;
+}
+// (the one that's on: the accent's glass, and a check that's dropped onto its corner)
+static void cat_tick(float x, float y, float e) { GROUP(0, 0, cv_back(e), x, y, cv_01(e * 2)); circle(x, y, 10, ACC); icon_sc("check", x, y, 0.62f, TEXT); }
 static void draw_cats_sheet(void) {
-  int n = vault.ncats + 1 + NSMART;
-  int x0 = cats_x > W - 520 ? W - 520 : cats_x, y0 = TOP_FULL + 2, pw = 510;
-  // (the chips laid out first, for the panel's height)
-  int xs[65], ys[65], ws[65], x = 12, y = 12, rows = 1;
-  for (int k = 0; k < n && k < 65; k++) {
-    const char *nm = k < NSMART ? SMART[k] : k == NSMART ? "All categories" : vault.cats[k - 1 - NSMART];
-    int w = text_w(17, nm) + 40 + (k < NSMART ? 16 : 0); // (a smart one: its icon too)
-    if (k == NSMART) w = pw - 24; // ("All categories": a row of its own, set apart from the rest)
-    if (w > pw - 24) w = pw - 24;
-    if (x + w > pw - 12 || k == NSMART || k == NSMART + 1) { if (k > 0) { x = 12; y += 52 + (k == NSMART || k == NSMART + 1 ? 6 : 0); rows++; } }
-    xs[k] = x; ys[k] = y; ws[k] = w;
-    x += w + 8;
-  }
-  int ph = y + 56;
-  if (ph > H - y0 - 20) ph = H - y0 - 20;
-  WINDOW(100 + LS_CATS, GO_UP, x0, y0, pw, ph);
+  static const char *const TOP_ICON[1 + NSMART] = {"all", "eye_off", "heart_fill", "flame", "clip", "newest"};
+  static const unsigned TOP_COL[1 + NSMART] = {0, RGBA(124, 132, 248, 255), RGBA(240, 88, 140, 255), RGBA(246, 146, 60, 255), RGBA(62, 188, 200, 255), RGBA(88, 196, 116, 255)};
+  if (cs_at != vault.n || cs_reads != vault_reads) cats_list();
+  const int tops = cats_tops(), n = tops + cs_n, rows = (cs_n + 2) / 3, y0 = TOP_FULL + 2, x0 = (W - CS_W) / 2, list = CS_PAD + CS_TOP + 12;
+  const int room = H - y0 - 12 - list - CS_PAD, all_h = rows ? rows * (CS_ROW + CS_GAP) - CS_GAP : 26, seen = all_h < room ? all_h : room, ph = list + seen + CS_PAD;
+  const float most = fmaxf(0, all_h - seen);
+  WINDOW(100 + LS_CATS, GO_UP, x0, y0, CS_W, ph);
   popup_dim(SIDE_DIM, win_up);
-  rrect(x0, y0, pw, ph, 22, SURF);
+  glow_box(x0, y0 + 4, CS_W, ph, 26, 14, RGBA(0, 0, 0, 110));
+  rrect(x0, y0, CS_W, ph, 21, SURF);
   if (lsheet_sel >= n) lsheet_sel = n - 1;
-  for (int k = 0; k < n && k < 65; k++) {
-    if (ys[k] + 48 > ph) break;
-    const char *nm = k < NSMART ? SMART[k] : k == NSMART ? "All categories" : vault.cats[k - 1 - NSMART];
-    int on = k < NSMART ? smart == k + 1 : !smart && k == cat + 1 + NSMART, cur = k == lsheet_sel;
-    const int cx = x0 + xs[k], cy = y0 + ys[k];
-    const float e = win_item(k / 2);
-    GROUP(0, (1 - e) * -14, 1, 0, 0, e); // (coming down one after another)
-    if (cur) rrect(cx - 3, cy - 3, ws[k] + 6, 50, 25, with_alpha(TEXT, 60));
-    if (on) glass(cx, cy, ws[k], 44, 0); else rrect(cx, cy, ws[k], 44, 22, k < NSMART ? mix_col(with_alpha(SURF2, 255), ACC, 0.12f) : SURF2);
-    if (k == NSMART) { // (All categories: the accent's outline, its icon, the words in the middle)
-      if (!on) { rrect(cx, cy, ws[k], 44, 22, with_alpha(ACC, 200)); rrect(cx + 2, cy + 2, ws[k] - 4, 40, 20, mix_col(with_alpha(SURF2, 255), ACC, 0.18f)); }
-      icon("all", cx + ws[k] / 2 - text_w(17, nm) / 2 - 16, cy + 22, on ? TEXT : ACC);
-      text(cx + ws[k] / 2 - text_w(17, nm) / 2 + 2, cy + 29, TEXT, 17, nm);
-    } else {
-    if (k < NSMART) icon("sparkle", cx + 18, cy + 22, on ? TEXT : ACC);
-    text_fit(cx + (k < NSMART ? 34 : 20), cy + 29, TEXT, 17, nm, ws[k] - (k < NSMART ? 46 : 32));
-    }
-    if (hit(cx, cy, ws[k], 44)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
+  if (lsheet_sel < 0) lsheet_sel = 0;
+  Rect ring = {0, 0, 0, 0};
+  char l[64];
+  // the top: everything, and the smart collections
+  const float tw = (CS_W - 2 * CS_PAD - CS_GAP * (tops - 1)) / (float)tops;
+  for (int k = 0; k < tops; k++) {
+    const float x = x0 + CS_PAD + k * (tw + CS_GAP), y = y0 + CS_PAD, e = win_item(k);
+    const int on = k ? smart == k : !smart && cat < 0, num = k ? cs_smart[k - 1] : cs_all;
+    const unsigned col = k ? TOP_COL[k] : ACC;
+    GROUP(0, (1 - e) * -16, sink(key_of(72, k, 1), touch_on(x, y, tw, CS_TOP)), x + tw / 2, y + CS_TOP / 2, e);
+    rrect(x, y, tw, CS_TOP, 14, mix_col(SURF2, col, on ? 0.40f : 0.13f));
+    sheen(x, y, tw, CS_TOP, 14, 1, 0.6f, on ? 34 : 14);
+    const float big = follow(key_of(72, k, 2), lsheet_sel == k && !touch_mode), cx = x + 29, cy = y + 28;
+    SOFT(big > 0 && big < 1);
+    circle(cx, cy + 1.5f, 17 + 1.5f * big, RGBA(0, 0, 0, 70));
+    circle(cx, cy, 17 + 1.5f * big, col);
+    gloss(cx, cy, 17, RGBA(255, 255, 255, 80));
+    icon_sc(TOP_ICON[k], cx, cy, 0.86f + 0.08f * big, RGBA(255, 255, 255, 255));
+    snprintf(l, sizeof l, "%d", num);
+    title_fit(x + 54, y + 36, num ? TEXT : FAINT, 22, l, (int)tw - 62);
+    text_fit(x + 13, y + 66, on ? TEXT : DIM, 13, k ? SMART[k - 1] : tops > 1 ? "Everything" : "All comics", (int)tw - 20);
+    if (on) cat_tick(x + tw - 15, y + 15, on_off(key_of(72, k, 3), 1));
+    if (lsheet_sel == k) ring = (Rect){x, y, tw, CS_TOP};
+    if (hit((int)x, (int)y, (int)tw, CS_TOP)) { lsheet_sel = k; in.pressed |= SCE_CTRL_CROSS; }
   }
-  win_done(22);
-  if (in.pressed & SCE_CTRL_RIGHT) { lsheet_sel = (lsheet_sel + 1) % n; sfx(SFX_TICK); }
-  if (in.pressed & SCE_CTRL_LEFT) { lsheet_sel = (lsheet_sel + n - 1) % n; sfx(SFX_TICK); }
-  if (in.pressed & (SCE_CTRL_DOWN | SCE_CTRL_UP)) {
-    // (the nearest chip in the row below or above)
-    int k0 = lsheet_sel < 65 ? lsheet_sel : 0, best = k0, bd = 1 << 30;
-    int dir = (in.pressed & SCE_CTRL_DOWN) ? 1 : -1;
-    for (int k = 0; k < n && k < 65; k++) {
-      if ((ys[k] - ys[k0]) * dir <= 0) continue;
-      int d = abs(ys[k] - ys[k0]) * 4 + abs(xs[k] + ws[k] / 2 - xs[k0] - ws[k0] / 2);
-      if (d < bd) { bd = d; best = k; }
+  // your categories, three across
+  const float cw = (CS_W - 2 * CS_PAD - 2 * CS_GAP) / 3.0f, ly = y0 + list;
+  const int over = in.touching && in.down_y > ly && in.down_y < ly + seen;
+  if (over && in.moved) { scroll_drag(&cs_scroll, -in.drag_dy, most); cs_v = 0; }
+  else if (in.flicked && in.down_y > ly) cs_v = -in.fvy * 1.4f;
+  if (!in.touching) {
+    if (touch_mode || lsheet_sel < tops) scroll_run(&cs_scroll, &cs_v, most);
+    else { // (the chosen one's row kept in sight, with a look at the next)
+      const float top = (lsheet_sel - tops) / 3 * (CS_ROW + CS_GAP), a = fminf(most, top + CS_ROW + 24 - seen), b = fmaxf(0, top - 24);
+      cs_v = 0;
+      if (cs_scroll < a) glide(&cs_scroll, a, 0.28f, 0.4f); else if (cs_scroll > b) glide(&cs_scroll, b, 0.28f, 0.4f);
     }
-    lsheet_sel = best; sfx(SFX_TICK);
+  }
+  int wanted[40], nw = 0;
+  {
+    CLIP(x0, (int)ly - 6, x0 + CS_W, (int)ly + seen + 6);
+    if (!cs_n) text_center(W / 2, ly + 19, DIM, 15, "Nothing here with these filters");
+    for (int k = 0; k < cs_n; k++) {
+      const float x = x0 + CS_PAD + k % 3 * (cw + CS_GAP), y = ly + k / 3 * (CS_ROW + CS_GAP) - floorf(cs_scroll + 0.5f);
+      if (y > ly + seen + 6 || y + CS_ROW < ly - 6) continue;
+      const int i = cs_l[k].cover, on = !smart && cs_l[k].cat == cat, cur = lsheet_sel == tops + k, pic = CS_ROW - 12;
+      const float e = win_item(tops + (k < 12 ? k : 12)), big = follow(key_of(72, 16 + k % 200, 2), cur && !touch_mode);
+      GROUP(0, (1 - e) * -16, sink(key_of(72, 16 + k % 200, 1), over && touch_on(x, y, cw, CS_ROW)), x + cw / 2, y + CS_ROW / 2, e);
+      // (its tile, a shade of its picture's own colour)
+      unsigned tc, base = i >= 0 && i < vault.n && tint_get(vault.items[i].id, &tc) ? mix_col(SURF2, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.22f) : SURF2;
+      if (on) base = mix_col(SURF2, ACC, 0.40f);
+      rrect(x, y, cw, CS_ROW, 14, base);
+      sheen(x, y, cw, CS_ROW, 14, 1, 0.6f, on ? 34 : 14);
+      // (a small pile: another card shows behind it when there's more than the one)
+      const float px = x + 6, py = y + 6, pw = pic * 1.24f;
+      if (cs_l[k].n > 1) rrect_round(px + 6 + 2 * big, py + 4, pw, pic - 8, 11, mix_col(base, TEXT, 0.20f));
+      vita2d_texture *t = i >= 0 && i < vault.n ? thumb_of(i) : NULL;
+      if (t) draw_cover_round(t, px, py, pw, pic, 9, RGBA(255, 255, 255, (int)(255 * thumb_in(i))));
+      else if (i >= 0 && i < vault.n && tstate[i] != 3) skeleton(px, py, pw, pic, 9);
+      else { rrect(px, py, pw, pic, 9, SURF); icon("folder", px + pw / 2, py + pic / 2, FAINT); }
+      if (i >= 0 && i < vault.n && !t) thumb_ask(i, pw, pic, wanted, &nw, 40);
+      const float tx = px + pw + 18, room_w = x + cw - tx - (on ? 32 : 12);
+      text_fit(tx, y + 32, on || cur ? TEXT : with_alpha(TEXT, 225), 17, vault.cats[cs_l[k].cat], (int)room_w);
+      text_fit(tx, y + 52, on ? with_alpha(TEXT, 190) : DIM, 13, cat_count_says(cs_l[k].n, l, sizeof l), (int)room_w);
+      if (on) cat_tick(x + cw - 18, y + CS_ROW / 2.0f, on_off(key_of(72, 3, 3), 1));
+      if (cur) ring = (Rect){x, y, cw, CS_ROW};
+      if (in.tap && in.tap_y >= ly && in.tap_y < ly + seen && hit((int)x, (int)y, (int)cw, CS_ROW)) { lsheet_sel = tops + k; in.pressed |= SCE_CTRL_CROSS; }
+    }
+    if (lsheet_sel >= tops && ring.w > 0) focus_ring_box(ring.x, ring.y, ring.w, ring.h, 14);
+  }
+  // (more of them that way: the list fades out at that end)
+  if (cs_scroll > 1) grad(x0 + 8, ly - 6, CS_W - 16, 18, SURF, 255, 0, 0);
+  if (cs_scroll < most - 1) grad(x0 + 8, ly + seen - 12, CS_W - 16, 18, SURF, 0, 255, 0);
+  if (lsheet_sel < tops && ring.w > 0) focus_ring_box(ring.x, ring.y, ring.w, ring.h, 14);
+  win_done(26);
+  if (nw) ask_thumbs(wanted, nw);
+  // the D-pad and the left stick: along the top's tiles, and between the rows, to the one nearest under or over it
+  in.pressed |= stick_dirs();
+  if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP)) {
+    int to = lsheet_sel;
+    const int k = lsheet_sel - tops;
+    if (in.pressed & SCE_CTRL_RIGHT) to++;
+    if (in.pressed & SCE_CTRL_LEFT) to--;
+    if (in.pressed & SCE_CTRL_DOWN) { if (k < 0) { to = tops + lsheet_sel * 3 / tops; if (to >= n && cs_n) to = n - 1; } else to = to + 3 < n ? to + 3 : k / 3 < (cs_n - 1) / 3 ? n - 1 : n; }
+    if (in.pressed & SCE_CTRL_UP) to = k < 0 ? -1 : k < 3 ? (2 * k + 1) * tops / 6 : to - 3;
+    if (to < 0 || to >= n) sfx_bump();
+    else if (to != lsheet_sel) { lsheet_sel = to; sfx(SFX_TICK); }
   }
   if (in.pressed & SCE_CTRL_CROSS) {
     sfx(SFX_TAB);
-    if (lsheet_sel < NSMART) { smart = lsheet_sel + 1; cat = -1; }
-    else { smart = 0; cat = lsheet_sel - 1 - NSMART; }
+    if (lsheet_sel < tops) { smart = lsheet_sel; cat = -1; } else { smart = 0; cat = cs_l[lsheet_sel - tops].cat; }
     refilter(); sel = 0; scroll = 0; lsheet = LS_NONE;
   }
-  else if ((in.pressed & SCE_CTRL_CIRCLE) || (in.tap && !(in.tap_x >= x0 && in.tap_x < x0 + pw && in.tap_y >= y0 && in.tap_y < y0 + ph))) { sfx(SFX_CLOSE); lsheet = LS_NONE; }
+  else if ((in.pressed & SCE_CTRL_CIRCLE) || (in.tap && !(in.tap_x >= x0 && in.tap_x < x0 + CS_W && in.tap_y >= y0 && in.tap_y < y0 + ph))) { sfx(SFX_CLOSE); lsheet = LS_NONE; }
   in.pressed = 0; in.tap = 0;
 }
-
 
 static void lib_after_change(void) { refilter(); if (sel >= nshown) sel = nshown ? nshown - 1 : 0; }
 

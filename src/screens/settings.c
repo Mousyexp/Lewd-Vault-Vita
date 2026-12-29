@@ -459,13 +459,30 @@ static void draw_settings(void) {
     }
   }
   }
+  // (which options are on, 0 to 1, on its way from one to the other: such a one's icon has its colour, its row is a shade lighter)
+  float set_on[ST_N];
+  for (int r = 0; r < ST_N; r++) {
+    const char *rv = rows[r].value;
+    const int on = !strncmp(rv, "On", 2) || (r == ST_ECO && cfg.eco) || (r == ST_SOUNDS && cfg.sounds > 0)
+                || (r == ST_DRIVE && rv[0]) || ((r == ST_DECOY || r == ST_TLOCK) && rv[0] && strncmp(rv, "Off", 3))
+                || (r == ST_CONV && cfg.conv) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
+                || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6)) || (r == ST_ORIENT && cfg.iorient);
+    const int del = r == ST_DELPICS || r == ST_DELVIDS || r == ST_DELCOMICS || r == ST_DELALL || r == ST_RESET;
+    set_on[r] = on_off(key_of(39, 1, r), on && !del);
+  }
   // (the rows, then the chosen one's light over them: it glides from one to the next)
   for (int k = 0; k < NORD; k++) {
     const int y = top + (int)ypos[k] - (int)at_y;
-    if (ORDER[k] >= 0 && y + rh >= top - 10 && y <= H - BAR) rrect(30, y, RW, 54, 14, SURF);
+    if (ORDER[k] >= 0 && y + rh >= top - 10 && y <= H - BAR) rrect(30, y, RW, 54, 14, mix_col(SURF, TEXT, 0.085f * set_on[ORDER[k]])); // (one that's on: a shade lighter)
   }
   const float sel_y = follow_from(key_of(38, 0, set_follow), set_follow ? top + ypos[at] - set_to : ypos[at], set_follow ? top + ypos[at] - set_to : ypos[at], 0.42f) + (set_follow ? set_scroll - at_y : top - at_y);
-  if (sel_y > top - 60 && sel_y < H - BAR) { SOFT(sel_y != floorf(sel_y)); glass(30, sel_y, RW, 54, 0); }
+  if (sel_y > top - 60 && sel_y < H - BAR) { // (its light: the row's own shape, the accent in it breathing, and a glow of it round it)
+    SOFT(sel_y != floorf(sel_y));
+    const float br = 0.5f + 0.5f * wave(0.055f, 0);
+    glow_box(30, sel_y, RW, 54, 18, 12, with_alpha(ACC, (int)(16 + 74 * br)));
+    glass_ex(30, sel_y, RW, 54, 0, 14);
+    rrect(31, sel_y + 1, RW - 2, 52, 13, with_alpha(ACC, (int)(4 + 66 * br)));
+  }
   for (int k = 0; k < NORD; k++) {
     const int y = top + (int)ypos[k] - (int)at_y;
     if (y + rh < top - 10 || y > H - BAR) continue;
@@ -515,11 +532,6 @@ static void draw_settings(void) {
       };
       // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
       //  the bell yellow...; chosen but off: bright; else dim)
-      const char *rv = rows[r].value;
-      int row_on = !strncmp(rv, "On", 2) || (r == ST_ECO && cfg.eco) || (r == ST_SOUNDS && cfg.sounds > 0)
-                || (r == ST_DRIVE && rv[0]) || ((r == ST_DECOY || r == ST_TLOCK) && rv[0] && strncmp(rv, "Off", 3))
-                || (r == ST_CONV && cfg.conv) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
-                || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6)) || (r == ST_ORIENT && cfg.iorient);
       unsigned on_col;
       switch (r) {
         case ST_ECO: on_col = RGBA(92, 206, 112, 255); break;     // (a green leaf)
@@ -539,7 +551,7 @@ static void draw_settings(void) {
         case ST_DATEDIV: on_col = RGBA(242, 98, 98, 255); break;  // (a red calendar)
         default: on_col = ACC;
       }
-      const float on = on_off(key_of(39, 1, r), row_on && !del);
+      const float on = set_on[r];
       const unsigned ic = del ? RGBA(255, 110, 110, 255) : mix_col4(DIM, TEXT, lit);
       float ix = 62, iy = y + 27;
       SOFT(r == ST_ECO && cfg.eco);

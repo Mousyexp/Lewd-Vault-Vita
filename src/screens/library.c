@@ -438,6 +438,43 @@ static Rect lib_card_of(int i, int row) {
   }
   return (Rect){0, 0, 0, 0};
 }
+// The cards' size (0 small, 1, 2 large): its button's nine little tiles go together into four, into one, and apart again, as the cards
+// themselves go to their new places in a wave from it, each swinging a little into its own
+static unsigned size_at; static Rect size_from[9], size_now[9]; // (from: where the tiles were, each as a share of the square)
+static void resize_to(int ns, float x, float y) {
+  memcpy(size_from, size_now, sizeof size_from); lf.size = ns; size_at = now_at();
+  pop_hit(1); cards_wave_from(x, y);
+  relayout(); // (the same cards, a new size: not filtered and sorted again)
+  sfx_ex(SFX_TOGGLE, ns == 0 ? 336 : ns == 1 ? 284 : 226, 100, 0, 0);                            // (the smaller the cards, the higher)
+  sfx_ex(SFX_SELECT, ns == 0 ? 384 : ns == 1 ? 320 : 256, 55, 130, 90);                          // (and as they land)
+  say(SIZES[ns]);
+}
+static Rect size_tile(int size, int k, float a) { // (where tile k of the nine is, in a square a across, its middle at 0, 0)
+  const int c = k % 3, r = k / 3, n = size == 0 ? 3 : size == 1 ? 2 : 1;
+  const float gap = a * (size == 0 ? 0.11f : 0.13f), w = (a - gap * (n - 1)) / n;
+  const int cc = size == 0 ? c : size == 1 ? c > 0 && (c > 1 || r == 1) : 0, rr = size == 0 ? r : size == 1 ? r > 0 && (r > 1 || c == 1) : 0;
+  return (Rect){cc * (w + gap) - a / 2, rr * (w + gap) - a / 2, w, w};
+}
+static int size_button(float cx, float d) {
+  const float held = sink(key_of(1, 9001, 1), in.touching && !in.moved && fabsf(in.down_x - cx) < d / 2 + 4 && in.down_y < LB_C + d / 2 + 6), sc = pop_sc(1) * held, cy = LB_C, a = 19.5f * sc * d / INSET_D;
+  pop_ring(1, cx, cy, d / 2, ACC);
+  inset_well(cx, cy, d * sc, ACC);
+  const int going = size_at && run(size_at, 40) < 1;
+  if (!going) size_at = 0;
+  SOFT(going || sc != 1);
+  for (int k = 0; k < 9; k++) {
+    const Rect to = size_tile(lf.size, k, 1);
+    Rect t = to;
+    if (going) { // (from the middle outwards, each past its place and back)
+      const Rect was = size_from[k];
+      const float e = cv_back(run(size_at + (unsigned)(k == 4 ? 0 : k % 2 ? 3 : 6), 26));
+      t = (Rect){was.x + (to.x - was.x) * e, was.y + (to.y - was.y) * e, fmaxf(0.1f, was.w + (to.w - was.w) * e), fmaxf(0.1f, was.h + (to.h - was.h) * e)};
+    }
+    size_now[k] = t;
+    rrect_round(cx + t.x * a, cy + t.y * a, t.w * a, t.h * a, fminf(t.w * a / 2, 1.4f + t.w * a * 0.14f), ACC);
+  }
+  return hit(cx - d / 2 - 4, cy - d / 2 - 6, d + 8, d + 12);
+}
 static void draw_library(void) {
   float content = lgrid.height + LIB_PAD + 6;
   float view_h = H - TOP - BAR;
@@ -480,12 +517,8 @@ static void draw_library(void) {
             if (mx >= r.x && mx < r.x + r.w && my >= ry && my < ry + r.h) { anchor = k; ay = ry; break; }
           }
           if (anchor < 0) anchor = sel;
-          lf.size = ns;
-          pop_hit(1); // (the card size's button pops, as a tap on it does)
-          relayout(); // (the same cards, a new size: not filtered and sorted again)
+          resize_to(ns, mx, my); // (its button does as a tap on it has it do)
           if (anchor >= 0 && anchor < lgrid.n) { scroll = TOP + LIB_PAD + lgrid.r[anchor].y - ay; sel = anchor; }
-          sfx(SFX_TOGGLE);
-          say(SIZES[ns]);
         }
       }
       in.touching = 0; in.tap = 0; in.flicked = 0; // (a pinch isn't a scroll or a tap)
@@ -816,7 +849,7 @@ static void draw_library(void) {
   }
   near_later = 0;
   if (!nw && scroll < 2 && !scroll_v && cat == -1 && !query[0] && !smart && !selecting && !book_inside && every(60)) first_note();
-  ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)
+  if (library_asks()) ask_thumbs(wanted, nw); // (flung: the ones where it'll stop; the ones asked for before are let go)
   PT("lib: grid");
   // (nothing to show: no saved ones, and no favourites in a row above either; with favourites there,
   //  the row is what's shown, not "empty" over it)
@@ -907,7 +940,7 @@ static void draw_library(void) {
       static int mark = -2; if (mark == -2) mark = icon_find("chev_r");
       icon_turned(mark, cat_at + cw - 18, LB_C, open * 1.5708f, DIM);
     }
-    if (hit(cat_at, hy + 4, cw, 61)) { sfx(SFX_OPEN); lsheet = LS_CATS; lsheet_sel = cat + 1; cats_x = cat_at; }
+    if (hit(cat_at, hy + 4, cw, 61)) cats_open();
     title_end = cat_at + cw + 10;
   }
   // (the count, small, just after the category; in a book, the book's name and its pages)
@@ -946,7 +979,7 @@ static void draw_library(void) {
   }
   online_inset(mx[MI_WIFI] + dw / 2, dw); // (the connection: a small pressed-in button, green or red)
   // (the card size: the same pressed-in look, a grid; a tap goes round the three sizes, the button popping)
-  if (inset_button(1, "grid", mx[MI_GRID] + dw / 2, dw, 32, ACC) && !book_shelf) { pop_hit(1); lf.size = (lf.size + 1) % 3; relayout(); sfx(SFX_TOGGLE); say(SIZES[lf.size]); }
+  if (size_button(mx[MI_GRID] + dw / 2, dw) && !book_shelf) resize_to((lf.size + 1) % 3, mx[MI_GRID] + dw / 2, LB_C);
   if (nf) { // (one tap clears them all)
     const float cx2 = mx[MI_CLEAR] + dw / 2;
     circle(cx2, LB_C, dw / 2, with_alpha(ACC, 80));
