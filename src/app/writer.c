@@ -27,7 +27,7 @@ typedef struct {
 static SaveJob *sjobs;
 static int nsjobs, capsjobs;
 static volatile int saver_busy;
-static char saver_root[512]; // (whose file it's at: smx held)
+static char saver_root[512]; static int saver_file; // (whose file it's at; an app file, and that its path: smx held)
 static pthread_mutex_t smx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t ixmx = PTHREAD_MUTEX_INITIALIZER; // (a vault's lists on the card: written, a row added, read, or in a sync's hands (synced.c). Taken before vmx, never after; the drawing thread never takes it)
 static pthread_cond_t scv = PTHREAD_COND_INITIALIZER;
@@ -217,7 +217,7 @@ static void *saver_main(void *arg) {
     saver_busy = 1;
     saver_snap = j.rows || j.views;
     saver_index = !strcmp(j.name, "index.csv");
-    memcpy(saver_root, j.root, sizeof saver_root);
+    memcpy(saver_root, j.root, sizeof saver_root); saver_file = !j.name[0];
     pthread_mutex_unlock(&smx);
     if (j.rows || j.views) { // (the text, made here)
       snap_text(&j);
@@ -308,6 +308,20 @@ static int saver_idle(void) {
   int idle = !nsjobs && !saver_busy;
   pthread_mutex_unlock(&smx);
   return idle;
+}
+// 1: this app file isn't waiting to be written, nor being written (whatever else is)
+static int file_settled(const char *path) {
+  pthread_mutex_lock(&smx);
+  int there = !(saver_busy && saver_file && !strcmp(saver_root, path));
+  for (int k = 0; k < nsjobs && there; k++) there = sjobs[k].name[0] || strcmp(sjobs[k].root, path);
+  pthread_mutex_unlock(&smx);
+  return there;
+}
+// (and before all that waits: what somebody stands in front of. Nothing else in the queue is about that file)
+static void file_first(const char *path) {
+  pthread_mutex_lock(&smx);
+  for (int k = 1; k < nsjobs; k++) if (!sjobs[k].name[0] && !strcmp(sjobs[k].root, path)) { const SaveJob j = sjobs[k]; memmove(sjobs + 1, sjobs, (size_t)k * sizeof *sjobs); sjobs[0] = j; break; }
+  pthread_mutex_unlock(&smx);
 }
 static int saver_wait(int secs) { // (asleep until everything's written, so many seconds at most. 1: all of it is on the card)
   struct timespec until;

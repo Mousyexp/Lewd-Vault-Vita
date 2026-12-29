@@ -23,6 +23,23 @@ static void icon_filled(const char *name, float cx, float cy, unsigned fill, uns
   icon_at(k, 1, cx, cy, ICONS[k].px, fill);
   icon_at(k, 0, cx, cy, ICONS[k].px, line);
 }
+// Icon k (filled: its solid shape) in a run of colour from `top` to `foot`: a few strips of it, each a little further along
+static unsigned mix_col(unsigned a, unsigned b, float t); // (tabbar.c)
+static void icon_run(int k, int filled, float cx, float cy, unsigned top, unsigned foot) {
+  DRAW_GUARD(cx, cy);
+  if (k < 0) return;
+  enum { STRIP = 3 };
+  const int px = ICONS[k].px, from = soft_on && px * 2 <= ICON_CELL ? px * 2 : px, by = STRIP * from / px; // (on the move: from one twice the size, as every icon)
+  const Ink i = ink_icon(k, from, filled);
+  if (!i.w) return;
+  const float sc = (float)px / from, x = soft_on ? cx - px / 2.0f : floorf(cx - px / 2.0f + 0.5f), y = soft_on ? cy - px / 2.0f : floorf(cy - px / 2.0f + 0.5f);
+  for (int v = 0; v < from; v += by) {
+    const int h = v + by > from ? from - v : by;
+    const unsigned c = mix_col(top, foot, cv_soft((v + h / 2.0f) / from));
+    if (sc == 1) vita2d_draw_texture_tint_part(ink_page[i.page].t, x, y + v, i.x, i.y + v, i.w, h, c);
+    else vita2d_draw_texture_tint_part_scale(ink_page[i.page].t, x, y + v * sc, i.x, i.y + v, i.w, h, sc, sc, c);
+  }
+}
 // An empty screen's mark: its icon, 56 px, in a soft glass circle, popping in, then floating
 static void empty_mark(const char *big, float cx, float cy, unsigned col) {
   static unsigned seen, born;

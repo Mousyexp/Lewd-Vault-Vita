@@ -43,12 +43,15 @@ static void *pin_main(void *arg) {
   (void)arg;
   pin_to_core(1);
   char h[65];
+  const SceUID me = sceKernelGetThreadId();
+  sceKernelChangeThreadPriority(me, LV_PRIO - 16); // (somebody's waiting at the door: before every page's own work, all of it going again after a sleep)
   pin_hash(pin_job.typed, pin_job.salt, h);
   pthread_mutex_lock(&pin_job.m);
   memcpy(pin_job.hash, h, sizeof h);
   pin_job.state = 2;
   if (pin_job.drop) { memset(pin_job.typed, 0, sizeof pin_job.typed); pin_job.state = pin_job.drop = 0; }
   pthread_mutex_unlock(&pin_job.m);
+  sceKernelChangeThreadPriority(me, LV_PRIO); // (one of the helpers, which stay)
   return NULL;
 }
 // What these digits come to, in o; 0 while that's being worked out
@@ -74,6 +77,7 @@ static void pin_save(void) { // (by the writer; no other digits are tried until 
   MemF f = {0};
   mf_printf(&f, "%d\n%d\n%s\n%s\n%s\n%s\n%d\n%lld\n%d\n%d\n", pin.on, pin.on_wake, pin.hash, pin.salt, pin.decoy_hash, pin.decoy_vault, pin.wrong, pin.wrong_at, pin.len, pin.decoy_len);
   file_save(DATA "/pin.txt", &f);
+  file_first(DATA "/pin.txt");
 }
 // (a whole line, whatever the room: a hash that fills its buffer mustn't leave its newline for the next)
 static void pin_line(FILE *f, char *o, size_t cap) {
@@ -146,7 +150,9 @@ static void pin_try(void) {
 static void pin_answer(void) {
   char h[65];
   if (!pin_asked[0] || pin_ok_kind) return;
-  if (!pin_hash_of(pin_asked, h) || !saver_idle()) { live(); return; } // (the last wrong one's on the card first: the app closed then doesn't undo it)
+  // (the last wrong one's on the card first: the app closed then doesn't undo it. That file alone: back from a sleep the card
+  //  takes its seconds, and with all else that waited to be written the right PIN stood there, complete, and nothing opened)
+  if (!pin_hash_of(pin_asked, h) || !file_settled(DATA "/pin.txt")) { live(); return; }
   pin_asked[0] = 0;
   const int kind = pin_right(h);
   if (!kind) {

@@ -58,10 +58,10 @@ static LvPixels dec_done_px; static vita2d_texture *dec_done_t; // (her picture;
 static volatile int dec_done_k = -1; static int dec_done_fail;
 static unsigned dec_done_acc;
 // The animated one: a sheet of 8 x 8 pictures, one for each of the screen's as she swings her arm up to her eye, made at the
-// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a moment (as long as the GIF she's
-// from has it), then down and at once up again: she slows down at the peace sign only. The sheet comes to rest at its beginning,
+// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a moment (a quarter less
+// than in the GIF she's from: 41 pictures, with the few before and after that are all but the same), then down and at once up again: she slows down at the peace sign only. The sheet comes to rest at its beginning,
 // too: the first few pictures, her arm all the way down and all but still, are left out.
-enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_FIRST = 5, PEACE_W = 111, PEACE_H = 106, PEACE_WAY = 62, PEACE_UP = 46 };
+enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_FIRST = 5, PEACE_W = 111, PEACE_H = 106, PEACE_WAY = 62, PEACE_UP = 32 };
 static int peace_now(void) { // (which of them now. She begins as her page comes)
   static unsigned seen, from;
   if (fresh(&seen)) from = now_at();

@@ -493,6 +493,7 @@ static void draw_settings(void) {
     const float br = 0.5f + 0.5f * wave(0.055f, 0);
     glow_box(30, sel_y, RW, 54, 18, 12, with_alpha(ACC, (int)(16 + 74 * br)));
     glass_ex(30, sel_y, RW, 54, 0, 14);
+    rrect(31, sel_y + 1, RW - 2, 52, 13, RGBA(12, 6, 12, (int)(112 * (1 - br)))); // (at its lowest it goes well down into the dark)
     rrect(31, sel_y + 1, RW - 2, 52, 13, with_alpha(ACC, (int)(4 + 66 * br)));
   }
   for (int k = 0; k < NORD; k++) {
@@ -503,7 +504,7 @@ static void draw_settings(void) {
       { const float g = 0.5f + 0.5f * wave(0.05f, sct); // (each section's icon, a soft glow of the accent behind it, breathing; nothing changes size)
         float gy = y + hh - 16;
         glow(46, gy, 24, with_alpha(ACC, (int)(24 + 34 * g)));
-        icon(SECT_ICON[sct], 46, gy, ACC); }
+        icon_run(icon_find(SECT_ICON[sct]), 0, 46, gy, mix_col(ACC, RGBA(255, 244, 238, 255), 0.5f), mix_col(ACC, RGBA(96, 20, 96, 255), 0.22f)); }
       { // (its name, as every section's in the app)
         const int sw = title_w(21, SECT[sct]);
         title(70, y + hh - 8, TEXT, 21, SECT[sct]);
@@ -542,38 +543,47 @@ static void draw_settings(void) {
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
         [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize", [ST_DEBRID] = "key", [ST_TMDB] = "star",
       };
-      // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
-      //  the bell yellow...; chosen but off: bright; else dim)
-      unsigned on_col;
-      switch (r) {
-        case ST_ECO: on_col = RGBA(92, 206, 112, 255); break;     // (a green leaf)
-        case ST_PIN: on_col = RGBA(246, 196, 76, 255); break;     // (a gold lock)
-        case ST_SOUNDS: on_col = RGBA(255, 170, 64, 255); break;  // (an amber bell)
-        case ST_DRIVE: on_col = RGBA(102, 180, 255, 255); break;  // (a sky-blue cloud)
-        case ST_DECOY: on_col = RGBA(176, 138, 246, 255); break;  // (a violet eye)
-        case ST_TLOCK: on_col = RGBA(255, 128, 72, 255); break;   // (orange)
-        case ST_CONV: on_col = RGBA(72, 206, 190, 255); break;    // (teal)
-        case ST_DEBRID: on_col = RGBA(90, 214, 120, 255); break;  // (a green key)
-        case ST_TMDB: on_col = RGBA(72, 190, 226, 255); break;    // (a blue star)
-        case ST_ACCPIC: on_col = RGBA(240, 110, 200, 255); break; // (a magenta drop)
-        case ST_DBL: on_col = RGBA(255, 105, 150, 255); break;    // (a pink tap: hearts)
-        case ST_SAVEQ: on_col = RGBA(132, 142, 255, 255); break;  // (indigo: kept as they are)
-        case ST_REAR: on_col = RGBA(170, 220, 80, 255); break;    // (lime)
-        case ST_ORIENT: on_col = RGBA(96, 214, 236, 255); break; // (cyan)
-        case ST_DECOR: on_col = RGBA(255, 222, 90, 255); break;   // (a yellow star)
-        case ST_OTAGS: on_col = RGBA(255, 132, 112, 255); break;  // (a coral tag)
-        case ST_DATEDIV: on_col = RGBA(242, 98, 98, 255); break;  // (a red calendar)
-        default: on_col = ACC;
-      }
+      // (each has two tones of its own, light above, deep below, as if lit from over it: on, its solid shape in them on a
+      //  small tile of its deep one, its lines deeper still; off, its lines alone, grey with a breath of the light one)
+      static const struct { uint8_t top[3], foot[3]; } TONE[ST_N] = {
+        [ST_ECO] = {{186, 232, 178}, {52, 150, 116}},     // (a leaf: sage to fir)
+        [ST_PIN] = {{255, 230, 172}, {198, 138, 52}},     // (a lock: champagne to old gold)
+        [ST_SOUNDS] = {{255, 208, 164}, {218, 112, 66}},  // (a bell: apricot to copper)
+        [ST_DRIVE] = {{184, 220, 255}, {78, 124, 214}},   // (a cloud: sky to cornflower)
+        [ST_DECOY] = {{216, 196, 255}, {122, 92, 206}},   // (an eye: lilac to amethyst)
+        [ST_TLOCK] = {{255, 190, 164}, {206, 84, 72}},    // (peach to terracotta)
+        [ST_CONV] = {{168, 236, 224}, {42, 144, 158}},    // (seafoam to teal)
+        [ST_DEBRID] = {{190, 240, 204}, {50, 156, 112}},  // (a key: mint to jade)
+        [ST_TMDB] = {{168, 230, 246}, {52, 128, 196}},    // (a star: ice to sapphire)
+        [ST_ACCPIC] = {{250, 190, 232}, {178, 74, 156}},  // (a drop: orchid to plum)
+        [ST_DBL] = {{255, 194, 208}, {214, 76, 116}},     // (a tap: blush to raspberry)
+        [ST_SAVEQ] = {{200, 206, 255}, {92, 100, 212}},   // (periwinkle to indigo)
+        [ST_REAR] = {{222, 236, 170}, {124, 158, 66}},    // (pistachio to olive)
+        [ST_ORIENT] = {{188, 240, 246}, {62, 150, 190}},  // (glacier to lagoon)
+        [ST_DECOR] = {{255, 236, 212}, {222, 146, 112}},  // (a star: pearl to rose gold)
+        [ST_OTAGS] = {{255, 204, 188}, {212, 100, 84}},   // (a tag: shell to coral)
+        [ST_DATEDIV] = {{255, 190, 190}, {190, 70, 92}},  // (a calendar: rose to garnet)
+      };
+      const uint8_t *tt = TONE[r].top, *tf = TONE[r].foot;
+      const unsigned top_c = tt[0] ? RGBA(tt[0], tt[1], tt[2], 255) : mix_col(ACC, RGBA(255, 244, 238, 255), 0.55f), foot_c = tt[0] ? RGBA(tf[0], tf[1], tf[2], 255) : mix_col(ACC, RGBA(96, 20, 96, 255), 0.22f);
       const float on = set_on[r];
-      const unsigned ic = del ? RGBA(255, 110, 110, 255) : mix_col4(DIM, TEXT, lit);
-      float ix = 62, iy = y + 27;
+      const unsigned ic = del ? RGBA(255, 110, 110, 255) : mix_col4(mix_col(DIM, top_c, 0.3f), mix_col(TEXT, top_c, 0.25f), lit);
+      float ix = 60, iy = y + 27;
+      const int mark = ROW_ICON[r] ? icon_find(ROW_ICON[r]) : -1;
+      if (on > 0) { // (the tile, a hair of light along its rim)
+        const float t = 32 * (0.86f + 0.14f * on);
+        SOFT(on < 1);
+        rrect(ix - t / 2, iy - t / 2, t, t, 10, with_alpha(top_c, (int)(46 * on)));
+        rrect(ix - t / 2 + 1, iy - t / 2 + 1, t - 2, t - 2, 9, with_alpha(mix_col(foot_c, RGBA(20, 12, 18, 255), 0.66f), (int)(235 * on)));
+      }
       SOFT(r == ST_ECO && cfg.eco);
       if (r == ST_ECO && cfg.eco) { const float sw = wave(0.06f, 0); ix += sw * 1.5f; iy -= fabsf(sw); } // (on, its leaf sways a little, as in a breeze)
       GROUP(0, 0, pop, ix, iy, 1);
-      if (ROW_ICON[r] && on > 0) // (on: the icon itself filled with its colour, its lines a deeper shade of it)
-        icon_filled(ROW_ICON[r], ix, iy, with_alpha(on_col, (int)(255 * on)), with_alpha(mix_col(on_col, RGBA(30, 10, 20, 255), 0.55f), (int)(255 * on)));
-      if (ROW_ICON[r] && on < 1) icon(ROW_ICON[r], ix, iy, with_alpha(ic, (int)((ic >> 24) * (1 - on))));
+      if (mark >= 0 && on > 0) {
+        icon_run(mark, 1, ix, iy, with_alpha(top_c, (int)(255 * on)), with_alpha(foot_c, (int)(255 * on)));
+        icon_at(mark, 0, ix, iy, ICONS[mark].px, with_alpha(mix_col(foot_c, RGBA(26, 10, 22, 255), 0.62f), (int)(255 * on)));
+      }
+      if (mark >= 0 && on < 1) icon_at(mark, 0, ix, iy, ICONS[mark].px, with_alpha(ic, (int)((ic >> 24) * (1 - on))));
     }
     text_fit(86, y + 24, TEXT, 18, rows[r].name, RW - 80 - (vw ? 60 : 0));
     text_fit(86, y + 45, mix_col(FAINT, DIM, lit), 14, rows[r].hint, RW - 80 - vw); // (cut short of the value; a little brighter on the light)
