@@ -13,7 +13,7 @@ if grep -rlE '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com|GOCSPX-[A-Za
   echo "A Google key, or a way for one to get into a build: see the files above"; exit 1
 fi
 # Every site's icon is in the package (they're listed there one by one)
-for f in sites/*.png ui/*.png decor/*.png; do
+for f in sites/*.png ui/*.png decor/*.png tools/fonts/letters/*; do
   [ ! -f "$f" ] || grep -q "FILE $f " CMakeLists.txt || { echo "Not in the package (CMakeLists.txt): $f"; exit 1; }
 done
 # build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME. (It ends the run itself when that fails: "build x && ..." wouldn't, set -e or not)
@@ -28,11 +28,11 @@ build manga src/core/manga.c src/core/json.c && "$out-manga"
 build discover src/core/discover.c src/core/json.c && "$out-discover"
 build conv src/core/conv.c src/core/json.c && "$out-conv"
 # (a torrent by way of TorBox or Real-Debrid, both made up)
-build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/json.c -lpthread && "$out-debrid"
-build shows -D_GNU_SOURCE src/core/shows.c src/core/booru.c src/core/json.c && "$out-shows"
+build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/logos.c src/core/json.c -lpthread && "$out-debrid"
+build shows -D_GNU_SOURCE src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c && "$out-shows"
 build subs src/core/subs.c && "$out-subs"
-build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
-build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
+build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
+build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/logos.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
 build favmerge src/core/favmerge.c && "$out-favmerge"
 # (two devices' lists made one: its rules, made-up months on several devices, memory running out, damaged lists)
 build fold -std=gnu11 -D_GNU_SOURCE src/core/lvcrypt.c && "$out-fold" "$fixtures"

@@ -18,6 +18,7 @@ typedef struct {
   char banner[200];       // (a wide one; "" for many)
   char alt[320];          // (its other names, "|" between: the English one, or the one in Latin letters, then those it's known by besides)
   char story[440];        // (as much of it as fits, whole words)
+  char site[120];         // (its own website, where that names its logo: logos.h; "" for most)
 } LvShow;
 
 #ifndef LV_ANILIST // (another one while testing)
@@ -63,6 +64,7 @@ typedef struct {
   // (a comic's, besides: comics.h. alt: its other names, a line each; by: who made it; src: whose it is, 0 the database's,
   //  else the source's number, from 1; land: where from, "KR"; going: 1 there's more to come, 2 it's done)
   const char *alt, *banner, *story, *by;
+  const char *logo; // (a comic's: the page that names its logo, logos.h; NULL or "": none known)
   short score, src;
   char land[3], going;
 } LvCatShow;

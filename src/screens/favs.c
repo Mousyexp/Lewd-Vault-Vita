@@ -97,24 +97,18 @@ static Fav *fav_add(void) {
   return &favs[0];
 }
 // A video of the Browser's: in or out of the favourites. 1 now in.
-// (a favourite added: a burst of small hearts from where it was tapped, a big one popping in the middle)
+// (a favourite added: a heart springs up where it was tapped, and bursts)
 static unsigned fav_pop_at; static float fav_pop_x, fav_pop_y;
 static void fav_pop_start(void) { fav_pop_at = now_at(); fav_pop_x = in.tap ? in.tap_x : W / 2; fav_pop_y = in.tap ? in.tap_y : H / 2; }
 static void fav_pop_draw(void) {
   if (!fav_pop_at) return;
-  const float p = run(fav_pop_at, 44);
+  const float p = run(fav_pop_at, 34);
   if (p >= 1) { fav_pop_at = 0; return; }
   SOFT(1);
-  pop_ring_at(fav_pop_at, fav_pop_x, fav_pop_y, 16, ACC);
-  { // (the big one: up past its size and back, then away upwards)
-    const float up = cv_back(cv_part(p, 0, 0.4f)), gone = cv_in2(cv_part(p, 0.6f, 1));
-    heart(fav_pop_x, fav_pop_y - 14 * gone, 14 * up * (1 - 0.3f * gone), with_alpha(ACC, (int)(255 * (1 - gone))));
-  }
-  for (int k = 0; k < 9; k++) { // (the small ones: each its own way and speed, slowing down, then falling a little)
-    static const signed char FAR[9] = {54, 40, 62, 46, 58, 38, 60, 44, 50};
-    const float q = cv_part(p, 0.06f + (k % 3) * 0.04f, 0.9f + (k % 2) * 0.1f), an = k * 0.698f + 0.3f, d = 12 + cv_out3(q) * FAR[k];
-    if (q > 0 && q < 1) heart(fav_pop_x + cosf(an) * d, fav_pop_y + sinf(an) * d + 18 * q * q, 5.5f * (1 - 0.6f * q), with_alpha(mix_col(ACC, TEXT, (k & 1) * 0.4f), (int)(230 * (1 - cv_in2(q)))));
-  }
+  if (p == 0) burst(fav_pop_x, fav_pop_y, 24, ACC, 1);
+  // (up past its size and back, then away upwards)
+  const float up = popped(p * 34, 26), gone = cv_in2(cv_part(p, 0.62f, 1));
+  heart(fav_pop_x, fav_pop_y - 16 * gone, 15 * up * (1 - 0.35f * gone), with_alpha(ACC, (int)(255 * (1 - gone))));
 }
 static int fav_toggle_video(const LvPost *p, int site) {
   int k = fav_find(FAV_VIDEO, p->page);
@@ -530,6 +524,7 @@ static void draw_favs(void) {
       }
       text_fit(x, y + ch + 20, TEXT, 14, v->title[0] ? v->title : v->page, cw);
       text_fit(x, y + ch + 38, FAINT, 12, v->site, cw);
+      touch_film(key_of(11, k, 7), touch_on(x, y, cw, ch) && in.down_y > top && in.down_y < H - BAR, x - g, y - g, cw + 2 * g, ch + 2 * g, 10);
       if (on) { ring = 1; fr_x = x - 3; fr_y = y - 6; fr_w = cw + 6; }
       if (hit((int)x, (int)y, cw, ch + 40) && in.tap_y > top && in.tap_y < H - BAR) { fav_sel = i; act = 0; }
     }

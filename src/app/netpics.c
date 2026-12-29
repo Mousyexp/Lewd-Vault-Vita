@@ -13,11 +13,12 @@ typedef struct {
   int kind, a, b, c, gen; // (the page's own: which one it is)
   int uw, uh, up;       // (uw not 0: a wide one is meant. If what comes is higher than it's wide, up is 1 and it's made as big as that)
   int fw, fh, flat;     // (fw not 0: an upright one is meant. If what comes is wider than it's high, flat is 1, and with fw above 0 it's made as big as that)
+  int mark;             // (a name's logo: trimmed to its letters, as large as fits into w x h: media/mark.h)
   size_t cap;           // (no more bytes of it than that; 0: 4 MB)
   const NetPics *of;
   volatile int cancel;
   int tries;
-  int page;             // (what's on its way is a page that names the picture: LV_WIDE_OF. 2: that picture now)
+  int page;             // (what's on its way is a page that names the picture: LV_WIDE_OF, LV_LOGO_OF. 2: that picture now)
   uint64_t at;          // (when it was asked for; one that's to be asked for again: when)
 } PicAsk;
 struct NetPics {
@@ -26,7 +27,9 @@ struct NetPics {
   int (*wanted)(const PicAsk *p);        // whether it's still what the page is after
   int (*warm)(int me, char *url, size_t cap); // (or NULL) 1, once for each thread, when a list is on its way: pics_from where its pictures will be
   const LvReq *rq;                       // (or NULL: what's said along with it)
+  int (*make)(PicAsk *p, LvPixels *px);  // (or NULL) for what's nobody's picture but made here, by its address: 1 it was one of those, and px what came of it
 };
+static int names_pic(const char *url) { return strstr(url, LV_WIDE_OF) || strstr(url, LV_LOGO_OF); } // (a page that names it, not the picture itself)
 
 // ----- their copies on the card (PREVIEWS: pictures.c), a file per address (its hash). Not for an
 //       Untraceable vault: nothing of what was browsed is left on the card plain -----
@@ -184,7 +187,7 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   if (b && p->uw) { int w, h; if (pic_size(b, n, &w, &h) && h * 10 > w * 11) { p->up = 1; p->w = p->uw; p->h = p->uh; } }
   int iw, ih;
   const int none = b && strstr(p->url, LV_WIDE_OF) && pic_size(b, n, &iw, &ih) && (iw < 480 || iw * 10 < ih * 13); // (the site's own sign, for a comic it has no picture of)
-  const int ok = b && !none && (front ? front_of(b, n, p->w, p->h, &px) : decode_exact(b, n, p->w, p->h, &px) == 0);
+  const int ok = b && !none && (p->mark ? lv_mark(b, n, p->w, p->h, &px) == 0 : front ? front_of(b, n, p->w, p->h, &px) : decode_exact(b, n, p->w, p->h, &px) == 0);
   if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
   else if (p->iw && p->shape == 1) own_bars(p, &px);
   char *url = p->url;
@@ -260,12 +263,13 @@ static void *np_main(void *arg) {
       uint8_t *b = NULL;
       size_t n = 0;
       if (!p.url || !p.url[0]) { np_failed(&p, 404); continue; }
+      if (p.of->make) { LvPixels px = {0}; if (p.of->make(&p, &px)) { np_over(&p, &px); if (lv_many_running(m)) break; continue; } }
       if (pv_cache_get(p.url, &b, &n)) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; } // (seen before: from the card)
       int k = 0;
       while (k < NP_AT_ONCE - 1 && on[k].of) k++;
       on[k] = p;
       on[k].at = sceKernelGetProcessTimeWide();
-      on[k].page = strstr(on[k].url, LV_WIDE_OF) != NULL;
+      on[k].page = names_pic(on[k].url);
       if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
@@ -277,7 +281,7 @@ static void *np_main(void *arg) {
       if (lv_many_next(m, took ? 0 : 40, &g)) {
         PicAsk *q = g.tag;
         char pic[600];
-        if (q && q->page == 1 && g.st == 200 && g.b && g.n && lv_wide_of((const char *)g.b, pic, sizeof pic)) { // (the picture itself, then)
+        if (q && q->page == 1 && g.st == 200 && g.b && g.n && (strstr(q->url, LV_LOGO_OF) ? lv_logo_of((const char *)g.b, q->url, pic, sizeof pic) : lv_wide_of((const char *)g.b, pic, sizeof pic))) { // (the picture itself, then)
           q->page = 2;
           if (!lv_many_req(m, pic, NULL, q->of->rq, NULL, q->cap ? q->cap : 4u << 20, &q->cancel, q)) np_failed(q, -1);
         } else if (q && q->page == 1) np_failed(q, g.st == 200 ? 404 : g.st);

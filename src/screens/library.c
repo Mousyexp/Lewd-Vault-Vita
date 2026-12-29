@@ -803,6 +803,7 @@ static void draw_library(void) {
     }
     if (pop < 1) ring9(x - 3, y - 3, cw + 6, ch + 6, with_alpha(ACC, (int)(200 * (1 - pop)))); // (and a pink ring)
     if (t && thumb_in(i) < 1) { unsigned tc, ph = tint_get(it->id, &tc) ? mix_col(SURF, RGBA(tc >> 16, (tc >> 8) & 255, tc & 255, 255), 0.8f) : SURF; vita2d_draw_rectangle(x, y, cw, ch, with_alpha(ph, (int)(255 * (1 - thumb_in(i))))); } // (its picture just come: fading up from the loading card)
+    touch_film(key_of(11, i & 4095, 9), !sheet_up && touch_on(x, y, cw, ch) && in.down_y > TOP && in.down_y < H - BAR, x - grow, y - grow, cw + 2 * grow, ch + 2 * grow, 10);
     if (in.touching && in.tx >= x && in.tx < x + cw && in.ty >= y && in.ty < y + ch && lib_long_press_card(k)) { sel = k; }
     if (hit((int)x, (int)y, (int)cw, (int)ch) && in.tap_y > TOP && in.tap_y < (selecting ? H - BAR - 58 : H - BAR)) { // (choosing: not under its bar)
       sel = k;

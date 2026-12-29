@@ -583,6 +583,7 @@ static void draw_settings(void) {
         const float kx = sx0 + 3 + kpos * (sw - 6 - kd) - long_ / 2;
         rrect_round(kx, sy0 + 4.5f, kd + long_, kd, kd / 2, RGBA(0, 0, 0, 80));
         rrect_round(kx, sy0 + 3, kd + long_, kd, kd / 2, RGBA(250, 246, 248, 255));
+        knob_tick(kx + (kd + long_) / 2, sy0 + 3 + kd / 2, kd / 2, (kp[r].x - 0.5f) * 2, mix_col(ACC, RGBA(20, 12, 16, 255), 0.25f)); // (on: a tick writes itself into it)
       } else {
         const unsigned vc = changed[r] ? mix_col(TEXT, ACC, 0.45f) : DIM;
         roll_text(key_of(39, 2, r), vr, y + 34, vc, 18, rows[r].value, 1);

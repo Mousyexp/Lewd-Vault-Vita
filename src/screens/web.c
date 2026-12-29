@@ -1814,6 +1814,7 @@ static void fmt_bytes(int64_t b, char *o, size_t n) {
   else snprintf(o, n, "%d KB", (int)(b / 1024));
 }
 static int dl_going(void) { return ndl && !dls[0].state; }
+static float saving_far(const LvPost *p) { return saving && dl_going() && dls[0].total > 0 && !strcmp(wres_key(p), save_key) ? fminf(1, (float)dls[0].have / dls[0].total) : -1; } // (how much of this one's here: 0 to 1; -1, it waits its turn)
 static void *save_main(void *arg);
 static void save_start(WSave *j) { // (handed to the saves' thread, its post and its bytes with it)
   static int started;
@@ -3041,12 +3042,16 @@ static void draw_find_sheet(void) {
       int bx = wx + ww - 200, by = y + 12;
       if (r->state <= 1) { spinner(bx + 150, by + 18, 9); text(bx + 40, by + 24, FAINT, 14, "asking…"); }
       else if (r->state == 3) text_fit(bx - 20, by + 24, ACC2, 13, r->why, 200);
-      else if (r->state >= 4) { rrect(bx + 40, by, 140, 36, 18, SURF2); text_center(bx + 110, by + 24, DIM, 15, "✓ Added"); }
-      else {
-        rrect(bx + 40, by, 140, 36, 18, ACC);
-        icon("plus", bx + 64, by + 18, RGBA(20, 12, 16, 255));
-        text(bx + 80, by + 24, RGBA(20, 12, 16, 255), 15, "Add");
-        if (hit(bx + 40, by, 140, 36)) { find_sel = j; in.pressed |= SCE_CTRL_CROSS; }
+      else { // (its plus turns into a tick as it's added)
+        const int in_ = r->state >= 4;
+        const float n = flipped(key_of(25, k & 4095, 15), in_), u = in_ ? popped(n, 24) : 0, c = cv_01(u);
+        if (in_ && n == 0) burst(bx + 66, by + 18, 11, ACC, 0);
+        GROUP(0, 0, sink(key_of(25, k & 4095, 16), touch_on(bx + 40, by, 140, 36)), bx + 110, by + 18, 1);
+        rrect_round(bx + 40, by, 140, 36, 18, mix_col(ACC, SURF2, c));
+        const unsigned ink = mix_col(RGBA(20, 12, 16, 255), TEXT, c);
+        plus_tick(bx + 66, by + 18, 9, u, mix_col(ink, ACC, c));
+        roll_text(key_of(25, k & 4095, 17), bx + 82, by + 24, ink, 15, in_ ? "Added" : "Add", 0);
+        if (!in_ && hit(bx + 40, by, 140, 36)) { find_sel = j; in.pressed |= SCE_CTRL_CROSS; }
       }
       if (hit(wx + 14, y, ww - 260, rh - 6)) find_sel = j;
     }
@@ -3411,8 +3416,10 @@ static void pill_switch(int key, float x, float y, float w, float h, int on) {
   rrect_round(x, y, w, h, h / 2, mix_col(mix_col(SURF2, TEXT, 0.14f), ACC, mixv));
   sheen(x, y, w, h, h / 2, 0, 0.6f, 30);
   float kx = x + h / 2 + kpos * (w - h);
-  circle(kx, y + h / 2 + 1.5f, h / 2 - 3, RGBA(0, 0, 0, 80));
-  circle(kx, y + h / 2, h / 2 - 3, RGBA(250, 246, 248, 255));
+  const float kr = h / 2 - 3, sq = 1 + fminf(0.3f, fabsf(kp[key].v) * 1.6f); // (drawn out while it's on its way)
+  rrect_round(kx - kr * sq, y + 4.5f, 2 * kr * sq, 2 * kr, kr, RGBA(0, 0, 0, 80));
+  rrect_round(kx - kr * sq, y + 3, 2 * kr * sq, 2 * kr, kr, RGBA(250, 246, 248, 255));
+  knob_tick(kx, y + h / 2, kr, (kp[key].x - 0.5f) * 2, mix_col(ACC, RGBA(20, 12, 16, 255), 0.25f)); // (on: a tick writes itself into it)
 }
 // (the tabs as shown, left to right, and what each lists)
 static const int STAB_ORDER[4] = {0, 1, 3, 2};
@@ -4267,6 +4274,7 @@ static void draw_web(void) {
     }
     if (video) web_card_res(p, k, x, y, cw, saved || ((saving || nsaveq) && is_saving(p)));
     web_card_saved(p, card, x, y, cw, ch, saved);
+    touch_film(key_of(11, k & 4095, 8), !sheet_open && touch_on(x, y, cw, ch) && in.down_y > TOP && in.down_y < H - BAR, x - g, y - g, cw + 2 * g, ch + 2 * g, 10);
     if (!sheet_open && !qm_open && hit((int)x, (int)y, (int)cw, (int)ch) && in.tap_y > TOP && in.tap_y < H - BAR) {
       wsel = k;
       if (saved && !video) { lib_locate(p->page); return; } // (saved already: shown in the Library)
@@ -4804,7 +4812,7 @@ static void draw_save_wizard(void) {
       if (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_UP | SCE_CTRL_SQUARE)) pad_used = 1;
       char lab[56];
 #define SW_TAG(place) do { if (!(place)) snprintf(lab, sizeof lab, "+ New"); else { snprintf(lab, sizeof lab, "%s", otag_list[(place) - 1]); for (char *c = lab; *c; c++) if (*c == '_') *c = ' '; } } while (0)
-      for (int k = 0; k <= otag_n; k++) { SW_TAG(k); sw_lay(k, text_w(16, lab) + 34, 50, 8, x0, xr); }
+      for (int k = 0; k <= otag_n; k++) { SW_TAG(k); sw_lay(k, text_w(16, lab) + (k ? 52 : 34), 50, 8, x0, xr); }
       sw_chips_move(&sw_tagsel, 50);
       {
         CLIP(361, SW_TOP - 8, W, SW_FOOT);
@@ -4817,7 +4825,12 @@ static void draw_save_wizard(void) {
             if (place == sw_tagsel && pad_used) focus_ring_round(cx, cy, cw, 40, 20);
             GROUP(0, 0, (1 + 0.1f * cv_bump(picked)) * sink(key_of(26, 12, place), sw_chip_held(place, 40)), cx + cw / 2, cy + 20, 1);
             rrect_round(cx, cy, cw, 40, 20, mix_col4(!place ? with_alpha(ACC, 50) : SURF2, ACC, picked));
-            text_fit(cx + 17, cy + 26, mix_col(TEXT, RGBA(20, 12, 16, 255), picked), 16, lab, (int)cw - 24);
+            const int is = place && otag_pick[place - 1];
+            const float n = flipped(key_of(26, 13, place), is), turn_ = is ? popped(n, 24) : 1 - cv_out3(n / 12);
+            const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), picked);
+            if (is && n == 0) burst(cx + 21, cy + 20, 10, ACC, 0);
+            if (place) plus_tick(cx + 21, cy + 20, 7.5f, turn_, with_alpha(ink, 150 + (int)(105 * picked)));
+            text_fit(cx + (place ? 35 : 17), cy + 26, ink, 16, lab, (int)cw - (place ? 42 : 24));
           }
           if (sw_chip_hit(place, 40)) { sw_tagsel = place; if (!place) { if (!ime_open) ime_start(22, "A tag of your own", "", 0); } else { otag_pick[place - 1] ^= 1; sfx_toggle(otag_pick[place - 1]); } }
         }
@@ -5188,12 +5201,9 @@ static void wv_save_pill_draw(float shown_, float in_) {
   circle(cx, cy, r, mix_col4(with_alpha(ACC, a), with_alpha(mix_col(SURF2, ACC, 0.25f), a * 220 / 255), done));
   gloss(cx, cy, r, RGBA(255, 255, 255, a / 3));
   const unsigned ink = with_alpha(mix_col(RGBA(20, 12, 16, 255), TEXT, done), a);
-  if (busy > 0.01f) { GROUP(0, 0, 0.6f + 0.4f * busy, cx, cy - 6, busy); spinner(cx, cy - 6, 11); }
-  if (done > 0.01f) { GROUP(0, 0, 0.5f + 0.5f * cv_back(done), cx, cy - 7, done); icon("check", cx, cy - 7, with_alpha(ACC, a)); }
-  if (busy < 0.99f && done < 0.99f) { GROUP(0, 8 * fmaxf(busy, done), 1, 0, 0, 1 - fmaxf(busy, done)); icon("save", cx, cy - 7, ink); }
+  save_icon(key_of(23, 6, wv & 4095), cx, cy - 7, 0.92f, saved ? 2 : going, going ? saving_far(&posts[wv]) : -1, ink); // (its arrow falls into the tray while it comes, and turns into a tick)
   text_center(cx, cy + 22, ink, 13, saved ? "Saved" : "Save");
   if (busy < 0.99f && done < 0.99f) { GROUP(0, 0, 1, 0, 0, 1 - fmaxf(busy, done)); tri_badge(cx + r * 0.72f, cy - r * 0.72f, 12, a); } // (its button on the Vita)
-  if (pu < 1) { SOFT(1); const float e = cv_out3(pu); for (int k = 0; k < 10; k++) { const float an = k * 0.6283f, d = r + 4 + e * (22 + (k & 1) * 10); circle(cx + cosf(an) * d, cy + sinf(an) * d, 3.2f * (1 - pu), with_alpha(k & 1 ? ACC : TEXT, (int)(230 * (1 - cv_in2(pu))))); } }
 }
 // (what's under a picture while it comes: how much of it there is. In once it's been a moment, out when it's here)
 static void wv_coming(int on, float cy) {

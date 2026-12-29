@@ -22,7 +22,6 @@ static void cm_empty(float at);
 static void book_fly_draw(void); static Flight bfly; // (manga_ui.c: a comic's cover, between its card and its page)
 static int cm_tag_uses(int *u);                  // (how many of those here each category has)
 static int cm_own_fav(const char *slug); static void cm_own_fav_flip(const char *slug); // (a site's own book: whether it's among the Browser's favourites)
-static void fav_pop_start(void); static float fav_pop_x, fav_pop_y; static unsigned ep_burst; // (ep_burst: a show's just become a favourite; its hearts come out of the heart that's drawn for it)
 
 // ---------- what each of the two has of its own; cp: whose turn it is ----------
 #define ES_MAX 64   // (sources)
@@ -38,6 +37,7 @@ typedef struct {
   int code, n, l[ER_SHOW], more, wait; // (code: the section it's of; SEC_HOME: what's being watched. l: shows, or places in watch; more: there's a last tile, the whole section; wait: it's on its way still)
   int col, free_x; float x, vx;  // (the chosen one; how far along)
   Spring xs, room, lift[ER_SHOW];
+  float pull, grip; // (a finger draws it along: how fast, and at which of its cards)
   Spring off; float from; unsigned off_at; // (its heading, on its way from where it was: as the cards go; since when)
 } ERow;
 typedef struct {
@@ -59,7 +59,9 @@ typedef struct {
   unsigned char *ep_used; int nep_used; // (ep_build's: those that have a row already; how many ep_grid has room for)
   unsigned ep_built;
   int ep_feat[FEATS], nep_feat, ep_hero, ep_was_hero, ep_hero_dir; unsigned ep_hero_at; // (those the banner shows, one after another; the one before)
+  float ep_hero_from, ep_pull, ep_pull0; int ep_pulled; // (how far a finger had it on its way already; how far one has it now, from where; one's on it)
   int ep_zone, ep_btn, ep_row, ep_open, ep_catb; // (ep_catb: on the button before the sections; where the buttons are; ep_open: the chosen card is opened: not while a finger moves the page)
+  unsigned ep_in_at; int ep_in_dir; // (the page is coming in from the one beside it: since when, and from which side)
   float ep_y, ep_vy, ep_tx, ep_tvx; Spring ep_go, ep_txs; int ep_free, ep_tfree, ep_fresh_list; // (how far down; the sections, how far along)
   Spring ep_tl, ep_tr; int ep_tseen; // (the line under the one chosen)
   Cards ep_cards;
@@ -101,6 +103,8 @@ static CatPage cat_pages[2] = {
 #define ep_was_hero cp->ep_was_hero
 #define ep_hero_dir cp->ep_hero_dir
 #define ep_hero_at cp->ep_hero_at
+#define ep_hero_from cp->ep_hero_from
+#define ep_pull cp->ep_pull
 #define ep_zone cp->ep_zone
 #define ep_btn cp->ep_btn
 #define ep_row cp->ep_row
@@ -592,7 +596,7 @@ static void ef_stop(void) { ef_quiet(1); ef_drop(); }
 // ---------- its pictures: each made as big as it's drawn (app/netpics.c fetches them). A show's poster, and wide ones:
 //            its banner or an episode's still, or with neither, made of the poster: sharp at the right, running out into
 //            a dark blur of itself ----------
-enum { EP_POSTER, EP_CARD, EP_HERO, EP_CONT, EP_STILL, EP_TALL };
+enum { EP_POSTER, EP_CARD, EP_HERO, EP_CONT, EP_STILL, EP_TALL, EP_LOGO, EP_MARK };
 #define EPO_W 100 // (a poster's card)
 #define EPO_H 150
 #define EPW_W 352 // (the chosen one, opened)
@@ -600,17 +604,23 @@ enum { EP_POSTER, EP_CARD, EP_HERO, EP_CONT, EP_STILL, EP_TALL };
 #define EPT_W 156 // (the chosen one of a section: upright still, only larger)
 #define EPT_H 234
 #define EHP_H 400 // (the banner's picture)
+#define EPG_W 448 // (a name's logo, on the banner)
+#define EPG_H 118
+#define EPM_W 288 // (and on a show's own page)
+#define EPM_H 100
+#define EPG_RIM 8 // (the clear edge round either: mark.c, letter.c)
 static const struct { short w, h, pw, fade, from; } EP_SIZE[] = { // (pw: how wide the poster is in one made of it; fade: how far its edge runs out; from: the width it's fetched at)
-  {EPO_W, EPO_H, 0, 0, 160}, {EPW_W, EPW_H, 232, 110, 320}, {W, EHP_H, 440, 220, 480}, {312, 158, 200, 90, 320}, {246, 138, 164, 76, 320}, {EPT_W, EPT_H, 0, 0, 320},
+  {EPO_W, EPO_H, 0, 0, 160}, {EPW_W, EPW_H, 232, 110, 320}, {W, EHP_H, 440, 220, 480}, {312, 158, 200, 90, 320}, {246, 138, 164, 76, 320}, {EPT_W, EPT_H, 0, 0, 320}, {EPG_W, EPG_H, 0, 0, 0}, {EPM_W, EPM_H, 0, 0, 0},
 };
 #define EPICS 224
-typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed, since; } EPic; // (since: first asked for. made: 1 of a poster at its right, 2 cut out of the poster, as wide as it is. held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
+// (tint: a banner's strongest colour, 0xRRGGBB. top, wide: a logo's: how far down it begins, how wide it came out)
+typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed, since; unsigned tint; short top, wide; } EPic; // (since: first asked for. made: 1 of a poster at its right, 2 cut out of the poster, as wide as it is. held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
 static EPic epics[EPICS];
 static Tray ep_tray;
 static pthread_mutex_t epmx = PTHREAD_MUTEX_INITIALIZER;
 static short ep_asked[72], ep_want[72]; // (this frame's, the first the most wanted; what the picture threads were told)
 static int nep_asked, nep_want;
-static struct { int at, flat; unsigned key; LvPixels px; } ep_got[8];
+static struct { int at, flat; unsigned key, tint; short top, wide; LvPixels px; } ep_got[8];
 static volatile int nep_got;
 static int ep_next(PicAsk *a) {
   int got = 0;
@@ -622,6 +632,7 @@ static int ep_next(PicAsk *a) {
     e->st = 4;
     a->a = ep_want[k]; a->c = (int)e->key; a->kind = e->made;
     a->w = e->made == 1 ? EP_SIZE[s].pw : EP_SIZE[s].w; a->h = e->made == 2 ? a->w * 4 / 3 : e->made ? a->w * 3 / 2 : EP_SIZE[s].h;
+    a->mark = s == EP_LOGO || s == EP_MARK;
     if (e->made) { a->fw = EP_SIZE[s].w; a->fh = EP_SIZE[s].h; } else if (s == EP_POSTER || s == EP_TALL) a->fw = -1; // (the catalogue has a wide picture of some shows where the poster should be: that's the wide one then, whole)
     if (!e->made && (s == EP_STILL || s == EP_CONT)) { a->uw = EP_SIZE[s].pw; a->uh = EP_SIZE[s].pw * 3 / 2; } // (some sites have a poster where an episode's still should be: made into a wide one, not cut to its middle)
     got = 1;
@@ -704,13 +715,34 @@ static void ep_shade(LvPixels *px, int size, int own) { // (own: a wide picture 
     }
   }
 }
+// A name that's lettered here, not fetched (media/letter.c), asked for by an address like any picture: "title:STYLE:COLOUR|The name"
+#define EP_TITLE "title:"
+static int ep_letter(PicAsk *a, LvPixels *px) {
+  int style; unsigned tint; char f[64];
+  const char *name = strncmp(a->url, EP_TITLE, sizeof EP_TITLE - 1) ? NULL : strchr(a->url, '|');
+  if (!name) return 0;
+  if (sscanf(a->url + sizeof EP_TITLE - 1, "%d:%x", &style, &tint) != 2 || !lv_letter_font(style)) return 1;
+  snprintf(f, sizeof f, "app0:letters/%s.ttf", lv_letter_font(style));
+  FILE *in_ = fopen(f, "rb");
+  enum { MOST = 80 * 1024 };
+  uint8_t *b = in_ ? malloc(MOST) : NULL;
+  const size_t n = b ? fread(b, 1, MOST, in_) : 0;
+  if (in_) fclose(in_);
+  if (n) lv_letter(b, n, style, name + 1, tint, a->w, a->h, px);
+  free(b);
+  return 1;
+}
 static void ep_here(PicAsk *a, LvPixels *px) {
+  const int size = epics[a->a].size;
+  unsigned tint = 0; int top = 0, wide = 0;
+  if (px->rgba && a->mark) { int x, w, h; lv_mark_box(px, &x, &top, &w, &h); wide = x + w; }
   if (px->rgba && ((a->kind && !a->flat) || a->up) && !(a->kind == 2 && !a->up ? ep_cut : ep_made)(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
-  if (px->rgba) ep_shade(px, epics[a->a].size, (!a->kind || a->flat) && !a->up);
+  if (px->rgba && (size == EP_HERO || size == EP_CARD)) tint = lv_tint_of(px->rgba, px->w, px->h, 0xFFD2E2);
+  if (px->rgba) ep_shade(px, size, (!a->kind || a->flat) && !a->up);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
   if (e->key == (unsigned)a->c && e->st == 4) {
-    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].flat = a->flat || !px->rgba; ep_got[nep_got].key = e->key; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
+    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].flat = a->flat || !px->rgba; ep_got[nep_got].key = e->key; ep_got[nep_got].tint = tint; ep_got[nep_got].top = (short)top; ep_got[nep_got].wide = (short)wide; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
     else e->st = 0; // (no room to hand it over: asked for again)
   }
   pthread_mutex_unlock(&epmx);
@@ -730,9 +762,11 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
   snprintf(url, cap, "%s", me ? LV_HSTREAM "/robots.txt" : LV_HDB "/robots.txt");
   return 1;
 }
-static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm};
+static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
 // (a banner's memory, kept for the next one: taking a megabyte and a half anew each time cost the page's first frames)
-static struct { vita2d_texture *t; unsigned at; } ep_spare[6]; // (three a page: Episodes' and Comics')
+enum { EP_BANNERS = 6 }; // (three a page: Episodes' and Comics'. And a few logos')
+static struct { vita2d_texture *t; unsigned at; } ep_spare[EP_BANNERS + 6];
+static int is_banner(const vita2d_texture *t) { return t && vita2d_texture_get_height(t) == EHP_H; }
 static void banner_let(vita2d_texture *t) {
   if (!t) return;
   for (int k = 0; k < COUNT(ep_spare); k++) if (!ep_spare[k].t) { ep_spare[k].t = t; ep_spare[k].at = drawn_no; return; }
@@ -755,8 +789,9 @@ static vita2d_texture *banner_tex(int w, int h) {
 }
 static int banners_ready(void) { // (under the loading screen, or from the Browser, nothing going on there: one at a time. 1: they're there)
   int has = 0;
-  for (int k = 0; k < EPICS; k++) has += epics[k].t != NULL;
-  for (int k = 0; k < COUNT(ep_spare) && has < COUNT(ep_spare); k++, has++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return 0; }
+  for (int k = 0; k < EPICS; k++) has += is_banner(epics[k].t);
+  for (int k = 0; k < COUNT(ep_spare); k++) has += is_banner(ep_spare[k].t);
+  for (int k = 0; k < COUNT(ep_spare) && has < EP_BANNERS; k++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return 0; }
   return 1;
 }
 // (Episodes' and Comics' first sheet of posters, then their banners' memory, as long as there's plenty. 1: all there)
@@ -799,7 +834,7 @@ static EPic *epic(const char *url, int size, int made, int ask) {
 static vita2d_texture *epic_tex(EPic *e) { return !e || e->st != 2 || (e->held && (int)(now_at() - e->at) < 0) ? NULL : e->t ? e->t : tray_tex(&ep_tray, e->ref); }
 static Pic *epic_pic(EPic *e) { return e ? tray_find(&ep_tray, e->ref) : NULL; }
 static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
-static struct { Stage s; int at; unsigned key; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
+static struct { Stage s; int at; unsigned key, tint; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. all: the pictures' memory given back)
   for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || drawn_no - epics[k].used > 240)) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
   if (all && ep_in.s.t) { if (epics[ep_in.at].key == ep_in.key) epics[ep_in.at].st = 0; stage_drop(&ep_in.s); }
@@ -810,7 +845,7 @@ static void epics_take(void) { // (those that came: a big one or three small a f
   if (ep_in.s.t) {
     vita2d_texture *t = stage_step(&ep_in.s, sceKernelGetProcessTimeWide(), 1500);
     EPic *e = &epics[ep_in.at];
-    if (t && e->key == ep_in.key && e->st == 4) { banner_let(e->t); e->t = t; e->at = now_at(); e->st = 2; } else banner_let(t);
+    if (t && e->key == ep_in.key && e->st == 4) { banner_let(e->t); e->t = t; e->tint = ep_in.tint; e->at = now_at(); e->st = 2; } else banner_let(t);
   }
   if (!nep_got || !lock_now(&epmx)) return;
   int n = 0, banner = ep_in.s.t != NULL; size_t px = 0;
@@ -831,8 +866,17 @@ static void epics_take(void) { // (those that came: a big one or three small a f
       e->held = 0;
       if (g[k].flat && !e->made && (e->size == EP_POSTER || e->size == EP_TALL) && poster_odd(e->url)) { e->held = 1; e->at = now_at() + 90; }
       if (!g[k].px.rgba) { e->st = 3; e->failed = frame_no; }
-      else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, banner_tex(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; } else { e->st = 3; e->failed = frame_no; } }
-      else { e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
+      else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, banner_tex(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; ep_in.tint = g[k].tint; } else { e->st = 3; e->failed = frame_no; } }
+      else if (e->size == EP_LOGO || e->size == EP_MARK) { // (clear round its letters: a picture of its own, not one of a sheet)
+        const LvPixels *p = &g[k].px;
+        vita2d_texture *t = banner_tex(p->w, p->h);
+        if (t) {
+          uint8_t *to = vita2d_texture_get_datap(t); const size_t row = vita2d_texture_get_stride(t);
+          for (int y = 0; y < p->h; y++) memcpy(to + (size_t)y * row, p->rgba + (size_t)y * p->w * 4, (size_t)p->w * 4);
+          banner_let(e->t); e->t = t; e->top = g[k].top; e->wide = g[k].wide; e->at = now_at(); e->st = 2;
+        } else e->st = 0;
+      }
+      else { e->tint = g[k].tint; e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
     }
     free(g[k].px.rgba);
   }
@@ -1039,7 +1083,7 @@ static int efav_of(const char *slug) { efavs_load(); for (int k = 0; k < nefavs;
 static int slug_own(const char *slug) { return cp->comics && strncmp(slug, "al/", 3); } // (a site's own book, not one of the catalogue's)
 static int ep_is_fav(const char *slug) { return slug_own(slug) ? cm_own_fav(slug) : efav_of(slug) >= 0; }
 static void efav_toggle(const char *slug, const char *title, const char *poster) {
-  if (slug_own(slug)) { const int was = cm_own_fav(slug); cm_own_fav_flip(slug); if (!was && cm_own_fav(slug)) ep_burst = frame_no ? frame_no : 1; ep_stale = 1; return; }
+  if (slug_own(slug)) { cm_own_fav_flip(slug); ep_stale = 1; return; }
   const int at = efav_of(slug);
   if (at >= 0) { memmove(efavs + at, efavs + at + 1, (size_t)(nefavs - at - 1) * sizeof *efavs); nefavs--; sfx(SFX_CLOSE); say(cp->comics ? "Taken out of your favourite comics" : "Taken out of your favourite shows"); }
   else if (!efavs || nefavs >= EFAV_MAX) { sfx_nope(); say(!efavs ? NO_MEMORY : cp->comics ? "Four hundred favourite comics at most" : "Four hundred favourite shows at most"); return; }
@@ -1047,7 +1091,7 @@ static void efav_toggle(const char *slug, const char *title, const char *poster)
     memmove(efavs + 1, efavs, (size_t)nefavs * sizeof *efavs); nefavs++;
     memset(efavs, 0, sizeof *efavs);
     snprintf(efavs->slug, sizeof efavs->slug, "%s", slug); snprintf(efavs->title, sizeof efavs->title, "%s", title); snprintf(efavs->poster, sizeof efavs->poster, "%s", poster);
-    ep_burst = frame_no ? frame_no : 1; sfx(SFX_DONE); say(cp->comics ? "In your favourite comics" : "In your favourite shows");
+    sfx(SFX_DONE); say(cp->comics ? "In your favourite comics" : "In your favourite shows");
   }
   MemF f = {0};
   for (int k = 0; k < nefavs; k++) mf_printf(&f, "%s\t%s\t%s\n", efavs[k].slug, efavs[k].title, efavs[k].poster);
@@ -1384,7 +1428,7 @@ static void ep_build_feats(void) {
   }
   int still_ = 0;
   for (int k = 0; k < nep_feat; k++) if (ep_feat[k] == cur) { ep_hero = k; still_ = 1; }
-  if (!still_) { ep_hero = 0; ep_hero_at = now_at(); ep_was_hero = cur; }
+  if (!still_) { ep_hero = 0; ep_hero_at = now_at(); ep_was_hero = cur; ep_hero_from = 0; ep_pull = 0; }
 }
 static void ep_sec_go(int code) {
   if (code == ep_sec) return;
@@ -1414,7 +1458,7 @@ static void ep_search(const char *words) {
 static void ep_hero_go(int to, int dir) {
   if (nep_feat < 2) return;
   ep_was_hero = ep_feat[ep_hero];
-  ep_hero = (to + nep_feat) % nep_feat; ep_hero_dir = dir; ep_hero_at = now_at();
+  ep_hero = (to + nep_feat) % nep_feat; ep_hero_dir = dir; ep_hero_at = now_at(); ep_hero_from = 0; ep_pull = 0;
 }
 
 // ---------- words and small things ----------
@@ -1450,13 +1494,7 @@ static void ep_facts(const LvCatShow *s, char *o, size_t cap) { // "4 episodes Â
 static void ep_bar(float x, float y, float w, float u) { rrect_round(x, y, w, 3, 1.5f, RGBA(255, 255, 255, 64)); rrect_round(x, y, fmaxf(3, w * cv_01(u)), 3, 1.5f, ACC); }
 // (it fills up to where it is; key: whose it is)
 static void ep_bar_to(unsigned key, float x, float y, float w, float u) { ep_bar(x, y, w, follow_from(key, 0, cv_01(u), 0.12f)); }
-// A heart: filled as it's a favourite, with a beat of its own. An icon at that size, s
-static void ep_heart(unsigned key, float x, float y, float s, int fav) {
-  const float on = follow_from(key, fav, fav, 0.3f), up = 1 + 0.35f * sinf(3.14159f * cv_01(on)) * (fav != 0);
-  if (ep_burst && fav && on < 1) { if (frame_no - ep_burst < 40) { fav_pop_start(); fav_pop_x = grp.x + grp.sc * x; fav_pop_y = grp.y + grp.sc * y; } ep_burst = 0; }
-  if (on < 1) icon_sc("heart", x, y, s, with_alpha(TEXT, (int)(255 * (1 - cv_01(on)))));
-  if (on > 0) icon_sc("heart_fill", x, y, s * up, with_alpha(ACC, (int)(255 * cv_01(on))));
-}
+static void ep_heart(unsigned key, float x, float y, float s, int fav) { heart_icon(key, x, y, s, fav, TEXT); }
 static int touch_disc(float cx, float cy, float r) { return in.touching && !in.moved && hypotf(in.down_x - cx, in.down_y - cy) < r + 4; }
 static void white_play(float cx, float cy, float r, float sc) {
   if (cp->comics) return; // (a comic's cover is left as it is)
@@ -1508,8 +1546,29 @@ enum { DO_SHOW = 1, DO_PLAY, DO_OFF, DO_MENU, DO_WATCH, DO_WMENU, DO_SEC, DO_FAV
 static struct { int what, k; } ep_do;
 static struct { float x, y, w, h, r; int on; } ep_ring;
 #define EP_R (cp->comics ? 4.0f : 10.0f) // (a poster's corners: a book has hardly any)
+static int ep_from_soft; // (it's the banner it sets off from: its cover comes up out of that)
 static Rect ep_from; static unsigned ep_from_at; // (where the opened card's poster is on the screen, and when it was drawn there: a comic's cover sets off from it to its page)
 static void ep_ask(int what, int k) { ep_do.what = what; ep_do.k = k; }
+// A show's picture is one thing, on its card (or the banner) and at the head of its own page: it goes from one to the other, and home
+// again. Meanwhile its place on the card is empty. Where the banner's and the opened card's are on the screen, whose, when drawn there
+enum { SPOT_NO, SPOT_HERO, SPOT_CARD, SPOT_TALL };
+typedef struct { Rect r; unsigned key, at; } Spot;
+static void hero_words(int k, float in_, float dx, float at, int ask, int named); static int hero_buttons(int k, float at, int still);
+typedef struct { float left, high, wide; int foreign; } Named; // (high, wide: how large the letters are, 0 for none; foreign: they're Japanese)
+static Named ep_name(int k, float x, float y, int size, int ask);
+// The page coming in: its banner first, then what's on it, then what's under it, one after another. How far the k-th of them is
+static float ep_come(int k) { return cp->ep_in_at ? cv_out3(run(cp->ep_in_at + 1 + (unsigned)k * 2, 20)) : 1; }
+static Spot ep_spot[3]; // (the banner's, an opened card's, one's of a section)
+static struct { int kind; unsigned key; int on; } ep_flight; // (on: as long as that page's up or on its way)
+static int ep_flies(unsigned key, int kind) { return ep_flight.on && ep_flight.kind == kind && ep_flight.key == key; }
+// (each draws where it is; near: the very one that set out, a show can be in several rows. 1: its picture's away)
+static int ep_spot_put(int kind, unsigned key, int chosen, float x, float y, float w, float h) {
+  Spot *s = &ep_spot[kind - 1];
+  const Rect r = on_screen(x, y, w, h);
+  const int away = ep_flies(key, kind) && (chosen || fabsf(r.y - s->r.y) < 60);
+  if (chosen || away) *s = (Spot){r, key, drawn_no};
+  return away;
+}
 
 // ---------- a card: a poster; the chosen one opened into a wide one, with what can be done with it ----------
 static int ep_top(void) { return (int)(64 * (1 - chrome_hide)); } // (the header's foot: nothing above it is tapped)
@@ -1522,8 +1581,10 @@ static void ep_pages(float x, float y, float w, float h, float r, float a) {
   rrect_round(x + 2, y + 2, w, h, r, RGBA(226, 219, 210, (int)(255 * a)));
   rrect_round(x + 0.75f, y + 0.75f, w, h, r, RGBA(24, 18, 24, (int)(255 * a)));
 }
+static void ep_card_words(int k, float x, float y, float w, float h, float L, int chosen);
 static void ep_card(int k, float x, float y, float w, float h, float L, int chosen, float dim) {
   const LvCatShow *s = &cat_.l[k];
+  if (!cp->comics && (chosen || ep_flight.on) && !page_behind && ep_spot_put(SPOT_CARD, slug_key(s->slug), chosen, x, y, w, h)) { rrect_round(x, y, w, h, EP_R, RGBA(255, 255, 255, 10)); return; }
   char u[300];
   ep_poster(s, EP_POSTER, u, sizeof u);
   EPic *p = epic(u, EP_POSTER, 0, 1), *wd = L > 0.02f || chosen ? ep_wide(k, NULL, EP_CARD, chosen ? 2 : 0) : NULL;
@@ -1551,8 +1612,12 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   round_exp = 3.5f;
   const int at = ew_of(s->slug);
   if (at >= 0 && ew_far(at) > 0 && L < 0.5f) ep_bar_to(key_of(PK(34), slug_key(s->slug) & 4095, 1), x + 8, y + h - 9, w - 16, ew_far(at));
-  if (chosen && cp->comics && !page_behind) { const float pw = floorf(h * 2 / 3); ep_from = on_screen(x + w - pw, y, pw, h); ep_from_at = drawn_no; fly_card(&bfly, slug_key(s->slug), x + w - pw, y, pw, h); }
-  if (L < 0.5f) return;
+  if (chosen && cp->comics && !page_behind) { const float pw = floorf(h * 2 / 3); ep_from = on_screen(x + w - pw, y, pw, h); ep_from_at = drawn_no; ep_from_soft = 0; fly_card(&bfly, slug_key(s->slug), x + w - pw, y, pw, h); }
+  if (L >= 0.5f) ep_card_words(k, x, y, w, h, L, chosen);
+}
+static void ep_card_words(int k, float x, float y, float w, float h, float L, int chosen) { // (what's written on an opened one, and its buttons)
+  const LvCatShow *s = &cat_.l[k];
+  const int at = ew_of(s->slug);
   const float a = cv_part(L, 0.5f, 1);
   GROUP(-14 * (1 - a), 0, 1, 0, 0, a);
   const int score = cat_score(k);
@@ -1580,8 +1645,10 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   else if (ep_tap(bx - 24, b2 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_OFF, k); }
 }
 // ...and in a section, where there's no room to open: upright still, only larger, the few things that matter at its foot
+static void ep_tall_words(int k, float x, float y, float w, float h, float a);
 static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
   const LvCatShow *s = &cat_.l[k];
+  if (!cp->comics && !page_behind && ep_spot_put(SPOT_TALL, slug_key(s->slug), 1, x, y, w, h)) { rrect_round(x, y, w, h, EP_R, RGBA(255, 255, 255, 10)); return; }
   char u[300], b[300];
   ep_poster(s, EP_POSTER, u, sizeof u); ep_poster(s, EP_TALL, b, sizeof b);
   EPic *p = epic(u, EP_POSTER, 0, 1), *g = epic(b, EP_TALL, 0, 2);
@@ -1597,8 +1664,11 @@ static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
   }
   if (full > 0) draw_cover_round(gt, x, y, w, h, EP_R, RGBA(255, 255, 255, (int)(255 * full)));
   round_exp = 3.5f;
-  if (cp->comics && !page_behind) { ep_from = on_screen(x, y, w, h); ep_from_at = drawn_no; fly_card(&bfly, slug_key(s->slug), x, y, w, h); }
-  if (a <= 0) return;
+  if (cp->comics && !page_behind) { ep_from = on_screen(x, y, w, h); ep_from_at = drawn_no; ep_from_soft = 0; fly_card(&bfly, slug_key(s->slug), x, y, w, h); }
+  if (a > 0) ep_tall_words(k, x, y, w, h, a);
+}
+static void ep_tall_words(int k, float x, float y, float w, float h, float a) {
+  const LvCatShow *s = &cat_.l[k];
   GROUP(0, 12 * (1 - a), 1, 0, 0, a);
   // its name, running out into the dark at the right
   const char *nm = cat_title(k);
@@ -1721,7 +1791,7 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   if (on) { ep_ring = (typeof(ep_ring)){x, y - 2 * L, cw, ch, 18, 1}; if (L > 0.3f && !touch_mode) white_play(x + cw - 34, y + 34, 18 * cv_01(L), 1); }
   ep_bar_to(key_of(PK(34), slug_key(slug) & 4095, 2), x + 18, y + ch + 14, cw - 36, ew_far(w));
   const int tapped = ep_tap(x, y, cw, ch);
-  if (cp->comics && !page_behind && (on || tapped)) { ep_from = on_screen(x + 10, y + 10, CO_W, CO_H); ep_from_at = drawn_no; } // (its cover sets off from there)
+  if (cp->comics && !page_behind && (on || tapped)) { ep_from = on_screen(x + 10, y + 10, CO_W, CO_H); ep_from_at = drawn_no; ep_from_soft = 0; } // (its cover sets off from there)
   if (ep_held(x, y, cw, ch)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_ask(DO_WMENU, r->l[k]); }
   else if (tapped) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; in.tap = 0; ep_ask(DO_WATCH, r->l[k]); }
 }
@@ -1752,12 +1822,16 @@ static void er_draw(int ri, float y, int lock) {
   if (!page_behind) spring(&r->room, open && !home, 0.27f, 1, 0.003f);
   const float at = floorf(r->x + 0.5f);
   SCROLLED(at - r->x, 0);
+  // (the cards hang on the one under the finger: those further off come after it, and close up again as it slows)
+  if (held) r->grip = (in.tx - ER_AT + at) / (cw + gap);
+  { const float to = held || r->free_x ? fmaxf(-3, fminf(3, (held ? -in.drag_dx : r->vx) * 0.11f)) : 0; if (r->pull != to) glide(&r->pull, to, held ? 0.3f : 0.16f, 0.02f); }
+  edge_light(r->x < 0 ? r->x : r->x > hi ? r->x - hi : 0, 0, cy, W, ch, 0);
   float x = ER_AT - at;
-  int moving = r->room.x > 0 && r->room.x < 1;
+  int moving = (r->room.x > 0 && r->room.x < 1) || r->pull != 0;
   for (int k = 0; k < r->n; k++) {
     const int on = open && k == r->col;
     if (home) {
-      if (x > -cw - 8 && x < W + 8) { CardAt go; card_here(&ep_cards, er_key(r, k), x, cy, cw, ch, epic_pic(watch_pic(r->l[k], 0)), 0, &go); er_watch(r, ri, k, x, cy, &go, mine && k == r->col && !ep_free); }
+      if (x > -cw - 8 && x < W + 8) { CardAt go; card_here(&ep_cards, er_key(r, k), x, cy, cw, ch, epic_pic(watch_pic(r->l[k], 0)), 0, &go); go.dx += r->pull * fminf(6, fabsf(k + 0.5f - r->grip)); er_watch(r, ri, k, x, cy, &go, mine && k == r->col && !ep_free); }
       x += cw + gap;
       continue;
     }
@@ -1768,9 +1842,10 @@ static void er_draw(int ri, float y, int lock) {
       char u[300];
       ep_poster(&cat_.l[r->l[k]], EP_POSTER, u, sizeof u);
       card_here(&ep_cards, er_key(r, k), x, Y, w, h, epic_pic(epic(u, EP_POSTER, 0, 0)), 0, &go);
-      GROUP(go.dx, go.dy, go.sc * (L < 0.5f ? sink(key_of(PK(29), ri, k), touch_on(x, Y, w, h)) : 1), x + w / 2, Y + h / 2, go.a);
+      GROUP(go.dx + r->pull * fminf(6, fabsf(k + 0.5f - r->grip)), go.dy, go.sc * (L < 0.5f ? sink(key_of(PK(29), ri, k), touch_on(x, Y, w, h)) : 1), x + w / 2, Y + h / 2, go.a);
       SOFT(moving);
       ep_card(r->l[k], x, Y, w, h, L, on, 0);
+      touch_film(key_of(PK(29), 100 + ri, k), L < 0.5f && touch_on(x, Y, w, h) && in.down_y > ep_top() && in.down_y < H - BAR, x, Y, w, h, EP_R);
       ep_card_ring(x, Y, w, h, L);
       if (ep_held(x, Y, w, h)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_ask(DO_MENU, r->l[k]); }
       else if (ep_tap(x, Y, w, h)) { // (a tap opens it, where it is; another, its page)
@@ -1827,7 +1902,8 @@ static void eg_draw(float at) {
     if (y + EPO_H < -8 && L <= 0) continue;
     const float w = EPO_W + (EPT_W - EPO_W) * L * 0.6f, h = EPO_H + (EPT_H - EPO_H) * L * 0.6f; // (the one left: soon small again)
     GROUP(go.dx, go.dy, go.sc * sink(key_of(PK(29), 40, k & 1023), touch_on(x, y, EPO_W, EPO_H)), x + EPO_W / 2, y + EPO_H / 2, go.a);
-    ep_card(ep_grid[k], x + (EPO_W - w) / 2, y + (EPO_H - h) / 2, w, h, 0, 0, 0);
+    if (!(ep_flight.on && !page_behind && ep_spot_put(SPOT_TALL, slug_key(cat_.l[ep_grid[k]].slug), 0, x + (EPO_W - w) / 2, y + (EPO_H - h) / 2, w, h))) ep_card(ep_grid[k], x + (EPO_W - w) / 2, y + (EPO_H - h) / 2, w, h, 0, 0, 0);
+    touch_film(key_of(PK(29), 41, k & 1023), touch_on(x, y, EPO_W, EPO_H), x, y, EPO_W, EPO_H, EP_R);
     if (ep_held(x, y, EPO_W, EPO_H)) { ep_zone = EZ_ROWS; ep_grid_sel = k; ep_ask(DO_MENU, ep_grid[k]); }
   }
   if (over >= 0) {
@@ -2031,6 +2107,11 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   // (one that didn't answer the last time is asked again)
   Found *f = ef_of(sp.key);
   for (int i = 0; i < ES_MAX; i++) if (f->at[i].st == FS_FAILED) f->at[i].st = FS_NOT;
+  // (its picture sets out from where it is on the page: the banner, or its card)
+  ep_flight.on = 0; ep_flight.kind = SPOT_NO;
+  if (ep_zone == EZ_HERO && !play && !off) { if (ep_spot[0].key == sp.key && drawn_no - ep_spot[0].at <= 1 && ep_y < 200) ep_flight.kind = SPOT_HERO; }
+  else for (int i = SPOT_CARD; i <= SPOT_TALL; i++) if (ep_spot[i - 1].key == sp.key && drawn_no - ep_spot[i - 1].at <= 1) ep_flight.kind = i;
+  ep_flight.key = sp.key; ep_flight.on = ep_flight.kind != SPOT_NO;
   lv_net_warm();
   sfx(SFX_OPEN);
 }
@@ -2140,7 +2221,9 @@ static void sp_row(int i, float y, int tapped_ok) {
   const float got = on_off(key_of(30, i, 5), p != NULL), gin = p ? cv_01(got) : 1 - cv_01(got);
   const float x = SP_X, h = 150, ph = 138, pw = 246, lit = on_off(key_of(30, i, 1), on && !touch_mode), ty = x + pw + 26;
   const float in_ = i >= sp.grown ? cv_out3(run(sp.grown_at + (i - sp.grown) * 3, 18)) : cv_out3(run(sp.at + 4 + (i - (int)(sp.y / SP_ROW)) * 3, 18));
-  GROUP(0, 26 * (1 - in_), sink(key_of(30, i, 2), touch_on(x, y, SP_W, h)), x + SP_W / 2, y + h / 2, in_);
+  // (one's about to play: the others step back)
+  const float others = cv_01(on_off(key_of(PK(35), i, 40), sp.play && !sp.off && sp.play != e));
+  GROUP(34 * (1 - in_), 14 * (1 - in_), sink(key_of(30, i, 2), touch_on(x, y, SP_W, h)) * (1 - 0.02f * others), x + SP_W / 2, y + h / 2, in_ * (1 - 0.62f * others));
   if (lit > 0.01f) rrect_round(x - 6, y, SP_W + 6, h, 14, with_alpha(SURF2, (int)(150 * lit)));
   EPic *w = sp_pic(e, on ? 2 : 1), *under = w && epic_tex(w) && epic_in(w) >= 1 ? NULL : ep_wide(sp.k, sp.poster, EP_STILL, 1); // (till its still's here: the show's picture, which it comes up out of)
   if (!w || (!epic_tex(w) && epic_tex(under))) { w = under; under = NULL; }
@@ -2181,7 +2264,10 @@ static void sp_row(int i, float y, int tapped_ok) {
       text(ty + (done ? 0 : 18), ly, done ? FAINT : ACC, 15, done ? "Watched" : m);
       ep_bar_to(key_of(PK(34), i, 3), x + 12, y + ph - 6, pw - 24, done ? 1 : secs / (float)dur);
     }
-    ring_btn(bx, y + h / 2, 21, "save", TEXT, sink(key_of(30, i, 3), touch_disc(bx, y + h / 2, 21)));
+    { const float sc = sink(key_of(30, i, 3), touch_disc(bx, y + h / 2, 21)); ring_btn(bx, y + h / 2, 21, NULL, 0, sc);
+      GROUP(0, 0, sc, bx, y + h / 2, 1);
+      const int kept = is_saved(p), going = !kept && ((sp.off && sp.play == e) || is_saving(p));
+      save_icon(key_of(PK(35), i, 41), bx, y + h / 2, 0.84f, kept ? 2 : going, going ? saving_far(p) : -1, TEXT); }
     if (tapped_ok && sp_tap(bx - 26, y + h / 2 - 26, 52, 52)) { in.tap = 0; sp.sel = i; sp.foc = 0; sp_want(e, 1); }
   } else {
     const FoundAt *main_ = srcs_n(sp.jav) ? &ef_of(sp.key)->at[srcs_at(sp.jav, 0)] : NULL;
@@ -2190,15 +2276,96 @@ static void sp_row(int i, float y, int tapped_ok) {
     else if (main_ && main_->st == FS_FAILED && !sp_others()) text_fit(ty, y + 65, ACC2, 15, main_->err, 300);
     else text(ty, y + 65, FAINT, 15, sp_others() && !sp.all ? "Not on your sources" : "Not found on any source");
   }
+  touch_film(key_of(30, i, 42), touch_on(x, y, SP_W, h) && !touch_disc(bx, y + h / 2, 21), x - 6, y, SP_W + 6, h, 14);
   if (on && in_ > 0.9f) ep_ring = (typeof(ep_ring)){x - 6, y, SP_W + 6, h, 14, 1};
   if (tapped_ok && sp_tap(x, y, SP_W, h)) { in.tap = 0; sp.sel = i; sp.foc = 0; if (p || sp.busy >= 0) sp_want(e, 0); else if (sp_others() && !sp.all) sp_act(SB_MORE); else ep_where(); }
+}
+#define SP_HEAD 176 // (how high its picture is, at the head of the left side)
+#define SP_NAME 146 // (where its name stands)
+// Its picture, on its way there out of its card or the banner, or home again; and what's written on that, which goes at once.
+// What it came from, while it's on its way
+static int sp_head(float u) {
+  EPic *e = ep_wide(sp.k, sp.poster, EP_CARD, 2);
+  vita2d_texture *t = epic_tex(e), *from = NULL;
+  float fa = 1;
+  Place p = {0, 0, 320, SP_HEAD, 0, 1};
+  if (u >= 1 && ep_flight.on && !lean()) { // (what it goes home as is kept, however long the page is up)
+    if (ep_flight.kind == SPOT_HERO) { ep_wide(sp.k, NULL, EP_HERO, 0); GROUP(0, 0, 1, 0, 0, 0); ep_name(sp.k, 0, 0, EP_LOGO, 0); }
+    else if (ep_flight.kind == SPOT_TALL) { char b[300]; const LvCatShow l = {.poster = sp.poster}; ep_poster(&l, EP_TALL, b, sizeof b); epic(b, EP_TALL, 0, 0); }
+  }
+  const Spot *s = ep_flight.on && u < 1 ? &ep_spot[ep_flight.kind - 1] : NULL;
+  const int kind = s && s->key == sp.key && drawn_no - s->at <= 1 ? ep_flight.kind : SPOT_NO;
+  float r = 0, a = u;
+  if (kind) {
+    const Place c = {s->r.x, s->r.y, s->r.w, s->r.h, 0, 1};
+    p = place_mix(&c, &p, u);
+    r = kind == SPOT_HERO ? 0 : EP_R * (1 - u); a = 1;
+    if (kind == SPOT_HERO) { EPic *h = ep_wide(sp.k, NULL, EP_HERO, 0); from = epic_tex(h); fa = epic_in(h); }
+    else if (kind == SPOT_TALL) {
+      char b[300]; const LvCatShow l = {.poster = sp.poster};
+      ep_poster(&l, EP_TALL, b, sizeof b); from = epic_tex(epic(b, EP_TALL, 0, 0));
+      if (!from) from = ep_small(sp.poster);
+    }
+  } else { p.y -= 14 * (1 - u); p.h += 14 * (1 - u); }
+  SOFT(u < 1);
+  round_exp = 2;
+  GROUP(0, 0, 1, 0, 0, a);
+  const float over = t ? epic_in(e) * (from ? cv_soft(cv_part(u, 0.25f, 0.8f)) : 1) : 0;
+  if (from && over < 1) draw_cover_round(from, p.x, p.y, p.w, p.h, r, RGBA(255, 255, 255, (int)(255 * fa)));
+  else if (over < 1) { vita2d_texture *sm = ep_small(sp.poster); if (sm) draw_cover_round(sm, p.x, p.y, p.w, p.h, r, RGBA(120, 114, 124, 255)); }
+  if (over > 0) draw_cover_round(t, p.x, p.y, p.w, p.h, r, RGBA(255, 255, 255, (int)(255 * over)));
+  round_exp = 3.5f;
+  // (at rest it runs out into the page, below and at its side)
+  const int out = (int)(255 * cv_part(u, 0.3f, 1));
+  if (out > 0) {
+    grad(p.x, p.y + p.h * 0.3f, p.w, p.h * 0.7f + 1, VB_BG, 0, out, 0);
+    grad(p.x + p.w - 90, p.y, 91, p.h, VB_BG, 0, out, 1);
+  }
+  const float w = 1 - cv_part(u, 0, 0.3f);
+  if (kind && w > 0 && sp.k >= 0) { // (what stood on it, going along)
+    const Input keep = in; const int ring_was = ring_off;
+    in_none(); ring_off = 1;
+    if (kind == SPOT_HERO) {
+      hero_words(sp.k, w, -30 * u, -s->r.y, 0, 0);
+      GROUP(0, 0, 1, 0, 0, w);
+      hero_buttons(sp.k, -s->r.y, 0);
+    } else {
+      GROUP(p.x, p.y, p.w / s->r.w, 0, 0, w);
+      if (kind == SPOT_CARD) ep_card_words(sp.k, 0, 0, s->r.w, s->r.h, 1, 0); else ep_tall_words(sp.k, 0, 0, s->r.w, s->r.h, 1);
+    }
+    in = keep; ring_off = ring_was;
+  }
+  return kind;
+}
+// Its name over that, as the banner has it; from there, it goes along, smaller as it goes
+static int sp_named(float u, int fly) {
+  static float hero_w = 0, mark_w = 0; // (how wide each is)
+  const float x = 24, y = SP_NAME;
+  const float a = fly == SPOT_HERO ? cv_part(u, 0.3f, 0.75f) : cv_part(u, 0.2f, 0.9f);
+  const float k = hero_w > 1 && mark_w > 1 ? mark_w / hero_w : (float)EPM_W / EPG_W;
+  if (fly == SPOT_HERO && u < 1) {
+    const float hy = 168 + ep_spot[0].r.y;
+    SOFT(1);
+    GROUP(cv_mix(28, x, u), cv_mix(hy, y, u), cv_mix(1, k, u), 0, 0, 1 - cv_part(u, 0.25f, 0.7f));
+    hero_w = ep_name(sp.k, 0, 0, EP_LOGO, 0).wide;
+  }
+  SOFT(u < 1);
+  Named nm;
+  if (fly == SPOT_HERO && u < 1) { GROUP(cv_mix(28, x, u), cv_mix(168 + ep_spot[0].r.y, y, u), cv_mix(1 / k, 1, u), 0, 0, a); nm = ep_name(sp.k, 0, 0, EP_MARK, 2); }
+  else { GROUP(0, 18 * (1 - a), 1, 0, 0, a); nm = ep_name(sp.k, x, y, EP_MARK, 2); }
+  mark_w = nm.wide;
+  if (nm.left > 0.01f) {
+    GROUP(0, 18 * (1 - a), 1, 0, 0, a * nm.left);
+    short e[3]; const int n = in_lines(TITLE, sp.name, 24, 272, 3, e);
+    float ly = y - 4 - 29 * (n - 1);
+    for (int i = 0, at = 0; i < n; at = e[i++] + 1, ly += 29) { char l[200]; if (i == n - 1) snprintf(l, sizeof l, "%s", sp.name + at); else snprintf(l, sizeof l, "%.*s", e[i] - at, sp.name + at); bold(x, ly, TEXT, 24, l, 272); }
+  }
+  return nm.foreign;
 }
 static void draw_show(float u) {
   const float maxy = fmaxf(0, sp.n * SP_ROW - (H - SP_Y - 16));
   vita2d_draw_rectangle(0, 0, W, H, u >= 1 ? VB_BG : with_alpha(VB_BG, (int)(255 * cv_out2(u))));
-  // (its poster's colours, behind it all, at the left)
-  { vita2d_texture *t = ep_small(sp.poster);
-    if (t) { GROUP(0, 0, 1, 0, 0, u); draw_cover(t, 0, 0, 320, H, RGBA(74, 70, 78, 255)); grad(120, 0, 201, H, VB_BG, 0, 255, 1); grad(0, 200, 320, H - 199, VB_BG, 0, 255, 0); } }
+  const int fly = u < 1 ? sp_head(u) : sp_head(1);
   vita2d_draw_rectangle(320, 24, 1, H - 48, RGBA(255, 255, 255, (int)(26 * u)));
   // ---- its episodes, under their heading ----
   const int first = (int)(sp.y / SP_ROW) - 1;
@@ -2230,16 +2397,17 @@ static void draw_show(float u) {
   // ---- what it is, and what to do with it ----
   int act = -1;
   {
-    GROUP(-50 * (1 - u), 0, 1, 0, 0, u);
+    const int foreign = sp_named(u, fly);
+    const float col = cv_part(u, 0.15f, 1); // (after its picture, from below)
+    GROUP(0, 26 * (1 - col), 1, 0, 0, col);
     const int x = 24, w = 272;
     { const float s = sink(key_of(30, 1, 40), touch_on(10, 8, 56, 56)); GROUP(0, 0, s, 40, 36, 1); circle(40, 36, 20, with_alpha(SURF2, 220)); icon("back", 40, 36, TEXT); }
-    short e[3]; const int n = in_lines(TITLE, sp.name, 24, w, 3, e);
-    float y = 96;
-    for (int i = 0, a = 0; i < n; a = e[i++] + 1, y += 29) { char l[200]; if (i == n - 1) snprintf(l, sizeof l, "%s", sp.name + a); else snprintf(l, sizeof l, "%.*s", e[i] - a, sp.name + a); bold(x, y, TEXT, 24, l, w); }
+    float y = SP_NAME + 25;
+    if (foreign) { text_fit(x, y - 2, TEXT, 16, sp.name, w); y += 22; }
     const LvShow *info = cat_info(sp.k);
     char l[160];
     if (info && info->score > 0) snprintf(l, sizeof l, "%s%s\u2605 %d%%", sp.sub, sp.sub[0] ? " \u00b7 " : "", info->score); else snprintf(l, sizeof l, "%s", sp.sub);
-    y -= 2; { const float ly = follow_from(key_of(30, 10, 40), y, y, 0.25f); GROUP(0, ly - y, 1, 0, 0, 1); text_fit(x, y, TEXT, 15, l, w); y += 22;
+    y -= 2; { const float ly = follow_from(key_of(30, 10, 40), y, y, 0.25f); GROUP(0, ly - y, 1, 0, 0, 1); text_fit(x, y, foreign ? with_alpha(TEXT, 205) : TEXT, 15, l, w); y += 22;
     if (sp.genres[0]) { text_fit(x, y, DIM, 14, sp.genres, w); y += 20; } }
     const float made = follow_from(key_of(30, 11, 40), y, y, 0.25f) - y; // (the buttons, still on their way there)
     GROUP(0, made, 1, 0, 0, 1);
@@ -2592,6 +2760,8 @@ static void draw_ep_menu(void) {
 
 // ---------- the banner, the sections, the top ----------
 static int hero_btn(int b, float x, float y, float w, const char *ic) { // (one of the square ones beside Play)
+  const float c = ep_come(4 + b);
+  GROUP(0, 16 * (1 - c), 0.8f + 0.2f * c, x + w / 2, y + w / 2, c);
   square_btn(x, y, w, b == 1 ? NULL : ic, TEXT, touch_on(x, y, w, w), ep_zone == EZ_HERO && ep_btn == b && !ep_free);
   if (b == 1 && nep_feat) ep_heart(key_of(PK(34), slug_key(cat_.l[ep_feat[ep_hero]].slug) & 4095, 6), x + w / 2, y + w / 2, 0.85f, ep_is_fav(cat_.l[ep_feat[ep_hero]].slug));
   return ep_tap(x, y, w, w);
@@ -2607,43 +2777,125 @@ static void hero_picture(int k, float x, float y, float a, int ask) {
   }
   if (t) draw_cover(t, x, y, W, EHP_H, RGBA(255, 255, 255, (int)(255 * epic_in(e)))); // (whatever size it came in)
 }
-static void ep_draw_hero(float at) { // (it goes away with the page, its picture a little slower)
-  if (at > 420) return;
-  const float py = -floorf(at * 0.6f), gone = cv_01(at / 380);
-  if (!nep_feat) { // (which of them have a banner is being asked)
-    if (!ep_feat_more || cp->comics) return;
-    GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
-    skeleton(28, 92, 400, 36, 9); skeleton(28, 144, 230, 15, 7); skeleton(28, 200, 118, 48, 13);
-    return;
-  }
-  const int k = ep_feat[ep_hero];
+// ----- its name, as it writes it itself -----
+// Where the logo its makers gave it is to be had: 0, nowhere that's known. *foreign: it's in Japanese letters: its name is said beside it
+static int ep_logo_at(int k, char *u, size_t cap, int *foreign) {
+  *foreign = 0;
+  if (cat_jav(k)) return 0;
   const LvCatShow *s = &cat_.l[k];
-  const float u = run(ep_hero_at, 26), e = cv_out3(u);
-  if (u < 1) hero_picture(ep_was_hero < cat_.n ? ep_was_hero : -1, 0, py, 1 - gone, 0);
-  SOFT(u < 1);
-  hero_picture(k, ep_hero_dir * 26 * (1 - e), py, e * (1 - gone), 2);
+  const LvShow *i = cat_info(k);
+  const int id = cp->comics ? strncmp(s->slug, "al/", 3) ? 0 : atoi(s->slug + 3) : i ? i->id : 0;
+  if (lv_logo_known(id, u, cap, foreign)) return 1;
+  const char *page = cp->comics ? s->logo : i ? i->site : NULL;
+  if (!page || !page[0]) return 0;
+  *foreign = !cp->comics;
+  return (size_t)snprintf(u, cap, "%s" LV_LOGO_OF, page) < cap;
+}
+static void ep_title_at(int k, unsigned tint, char *u, size_t cap) { // (the address of one lettered for it: ep_letter)
+  const LvCatShow *s = &cat_.l[k];
+  char t[200], code[LV_JAV_CODE];
+  snprintf(t, sizeof t, "%s", cat_title(k));
+  if (cat_jav(k)) { // (a film's: who's in it, its code under that)
+    lv_jav_code_of(s->slug, code);
+    const char *who = strncmp(s->title, code, strlen(code)) ? s->title : s->title + strlen(code);
+    while (*who == ' ') who++;
+    snprintf(t, sizeof t, "%s%s%s", who, *who ? ": " : "", code);
+  }
+  lv_utf8_whole(t);
+  snprintf(u, cap, EP_TITLE "%d:%06x|%s", lv_letter_style(s->genres, t), tint, t);
+}
+// That logo; or, with none to be had, one lettered in its banner's own colour, in white till that's here: drawn with its left foot at
+// x, y. What's there first is shown first, and gives way softly to what's better. How much is left for its plain name to show
+static Named ep_name(int k, float x, float y, int size, int ask) {
+  enum { WAIT = 50 };
+  Named o = {1, 0, 0, 0};
+  if (k < 0 || k >= cat_.n || lean()) return o;
+  const unsigned key = slug_key(cat_.l[k].slug) & 4095;
+  const int h = EP_SIZE[size].h;
+  char u[420];
+  int foreign;
+  EPic *is[3] = {0};
+  if (ep_logo_at(k, u, sizeof u, &foreign)) is[0] = epic(u, size, 0, ask);
+  const int waits = is[0] && is[0]->st != 2 && is[0]->st != 3 && (!is[0]->since || now_at() - is[0]->since < WAIT);
+  if (!is[0] || is[0]->st != 2 || epic_in(is[0]) < 1) {
+    const EPic *pic = ep_wide(k, NULL, EP_HERO, 0);
+    if (size == EP_MARK && !(pic && pic->st == 2 && pic->tint)) pic = ep_wide(k, NULL, EP_CARD, 0);
+    const unsigned tint = pic && pic->st == 2 ? pic->tint : 0;
+    if (tint) { ep_title_at(k, tint, u, sizeof u); is[1] = epic(u, size, 0, ask && !waits); }
+    if (!is[1] || is[1]->st != 2 || epic_in(is[1]) < 1) { ep_title_at(k, 0xFFFFFF, u, sizeof u); is[2] = epic(u, size, 0, ask && !waits && !tint); }
+  }
+  const float show = on_off(key_of(PK(35), key, size), !waits);
+  for (int i = 0; i < 3 && o.left > 0; i++) {
+    vita2d_texture *t = epic_tex(is[i]);
+    if (!t) continue;
+    const float a = epic_in(is[i]) * (i ? cv_01(show) : 1);
+    if (!o.high && a > 0) { o.high = h - EPG_RIM - is[i]->top; o.wide = is[i]->wide - EPG_RIM; o.foreign = !i && foreign; }
+    vita2d_draw_texture_tint(t, x - EPG_RIM, y - h + EPG_RIM, RGBA(255, 255, 255, (int)(255 * a * o.left)));
+    o.left *= 1 - a;
+  }
+  const EPic *last = is[1] ? is[1] : is[2];
+  const int never = !waits && (!last || last->st == 3 || (last->st != 2 && last->since && now_at() - last->since > WAIT));
+  o.left *= cv_01(on_off(key_of(PK(35), key, size + 16), never && !o.high));
+  return o;
+}
+
+// How long each stays, by itself, and how long the next is on its way
+#define HERO_STAY 360
+#define HERO_LONG 42
+static float hero_far(void) { const float u = run(ep_hero_at, ep_hero_from > 0 ? 26 : HERO_LONG); return ep_hero_from > 0 ? cv_mix(ep_hero_from, 1, cv_out3(u)) : cv_glide(u, 5.5f); }
+static EPic *hero_next(void) { return nep_feat > 1 ? ep_wide(ep_feat[(ep_hero + 1) % nep_feat], NULL, EP_HERO, 0) : NULL; }
+static float hero_time(void) { // (how much of its time is up)
+  const unsigned a = frame_no - cp->ep_idle, b = frame_no - ep_hero_at;
+  return eco_on || nep_feat < 2 ? 1 : cv_01((a < b ? a : b) / (float)HERO_STAY);
+}
+// What stands on the banner: its name and what it is. in_: how much of it's here; dx: how far along
+static void hero_words(int k, float in_, float dx, float at, int ask, int named) { // (named: 0, its name's drawn elsewhere)
+  if (k < 0 || k >= cat_.n || in_ <= 0) return;
+  const LvCatShow *s = &cat_.l[k];
   const char *title = cat_title(k);
-  const int x = 28, maxw = 560, wk = ew_of(s->slug), score = cat_score(k);
-  GROUP(ep_hero_dir * 40 * (1 - e), -at, 1, 0, 0, e * (1 - cv_01((at - 60) / 200)));
-  // its name, as large as fits; two lines of the smallest
-  const int px = title_w(40, title) <= maxw ? 40 : title_w(32, title) <= maxw ? 32 : 26;
-  short en[2]; const int n = px > 26 ? 1 : in_lines(TITLE, title, 26, maxw, 2, en);
-  float y = 120;
-  if (n == 2) { char l[200]; snprintf(l, sizeof l, "%.*s", en[0], title); bold(x, y - 14, TEXT, 26, l, maxw); bold(x, y + 16, TEXT, 26, title + en[0] + 1, maxw); y += 16; }
-  else bold(x, y, TEXT, px, title, maxw);
-  char l[160], f[64];
+  const int score = cat_score(k), maxw = 620;
+  const float x = 28, y = 168, a = in_ * (1 - cv_01((at - 60) / 200));
+  Named nm = {0};
+  if (named) {
+    const float c = ep_come(1);
+    GROUP(dx + 46 * cp->ep_in_dir * (1 - c), -at, 1, 0, 0, a * c);
+    nm = ep_name(k, x, y, EP_LOGO, ask);
+    if (nm.left > 0.01f) { // (plain, as large as fits; two lines of the smallest)
+      GROUP(0, 0, 1, 0, 0, nm.left);
+      const int px = title_w(40, title) <= 560 ? 40 : title_w(32, title) <= 560 ? 32 : 26;
+      short en[2]; const int n = px > 26 ? 1 : in_lines(TITLE, title, 26, 560, 2, en);
+      if (n == 2) { char l[200]; snprintf(l, sizeof l, "%.*s", en[0], title); bold(x, y - 34, TEXT, 26, l, 560); bold(x, y - 4, TEXT, 26, title + en[0] + 1, 560); }
+      else bold(x, y - 5, TEXT, px, title, 560);
+    }
+  }
+  const float c = ep_come(3);
+  GROUP(dx * 1.25f + 46 * cp->ep_in_dir * (1 - c), -at, 1, 0, 0, a * a * c);
+  char l[200], f[64];
+  float to = x;
+  if (nm.foreign) { const float w = fminf(300, title_w(16, title)); bold(to, y + 21, TEXT, 16, title, 300); to += w + 14; }
   ep_facts(s, f, sizeof f);
   if (score > 0) snprintf(l, sizeof l, "%s%s\u2605 %d%%", f, f[0] ? " \u00b7 " : "", score); else snprintf(l, sizeof l, "%s", f);
-  text_fit(x, y + 28, TEXT, 16, l, maxw); text_fit(x, y + 51, DIM, 15, s->genres, maxw);
-  const float by = 200;
+  text_fit(to, y + 21, nm.foreign ? with_alpha(TEXT, 205) : TEXT, 16, l, x + maxw - to); to += text_w(16, l) + (l[0] ? 14 : 0);
+  if (x + maxw - to > 60) text_fit(to, y + 21, DIM, 15, s->genres, x + maxw - to);
+}
+// Play, and what else can be done with it: what's pressed, or -1 (still: it isn't on its way to another)
+static int hero_buttons(int k, float at, int still) {
+  const LvCatShow *s = &cat_.l[k];
+  const int x = 28, wk = ew_of(s->slug);
+  const float by = 204;
+  char l[160];
   if (cp->comics) snprintf(l, sizeof l, "%s", wk >= 0 ? "Go on reading" : "Read");
   else if (wk >= 0) snprintf(l, sizeof l, lv_jav_is(watch[wk].slug) ? "Resume" : "Resume episode %d", watch[wk].ep); else snprintf(l, sizeof l, "Play");
-  const int bw = text_w(18, l) + 72;
+  static char was[48]; static unsigned was_at;
+  if (strcmp(was, l)) { was_at = was[0] ? now_at() : 0; snprintf(was, sizeof was, "%.47s", l); }
+  const int bw = (int)(follow_from(key_of(PK(28), 62, 1), text_w(18, l) + 72, text_w(18, l) + 72, 0.34f) + 0.5f); // (they stay where they are, whatever goes by: only Play's words may be others)
   {
-    GROUP(0, 0, sink(key_of(PK(28), 60, 1), touch_on(x, by, bw, 48)), x + bw / 2, by + 24, 1);
+    const float in_ = ep_come(4);
+    GROUP(0, 16 * (1 - in_), sink(key_of(PK(28), 60, 1), touch_on(x, by, bw, 48)) * (0.9f + 0.1f * in_), x + bw / 2, by + 24, in_);
     rrect(x, by, bw, 48, 13, RGBA(255, 255, 255, 255));
     if (cp->comics) icon_sc("book", x + 28, by + 24, 0.78f, RGBA(16, 10, 14, 255)); else vc_tri(x + 27, by + 24, 7.5f, RGBA(16, 10, 14, 255));
-    text(x + 48, by + 30, RGBA(16, 10, 14, 255), 18, l); text(x + 49, by + 30, RGBA(16, 10, 14, 255), 18, l);
+    const unsigned c = RGBA(16, 10, 14, (int)(255 * cv_out2(run(was_at, 16))));
+    text(x + 48, by + 30, c, 18, l); text(x + 49, by + 30, c, 18, l);
     if (ep_zone == EZ_HERO && ep_btn == 0 && !ep_free) focus_ring_box(x, by, bw, 48, 13);
   }
   // (a tap: where it's drawn, moved with the page)
@@ -2652,14 +2904,88 @@ static void ep_draw_hero(float at) { // (it goes away with the page, its picture
   in.tap_y += (int)at; in.down_y += (int)at;
   if (in.tap && in.tap_y - at > ep_top() && hit(x, (int)by, bw, 48)) act = 0;
   for (int b = 1; b < 4; b++) if (hero_btn(b, x + bw + 10 + (b - 1) * 58, by, 48, IC[b])) act = b;
+  if (act < 0 && in.tap && in.tap_y - at > ep_top() + 8 && in.tap_y < by - 8 && still) act = 3; // (the picture itself: its page)
   in.tap_y -= (int)at; in.down_y -= (int)at;
-  // (which of them it is)
-  if (nep_feat > 1) for (int i = 0; i < nep_feat; i++) { const float on = on_off(key_of(PK(28), 70 + i, 1), i == ep_hero); rrect_round(x + i * 14 + (i > ep_hero ? 12 : 0), 270, 7 + 12 * on, 5, 2.5f, mix_col4(RGBA(255, 255, 255, 70), RGBA(255, 255, 255, 230), on)); }
-  if (act >= 0) { in.tap = 0; ep_zone = EZ_HERO; ep_btn = act; ep_ask(act == 0 ? DO_PLAY : act == 1 ? DO_FAV : act == 2 ? DO_OFF : DO_SHOW, k); }
+  return act;
+}
+static void ep_draw_hero(float at) { // (it goes away with the page, its picture a little slower)
+  if (at > 420) return;
+  const float py = at > 0 ? -floorf(at * 0.6f) : 0, gone = cv_01(at / 380);
+  if (!nep_feat) { // (which of them have a banner is being asked)
+    if (!ep_feat_more || cp->comics) return;
+    GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
+    skeleton(28, 92, 400, 60, 9); skeleton(28, 174, 230, 15, 7); skeleton(28, 206, 118, 48, 13);
+    return;
+  }
+  // from the one before, or, under a finger, from this one to the one it's drawing in: how far, and which way
+  const int k = ep_feat[ep_hero], n = nep_feat;
+  int from = ep_was_hero < cat_.n ? ep_was_hero : -1, to = k, dir = ep_hero_dir < 0 ? -1 : 1;
+  float p = hero_far();
+  if (ep_pull != 0 && n > 1) { from = k; dir = ep_pull < 0 ? 1 : -1; to = ep_feat[(ep_hero + dir + n) % n]; p = cv_01(fabsf(ep_pull) / W); }
+  if (from == to) from = -1;
+  {
+    // (drawn down past the page's top, it grows; coming in, it settles back into its size; under a finger, it comes a little nearer)
+    const float near = 1 + (at < 0 ? -at / EHP_H : 0) + 0.09f * (1 - ep_come(0)) + 0.014f * cv_01(on_off(key_of(PK(28), 63, 1), touch_on(0, ep_top(), W, 190 - at)));
+    SOFT(p < 1 || near != 1);
+    GROUP(0, 0, near, W / 2, at < 0 ? 0 : py + EHP_H / 2, 1);
+    const int away = !page_behind && ep_spot_put(SPOT_HERO, slug_key(cat_.l[to].slug), 1, 0, py, W, EHP_H) && !cp->comics;
+    if (away) ;
+    else if (p >= 1) hero_picture(to, 0, py, 1 - gone, 2);
+    else if (from < 0) hero_picture(to, 0, py, cv_out2(p) * (1 - gone), 2);
+    else { // (side by side, the right one over the left: that one's left behind at a third of its speed, going dark, under a soft edge)
+      const int over = dir > 0 ? to : from, under = dir > 0 ? from : to;
+      const float q = dir > 0 ? p : 1 - p, x = W * (1 - q);
+      hero_picture(under, -0.34f * W * q, py, (1 - gone) * (1 - 0.62f * q), under == to ? 2 : 0);
+      grad(x - 150, py, 150, EHP_H, VB_BG, 0, 255, 1); vita2d_draw_rectangle(x, py, W - x, EHP_H, VB_BG);
+      hero_picture(over, x, py, 1 - gone, over == to ? 2 : 0);
+    }
+  }
+  {
+    SOFT(p < 1);
+    // (their words go faster than they do: out first, then in, the name ahead of the rest)
+    if (p < 1 && from >= 0) hero_words(from, 1 - cv_part(p, 0, 0.42f), -dir * 0.62f * W * p, at, 0, 1);
+    hero_words(to, p >= 1 ? 1 : cv_soft(cv_part(p, 0.3f, 0.86f)), p >= 1 ? 0 : dir * 300 * (1 - p), at, 2, 1);
+  }
+  GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
+  const int x = 28, act = hero_buttons(k, at, p >= 1);
+  // (which of them it is, and how much of its time is up)
+  if (nep_feat > 1) {
+    static float up; static int of;
+    const float t = hero_time();
+    if (of != ep_hero + (cp->comics ? 64 : 0) || t >= up) up = of != ep_hero + (cp->comics ? 64 : 0) ? 0 : t; else glide(&up, t, 0.25f, 0.01f);
+    of = ep_hero + (cp->comics ? 64 : 0);
+    float px = x;
+    for (int i = 0; i < nep_feat; i++) {
+      const float on = cv_01(on_off(key_of(PK(28), 70 + i, 1), i == ep_hero)), w = 7 + 21 * on;
+      rrect_round(px, 272, w, 5, 2.5f, RGBA(255, 255, 255, 70));
+      if (on > 0.02f) rrect_round(px, 272, fmaxf(5, w * (i == ep_hero ? up : 1)), 5, 2.5f, RGBA(255, 255, 255, (int)(230 * on)));
+      px += w + 7;
+    }
+  }
+  ep_from_soft = 0;
+  if (cp->comics && !page_behind && (ep_zone == EZ_HERO || act >= 0) && p >= 1) { ep_from = on_screen(W - 292, 24 - at * 0.6f, 204, 291); ep_from_at = drawn_no; ep_from_soft = 1; }
+  if (act >= 0) { in.tap = 0; ep_zone = EZ_HERO; if (act < 4) ep_btn = act; ep_ask(act == 0 ? DO_PLAY : act == 1 ? DO_FAV : act == 2 ? DO_OFF : DO_SHOW, k); }
+}
+// A finger drawn across it takes it along, and lets it go on, or back
+static void hero_pull(int lock, int may) {
+  const int mine = nep_feat > 1 && in.down_y < 290 - ep_y && in.down_y > ep_top();
+  if (may && in.touching && ep_lock == 1 && mine) {
+    if (!cp->ep_pulled) { cp->ep_pulled = 1; cp->ep_pull0 = (ep_pull != 0 ? ep_pull : ep_hero_dir * (1 - hero_far()) * W) - (in.tx - in.down_x); }
+    const float x = cp->ep_pull0 + in.tx - in.down_x;
+    ep_pull = fmaxf(-W + 1, fminf(W - 1, x == 0 ? 0.01f : x));
+    live();
+  } else if (cp->ep_pulled) {
+    cp->ep_pulled = 0;
+    const int dir = ep_pull < 0 ? 1 : -1, fast = fabsf(in.fvx) > 4 ? in.fvx < 0 ? 1 : -1 : 0;
+    const float far = cv_01(fabsf(ep_pull) / W);
+    if (may && in.flicked && lock == 1 && (fast ? fast == dir : far > 0.3f)) { ep_hero_go(ep_hero + dir, dir); ep_hero_from = fmaxf(0.001f, far); sfx(SFX_TICK); }
+  }
+  if (!cp->ep_pulled && ep_pull != 0) { glide(&ep_pull, 0, 0.28f, 0.5f); if (ep_pull == 0) ep_hero_at = now_at() - HERO_LONG; }
 }
 static void ep_draw_tabs(float at, int lock) {
-  const float y = 318 - at;
+  const float y = 318 - at, come = ep_come(6);
   if (y > H || y < -40) return;
+  GROUP(0, 18 * (1 - come), 1, 0, 0, come);
   static float xs[COUNT(ep_secs) + 1];
   const float cw = text_w(15, "Categories") + 50; // (the button before them all)
   float all = cw + 22;
@@ -2912,10 +3238,10 @@ static void ep_stills_ahead(int k, int look) { // (the stills the chosen show's 
 static void ep_ahead(int from, int to) {
   static const signed char NEAR[] = {0, 1, -1, 2, 3, -2, 4, 5, 6};
   if (lean() || eco_on) return;
-  const int turns = ep_zone != EZ_ROWS && ep_has_rows() && frame_no - cp->ep_idle > 540; // (the banner going on by itself: nobody's looking for those)
+  const int turns = ep_zone != EZ_ROWS && ep_has_rows() && frame_no - cp->ep_idle > HERO_STAY; // (the banner going on by itself: nobody's looking for those)
   if (from) ep_stills_ahead(ep_zone != EZ_ROWS ? ep_has_rows() && nep_feat && ep_y < 200 ? ep_feat[ep_hero] : -1 : !ep_has_rows() ? ep_grid_sel >= 0 && ep_grid_sel < nep_grid ? ep_grid[ep_grid_sel] : -1
     : ep_row < nep_rows && ep_rows[ep_row].code != SEC_HOME && ep_rows[ep_row].col < ep_rows[ep_row].n ? ep_rows[ep_row].l[ep_rows[ep_row].col] : -1, !turns);
-  if (!from && nep_feat > 1 && ep_y < 200) for (int d = 1; d >= -1; d -= 2) ep_wide(ep_feat[(ep_hero + d + nep_feat) % nep_feat], NULL, EP_HERO, 1); // (the banner's next and the one before: there before they're turned to)
+  if (!from && nep_feat > 1 && ep_y < 200) for (int d = 1; d >= -1; d -= 2) { const int k = ep_feat[(ep_hero + d + nep_feat) % nep_feat]; ep_wide(k, NULL, EP_HERO, 1); GROUP(0, 0, 1, 0, 0, 0); ep_name(k, 0, 0, EP_LOGO, 1); } // (the banner's next and the one before: there before they're turned to)
   if (!ep_has_rows()) {
     static const signed char ROUND[] = {1, -1, EG_COLS, -EG_COLS, 2, -2, EG_COLS + 1, EG_COLS - 1, 0};
     for (int i = from; i < to; i++) { const int k = ep_grid_sel + ROUND[i]; char u[300]; if (k >= 0 && k < nep_grid) { ep_poster(&cat_.l[ep_grid[k]], EP_TALL, u, sizeof u); epic(u, EP_TALL, 0, 1); } }
@@ -2936,7 +3262,8 @@ static void draw_cat_page(void) {
   PN0();
   es_look();
   if (page_behind && !cp->comics) sq_behind();
-  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else { shows_wake(1); jav_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else { shows_wake(1); jav_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0;
+    cp->ep_in_at = turn.at && turn.kind == TURN_SIDE && !lean() ? now_at() : 0; cp->ep_in_dir = turn.dir; if (cp->ep_in_at) ep_fresh_list = 1; }
   if (!cp->comics) { shows_start(); shows_wake(0); jav_start(); }
   PN("page: threads");
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
@@ -2949,6 +3276,7 @@ static void draw_cat_page(void) {
   if (ep_stale && !eq_on && !ec_on && !(cp->comics && cm_put_at == frame_no)) { const int anew = ep_fresh_list; ep_build(); ep_fresh_list = anew; ep_feat_due = 0; }
   else if (ep_feat_due && !eq_on && !ec_on && !cp->comics && every(6)) { ep_feat_due = 0; ep_build_feats(); } // (the shows' facts come a few at a time, for seconds: only the banner stands on them, not every row)
   PN("page: rows made");
+  if (!sp.on && sp.u.x <= 0) ep_flight.on = 0;
   // a show's page, over it; once it's all in, that alone
   const float u = !cp->comics && (sp.on || sp.u.x > 0) ? spring(&sp.u, sp.on, sp.on ? 0.25f : 0.33f, 1, 0.002f) : 0;
   // (a window's up, the blur behind it all in: what's under that isn't drawn)
@@ -2976,9 +3304,9 @@ static void draw_cat_page(void) {
     if (show || (!page_behind && !under && !(ep_has_rows() ? nep_rows : nep_grid))) { chrome_target = 0; chrome_led = 0; } // (nothing here to go down to: the search and all that are at hand)
     else if (!page_behind && !under) chrome_follow(ep_free ? ep_y - was : 0, ep_y);
     // the banner goes on to the next by itself, when nothing's being done with the page
-    { if (in.touching || in.pressed || under || page_behind || ep_y > 60) cp->ep_idle = frame_no; if (!eco_on && nep_feat > 1 && frame_no - cp->ep_idle > 540 && frame_no - ep_hero_at > 540) ep_hero_go(ep_hero + 1, 1); }
+    { if (in.touching || in.pressed || under || page_behind || ep_y > 60) cp->ep_idle = frame_no; if (!eco_on && nep_feat > 1 && hero_time() >= 1) { const EPic *n = hero_next(); if (!n || n->st == 2 || n->st == 3 || frame_no - ep_hero_at > HERO_STAY * 2) ep_hero_go(ep_hero + 1, 1); } } // (its picture there: it's a picture that comes in, not a hole)
     // (and by a finger drawn across it)
-    if (in.flicked && lock == 1 && in.down_y < 290 - ep_y && in.down_y > ep_top()) ep_hero_go(ep_hero + (in.fvx < 0 ? 1 : -1), in.fvx < 0 ? 1 : -1);
+    hero_pull(lock, !under && !page_behind);
     const float at = floorf(ep_y + 0.5f);
     vita2d_draw_rectangle(0, 0, W, H, VB_BG);
     ep_ring.on = 0;
@@ -3010,6 +3338,7 @@ static void draw_cat_page(void) {
       if (ep_ring.on && !ep_free && !(page_behind && epl && epl->from == 3 && wfly.phase == FLY_OUT)) focus_ring_round(ep_ring.x, ep_ring.y, ep_ring.w, ep_ring.h, ep_ring.r);
     }
     if (screen != me) { in = keep; ring_off = 0; return; }
+    { const float hi_ = ep_height(); if (ep_free && ep_y > hi_) edge_light(ep_y - hi_, 0, 0, W, H - BAR * (1 - chrome_hide), 1); }
     if (cp->comics) book_fly_draw(); // (a cover on its way home from its comic's page)
     else if (!sp.on) web_fly_draw(); // (a picture on its way home from the full view: under the bars)
     if (ep_header(at)) { in = keep; ring_off = 0; return; }

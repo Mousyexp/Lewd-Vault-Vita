@@ -51,6 +51,8 @@
 #include FT_MODULE_H
 
 #include "media/image.h"
+#include "media/mark.h"
+#include "media/letter.h"
 #include "media/webpanim.h"
 #include "media/resize.h"
 #include "media/cut.h"
@@ -67,6 +69,7 @@
 #include "core/json.h"
 #include "core/booru.h"
 #include "core/shows.h"
+#include "core/logos.h"
 #include "core/jav.h"
 #include "core/subs.h"
 #include "core/drive.h"
@@ -121,6 +124,7 @@
 #include "app/qr.c"
 #include "app/tabbar.c"
 #include "app/widgets.c"
+#include "app/spark.c"
 #include "app/hold.c"
 #include "app/decor.c"
 #include "screens/library_tools.c"
@@ -715,7 +719,7 @@ int main(void) {
     win_end(screen != drawing || page_was != drawing);
     page_was = screen;
     ob_confetti_draw(); // (the welcome page's hearts, flying on as it gives way)
-    fav_pop_draw(); // (a favourite just added: its hearts)
+    fav_pop_draw(); bursts_draw(); // (a favourite just added: its hearts)
     // the loading screen at start, fading into whatever is behind it once the vault is open
     // (with a PIN the pad comes up as the loading screen ends: the heart fades into it, once)
     if (splash_until && frame_no < splash_until + 26) {

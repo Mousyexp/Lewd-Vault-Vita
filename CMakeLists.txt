@@ -42,9 +42,9 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=__sfp -Wl,--wra
 # drawing, tested on the PC by tests/run.sh) and src/media (pictures, videos, sounds) compile on their own.
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
-  src/core/discover.c src/core/conv.c src/core/debrid.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/jav.c
+  src/core/discover.c src/core/conv.c src/core/debrid.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/logos.c src/core/jav.c
   src/core/subs.c src/core/comics.c src/core/pcsync.c src/core/md5.c src/core/drive.c src/core/drive_files.c src/core/drive_sync.c src/core/mediainfo.c src/core/cond.c
-  src/core/card.c src/core/shelf.c src/core/threads.c src/core/files.c src/media/image.c src/media/avif.c src/media/webpanim.c src/media/resize.c src/media/blocks.c src/media/reel.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/hls.c src/media/remux.c src/media/heads.c src/media/sfx.c src/media/quiet.c
+  src/core/card.c src/core/shelf.c src/core/threads.c src/core/files.c src/media/image.c src/media/mark.c src/media/letter.c src/media/avif.c src/media/webpanim.c src/media/resize.c src/media/blocks.c src/media/reel.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/hls.c src/media/remux.c src/media/heads.c src/media/sfx.c src/media/quiet.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
 target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
@@ -107,6 +107,21 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE tools/fonts/GreatVibes-OFL.txt script-OFL.txt
   FILE tools/fonts/Nunito-ExtraBold.ttf title.ttf
   FILE tools/fonts/Nunito-OFL.txt title-OFL.txt
+  FILE tools/fonts/letters/brush.ttf letters/brush.ttf
+  FILE tools/fonts/letters/roman.ttf letters/roman.ttf
+  FILE tools/fonts/letters/uncial.ttf letters/uncial.ttf
+  FILE tools/fonts/letters/gothic.ttf letters/gothic.ttf
+  FILE tools/fonts/letters/drip.ttf letters/drip.ttf
+  FILE tools/fonts/letters/script.ttf letters/script.ttf
+  FILE tools/fonts/letters/round.ttf letters/round.ttf
+  FILE tools/fonts/letters/fat.ttf letters/fat.ttf
+  FILE tools/fonts/letters/tech.ttf letters/tech.ttf
+  FILE tools/fonts/letters/serif.ttf letters/serif.ttf
+  FILE tools/fonts/letters/tall.ttf letters/tall.ttf
+  FILE tools/fonts/letters/deco.ttf letters/deco.ttf
+  FILE tools/fonts/letters/swash.ttf letters/swash.ttf
+  FILE tools/fonts/letters/comic.ttf letters/comic.ttf
+  FILE tools/fonts/letters/LICENSES.txt letters/LICENSES.txt
   FILE certs.bin certs.bin
   FILE decor/bikini.webp decor/bikini.webp
   FILE decor/corset.webp decor/corset.webp

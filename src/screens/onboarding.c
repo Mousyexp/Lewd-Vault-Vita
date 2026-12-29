@@ -50,8 +50,7 @@ static void ob_switch(float x, float y, int on, Spring *k, int a) {
   float kx = x + sh / 2 + kpos * (sw - sh), sq = 1 + fabsf(k->v); // (stretched as it moves: liquid)
   rrect_round(kx - (sh / 2 - 3) * sq, y + 4.5f, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(0, 0, 0, 70 * a / 255));
   rrect_round(kx - (sh / 2 - 3) * sq, y + 3, (sh - 6) * sq, sh - 6, sh / 2 - 3, RGBA(250, 246, 248, a));
-  const float ck = cv_back((k->x - 0.55f) / 0.45f); // (on: a check mark pops into the knob)
-  if (ck > 0.02f) icon_sc("check", kx, y + sh / 2, 0.62f * ck, with_alpha(ACC, (int)(a * fminf(1, ck))));
+  knob_tick(kx, y + sh / 2, sh / 2 - 3, (k->x - 0.5f) * 2, with_alpha(mix_col(ACC, RGBA(20, 12, 16, 255), 0.25f), a)); // (on: a tick writes itself into the knob)
 }
 // The choices the welcome page offers, by id: on the gestures step (double tap, rear touchpad, touch
 // lock) and the setup step (PIN, saves, decorations, battery saver)

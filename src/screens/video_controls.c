@@ -132,7 +132,6 @@ static Mark M_LOCK = {padlock_out, 0, 32, 32}, M_UNLOCK = {padlock_out, 5, 32, 3
 static Mark M_SPEAKER = {speaker_out, 0, 28, 32};
 static Mark M_WAVE[3] = {{wave_out, 7, 20, 20}, {wave_out, 14, 34, 34}, {wave_out, 21, 48, 48}};
 static Mark M_PAD_TRI[] = {{pad_tri_out, 10, 16, 16}, {pad_tri_out, 12, 18, 18}};
-#define COUNT(a) ((int)(sizeof a / sizeof *a))
 static void mark_make(Mark *m) {
   vita2d_texture *t = tex_new(m->w, m->h);
   if (!t) return;
@@ -677,11 +676,9 @@ static void vctl_draw(const LvVideo *v, float u) {
     if (done_of != vc_of) { done_of = vc_of; was = vctl_saved; done_at = 0; }
     if (vctl_saved != was) { was = vctl_saved; done_at = vctl_saved ? now_at() : 0; }
     const float on = on_off(key_of(30, 18, 1), vctl_saved);
-    pop_ring_at(done_at, dx, dy, 28, ACC);
     GROUP(0, 0, sink(key_of(30, 19, 1), in.touching && !in.moved && hypotf(in.down_x - dx, in.down_y - dy) < 36) * pop_sc_at(done_at), dx, dy, rest);
     circle(dx, dy, 28, mix_col4(with_alpha(TEXT, a / 5), with_alpha(ACC, a), on));
-    if (on < 1) { GROUP(0, 14 * on, 1 - 0.4f * on, dx, dy, 1 - on); icon_sc("save", dx, dy, 1.35f, ink); }
-    if (on > 0) { GROUP(0, 0, 0.5f + 0.5f * on, dx, dy, on); icon_sc("check", dx, dy, 1.35f, RGBA(20, 12, 16, a)); }
+    save_icon(key_of(30, 26, (int)(vc_of & 4095)), dx, dy, 1.05f, vctl_saved ? 2 : 0, -1, mix_col4(ink, RGBA(20, 12, 16, a), on)); // (its arrow turns into a tick)
     if (vctl_save_tri && on < 1) { GROUP(0, 0, 1 - 0.5f * on, dx + 22, dy + 20, 1 - on); tri_badge(dx + 22, dy + 20, 11, a); } // (the pad's button for it)
   }
   if (vctl_subs && ra > 3) { // (its subtitles, on or off: beside that)

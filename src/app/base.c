@@ -103,6 +103,7 @@ static int unread(const char *path, int set) { // (1: it's one of them. set: 1 i
   pthread_mutex_unlock(&urmx);
   return at >= 0;
 }
+#define COUNT(a) ((int)(sizeof a / sizeof *a))
 static FILE *app_open(const char *path, const char *how) { // (one of them to read, or NULL)
   for (int go = 0; go < 4; go++) {
     if (go) sceKernelDelayThread(50 * 1000); // (it's there: once more, in a moment)

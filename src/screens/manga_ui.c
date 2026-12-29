@@ -358,7 +358,9 @@ static void coll_clean(char *s) {
   while (o > s && o[-1] == ' ') o--;
   *o = 0;
 }
-static volatile int msave_on, msave_done, msave_total, msave_failed;
+static volatile int msave_on, msave_done, msave_total, msave_failed; static unsigned msave_ok_at; // (msave_ok_at: when one came through, whole)
+static int msave_icon_state(void) { return msave_on ? 1 : msave_ok_at && now_at() - msave_ok_at < 150 ? 2 : 0; }
+static float msave_far(void) { return msave_on && msave_total > 0 ? fminf(1, msave_done / (float)msave_total) : -1; }
 static char msave_title[200];
 static MSaved *msaved; // (pages written, waiting for the drawing thread)
 static volatile int nmsaved; static int capmsaved;
@@ -668,6 +670,7 @@ static void msave_take(void) {
     const char *what = all ? okn == 1 ? "chapter" : "chapters" : okn == 1 ? "page" : "pages";
     msave_series_n = 0;
     sfx(okn > 0 ? SFX_SAVED : SFX_ERROR);
+    if (okn > 0) msave_ok_at = now_at();
     if (okn <= 0) snprintf(m, sizeof m, "Not saved: %s", msave_title[0] ? msave_title : all ? "the chapters didn't come" : "the pages didn't come");
     else if (msave_title[0]) snprintf(m, sizeof m, "%d %s saved, then it stopped: %s", okn, what, msave_title);
     else if (all > okn) snprintf(m, sizeof m, "%d of %d chapters saved: the others%s didn't come", okn, all, msave_short ? ", and some pages," : "");
@@ -1388,7 +1391,9 @@ static Group book_at(const Place *p, float a) { // (that place, laid over p)
   return (Group){sc, p->x + p->w / 2 - sc * (BK_X + bkc.w / 2), p->y + p->h / 2 - sc * (BK_Y + bkc.h / 2), a};
 }
 // (a book's just been opened from a card, r as it lies on the screen: its cover sets off from there)
+static int book_soft; // (it comes up out of something else than its card: a banner)
 static void book_fly(Rect r, int cont) {
+  book_soft = 0;
   if (mg.book < 0 || mg.book >= mg.nbooks) return;
   mg_from_cont = cont;
   fly_out(&bfly, book_key());
@@ -1407,7 +1412,7 @@ static void book_over(int flying, const Place *p) {
   if (flying) { // (over the page it came from, as that goes)
     turn_old();
     SOFT(1);
-    book_cover(book_at(p, 1));
+    book_cover(book_at(p, book_soft ? cv_soft(cv_part(bfly.u.x, 0.02f, 0.45f)) : 1));
   }
   if (!page_behind && rfly.phase == FLY_HOME) { // (the page read, into the cover)
     vita2d_texture *t = mg.big_cover ? mg.big_cover : book_small();
@@ -1984,7 +1989,7 @@ static void draw_book(void) {
         gloss(cx, by, r, RGBA(255, 255, 255, (int)(60 + 60 * on)));
         const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), on);
         if (k2 == 0) heart(cx, by + 2, 10, ink);
-        else if (msave_on) spinner((int)cx, (int)by, 11); else icon("save", cx, by, ink);
+        else save_icon(key_of(52, 2, 11), cx, by, 0.92f, msave_icon_state(), msave_far(), ink);
       }
       roll_text(key_of(52, k2, 10), cx, by + r + 20, DIM, 13, k2 ? ol : "Favourite", 0.5f);
     }

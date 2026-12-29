@@ -1,5 +1,6 @@
 #include "shows.h"
 #include "json.h"
+#include "logos.h"
 #include "names.h"
 #include "booru.h"
 #include <ctype.h>
@@ -285,7 +286,7 @@ size_t lv_anilist_ask(char *out, size_t cap, const char *const *keys, int n) {
   for (int k = 0; k < n; k++) ADD("%s$s%d:String", k ? "," : "", k);
   ADD("){");
   for (int k = 0; k < n; k++) ADD("a%d:Page(perPage:6){media(search:$s%d,type:ANIME,isAdult:true){...f}}", k, k);
-  ADD("}fragment f on Media{id title{romaji english}synonyms episodes averageScore startDate{year}genres tags{name}description(asHtml:false)coverImage{extraLarge large}bannerImage relations{edges{relationType(version:2)node{bannerImage}}}}\",\"variables\":{");
+  ADD("}fragment f on Media{id title{romaji english}synonyms episodes averageScore startDate{year}genres tags{name}description(asHtml:false)coverImage{extraLarge large}bannerImage externalLinks{url}relations{edges{relationType(version:2)node{bannerImage}}}}\",\"variables\":{");
   for (int k = 0; k < n; k++) {
     ADD("%s\"s%d\":\"", k ? "," : "", k);
     for (const char *c = keys[k]; *c; c++) if ((unsigned char)*c >= 32 && *c != '"' && *c != '\\') ADD("%c", *c);
@@ -352,6 +353,10 @@ int lv_anilist_read(const char *text, size_t len, const char *const *keys, int n
     }
     if (c >= 0 && j.t[c].type == J_OBJ) { lv_text_url(o->poster, sizeof o->poster, json_gs(&j, c, "extraLarge", s, sizeof s)); if (!o->poster[0]) lv_text_url(o->poster, sizeof o->poster, json_gs(&j, c, "large", s, sizeof s)); }
     lv_text_url(o->banner, sizeof o->banner, json_gs(&j, it, "bannerImage", s, sizeof s));
+    { // (its own website: the one that has its logo)
+      const int ln = json_get(&j, it, "externalLinks");
+      if (ln >= 0 && j.t[ln].type == J_ARR) for (int x = json_at(&j, ln, 0); x >= 0 && !o->site[0]; x = json_next(&j, ln, x)) if (j.t[x].type == J_OBJ && lv_logo_page(json_gs(&j, x, "url", s, sizeof s)) && strlen(s) < sizeof o->site) strcpy(o->site, s);
+    }
     // (none of its own: that of what it goes on from, or was made of. It's the same people in it)
     const int rel = o->banner[0] ? -1 : json_get(&j, it, "relations"), eds = rel >= 0 && j.t[rel].type == J_OBJ ? json_get(&j, rel, "edges") : -1;
     int far = 99;
@@ -1019,10 +1024,10 @@ int lv_pics_unline(const char *line, char *key, size_t cap, LvShowPics *p, int *
 
 // ---------- kept ----------
 void lv_show_line(char *out, size_t cap, const char *key, const LvShow *s, int day) {
-  snprintf(out, cap, "%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", key, day, s->id, s->year, s->episodes, s->score, s->title, s->genres, s->poster, s->banner, s->alt, s->story);
+  snprintf(out, cap, "%s\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", key, day, s->id, s->year, s->episodes, s->score, s->title, s->genres, s->poster, s->banner, s->alt, s->story, s->site);
 }
 int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day) {
-  enum { F = 12 };
+  enum { F = 13 }; // (the last isn't in those kept before there were logos)
   char f[F][440];
   int n = 0;
   memset(s, 0, sizeof *s);
@@ -1034,11 +1039,12 @@ int lv_show_unline(const char *line, char *key, size_t cap, LvShow *s, int *day)
     if (*c != '\t') { n++; break; }
     c++;
   }
-  if (n != F || strlen(f[0]) < 3 || strlen(f[0]) >= cap) return 0;
+  if (n < F - 1 || strlen(f[0]) < 3 || strlen(f[0]) >= cap) return 0;
   strcpy(key, f[0]);
   *day = atoi(f[1]); s->id = atoi(f[2]); s->year = atoi(f[3]); s->episodes = atoi(f[4]); s->score = atoi(f[5]);
   lv_text_put(s->title, sizeof s->title, f[6]); lv_text_put(s->genres, sizeof s->genres, f[7]); lv_text_url(s->poster, sizeof s->poster, f[8]); lv_text_url(s->banner, sizeof s->banner, f[9]);
   lv_text_put(s->alt, sizeof s->alt, f[10]); lv_text_put(s->story, sizeof s->story, f[11]);
+  if (n == F && strlen(f[12]) < sizeof s->site && lv_logo_page(f[12])) strcpy(s->site, f[12]);
   if (s->id > 0 && !s->title[0]) return 0;
   return 1;
 }

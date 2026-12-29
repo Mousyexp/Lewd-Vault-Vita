@@ -8,7 +8,7 @@
 static struct { int ep, btn, was; unsigned at, found, failed; Rect pic; vita2d_texture *t; } sq; // (found: when it was; failed: when it was clear that it's on none of them)
 static void sq_open(int k, const Watch *w, int ep, int off) {
   sp_open(k, w, ep, off);
-  sp.on = 0; sp.quick = 1;
+  sp.on = 0; sp.quick = 1; ep_flight.on = 0;
   memset(&sq, 0, sizeof sq);
   sq.ep = ep; sq.at = now_at();
 }

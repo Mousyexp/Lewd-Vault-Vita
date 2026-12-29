@@ -1,6 +1,7 @@
 // See comics.h.
 #include "comics.h"
 #include "json.h"
+#include "logos.h"
 #include "names.h"
 #include <ctype.h>
 #include <stdarg.h>
@@ -260,12 +261,14 @@ static int pack_one(const Json *j, int m, int asked, Txt *o, TagNames *names) {
   poster[0] = 0;
   if (c >= 0 && j->t[c].type == J_OBJ) lv_text_url(poster, sizeof poster, str_or(j, c, "extraLarge", s, sizeof s));
   lv_text_url(banner, sizeof banner, str_or(j, m, "bannerImage", s, sizeof s));
-  const int ln = banner[0] ? -1 : json_get(j, m, "externalLinks"); // (none: its publisher's own page has a wide one)
+  const int ln = json_get(j, m, "externalLinks"), wide = !banner[0]; // (none: its publisher's own page has a wide one)
+  char logo[140] = ""; // (and a page there that has its logo)
   int far = 99;
   if (ln >= 0 && j->t[ln].type == J_ARR) for (int x = json_at(j, ln, 0); x >= 0; x = json_next(j, ln, x)) {
     if (j->t[x].type != J_OBJ) continue;
     str_or(j, x, "url", s, sizeof s);
-    const int is = lv_comic_page(s);
+    if (!logo[0]) { snprintf(logo, sizeof logo, "https%.*s", (int)sizeof logo - 6, strncmp(s, "http://", 7) ? strncmp(s, "https", 5) ? "" : s + 5 : s + 4); if (strlen(s) + 2 > sizeof logo || !lv_logo_page(logo)) logo[0] = 0; }
+    const int is = wide ? lv_comic_page(s) : -1;
     if (is < 0 || is >= far || strlen(s) > 200 || strpbrk(s, " \t\r\n\"#")) continue;
     far = is;
     snprintf(banner, sizeof banner, "%.200s" LV_WIDE_OF, s);
@@ -286,8 +289,8 @@ static int pack_one(const Json *j, int m, int asked, Txt *o, TagNames *names) {
   char state[24];
   str_or(j, m, "status", state, sizeof state);
   if (strlen(land) != 2 || !isupper((unsigned char)land[0]) || !isupper((unsigned char)land[1])) strcpy(land, "-");
-  add(o, "C\tal/%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t0\t%s\t%s\n", id, title, alt, genres, poster, banner, by, d >= 0 && j->t[d].type == J_OBJ ? (int)json_gn(j, d, "year") : 0,
-      (int)json_gn(j, m, "chapters"), (int)json_gn(j, m, "averageScore"), people, land, !strcmp(state, "RELEASING") ? 1 : !strcmp(state, "FINISHED") ? 2 : 0, tags, story);
+  add(o, "C\tal/%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%d\t%s\t%d\t0\t%s\t%s\t%s\n", id, title, alt, genres, poster, banner, by, d >= 0 && j->t[d].type == J_OBJ ? (int)json_gn(j, d, "year") : 0,
+      (int)json_gn(j, m, "chapters"), (int)json_gn(j, m, "averageScore"), people, land, !strcmp(state, "RELEASING") ? 1 : !strcmp(state, "FINISHED") ? 2 : 0, tags, story, logo);
   return 1;
 }
 char *lv_comics_pack(const char *json, size_t len, const LvComicAsk *q, int n, int *count) {
@@ -611,19 +614,19 @@ int lv_comics_split(char *pack, LvComics *out) {
       for (char *c = e + 1; *c && na < gaps; c = e) { const long v = strtol(c, &e, 10); if (e == c) break; if (*e == ' ') e++; if (v < 0 || v > lines) continue; out->ats[na++] = (int)v; r->n++; }
       out->nrow++;
     } else if (p[0] == 'C') {
-      char *f[17];
+      char *f[18]; // (the last: not in those kept before there were logos)
       int k = 0;
       if (said > lines) break;
       place[said++] = -1;
-      for (char *c = p; k < 17; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
-      if (k != 17 || !f[1][0] || !f[2][0]) continue;
+      for (char *c = p; k < 18; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
+      if (k < 17 || !f[1][0] || !f[2][0]) continue;
       LvCatShow *s = &out->l[out->n];
       Said o = {0};
       hear(&o, f[2], 0); hear(&o, f[16], 1);
       for (char *c = f[3]; *c; c++) if (*c == '\x1f') *c = '\n';
       hear(&o, f[3], 0);
       const int people = between(atoi(f[11]), 10000000);
-      *s = (LvCatShow){.title = f[2], .slug = f[1], .genres = f[4], .poster = f[5], .alt = f[3], .banner = f[6], .by = f[7], .story = f[16], .year = (short)between(atoi(f[8]), 2200), .episodes = (short)between(atoi(f[9]), 9999),
+      *s = (LvCatShow){.title = f[2], .slug = f[1], .genres = f[4], .poster = f[5], .alt = f[3], .banner = f[6], .by = f[7], .story = f[16], .logo = k == 18 && lv_logo_page(f[17]) ? f[17] : "", .year = (short)between(atoi(f[8]), 2200), .episodes = (short)between(atoi(f[9]), 9999),
                        .score = (short)between(atoi(f[10]), 100), .rank = (short)(30000 / (1 + people / 50)), .src = (short)between(atoi(f[14]), MS_N), .going = (char)between(atoi(f[13]), LV_NAME_ONLY)};
       if (f[12][0] != '-') { s->land[0] = f[12][0]; s->land[1] = f[12][0] ? f[12][1] : 0; }
       s->tag = out->tags.of + out->nof;
@@ -687,7 +690,7 @@ int lv_pool_take(LvComicPool *p, LvComics *c) {
       if (more) s->slug = p->l[at].slug; else at = p->n++;
       p->l[at] = *s;
       new_ = 1;
-    } else if (at >= 0 && !p->l[at].banner[0] && s->banner[0]) { p->l[at].banner = s->banner; if (!p->l[at].story[0]) p->l[at].story = s->story; new_ = 1; } // (here already, from a site's row: now with its wide picture)
+    } else if (at >= 0 && !p->l[at].banner[0] && s->banner[0]) { p->l[at].banner = s->banner; if (!p->l[at].story[0]) p->l[at].story = s->story; if (s->logo && s->logo[0]) p->l[at].logo = s->logo; new_ = 1; } // (here already, from a site's row: now with its wide picture)
     place[k] = at;
   }
   for (int r = 0; r < c->nrow; r++) { int m = 0; for (int k = 0; k < c->row[r].n; k++) if (place[c->row[r].at[k]] >= 0) c->row[r].at[m++] = place[c->row[r].at[k]]; c->row[r].n = m; }

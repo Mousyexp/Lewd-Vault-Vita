@@ -1268,7 +1268,7 @@ static void draw_comic(void) {
       const int on = cb.foc == CF_LEFT && cb.btn == CB_FAV + b;
       GROUP(0, 0, sink(key_of(75, 143 + b, 1), touch_on(bx, sy, 84, 44)), bx + 42, sy + 22, 1);
       rrect(bx, sy, 84, 44, 13, RGBA(255, 255, 255, 34));
-      if (!b) ep_heart(key_of(75, 150, 1), bx + 42, sy + 22, 0.85f, fav); else if (b == 1 && msave_on) spinner(bx + 42, sy + 22, 10); else icon_sc(IC[b], bx + 42, sy + 22, 0.85f, TEXT);
+      if (!b) ep_heart(key_of(75, 150, 1), bx + 42, sy + 22, 0.85f, fav); else if (b == 1) save_icon(key_of(75, 150, 2), bx + 42, sy + 22, 0.85f, msave_icon_state(), -1, TEXT); else icon_sc(IC[b], bx + 42, sy + 22, 0.85f, TEXT);
       if (on) focus_ring_box(bx, sy, 84, 44, 13);
       roll_text(key_of(75, 143 + b, 2), bx + 42, sy + 60, on ? TEXT : FAINT, 12, NM[b], 0.5f);
       if (hit((int)bx, (int)sy, 84, 60)) act = CB_FAV + b;
@@ -1417,7 +1417,7 @@ static void cm_open(int k, int play, int off) {
     if (off) mg_offline_pending = 1;
     else if (play && !mg_chapters(src)) { cm_into(); return; }
     else if (play) mg_play_pending = 1;
-    if (ep_from_at == drawn_no) book_fly(ep_from, 0);
+    if (ep_from_at == drawn_no) { book_fly(ep_from, 0); book_soft = ep_from_soft; }
     return;
   }
   cb_from(k, s ? NULL : &prog[w]);
@@ -1433,5 +1433,5 @@ static void cm_open(int k, int play, int off) {
   mg_book_begin(0);
   mg_book_back = S_COMICS;
   cb.play = play; cb.off = off;
-  if (ep_from_at == drawn_no) book_fly(ep_from, 0);
+  if (ep_from_at == drawn_no) { book_fly(ep_from, 0); book_soft = ep_from_soft; }
 }
