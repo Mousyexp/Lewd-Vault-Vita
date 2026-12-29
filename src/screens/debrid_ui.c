@@ -263,7 +263,7 @@ static struct { int on, sel, sure, n, laid, groups, follow; unsigned sure_at; fl
 #define DW_ROOM (DW_H - DW_TOP - 40)
 #define DW_CARD 78
 static const struct { const char *l; int v; } DW_MOST[] = {{"Any size", 0}, {"300 MB", 300}, {"500 MB", 500}, {"1 GB", 1024}, {"2 GB", 2048}, {"4 GB", 4096}},
-  DW_WAIT[] = {{"As long as it gets on", 0}, {"1 minute", 60}, {"3 minutes", 180}, {"10 minutes", 600}}, DW_QUAL[] = {{"4K", LV_TQ_4K}, {"1080p", LV_TQ_1080}, {"720p", LV_TQ_720}, {"480p", LV_TQ_480}, {"Not said", LV_TQ_UNSAID}};
+  DW_WAIT[] = {{"While it's loading", 0}, {"1 minute", 60}, {"3 minutes", 180}, {"10 minutes", 600}}, DW_QUAL[] = {{"4K", LV_TQ_4K}, {"1080p", LV_TQ_1080}, {"720p", LV_TQ_720}, {"480p", LV_TQ_480}, {"Not said", LV_TQ_UNSAID}};
 static const char *const DW_SORT[LV_TS_N] = {[LV_TS_VITA] = "Best for the Vita", [LV_TS_QUALITY] = "Quality, then seeders", [LV_TS_QSIZE] = "Quality, then size", [LV_TS_SEEDS] = "Most seeders", [LV_TS_SIZE] = "Largest", [LV_TS_SMALL] = "Smallest"},
   *const DW_UNCUT[] = {"Either", "Uncensored first", "Uncensored only"}, *const DW_HEAVY[] = {"Last", "Never", "As any other"};
 static int debrid_shown(void) { return dw.on; }
@@ -483,7 +483,7 @@ static void draw_debrid(void) {
         const int use = i->kind == IT_USE;
         rrect(ix, iy, i->w, i->h, 18, with_alpha(SURF2, 170));
         bold(ix + 18, iy + 27, TEXT, 17, i->l, (int)i->w - 110);
-        text_fit(ix + 18, iy + 48, DIM, 13, use ? "Among the episode sources: off, no torrent's looked for" : lv_debrid_tells(svc) ? "Nothing to wait for: the others aren't shown" : "One that turns out not to be is passed over, not waited for", (int)i->w - 110);
+        text_fit(ix + 18, iy + 48, DIM, 13, use ? "Switched off, no torrent is looked for; your key stays" : lv_debrid_tells(svc) ? "Nothing to wait for: the others aren't shown" : "One that turns out not to be is passed over, not waited for", (int)i->w - 110);
         pill_switch(use ? 41 : 40, ix + i->w - 74, iy + 16, 54, 30, use ? ep_debrid_use(-1) : cfg.donly);
         if (on && !touch_mode) focus_ring_box(ix, iy, i->w, i->h, 18);
       } else {
