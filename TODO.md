@@ -101,7 +101,7 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit 5cddc69; only this list has changed since. Tried in the emulator with made-up sites: Hentai.yoga plays, a video in pieces plays, jumps ahead to what isn't there yet, and is saved as an MP4 that decodes whole.
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit ec90469; only this list has changed since. Tried in the emulator with made-up sites: Hentai.yoga plays, a video in pieces plays, jumps ahead to what isn't there yet, and is saved as an MP4 that decodes whole. Of the last round, on made-up shows and comics: the banner's logos and lettering, its turn, a finger across it and down, the way into a show's page and back from the banner and from a card, a film's, a comic's; hearts, switches, tags and saves.
 - [x] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit) passes with that build when done by hand, step for step. The workflow itself
       couldn't on 2026-12-29: it fails as it fetches Vita3K. Run it once that's back.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
