@@ -1,4 +1,5 @@
 #include "stream.h"
+#include "hls.h"
 #include "../core/card.h"
 
 #include <pthread.h>
@@ -28,6 +29,7 @@ void lv_log_line(const char *b, int n);
 #define CHUNK (256 * 1024)      // (written to the card at a time: it's slow at many small writes)
 #define EVER INT64_MAX
 #define PIECE (512 * 1024)        // (of one that only a little is wanted of: asked for at a time, its connection staying open)
+#define FILL (-2)                 // (a run that's in no file: what a piece of a video left over of its place, hls.h)
 #define AHEAD (256 * 1024)      // (and how near its end whoever reads it is when the next one's asked for)
 enum { SLOTS = 18, FEW = 14, LINES = 2, CHUNKS = 6, SPANS = 64 }; // (FEW of them are for those only a little is wanted of)
 
@@ -53,6 +55,7 @@ typedef struct {
   struct { int64_t pos; uint64_t t; } rd[2]; // (where it's read, the last place first, and when: two in turn where its sound is far from its pictures)
   int64_t want;                     // (the byte that's waited for; -1: none)
   int woken;
+  LvHls *hls; uint64_t hls_at;      // (it comes in pieces: where each of them goes, and from which reading of its address (url_at))
   int64_t index;                    // (an MP4's index comes after everything else: from there on; 0: it doesn't, or that isn't known)
 } Slot;
 static Slot sl[SLOTS];
@@ -157,11 +160,12 @@ static int grow_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
       memcpy(b + got, m->b + (pos - m->at), (size_t)k);
     }
     const Run *r = k ? NULL : run_of(q, pos);
-    if (r) { k = r->at + r->n - pos < n - got ? (int)(r->at + r->n - pos) : n - got; in = r->in + (pos - r->at); }
+    if (r) { k = r->at + r->n - pos < n - got ? (int)(r->at + r->n - pos) : n - got; in = r->in < 0 ? FILL : r->in + (pos - r->at); }
     if (k) q->want = -1;
     pthread_mutex_unlock(&bx);
     if (!k) break;
     if (in >= 0 && (k = sceIoPread(fd, b + got, (SceSize)k, (SceOff)in)) <= 0) return got ? got : -1;
+    if (in == FILL) lv_hls_empty(b + got, pos, k);
     got += k; pos += k;
   }
   return got;
@@ -198,6 +202,15 @@ static int64_t grow_reach(LvGrow *g, int64_t pos) {
   pthread_mutex_unlock(&bx);
   return r;
 }
+static int64_t grow_at(LvGrow *g, int64_t ms, int64_t *from) { // (one that comes in pieces)
+  int64_t pos = 0;
+  if (from) *from = 0;
+  pthread_mutex_lock(&bx);
+  const LvHls *p = ((Slot *)g)->hls;
+  if (p) { const int k = lv_hls_when(p, ms); pos = lv_hls_from(p, k); if (from) *from = lv_hls_at(p, k); }
+  pthread_mutex_unlock(&bx);
+  return pos;
+}
 static int grow_here(LvGrow *g, int64_t (*ab)[2], int most) {
   const Slot *q = (Slot *)g;
   if (pthread_mutex_trylock(&bx) != 0) return -1; // (the drawing thread's: it doesn't wait, and asks again)
@@ -214,6 +227,8 @@ static void slot_empty(Slot *q) {
   pthread_mutex_lock(&bx);
   const LvGrow was = {.read = grow_read, .wait = grow_wait, .wake = grow_wake, .jump = grow_jump, .reach = grow_reach, .here = grow_here, .lead = -1, .later = -1};
   q->g = was;
+  lv_hls_free(q->hls);
+  q->hls = NULL; q->hls_at = 0;
   free(q->run);
   q->run = NULL;
   q->nruns = q->cruns = q->nspans = 0;
@@ -275,6 +290,30 @@ static LvGrow *stream_of(const char *key, char *path, size_t cap, int few) {
 LvGrow *lv_stream_of(const char *key, char *path, size_t cap) { pthread_mutex_lock(&mx); return stream_of(key, path, cap, 0); }
 LvGrow *lv_stream_look(const char *key, char *path, size_t cap) { return pthread_mutex_trylock(&mx) == 0 ? stream_of(key, path, cap, 0) : NULL; }
 LvGrow *lv_stream_few(const char *key, char *path, size_t cap) { return pthread_mutex_trylock(&mx) == 0 ? stream_of(key, path, cap, 1) : NULL; }
+int lv_stream_pieces(int s) { return s >= 0 && s < SLOTS && sl[s].hls != NULL; }
+int64_t lv_stream_packed(int s) {
+  int64_t n = 0;
+  if (s < 0 || s >= SLOTS) return 0;
+  pthread_mutex_lock(&bx);
+  for (int k = 0; k < sl[s].nruns; k++) if (sl[s].run[k].in >= 0) n += sl[s].run[k].n;
+  pthread_mutex_unlock(&bx);
+  return n;
+}
+int lv_stream_read_packed(int s, int fd, int64_t at, void *b, int n) {
+  int64_t in = -1;
+  if (s < 0 || s >= SLOTS) return -1;
+  pthread_mutex_lock(&bx);
+  for (int k = 0; k < sl[s].nruns; k++) {
+    const Run *r = &sl[s].run[k];
+    if (r->in < 0) continue;
+    if (at < r->n) { in = r->in + at; if (r->n - at < n) n = (int)(r->n - at); break; }
+    at -= r->n;
+  }
+  pthread_mutex_unlock(&bx);
+  if (in < 0 || n <= 0) return 0;
+  const int k = sceIoPread(fd, b, (SceSize)n, (SceOff)in);
+  return k > 0 ? k : -1;
+}
 int lv_stream_passing(int s) { return s >= 0 && s < SLOTS && sl[s].g.failed == 2; }
 int lv_stream_wipe(void) {
   int left = 0;
@@ -836,6 +875,237 @@ static int get_run(Get *t, LvHttp *h, volatile float *progress) {
   set(&t->went, NULL);
   return t->st;
 }
+// ---------- one that comes in pieces (hls.h) ----------
+// A few places of it at a time, the one that's played next first, their pieces over four lines. One that's long in coming
+// (some sites have to look for it first, half a minute or more) gives its line to the others, and is asked for again
+// every few seconds meanwhile.
+enum { PARTS = 28, KEYS = 8, NEXT = 7, MOST_PART = 24 << 20, ASKS = 9, SILENT = 60, SILENT_FIRST = 25 }; // (seconds the next one's waited for; before anything of it is shown: there are other sources)
+typedef struct {
+  Get *t;
+  int st, sound, i;              // (0 nobody's, 1 to be asked for, 2 on its way, 3 here; its sound's or its pictures', which)
+  int tries, quiet;              // (how often it went wrong, and how often nothing came at all)
+  uint8_t *b; size_t n, cap;
+  uint64_t since, asked, heard, due; // (first asked for; and the last time)
+  double worth, said;            // (what a byte of it stands for of the file; how much of that has been counted)
+  LvFlow f;
+} Part;
+typedef struct { Part p[PARTS]; struct { const char *url; uint8_t k[16]; } key[KEYS]; int nkeys, none; } Parts;
+
+static int part_begins(void *u, int64_t at, int64_t all, int part, const char *url) {
+  Part *p = u;
+  (void)at; (void)part; (void)url;
+  if (all > MOST_PART) return 0;
+  const LvHls *h = p->t->q->hls;
+  p->n = 0;
+  p->worth = p->sound || all <= 0 ? 0 : (double)(lv_hls_from(h, p->i + 1) - lv_hls_from(h, p->i)) / (double)all;
+  return 1;
+}
+static int part_comes(void *u, const uint8_t *b, size_t n) {
+  Part *p = u;
+  Get *t = p->t;
+  p->heard = t->came_at = now_us();
+  if (p->n + n > MOST_PART) return 0;
+  if (p->n + n > p->cap) {
+    const size_t cap = (p->n + n) * 3 / 2 + 64 * 1024;
+    uint8_t *m = realloc(p->b, cap);
+    if (!m) { t->none = 1; return 0; }
+    p->b = m; p->cap = cap;
+  }
+  memcpy(p->b + p->n, b, n);
+  p->n += n;
+  t->came += (uint64_t)((double)n * p->worth);
+  p->said += (double)n * p->worth;
+  return 1;
+}
+static void part_off(Get *t, Part *p) { if (p->st == 2) lv_many_stop(t->m, p); free(p->b); *p = (Part){.t = t}; }
+static Part *part_of(Parts *a, int sound, int i) { for (int k = 0; k < PARTS; k++) if (a->p[k].st && a->p[k].sound == sound && a->p[k].i == i) return &a->p[k]; return NULL; }
+// (its key: asked for once. 1; 0: it can't be had, *st and the words why)
+static int part_key(Get *t, LvHttp *h, Parts *a, const Part *p, const uint8_t **key, int *st) {
+  const char *const url = lv_hls_locked(t->q->hls, p->sound, p->i), *why = NULL;
+  *key = NULL;
+  if (!url) return 1;
+  for (int k = 0; k < a->nkeys; k++) if (a->key[k].url == url) { *key = a->key[k].k; return 1; }
+  uint8_t *b = NULL;
+  size_t n = 0;
+  *st = lv_http_get(h, url, &b, &n, 4096, t->cancel, NULL, &why);
+  if (*st == 200 && n == 16) {
+    const int k = a->nkeys < KEYS ? a->nkeys++ : KEYS - 1;
+    memcpy(a->key[k].k, b, 16); a->key[k].url = url;
+    *key = a->key[k].k;
+  } else { snprintf(t->why, LV_WHY, "%s", *st == 200 ? "The site locks its video" : why && why[0] ? why : "The site sends nothing"); if (*st == 200) *st = -1; }
+  free(b);
+  return *key != NULL;
+}
+// (all of a place's pieces are here: made one of, and into the file. 1; 0: not yet; -1: it went wrong)
+static int place_done(Get *t, Parts *a, int k) {
+  Slot *q = t->q;
+  const uint8_t *snd[LV_HLS_SNDS]; size_t sn[LV_HLS_SNDS];
+  int first;
+  const int n = lv_hls_sounds(q->hls, k, &first);
+  Part *p = part_of(a, 0, k);
+  if (!p || p->st != 3) return 0;
+  for (int i = 0; i < n; i++) { const Part *s = part_of(a, 1, first + i); if (!s || s->st != 3) return 0; snd[i] = s->b; sn[i] = s->n; }
+  uint8_t *b;
+  size_t len;
+  const int r = lv_hls_make(q->hls, k, p->b, p->n, snd, sn, &b, &len);
+  const int64_t from = lv_hls_from(q->hls, k), wide = lv_hls_from(q->hls, k + 1) - from;
+  if (r) { if (r == -1) t->none = 1; else { snprintf(t->why, LV_WHY, "The site sent something that isn't its video"); t->st = -1; } return -1; }
+  if (q->flen + (int64_t)len > t->most) { free(b); t->big = 1; return -1; }
+  int ok = fwrite(b, 1, len, t->f) == len;
+  free(b);
+  t->came += (uint64_t)((double)wide > p->said ? (double)wide - p->said : 0);
+  part_off(t, p);
+  pthread_mutex_lock(&bx);
+  ok = ok && run_add(q, from, (int64_t)len, q->flen);
+  if (ok) q->flen += (int64_t)len;
+  if (ok && wide > (int64_t)len) ok = run_add(q, from + (int64_t)len, wide - (int64_t)len, FILL);
+  ok = ok && span_add(q, from, from + wide);
+  if (ok) q->g.have += wide; else t->full = 1;
+  if (waiting) pthread_cond_broadcast(&news);
+  pthread_mutex_unlock(&bx);
+  return ok ? 1 : -1;
+}
+// (which places are next: from the one that's waited for, or read, on, and then what was left out)
+static int places_next(Slot *q, int *k, int most) {
+  const int all = lv_hls_places(q->hls);
+  int n = 0;
+  pthread_mutex_lock(&bx);
+  const int64_t p = !q->g.held ? 0 : q->want >= 0 && span_of(q, q->want) < 0 ? q->want : q->rd[0].t ? q->rd[0].pos : 0;
+  const int from = lv_hls_of(q->hls, p > 0 ? p : 0);
+  // (in as many parts as there may be: those joined first)
+  const int few = q->nspans < SPANS - 4;
+  for (int i = 0; i < all && n < most; i++) { const int c = few ? (from + i) % all : i; if (span_of(q, lv_hls_from(q->hls, c)) < 0) k[n++] = c; }
+  pthread_mutex_unlock(&bx);
+  return n;
+}
+static int hls_text(Get *t, LvHttp *h, const char *url, char **txt) {
+  const char *why = NULL;
+  size_t n = 0;
+  const int st = lv_http_get(h, url, (uint8_t **)txt, &n, 4 << 20, t->cancel, NULL, &why);
+  if (st != 200 && why != t->why) snprintf(t->why, LV_WHY, "%s", why && why[0] ? why : "The site sends nothing");
+  return st;
+}
+// (its lists read: 200, else what went wrong. A video that's partly here goes on if they say the same as they did)
+static int hls_read(Get *t, LvHttp *h) {
+  Slot *q = t->q;
+  char *txt = NULL, *snd = NULL, (*u)[2048] = calloc(2, sizeof *u);
+  int rate = 0, st = u ? hls_text(t, h, t->url, &txt) : -1;
+  const char *why = "The site's list of the video's pieces can't be read", *at = t->url;
+  LvHls *n = NULL;
+  if (st == 200) {
+    const int kind = lv_hls_pick(txt, t->url, 720, u[0], u[1], sizeof *u, &rate);
+    if (kind > 0) {
+      free(txt); txt = NULL;
+      at = u[0];
+      if ((st = hls_text(t, h, u[0], &txt)) == 200 && u[1][0]) st = hls_text(t, h, u[1], &snd);
+    } else if (kind < 0) { snprintf(t->why, LV_WHY, "%s", why); st = -1; }
+  }
+  if (st == 200 && !(n = lv_hls_new(txt, at, snd, snd ? u[1] : NULL, rate, &why))) { snprintf(t->why, LV_WHY, "%s", why); st = -1; }
+  if (st == 200 && q->hls && q->g.have && !lv_hls_same(q->hls, n)) { snprintf(t->why, LV_WHY, "The site has another file there now"); lv_hls_free(n); st = -2; }
+  free(txt); free(snd); free(u);
+  if (st != 200) return st;
+  pthread_mutex_lock(&bx);
+  LvHls *const was = q->hls;
+  q->hls = n;
+  pthread_mutex_unlock(&bx);
+  lv_hls_free(was);
+  q->hls_at = q->url_at;
+  q->g.length = lv_hls_ms(n);
+  q->g.at = grow_at;
+  __sync_synchronize();
+  q->g.total = lv_hls_from(n, lv_hls_places(n));
+  return 200;
+}
+static int hls_run(Get *t, LvHttp *h, volatile float *progress) {
+  Slot *q = t->q;
+  LvGrow *g = &q->g;
+  Parts *a = NULL;
+  t->st = t->other = t->big = t->refused = 0;
+  t->off = t->rate_at = 0;
+  if (t->few) { snprintf(t->why, LV_WHY, "It has no moving preview"); return -1; }
+  if (!q->hls || q->hls_at != q->url_at) { const int st = hls_read(t, h); if (st != 200) return st; }
+  t->most = q->flen + room_for(q);
+  if (!(a = calloc(1, sizeof *a)) || !(t->m = lv_many_new(4))) { free(a); snprintf(t->why, LV_WHY, "Not enough memory"); return -1; }
+  for (int k = 0; k < PARTS; k++) a->p[k].t = t;
+  lv_many_set_later(t->m, lv_http_later(h));
+  while (!t->st) {
+    const uint64_t now = now_us();
+    if (t->cancel && *t->cancel) { snprintf(t->why, LV_WHY, "Cancelled"); t->st = -1; break; }
+    if (all_here(q)) { t->st = 200; break; }
+    if (t->full || t->none || t->big) { snprintf(t->why, LV_WHY, "%s", t->full ? "No room on the memory card" : t->big ? "Too big for the Vita" : "Not enough memory"); t->st = -1; break; }
+    int k[NEXT], on = 0;
+    const int nk = places_next(q, k, NEXT);
+    if (!lv_net_online()) { // (as get_run)
+      if (!t->off) t->off = now;
+      if (!g->have || now - t->off > 120000000) { snprintf(t->why, LV_WHY, "Offline: turn on Wi-Fi in the Vita's settings"); t->st = -1; break; }
+    } else t->off = 0;
+    // (what none of these places takes is let go of: gone elsewhere, or the place it was for is done)
+    for (int i = 0; i < PARTS; i++) {
+      Part *p = &a->p[i];
+      int wanted = !p->st;
+      for (int j = 0; j < nk && !wanted; j++) { int f; const int n = lv_hls_sounds(q->hls, k[j], &f); wanted = p->sound ? p->i >= f && p->i < f + n : p->i == k[j]; }
+      if (!wanted) part_off(t, p);
+    }
+    // (and what they do is asked for, in the order they're played in: a place's sound, then its pictures)
+    for (int j = 0; j < nk; j++) {
+      int f;
+      const int n = lv_hls_sounds(q->hls, k[j], &f);
+      for (int i = 0; i <= n && !t->off; i++) {
+        const int sound = i < n, which = sound ? f + i : k[j];
+        Part *p = part_of(a, sound, which);
+        for (int c = 0; c < PARTS && !p; c++) if (!a->p[c].st) { p = &a->p[c]; p->st = 1; p->sound = sound; p->i = which; }
+        // (silent for longer than it should be: the others' turn, then it's asked for again and waited for a little longer)
+        if (p && p->st == 2 && now - (p->heard > p->asked ? p->heard : p->asked) > (p->heard ? 8000000u : 4000000u + (p->quiet < 6 ? p->quiet : 6) * 1000000u)) { lv_many_stop(t->m, p); p->st = 1; p->quiet++; p->due = now + 2000000; }
+        if (p && !j && p->st < 3 && p->since && now - p->since > (g->have ? SILENT : SILENT_FIRST) * 1000000ull) { snprintf(t->why, LV_WHY, "The site sends nothing"); t->st = -1; }
+        if (!p || p->st != 1 || now < p->due || t->st || !lv_many_room(t->m)) continue;
+        char url[2048];
+        if (!lv_hls_url(q->hls, sound, which, url, sizeof url)) { snprintf(t->why, LV_WHY, "The site's list of the video's pieces can't be read"); t->st = -1; break; }
+        t->came -= (uint64_t)p->said < t->came ? (uint64_t)p->said : t->came;
+        p->n = 0; p->said = p->worth = 0; p->heard = 0; p->asked = now;
+        if (!p->since) p->since = now;
+        p->f = (LvFlow){part_begins, part_comes, p, &g->ease};
+        if (lv_many_flow(t->m, url, t->page, 0, 0, &p->f, t->cancel, p)) p->st = 2;
+      }
+    }
+    if (t->st) break;
+    LvGot o;
+    if (!lv_many_running(t->m)) sceKernelDelayThread(20000);
+    else if (lv_many_next(t->m, 40, &o)) {
+      Part *p = o.tag;
+      const uint8_t *key;
+      int st = o.st;
+      p->st = 1;
+      if (t->cancel && *t->cancel) continue;
+      if (st == 206) st = 200;
+      if (st == 200 && !p->n) st = -1;
+      if (st == 200 && !t->none) {
+        if (part_key(t, h, a, p, &key, &st)) {
+          if (lv_hls_open(q->hls, p->sound, p->i, key, p->b, &p->n) == 0) p->st = 3;
+          else { st = -1; snprintf(o.err, sizeof o.err, "The site sent something that isn't its video"); }
+        } else { t->st = st; continue; }
+      }
+      if (p->st == 3) for (int j = 0; j < nk && place_done(t, a, k[j]) >= 0; j++) {}
+      else if (!t->none) {
+        // (its address has run out, or it's gone: the lists are read again. Else it's asked for again, a little later each time)
+        if (!o.again && (st == 401 || st == 403 || st == 404 || st == 410)) { t->st = st; snprintf(t->why, LV_WHY, "%s", o.err); }
+        else if (++p->tries >= ASKS) { t->st = st < 0 || st >= 400 ? st : -1; snprintf(t->why, LV_WHY, "%s", o.err[0] ? o.err : "The site sends nothing"); }
+        else p->due = now_us() + (uint64_t)(o.wait > 0 && o.wait < 30 ? o.wait * 1000 : 300 << (p->tries < 5 ? p->tries : 5)) * 1000;
+      }
+    }
+    for (int i = 0; i < PARTS; i++) on |= a->p[i].st == 2 && a->p[i].heard;
+    t->line[0].on = on; t->line[0].heard = on ? t->came_at : 0;
+    rates(t);
+    watch(t, t->watched && (!g->held || g->lead < (t->tight ? 20000 : 10000)));
+    lv_http_progress_say(progress, g->have, g->total);
+  }
+  for (int k = 0; k < PARTS; k++) part_off(t, &a->p[k]);
+  t->line[0].on = 0;
+  lv_many_free(t->m);
+  t->m = NULL;
+  free(a);
+  return t->st;
+}
+
 static int get_begin(Get *t) {
   Slot *q = t->q;
   if (q->flen) t->f = fopen(q->path, "r+b");
@@ -918,7 +1188,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     }
     const int64_t from = g->have;
     t.url = url; t.page = w->page;
-    st = get_run(&t, h, progress);
+    st = q->hls || lv_hls_is(url) ? hls_run(&t, h, progress) : get_run(&t, h, progress);
     LOG("stream: slot %d from %lld: %d, %lld of %lld\n", s, (long long)from, st, (long long)g->have, (long long)g->total);
     if (st == 200 || (cancel && *cancel)) break;
     int gone = st == 403 || st == 404 || st == 410;
@@ -937,6 +1207,8 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     drain(&t);
     q->nruns = q->nspans = 0; q->flen = q->index = 0;
     g->have = g->total = 0;
+    lv_hls_free(q->hls);
+    q->hls = NULL;
     pthread_mutex_unlock(&bx);
     fseeko(t.f, 0, SEEK_SET);
   }

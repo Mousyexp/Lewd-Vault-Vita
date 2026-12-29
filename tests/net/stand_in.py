@@ -3,6 +3,8 @@
 # Every file is /WHAT/N/NAME: N bytes, each worked out from its place, so a wrong or missing one shows.
 # NAME counts the requests for that file (each test has its own). /sent/0/PATH says how many bytes of it went out,
 # /opened/0/ how many connections there have been.
+# /hls/K/ANY/NAME: a file of the folder in LV_FILES (a video in pieces). K up to 999: the piece numbered 3 isn't answered the first K times;
+# from 1000 on: K - 1000 pieces are given out, and from then on that address has run out.
 import os, select, shutil, socket, socketserver, ssl, subprocess, sys, tempfile, threading, time
 
 asked, sent, going, opened, lock = {}, {}, {}, [0], threading.Lock()
@@ -103,6 +105,21 @@ class Site(socketserver.StreamRequestHandler):
         n = int(size)
         with lock:
             t = asked[path] = asked.get(path, 0) + 1
+        if what == "hls":
+            who, name = path.strip("/").split("/")[2:4]
+            part = name.endswith(".ts")
+            if part and n < 1000 and name.endswith("p3.ts") and t <= n:
+                self.rfile.read(1)
+                return False
+            with lock:
+                key = "/hls/" + size + "/" + who
+                sent[key] = sent.get(key, 0) + (1 if part else 0)
+                out = part and n >= 1000 and sent[key] > n - 1000
+            f = os.path.join(os.environ.get("LV_FILES", "/nowhere"), os.path.basename(name))
+            s = b"gone" if out or not os.path.isfile(f) else open(f, "rb").read()
+            self.head(403 if out else 200 if s != b"gone" else 404, "Content-Length: %d" % len(s))
+            self.wfile.write(s)
+            return True
         rng = hd.get("range", "")
         a, b = 0, n
         if rng.startswith("bytes="):

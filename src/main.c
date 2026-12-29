@@ -74,6 +74,8 @@
 #include "core/pcsync.h"
 #include "core/net.h"
 #include "media/stream.h"
+#include "media/hls.h"
+#include "media/remux.h"
 #include "media/heads.h"
 #include "core/discover.h"
 #include "core/conv.h"

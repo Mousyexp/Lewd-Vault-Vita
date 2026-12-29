@@ -532,7 +532,7 @@ static double pic_ms(int num) { return num * 1000.0 / fps; }
 static char dir[512], file[600];
 // (a download, grow_it: its speed, bytes a second; when it stops for a while, and fails, and is back again; how long it takes to go
 //  elsewhere in the file; whether the site only sends it whole; how much of the processor it takes)
-static struct { char from[600]; double rate, stop_at, stop_for, fail_at, back_at, asks, costs; int whole, eased, jumps; LvGrow g; uint8_t *all; volatile int quit, over, woken; volatile int64_t want, read_to; int64_t ab[LV_PIECES][2]; int n; } dl;
+static struct { char from[600]; double rate, stop_at, stop_for, fail_at, back_at, asks, costs; int whole, eased, jumps, pieces; LvGrow g; uint8_t *all; volatile int quit, over, woken; volatile int64_t want, read_to; int64_t ab[LV_PIECES][2]; int n; } dl;
 static const char *media(const char *name) { snprintf(file, sizeof file, "%s/%s", dir, name); return file; }
 static double step;  // (of the file's sound, how many samples a block of it is: fewer where it's played on the screen's beat)
 static int open_it(const char *name, double f, int loop) {
@@ -705,11 +705,17 @@ static int no_opening; // (it's not to open)
 static int by_system; // (by the system's player)
 static uint64_t grow_name; // (what a made ready one of it is kept by; 0: none is made)
 // (speed: of the download, times as fast as it plays; head: bytes there before it's opened)
+static int64_t dl_at(LvGrow *g, int64_t ms, int64_t *from) { // (one that comes in pieces, six of two seconds: hls_test.c made it one)
+  const int64_t k = ms < 0 ? 0 : ms / 2000 > 5 ? 5 : ms / 2000;
+  if (from) *from = k * 2000;
+  return g->total / 6 * k;
+}
 static void grow_begin(const char *name, double f, double secs, double speed, int64_t head) { // (nothing opened yet)
   size_t n;
   snprintf(dl.from, sizeof dl.from, "%s", media(name));
   dl.all = lv_read_all(dl.from, NULL, &n);
   dl.g = (LvGrow){.total = (int64_t)n, .name = grow_name, .whole = dl.whole, .again = dl.g.again, .read = dl_read, .wait = dl_wait, .wake = dl_wake, .jump = dl_jump, .reach = dl_reach, .here = dl_here, .lead = -1};
+  if (dl.pieces) { dl.g.length = 12000; dl.g.at = dl_at; }
   dl.n = dl.jumps = dl.woken = 0;
   dl.rate = (double)n / secs * speed;
   dl.quit = dl.over = 0;

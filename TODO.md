@@ -114,13 +114,19 @@ Commits since `main`, oldest first:
 - **Rule34.xyz's filter for minors stays**, as with every source: what it catches is left out of the list now instead of being refused when it's opened, and what it caught by mistake is let through.
 - **XGifsBR isn't in** (looked at again 2026-12-29, the names of its latest 500 posts): most are filmed or of grown-ups, but some name characters who are minors in their shows (Teen Titans, Kim Possible, Bart and Lisa Simpson),
   and of 85 drawn ones only 15 say who it is. With nothing for the filter to go by, it stays out.
-- **Asked for on 2026-12-29 and not usable** (from a data centre; a home's Wi-Fi may fare better with the first two):
-  - turn the app's kind of connection down (403): atsu.moe, hanime1.me, muchohentai.com, imhentai.xxx, toonily.com, manga18.club;
-  - check the browser first: toonhey.net, hiperdex.tv, hotcomics.io, manhwah.com, manhwaread.com, akuma.moe, yabai.si, hentairead.com, doujinshi.info, missav.ws, haho.moe, pixiv.perennialte.ch, amateursubs.com;
-    koakuma.moe, koakuma.si and niyaniya.moe have a step of their own;
-  - guard their player or reader: hentaifox.tv, underhentai.net, javgg.net, jav.guru, sextb.net, hentainexus.com; oreno3d.com only links to a guarded one; mmani.com's lists answer "Forbidden" to anything but its own pages;
-  - files the player can't stream: henvids.com (HLS, AV1), oppai.stream (4K only), sakuracircle.com and panda.chaika.moe (torrents, archives), javseen.tv (file hosts);
-  - nothing for the filter to go by, or shown to have what's never shown: hanimu.tv, hentaigamecg.com, pawchive.pw, xidol.net, ivworld.net (the last two: junior idols among them; not to be added);
+- **Asked for on 2026-12-29 and not usable**, looked at a second time the same day with the app's own connection (from a data centre; a home's Wi-Fi may fare better with the first two):
+  - 403, "blocked": atsu.moe, hanime1.me, manga18.club, haho.moe, amateursubs.com;
+  - 403 with a check of the browser (`cf-mitigated: challenge`, DDoS-Guard): imhentai.xxx, toonily.com, muchohentai.com, toonhey.net, hiperdex.tv, hotcomics.io, manhwah.com, manhwaread.com, akuma.moe, yabai.si, hentairead.com, doujinshi.info,
+    missav.ws, sextb.net, javgg.net, pixiv.perennialte.ch; koakuma.moe, koakuma.si and niyaniya.moe have a step of their own. Nine of them let an older kind of TLS through: that's getting past their check, so it isn't in the app;
+  - atsu.moe, imhentai.xxx, sextb.net, pawchive.pw and 2hentai.com tell AI tools not to fetch (robots.txt), so no more than that was looked at;
+  - guard their player or reader: hentaifox.tv (nhplayer.com's address is signed and runs out; the app gets 403), jav.guru (seven players behind addresses its robots.txt closes to programs, tokens and a CAPTCHA), hentainexus.com (its page list is encrypted),
+    underhentai.net (only links: Mega, encrypted, and Nyaa's torrents, which Debrid searches already), oreno3d.com (only links to iwara.tv, whose API checks the browser), mmani.com (its lists answer 403 to anything but its own pages);
+  - hent-tv.com: HLS, which plays now, but its player gets the address from `/api/`, which its robots.txt closes to programs;
+  - files the player can't stream: henvids.com (AV1, for which the Vita has no decoder), oppai.stream (4K only), sakuracircle.com and panda.chaika.moe (torrents, archives), javseen.tv (file hosts);
+  - hentaigamecg.com: no tags at all. Checked against VNDB's: of 123 of its 506 games 69 are known there, 52 of them with a school, a child or somebody younger in their tags, and one of the 17 left has a pupil in its very title. Tags of
+    others aren't enough; it could go in with a list of games somebody has looked through one by one;
+  - pawchive.pw: no tags, and the above;
+  - **xidol.net and ivworld.net: never.** Junior idols are real children;
   - no source of its own: moeview.app, booruview.com, pixiv.pictures, gel.nadeko.net (fronts for sites that are in), wholesomelist.com, the two sleazyfork scripts, fapservice.com; hdoujin.com has no search and is in Thai;
   - no answer: dojindb.net; behind an age page: adultcomic.dbsearch.net; the Zoho sheet can't be read by a program.
 - **Wide pictures of comics:** hentai18.net and hentaiera.com have covers only (350 across).
@@ -183,7 +189,6 @@ Commits since `main`, oldest first:
   - behind a browser check: hentai222.com, hentaicity.it.com, hentaifreak.org, oppai.stream;
   - the player guards its file: r34tube.com, uncensoredhentai.xxx, hentaiyes.com, hentaifox.tv, zhentube.com,
     hentaitube.online, hentais.tube, watchhentai.net, hentaiastra.com, e-hentaiplay.com, underhentai.net;
-  - streams in HLS pieces, which the player doesn't play: hent-tv.com, hentai.yoga;
   - no video of its own to stream: okioto.net, xanimeporn.com, h-suki.com, fapforfun.net;
   - hentaidb.xyz: used as the catalogue; as a video source left out, its rules bar automated downloads.
   - Added: HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN (slow, so off), Rule34s. MioHentai was there.

@@ -55,7 +55,7 @@ static const Case CASES[] = {
   {"booru/hocean_watch.html", ITEM, BK_HOCEAN}, {"booru/cards_list.html", POSTS, BK_CARDS, 0, "https://rule34s.com"}, {"booru/cards_page.html", ITEM, BK_CARDS, 0, "https://rule34s.com"}, {"booru/hmama_episode.html", ITEM, BK_HMAMA},
   {"booru/gelbooru_page.html", POSTS, BK_GELBOORU, 2, "https://gelbooru.com"}, {"booru/pixiv_list.json", POSTS, BK_PIXIV, 0, "https://www.pixiv.net"},
   {"booru/nozomi_post.json", ITEM, BK_NOZOMI, 0, "https://nozomi.la"}, {"booru/kusowanka_page.html", POSTS, BK_KUSO, 0, "https://kusowanka.com"}, {"booru/kusowanka_page.html", ITEM, BK_KUSO, 0, "https://kusowanka.com"},
-  {"booru/hentaibros_page.html", ITEM, BK_CARDS, 0, "https://hentaibros.net"},
+  {"booru/hentaibros_page.html", ITEM, BK_CARDS, 0, "https://hentaibros.net"}, {"booru/hanimu_videos.json", POSTS, BK_HANIMU, 0, "https://hanimu.tv"}, {"booru/hentaiyoga_search.html", POSTS, BK_HYOGA, 0, "https://hentai.yoga"},
   {"manga/omegascans_list.json", MS_LIST, 0, MS_OMEGA}, {"manga/omegascans_list.json", MS_CHAPS, 0, MS_OMEGA}, {"manga/omegascans_list.json", MS_PAGES, 0, MS_OMEGA},
   {"manga/hentai18_book.html", MS_PAGES, 0, MS_EAHENTAI}, {"manga/hentai18_book.html", MS_PAGES, 0, MS_HENTALK}, {"manga/hentai18_book.html", MS_PAGES, 0, MS_2HENTAI},
   {"manga/mangadex_list.json", MD_LIST}, {"manga/mangadex_feed.json", MD_FEED}, {"manga/mangadex_athome.json", MD_PAGES},

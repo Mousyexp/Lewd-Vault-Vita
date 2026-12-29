@@ -85,9 +85,11 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Nozomi", BK_NOZOMI, "https://nozomi.la", NULL, 1, 0, "nozomi", "Anime and hentai, 38 million"},
   {"Kusowanka", BK_KUSO, "https://kusowanka.com", NULL, 0, 0, "kusowanka", "Hentai and Rule 34 art"},
   {"Pixiv", BK_PIXIV, "https://www.pixiv.net", NULL, 1, 0, "pixiv", "Artists' own art, all ages"},
+  {"Hanimu", BK_HANIMU, "https://hanimu.tv", NULL, 0, 0, "hanimu", "Hentai episodes, many, a slow server", NULL, 1},
+  {"Hentai.yoga", BK_HYOGA, "https://hentai.yoga", NULL, 0, 0, "hentaiyoga", "Hentai episodes, 720p", NULL, 1},
 };
-const int LV_NBUILTIN = 58; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 58;
+const int LV_NBUILTIN = 60; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 60;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
 typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before, slug; } CardSite; // (before: the picture's ahead of the link; slug: a
 //  show is asked for by its name in its own page's address, "/hentai/some-show": the site's search isn't for programs, or isn't in its page)
@@ -124,8 +126,9 @@ static const CardSite *card_site(const LvSite *s) {
 }
 int lv_site_episodes(const LvSite *s) {
   if (s->kind == BK_CARDS) { const CardSite *c = card_site(s); return c && !c->clips; }
-  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID;
+  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA;
 }
+int lv_site_shows_only(const LvSite *s) { return s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA; }
 static int clip_checks(const LvSite *s);
 int lv_site_checks_items(const LvSite *s) { return clip_checks(s) || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS || s->kind == BK_NOZOMI || s->kind == BK_KUSO; }
 int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && lv_site_episodes(s))); }
@@ -385,6 +388,15 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     int pg = sort == LV_SORT_RANDOM ? 2 + (int)(time(NULL) / 60 % 40) + page - 1 : page;
     if (pg > 1) snprintf(out, cap, "%s/page/%d/", s->base, pg);
     else snprintf(out, cap, "%s/", s->base);
+    return;
+  }
+  if (s->kind == BK_HANIMU || s->kind == BK_HYOGA) { // (only ever asked for a show by its name)
+    char w[300], e[900] = "";
+    snprintf(w, sizeof w, "%s", clean);
+    for (char *x = w; *x; x++) if (*x == '_') *x = ' ';
+    enc(w, e, sizeof e);
+    if (s->kind == BK_HYOGA) { if (e[0] && page < 2) snprintf(out, cap, "%s/search?s=%s", s->base, e); else out[0] = 0; }
+    else if (e[0]) snprintf(out, cap, "%s/api/v1/videos?q=%s&limit=60&offset=%d", s->base, e, (page - 1) * 60); else out[0] = 0;
     return;
   }
   if (s->kind == BK_DEBRID) { // (its anime part, the ones most are giving away first)
@@ -1045,6 +1057,130 @@ static int card_clock(const char *p, const char *end) { // (">16:29<" in the car
     if (c < end && *c == '<' && n && n <= 2 && d == 2) return n == 2 ? v[0] * 3600 + v[1] * 60 + v[2] : v[0] * 60 + v[1];
   }
   return 0;
+}
+// ---------- hanimu.tv (BK_HANIMU) ----------
+// An episode by its own words for it: its names in every language, its series, its studio, its tags; and what it says it's about
+static int hanimu_never(const Json *j, int it) {
+  static const char *const NAMES[] = {"romaji", "english", "native"};
+  char t[4096], w[4096];
+  int no = 0;
+  for (int k = 0; k < 6 && !no; k++) {
+    const int of = k < 3 ? json_get(j, it, "titles") : k == 3 ? it : json_get(j, it, k == 4 ? "series" : "studio");
+    json_gs(j, of, k < 3 ? NAMES[k] : k == 3 ? "title" : "name", t, sizeof t);
+    words_of(t, w, sizeof w);
+    no = lv_torrent_never(t) || lv_wide_minors(w);
+  }
+  const int tags = json_get(j, it, "tags");
+  for (int x = tags >= 0 && j->t[tags].type == J_ARR && j->t[tags].size ? tags + 1 : -1, k = 0; x >= 0 && !no && k < j->t[tags].size; k++, x = j->t[x].next) {
+    char g[200], u[200];
+    json_str(j, x, g, sizeof g);
+    words_of(g, u, sizeof u);
+    no = card_minors(u, 1) || lv_wide_minors(u) || any_never(u);
+    for (char *c = g; *c; c++) if (*c == ' ') *c = '_';
+    no = no || any_never(g);
+  }
+  json_gs(j, it, "description", t, sizeof t);
+  words_of(t, w, sizeof w);
+  return no || any_never(w) || card_minors(w, 0) || lv_wide_minors(w);
+}
+static LvPost *hanimu_parse(const LvSite *s, const char *text, size_t len, int *n) {
+  Json j;
+  if (json_parse(&j, text, len) != 0) return NULL;
+  const int list = j.n > 0 && j.t[0].type == J_OBJ ? json_get(&j, 0, "items") : -1;
+  LvPost *out = list >= 0 && j.t[list].type == J_ARR ? calloc((size_t)j.t[list].size + 1, sizeof *out) : NULL;
+  if (!out) { json_free(&j); return NULL; }
+  const size_t bl = strlen(s->base);
+  for (int i = 0, k = list + 1; i < j.t[list].size; i++, k = j.t[k].next) {
+    if (j.t[k].type != J_OBJ) continue;
+    char slug[200], title[300], page[600], file[600], pic_url[700], still[700], tg[2400];
+    const int video = json_get(&j, k, "video"), images = json_get(&j, k, "images"), tags = json_get(&j, k, "tags");
+    json_gs(&j, k, "slug", slug, sizeof slug);
+    json_gs(&j, k, "title", title, sizeof title);
+    json_gs(&j, k, "url", page, sizeof page);
+    json_gs(&j, video, "hls", file, sizeof file);
+    json_gs(&j, images, "thumb", pic_url, sizeof pic_url);
+    json_gs(&j, images, "still", still, sizeof still);
+    // (its own addresses, and only those)
+    if (!slug[0] || !title[0] || strncmp(page, s->base, bl) || strncmp(page + bl, "/hentai/", 8) || strncmp(file, s->base, bl) || file[bl] != '/' || !strstr(file, ".m3u8")) continue;
+    if (strncmp(pic_url, "https://", 8)) snprintf(pic_url, sizeof pic_url, "%s", still);
+    if (strncmp(pic_url, "https://", 8) || hanimu_never(&j, k)) continue;
+    // (its name first, as one word, then its tags, each one word)
+    size_t o = 0;
+    for (const char *c = title; *c && o < 300; c++) tg[o++] = *c == ' ' ? '_' : (char)tolower((unsigned char)*c);
+    for (int t = 0, x = tags + 1; tags >= 0 && j.t[tags].type == J_ARR && t < j.t[tags].size && o + 220 < sizeof tg; t++, x = j.t[x].next) {
+      char g[200];
+      json_str(&j, x, g, sizeof g);
+      if (!g[0]) continue;
+      tg[o++] = ' ';
+      for (const char *c = g; *c; c++) tg[o++] = *c == ' ' ? '_' : (char)tolower((unsigned char)*c);
+    }
+    tg[o] = 0;
+    LvPost q = {0};
+    q.id = (long long)(fnv(slug) >> 1);
+    if (!post_fill(&q, pic_url, !strncmp(still, "https://", 8) ? still : pic_url, file, page, page, tg)) continue;
+    q.mid = larger(strncmp(still, "https://", 8) ? "" : still);
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    // (what's fetched of it is 720p, or the largest it has below that: hls.h)
+    const int h = (int)json_gn(&j, video, "height");
+    q.height = h > 0 && h < 720 ? h : 720; q.width = (q.height * 16 / 9 + 1) & ~1;
+    q.duration = (int)json_gn(&j, k, "duration");
+    q.rating = LV_R_EXPLICIT; q.sized = 2;
+    const int d = json_get(&j, video, "dub"), e = json_get(&j, video, "englishDub");
+    q.dub = (e >= 0 && j.t[e].type == J_TRUE) || (d >= 0 && j.t[d].type != J_NULL && j.t[d].type != J_FALSE);
+    out[(*n)++] = q;
+  }
+  json_free(&j);
+  return out;
+}
+// ---------- hentai.yoga (BK_HYOGA) ----------
+// (a card of its search: "<a href=".../series/some-show/episode/133" class="... episode-card" ...><meta itemprop="name"
+//  content="Some Show Episode 1">...". Its pictures lie beside its video, which every episode has at 720, 480 and 360 lines)
+static LvPost *hyoga_parse(const LvSite *s, const char *text, int *n) {
+  static const char mark[] = "/episode/";
+  int cap = 0;
+  for (const char *p = strstr(text, "episode-card"); p; p = strstr(p + 1, "episode-card")) cap++;
+  LvPost *out = calloc((size_t)cap + 1, sizeof *out);
+  if (!out) return NULL;
+  const size_t bl = strlen(s->base);
+  for (const char *p = strstr(text, "<a href="), *next; p && *n < cap; p = next) {
+    next = strstr(p + 8, "<a href=");
+    const char *const gt = strchr(p, '>'), *const end = next ? next : p + strlen(p);
+    if (!gt) break;
+    char page[500], cls[120], name[300], about[2400], img[500], w[2400], tg[300], file[520], *at;
+    if (gt > end || !attr(p, gt, "class=", cls, sizeof cls) || !strstr(cls, "episode-card") || !attr(p, gt, "href=", page, sizeof page)) continue;
+    unent(page);
+    // (its own, and only those)
+    if (strncmp(page, s->base, bl) || strncmp(page + bl, "/series/", 8) || !(at = strstr(page, mark)) || !isdigit((unsigned char)at[sizeof mark - 1])) continue;
+    attr(gt, end, "itemprop=\"name\" content=", name, sizeof name);
+    attr(gt, end, "itemprop=\"description\" content=", about, sizeof about);
+    attr(gt, end, "itemprop=\"thumbnailUrl\" content=", img, sizeof img);
+    unent(name); unent(about); unent(img);
+    if (!name[0] || strncmp(img, "https://", 8) || !(at = strrchr(img, '/')) || at - img < 9) continue;
+    words_of(about, w, sizeof w);
+    if (any_never(w) || left_out(card_minors(w, 0) || lv_wide_minors(w))) continue;
+    // (the show's name is in its address too, where the card's own says it otherwise)
+    snprintf(w, sizeof w, "%s %s", name, page + bl + 8);
+    if (lv_torrent_never(w)) continue;
+    words_of(w, about, sizeof about);
+    if (left_out(lv_wide_minors(about))) continue;
+    size_t o = 0;
+    for (const char *c = name; *c && o < sizeof tg - 1; c++) tg[o++] = *c == ' ' ? '_' : (char)tolower((unsigned char)*c);
+    tg[o] = 0;
+    snprintf(file, sizeof file, "%.*s/play_720p.mp4", (int)(at - img), img);
+    LvPost q = {0};
+    q.id = (long long)(fnv(page) >> 1);
+    if (!post_fill(&q, img, img, file, page, page, tg)) continue;
+    char dur[40];
+    int h = 0, m = 0, sec = 0;
+    if (attr(gt, end, "itemprop=\"duration\" content=", dur, sizeof dur) && !strncmp(dur, "PT", 2))
+      for (const char *c = dur + 2; *c; c++) { int v = 0, d = 0; while (isdigit((unsigned char)*c) && d++ < 6) v = v * 10 + *c++ - '0'; if (*c == 'H') h = v; else if (*c == 'M') m = v; else if (*c == 'S') sec = v; if (!*c) break; }
+    q.duration = h * 3600 + m * 60 + sec;
+    q.width = 1280; q.height = 720; q.sized = 2;
+    snprintf(q.ext, sizeof q.ext, "mp4");
+    q.rating = LV_R_EXPLICIT;
+    out[(*n)++] = q;
+  }
+  return out;
 }
 // ---------- torrents (BK_DEBRID) ----------
 int lv_torrent_never(const char *name) {
@@ -1850,12 +1986,15 @@ int lv_xv_video(const char *html, char *out, size_t cap, int *nev) {
 // A video's address that didn't answer: the site's smaller copy of it, where there's one. 0 and out, or -1.
 int lv_video_fallback(const char *url, char *out, size_t cap);
 int lv_video_few(const char *url, char *out, size_t cap) {
-  const char *f = url ? strstr(url, "/720p.mp4") : NULL;
+  const char *f = url ? strstr(url, "/play_720p.mp4") : NULL;
+  if (f && !f[14]) return snprintf(out, cap, "%.*s/play_360p.mp4", (int)(f - url), url) < (int)cap ? 0 : -1;
+  f = url ? strstr(url, "/720p.mp4") : NULL;
   if (!f || f[9]) return -1;
   return snprintf(out, cap, "%.*s/480p.mp4", (int)(f - url), url) < (int)cap ? 0 : -1;
 }
 int lv_video_fallback(const char *url, char *out, size_t cap) {
-  static const char *const from[] = {"/media/videos/hd/", "/720p.mp4", "/480p.mp4", NULL}, *const to[] = {"/media/videos/iphone/", "/480p.mp4", "/mobile.mp4", NULL};
+  static const char *const from[] = {"/media/videos/hd/", "/720p.mp4", "/480p.mp4", "/play_720p.mp4", "/play_480p.mp4", NULL},
+                    *const to[] = {"/media/videos/iphone/", "/480p.mp4", "/mobile.mp4", "/play_480p.mp4", "/play_360p.mp4", NULL};
   for (int k = 0; from[k]; k++) {
     const char *f = strstr(url, from[k]);
     if (!f) continue;
@@ -2157,6 +2296,8 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   if (s->kind == BK_RGIFS) return rgifs_parse(s, text, len, n);
   if (s->kind == BK_EPORN) return eporn_parse(text, len, n);
   if (s->kind == BK_DEBRID) return torrents_parse(s, text, n);
+  if (s->kind == BK_HANIMU) return hanimu_parse(s, text, len, n);
+  if (s->kind == BK_HYOGA) return hyoga_parse(s, text, n);
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_NOZOMI) return nozomi_parse(text, len, n);
   if (s->kind == BK_KUSO) return kuso_parse(s, text, n);
@@ -2328,6 +2469,11 @@ void lv_post_name(const LvPost *p, char *out, size_t cap) {
   for (size_t i = ps; i < pl && j < cap - 1 && pg[i] != '?' && pg[i] != '.'; i++) out[j++] = pg[i] == '-' || pg[i] == '_' ? ' ' : pg[i];
   out[j] = 0;
   if (p && p->tags && digit_more(out, p->tags)) out[--j] = 0;
+  // (".../some-show/episode/4383": the number isn't which one of the show it is. Its name is its first tag)
+  if (!strcmp(out, "episode") && p->tags && p->tags[0]) {
+    for (j = 0; p->tags[j] && p->tags[j] != ' ' && j < cap - 1; j++) out[j] = p->tags[j] == '_' ? ' ' : p->tags[j];
+    out[j] = 0;
+  }
   // (an address like /posts/123 or /video/123 names no title: then its first few tags, spelled out)
   static const char *const GENERIC[] = {"posts", "post", "video", "videos", "watch", "view", "show", "play", "index", "index php", "page", "embed", "v", "p", "artworks", NULL};
   for (int k = 0; GENERIC[k]; k++) if (!strcasecmp(out, GENERIC[k])) { out[0] = 0; break; }

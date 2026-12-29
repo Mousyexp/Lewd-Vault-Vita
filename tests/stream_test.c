@@ -651,10 +651,131 @@ static void s_places(void) { // (there are some for them alone: they push each o
   room = -1;
   lv_stream_wipe();
 }
+// ---- one that comes in pieces (hls.h): those of hls_media.sh, in the folder LV_FILES, locked here as sites lock theirs
+static uint8_t *file_all(const char *name, size_t *n) {
+  char p[600];
+  snprintf(p, sizeof p, "%s/%s", getenv("LV_FILES") ? getenv("LV_FILES") : "/nowhere", name);
+  FILE *f = fopen(p, "rb");
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END); *n = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
+  uint8_t *b = malloc(*n + 1);
+  *n = fread(b, 1, *n, f); b[*n] = 0;
+  fclose(f);
+  return b;
+}
+static void file_put(const char *name, const void *b, size_t n) {
+  char p[600], q[640];
+  snprintf(p, sizeof p, "%s/%s", getenv("LV_FILES"), name); snprintf(q, sizeof q, "%s.%d", p, (int)getpid());
+  FILE *f = fopen(q, "wb");
+  fwrite(b, 1, n, f);
+  fclose(f);
+  rename(q, p);
+}
+// (NAME.m3u8's pieces locked with a key, as NAME_l.m3u8)
+static void lock_it(const char *name) {
+  static const uint8_t key[17] = "sixteen letters.";
+  char f[80], *o = calloc(1, 8192);
+  size_t n;
+  snprintf(f, sizeof f, "%s.m3u8", name);
+  char *t = (char *)file_all(f, &n);
+  int seq = 0;
+  strcat(o, "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-KEY:METHOD=AES-128,URI=\"the.key\"\n");
+  for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+    if (!strncmp(l, "#EXTINF", 7)) { strcat(strcat(o, l), "\n"); continue; }
+    if (l[0] == '#') continue;
+    uint8_t *b = file_all(l, &n), *e = malloc(n + 32), iv[16] = {0};
+    int a = 0, c = 0;
+    iv[15] = (uint8_t)seq++;
+    EVP_CIPHER_CTX *x = EVP_CIPHER_CTX_new();
+    EVP_EncryptInit_ex(x, EVP_aes_128_cbc(), NULL, key, iv);
+    EVP_EncryptUpdate(x, e, &a, b, (int)n); EVP_EncryptFinal_ex(x, e + a, &c);
+    EVP_CIPHER_CTX_free(x);
+    snprintf(f, sizeof f, "l%s", l);
+    file_put(f, e, (size_t)(a + c));
+    strcat(strcat(o, f), "\n");
+    free(b); free(e);
+  }
+  strcat(o, "#EXT-X-ENDLIST\n");
+  snprintf(f, sizeof f, "%s_l.m3u8", name);
+  file_put(f, o, strlen(o));
+  file_put("the.key", key, 16);
+  free(t); free(o);
+}
+static int pieces_right(void) { // (all of it is here, and it's what hls_test made of the same pieces, the empty packets between them left out)
+  size_t n;
+  uint8_t *w = file_all("hls_out.ts", &n), *b = malloc(188 * 400);
+  const int fd = open(lv_stream_path(slot), O_RDONLY);
+  const int64_t size = lv_stream_size(slot);
+  size_t at = 0;
+  int ok = w && fd >= 0 && size > 0 && lv_stream_have(slot) == size && lv_stream_packed(slot) == (int64_t)n;
+  if (!ok) fprintf(stderr, "net: %s: %lld here of %lld, %lld of it packed, not %d\n", test, (long long)lv_stream_have(slot), (long long)size, (long long)lv_stream_packed(slot), (int)n);
+  for (int64_t p = 0; ok && p < size;) {
+    int k = lv_stream_read(slot, fd, p, b, 188 * 400);
+    ok = k > 0;
+    for (int i = 0; ok && i < k; i += 188) {
+      if (k - i < 188 && p + i < size) { k = i; break; }
+      if ((b[i + 1] & 31) == 31 && b[i + 2] == 255) continue;
+      ok = at + 188 <= n && !memcmp(b + i, w + at, 188);
+      if (!ok) fprintf(stderr, "net: %s: packet %d isn't what it was\n", test, (int)(at / 188));
+      at += 188;
+    }
+    p += k;
+  }
+  ok = ok && at == n;
+  for (int64_t p = 0; ok && p < (int64_t)n;) { const int k = lv_stream_read_packed(slot, fd, p, b, 70001); ok = k > 0 && !memcmp(b, w + p, (size_t)k); p += k; }
+  if (fd >= 0) close(fd);
+  free(w); free(b);
+  return ok;
+}
+static const char *hls_at(int k, const char *who, const char *name) { static char u[4][300]; static int n; char *s = u[n++ % 4]; snprintf(s, sizeof *u, "%s/hls/%d/%s/%s", base, k, who, name); return s; }
+static void s_pieces(void) {
+  size_t n;
+  uint8_t *b = file_all("hls_out.ts", &n);
+  free(b);
+  if (!b) { printf("stream: a video in pieces: skipped (no FFmpeg here)\n"); return; }
+  lock_it("hls_p"); lock_it("hls_s");
+  static const char ALL[] = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"x\",DEFAULT=YES,URI=\"hls_s%s.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=338x180,CODECS=\"avc1.64000d,mp4a.40.2\",AUDIO=\"a\"\nhls_p%s.m3u8\n";
+  char t[600];
+  snprintf(t, sizeof t, ALL, "", ""); file_put("open.m3u8", t, strlen(t));
+  snprintf(t, sizeof t, ALL, "_l", "_l"); file_put("locked.m3u8", t, strlen(t));
+  for (int k = 0; k < 2; k++) {
+    CHECK(get(want("a", hls_at(0, k ? "b" : "a", k ? "locked.m3u8" : "open.m3u8"))) == 200 && pieces_right(), "%s: %s", k ? "locked" : "open", err);
+    LvGrow *g = lv_stream_of("a", NULL, 0);
+    int64_t from = -1;
+    CHECK(g && g->length > 11900 && g->length < 12100 && g->at && g->at(g, 7000, &from) == g->total / 6 * 3 && from == 6000 && lv_stream_pieces(slot), "it's %d ms, 7 s are in the piece from %d on", g ? (int)g->length : 0, (int)from);
+    lv_stream_wipe();
+  }
+  // (one of them isn't answered three times: the others come meanwhile, and then it does too)
+  double t0 = real_ms();
+  CHECK(get(want("a", hls_at(3, "c", "locked.m3u8"))) == 200 && pieces_right(), "a silent one: %s", err);
+  const double took = real_ms() - t0;
+  CHECK(took > 8000 && took < 60000, "a silent one: %.0f ms", took);
+  lv_stream_wipe();
+  // (its address runs out part way: read from its page again, and gone on with; let go of, and gone on with)
+  char page[300], u[300];
+  snprintf(page, sizeof page, "%s", at("page", 4));
+  snprintf(u, sizeof u, "%s", hls_at(1009, "d", "locked.m3u8"));
+  LvWant w = {page, page, NULL, find, NULL, NULL, "mp4"};
+  found = u; nfind = 0;
+  int st = get(w);
+  const long long had = lv_stream_have(slot);
+  CHECK(st == 403 && had > 0 && had < lv_stream_size(slot), "an address that's run out: %d, %lld bytes", st, had);
+  found = hls_at(0, "e", "locked.m3u8"); nfind = 0;
+  CHECK(get(w) == 200 && nfind >= 1 && pieces_right(), "gone on with: read %d times, %s", nfind, err);
+  lv_stream_wipe();
+  // (what isn't one)
+  CHECK(get(want("a", hls_at(0, "f", "none.m3u8"))) == 404, "no such list: %s", err);
+  file_put("page.m3u8", "<html>no</html>", 15);
+  CHECK(get(want("b", hls_at(0, "f", "page.m3u8"))) != 200 && err[0], "a page for a list");
+  file_put("wrong.key", "0123456789abcdef", 16);
+  snprintf(t, sizeof t, "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"wrong.key\"\n#EXTINF:2,\nlhls_p0.ts\n#EXT-X-ENDLIST\n"); file_put("wrong.m3u8", t, strlen(t));
+  CHECK(get(want("c", hls_at(0, "f", "wrong.m3u8"))) != 200 && err[0], "a key that isn't its own");
+  lv_stream_wipe();
+}
 // (as net_test's)
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room},
-    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}, {"few", s_few}, {"places", s_places}};
+    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}, {"few", s_few}, {"places", s_places}, {"pieces", s_pieces}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

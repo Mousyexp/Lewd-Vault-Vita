@@ -151,6 +151,46 @@ static void pic_sites_test(void) {
     CHECK(n && !lv_file_find(p[0].file, "{\"error\":false,\"body\":{\"urls\":{\"regular\":\"https://i.pximg.net/a.jpg\",\"original\":\"https:\\/\\/i.pximg.net\\/img-original\\/img\\/9001_p0.png\"}}}", f, sizeof f) && !strcmp(f, "https://i.pximg.net/img-original/img/9001_p0.png"), "its own file: %s", f);
     lv_posts_free(p, n);
   }
+  { // Hanimu: only ever asked for a show; what its words say isn't for here is left out, a dub is known for one
+    const LvSite *s = named("Hanimu");
+    CHECK(s && lv_site_episodes(s) && lv_site_shows_only(s) && lv_site_shows_only(named("Debrid")) && !lv_site_shows_only(named("HStream")), "it has no list of its own");
+    lv_booru_url(s, "Copper Sky", LV_R_ALL, 0, 1, u, sizeof u);
+    CHECK(!strcmp(u, "https://hanimu.tv/api/v1/videos?q=Copper%20Sky&limit=60&offset=0") || !strcmp(u, "https://hanimu.tv/api/v1/videos?q=Copper+Sky&limit=60&offset=0"), "its search: %s", u);
+    lv_booru_url(s, "", LV_R_ALL, 0, 1, u, sizeof u);
+    CHECK(!u[0], "nothing to look for, and it's asked: %s", u);
+    size_t l; char *t = slurp("tests/booru/hanimu_videos.json", &l);
+    LvPost *p = lv_booru_parse(s, t, l, LV_R_ALL, &n);
+    CHECK(t && p && n == 3, "%d of its ten", n);
+    for (int k = 0; k < n; k++) { char w[80]; snprintf(w, sizeof w, "https://hanimu.tv/hentai/copper-sky-%d", k + 1); CHECK(!strcmp(p[k].page, w), "the %d. of them: %s", k + 1, p[k].page); }
+    CHECK(n == 3 && !strcmp(p[0].file, "https://hanimu.tv/stream/copper-sky-1/master.m3u8") && !strcmp(p[0].ext, "mp4") && p[0].duration == 995 && p[0].width == 1280 && p[0].height == 720 && p[0].sized == 2 && p[0].mid && strstr(p[0].tags, "copper_sky_1 red_hats outdoor_sex") == p[0].tags, "the first: %s [%s] %dx%d", n ? p[0].file : "", n ? p[0].tags : "", n ? p[0].width : 0, n ? p[0].height : 0);
+    CHECK(n == 3 && p[1].height == 480 && !p[0].dub && !p[1].dub && p[2].dub, "a smaller one, and a dub");
+    lv_posts_free(p, n);
+    for (size_t c = l; c > 97; c -= 97) { char *x = malloc(c + 1); memcpy(x, t, c); x[c] = 0; p = lv_booru_parse(s, x, c, LV_R_ALL, &n); lv_posts_free(p, n); free(x); }
+    free(t);
+  }
+  { // Hentai.yoga: as Hanimu; the file's address goes by the picture's, and there are smaller ones
+    const LvSite *s = named("Hentai.yoga");
+    CHECK(s && lv_site_episodes(s) && lv_site_shows_only(s), "it has no list of its own");
+    lv_booru_url(s, "Copper Sky", LV_R_ALL, 0, 1, u, sizeof u);
+    CHECK(!strcmp(u, "https://hentai.yoga/search?s=Copper%20Sky") || !strcmp(u, "https://hentai.yoga/search?s=Copper+Sky"), "its search: %s", u);
+    lv_booru_url(s, "", LV_R_ALL, 0, 1, u, sizeof u);
+    CHECK(!u[0], "nothing to look for, and it's asked: %s", u);
+    size_t l; char *t = slurp("tests/booru/hentaiyoga_search.html", &l), nm[200];
+    LvPost *p = lv_booru_parse(s, t, l, LV_R_ALL, &n);
+    CHECK(t && p && n == 3, "%d of its ten", n);
+    for (int k = 0; k < n; k++) {
+      char w[120];
+      lv_post_name(&p[k], nm, sizeof nm);
+      snprintf(w, sizeof w, "Copper sky episode %d", k + 1); CHECK(!strcmp(nm, w), "the %d. of them is called %s", k + 1, nm);
+      snprintf(w, sizeof w, "https://hentai-series.hentai.yoga/11111111-2222-3333-4444-55555555555%d/play_720p.mp4", k + 1); CHECK(!strcmp(p[k].file, w), "its file: %s", p[k].file);
+    }
+    CHECK(n == 3 && p[0].duration == 1027 && p[1].duration == 3723 && p[0].height == 720 && p[0].sized == 2 && !strcmp(p[0].ext, "mp4"), "%d s, %d s", n ? p[0].duration : 0, n > 1 ? p[1].duration : 0);
+    CHECK(n && !lv_video_fallback(p[0].file, f, sizeof f) && strstr(f, "/play_480p.mp4") && !lv_video_fallback(f, u, sizeof u) && strstr(u, "/play_360p.mp4") && lv_video_fallback(u, f, sizeof f), "its smaller ones: %s, %s", f, u);
+    CHECK(n && !lv_video_few(p[0].file, f, sizeof f) && strstr(f, "/play_360p.mp4"), "the one for a preview: %s", f);
+    lv_posts_free(p, n);
+    for (size_t c = l; c > 31; c -= 31) { char *x = malloc(c + 1); memcpy(x, t, c); x[c] = 0; p = lv_booru_parse(s, x, c, LV_R_ALL, &n); lv_posts_free(p, n); free(x); }
+    free(t);
+  }
   { // the episode sites: tags and a file off each one's page
     struct { const char *site, *page, *file, *tag, *bad; } T[] = {
       {"HStream", "<title>Some Show - 3</title><a href=\"https://hstream.moe/search?tags%5B0%5D=big-hats\">x</a><a href=\"https://str.example.net/2023/Some.Show/E03/eng.ass\">subs</a>", "https://str.example.net/2023/Some.Show/E03/x264.720p.mp4", "big_hats", "<a href=\"https://hstream.moe/search?tags%5B0%5D=loli\">x</a><a href=\"https://str.example.net/2023/Some.Show/E03/eng.ass\">subs</a>"},

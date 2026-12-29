@@ -379,7 +379,10 @@ stand beside each one's speed). Those that are off stay off. Debrid with a key t
 it (`lv_debrid_sample`), so nothing goes into the account; Real-Debrid doesn't say what it has ready, so its share counts half. **Keep the best first** has it done
 by itself once a week; one moved by hand, or a main one chosen by hand, switches that off. **Check speed** measures them all again (`src/screens/ep_sources.c`). One that didn't answer is asked
 again the next time the app's open, and when none did, that's put down to the Wi-Fi and not to them. HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN and
-Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. A source's
+Rule34s are read by one reader, `CARD_SITES` in `src/core/booru.c`. **Hentai.yoga** (`BK_HYOGA`: a card of its search page for each episode, its MP4 beside its picture) and
+**Hanimu** (`BK_HANIMU`: its API for other programs, hanimu.tv/api/v1) have no tags that say whose episode has a minor in it, so they've no list to look through (`lv_site_shows_only`):
+they're only asked for a show the catalogue knows by its tags and lets through, and an episode's name, address and description go through the words after that. Hanimu lists more shows than any other
+without a key, but its server sent no more than the first seconds of any of ten episodes tried in December 2026: it's off to begin with, and gives way to the next source when nothing comes. A source's
 answers are kept for as long as the app runs. Favourite shows, the sources' order and what's being watched are kept on
 this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:data/LWDV00001`), not in the
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
@@ -562,6 +565,13 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
 - **Broken off:** it's asked for again by itself, after 5 seconds, 10, 20 … ("Trying again in 4 s"), or as
   soon as the Wi-Fi is back, and goes on where it stopped. A video's address that has run out is read again
   from its page.
+
+**Videos in pieces (HLS)**, an address ending in `.m3u8`, play like any other: `src/media/hls.c` reads the list, takes the biggest size up to 720p that the Vita's hardware decodes and the original
+sound, and gives every piece a place in one long file, wider than the piece can be; what's left over is filled with the format's own empty packets, made as they're read, so they take nothing on the card. So
+the length and every second's place are known from the start, and a jump asks for that piece next. Up to four come at once; one that falls silent gives its line to another and is asked for again, and a
+piece that never comes ends it with "The site sends nothing", after 25 seconds before anything was shown (there are other sources) and 60 later. A piece under a key the list itself names (AES-128) is opened
+with it; a list that wants a licence (DRM) isn't played. Saved, it becomes a proper MP4 with the same pictures and sound, made as it's written (`src/media/remux.c`), so nothing of an Untraceable vault is on the
+card in the clear. These have no moving preview on their cards.
 
 Only a site that sends nothing but whole files can't be jumped ahead in: the place asked for is kept and the
 video plays on once it has come that far, with how much is missing (it's asked for a part again now and then: one
@@ -1201,6 +1211,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/ready.c`, `media/spare.h`, `media/less.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made a half or a quarter of its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
+| `media/hls.c`, `media/remux.c` | A video that comes in pieces as one long file; the same as an MP4 for the vault |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
 | `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
@@ -1247,6 +1258,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c`, `tests/heads_test.c` | The downloads, and the first bytes for the cards, against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
+| `tests/hls_test.c`, `tests/remux_test.c` | Videos in pieces: their lists, places, keys and sound, with some made for it (`tests/hls_media.sh`); the MP4 made of one |
 | `tests/buffer_test.c` | When a video starts, stops and goes on: made-up videos on made-up lines, in made-up time |
 | `tests/fold_test.c` | Two devices' lists put together: made-up histories of up to three devices, on lists alone and on a real folder; memory and card failing |
 | `tests/drive_test.c`, `tests/drive_mock.py` | The Drive sync against a stand-in for Google's sign-in and Drive (which a debug build in Vita3K can use too): what goes wrong at Google, Wi-Fi, memory, card and power gone at any moment, made-up weeks of two and three devices (`LV_ALL=1`: at every place) |

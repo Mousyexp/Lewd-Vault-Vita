@@ -1393,6 +1393,41 @@ static void t_grow_seek(void) { // (gone to where nothing's here yet: it's fetch
   in_sync(nshot - 20, nshot, "a seek back");
   grow_end();
 }
+static void t_grow_pieces(void) { // (sent in pieces, hls.h: how long it is is known from the start, and it's gone to by the piece, nothing looked for on the way)
+  dl.pieces = 1; dl.asks = 0.3;
+  if (!grow_it("pieces.ts", 30, 12, 1.5, 200000, 0)) return;
+  CHECK(lv_video_duration(V) == 12000 && lv_video_anywhere(V), "it's %d ms long", (int)lv_video_duration(V));
+  play(3.5);
+  int s = first_shot(0);
+  CHECK(s < 60, "its first picture after %d screens", s);
+  smooth(s + 2, nshot, 3, "in pieces"); beeps_in(s, 3, "in pieces");
+  // (far past what's here: that piece comes first, and there it goes on, at the very moment, not at the piece's beginning)
+  dl.jumps = 0;
+  int a = nshot;
+  lv_video_seek(V, 9100);
+  play(3);
+  int k = a;
+  while (k < nshot && !(pic_ms(shot[k].num) >= 7960 && !shot[k].buf)) k++;
+  if (getenv("LV_SHOW")) printf("%s: there after %d screens, on picture %d, gone elsewhere %d times\n", test, k - a, k < nshot ? shot[k].num : -1, dl.jumps);
+  CHECK(k - a < 90 && dl.jumps <= 2, "a seek past the download came after %d screens, gone elsewhere %d times", k - a, dl.jumps);
+  smooth(k + 5, nshot, 3, "a seek in pieces");
+  // (and back to what's here: at once, and to the picture)
+  a = nshot;
+  lv_video_seek(V, 1500);
+  play(1.4);
+  for (k = a; k < nshot && !(shot[k].num >= 43 && shot[k].num < 50); k++) {}
+  CHECK(k - a < 45, "a seek back came after %d screens", k - a);
+  smooth(k + 5, nshot, 3, "back in pieces");
+  play(12);
+  CHECK(dl.g.done && lv_video_ended(V) && shot[nshot - 1].num == 359, "it hasn't ended, or not with its last picture: %d", shot[nshot - 1].num);
+  grow_end();
+  dl.pieces = 1;
+  if (!grow_it("pieces.ts", 30, 12, 6, 0, 1)) return; // (over and over)
+  play(26);
+  CHECK(!lv_video_ended(V), "it looped, and ended");
+  beeps_in(first_shot(0), 20, "in pieces, over and over");
+  grow_end();
+}
 static void t_grow_scrub(void) { // (the bar dragged over what isn't here yet: nothing's fetched for it, the picture stands; let go there, it is)
   dl.asks = 0.2;
   if (!grow_it("a.mov", 30, 12, 1.2, 200000, 0)) return;
@@ -2013,6 +2048,6 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
-  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"paused_skips", t_paused_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
+  {"grow_seek", t_grow_seek}, {"grow_pieces", t_grow_pieces}, {"grow_skips", t_grow_skips}, {"paused_skips", t_paused_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
   {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

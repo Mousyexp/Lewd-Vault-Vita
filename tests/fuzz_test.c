@@ -62,7 +62,7 @@ static void fuzz_vault(const char *golden, const char *tmp, int iters) { // (pat
 static const char *const PAGES[] = {
   "tests/booru/booruio.json",
   "tests/booru/gelbooru_page.html",
-  "tests/booru/hentaibros_page.html",
+  "tests/booru/hentaibros_page.html", "tests/booru/hanimu_videos.json", "tests/booru/hentaiyoga_search.html",
   "tests/booru/kusowanka_page.html",
   "tests/booru/nozomi_post.json",
   "tests/booru/pixiv_list.json",

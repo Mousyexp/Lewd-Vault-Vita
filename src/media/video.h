@@ -28,6 +28,8 @@ typedef struct LvGrow {
   volatile int64_t later;       // (its sound is far from its pictures, and one of them will last a good while longer than the other: how far that one's read; -1: no)
   // and what the download says
   volatile int speed, gap;      // (bytes a second that can be counted on, 0: not known yet; the longest nothing came lately, ms)
+  volatile int64_t length;      // (how long it is, ms, when the site says so, its file doesn't: 0 it's in the file)
+  int64_t (*at)(struct LvGrow *g, int64_t ms, int64_t *from); // (and which byte to read from for that second of it, *from its time; NULL: the file's index says)
   // Up to n of its bytes from pos on, through fd (its file, opened by whoever reads; -1: its path is "", it's in memory): how many, 0: none of them is here, below 0: the card failed
   int (*read)(struct LvGrow *g, int fd, int64_t pos, uint8_t *b, int n);
   void (*wait)(struct LvGrow *g, int64_t pos, int ms); // (until the byte at pos is here, ms at most: it's fetched next, unless it's about to come anyway)

@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID, BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN, BK_NOZOMI, BK_KUSO, BK_PIXIV };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID, BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN, BK_NOZOMI, BK_KUSO, BK_PIXIV, BK_HANIMU, BK_HYOGA };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
@@ -52,6 +52,11 @@ int lv_booru_add_site(const char *name, int kind, const char *base);
 int lv_booru_remove_site(int at);
 int lv_site_is_booru(const LvSite *s);
 int lv_site_episodes(const LvSite *s); // (1: whole episodes, not clips)
+// 1: it isn't looked through by itself: only a show that the catalogue has, and shows, is looked for on it. Debrid, whose
+// torrents have no more than a name; Hanimu, whose tags don't say when somebody in it is a minor (BK_HANIMU: hanimu.tv,
+// by its API for other programs, /api/v1/. Its videos come in pieces: media/hls.h); Hentai.yoga, which has no tags for its
+// episodes (BK_HYOGA: its search page has a card for each, the file's address goes by its picture's)
+int lv_site_shows_only(const LvSite *s);
 // e-shuushuu: the address that finds a tag's number from a word, and the number in its answer
 // (an exact title first, else the most used): 0 and "#<n>" in out, or -1.
 void lv_esh_tag_url(const LvSite *s, const char *word, char *out, size_t cap);

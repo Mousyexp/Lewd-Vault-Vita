@@ -1023,6 +1023,17 @@ static int places_of(LvVideo *v, AVStream *st, AVStream *with, LvPlaces *p, int6
 //  few seconds of the file between a picture and its sound, so each is read, and fetched, by itself)
 static int places_in(LvVideo *v, AVStream *st, AVStream *as, LvPlaces p[2]) {
   int64_t apart = 0, none = 0;
+  if (v->grow && v->grow->at) { // (it comes in pieces: where each begins)
+    LvGrow *g = v->grow;
+    const int64_t dur = (int64_t)v->duration;
+    if (!dur || g->total <= 0) return 0;
+    for (int k = p->n = 0; k < LV_PLACES - 1; k++) {
+      int64_t ms, pos = g->at(g, dur * k / (LV_PLACES - 1), &ms);
+      if (!p->n || (pos > p->pos[p->n - 1] && ms > p->ms[p->n - 1])) { p->pos[p->n] = pos; p->ms[p->n++] = (int32_t)ms; }
+    }
+    p->pos[p->n] = g->total; p->ms[p->n++] = (int32_t)dur;
+    return 1;
+  }
   if (!v->duration || !places_of(v, st, as, &p[0], &apart)) return 0;
   return 1 + (apart > 2 << 20 && apart > lv_places_pos(&p[0], (int64_t)v->duration) / (int64_t)(v->duration / 4000 + 1) && places_of(v, st, NULL, &p[0], &none) && places_of(v, as, NULL, &p[1], &none));
 }
@@ -1229,6 +1240,9 @@ static int seek_file(LvVideo *v, int64_t to) {
   // (a read cut short for this looked like the file's end: gone on from there only a little, it was still taken for that, and
   //  nothing more was read)
   v->io->eof_reached = 0; v->io->error = 0;
+  // (one that comes in pieces: from the piece it's in on. Its file has no index, and looking for the time in it would
+  //  wait for a piece here and a piece there)
+  if (v->grow && v->grow->at) return av_seek_frame(v->fmt, -1, v->grow->at(v->grow, to, NULL), AVSEEK_FLAG_BYTE) >= 0;
   return av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, AVSEEK_FLAG_BACKWARD) >= 0 || av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, 0) >= 0;
 }
 // (from the times in its index, when each picture's decoded, to when it's shown: a little later in one with B-frames)
@@ -1264,6 +1278,7 @@ static int64_t key_near(LvVideo *v, int64_t from, int64_t to) {
 //  first. -1: its index doesn't say)
 static int64_t place_of(LvVideo *v, int64_t ms) {
   int64_t pos = -1;
+  if (v->grow && v->grow->at) return v->grow->at(v->grow, ms, NULL);
   for (int k = 0; k < (v->two || v->as < 0 ? 1 : 2); k++) {
     AVStream *st = v->fmt->streams[k ? v->as : v->vs];
     const int i = av_index_search_timestamp(st, av_rescale_q(ms + v->t0, MS, st->time_base), AVSEEK_FLAG_BACKWARD | (k ? AVSEEK_FLAG_ANY : 0));
@@ -2346,7 +2361,7 @@ static void *sw_read_main(void *arg) {
       if (v->loop && end > 200) {
         // (looping: from the start again at once, while its end still plays, the times going on from
         //  there. Sought back once it had all played, it stood still for a moment every round)
-        if (av_seek_frame(v->fmt, -1, v->t0 * 1000, AVSEEK_FLAG_BACKWARD) >= 0) {
+        if (v->grow && v->grow->at ? seek_file(v, 0) : av_seek_frame(v->fmt, -1, v->t0 * 1000, AVSEEK_FLAG_BACKWARD) >= 0) {
           if (v->actx) avcodec_flush_buffers(v->actx);
           pthread_mutex_lock(&v->mx);
           if (!v->loop_len) v->loop_len = end;
@@ -2438,11 +2453,14 @@ static int file_open(LvVideo *v) {
   v->fmt = avformat_alloc_context();
   if (!v->io || !v->fmt) { if (!v->io) av_free(iobuf); return -1; }
   v->fmt->pb = v->io;
+  const int64_t length = v->grow ? v->grow->length : 0;
+  if (length > 0) v->fmt->skip_estimate_duration_from_pts = 1; // (how long it is is known: its end isn't fetched to find out)
   LOG("sw: opening %s (%llu bytes)\n", v->path, (unsigned long long)v->lf.len);
   const int r = lv_ready_streams(&v->fmt);
   if (r < 0) { LOG("sw: open_input failed\n"); because(0, r == AVERROR(ENOMEM) ? "there's not enough memory for it now" : "it's damaged, or not a video the app knows"); return -1; }
   LOG("sw: open_input ok\n");
   if (v->fmt->duration > 0) v->duration = (uint64_t)(v->fmt->duration / 1000);
+  if (length > 0) v->duration = (uint64_t)length;
   return 0;
 }
 static void file_close(LvVideo *v) {
@@ -2713,6 +2731,7 @@ int lv_video_any(void) { return __sync_add_and_fetch(&videos, 0) > 0; }
 // (whether the system's player can play this: it takes H.264 up to 720p, and no other. Asked of its header, which is read
 //  for its index too where it's still coming)
 static int sys_can(LvVideo *v, Way *way) {
+  if (v->grow && v->grow->at) { way->not_sys = 1; return 0; } // (sent in pieces: that one plays no MPEG-TS)
   const int sound = sound_of(v->fmt);
   for (int k = 0; k < sound; k++) if (v->fmt->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) { way->not_sys = 1; return 0; } // (it would play the first, a dub)
   for (unsigned k = 0; k < v->fmt->nb_streams; k++) {

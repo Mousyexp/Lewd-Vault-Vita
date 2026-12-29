@@ -165,7 +165,7 @@ static int video_file_ok(int slot, long long least, char *why, size_t cap) {
   int mp4 = n >= 8 && (!memcmp(h + 4, "ftyp", 4) || !memcmp(h + 4, "moov", 4) || !memcmp(h + 4, "mdat", 4) || !memcmp(h + 4, "free", 4) || !memcmp(h + 4, "wide", 4) || !memcmp(h + 4, "skip", 4));
   int webm = n >= 4 && h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3;
   vid_trail("  file %s: %lld bytes, starts %02x%02x%02x%02x %02x%02x%02x%02x (%s)", path, size, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], mp4 ? "mp4" : webm ? "webm" : "not a video");
-  if (!mp4 && !webm) { snprintf(why, cap, "The site sent a page, not the video"); return 0; }
+  if (!mp4 && !webm && !lv_stream_pieces(slot)) { snprintf(why, cap, "The site sent a page, not the video"); return 0; } // (one in pieces has been looked at as they came)
   if (size < least) { snprintf(why, cap, "The site sent only a stub of the video"); return 0; }
   return 1;
 }
@@ -801,8 +801,12 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
 }
 
 static int save_slot = -1; static SceUID save_fd = -1; // (a video save's file: its whole download, stream.c's; the save thread's alone)
+static LvRemux *save_mp4; // (one that came in pieces: made an MP4 as it's written)
+static int64_t save_pieces(void *u, int64_t at, uint8_t *b, int n) { (void)u; return lv_stream_read_packed(save_slot, save_fd, at, b, n); }
+static int64_t save_size(void) { return save_mp4 ? lv_remux_size(save_mp4) : lv_stream_size(save_slot); }
 static long save_tell(void *u, uint64_t at, uint8_t *b, size_t n) { // (its bytes: they aren't in order in that file)
   (void)u;
+  if (save_mp4) return save_cancel ? -1 : lv_remux_read(save_mp4, (int64_t)at, b, (int)n);
   const long k = lv_stream_read(save_slot, save_fd, (int64_t)at, b, (int)n);
   return k || (int64_t)at >= lv_stream_size(save_slot) ? k : -1;
 }
@@ -900,7 +904,7 @@ static LvWant video_want(const LvPost *p, int *kind) {
 }
 
 // The save's files, written here on the save thread: the vault is locked only while it's touched.
-static long save_look(void *u, int64_t at, void *b, size_t n) { (void)u; return lv_stream_read(save_slot, save_fd, at, b, (int)n); } // (for its header)
+static long save_look(void *u, int64_t at, void *b, size_t n) { (void)u; return save_mp4 ? lv_remux_read(save_mp4, at, b, (int)n) : lv_stream_read(save_slot, save_fd, at, b, (int)n); } // (for its header)
 static void write_save(const LvPost *post, WDone *d, unsigned which, const char *cat, int nsfw, int stars, int notags, int site_idx, const char *own) {
   int video = lv_post_is_video(post), gif = !strcmp(post->ext, "gif");
   const char *sname = (site_idx >= 0 && site_idx < LV_NSITES) ? LV_SITES[site_idx].name : "web";
@@ -924,12 +928,12 @@ static void write_save(const LvPost *post, WDone *d, unsigned which, const char 
   const char *ppage = post->page ? post->page : "";
   // (a video: how long it is and its picture's size as its own header has them. Many a site doesn't say the size)
   LvMedia m = {0};
-  if (video && !d->a) lv_media_facts(save_look, NULL, lv_stream_size(save_slot), &m);
+  if (video && !d->a) lv_media_facts(save_look, NULL, save_size(), &m);
   if (m.w > 0) { d->w = m.w; d->h = m.h; }
   LvNew nw = {.name = d->name, .category = d->cat, .kind = video ? "video" : gif ? "gif" : "image", .tags = ptags,
               .source = ppage, .added = d->when, .nsfw = nsfw >= 0 ? nsfw : RATING_NSFW[ri], .quality = stars, .width = d->w, .height = d->h,
               .tell = d->a ? NULL : save_tell, .duration = post->duration > 0 ? post->duration : m.secs};
-  if (!d->a) d->an = (size_t)lv_stream_size(save_slot);
+  if (!d->a) d->an = (size_t)save_size();
   const char *why = NULL;
   save_trail(0, "worker: writing %s (%u bytes) to '%s'", d->name, (unsigned)d->an, d->cat);
   int r = vault_bring_in(&nw, which, d->a, d->an, d->ext, d->b, d->bn, d->tw, d->th, &d->added, &d->reads, &why);
@@ -962,6 +966,8 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
       if (ok) { lv_stream_keep(kept = slot, 1); save_slot = slot; save_fd = sceIoOpen(lv_stream_path(slot), SCE_O_RDONLY, 0); }
       else snprintf(d->err, sizeof d->err, "%s", why);
       lv_stream_checked(slot, ok);
+      if (ok && lv_stream_pieces(slot) && !(save_mp4 = lv_remux_open(save_pieces, NULL, lv_stream_packed(slot), &save_cancel, &err)))
+        snprintf(d->err, sizeof d->err, "%s", save_cancel ? "Cancelled" : err);
     }
   } else {
     // (saved from the grid: nothing downloaded yet, the picture's sample fetched here first, falling back on 4xx)
@@ -995,6 +1001,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
   else free(raw);
   save_trail(0, "worker: prepared %dx%d thumb %u bytes, err '%s'", d->w, d->h, (unsigned)d->bn, d->err);
   if (!d->err[0]) write_save(post, d, j->which, j->cat, j->nsfw, j->stars, j->notags, j->site, j->own);
+  lv_remux_close(save_mp4); save_mp4 = NULL;
   if (kept >= 0) { if (save_fd >= 0) sceIoClose(save_fd); save_fd = -1; lv_stream_keep(kept, 0); }
   // (the file is on the card now: its bytes needn't wait in memory)
   free(d->a); d->a = NULL;
@@ -3371,7 +3378,7 @@ static void check_sources(int tab) {
         continue;
       }
       j->site = LV_SITES[site];
-      if (j->site.kind == BK_DEBRID) continue;
+      if (lv_site_shows_only(&j->site)) continue;
       if (j->site.kind == BK_RGIFS) { snprintf(j->url, sizeof j->url, "%s", LV_RGIFS_TOKEN); SrcStat *s = srcstat_of(tab, j->name, 1); if (s) s->st = 1; m++; continue; } // (it answers when it gives out what lets it be asked)
       // (one that wants a key is asked all the same: without one, as the Browser would ask it)
       lv_booru_url_ex(&j->site, tab ? vsource_tags(k) : "", LV_R_ALL, LV_SORT_LATEST, 0, wkeys[site][0] ? wkeys[site] : NULL, 1, j->url, sizeof j->url);

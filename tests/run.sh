@@ -70,9 +70,19 @@ for h in vita2d psp2/audioout psp2/avplayer psp2/gxm psp2/rtc psp2/sysmodule psp
   psp2/io/stat psp2/net/net psp2/net/netctl psp2/kernel/cpu psp2/kernel/processmgr psp2/kernel/sysmem psp2/kernel/threadmgr; do
   mkdir -p "$sdk/$(dirname $h)"; echo "#include \"$PWD/tests/player/vita.h\"" >"$sdk/$h.h"
 done
-# (a video played while it comes: the download and the rule for when to play, on made-up lines in made-up time)
-build buffer -std=gnu11 -I"$sdk" -lpthread
-d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
+has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
+# (a video played while it comes: the download and the rule for when to play, on made-up lines in made-up time; and one that comes in
+#  pieces: its lists, each piece's place, its key, damaged ones)
+hlsd=$(mktemp -d) # (such a one, for the tests further down too)
+if has openssl/evp.h; then
+  build buffer -std=gnu11 -I"$sdk" src/media/hls.c -lcrypto -lpthread
+  d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
+  ! command -v ffmpeg >/dev/null || sh tests/hls_media.sh "$hlsd"
+  build hls -std=gnu11 src/media/hls.c -lcrypto
+  if [ -f "$hlsd/hls_p.m3u8" ]; then "$out-hls" "$hlsd"; else "$out-hls"; fi
+else
+  echo "buffer, hls: skipped (no OpenSSL headers here)"
+fi
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 # (whose turn it is on the cores: no job holds a frame up for long)
@@ -97,24 +107,25 @@ build card -I"$sdk" src/core/card.c && "$out-card"
 build shelf -std=gnu11 -D_GNU_SOURCE -include tests/scarce.h src/core/shelf.c src/core/lvcrypt.c -lpthread && "$out-shelf"
 # (the Library's cards decoded before they're wanted: what's gone on with, what makes room for what, and one vault left for another)
 build ahead -std=gnu11 -D_GNU_SOURCE src/core/shelf.c src/core/lvcrypt.c -lpthread && "$out-ahead"
-has() { for h; do echo "#include <$h>"; done | ${CC:-cc} -E - >/dev/null 2>&1; }
 if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec.h libswresample/swresample.h libswscale/swscale.h; then
   build player -std=gnu11 -DLV_FF_MOV -I"$sdk" src/core/lvcrypt.c src/core/card.c src/media/bigmem.c src/media/vmem.c -lavformat -lavcodec -lswresample -lswscale -lavutil -lpthread
-  d=$(mktemp -d); sh tests/player_media.sh "$d"
+  d=$(mktemp -d); sh tests/player_media.sh "$d"; mv "$hlsd/pieces.ts" "$d/"
   # (what FFmpeg says of a download broken off is no news)
   r=0; "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }
   rm -rf "$d"; [ $r = 0 ]
+  # (and what's saved of one that came in pieces: an MP4 of the same pictures and sound)
+  build remux -std=gnu11 src/media/remux.c -lavformat -lavcodec -lavutil && "$out-remux" "$hlsd"
 else
   echo "player: skipped (no FFmpeg or its libraries here)"
 fi
 if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
   port=$((20000 + ($$ + 1) % 20000))
   for t in net stream heads; do
-    build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" -lcurl -lssl -lcrypto -lpthread
+    build $t -std=gnu11 -Wno-incompatible-pointer-types -I"$sdk" $([ $t != stream ] || echo src/media/hls.c) -lcurl -lssl -lcrypto -lpthread
     d=$(mktemp -d); n=0; r=0; run=
     # (its tests four at a time, each with a site of its own: they wait a lot)
     for k in $("$out-$t" list); do
-      ( python3 tests/net/stand_in.py $((port + n)) & srv=$!
+      ( export LV_FILES="$hlsd"; python3 tests/net/stand_in.py $((port + n)) & srv=$!
         sleep 1; mkdir "$d/$k"; r=0
         "$out-$t" "http://127.0.0.1:$((port + n))" "$d/$k" $k >"$d/$k.txt" 2>&1 || r=$?
         kill $srv; exit $r ) & run="$run $!"
@@ -148,7 +159,7 @@ if command -v python3 >/dev/null && has curl/curl.h openssl/ssl.h; then
 else
   echo "net, stream, heads, drive: skipped (no python3 or libcurl here)"
 fi
-rm -rf "$sdk"
+rm -rf "$sdk" "$hlsd"
 # The two pages the Vita serves over Wi-Fi (tools/wifi_page.html, drive_page.html, as tools/embed-wifi-page.py puts them into
 # the app) in Chromium against a stand-in for its server: needs python3, node and Playwright with its Chromium (skipped,
 # and said, without them)

@@ -43,6 +43,9 @@ void lv_stream_keep(int slot, int on);    // (being read: its place isn't given 
 const char *lv_stream_path(int slot);     // (its file, to open: lv_stream_read's fd)
 int64_t lv_stream_have(int slot);         // (how much of it is here from its start on, without a gap)
 int64_t lv_stream_size(int slot);         // (how long all of it is, 0: not known)
+int lv_stream_pieces(int slot);           // (1: it came in pieces, hls.h: what's read of it is MPEG-TS, a good part of it empty packets. Kept, it's made an MP4: remux.h)
+int64_t lv_stream_packed(int slot);       // (of such a one, all of it here: how much it is without those)
+int lv_stream_read_packed(int slot, int fd, int64_t at, void *b, int n); // (and that, as lv_stream_read)
 int lv_stream_read(int slot, int fd, int64_t at, void *b, int n); // (up to n of its bytes from at on: how many, 0 none, below 0 the card failed)
 
 // That video's download when any of it is here, its file into path: for lv_video_open_growing. NULL: none

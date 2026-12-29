@@ -110,6 +110,7 @@ static struct {
 } net;
 volatile int lv_net_watching;
 int lv_net_online(void) { return 1; }
+int lv_http_get(LvHttp *h, const char *url, uint8_t **out, size_t *n, size_t max, volatile int *c, volatile float *p, const char **e) { return -1; }
 int lv_http_later(const LvHttp *h) { return 0; }
 char *lv_http_why(LvHttp *h) { static char w[LV_WHY]; return w; }
 void lv_http_progress_say(volatile float *p, int64_t now, int64_t total) {}

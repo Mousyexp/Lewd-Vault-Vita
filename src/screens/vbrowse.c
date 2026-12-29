@@ -26,6 +26,8 @@ static const VSource VSRC_BUILTIN[] = {
   {"HStream", "HStream", "", "hstream", "Hentai episodes, 720p, subtitles", 0},
   {"Hentaverse", "Hentaverse", "", "hentaverse", "Hentai episodes, 720p, subtitles", 0},
   {"HentaiBros", "HentaiBros", "", "hentaibros", "Hentai episodes, new each day", 0},
+  {"Hentai.yoga", "Hentai.yoga", "", "hentaiyoga", "Hentai episodes, 720p", 0},
+  {"Hanimu", "Hanimu", "", "hanimu", "Hentai episodes, many, a slow server", 0},
   {"Debrid", "Debrid", "", "debrid", "Torrents from sukebei.nyaa.si", 0},
   // (Rule34Video's four taken off, 2026-12: its host shows a certificate that isn't its own, to everybody, so nothing
   //  gets through to it. Rule34.xyz has the same animations, each at 480p or 720p and with a few small seconds of it)
@@ -177,8 +179,8 @@ static int vsource_short(int k) {
   if (site < 0) return 0;
   return !lv_site_episodes(&LV_SITES[site]);
 }
-// (Debrid has no list of its own to look through: the shows of the catalogue are looked for on it, no more)
-static int vsource_listed(int k) { const int s = vsource_site(k); return !vsource_blocked(k) && (s < 0 || LV_SITES[s].kind != BK_DEBRID); }
+// (Debrid, Hentai.yoga and Hanimu have no list to look through: the shows of the catalogue are looked for on them, no more)
+static int vsource_listed(int k) { const int s = vsource_site(k); return !vsource_blocked(k) && (s < 0 || !lv_site_shows_only(&LV_SITES[s])); }
 static int debrid_site(void) { static int at = -1; if (at < 0) for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) at = k; return at; }
 static int vb_last_clip = -1; // (the Clips kind: back to the source last looked at)
 static int vb_pref_of(int want_short); // (browser_setup.c: the default chosen for that kind, -1 none)
@@ -186,12 +188,12 @@ static int vb_first_of(int want_short) {
   int n = nvsources();
   if (want_short && vb_last_clip >= 0 && vb_last_clip < n && vsource_short(vb_last_clip)) return vb_last_clip;
   { int p = vb_pref_of(want_short); if (p >= 0) return p; }
-  for (int k = 0; k < n; k++) if (vsource_short(k) == want_short && !vsource_blocked(k)) return k;
+  for (int k = 0; k < n; k++) if (vsource_short(k) == want_short && vsource_listed(k)) return k;
   return -1;
 }
 static void vb_open_grid(int k) {
   int site = vsource_site(k);
-  if (!vsource_listed(k)) { sfx_bump(); say("Debrid has no list of its own: open a show"); return; }
+  if (!vsource_listed(k)) { sfx_bump(); char m[96]; snprintf(m, sizeof m, "%s has no list of its own: open a show", vsource_name(k)); say(m); return; }
   if (vsource_short(k)) vb_last_clip = k;
   wq_stash_now(); // (the photo Browser's own search kept aside)
   wq_hidden = 1;
