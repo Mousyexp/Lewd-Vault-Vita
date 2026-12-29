@@ -228,10 +228,10 @@ int lv_name_has(const char *t, const char *const *l) {
 int lv_never_name(const char *s) {
   static const char *const PUPILS[] = {"school", "schools", "schoolgirl", "schoolgirls", "schoolboy", "schoolboys", "student", "students", "pupil", "pupils", "teen", "teens", "teenage", "teenager", "teenagers",
                                        "juvenile", "juveniles", "kid", "kids", "children", "baby", "infant", "kindergarten", "preschool", "puberty", "minor", "minors", "tween",
-                                       "gakuen", "gakuin", "jk", "jc", "js", "joshikousei", "kousei", "koukousei", "chuugakusei", "shougakusei", "seito", "seitokai", "seitokaichou", "houkago", "youjo", "youji", "shoujo", "shoutacon", "shoutakon", "syotakon", "rorikon", "roricon", "lolita", "lolis", "shotas", "toddlers", "underaged", "prepubescent", "jailbait", "pedophilia", "paedophilia", "pedophile", "otokonoko", NULL};
+                                       "gakuen", "gakuin", "jk", "jc", "js", "joshikousei", "kousei", "koukousei", "kokosei", "koukou", "kodomotachi", "shougaku", "shougakkou", "syougakusei", "chugakusei", "tyuugakusei", "chuugaku", "shojo", "joji", "chuugakusei", "shougakusei", "seito", "seitokai", "seitokaichou", "houkago", "youjo", "youji", "shoujo", "shoutacon", "shoutakon", "syotakon", "rorikon", "roricon", "lolita", "lolis", "shotas", "toddlers", "underaged", "prepubescent", "jailbait", "pedophilia", "paedophilia", "pedophile", "otokonoko", NULL};
   char t[1024];
   lv_name_plain(s, t, sizeof t);
-  return lv_booru_never_tags(t) || strstr(t, "cute and funny") || lv_name_has(t, PUPILS); // (the second: hentaidb's other word for it)
+  return lv_booru_never_tags(t) || strstr(t, "cute and funny") || strstr(t, "little girl") || strstr(t, "little boy") || lv_name_has(t, PUPILS); // (the second: hentaidb's other word for it)
 }
 // (a story in sentences: a "young wife" is a grown one; what says somebody isn't is enough)
 int lv_never_story(const char *s) {

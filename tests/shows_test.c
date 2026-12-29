@@ -143,6 +143,9 @@ int main(void) {
   lv_hmama_show_url(u, sizeof u, "dawn chorus");
   CHECK(strstr(u, "?s=dawn%20chorus"), "%s", u);
   lv_hmama_show_url(u, 40, "dawn chorus"); CHECK(strlen(u) < 40, "%s", u);
+  { static const char *const NO[] = {"Kodomo no Harbour", "harbour-kodomo-4", "Shougakusei Lights", "The Little Girl Next Door", "Youjo Harbour"}, *const YES[] = {"Harbour Lights", "Koakuma Harbour", "The Little Comet", "Komodo Island"};
+    for (size_t k = 0; k < sizeof NO / sizeof *NO; k++) CHECK(lv_never_name(NO[k]), "never: %s", NO[k]);
+    for (size_t k = 0; k < sizeof YES / sizeof *YES; k++) CHECK(!lv_never_name(YES[k]), "not one of them: %s", YES[k]); }
   CHECK(!lv_hmama_show_read(MAMA, "elm street", &s[1]) && s[1].id == LV_SHOW_NEVER && !s[1].title[0], "a never-shown word in its story: %d", s[1].id);
   CHECK(!lv_hmama_show_read(MAMA, "fern valley", &s[1]) && s[1].id == LV_SHOW_NEVER, "a never-shown tag: %d", s[1].id);
   { char ln[1200], kk[128]; LvShow b; int d; lv_show_line(ln, sizeof ln, "fern valley", &s[1], 9); CHECK(lv_show_unline(ln, kk, sizeof kk, &b, &d) && b.id == LV_SHOW_NEVER, "not kept: %s", ln); }

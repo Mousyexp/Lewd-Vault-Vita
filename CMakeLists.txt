@@ -42,7 +42,8 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=__sfp -Wl,--wra
 # drawing, tested on the PC by tests/run.sh) and src/media (pictures, videos, sounds) compile on their own.
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
-  src/core/discover.c src/core/conv.c src/core/debrid.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/jav.c src/core/comics.c src/core/pcsync.c src/core/md5.c src/core/drive.c src/core/drive_files.c src/core/drive_sync.c src/core/mediainfo.c src/core/cond.c
+  src/core/discover.c src/core/conv.c src/core/debrid.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/jav.c
+  src/core/subs.c src/core/comics.c src/core/pcsync.c src/core/md5.c src/core/drive.c src/core/drive_files.c src/core/drive_sync.c src/core/mediainfo.c src/core/cond.c
   src/core/card.c src/core/shelf.c src/core/threads.c src/core/files.c src/media/image.c src/media/avif.c src/media/webpanim.c src/media/resize.c src/media/blocks.c src/media/reel.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/heads.c src/media/sfx.c src/media/quiet.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
@@ -256,7 +257,6 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/hstream.png sites/hstream.png
   FILE sites/hentaverse.png sites/hentaverse.png
   FILE sites/hentaibros.png sites/hentaibros.png
-  FILE sites/hanimu.png sites/hanimu.png
   FILE sites/nozomi.png sites/nozomi.png
   FILE sites/kusowanka.png sites/kusowanka.png
   FILE sites/pixiv.png sites/pixiv.png

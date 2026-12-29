@@ -155,6 +155,7 @@ static void *cache_clear_main(void *arg) {
   lv_card_empty(WLOOPS.dir, NULL, clear_rest);
   lv_card_empty(STRIPS.dir, NULL, clear_rest);
   lv_card_empty(READY.dir, NULL, clear_rest);
+  lv_card_empty(SUBS_DIR, NULL, clear_rest);
   lv_card_empty(DATA "/cache", "tints.txt", clear_rest); // (older versions')
   cache_clearing = 2; // (done: said on the screen's thread)
   return NULL;
@@ -298,7 +299,7 @@ static void draw_settings(void) {
   if (cfg.sounds) snprintf(v4, sizeof v4, "%d%%", cfg.sounds); else snprintf(v4, sizeof v4, "Off");
   char vd[96] = "Off";
   if (pin.decoy_hash[0] && !decoy_session) { const char *nm = strrchr(pin.decoy_vault, '/'); snprintf(vd, sizeof vd, "→ %s", pin.decoy_vault[0] ? (nm ? nm + 1 : pin.decoy_vault) : "the vault list"); }
-  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_N };
+  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_SUBS, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "↔ to change; past 100% it's made louder than the video itself"},
@@ -342,6 +343,7 @@ static void draw_settings(void) {
     {"Smooth motion", cfg.motion ? "Off" : "On", cfg.motion ? "Videos exactly as they were made, 24, 25 or 30 pictures a second" : "A video's own pictures, kept in step with the screen: no judder"},
     {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
     {"Banners and stories", cfg.noshows ? "Off" : "On", "Episodes: each show's score and story from AniList and HentaiMama (sent its name), its banner from them or hstream.moe"},
+    {"Subtitles", cfg.nosubs ? "Off" : "On", "An episode's own, where its source has them in a file: HStream, Hentaverse (while it plays: CC over the bar)"},
   };
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)
@@ -354,11 +356,11 @@ static void draw_settings(void) {
   changed[ST_COMICS] = cfg.cmode || cfg.corient || cfg.canim || cfg.cdir || cfg.ctap || cfg.cdbl || cfg.cback || cfg.cspread;
   changed[ST_VIEW] = cfg.ifit || cfg.vfit; changed[ST_TEXT] = text_pct != 100;
   changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_ORIENT] = cfg.iorient != 0;
-  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.motion != 0; changed[ST_LOOPS] = cfg.oneprev != 0; changed[ST_SHOWS] = cfg.noshows != 0;
+  changed[ST_DECOR] = cfg.nodecor != 0; changed[ST_OTAGS] = cfg.notags != 0; changed[ST_SAVEQ] = cfg.wfull != 0; changed[ST_ECO] = cfg.eco != 0; changed[ST_EVEN] = cfg.motion != 0; changed[ST_LOOPS] = cfg.oneprev != 0; changed[ST_SHOWS] = cfg.noshows != 0; changed[ST_SUBS] = cfg.nosubs != 0;
   // In sections, each with a header: the rows in the order shown (set_sel stays a row's ST_ id)
   static const signed char ORDER[] = {
     -1, ST_ECO, ST_THEME, ST_BGS, ST_DECOR, ST_TEXT, ST_SNDPACK, ST_SOUNDS, ST_GLOW, ST_DBL,
-    -2, ST_VIEW, ST_ORIENT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_REAR,
+    -2, ST_VIEW, ST_ORIENT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_SUBS, ST_REAR,
     -6, ST_COMICS,
     -3, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK,
     -4, ST_SHOWS, ST_DRIVE, ST_WIFI, ST_CONV,
@@ -529,7 +531,7 @@ static void draw_settings(void) {
         [ST_COMICS] = "book", [ST_VIEW] = "vf_fit", [ST_TEXT] = "textsize", [ST_ACCPIC] = "drop", [ST_DUPES] = "stack",
         [ST_REAR] = "touchpad", [ST_ORIENT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
-        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film",
+        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize",
       };
       // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
       //  the bell yellow...; chosen but off: bright; else dim)
@@ -717,6 +719,7 @@ static void draw_settings(void) {
       case ST_DATEDIV: if (cross || d) { cfg.datediv = !cfg.datediv; sfx_toggle(cfg.datediv); cfg_save(); } break;
       case ST_VPLAYER: if (cross || d) { extern int lv_video_sys_only; cfg.vsys = !cfg.vsys; lv_video_sys_only = cfg.vsys; lv_video_retry(); sfx_toggle(cfg.vsys); cfg_save(); say(cfg.vsys ? "MP4s: the system player (from the next video)" : "MP4s: smooth, through the H.264 hardware (from the next video)"); } break;
       case ST_SHOWS: if (cross || d) { cfg.noshows = !cfg.noshows; sfx_toggle(!cfg.noshows); shows_changed(); cfg_save(); } break;
+      case ST_SUBS: if (cross || d) subs_flip(); break;
       case ST_LOOPS: if (cross || d) { cfg.oneprev = !cfg.oneprev; sfx_toggle(!cfg.oneprev); cfg_save(); } break;
       case ST_EVEN: if (cross || d) { cfg.motion = !cfg.motion; lv_video_even = !cfg.motion; sfx_toggle(!cfg.motion); cfg_save(); } break;
       case ST_DECOR: if (cross || d) { cfg.nodecor = !cfg.nodecor; sfx_toggle(!cfg.nodecor); cfg_save(); } break;

@@ -35,6 +35,7 @@ static struct {
   int vloop;   // which videos go round and round isn't as usual: 1 the Library's and the Browser's clips don't, 2 the Browser's episodes do (the button under the bar)
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
   int jav; // Episodes: JAV films too (screens/jav.c). Off till it's asked for
+  int nosubs; // (an episode's subtitles, where it has them, aren't shown)
   int noshows; // the episode sites' own pictures and names, no show looked up (screens/shows.c)
   int oneprev; // in the Library only the chosen video moves, not all of those in sight (app/loops.c)
   int motion;  // a video's pictures: 0 evened out on the 60 Hz screen (lv_video_even); 1 as they are. It was `uneven` before
@@ -114,6 +115,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "motion")) cfg.motion = atoi(eq) == 1; // (2 was pictures made up between them: gone)
     else if (!strcmp(line, "dauto")) cfg.dauto = atoi(eq) != 0;
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
+    else if (!strcmp(line, "nosubs")) cfg.nosubs = atoi(eq) != 0;
     else if (!strcmp(line, "jav")) cfg.jav = atoi(eq) != 0;
     else if (!strcmp(line, "oneprev")) cfg.oneprev = atoi(eq) != 0;
     else if (!strcmp(line, "cspread")) { cfg.cspread = atoi(eq); if (cfg.cspread < 0 || cfg.cspread > 2) cfg.cspread = 0; }
@@ -175,7 +177,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags, site_base);
-  mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nmotion=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\njav=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.motion, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl, cfg.jav);
+  mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nmotion=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\njav=%d\nnosubs=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.motion, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl, cfg.jav, cfg.nosubs);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
   for (int k = 0; k < LD_N; k++) { float ms; const int n = load_of(k, &ms); mf_printf(&f, "%d:%d%s", n, (int)(ms * 100 + 0.5f), k < LD_N - 1 ? "," : "\n"); }

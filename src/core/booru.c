@@ -178,7 +178,8 @@ int lv_booru_has_spans(const LvSite *s) { return s->kind != BK_GELBOORU; }
 // never shown, never searched for: sexual content involving minors (each site's own word for it),
 // the same list as the desktop app's (ui/discover.js, NEVER)
 static const char *NEVER[] = {"loli", "lolicon", "shota", "shotacon", "toddlercon", "toddler", "child_on_child", "child",
-                              "children", "young", "cub", "foal", "filly", "foalcon", "aged_down", "underage", "preteen"};
+                              "children", "young", "cub", "foal", "filly", "foalcon", "aged_down", "underage", "preteen",
+                              "kodomo", "shougakusei", "shogakusei", "youjo", "yojo"}; // (and the Japanese for it, in the titles of sites that don't mark it)
 static int never(const char *tag, size_t n) {
   // (a tag may carry a kind: "character:..." isn't one of these, but "-loli" and "~loli" are)
   while (n && (*tag == '-' || *tag == '~')) { tag++; n--; }

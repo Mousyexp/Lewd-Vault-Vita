@@ -206,7 +206,7 @@ static void tri_badge(float bx, float by, float r, int a) {
 }
 // (what the controls say: set by the screen that plays before it draws them)
 static char vctl_title[160], vctl_sub[80], vctl_from[120]; // (vctl_from: under what it's from, where that has it from: a torrent, for Debrid)
-static int vctl_can_save, vctl_saved, vctl_save_tri; static int vctl_save_tapped; // (a download button: shown, done, tapped)
+static int vctl_can_save, vctl_saved, vctl_save_tri; static int vctl_save_tapped, vctl_subs, vctl_subs_tapped; // (subs: it has subtitles, 1 they're off, 2 on; a download button: shown, done, tapped)
 static float vc_spin(int dir) { // (round once for each, a little past the top and back; two quickly: both, one after the other)
   static Spring s[2]; static unsigned seen;
   if (fresh(&seen)) for (int k = 0; k < 2; k++) s[k] = (Spring){vspin_to[k], 0};
@@ -494,6 +494,7 @@ static int vc_fast_hold(LvVideo *v, int may) {
   return of != 0;
 }
 static float vc_dim; // (darker, from a drag on the left: 0 to 0.7)
+#define VC_CC_X (W - 60 - (vctl_can_save ? 70 : 0)) // (the subtitles' button)
 #define VC_DL_UP 74 // (the download button: this far over the bar's middle)
 #define VC_LOCK_X 44
 #define VC_LOCK_Y 108
@@ -683,6 +684,14 @@ static void vctl_draw(const LvVideo *v, float u) {
     if (on > 0) { GROUP(0, 0, 0.5f + 0.5f * on, dx, dy, on); icon_sc("check", dx, dy, 1.35f, RGBA(20, 12, 16, a)); }
     if (vctl_save_tri && on < 1) { GROUP(0, 0, 1 - 0.5f * on, dx + 22, dy + 20, 1 - on); tri_badge(dx + 22, dy + 20, 11, a); } // (the pad's button for it)
   }
+  if (vctl_subs && ra > 3) { // (its subtitles, on or off: beside that)
+    const float dx = VC_CC_X, dy = VC_BAR_Y - VC_DL_UP, on = on_off(key_of(30, 24, 1), vctl_subs == 2);
+    GROUP(0, 0, sink(key_of(30, 25, 1), in.touching && !in.moved && hypotf(in.down_x - dx, in.down_y - dy) < 34), dx, dy, rest);
+    circle(dx, dy, 28, mix_col4(with_alpha(TEXT, a / 5), with_alpha(ACC, a), on));
+    const unsigned c = mix_col4(ink, RGBA(20, 12, 16, a), on);
+    ring_r(dx - 16, dy - 11, 32, 22, 6, 0, c);
+    title(dx - title_w(13, "CC") / 2.0f, dy + 5, c, 13, "CC");
+  }
   // the bar: thick, the whole, what's here, what's played; under a finger it grows and follows it
   const float bx = VC_BAR_X, bw = VC_BAR_W;
   float th = 22 + vc_grow * 14, by = VC_BAR_Y - th / 2;
@@ -783,6 +792,7 @@ static int vctl_tap(LvVideo *v, int x, int y, int64_t *seek_to) {
   if (vctl_can_lock && hypotf(x - VC_LOCK_X, y - VC_LOCK_Y) < 38) { vc_locked = 1; vc_lock_seen = frame_no; sfx_toggle(1); say("Screen locked: hold the padlock to unlock"); return 1; }
   for (int s = -1; s <= 1; s += 2)
     if (hypotf(x - (W / 2 + s * VC_SKIP_DX), y - VC_BTN_Y) < 60) { *seek_to = lv_video_bar((LvVideo *)v) + s * 10000; vflash(s); return 2; }
+  if (vctl_subs && hypotf(x - VC_CC_X, y - (VC_BAR_Y - VC_DL_UP)) < 35) { vctl_subs_tapped = 1; return 1; }
   if (vctl_can_save && hypotf(x - (W - 60), y - (VC_BAR_Y - VC_DL_UP)) < 36) { vctl_save_tapped = 1; return 1; } // (before the bar: it sits just over it)
   if (y > VC_BAR_Y - VC_BAND + 8 && y < VC_BAR_Y + VC_BAND) return 2; // (the bar: dragged, handled as it's drawn)
   if (y > VC_VOL_Y - 34 && y < VC_VOL_Y + 34 && x > W - 290) { // (the volume: where it's tapped)

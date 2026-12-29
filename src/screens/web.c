@@ -5622,14 +5622,18 @@ static void draw_webview(void) {
     vc_waits_draw(wv_vid, on, seen, avail_h / 2, off ? "Waiting for Wi-Fi\u2026" : !broke ? NULL : wv_broke.in ? m : "Trying again\u2026");
   }
   const float vcu = cu * cv_01(1 - wdetails_y * 2); // (not under its details)
+  subs_look(wv_vid ? p->page : NULL, p->file);
+  if (wv_vid) subs_draw(wv_vid, vcu);
   if (vcu > 0.01f && wv_vid) {
     post_name(p, vctl_title, sizeof vctl_title);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", LV_SITES[wv_site()].name);
     if (lv_torrent_from(p->page, p->from, vctl_from, sizeof vctl_from)) snprintf(vctl_sub, sizeof vctl_sub, "%s \u00b7 played by %s", LV_SITES[wv_site()].name, debrid_service());
+    vctl_subs = subs_there() ? 2 - cfg.nosubs : 0;
     vctl_can_save = 1; vctl_saved = is_saved(p); vctl_save_tri = !wv_is_long(); // (△: an episode's is ♥)
     vctl_loop = wv_round();
     vctl_draw(wv_vid, vcu);
   }
+  if (vctl_subs_tapped) { vctl_subs_tapped = 0; subs_flip(); }
   if (vctl_loop_tapped) { vctl_loop_tapped = 0; if (wv_vid) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); } }
   if (vctl_save_tapped) { vctl_save_tapped = 0; if (wv_is_long()) wv_offline(); else if (!is_saved(p)) sw_open(); }
   if (wv_vid) vctl_flash_draw();

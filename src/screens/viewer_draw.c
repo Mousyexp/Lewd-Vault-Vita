@@ -566,15 +566,19 @@ static void draw_viewer(void) {
     }
   }
   const float vcu = cu * cv_01(1 - details_y * 2) * follow_from(key_of(20, 4, 1), 0, !film.on, 0.3f); // (a video's own controls: not under its details, nor while the strip's on the move)
+  subs_look(player && vid ? it->source : NULL, "");
+  if (player && vid) subs_draw(vid, vcu);
   if (vcu > 0.01f && player) {
     snprintf(vctl_title, sizeof vctl_title, "%s", it->name[0] ? it->name : it->file);
     snprintf(vctl_sub, sizeof vctl_sub, "%s", it->category ? it->category : ""); vctl_from[0] = 0;
     vctl_can_save = 0;
+    vctl_subs = subs_there() ? 2 - cfg.nosubs : 0;
     vctl_can_lock = 1;
     vctl_loop = vc_loops(1);
     vctl_draw(vid, vcu);
     vctl_can_lock = 0;
   }
+  if (vctl_subs_tapped) { vctl_subs_tapped = 0; subs_flip(); }
   if (vctl_loop_tapped) { vctl_loop_tapped = 0; if (vid) vc_loop_flip(vid, 1); }
 
   { // (a seek taking a moment, or it's being made ready)
