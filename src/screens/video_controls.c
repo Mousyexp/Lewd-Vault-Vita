@@ -257,15 +257,59 @@ static float vc_grow;                         // (0-1: the bar grows as it's mov
 static void vc_meet(const LvVideo *v) { if (vc_of != lv_video_id(v)) { vc_of = lv_video_id(v); vc_from = frame_no; vc_scrub = 0; } }
 static vita2d_texture *vc_frame; static int vc_fw, vc_fh;
 // ----- the scrub strip: a row of small frames along the video, shown over the bar while it's dragged -----
-// Each slot is a seventh of the video; a frame shown while the video is in a slot's middle (playing,
-// or moved there by the drag) is copied, small, into it. Read from the frame on the CPU, a quarter of
-// it on each of four screens: the CPU is slow to read the GPU's memory, and all at once took long
-// enough to miss a screen, seven times a video.
-enum { VS_N = 7, VS_W = 112, VS_H = 64 };
+// Each slot is a seventh of the video. Kept on the memory card (app/strips.c), they're there as it opens; those that aren't
+// are taken as it goes: a frame shown while the video is in a slot's middle (playing, or moved there by the drag) is
+// copied, small, into it. Read from the frame on the CPU, a quarter of it on each of four screens: the CPU is slow to read
+// the GPU's memory, and all at once took long enough to miss a screen, seven times a video.
 static vita2d_texture *vs_tex[VS_N];
+static uint32_t vs_px[VS_N * VS_W * VS_H]; // (the same, one after the other, in memory that's quick to read: what's kept is made of it)
 static unsigned char vs_have[VS_N]; static unsigned vs_at[VS_N]; // (which are here, and since when)
 static uint64_t vs_dur; static unsigned vs_of, vs_seek_at; // (vs_of: the video they're of)
-static void vs_new(const LvVideo *v, uint64_t d) { if (vs_of != lv_video_id(v) || vs_dur != d) { vs_of = lv_video_id(v); vs_dur = d; memset(vs_have, 0, sizeof vs_have); } }
+static struct { uint64_t name; uint8_t key[32]; int has_key; unsigned kept, up, new_at; } vs_own; // (what it's kept under, 0: it isn't; those there; those read, still to go into their textures; when the last new one came)
+static unsigned vs_mask(void) { unsigned m = 0; for (int k = 0; k < VS_N; k++) m |= (unsigned)vs_have[k] << k; return m; }
+static void vs_keep(void) { // (the new ones written down)
+  const unsigned m = vs_mask() & ~vs_own.up;
+  if (!vs_own.name || !(m & ~vs_own.kept) || cache_broken) return;
+  uint32_t *px = malloc(sizeof vs_px);
+  if (!px) return;
+  for (int k = 0; k < VS_N; k++) for (int y = 0; y < VS_H; y++) memcpy(px + y * VS_ROW + k * VS_W, vs_px + (k * VS_H + y) * VS_W, VS_W * 4);
+  if (strip_job(strip_write_main, vs_own.name, vs_own.has_key ? vs_own.key : NULL, (uint8_t *)px, m)) vs_own.kept = m;
+}
+static void vs_new(const LvVideo *v, uint64_t d) {
+  if (vs_of == lv_video_id(v) && vs_dur == d) return;
+  if (vs_of == lv_video_id(v) && vs_dur > d / 50 * 49 && vs_dur < d / 49 * 50) { vs_dur = d; return; } // (only told more exactly how long it is)
+  vs_keep();
+  vs_of = lv_video_id(v); vs_dur = d; memset(vs_have, 0, sizeof vs_have);
+  memset(&vs_own, 0, sizeof vs_own);
+}
+static int vs_place(int k) { // (a slot's pixels into its texture)
+  if (!vs_tex[k] && !(vs_tex[k] = tex_new(VS_W, VS_H))) return 0;
+  uint8_t *d = vita2d_texture_get_datap(vs_tex[k]);
+  const unsigned stride = vita2d_texture_get_stride(vs_tex[k]);
+  for (int y = 0; d && y < VS_H; y++) memcpy(d + (size_t)y * stride, vs_px + (k * VS_H + y) * VS_W, VS_W * 4);
+  return d != NULL;
+}
+// Whose they are: the video that plays, what its frames are kept under (0: they aren't), and the vault's key. As it's drawn
+static void vs_whose(const LvVideo *v, uint64_t name, const uint8_t *key) {
+  const uint64_t d = lv_video_duration(v);
+  if (d < 4000) return;
+  vs_new(v, d);
+  if (name && !vs_own.name) {
+    vs_own.name = name;
+    if ((vs_own.has_key = key != NULL)) memcpy(vs_own.key, key, 32);
+    strip_job(strip_read_main, name, key, NULL, 0);
+  }
+  StripJob *j = strip_in ? __atomic_exchange_n(&strip_in, NULL, __ATOMIC_ACQ_REL) : NULL;
+  if (j && j->px && j->name == vs_own.name) {
+    vs_own.kept = j->have;
+    vs_own.up = j->have & ~vs_mask();
+    for (int k = 0; k < VS_N; k++) if (vs_own.up >> k & 1) for (int y = 0; y < VS_H; y++) memcpy(vs_px + (k * VS_H + y) * VS_W, j->px + ((size_t)y * VS_ROW + k * VS_W) * 4, VS_W * 4);
+  }
+  strip_over(j);
+  // (one a screen into its texture)
+  for (int k = 0; k < VS_N; k++) if (vs_own.up >> k & 1) { if (vs_place(k)) { vs_have[k] = 1; vs_at[k] = 0; } vs_own.up &= ~(1u << k); break; }
+  if (vs_own.new_at && now_at() - vs_own.new_at > 600) { vs_own.new_at = 0; vs_keep(); } // (ten seconds without another: written)
+}
 static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   uint64_t d = v ? lv_video_duration(v) : 0;
   if (v) vc_meet(v);
@@ -274,10 +318,9 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   if (frame_no - vs_seek_at < 14 || lv_video_shown(v) < 0) return; // (the system player just moved: the frame may still be the one before)
   uint64_t q = (uint64_t)lv_video_shown(v);
   int j = (int)(q * VS_N / d);
-  if (j < 0 || j >= VS_N || vs_have[j]) return;
+  if (j < 0 || j >= VS_N || vs_have[j] || vs_own.up >> j & 1) return;
   uint64_t mid = d * (2 * j + 1) / (2 * VS_N);
   if ((q > mid ? q - mid : mid - q) > d / (VS_N * 3)) return; // (near the slot's middle only)
-  if (!vs_tex[j] && !(vs_tex[j] = tex_new(VS_W, VS_H))) return;
   const SceGxmTexture *g = &t->gxm_tex;
   const unsigned char *src = sceGxmTextureGetData(g);
   unsigned tw = sceGxmTextureGetWidth(g), th = sceGxmTextureGetHeight(g);
@@ -285,9 +328,8 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
   if (!src || tw < 16 || th < 16) return;
   if ((unsigned)fw > tw) fw = tw;
   if ((unsigned)fh > th) fh = th;
-  uint32_t *dst = vita2d_texture_get_datap(vs_tex[j]);
-  unsigned dstr = vita2d_texture_get_stride(vs_tex[j]) / 4;
-  if (!dst) return;
+  uint32_t *dst = vs_px + j * VS_W * VS_H;
+  const unsigned dstr = VS_W;
   static int slot = -1, rows; static unsigned of; // (the one being made, and how much of it is)
   if (slot != j || of != vs_of) { slot = j; of = vs_of; rows = 0; }
   int from = rows, to = rows + VS_H / 4;
@@ -324,7 +366,11 @@ static void vs_feed(const LvVideo *v, vita2d_texture *t, int fw, int fh) {
     }
   } else return; // (another kind of frame: its slot stays a blank)
   rows = to;
-  if (rows >= VS_H) { rows = 0; vs_have[j] = 1; vs_at[j] = now_at(); }
+  if (rows < VS_H) return;
+  rows = 0;
+  if (!vs_place(j)) return;
+  vs_have[j] = 1; vs_at[j] = vs_own.new_at = now_at();
+  if (vs_mask() == VS_ALL) { vs_own.new_at = 0; vs_keep(); }
 }
 // The strip, centred over the bar at y; the slot under the drag lit
 static void vs_draw(const LvVideo *v, float y, float f, int a) {
@@ -340,7 +386,7 @@ static void vs_draw(const LvVideo *v, float y, float f, int a) {
     rrect_round(lx, y - 3, VS_W + 6, VS_H + 6, 10, with_alpha(ACC, a)); }
   for (int j = 0; j < VS_N; j++) {
     float x = x0 + j * (VS_W + gap);
-    const float in_ = vs_have[j] && vs_tex[j] ? run(vs_at[j], 12) : 0;
+    const float in_ = vs_have[j] && vs_tex[j] ? vs_at[j] ? run(vs_at[j], 12) : 1 : 0; // (kept ones are just there)
     if (in_ < 1) {
       rrect_round(x, y, VS_W, VS_H, 8, with_alpha(SURF2, a * 200 / 255));
       char tl[16]; fmt_time(d * (2 * j + 1) / (2 * VS_N), tl, sizeof tl);

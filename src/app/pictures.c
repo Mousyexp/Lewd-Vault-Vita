@@ -25,6 +25,7 @@ static volatile int worker_run = 1;
 // (core/card.h, thumb_cache.c): the Library's cards made to size as they were kept before the shelf (only read now), the Browser's pictures
 static const LvKeep CARDS = {DATA "/cards", 64, 384ll << 20};
 static const LvKeep PREVIEWS = {DATA "/previews", 32, 96ll << 20};
+static const LvKeep STRIPS = {DATA "/strips", 8, 48ll << 20}; // (the frames over a video's bar: strips.c. Some 25 KB each)
 static const LvKeep READY = {DATA "/ready", 1, 256ll << 20}; // (videos made ready for the Vita: media/ready.h)
 static const LvKeep LOOPS = {DATA "/loops7", 8, 384ll << 20}; // (videos that move on their cards: loops.c. The Library's ...
 static const LvKeep WLOOPS = {DATA "/loops7w", 8, 128ll << 20}; //  ... and the Browser's, by themselves: an evening there had the Library's let go of, all to be made again)

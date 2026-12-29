@@ -5327,6 +5327,7 @@ static void draw_webview(void) {
   }
   int buffering = wv_vid && lv_video_buffering(wv_vid); // (a spinner over it, drawn below)
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(wv_vid); vc_fh = lv_video_height(wv_vid); vs_feed(wv_vid, t, vc_fw, vc_fh); } // (the scrub preview's: this video's, never one closed before)
+  if (wv_vid) vs_whose(wv_vid, no_traces || cache_broken ? 0 : lv_keep_name("web strip", wres_key(p), NULL), NULL); // (nothing that was browsed is left on the card)
   if (!t && wv_gif) t = gif_play_frame(wv_gif);
   if (is_frame && p->guess && lv_video_width(wv_vid) > 0) { // (its card's shape, for when it's back there; its size, too, unless it's a lighter copy that plays)
     int vw = lv_video_width(wv_vid), vh = lv_video_height(wv_vid);

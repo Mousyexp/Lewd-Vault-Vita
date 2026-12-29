@@ -827,6 +827,75 @@ static void t_pictures(void) {
   CHECK(off / (px * 3) < 4, "its colours are %ld off", off / (px * 3));
   hw_nv12 = 3; hw_unknown(); fps = 30;
 }
+// (the row of frames over the bar, made beforehand (src/app/strips.c, as it is) and kept: one from the middle of each seventh,
+//  also of one with a single key frame, and of one that's encrypted; stopped, or broken, nothing's kept)
+static LvKeep STRIPS = {NULL, 8, 48ll << 20};
+static int on_card(const char *path) { return access(path, F_OK) == 0; }
+static int aside(void *(*what)(void *), void *arg, int kb) { (void)kb; what(arg); return 1; }
+// (the picture coder's own tests are image_test.c's: its pixels, as they are)
+uint8_t *lv_encode_jpeg(const LvPixels *p, int quality, size_t *n) { (void)quality; *n = (size_t)p->w * p->h * 4; uint8_t *b = malloc(*n); memcpy(b, p->rgba, *n); return b; }
+int lv_decode(const uint8_t *data, size_t n, int max_w, int max_h, LvPixels *out) { if (n != (size_t)max_w * max_h * 4) return -1; *out = (LvPixels){malloc(n), max_w, max_h}; memcpy(out->rgba, data, n); return 0; }
+#include "../../src/app/strips.c"
+static int strip_num(const uint8_t *px, int k) { // (the number in the k-th of them: 13 bars, the outer ones cut a little)
+  int num = 0;
+  const float wide = 338.0f * VS_H / 180, off = (wide - VS_W) / 2;
+  for (int b = 0; b < 13; b++) num |= (px[(VS_H / 2 * VS_ROW + k * VS_W + (int)((b + 0.5f) * wide / 13 - off)) * 4] > 128) << b;
+  return num;
+}
+static void t_strips(void) {
+  static const uint8_t key[32] = {7, 7, 7};
+  static const struct { const char *name; int secs, rate, off; } way[] = {{"a.mov", 12, 30, 9}, {"longgop.mov", 12, 30, 15}, {"vp9.mkv", 12, 30, 15}, {"sixty.mov", 16, 60, 40}};
+  char folder[600], path[700];
+  snprintf(folder, sizeof folder, "%s/strips-%d", dir, (int)getpid());
+  STRIPS.dir = folder;
+  for (int m = 0; m < 4; m++) {
+    volatile int stop = 0;
+    const uint64_t name = 100 + m;
+    const int room_then = room[1];
+    unsigned have = 0;
+    if (access(media(way[m].name), F_OK) != 0) continue;
+    hw_unknown(); fps = way[m].rate;
+    const int64_t t0 = vtime;
+    int r = strip_make(media(way[m].name), name, m & 1 ? key : NULL, &stop);
+    CHECK(r == 1 && vtime - t0 < 12000000, "%s: %d, in %d ms", way[m].name, r, (int)((vtime - t0) / 1000));
+    uint8_t *px = strip_read(name, m & 1 ? key : NULL, &have);
+    CHECK(px && have == VS_ALL, "%s: %x of its frames kept", way[m].name, have);
+    for (int k = 0; px && k < VS_N; k++) {
+      const int mid = way[m].secs * way[m].rate * (2 * k + 1) / (2 * VS_N), n = strip_num(px, k);
+      CHECK(abs(n - mid) <= way[m].secs * way[m].rate / VS_N / 2 + 2, "%s: frame %d of the row is picture %d, not near %d", way[m].name, k, n, mid);
+    }
+    free(px);
+    if (m & 1) { px = strip_read(name, NULL, &have); CHECK(!px, "%s: read without its key", way[m].name); free(px); }
+const int64_t again = vtime;
+    CHECK(strip_make(media(way[m].name), name, m & 1 ? key : NULL, &stop) == 1 && vtime - again < 1000, "%s: made again, though it's there", way[m].name);
+    if (getenv("LV_SHOW")) printf("%s: its seven frames in %d ms\n", way[m].name, (int)((again - t0) / 1000));
+    sleep_us(150000);
+    lv_video_pool_trim();
+    CHECK(room[1] == room_then && !nthreads && !nconds, "%s: something's left of it", way[m].name);
+  }
+  // (told to stop: nothing's kept, and said so; one that isn't there: that)
+  volatile int stop = 1;
+  CHECK(strip_make(media("a.mov"), 200, NULL, &stop) == -1, "it went on when told to stop");
+  strip_path(200, path, sizeof path);
+  CHECK(!on_card(path), "something's kept of one that was stopped");
+  stop = 0;
+  CHECK(strip_make(media("none.mov"), 201, NULL, &stop) == 0, "one that isn't there was made");
+  // (what's written of one that plays, and read again)
+  uint8_t *px = calloc((size_t)VS_ROW * VS_H, 4), *back;
+  unsigned have = 0;
+  px[5] = 77;
+  strip_job(strip_write_main, 300, key, px, 5);
+  back = strip_read(300, key, &have);
+  CHECK(back && have == 5 && back[5] == 77, "what was written isn't what's read");
+  free(back);
+  strip_job(strip_read_main, 300, key, NULL, 0);
+  strip_job(strip_read_main, 300, key, NULL, 0); // (the first of them taken by nobody)
+  CHECK(strip_in && strip_in->have == 5, "not handed over");
+  strip_over(strip_in); strip_in = NULL;
+  char cmd[640]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", folder);
+  CHECK(system(cmd) == 0, "its folder stays");
+  fps = 30;
+}
 // (and while it's still coming: each as soon as it's there, from the hardware and the processor; at once let go of when
 //  nobody wants them any more, however little of it has come)
 static void t_pictures_no_chip(void) { // (a card's preview of one the hardware won't take: decoded without it, not given up)
@@ -1933,7 +2002,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"sys_skips", t_sys_skips}, {"sys_grow", t_sys_grow}, {"sys_offline", t_sys_offline},
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
-  {"tall", t_tall}, {"sys_round", t_sys_round},
+  {"strips", t_strips}, {"tall", t_tall}, {"sys_round", t_sys_round},
   {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},
   {"dual", t_dual}, {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},

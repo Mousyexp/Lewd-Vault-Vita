@@ -163,6 +163,7 @@ static void draw_viewer(void) {
     }
   }
   vc_frame = is_frame ? t : NULL; if (is_frame) { vc_fw = lv_video_width(vid); vc_fh = lv_video_height(vid); vs_feed(vid, t, vc_fw, vc_fh); }
+  if (vid) vs_whose(vid, vid_clip || vid_item < 0 || vid_item >= vault.n || cache_broken ? 0 : loop_name(0, vid_item), lv_key(&vault));
   int no_open = is_video(it) && !vid && !vopen_ready && flag_get(vopen_fail_gen) == vopen_gen; // (no player takes it: said, not a spinner for good)
   if (vid && is_frame) anew_left = 0;
   if (no_open && anew_left) { if (now_at() - anew_at > 60) { anew_left--; anew_at = now_at(); view_open(it); } no_open = 0; }

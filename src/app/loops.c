@@ -60,6 +60,7 @@ static int loop_ids;
 static struct { uint64_t name; int tries; unsigned again; } loop_bad[64]; // (those that couldn't be made)
 static int loop_nbad;
 static uint64_t loop_done[64]; static int loop_ndone; // (those made ahead, or tried)
+static uint64_t strip_done[256]; static int strip_ndone; // (those whose frames over the bar are kept, or were tried: strips.c)
 static uint64_t loop_mark(uint64_t name, int cw, int ch) { return name ^ ((uint64_t)cw << 40 | (uint64_t)ch << 20 | 1); }
 
 typedef struct { uintptr_t key; int at; } LoopSeen; // (a card: whose, and which of its page's)
@@ -68,7 +69,7 @@ static volatile int wgen; // (web.c: which list of posts is there)
 static const LvKeep *loop_keep(int kind) { return kind ? &WLOOPS : &LOOPS; }
 static unsigned loop_list(int kind) { return kind ? (unsigned)wgen : vault.listed; }
 
-enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD, LJ_THERE, LJ_MOMENTS }; // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card; which of some are kept; the first moments of some: moments_read)
+enum { LJ_READ, LJ_FIRST, LJ_MAKE, LJ_AHEAD, LJ_THERE, LJ_MOMENTS, LJ_STRIP }; // (what a thread's asked: parts of a kept one; the first second; all of it, to be kept; that, and only onto the card; which of some are kept; the first moments of some: moments_read)
 enum { LJ_NONE, LJ_ASKED, LJ_OVER };                           // (its state: only while it's ASKED is it the thread's)
 enum { LR_OK, LR_NOT, LR_CANT, LR_LATER, LR_STOPPED };         // (what came of it)
 typedef struct {
@@ -345,6 +346,10 @@ static LvVideo *loop_open_item(LoopJob *j) {
   }
   return v ? v : loop_open(j, j->path);
 }
+static int loop_strip(LoopJob *j) { // (the frames over its bar)
+  const int r = strip_make(j->path, j->name, j->has_pass ? j->pass : NULL, &j->stop);
+  return r < 0 ? LR_STOPPED : r ? LR_OK : LR_CANT;
+}
 static int loop_make(LoopJob *j) {
   const uint8_t *key = j->has_pass ? j->pass : NULL;
   if (j->what == LJ_AHEAD) {
@@ -384,7 +389,8 @@ static void *loop_main(void *arg) {
     pthread_mutex_lock(&lj_mx);
     while (j->state != LJ_ASKED) pthread_cond_wait(&j->cv, &lj_mx);
     pthread_mutex_unlock(&lj_mx);
-    j->r = j->what == LJ_READ ? loop_read(j) : j->what == LJ_THERE ? loop_there(j) : j->what == LJ_MOMENTS ? moments_read(j) : loop_make(j);
+    j->r = j->what == LJ_READ ? loop_read(j) : j->what == LJ_THERE ? loop_there(j) : j->what == LJ_MOMENTS ? moments_read(j) : j->what == LJ_STRIP ? loop_strip(j) : loop_make(j);
+    if (j->what == LJ_AHEAD && j->kind == 0 && !j->gif && j->r == LR_OK && !j->stop) loop_strip(j); // (a new one's: with its preview)
     memset(j->pass, 0, sizeof j->pass);
     flag_set(j->state, LJ_OVER);
   }
@@ -695,6 +701,7 @@ static void loop_follow(LoopJob *j) {
       if (j->ask[k].is) l->there = 1; else l->what = LOOP_NOT;
     }
     if (j->what == LJ_THERE) { j->state = LJ_NONE; return; }
+    if (j->what == LJ_STRIP) { if (j->r != LR_STOPPED) { strip_done[strip_ndone] = j->name; strip_ndone = (strip_ndone + 1) & 255; } j->state = LJ_NONE; return; }
     if (j->what == LJ_AHEAD) loop_made(j);
     if (j->r != LR_STOPPED && j->r != LR_LATER) { loop_done[loop_ndone] = loop_mark(j->name, j->cw, j->ch); loop_ndone = (loop_ndone + 1) & 63; }
     j->state = LJ_NONE;
@@ -836,6 +843,16 @@ static void loop_make_next(Loop **in, const int *at, int n, int quiet) {
     return;
   }
   if (quiet <= 60 || cache_broken) return;
+  // (then the frames over the bars of those in sight: one of them is opened next, most likely)
+  for (int k = 0; k < loop_now.n && loop_now.kind == 0; k++) {
+    const LvItem *it = &vault.items[loop_now.c[k].at];
+    const uint64_t name = loop_name(0, loop_now.c[k].at);
+    int been = !is_video(it) || !it->path || (it->duration > 0 && it->duration < 4);
+    for (int q = 0; q < 256 && !been; q++) been = strip_done[q] == name;
+    if (been) continue;
+    loop_ask(1, LJ_STRIP, NULL, loop_now.c[k].at, 64, 64, -1);
+    return;
+  }
   for (int k = loop_now.n; k < loop_now.n + loop_now.next; k++) {
     const LoopOf o = loop_of(loop_now.kind, loop_now.c[k].at);
     int cw, ch, been = 0;

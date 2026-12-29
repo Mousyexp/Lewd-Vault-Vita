@@ -748,6 +748,8 @@ static int waits_from(int a, int *screens) {
 #define avc_as avc_ways[0]
 static void hw_unknown(void) { memset(avc_ways, 0, sizeof avc_ways); memset(avc_right, 0, sizeof avc_right); memset(avc_noted, 0, sizeof avc_noted); avc_way = 0; avc_last_us = 0; }
 
+#include "../src/core/card.h"
+#include "../src/media/image.h"
 #include "player/system.h"
 #include "player/tests.h"
 

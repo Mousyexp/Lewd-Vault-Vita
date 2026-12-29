@@ -126,6 +126,7 @@
 #include "screens/dupes.c"
 #include "screens/livearea.c"
 #include "app/gifplay.c"
+#include "app/strips.c"
 #include "app/loops.c"
 #include "screens/library.c"
 #include "screens/viewer.c"

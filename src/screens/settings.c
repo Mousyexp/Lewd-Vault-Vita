@@ -153,6 +153,7 @@ static void *cache_clear_main(void *arg) {
   lv_card_empty(PREVIEWS.dir, NULL, clear_rest);
   lv_card_empty(LOOPS.dir, NULL, clear_rest);
   lv_card_empty(WLOOPS.dir, NULL, clear_rest);
+  lv_card_empty(STRIPS.dir, NULL, clear_rest);
   lv_card_empty(READY.dir, NULL, clear_rest);
   lv_card_empty(DATA "/cache", "tints.txt", clear_rest); // (older versions')
   cache_clearing = 2; // (done: said on the screen's thread)
