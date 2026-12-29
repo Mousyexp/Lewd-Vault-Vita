@@ -194,7 +194,8 @@ static LvPost *clips_parse(const LvSite *s, const char *text, int *n) {
     int dup = 0;
     for (int k = 0; k < *n && !dup; k++) dup = out[k].id == q.id;
     if (dup) continue;
-    if (post_fill(&q, img, q.ext[0] == 'g' ? file : img, file, page, page, tags)) out[(*n)++] = q; else break; // (no memory: those there are)
+    if (post_fill(&q, img, q.ext[0] == 'g' || !strcmp(q.ext, "webp") ? file : img, file, page, page, tags)) // (one that moves without being a video: the full view shows its file)
+      out[(*n)++] = q; else break; // (no memory: those there are)
   }
   return out;
 }

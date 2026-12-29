@@ -930,7 +930,7 @@ static void draw_library(void) {
   if (hb || (!selecting && (in.pressed & SCE_CTRL_SQUARE))) { sfx(SFX_OPEN); head_pop("sliders"); lsheet = LS_FILTERS; lsheet_sel = 0; }
   if (cat_at >= 0) { // the category: one button, always CAT_W wide, its list opening under it
     char cl[80];
-    snprintf(cl, sizeof cl, "%s", smart ? SMART[smart - 1] : cat < 0 ? "All categories" : vault.cats[cat]);
+    snprintf(cl, sizeof cl, "%s", smart ? SMART[smart - 1] : cat < 0 ? "Categories" : vault.cats[cat]);
     int cw = CAT_W;
     GROUP(0, 0, sink(key_of(1, cat_at, cw), in.touching && !in.moved && in.down_y < hy + 65 && in.down_x >= cat_at && in.down_x < cat_at + cw), cat_at + cw / 2.0f, LB_C, 1);
     rrect(cat_at, hy + 9, cw, LB_H, LB_H / 2.0f, cat < 0 && !smart ? SURF2 : with_alpha(ACC, 110));

@@ -128,7 +128,7 @@ static void clip_sites_test(void) {
     int n = 0;
     CHECK(s && lv_site_asks_more(s) && !lv_site_asks_more(named("Whentai")) && !lv_site_checks_items(s), "asks for more");
     LvPost *p = lv_booru_parse(s, list, strlen(list), LV_R_ALL, &n);
-    CHECK(n == 3 && !strcmp(p[0].file, "https://hentaigif.org/content/gifs/s/hentai/11_min.webp") && strstr(p[0].preview, "11_min.jpg") && !strcmp(p[0].ext, "webp") && !p[0].tags[0], "its list: %d", n);
+    CHECK(n == 3 && !strcmp(p[0].file, "https://hentaigif.org/content/gifs/s/hentai/11_min.webp") && !strcmp(p[0].sample, p[0].file) && strstr(p[0].preview, "11_min.jpg") && !strcmp(p[0].ext, "webp") && !p[0].tags[0], "its list: %d", n);
     CHECK(lv_list_asks(s, p, n, 0, u, sizeof u) && !strcmp(u, "https://hentaigif.org/wp-json/wp/v2/posts?per_page=100&_fields=link,title,class_list&slug=a-hat,no-hat,gone-hat") && !lv_list_asks(s, p, n, 1, t, sizeof t), "one address for all: %s", u);
     CHECK(lv_list_hears(s, u, p, &n, "<html>") != 0 || n == 3, "no answer to go by");
     CHECK(lv_list_hears(s, u, p, &n, "[{\"link\":\"https://hentaigif.org/no-hat/\",\"title\":{\"rendered\":\"no hat\"},\"class_list\":[\"post\",\"category-loli\"]},"
