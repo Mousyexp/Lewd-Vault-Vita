@@ -97,7 +97,8 @@ PLAIN int __wrap_sceGxmSetVertexStream(void *c, unsigned k, const void *p) {
   return __real_sceGxmSetVertexStream(c, k, p);
 }
 PLAIN void __wrap_sceGxmFinish(void *c) { __real_sceGxmFinish(c); hold(); done = seq; let_go(); }
-PLAIN int __wrap_sceGxmDisplayQueueAddEntry(void *a, void *b, const void *c) { __atomic_add_fetch(&frames, 1, __ATOMIC_RELAXED); return __real_sceGxmDisplayQueueAddEntry(a, b, c); }
+static void stacks_look(void);
+PLAIN int __wrap_sceGxmDisplayQueueAddEntry(void *a, void *b, const void *c) { __atomic_add_fetch(&frames, 1, __ATOMIC_RELAXED); stacks_look(); return __real_sceGxmDisplayQueueAddEntry(a, b, c); }
 PLAIN static int taken(int r, int line, unsigned w, unsigned h, void *from) { if (r < 0) word("a texture that can't be", (uint32_t)line, w << 16 | h, (unsigned)r, from); return r; }
 PLAIN int __wrap_sceGxmTextureInitLinear(void *t, const void *p, unsigned f, unsigned w, unsigned h, unsigned m) { return taken(__real_sceGxmTextureInitLinear(t, p, f, w, h, m), 9, w, h, __builtin_return_address(0)); }
 PLAIN int __wrap_sceGxmTextureInitLinearStrided(void *t, const void *p, unsigned f, unsigned w, unsigned h, unsigned s) {
@@ -129,12 +130,14 @@ PLAIN int __wrap_sceKernelFreeMemBlock(int uid) {
 // ONE_IN of what's asked for, of LEAST bytes or more, isn't given. Whoever goes on as if it had been is written down above ----
 static volatile int short_on; static unsigned short_in, short_least, short_turn, short_no; static uint64_t short_at;
 extern uint64_t sceKernelGetProcessTimeWide(void);
+static void strict_main_stack(void);
 PLAIN void lv_strict_begin(const char *path) {
   FILE *f = fopen(path, "r"); unsigned s = 0;
   if (f && fscanf(f, "%u %u %u", &s, &short_in, &short_least) == 3 && short_in) { short_at = sceKernelGetProcessTimeWide() + s * 1000000ull; short_on = 1; }
   if (f) fclose(f);
   char m[100]; const int n = snprintf(m, sizeof m, "strict: at work%s\n", short_on ? ", and memory will be short" : "");
   lv_log_line(m, n);
+  strict_main_stack();
 }
 PLAIN static int fails(size_t n, int gpu) {
   (void)gpu;
@@ -144,11 +147,145 @@ PLAIN static int fails(size_t n, int gpu) {
   if (__atomic_add_fetch(&short_no, 1, __ATOMIC_RELAXED) % 64 == 1) { char m[80]; const int l = snprintf(m, sizeof m, "strict: not given so far: %u\n", short_no); lv_log_line(m, l); }
   return 1;
 }
-extern void *__real_malloc(size_t n), *__real_calloc(size_t a, size_t b), *__real_realloc(void *p, size_t n), *__real_memalign(size_t a, size_t n);
-PLAIN void *__wrap_malloc(size_t n) { return fails(n, 0) ? NULL : __real_malloc(n); }
-PLAIN void *__wrap_calloc(size_t a, size_t b) { return fails(a * b, 0) ? NULL : __real_calloc(a, b); }
-PLAIN void *__wrap_realloc(void *p, size_t n) { return n && fails(n, 0) ? NULL : __real_realloc(p, n); }
-PLAIN void *__wrap_memalign(size_t a, size_t n) { return fails(n, 0) ? NULL : __real_memalign(a, n); }
+// ---- memory after it's been given back, before it's been written, and past its end. A Vita's holds whatever was there; the emulator's
+// is often still nothing but zeros, or as it was. So what's asked for comes full of A5 (not from calloc), what's given back is
+// filled with DD and kept from being used again for a while (then looked at: somebody still wrote there), what's made larger always
+// moves, and behind each piece are bytes nobody may touch, looked at when it's given back ----
+extern void *__real_malloc(size_t n), *__real_calloc(size_t a, size_t b), *__real_realloc(void *p, size_t n), *__real_memalign(size_t a, size_t n), __real_free(void *p);
+extern size_t malloc_usable_size(void *p);
+enum { TAIL = 20, LONG = 256 * 1024, KEPT = 1024, KEPT_BYTES = 6 * 1024 * 1024, KEPT_LONG = 64 * 1024 };
+#define TAIL_WORD 0x7A11B0B5u
+typedef struct { uint32_t n, from, word; } Tail;
+static uint8_t mine[1 << 21]; // (a bit for every 16 bytes of 256 MB: which pieces are from here)
+static struct { uint8_t *p; uint32_t n, from; } kept[KEPT];
+static unsigned kept_at, kept_n; static uint32_t kept_bytes;
+static volatile int kept_held;
+PLAIN static int marked(const void *p, int to) { // (what it was; to: 1 and 0 set it)
+  const uint32_t k = (uint32_t)((uintptr_t)p >> 4) & ((1u << 24) - 1); const uint8_t b = (uint8_t)(1 << (k & 7));
+  return (to ? __atomic_fetch_or(&mine[k >> 3], b, __ATOMIC_RELAXED) : __atomic_fetch_and(&mine[k >> 3], (uint8_t)~b, __ATOMIC_RELAXED)) & b;
+}
+PLAIN static void *given(uint8_t *p, size_t n, int fresh, void *from) {
+  if (!p) return NULL;
+  const size_t u = malloc_usable_size(p);
+  if (u < n + sizeof(Tail)) return p; // (not as it's thought to be: left alone)
+  if (fresh) memset(p, 0xA5, n < LONG ? n : LONG);
+  memset(p + n, 0xFD, u - n - sizeof(Tail));
+  const Tail t = {(uint32_t)n, (uint32_t)(uintptr_t)from, TAIL_WORD ^ (uint32_t)n};
+  memcpy(p + u - sizeof t, &t, sizeof t);
+  marked(p, 1);
+  return p;
+}
+PLAIN static void past(const uint8_t *p, size_t u, Tail *t) { // (what's behind it: as it was left?)
+  memcpy(t, p + u - sizeof *t, sizeof *t);
+  int bad = t->word != (TAIL_WORD ^ t->n) || t->n > u;
+  for (size_t k = bad ? u : t->n; k < u - sizeof *t; k++) if (p[k] != 0xFD) { bad = 1; break; }
+  if (bad) word("memory written past its end (how long it was, who asked for it)", 20, t->n, t->from, (void *)(uintptr_t)(t->from ^ t->n));
+}
+PLAIN void __wrap_free(void *q) {
+  uint8_t *p = q;
+  if (!p) return;
+  if (!marked(p, 0)) { __real_free(p); return; } // (one of the C library's own)
+  const size_t u = malloc_usable_size(p);
+  Tail t;
+  past(p, u, &t);
+  memset(p, 0xDD, u < LONG ? u : LONG);
+  if (u > KEPT_LONG) { __real_free(p); return; }
+  uint8_t *out[8]; int n = 0;
+  while (__atomic_exchange_n(&kept_held, 1, __ATOMIC_ACQUIRE)) sceKernelDelayThread(20);
+  while (n < 8 && kept_n && (kept_n == KEPT || kept_bytes + u > KEPT_BYTES)) {
+    const unsigned k = (kept_at + KEPT - kept_n) % KEPT;
+    for (uint32_t b = 0; b < kept[k].n; b++) if (kept[k].p[b] != 0xDD) { word("memory written after it was given back (who gave it back, where in it)", 21, kept[k].from, b, (void *)(uintptr_t)kept[k].from); break; }
+    out[n++] = kept[k].p; kept_bytes -= kept[k].n; kept_n--;
+  }
+  if (kept_n < KEPT) { kept[kept_at].p = p; kept[kept_at].n = (uint32_t)u; kept[kept_at].from = (uint32_t)(uintptr_t)__builtin_return_address(0); kept_at = (kept_at + 1) % KEPT; kept_n++; kept_bytes += (uint32_t)u; p = NULL; }
+  __atomic_store_n(&kept_held, 0, __ATOMIC_RELEASE);
+  while (n) __real_free(out[--n]);
+  if (p) __real_free(p);
+}
+PLAIN void *__wrap_malloc(size_t n) { return fails(n, 0) ? NULL : given(__real_malloc(n + TAIL), n, 1, __builtin_return_address(0)); }
+PLAIN void *__wrap_calloc(size_t a, size_t b) {
+  if (fails(a * b, 0) || (b && a > 0x7fffffffu / b)) return NULL;
+  return given(__real_calloc(1, a * b + TAIL), a * b, 0, __builtin_return_address(0));
+}
+PLAIN void *__wrap_memalign(size_t a, size_t n) { return fails(n, 0) ? NULL : given(__real_memalign(a, n + TAIL), n, 1, __builtin_return_address(0)); }
+PLAIN void *__wrap_realloc(void *q, size_t n) {
+  if (!q) return __wrap_malloc(n);
+  if (n && fails(n, 0)) return NULL;
+  if (!marked(q, 1)) { marked(q, 0); return __real_realloc(q, n); }
+  if (!n) { __wrap_free(q); return NULL; }
+  Tail t;
+  past(q, malloc_usable_size(q), &t);
+  uint8_t *p = given(__real_malloc(n + TAIL), n, 1, __builtin_return_address(0));
+  if (!p) return NULL;
+  memcpy(p, q, n < t.n ? n : t.n);
+  __wrap_free(q);
+  return p;
+}
+
+// ---- how much of its stack each thread has used: a Vita stops where one runs out ----
+#include <pthread.h>
+#include <psp2/kernel/threadmgr.h>
+enum { STACKS = 96, FILL = 0x57ACF111 };
+typedef struct { uint32_t *base; uint32_t words, said; uintptr_t who; volatile int on; } Stack;
+static Stack stacks[STACKS];
+PLAIN static Stack *stack_mine(uintptr_t who) {
+  SceKernelThreadInfo i;
+  memset(&i, 0, sizeof i); i.size = sizeof i;
+  uint32_t here = 0;
+  if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &i) < 0) return NULL;
+  uint32_t *const lo = i.stack, *const to = (uint32_t *)(((uintptr_t)&here - 1024) & ~3u);
+  if (!lo || to <= lo || (uintptr_t)&here - (uintptr_t)lo > (uintptr_t)i.stackSize) return NULL;
+  for (uint32_t *p = lo; p < to; p++) *p = FILL;
+  for (int k = 0; k < STACKS; k++) {
+    int none = 0;
+    if (stacks[k].on || !__atomic_compare_exchange_n(&stacks[k].on, &none, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) continue;
+    stacks[k].base = lo; stacks[k].words = (uint32_t)i.stackSize / 4; stacks[k].said = 45; stacks[k].who = who;
+    __atomic_store_n(&stacks[k].on, 1, __ATOMIC_RELEASE);
+    return &stacks[k];
+  }
+  return NULL;
+}
+PLAIN static void stack_look(Stack *s) {
+  uint32_t k = 0;
+  while (k < s->words && s->base[k] == FILL) k++;
+  const uint32_t part = (s->words - k) * 100 / (s->words ? s->words : 1);
+  if (part < s->said + 5) return;
+  s->said = part;
+  char m[120];
+  const int n = snprintf(m, sizeof m, "strict: the thread %x has used %u of its stack's %u KB (%u %%)\n", (unsigned)s->who, (unsigned)((s->words - k) / 256), (unsigned)(s->words / 256), (unsigned)part);
+  lv_log_line(m, n);
+}
+PLAIN static void stacks_look(void) { // (one a frame; one that's ending waits until it's been looked at)
+  static int at;
+  Stack *s = &stacks[at = (at + 1) % STACKS];
+  int one = 1;
+  if (!__atomic_compare_exchange_n(&s->on, &one, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return;
+  stack_look(s);
+  __atomic_store_n(&s->on, 1, __ATOMIC_RELEASE);
+}
+PLAIN static void strict_main_stack(void) { stack_mine(1); }
+typedef struct { void *(*what)(void *); void *arg; } Begin;
+PLAIN static void *begun(void *u) {
+  const Begin b = *(Begin *)u;
+  __real_free(u);
+  Stack *s = stack_mine((uintptr_t)b.what);
+  void *const r = b.what(b.arg);
+  if (s) {
+    for (;;) { int one = 1; if (__atomic_compare_exchange_n(&s->on, &one, 3, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) break; sceKernelDelayThread(50); }
+    stack_look(s);
+    __atomic_store_n(&s->on, 0, __ATOMIC_RELEASE);
+  }
+  return r;
+}
+extern int __real_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*what)(void *), void *arg);
+PLAIN int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*what)(void *), void *arg) {
+  Begin *b = __real_malloc(sizeof *b);
+  if (!b) return __real_pthread_create(t, a, what, arg);
+  *b = (Begin){what, arg};
+  const int r = __real_pthread_create(t, a, begun, b);
+  if (r) __real_free(b);
+  return r;
+}
 #else
 typedef int lv_strict_none; // (a file with nothing in it isn't C)
 #endif
