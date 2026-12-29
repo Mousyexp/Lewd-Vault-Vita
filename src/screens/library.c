@@ -191,6 +191,10 @@ static int frow_draw(float y) {
   if (ring_x > -1 && lsheet == LS_NONE) focus_ring_box(ring_x, cy, ring_w, FROW_CH, 9);
   return 0;
 }
+// (nothing saved under the rows, Favorited and Continue: there's no card to come up from. Any arrow is into the first of them
+//  then, and below the last there's nothing. Such a page had rows no button got to)
+#define ARROWS (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)
+static int rows_alone(void) { return !nshown && !book_inside; }
 // its buttons (before the hero row's): 1 if it took them, 2 if one was opened
 static int frow_input(void) {
   if (!nfrow) { frow_on = 0; return 0; }
@@ -200,16 +204,16 @@ static int frow_input(void) {
   if (frow_sel >= FROW_N) frow_sel = FROW_N - 1;
   if (!frow_on) {
     int from_hero = nlhero && lhero_on, from_grid = !nlhero && sel >= 0 && sel < lgrid.n && lgrid.row[sel] == 0;
-    if ((in.pressed & SCE_CTRL_UP) && (from_hero || from_grid)) {
+    if (((in.pressed & SCE_CTRL_UP) && (from_hero || from_grid)) || (rows_alone() && !lhero_on && (in.pressed & ARROWS))) {
       frow_on = 1; lhero_on = 0; sfx(SFX_TICK);
-      in.pressed &= ~SCE_CTRL_UP;
+      in.pressed &= ~ARROWS;
       return 1;
     }
     return 0;
   }
   if (in.pressed & SCE_CTRL_RIGHT) { if (frow_sel < FROW_N - 1) { frow_sel++; sfx(SFX_TICK); } else sfx_bump(); }
   if (in.pressed & SCE_CTRL_LEFT) { if (frow_sel > 0) { frow_sel--; sfx(SFX_TICK); } else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_DOWN) { frow_on = 0; if (nlhero) lhero_on = 1; sfx(SFX_TICK); }
+  if (in.pressed & SCE_CTRL_DOWN) { if (nlhero || !rows_alone()) { frow_on = 0; if (nlhero) lhero_on = 1; sfx(SFX_TICK); } else sfx_bump(); }
   if (in.pressed & SCE_CTRL_CIRCLE) { frow_on = 0; sfx(SFX_BACK); }
   int open = (in.pressed & SCE_CTRL_CROSS) != 0, manage = (in.pressed & SCE_CTRL_TRIANGLE) != 0;
   in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP | SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_TRIANGLE);
@@ -233,6 +237,7 @@ static int lhero_input(void) {
   if (!nlhero) return 0;
   if (in.touching || in.back_on) lhero_on = 0; // (as the Favorited row's: touch, or the rear pad, takes over)
   if (!lhero_on) {
+    if (rows_alone() && !frow_on && (in.pressed & ARROWS)) { lhero_on = 1; sfx(SFX_TICK); in.pressed &= ~ARROWS; return 1; }
     // (↑ from the first row of the grid: into it)
     if ((in.pressed & SCE_CTRL_UP) && sel >= 0 && sel < lgrid.n && lgrid.row[sel] == 0) {
       lhero_on = 1; sfx(SFX_TICK);
@@ -247,7 +252,7 @@ static int lhero_input(void) {
   }
   if (in.pressed & SCE_CTRL_RIGHT) { if (lhero_sel < nlhero - 1) { lhero_sel++; sfx(SFX_TICK); } else sfx_bump(); }
   if (in.pressed & SCE_CTRL_LEFT) { if (lhero_sel > 0) { lhero_sel--; sfx(SFX_TICK); } else sfx_bump(); }
-  if (in.pressed & SCE_CTRL_DOWN) { lhero_on = 0; sfx(SFX_TICK); }
+  if (in.pressed & SCE_CTRL_DOWN) { if (rows_alone()) sfx_bump(); else { lhero_on = 0; sfx(SFX_TICK); } }
   if (in.pressed & SCE_CTRL_CIRCLE) { lhero_on = 0; sfx(SFX_BACK); }
   int open = (in.pressed & SCE_CTRL_CROSS) != 0;
   in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT | SCE_CTRL_DOWN | SCE_CTRL_UP | SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_TRIANGLE);

@@ -57,6 +57,27 @@ static unsigned dec_job_acc;
 static LvPixels dec_done_px;
 static volatile int dec_done_k = -1; static int dec_done_fail;
 static unsigned dec_done_acc;
+// The animated one: a sheet of 8 x 8 pictures, one for each of the screen's as she swings her arm up to her eye, made at the
+// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a moment (as long as the GIF she's
+// from has it), then all the way down, slowing, and straight up again.
+enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_W = 111, PEACE_H = 106, PEACE_WAY = 62, PEACE_UP = 52 };
+static int peace_now(void) { // (which of them now. She begins as her page comes)
+  static unsigned seen, from;
+  if (fresh(&seen)) from = now_at();
+  const int t = (int)((now_at() - from) % (PEACE_WAY * 2 + PEACE_UP));
+  const float u = t < PEACE_WAY ? (float)t / PEACE_WAY : t < PEACE_WAY + PEACE_UP ? 1 : (float)(PEACE_WAY * 2 + PEACE_UP - t) / PEACE_WAY;
+  return (int)((PEACE_N - 1) * u * u * (3 - 2 * u) + 0.5f);
+}
+// (stretched out, her arm goes on past the picture's left edge: it runs out softly there, not cut off. Up to the picture where it's
+//  all inside)
+static void peace_edge(LvPixels *px) {
+  enum { SOFT_W = 18, INSIDE = 27 };
+  for (int f = 0; f < INSIDE; f++) {
+    const int x0 = f % PEACE_ACROSS * (PEACE_W + 2) + 1, y0 = f / PEACE_ACROSS * (PEACE_H + 2) + 1, w = SOFT_W * (INSIDE - f < 6 ? INSIDE - f : 6) / 6;
+    if (x0 + PEACE_W > px->w || y0 + PEACE_H > px->h) return;
+    for (int y = 0; y < PEACE_H; y++) for (int x = 0; x < w; x++) { uint8_t *p = px->rgba + ((size_t)(y0 + y) * px->w + x0 + x) * 4; p[3] = (uint8_t)(p[3] * cv_soft((x + 0.5f) / w)); }
+  }
+}
 static void *dec_main(void *arg) {
   (void)arg;
   int k = dec_job_k; unsigned acc = dec_job_acc;
@@ -70,23 +91,12 @@ static void *dec_main(void *arg) {
   int fail = !b || lv_decode(b, n, lim, lim, &px) != 0 || !px.rgba;
   free(b);
   if (!fail) dec_tint(&px, acc);
+  if (!fail && k == DEC_PEACE) peace_edge(&px);
   pthread_mutex_lock(&dec_mx);
   dec_done_px = px; dec_done_k = k; dec_done_acc = acc; dec_done_fail = fail;
   pthread_mutex_unlock(&dec_mx);
   dec_busy = 0;
   return NULL;
-}
-// The animated one: a sheet of 8 x 8 pictures, one for each of the screen's as she swings her arm up to her eye, made at the
-// very size she's shown, so that she's drawn pixel for pixel (tools/make-girl.py). Up there for a while, then her arm goes
-// down as far as it looks right (PEACE_LOW: in the ones before, it's stretched out past the picture's edge), slows down,
-// and comes straight up again.
-enum { PEACE_ACROSS = 8, PEACE_N = 64, PEACE_W = 111, PEACE_H = 106, PEACE_LOW = 28, PEACE_WAY = 42, PEACE_UP = 96 };
-static int peace_now(void) { // (which of them now. She begins as her page comes)
-  static unsigned seen, from;
-  if (fresh(&seen)) from = now_at();
-  const int t = (int)((now_at() - from) % (PEACE_WAY * 2 + PEACE_UP));
-  const float u = t < PEACE_WAY ? (float)t / PEACE_WAY : t < PEACE_WAY + PEACE_UP ? 1 : (float)(PEACE_WAY * 2 + PEACE_UP - t) / PEACE_WAY;
-  return PEACE_LOW + (int)((PEACE_N - 1 - PEACE_LOW) * u * u * (3 - 2 * u) + 0.5f);
 }
 static vita2d_texture *dec_get(int k) {
   if (k < 0 || k >= DEC_N || dec_failed[k]) return NULL;
