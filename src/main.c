@@ -511,7 +511,7 @@ int main(void) {
     }
     // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
     if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || (drive.state == DRV_SYNCING && !drive.quiet) || drive.state == DRV_CODE || wf_run ||
-        lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
+        (wv_loading && debrid_wait.stage) || lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
       // (once a second: the dimming and sleep timers are minutes long, a call every frame is wasted)
       static unsigned tick_at;
       if (frame_no - tick_at >= 60) { tick_at = frame_no; sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT); }

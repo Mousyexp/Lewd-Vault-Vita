@@ -24,9 +24,12 @@ int lv_debrid_ready(LvHttp *h, const char *key, const char (*hash)[41], int n, s
 // The address of the video a BK_DEBRID post's page stands for ("...view/<n>#<hash>/<episode>/<name>"). 0; -1: why in *err
 // (the service may still be fetching it); -2: it's not to be shown.
 // w (may be NULL): how long to wait for a torrent the service hasn't got yet, in seconds (it's given up sooner when it gets no
-// further for STILL s); and, for the screen, that it's being fetched and how much of it is there
+// further for STILL s, unless somebody's looking on: patient; then an answer that didn't come is asked for again too)
 // only: just what it has ready is wanted. It isn't waited for otherwise, nor left in the account
-typedef struct { int most; volatile int fetching, percent; int only; } LvDebridWait;
+// And, for the screen, how far it is: 0, or one of DW_...; percent there; and what's -1 where nobody says: kbs KB a second,
+// seeds how many share it, left seconds till it's all there. still: seconds it has got no further, lost: it can't be asked just now
+enum { DW_ASK = 1, DW_FIND, DW_QUEUE, DW_FETCH, DW_MOVE, DW_OPEN }; // (asked for; who shares it is looked for; others are before it; on its way; put in its place; there)
+typedef struct { int most, only, patient; volatile int stage, percent, kbs, seeds, left, still, lost; } LvDebridWait;
 int lv_debrid_link(LvHttp *h, const char *key, const char *page, char *url, size_t cap, LvDebridWait *w, volatile int *cancel, const char **err);
 // Of a torrent's files, the one with that episode (0: not said which), or -1. Extras aren't taken
 int lv_debrid_pick(const char *const *name, const double *size, int n, int ep);

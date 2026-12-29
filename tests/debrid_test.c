@@ -9,11 +9,16 @@ static const char TB[] = "01234567-89ab-cdef-0123-456789abcdef", RD[] = "ABCDEFG
 static const char *const KEYS[5] = {TB, RD, AD, PM, DL};
 
 // ---------- the services ----------
-static struct { int ready, badkey, deny, adds, picks, polls, gone, chosen, junk, stuck, st, outs, bare; const char *file2, *says; } sv; // (says, st: that to whatever's asked)
+static struct { int ready, badkey, deny, adds, picks, polls, gone, chosen, junk, stuck, st, outs, bare, lost, lost_st, more, late; const char *file2, *says; } sv; // (says, st: that to whatever's asked)
 static char why[LV_WHY];
 char *lv_http_why(LvHttp *h) { (void)h; return why; }
-static int naps;
-int usleep(useconds_t us) { (void)us; naps++; return 0; }
+static int naps, stages, kbs, seeds, left, quickest;
+static LvDebridWait *waits; // (NULL: as a preview or a list would ask)
+int usleep(useconds_t us) {
+  (void)us; naps++;
+  if (waits) { stages |= 1 << waits->stage; if (waits->kbs > kbs) kbs = waits->kbs; if (waits->seeds > seeds) seeds = waits->seeds; if (waits->left >= 0) { left = waits->left; if (left < quickest) quickest = left; } if (waits->lost) stages |= 1 << 20; }
+  return 0;
+}
 int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size_t *n, size_t max, volatile int *cancel, const char **err) {
   (void)h; (void)max; (void)cancel; (void)err;
   char a[1500] = ""; int st = 200;
@@ -23,6 +28,8 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
   CHECK(open_ || (tag && !strchr(tag + 1, ':')), "how the key's kept was sent along: %s", tag ? tag : "");
   CHECK(rq && (open_ ? !rq->headers : rq->headers && !strncmp(rq->headers[0], "Authorization: Bearer ", 22)), open_ ? "a key sent to %s" : "no key sent to %s", url);
   const char *f2 = sv.file2 ? sv.file2 : "Copper Sky - 02.mkv";
+  // (answers that don't come, or say it's got too much to do: `lost` of them once it has been looked at five times)
+  if (sv.lost > 0 && sv.polls >= 5) { sv.lost--; *n = 0; *out = NULL; if (sv.lost_st < 0) *err = "No answer"; return sv.lost_st; }
   if (sv.says) { st = sv.st; snprintf(a, sizeof a, "%s", sv.says); }
   else if (sv.badkey) {
     st = strstr(url, "premiumize") ? 200 : 401;
@@ -36,7 +43,8 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
     else if (sv.deny) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"detail\":\"Too many active torrents\",\"data\":null}"); } else snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"torrent_id\":77}}"); }
   else if (strstr(url, "/mylist?id=77")) { sv.polls++; const int r = sv.polls >= sv.ready;
     char part[12]; snprintf(part, sizeof part, "%.2f", sv.stuck || sv.polls > 42 ? 0.42 : sv.polls / 100.0);
-    snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"id\":77,\"progress\":%s,\"download_finished\":%s,\"files\":%s", r ? "1" : part, r ? "true" : "false", r ? "" : "null}}");
+    snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"id\":77,\"progress\":%s,\"download_finished\":%s,%s\"files\":%s", r ? "1" : part, r ? "true" : "false",
+      !sv.more ? "" : r ? sv.polls < sv.ready + 3 ? "\"download_present\":false," : "\"download_present\":true,\"download_state\":\"cached\"," : sv.polls < 4 ? "\"download_state\":\"metaDL\",\"seeds\":0,\"eta\":0," : "\"download_state\":\"downloading\",\"seeds\":12,\"download_speed\":5200000,\"eta\":95,", r ? "" : "null}}");
     if (r) snprintf(a + strlen(a), sizeof a - strlen(a), "[{\"id\":0,\"name\":\"x/readme.txt\",\"size\":10},{\"id\":3,\"name\":\"x/Copper Sky - 01.mkv\",\"size\":500000000},{\"id\":4,\"name\":\"x/%s\",\"size\":400000000}]}}", f2); }
   else if (strstr(url, "/requestdl?")) { CHECK(strstr(url, TB) && strstr(url, "torrent_id=77&file_id=4"), "asked: %s", url); snprintf(a, sizeof a, "{\"success\":true,\"data\":\"https:\\/\\/store.example\\/f.mkv?t=1\"}"); }
   // AllDebrid: a torrent put in, how far it is, its files in their folders, the link made into an address
@@ -77,14 +85,13 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
     if (sv.gone) { sv.gone = 0; st = 404; snprintf(a, sizeof a, "{\"error\":\"unknown_ressource\"}"); }
     else { sv.polls++; const int r = sv.polls >= sv.ready;
       snprintf(a, sizeof a, "{\"id\":\"T1\",\"status\":\"%s\",\"progress\":%d,\"files\":[{\"id\":1,\"path\":\"/x/Copper Sky - 01.mkv\",\"bytes\":5},{\"id\":2,\"path\":\"/x/%s\",\"bytes\":4}],\"links\":[%s]}",
-               !sv.chosen ? "waiting_files_selection" : r ? "downloaded" : "downloading", r ? 100 : sv.stuck || sv.polls > 42 ? 42 : sv.polls, f2, sv.chosen && r ? "\"https://real-debrid.com/d/ABC\"" : ""); } }
+               !sv.chosen ? "waiting_files_selection" : r ? "downloaded" : sv.more && sv.polls < 4 ? "magnet_conversion" : sv.more && sv.polls > sv.ready - 3 ? "uploading" : "downloading\",\"speed\":2500000,\"seeders\":\"x\",\"x\":\"", r ? 100 : sv.stuck || sv.polls > 42 ? 42 : sv.polls, f2, sv.chosen && r ? "\"https://real-debrid.com/d/ABC\"" : ""); } }
   else if (strstr(url, "/selectFiles/")) { sv.picks++; sv.chosen = 1; CHECK(!strcmp(body, "files=2"), "chosen: %s", body); st = 204; }
   else if (strstr(url, "/unrestrict/link")) { CHECK(!strcmp(body, "link=https%3A%2F%2Freal-debrid.com%2Fd%2FABC"), "body: %s", body); snprintf(a, sizeof a, "{\"download\":\"https://store.example/f.mkv\"}"); }
   else CHECK(0, "asked: %s", url);
   *n = strlen(a); *out = (uint8_t *)strdup(a);
   return st;
 }
-static LvDebridWait *waits; // (NULL: as a preview or a list would ask)
 static int link_of(const char *key, int ep, char *url, const char **err) {
   char page[200]; *err = NULL;
   snprintf(page, sizeof page, "https://sukebei.nyaa.si/view/12#" H "/%d/Copper-Sky-episode-%d", ep, ep);
@@ -217,13 +224,38 @@ int main(void) {
     memset(&sv, 0, sizeof sv); sv.chosen = 1; sv.ready = 40; naps = 0;
     CHECK(link_of(key, 8, url, &err) == -1 && strstr(err, "isn't in"), "%d", k); // (its files are known only then)
     sv.polls = 0; sv.chosen = 1; sv.file2 = "Copper Sky - 08.mkv"; naps = 0;
-    CHECK(link_of(key, 8, url, &err) == 0 && !w.fetching && w.percent == 39 && naps > 850 && naps < 1200, "%d: %s, %d %%, %d naps", k, err ? err : "", w.percent, naps);
+    CHECK(link_of(key, 8, url, &err) == 0 && w.stage == DW_OPEN && w.percent == 100 && naps > 850 && naps < 1200, "%d: %s, %d %%, %d naps", k, err ? err : "", w.percent, naps);
     sv.polls = 0; sv.ready = 9999; sv.chosen = sv.stuck = 1; naps = 0;
     CHECK(link_of(key, 8, url, &err) == -1 && strstr(err, "(42 %)") && naps >= 600 && naps < 700, "%d: no further: %d naps, %s", k, naps, err ? err : "");
     w.most = 20; sv.stuck = 0; sv.polls = 0; naps = 0;
     CHECK(link_of(key, 8, url, &err) == -1 && naps >= 200 && naps < 240, "%d: enough: %d naps", k, naps);
     volatile int stop = 1; naps = 0;
-    CHECK(lv_debrid_link(NULL, key, "https://x/view/1#" H "/8/a", url, sizeof url, &w, &stop, &err) == -1 && !naps && !w.fetching, "%d: left", k);
+    CHECK(lv_debrid_link(NULL, key, "https://x/view/1#" H "/8/a", url, sizeof url, &w, &stop, &err) == -1 && !naps && !w.stage, "%d: left", k);
+    waits = NULL;
+  }
+  // somebody's looking on: it's waited for though it stands still, and through answers that don't come; how far it is is said all along
+  for (int k = 0; k < 5; k++) {
+    const char *key = KEYS[k];
+    LvDebridWait w = {.most = 1800, .patient = 1}; waits = &w;
+#define AFRESH(rd, m) (memset(&sv, 0, sizeof sv), memset(had, 0, sizeof had), sv.chosen = 1, sv.ready = (rd), sv.more = (m), naps = stages = left = 0, kbs = seeds = -1, quickest = 1 << 30)
+    AFRESH(130, 0); // (42 of it there, then nothing for minutes)
+    CHECK(link_of(key, 2, url, &err) == 0 && naps > 2500, "%d: it stood still for a while: %d naps, %s", k, naps, err ? err : "");
+    CHECK(w.stage == DW_OPEN && (stages & 1 << DW_FETCH) && left > 60, "%d: stages %x, %d s left", k, stages, left);
+    for (int m = 0; m < 3; m++) {
+      AFRESH(40, 0); sv.lost = m == 2 ? 11 : 8; sv.lost_st = m ? m == 1 ? 503 : 429 : -1;
+      CHECK(link_of(key, 2, url, &err) == 0 && (stages & 1 << 20) && !w.lost && w.stage == DW_OPEN, "%d: %d for a while: %s, stages %x", k, sv.lost_st, err ? err : "", stages);
+    }
+    AFRESH(40, 0); sv.lost = 100; sv.lost_st = 500;
+    CHECK(link_of(key, 2, url, &err) == -1 && !w.stage && naps < 800, "%d: it isn't working at all: %d naps", k, naps);
+    AFRESH(9999, 0); sv.stuck = 1; w.most = 200;
+    CHECK(link_of(key, 2, url, &err) == -1 && naps >= 2000 && naps < 2100 && strstr(err, "Try again in a while"), "%d: enough: %d naps, %s", k, naps, err ? err : "");
+    w.most = 1800;
+    if (k < 2) {
+      AFRESH(40, 1);
+      CHECK(link_of(key, 2, url, &err) == 0 && (stages & 0x7e) == (1 << DW_FIND | 1 << DW_FETCH | 1 << DW_MOVE), "%d: %s, stages %x", k, err ? err : "", stages);
+      if (!k) CHECK(kbs == 5200 && seeds == 12 && left == 95 && sv.polls == 43, "TorBox: %d KB/s, %d seeds, %d s, %d polls", kbs, seeds, left, sv.polls);
+      else CHECK(kbs == 2500 && seeds == -1 && quickest < 200, "Real-Debrid: %d KB/s, %d seeds, %d s", kbs, seeds, quickest);
+    }
     waits = NULL;
   }
   // what went wrong, in words

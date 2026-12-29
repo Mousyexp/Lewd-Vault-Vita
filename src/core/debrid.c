@@ -170,18 +170,43 @@ static int coming(LvHttp *h, int svc, int percent, const char **err) {
   snprintf(l, sizeof l, "is fetching it (%d %%). Try again in a while", percent);
   return failed(h, err, "%s %s", lv_debrid_name(svc), l);
 }
+// What a service says of one it's fetching (part: percent, as finely as it has it; the others -1: it doesn't say)
+typedef struct { int stage, seeds; double part, bytes, left; } Far;
+#define FAR(s, p) (Far){.stage = (s), .part = (p), .seeds = -1, .bytes = -1, .left = -1}
+static double says(const Json *j, int at, const char *name) { const int k = json_get(j, at, name); return k >= 0 && j->t[k].type == J_NUM ? json_gn(j, at, name) : -1; }
 // (it isn't there yet, for the t-th time: a moment's rest, or 0: enough of that. few: the times it's asked when nobody waits for it)
-typedef struct { int part, since, all; } Wait;
-static int rest(LvDebridWait *w, Wait *t, int nth, int few, int percent, volatile int *cancel) {
-  const int part = percent < 0 ? 0 : percent > 100 ? 100 : percent, secs = nth < 8 ? 1 : 3;
-  if (part > t->part) t->since = 0;
-  if (part > t->part || !nth) t->part = part;
-  if (!w || w->only) { if (nth >= few) return 0; }
-  else { w->percent = part; w->fetching = 1; if (t->all >= w->most || t->since >= STILL) return 0; }
+typedef struct { int part, since, all, lost; double fine, from; int from_at; } Wait;
+static int doze(Wait *t, int secs, volatile int *cancel) {
   for (int k = 0; k < secs; k++) if (!nap(cancel)) return 0;
   t->all += secs; t->since += secs;
   return 1;
 }
+static int rest(LvDebridWait *w, Wait *t, int nth, int few, Far f, volatile int *cancel) {
+  const double fine = f.part > 0 ? f.part < 100 ? f.part : 100 : 0; // (not a number is none)
+  const int part = (int)fine;
+  if (fine > t->fine + 0.005) t->since = 0; // (a big one goes on for minutes before a whole percent is there)
+  if (fine > t->fine || !nth) { t->part = part; t->fine = fine; }
+  t->lost = 0;
+  if (!w || w->only) { if (nth >= few) return 0; }
+  else {
+    // (how long still: as it says, or as fast as it has gone since it was looked at)
+    if (!nth || fine < t->from) { t->from = fine; t->from_at = t->all; }
+    const int went = t->all - t->from_at;
+    if (!(f.left >= 0) && went >= 6 && fine > t->from + 0.3) f.left = (100 - fine) * went / (fine - t->from);
+    w->percent = part; w->kbs = f.bytes >= 0 && f.bytes < 1e12 ? (int)(f.bytes / 1000) : -1; w->seeds = f.seeds;
+    w->left = f.stage == DW_FETCH && f.left >= 0 && f.left < 86400 && fine > 0 ? (int)f.left : -1;
+    w->still = t->since; w->lost = 0; w->stage = f.stage;
+    if (t->all >= w->most || (!w->patient && t->since >= STILL)) return 0;
+  }
+  return doze(t, nth < 8 || fine >= 80 || f.stage == DW_MOVE ? 1 : 3, cancel); // (as good as there: asked each second, it plays at once then)
+}
+// It couldn't be asked just now (the Wi-Fi went, the Vita slept, the service had too much to do): asked again. 0: that's an answer, or enough
+static int again(LvDebridWait *w, Wait *t, int st, volatile int *cancel) {
+  if (!w || w->only || !w->patient || (st >= 0 && st < 500 && st != 429) || (cancel && *cancel) || t->all >= w->most || (st > 0 && ++t->lost > 12)) return 0;
+  w->lost = 1;
+  return doze(t, 3, cancel);
+}
+static void opens(LvDebridWait *w) { if (w) { w->percent = 100; w->still = w->lost = 0; w->left = -1; w->stage = DW_OPEN; } } // (it's there: its address is asked for)
 // (of the files in the list at `list`, that with the episode: where it is in j. -1: none; -2: not to be shown. in: what a folder's own list is called)
 typedef struct { char (*nm)[300]; const char *np[FILES]; double sz[FILES]; int at[FILES], n; } Listed;
 static void listed(Listed *f, const Json *j, int list, const char *nkey, const char *skey, const char *in, int deep) {
@@ -233,9 +258,16 @@ static int from_torbox(LvHttp *h, const char *key, const char *hash, int ep, cha
     snprintf(u, sizeof u, LV_TORBOX "/mylist?id=%ld&bypass_cache=true", id);
     st = ask(h, key, u, NULL, NULL, &j, &b, cancel, err);
     const int d = j.t ? json_get(&j, 0, "data") : -1;
-    if (st != 200 || d < 0) { r = refused(h, DB_TORBOX, st, &j, err); done(&j, &b); return r; }
-    const int there = json_get(&j, d, "download_finished"), files = json_get(&j, d, "files"), part = (int)(json_gn(&j, d, "progress") * 100);
-    if (there >= 0 && j.t[there].type == J_TRUE && files >= 0 && j.t[files].type == J_ARR && j.t[files].size) {
+    if (st != 200 || d < 0) { r = refused(h, DB_TORBOX, st, &j, err); done(&j, &b); if (again(w, &wait, st, cancel)) continue; return r; }
+    // (finished: by itself; present: where it can be had from. A moment lies between the two)
+    const int fin = json_get(&j, d, "download_finished"), at = json_get(&j, d, "download_present"), files = json_get(&j, d, "files");
+    const int whole = fin >= 0 && j.t[fin].type == J_TRUE, there = whole && (at < 0 || j.t[at].type != J_FALSE);
+    char state[40];
+    json_gs(&j, d, "download_state", state, sizeof state);
+    Far far = FAR(whole ? DW_MOVE : !strncmp(state, "meta", 4) ? DW_FIND : strstr(state, "queued") ? DW_QUEUE : DW_FETCH, json_gn(&j, d, "progress") * 100);
+    far.seeds = (int)says(&j, d, "seeds"); far.bytes = says(&j, d, "download_speed"); far.left = says(&j, d, "eta");
+    if (!(far.left > 0)) far.left = -1;
+    if (there && files >= 0 && j.t[files].type == J_ARR && j.t[files].size) {
       r = choose(&j, files, "name", "size", NULL, ep);
       if (r >= 0) file = (long)json_gn(&j, r, "id");
       done(&j, &b);
@@ -243,10 +275,11 @@ static int from_torbox(LvHttp *h, const char *key, const char *hash, int ep, cha
       break;
     }
     done(&j, &b);
-    if (!rest(w, &wait, t, 5, part, cancel)) return only ? unready(h, DB_TORBOX, err) : coming(h, DB_TORBOX, wait.part, err);
+    if (!rest(w, &wait, t, 5, far, cancel)) return only ? unready(h, DB_TORBOX, err) : coming(h, DB_TORBOX, wait.part, err);
   }
+  opens(w);
   snprintf(u, sizeof u, LV_TORBOX "/requestdl?token=%s&torrent_id=%ld&file_id=%ld", bare(key), id, file);
-  st = ask(h, key, u, NULL, NULL, &j, &b, cancel, err);
+  while ((st = ask(h, key, u, NULL, NULL, &j, &b, cancel, err)) != 200 && again(w, &wait, st, cancel)) done(&j, &b);
   if (st == 200 && j.t) json_gs(&j, 0, "data", url, cap);
   const int ok = st == 200 && !strncmp(url, "http", 4), r = ok ? 0 : refused(h, DB_TORBOX, st, &j, err);
   if (!ok) url[0] = 0;
@@ -297,9 +330,10 @@ static int from_real(LvHttp *h, const char *key, const char *hash, int ep, char 
     snprintf(u, sizeof u, LV_REALDEBRID "/torrents/info/%s", id);
     st = ask(h, key, u, NULL, NULL, &j, &b, cancel, err);
     if (st == 404 && !t) { done(&j, &b); id[0] = 0; continue; } // (deleted from the account since)
-    if (st != 200 || !j.t) { const int r = refused(h, DB_REAL, st, &j, err); done(&j, &b); return r; }
+    if (st != 200 || !j.t) { const int r = refused(h, DB_REAL, st, &j, err); done(&j, &b); if (again(w, &wait, st, cancel)) continue; return r; }
     json_gs(&j, 0, "status", state, sizeof state);
-    const int part = (int)json_gn(&j, 0, "progress");
+    Far far = FAR(!strcmp(state, "magnet_conversion") ? DW_FIND : !strcmp(state, "queued") ? DW_QUEUE : !strcmp(state, "compressing") || !strcmp(state, "uploading") ? DW_MOVE : DW_FETCH, json_gn(&j, 0, "progress"));
+    far.seeds = (int)says(&j, 0, "seeders"); far.bytes = says(&j, 0, "speed");
     if (!strcmp(state, "waiting_files_selection") && !chosen) {
       const int r = choose(&j, json_get(&j, 0, "files"), "path", "bytes", NULL, ep);
       const long file = r >= 0 ? (long)json_gn(&j, r, "id") : -1;
@@ -319,7 +353,7 @@ static int from_real(LvHttp *h, const char *key, const char *hash, int ep, char 
     done(&j, &b);
     if (link[0]) break;
     if (bad) return failed(h, err, "%s can't get this torrent%s", lv_debrid_name(DB_REAL), "");
-    if (!rest(w, &wait, t, 7, part, cancel)) {
+    if (!rest(w, &wait, t, 7, far, cancel)) {
       if (!w || !w->only) return coming(h, DB_REAL, wait.part, err);
       snprintf(u, sizeof u, LV_REALDEBRID "/torrents/delete/%s", id);
       if (!cancel || !*cancel) take_out(h, key, u, "DELETE", NULL, cancel);
@@ -327,9 +361,10 @@ static int from_real(LvHttp *h, const char *key, const char *hash, int ep, char 
       return unready(h, DB_REAL, err);
     }
   }
+  opens(w);
   form("link", link, body, sizeof body);
   const LvReq rq = {.body = body, .body_len = strlen(body)};
-  st = ask(h, key, LV_REALDEBRID "/unrestrict/link", &rq, FORM, &j, &b, cancel, err);
+  while ((st = ask(h, key, LV_REALDEBRID "/unrestrict/link", &rq, FORM, &j, &b, cancel, err)) != 200 && again(w, &wait, st, cancel)) done(&j, &b);
   if (st == 200 && j.t) json_gs(&j, 0, "download", url, cap);
   const int ok = st == 200 && !strncmp(url, "http", 4), r = ok ? 0 : refused(h, DB_REAL, st, &j, err);
   if (!ok) url[0] = 0;
@@ -362,22 +397,24 @@ static int from_all(LvHttp *h, const char *key, const char *hash, int ep, char *
   for (int t = 0; !ready; t++) {
     st = ask(h, key, LV_ALLDEBRID "/v4.1/magnet/status", &rq, FORM, &j, &b, cancel, err);
     at = j.t ? first_of(&j, json_get(&j, json_get(&j, 0, "data"), "magnets")) : -1;
-    if (st != 200 || at < 0 || json_get(&j, at, "statusCode") < 0) { const int r = refused(h, DB_ALL, st, &j, err); done(&j, &b); return r; }
-    const int code = (int)json_gn(&j, at, "statusCode");
+    if (st != 200 || at < 0 || json_get(&j, at, "statusCode") < 0) { const int r = refused(h, DB_ALL, st, &j, err); done(&j, &b); if (again(w, &wait, st, cancel)) continue; return r; }
+    const int code = (int)json_gn(&j, at, "statusCode"); // (0 before its turn; 1 on its way; 2, 3 put in its place; 4 there)
     const double all = json_gn(&j, at, "size");
-    const int part = all > 0 ? (int)(json_gn(&j, at, "downloaded") * 100 / all) : 0;
+    Far far = FAR(code == 0 ? DW_QUEUE : code == 1 ? DW_FETCH : DW_MOVE, all > 0 ? json_gn(&j, at, "downloaded") * 100 / all : 0);
+    far.seeds = (int)says(&j, at, "seeders"); far.bytes = says(&j, at, "downloadSpeed");
     done(&j, &b);
     if (code == 4) break;
     if (code > 4) return failed(h, err, "%s can't get this torrent%s", lv_debrid_name(DB_ALL), "");
-    if (!rest(w, &wait, t, 5, part, cancel)) {
+    if (!rest(w, &wait, t, 5, far, cancel)) {
       if (!w || !w->only) return coming(h, DB_ALL, wait.part, err);
       if (!cancel || !*cancel) take_out(h, key, LV_ALLDEBRID "/v4/magnet/delete", NULL, m, cancel);
       return unready(h, DB_ALL, err);
     }
   }
+  opens(w);
   snprintf(body, sizeof body, "id%%5B%%5D=%.0f", id);
   rq = (LvReq){.body = body, .body_len = strlen(body)};
-  st = ask(h, key, LV_ALLDEBRID "/v4/magnet/files", &rq, FORM, &j, &b, cancel, err);
+  while ((st = ask(h, key, LV_ALLDEBRID "/v4/magnet/files", &rq, FORM, &j, &b, cancel, err)) != 200 && again(w, &wait, st, cancel)) done(&j, &b);
   at = j.t ? first_of(&j, json_get(&j, json_get(&j, 0, "data"), "magnets")) : -1;
   const int files = at >= 0 ? json_get(&j, at, "files") : -1;
   if (st != 200 || files < 0) { const int r = refused(h, DB_ALL, st, &j, err); done(&j, &b); return r; }
@@ -387,7 +424,7 @@ static int from_all(LvHttp *h, const char *key, const char *hash, int ep, char *
   if (f < 0) return not_in(h, f, err);
   form("link", u, body, sizeof body);
   rq.body_len = strlen(body);
-  st = ask(h, key, LV_ALLDEBRID "/v4/link/unlock", &rq, FORM, &j, &b, cancel, err);
+  while ((st = ask(h, key, LV_ALLDEBRID "/v4/link/unlock", &rq, FORM, &j, &b, cancel, err)) != 200 && again(w, &wait, st, cancel)) done(&j, &b);
   if (j.t) json_gs(&j, json_get(&j, 0, "data"), "link", u, sizeof u); else u[0] = 0;
   return got(h, DB_ALL, st, &j, &b, u, url, cap, err);
 }
@@ -409,10 +446,17 @@ static int from_premium(LvHttp *h, const char *key, const char *hash, int ep, ch
       json_gs(&j, f, "link", u, sizeof u);
       return got(h, DB_PREMIUM, st, &j, &b, u, url, cap, err);
     }
-    if (st != 200 || !j.t || which(DB_PREMIUM, st, &j, l, sizeof l) >= 0 || over) { const int r = refused(h, DB_PREMIUM, st, &j, err); done(&j, &b); return r; }
+    if (st != 200 || !j.t || which(DB_PREMIUM, st, &j, l, sizeof l) >= 0 || over) {
+      const int r = refused(h, DB_PREMIUM, st, &j, err);
+      done(&j, &b);
+      if (again(w, &wait, st, cancel)) continue;
+      // (finished a moment ago, and not to be had yet)
+      if (over && st == 200 && w && w->patient && ++wait.lost <= 8 && doze(&wait, 2, cancel)) continue;
+      return r;
+    }
     done(&j, &b);
     if (w && w->only) return unready(h, DB_PREMIUM, err);
-    for (int part = 0; !over; t++) {
+    for (; !over; t++) {
       if (!id[0]) {
         st = ask(h, key, LV_PREMIUMIZE "/transfer/create", &rq, FORM, &j, &b, cancel, err);
         if (j.t) json_gs(&j, 0, "id", id, sizeof id);
@@ -422,17 +466,18 @@ static int from_premium(LvHttp *h, const char *key, const char *hash, int ep, ch
       }
       st = ask(h, key, LV_PREMIUMIZE "/transfer/list", NULL, NULL, &j, &b, cancel, err);
       const int all = st == 200 && j.t ? json_get(&j, 0, "transfers") : -1;
-      if (all < 0) { const int r = refused(h, DB_PREMIUM, st, &j, err); done(&j, &b); return r; }
+      if (all < 0) { const int r = refused(h, DB_PREMIUM, st, &j, err); done(&j, &b); if (again(w, &wait, st, cancel)) continue; return r; }
       int at = -1;
       for (int k = json_at(&j, all, 0); k >= 0 && at < 0; k = json_next(&j, all, k)) if (!strcmp(json_gs(&j, k, "id", l, sizeof l), id)) at = k;
       if (at < 0 && !t) { done(&j, &b); id[0] = 0; continue; } // (cleared from the account since)
       snprintf(state, sizeof state, "%s", at >= 0 ? json_gs(&j, at, "status", l, sizeof l) : "finished");
-      part = at >= 0 ? (int)(json_gn(&j, at, "progress") * 100) : 100;
+      // (it says how fast and how long in a sentence only: worked out here, rest)
+      const Far far = FAR(!strcmp(state, "queued") ? DW_QUEUE : !strcmp(state, "waiting") ? DW_FIND : DW_FETCH, at >= 0 ? json_gn(&j, at, "progress") * 100 : 100);
       done(&j, &b);
       over = !strcmp(state, "finished") || !strcmp(state, "seeding");
       if (over) break;
       if (!strcmp(state, "error")) { had_keep(hash, -1, ""); return failed(h, err, "%s can't get this torrent%s", lv_debrid_name(DB_PREMIUM), ""); }
-      if (!rest(w, &wait, t, 5, part, cancel)) return coming(h, DB_PREMIUM, wait.part, err);
+      if (!rest(w, &wait, t, 5, far, cancel)) return coming(h, DB_PREMIUM, wait.part, err);
     }
   }
 }
@@ -468,15 +513,18 @@ static int from_link(LvHttp *h, const char *key, const char *hash, int ep, char 
     st = ask(h, key, u, NULL, NULL, &j, &b, cancel, err);
     const int at = st == 200 && j.t ? first_of(&j, json_get(&j, 0, "value")) : -1;
     if (st == 200 && at < 0 && !t) { done(&j, &b); id[0] = 0; continue; } // (deleted from the account since)
-    if (at < 0) { const int r = refused(h, DB_LINK, st, &j, err); done(&j, &b); return r; }
-    const int files = json_get(&j, at, "files"), part = (int)json_gn(&j, at, "downloadPercent");
+    if (at < 0) { const int r = refused(h, DB_LINK, st, &j, err); done(&j, &b); if (again(w, &wait, st, cancel)) continue; return r; }
+    const int files = json_get(&j, at, "files");
+    const double part = json_gn(&j, at, "downloadPercent");
+    Far far = FAR(part >= 100 ? DW_MOVE : DW_FETCH, part);
+    far.seeds = (int)says(&j, at, "peersConnected"); far.bytes = says(&j, at, "downloadSpeed");
     if (files >= 0 && j.t[files].type == J_ARR && j.t[files].size) {
       const int f = choose(&j, files, "name", "size", NULL, ep);
       if (f < 0) { done(&j, &b); return not_in(h, f, err); }
       if ((part >= 100 || json_gn(&j, f, "downloadPercent") >= 100) && json_gs(&j, f, "downloadUrl", u, sizeof u)[0]) return got(h, DB_LINK, st, &j, &b, u, url, cap, err);
     }
     done(&j, &b);
-    if (!rest(w, &wait, t, 5, part, cancel)) {
+    if (!rest(w, &wait, t, 5, far, cancel)) {
       if (!only) return coming(h, DB_LINK, wait.part, err);
       snprintf(u, sizeof u, LV_DEBRIDLINK "/seedbox/%s/remove", id);
       if (!cancel || !*cancel) take_out(h, key, u, "DELETE", NULL, cancel);
@@ -494,8 +542,9 @@ int lv_debrid_link(LvHttp *h, const char *key, const char *page, char *url, size
   memcpy(hash, f + 1, 40); hash[40] = 0;
   const int svc = lv_debrid_svc(key);
   if (svc == DB_NONE) { *err = key[0] ? "That Debrid key isn't one: enter it again" : "Needs your Debrid account's API key"; return -1; }
+  if (w) { w->percent = w->still = w->lost = 0; w->kbs = w->seeds = w->left = -1; w->stage = DW_ASK; }
   const int r = FROM[svc](h, key, hash, atoi(f + 42), url, cap, w, cancel, err);
-  if (w) w->fetching = 0;
+  if (!r) opens(w); else if (w) w->stage = 0; // (there: the screen says so till it plays)
   return r;
 }
 

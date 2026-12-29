@@ -816,7 +816,7 @@ static long long room_ux0(void) { return free_room("ux0:"); }
 // A video, as stream.c is asked for it: its file's address known, or named on its page (that page read
 // first, its full tags checked, and its cookie sent with the file on the same connection). -2: it's never shown.
 static const char *wres_key(const LvPost *p);
-static LvDebridWait debrid_wait = {.most = 1800}; // (the video being opened: the full view says how far it is)
+static LvDebridWait debrid_wait = {.most = 1800, .patient = 1}; // (the video being opened: the full view says how far it is)
 // An address that was read from its page a moment ago, to look at how large the video is (episodes.c): kept for whoever opens
 // it next, once (they run out), so that it doesn't start any later for it
 static struct { char *page, *url; uint64_t at; } found_at[6];
@@ -866,6 +866,22 @@ static char *page_tags_of(const char *page) { // (malloc'd, or NULL)
   pthread_mutex_unlock(&found_mx);
   return t;
 }
+// Where the torrent the full view waits for is, in a line (stage: DW_...)
+static void debrid_says(int stage, char *m, size_t cap) {
+  const char *who = debrid_service();
+  const LvDebridWait *w = &debrid_wait;
+  const int kbs = w->kbs, left = w->left;
+  if (w->lost) { snprintf(m, cap, "%s can't be reached: trying again\u2026", who); return; }
+  if (stage != DW_FETCH) {
+    snprintf(m, cap, stage == DW_FIND ? "Looking for people who share it\u2026" : stage == DW_QUEUE ? "In the queue of %s\u2026" : stage == DW_MOVE ? "All there: %s is putting it in place\u2026" : stage == DW_OPEN ? "Ready: opening it\u2026" : "Asking %s for it\u2026", who);
+    return;
+  }
+  int n = snprintf(m, cap, "%d %%", w->percent);
+  if (kbs >= 1000) n += snprintf(m + n, cap - (size_t)n, "  \u00b7  %d.%d MB/s", kbs / 1000, kbs / 100 % 10); else if (kbs > 0) n += snprintf(m + n, cap - (size_t)n, "  \u00b7  %d KB/s", kbs);
+  if (left >= 3600) snprintf(m + n, cap - (size_t)n, "  \u00b7  about %d h %d min left", left / 3600, left / 60 % 60);
+  else if (left >= 90) snprintf(m + n, cap - (size_t)n, "  \u00b7  about %d min left", (left + 30) / 60);
+  else if (left >= 0) snprintf(m + n, cap - (size_t)n, "  \u00b7  about a minute left");
+}
 static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err, void *u) {
   int kind = *(const int *)u, nev = 0;
   if (found_take(page, url, cap)) return 0;
@@ -877,7 +893,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
     // (one its service hasn't got yet is waited for as long as it gets further; a save, with others behind it, two minutes)
     const int seen = cancel != &save_cancel;
     LvDebridWait less = {.most = 120}, *w = seen ? &debrid_wait : &less;
-    if (seen) { w->fetching = w->percent = 0; w->most = cfg.dwait > 0 ? cfg.dwait : 1800; }
+    if (seen) w->most = cfg.dwait > 0 ? cfg.dwait : 1800;
     w->only = cfg.donly;
     const int r = lv_debrid_link(h, key, page, url, cap, w, cancel, err);
     if (r == -1 && !(cancel && *cancel)) flag_set(dk_again, 1); // (is the account still good?)
@@ -5468,22 +5484,36 @@ static void draw_webview(void) {
     dot_ring(W / 2, avail_h / 2, 34, 10);
     const float off = follow_from(key_of(23, 1, 1), 0, !lv_net_online(), 0.2f);
     if (off > 0.01f) text_center(W / 2, avail_h / 2 + 74, with_alpha(DIM, (int)(255 * off)), 16, "Waiting for Wi-Fi\u2026");
-    // (a torrent that its service has to fetch first: how much of it is there, and that it starts by itself)
-    const int fetch = lv_net_online() && debrid_wait.fetching && strchr(p->page ? p->page : "", '#') && wv_loading;
-    const float fe = follow_from(key_of(98, 1, 9), 0, fetch, 0.16f);
+    // (a torrent that its service has to fetch first: how far it is, and that it starts by itself. One that's there
+    //  already is asked for in a moment: nothing's said of that)
+    static unsigned asked_at; static int was_stage; static float seen;
+    int stage = waits && strchr(p->page ? p->page : "", '#') ? debrid_wait.stage : 0;
+    if (stage == DW_ASK && was_stage != DW_ASK) asked_at = now_at();
+    was_stage = stage;
+    const int fetch = lv_net_online() && stage && (stage == DW_ASK ? now_at() - asked_at > 80 : stage != DW_OPEN || seen > 0.01f);
+    const float fe = seen = follow_from(key_of(98, 1, 9), 0, fetch, 0.16f);
     if (fe > 0.01f) {
-      static int pc; char m[80]; if (fetch) pc = debrid_wait.percent;
-      const float much = follow_from(key_of(98, 2, 9), pc, pc, 0.08f) / 100, bw = 300, cy = avail_h / 2 + 62;
+      static int st, slow; static char m[120];
+      if (fetch) { st = stage; slow = debrid_wait.still >= 40 && !debrid_wait.lost && st <= DW_FETCH ? debrid_wait.seeds == 0 ? 2 : 1 : 0; debrid_says(st, m, sizeof m); }
+      const int known = st >= DW_FETCH;
+      const float much = follow_from(key_of(98, 2, 9), 0, st > DW_FETCH ? 100 : st == DW_FETCH ? debrid_wait.percent : 0, 0.08f) / 100, bw = 340, cy = avail_h / 2 + 58;
       GROUP(0, 12 * (1 - fe), 1, 0, 0, fe);
-      snprintf(m, sizeof m, "%s is getting this episode ready \u00b7 %d %%", debrid_service(), pc);
+      char t[80]; snprintf(t, sizeof t, "Waiting for %s to load the video", debrid_service());
+      const char *low = slow == 2 ? "Nobody's sharing it right now: another source may be quicker" : slow ? "It hasn't got any further for a while: another source may be quicker" : "It starts by itself once it's there";
       char from[120]; const int tor = lv_torrent_from(p->page, p->from, from, sizeof from);
-      const float tw = fmaxf(fmaxf(bw, text_w(16, m)), tor ? fminf(text_w(13, from), 560) : 0) + 44;
-      rrect_round(W / 2 - tw / 2, cy, tw, tor ? 106 : 84, 20, RGBA(0, 0, 0, 170));
-      if (tor) text_fit(W / 2 - fminf(text_w(13, from), 560) / 2, cy + 90, with_alpha(TEXT, 170), 13, from, 560); // (which torrent)
-      text_center(W / 2, cy + 28, TEXT, 16, m);
-      rrect_round(W / 2 - bw / 2, cy + 40, bw, 6, 3, RGBA(255, 255, 255, 50));
-      if (much > 0.005f) rrect_round(W / 2 - bw / 2, cy + 40, fmaxf(6, bw * cv_01(much)), 6, 3, ACC);
-      text_center(W / 2, cy + 68, with_alpha(TEXT, 170), 13, "It starts by itself once it's there");
+      const float tw = fmaxf(fmaxf(bw, text_w(17, t)), fmaxf(text_w(13, low), tor ? fminf(text_w(13, from), 560) : 0)) + 48;
+      const float wide = follow_from(key_of(98, 3, 9), tw, tw, 0.2f);
+      rrect_round(W / 2 - wide / 2, cy, wide, tor ? 130 : 108, 20, RGBA(0, 0, 0, 170));
+      text_center(W / 2, cy + 29, TEXT, 17, t);
+      rrect_round(W / 2 - bw / 2, cy + 42, bw, 6, 3, RGBA(255, 255, 255, 50));
+      if (known && much > 0.005f) rrect_round(W / 2 - bw / 2, cy + 42, fmaxf(6, bw * cv_01(much)), 6, 3, ACC);
+      if (!known) { // (nobody knows how long yet: a piece of it goes to and fro)
+        const float go2 = 0.5f - 0.5f * cosf((float)(now_at() % 150) / 150 * 6.2831853f);
+        rrect_round(W / 2 - bw / 2 + (bw - 90) * go2, cy + 42, 90, 6, 3, ACC);
+      }
+      text_center(W / 2, cy + 71, TEXT, 15, m);
+      text_center(W / 2, cy + 94, slow ? ACC2 : with_alpha(TEXT, 170), 13, low);
+      if (tor) text_fit(W / 2 - fminf(text_w(13, from), 560) / 2, cy + 116, with_alpha(TEXT, 130), 13, from, 560); // (which torrent)
     }
   }
   wv_coming(wv_loading && !isv, avail_h / 2);
