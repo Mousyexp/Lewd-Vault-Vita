@@ -18,7 +18,7 @@ static vita2d_texture *pic_copy(vita2d_texture *c, int maxs) {
   for (int y = 0; row && y < h; y++) { memcpy(row, src + (size_t)y * stride, (size_t)w * 4); lv_shrink_row(sh, row); }
   lv_shrink_end(sh);
   free(row);
-  if (t && !row) { vita2d_free_texture(t); return NULL; } // (never drawn yet: freed at once)
+  if (t && !row) { tex_gone(t); return NULL; } // (never drawn yet: freed at once)
   if (t) vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   return t;
 }

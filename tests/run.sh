@@ -63,6 +63,8 @@ else
 fi
 # (which picture of a video is for which refresh of the screen)
 build pace && "$out-pace"
+# (the memory small pictures are cut from: no two share a page, and all of it comes back)
+build pieces && "$out-pieces"
 # (small jobs and a page's threads, begun by helpers)
 build aside -D_GNU_SOURCE -lpthread && "$out-aside"
 # (a picture made as small as it's drawn, as it comes from the decoder)

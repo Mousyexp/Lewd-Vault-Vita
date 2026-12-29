@@ -108,6 +108,7 @@ static int release_hidden(const char *why, int at_once) {
   // (and the video frames kept for the next video, ~30 MB of video memory, when no video has them)
   { int fu = 0, fc = 0; if (mem_free(&fu, &fc) == 0 && (size_t)fc < RESERVE_CDRAM + (32u << 20) && lv_video_pool_trim()) { n++; LOG("released the video frames (%s)\n", why); } }
   if (n && at_once) free_due(1);
+  if (at_once) n += lots_shed();
 #ifdef LV_TESTKIT
   tk_released += n;
 #endif
@@ -141,7 +142,7 @@ static void shed_here(void) {
   pthread_mutex_lock(&mx); near_free(); pthread_mutex_unlock(&mx);
   turns_free();
   lv_video_pool_trim();
-  free_due(1);
+  free_due(1); lots_shed();
   LOG("lean: the screen shown let go of what it kept ahead\n");
 #ifdef LV_TESTKIT
   tk_released++;

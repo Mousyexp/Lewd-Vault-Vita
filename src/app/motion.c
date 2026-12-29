@@ -240,6 +240,47 @@ static void grp_reset(void) { if (grp_n || grp.sc != 1 || grp.x != 0 || grp.y !=
 // A colour as the group shows it
 static inline unsigned grp_col(unsigned c) { return grp.a >= 1 ? c : (c & 0x00FFFFFFu) | (unsigned)((c >> 24) * grp.a + 0.5f) << 24; }
 
+// (debug builds count what the GPU's given in a frame: how many draws, and how many pixels they cover, on the screen)
+#ifdef LV_DEBUG
+typedef struct { unsigned draws; double px; } Gpu;
+static Gpu gpu_now, gpu_sum, gpu_most;
+static void gpu_box(float x, float y, float w, float h) {
+  if (w < 0) { x += w; w = -w; }
+  if (h < 0) { y += h; h = -h; }
+  const float x0 = fmaxf(0, grp.x + grp.sc * x), y0 = fmaxf(0, grp.y + grp.sc * y), x1 = fminf(960, grp.x + grp.sc * (x + w)), y1 = fminf(544, grp.y + grp.sc * (y + h));
+  gpu_now.draws++;
+  if (x1 > x0 && y1 > y0) gpu_now.px += (double)(x1 - x0) * (y1 - y0);
+}
+static void gpu_points(const void *v, size_t each, int strip, size_t n) { // (triangles, their first two numbers where each point is)
+  double a = 0;
+  gpu_now.draws++;
+  for (size_t k = 0; k + 2 < n; k += strip ? 1 : 3) {
+    const float *p = (const float *)((const char *)v + k * each), *q = (const float *)((const char *)v + (k + 1) * each), *r = (const float *)((const char *)v + (k + 2) * each);
+    const float x0 = grp.x + grp.sc * fminf(p[0], fminf(q[0], r[0])), x1 = grp.x + grp.sc * fmaxf(p[0], fmaxf(q[0], r[0])), y0 = grp.y + grp.sc * fminf(p[1], fminf(q[1], r[1])), y1 = grp.y + grp.sc * fmaxf(p[1], fmaxf(q[1], r[1]));
+    if (x1 > 0 && x0 < 960 && y1 > 0 && y0 < 544) a += fabs((double)(q[0] - p[0]) * (r[1] - p[1]) - (double)(r[0] - p[0]) * (q[1] - p[1])) / 2;
+  }
+  gpu_now.px += fmin(a * grp.sc * grp.sc, 960.0 * 544);
+}
+typedef vita2d_texture T_;
+#define TW_(t) (float)vita2d_texture_get_width(t)
+#define TH_(t) (float)vita2d_texture_get_height(t)
+static void n_vita2d_draw_rectangle(float x, float y, float w, float h, unsigned c) { gpu_box(x, y, w, h); vita2d_draw_rectangle(x, y, w, h, c); }
+static void n_vita2d_draw_texture(const T_ *t, float x, float y) { gpu_box(x, y, TW_(t), TH_(t)); vita2d_draw_texture(t, x, y); }
+static void n_vita2d_draw_texture_tint(const T_ *t, float x, float y, unsigned c) { gpu_box(x, y, TW_(t), TH_(t)); vita2d_draw_texture_tint(t, x, y, c); }
+static void n_vita2d_draw_texture_scale(const T_ *t, float x, float y, float sx, float sy) { gpu_box(x, y, TW_(t) * sx, TH_(t) * sy); vita2d_draw_texture_scale(t, x, y, sx, sy); }
+static void n_vita2d_draw_texture_tint_scale(const T_ *t, float x, float y, float sx, float sy, unsigned c) { gpu_box(x, y, TW_(t) * sx, TH_(t) * sy); vita2d_draw_texture_tint_scale(t, x, y, sx, sy, c); }
+static void n_vita2d_draw_texture_tint_part(const T_ *t, float x, float y, float tx, float ty, float tw, float th, unsigned c) { gpu_box(x, y, tw, th); vita2d_draw_texture_tint_part(t, x, y, tx, ty, tw, th, c); }
+static void n_vita2d_draw_texture_part_scale(const T_ *t, float x, float y, float tx, float ty, float tw, float th, float sx, float sy) { gpu_box(x, y, tw * sx, th * sy); vita2d_draw_texture_part_scale(t, x, y, tx, ty, tw, th, sx, sy); }
+static void n_vita2d_draw_texture_tint_part_scale(const T_ *t, float x, float y, float tx, float ty, float tw, float th, float sx, float sy, unsigned c) { gpu_box(x, y, tw * sx, th * sy); vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, c); }
+static void n_vita2d_draw_texture_scale_rotate(const T_ *t, float x, float y, float sx, float sy, float r) { gpu_box(x - TW_(t) * sx / 2, y - TH_(t) * sy / 2, TW_(t) * sx, TH_(t) * sy); vita2d_draw_texture_scale_rotate(t, x, y, sx, sy, r); }
+static void n_vita2d_draw_texture_tint_scale_rotate(const T_ *t, float x, float y, float sx, float sy, float r, unsigned c) { gpu_box(x - TW_(t) * sx / 2, y - TH_(t) * sy / 2, TW_(t) * sx, TH_(t) * sy); vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, c); }
+static void n_vita2d_draw_texture_part_tint_scale_rotate(const T_ *t, float x, float y, float tx, float ty, float tw, float th, float sx, float sy, float r, unsigned c) { gpu_box(x - tw * sx / 2, y - th * sy / 2, tw * sx, th * sy); vita2d_draw_texture_part_tint_scale_rotate(t, x, y, tx, ty, tw, th, sx, sy, r, c); }
+static void n_vita2d_draw_array_textured(const T_ *t, SceGxmPrimitiveType mode, const vita2d_texture_vertex *v, size_t n, unsigned c) { gpu_points(v, sizeof *v, mode == SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, n); vita2d_draw_array_textured(t, mode, v, n, c); }
+static void n_vita2d_draw_array(SceGxmPrimitiveType mode, const vita2d_color_vertex *v, size_t n) { gpu_points(v, sizeof *v, mode == SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, n); vita2d_draw_array(mode, v, n); }
+#define DRAWN(f) n_##f
+#else
+#define DRAWN(f) (f)
+#endif
 // Every draw of the app goes through these: in its group's colours, and nothing at all when it wouldn't be seen
 #define GRP_DRAW(call, col) do { const unsigned c_ = grp_col(col); if (c_ >> 24) call; } while (0)
 static inline void grp_rect(float x, float y, float w, float h, unsigned col) {
@@ -250,23 +291,24 @@ static inline void grp_rect(float x, float y, float w, float h, unsigned col) {
     if (w > 0 && w < least) w = least;
     if (h > 0 && h < least) h = least;
   }
-  (vita2d_draw_rectangle)(x, y, w, h, col);
+  DRAWN(vita2d_draw_rectangle)(x, y, w, h, col);
 }
 #define vita2d_draw_rectangle(x, y, w, h, col) grp_rect(x, y, w, h, col)
-#define vita2d_draw_texture_tint(t, x, y, col) GRP_DRAW((vita2d_draw_texture_tint)(t, x, y, c_), col)
-#define vita2d_draw_texture_tint_scale(t, x, y, sx, sy, col) GRP_DRAW((vita2d_draw_texture_tint_scale)(t, x, y, sx, sy, c_), col)
-#define vita2d_draw_texture_tint_part(t, x, y, tx, ty, tw, th, col) GRP_DRAW((vita2d_draw_texture_tint_part)(t, x, y, tx, ty, tw, th, c_), col)
-#define vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, col) GRP_DRAW((vita2d_draw_texture_tint_part_scale)(t, x, y, tx, ty, tw, th, sx, sy, c_), col)
-#define vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, col) GRP_DRAW((vita2d_draw_texture_tint_scale_rotate)(t, x, y, sx, sy, r, c_), col)
-#define vita2d_draw_texture_part_tint_scale_rotate(t, x, y, tx, ty, tw, th, sx, sy, r, col) GRP_DRAW((vita2d_draw_texture_part_tint_scale_rotate)(t, x, y, tx, ty, tw, th, sx, sy, r, c_), col)
+#define vita2d_draw_texture_tint(t, x, y, col) GRP_DRAW(DRAWN(vita2d_draw_texture_tint)(t, x, y, c_), col)
+#define vita2d_draw_texture_tint_scale(t, x, y, sx, sy, col) GRP_DRAW(DRAWN(vita2d_draw_texture_tint_scale)(t, x, y, sx, sy, c_), col)
+#define vita2d_draw_texture_tint_part(t, x, y, tx, ty, tw, th, col) GRP_DRAW(DRAWN(vita2d_draw_texture_tint_part)(t, x, y, tx, ty, tw, th, c_), col)
+#define vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, col) GRP_DRAW(DRAWN(vita2d_draw_texture_tint_part_scale)(t, x, y, tx, ty, tw, th, sx, sy, c_), col)
+#define vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, col) GRP_DRAW(DRAWN(vita2d_draw_texture_tint_scale_rotate)(t, x, y, sx, sy, r, c_), col)
+#define vita2d_draw_texture_part_tint_scale_rotate(t, x, y, tx, ty, tw, th, sx, sy, r, col) GRP_DRAW(DRAWN(vita2d_draw_texture_part_tint_scale_rotate)(t, x, y, tx, ty, tw, th, sx, sy, r, c_), col)
 #define GRP_PLAIN(plain, tinted) do { if (grp.a >= 1) plain; else tinted; } while (0) // (no colour of its own: only faded with its group)
-#define vita2d_draw_texture(t, x, y) GRP_PLAIN((vita2d_draw_texture)(t, x, y), vita2d_draw_texture_tint(t, x, y, 0xFFFFFFFFu))
-#define vita2d_draw_texture_scale(t, x, y, sx, sy) GRP_PLAIN((vita2d_draw_texture_scale)(t, x, y, sx, sy), vita2d_draw_texture_tint_scale(t, x, y, sx, sy, 0xFFFFFFFFu))
-#define vita2d_draw_texture_part_scale(t, x, y, tx, ty, tw, th, sx, sy) GRP_PLAIN((vita2d_draw_texture_part_scale)(t, x, y, tx, ty, tw, th, sx, sy), vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, 0xFFFFFFFFu))
-#define vita2d_draw_texture_scale_rotate(t, x, y, sx, sy, r) GRP_PLAIN((vita2d_draw_texture_scale_rotate)(t, x, y, sx, sy, r), vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, 0xFFFFFFFFu))
-#define vita2d_draw_array_textured(t, mode, v, n, col) GRP_DRAW((vita2d_draw_array_textured)(t, mode, v, n, c_), col)
+#define vita2d_draw_texture(t, x, y) GRP_PLAIN(DRAWN(vita2d_draw_texture)(t, x, y), vita2d_draw_texture_tint(t, x, y, 0xFFFFFFFFu))
+#define vita2d_draw_texture_scale(t, x, y, sx, sy) GRP_PLAIN(DRAWN(vita2d_draw_texture_scale)(t, x, y, sx, sy), vita2d_draw_texture_tint_scale(t, x, y, sx, sy, 0xFFFFFFFFu))
+#define vita2d_draw_texture_part_scale(t, x, y, tx, ty, tw, th, sx, sy) GRP_PLAIN(DRAWN(vita2d_draw_texture_part_scale)(t, x, y, tx, ty, tw, th, sx, sy), vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, 0xFFFFFFFFu))
+#define vita2d_draw_texture_scale_rotate(t, x, y, sx, sy, r) GRP_PLAIN(DRAWN(vita2d_draw_texture_scale_rotate)(t, x, y, sx, sy, r), vita2d_draw_texture_tint_scale_rotate(t, x, y, sx, sy, r, 0xFFFFFFFFu))
+#define vita2d_draw_array_textured(t, mode, v, n, col) GRP_DRAW(DRAWN(vita2d_draw_array_textured)(t, mode, v, n, c_), col)
 #define vita2d_pgf_draw_text(f, x, y, col, size, s) GRP_DRAW((void)(vita2d_pgf_draw_text)(f, x, y, c_, size, s), col)
 // (vita2d_draw_array has its colours in its points: light.c, the only one to use it, asks grp_col for them)
+#define vita2d_draw_array(mode, v, n) DRAWN(vita2d_draw_array)(mode, v, n)
 
 // ---------- a part of the screen drawn in alone ----------
 // (vita2d's own way clears a mark over the whole screen first, twice each time: here each part has a mark of

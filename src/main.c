@@ -398,6 +398,7 @@ int main(void) {
     if (frame_no < splash_until && frame_no > 10) warm_icons();
     if (frame_no < splash_until && frame_no > 24 && frame_no % 4 == 0 && cfg.vault[0]) { if (tray_sheets(&lib_tray) < SHEETS) tray_ready(&lib_tray, SHEETS); else if (slabs_ready()) cat_room(); } // (the Library's, its moving previews' and the catalogues')
     if (screen == S_WEB && still_frames > 60 && every(20) && !mem_short(48u << 20)) { if (cat_room()) pages_ready(); } // (Episodes' and Comics', from the Browser)
+    if ((frame_no < splash_until && frame_no % 4 == 2) || (still_frames > 60 && every(30))) ink_ahead_page();
     if (ep_spare[0].t || ep_tray.sheet[0]) area_held[A_VIDEOS] = 1; // (made before the page was ever opened: given back all the same as memory gets short)
     logos_take();
 #ifdef LV_TESTKIT
@@ -759,8 +760,8 @@ int main(void) {
     rear_sign_draw();
     ev_sign_draw();
 #ifdef LV_DEBUG
-    if (ink_us > 2000) LOG("pn   %d letters drawn %.1fms\n", ink_fresh, ink_us / 1000.0);
-    ink_us = 0; ink_fresh = 0;
+    if (ink_us > 2000 || (ink_fresh > 5 && frame_no > splash_until)) LOG("pn   %d letters drawn %.1fms:%s\n", ink_fresh, ink_us / 1000.0, ink_new);
+    ink_us = 0; ink_fresh = 0; ink_new[0] = 0;
 #endif
     PT("the screen");
     if (screen != S_CALC && screen != S_COVER) draw_touch_lock();
@@ -777,6 +778,8 @@ int main(void) {
           struct mallinfo mi = mallinfo(); // (the heap: in use now, and the most it has grown to)
           LOG("perf screen=%u frames=%u avg=%.2fms worst=%.2fms over16ms=%u heap=%.1fMB arena=%.1fMB pool_free_min=%uKB\n", last_screen, n, sum / 1000.0 / n, worst / 1000.0, slow,
               mi.uordblks / 1048576.0, mi.arena / 1048576.0, pool_min / 1024);
+          LOG("gpu screen=%u draws=%.0f/%u covered=%.1f/%.1f screens (average/most a frame)\n", last_screen, (double)gpu_sum.draws / n, gpu_most.draws, gpu_sum.px / n / (W * H), gpu_most.px / (W * H));
+          pn_tell(n);
         }
         if ((unsigned)screen != last_screen) {
           // (what's held as each screen is left: the heap, and main and video memory outside it, so a
@@ -787,10 +790,14 @@ int main(void) {
           LOG("res %u->%u heap=%.1fMB user_free=%.1fMB cdram_free=%.1fMB %s\n", last_screen, (unsigned)screen, mi.uordblks / 1048576.0,
               fu / 1048576.0, fc / 1048576.0, res_extra());
         }
-        pool_min = 0xFFFFFFFFu;
+        pool_min = 0xFFFFFFFFu; gpu_sum = gpu_most = (Gpu){0, 0}; pn_tell(0);
         sum = worst = 0; n = slow = 0; last_screen = (unsigned)screen;
       }
       sum += dt; n++;
+      gpu_sum.draws += gpu_now.draws; gpu_sum.px += gpu_now.px;
+      if (gpu_now.draws > gpu_most.draws) gpu_most.draws = gpu_now.draws;
+      if (gpu_now.px > gpu_most.px) gpu_most.px = gpu_now.px;
+      gpu_now = (Gpu){0, 0};
       if (dt > worst) worst = dt;
       if (dt > 16600) slow++;
     }

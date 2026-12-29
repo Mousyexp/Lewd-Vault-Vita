@@ -763,36 +763,49 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
   return 1;
 }
 static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
-// (a banner's memory, kept for the next one: taking a megabyte and a half anew each time cost the page's first frames)
-enum { EP_BANNERS = 6 }; // (three a page: Episodes' and Comics'. And a few logos')
-static struct { vita2d_texture *t; unsigned at; } ep_spare[EP_BANNERS + 6];
-static int is_banner(const vita2d_texture *t) { return t && vita2d_texture_get_height(t) == EHP_H; }
+// (a banner's memory, kept for the next one, whatever size that comes in: taking a megabyte and a half anew each time was a frame missed)
+enum { EP_BANNERS = 6, EP_LOGOS = 14 }; // (three a page: Episodes' and Comics'. And how many logos are kept)
+static vita2d_texture *ep_big[EP_BANNERS]; // (those pieces, each as large as the widest banner)
+static struct { vita2d_texture *t; unsigned at; } ep_spare[EP_BANNERS]; // (and the ones nothing's in)
+static int is_banner(const vita2d_texture *t) { for (int k = 0; t && k < EP_BANNERS; k++) if (ep_big[k] == t) return 1; return 0; }
 static void banner_let(vita2d_texture *t) {
   if (!t) return;
-  for (int k = 0; k < COUNT(ep_spare); k++) if (!ep_spare[k].t) { ep_spare[k].t = t; ep_spare[k].at = drawn_no; return; }
+  if (is_banner(t)) for (int k = 0; k < COUNT(ep_spare); k++) if (!ep_spare[k].t) { ep_spare[k].t = t; ep_spare[k].at = drawn_no; return; }
   release_tex(t);
 }
+static vita2d_texture *banner_new(void) { // (one more of them; NULL: they're all there, or there's no room)
+  for (int k = 0; k < EP_BANNERS; k++) if (!ep_big[k]) return ep_big[k] = tex_raw(W, EHP_H);
+  return NULL;
+}
 static vita2d_texture *banner_tex(int w, int h) {
-  for (int k = 0; k < COUNT(ep_spare); k++) {
-    vita2d_texture *t = ep_spare[k].t;
-    if (!t || drawn_no - ep_spare[k].at < 4 || (int)vita2d_texture_get_width(t) != w || (int)vita2d_texture_get_height(t) != h) continue; // (the GPU may still be reading it)
-    ep_spare[k].t = NULL;
-    return t;
+  vita2d_texture *t = NULL;
+  if (((w + 7) & ~7) * h > W * EHP_H) return tex_raw(w, h);
+  for (int k = 0; k < COUNT(ep_spare) && !t; k++) if (ep_spare[k].t && drawn_no - ep_spare[k].at >= 4) { t = ep_spare[k].t; ep_spare[k].t = NULL; } // (the GPU may still be reading a later one)
+  if (!t) t = banner_new();
+  if (!t) { // (else that of the one out of sight the longest: the page left a moment ago has some)
+    EPic *e = NULL;
+    for (int k = 0; k < EPICS; k++) { EPic *q = &epics[k]; if (q->t && q->st == 2 && drawn_no - q->used > 30 && (!e || (int)(q->used - e->used) < 0) && is_banner(q->t)) e = q; }
+    if (e) { t = e->t; e->t = NULL; e->st = 0; }
   }
-  EPic *e = NULL; // (else that of the one out of sight the longest: the page left a moment ago has some)
-  for (int k = 0; k < EPICS; k++) {
-    EPic *q = &epics[k];
-    if (q->t && q->st == 2 && drawn_no - q->used > 30 && (!e || (int)(q->used - e->used) < 0) && (int)vita2d_texture_get_width(q->t) == w && (int)vita2d_texture_get_height(q->t) == h) e = q;
-  }
-  if (e) { vita2d_texture *t = e->t; e->t = NULL; e->st = 0; return t; }
-  return tex_raw(w, h);
+  if (!t) return tex_raw(w, h);
+  tex_over(t, vita2d_texture_get_datap(t), (unsigned)w, (unsigned)h);
+  return t;
 }
 static int banners_ready(void) { // (under the loading screen, or from the Browser, nothing going on there: one at a time. 1: they're there)
-  int has = 0;
-  for (int k = 0; k < EPICS; k++) has += is_banner(epics[k].t);
-  for (int k = 0; k < COUNT(ep_spare); k++) has += is_banner(ep_spare[k].t);
-  for (int k = 0; k < COUNT(ep_spare) && has < EP_BANNERS; k++) if (!ep_spare[k].t) { ep_spare[k].t = tex_raw(EP_SIZE[EP_HERO].w, EP_SIZE[EP_HERO].h); ep_spare[k].at = drawn_no - 4; return 0; }
-  return 1;
+  vita2d_texture *t = banner_new();
+  if (t) banner_let(t);
+  return !t;
+}
+// A logo's: with as many here as are kept, the one out of sight the longest goes
+static int is_logo(const EPic *e) { return e->size == EP_LOGO || e->size == EP_MARK; }
+static vita2d_texture *logo_tex(int w, int h) {
+  EPic *e = NULL;
+  int n = 0;
+  for (int k = 0; k < EPICS; k++) { EPic *q = &epics[k]; if (q->t && is_logo(q)) { n++; if (drawn_no - q->used > 30 && (!e || (int)(q->used - e->used) < 0)) e = q; } }
+  if (n >= EP_LOGOS && e) { release_tex(e->t); e->t = NULL; e->st = 0; }
+  vita2d_texture *t = tex_raw(w, h);
+  if (t) vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  return t;
 }
 // (Episodes' and Comics' first sheet of posters, then their banners' memory, as long as there's plenty. 1: all there)
 static int cat_room(void) {
@@ -801,12 +814,17 @@ static int cat_room(void) {
   return banners_ready();
 }
 // One of them, asked for if it isn't here (ask), its place in the line as early as it's called for. NULL: none like it, and no room for one
+// (where each is, by its key: every picture on the page is looked up in every frame)
+static short epic_at[512];
+static void epic_index(void) {
+  memset(epic_at, 0, sizeof epic_at);
+  for (int k = 0; k < EPICS; k++) if (epics[k].url) { unsigned h = epics[k].key * 2654435769u >> 23; while (epic_at[h]) h = (h + 1) & 511; epic_at[h] = (short)(k + 1); }
+}
 static EPic *epic(const char *url, int size, int made, int ask) {
   if (!url || !url[0]) return NULL;
   const unsigned key = (unsigned)addr_key(url) * 31 + (unsigned)(size * 3 + made) * 2;
-  static int hint;
   EPic *e = NULL;
-  for (int j = 0, k = hint; j < EPICS; j++, k = k + 1 < EPICS ? k + 1 : 0) if (epics[k].key == key && epics[k].url) { e = &epics[k]; break; }
+  for (unsigned h = key * 2654435769u >> 23; epic_at[h] && !e; h = (h + 1) & 511) if (epics[epic_at[h] - 1].key == key) e = &epics[epic_at[h] - 1];
   if (!e) {
     if (!ask || !lock_now(&epmx)) return NULL;
     for (int k = 0; k < EPICS; k++) {
@@ -815,11 +833,10 @@ static EPic *epic(const char *url, int size, int made, int ask) {
       if (q->st != 4 && drawn_no - q->used > 4 && (!e || q->used < e->used)) e = q;
     }
     char *u = e ? strdup(url) : NULL;
-    if (u) { tray_let(&ep_tray, e->ref); banner_let(e->t); free(e->url); *e = (EPic){.url = u, .key = key, .size = (signed char)size, .made = (signed char)made}; }
+    if (u) { tray_let(&ep_tray, e->ref); banner_let(e->t); free(e->url); *e = (EPic){.url = u, .key = key, .size = (signed char)size, .made = (signed char)made}; epic_index(); }
     pthread_mutex_unlock(&epmx);
     if (!u) return NULL;
   }
-  hint = (int)(e - epics) + 1; if (hint >= EPICS) hint = 0;
   e->used = drawn_no;
   if (e->st == 2 && !e->t && !tray_find(&ep_tray, e->ref)) e->st = 0; // (its room was given to another)
   if (e->st == 3 && frame_no - e->failed > 1800) e->st = 0; // (half a minute later: tried again)
@@ -837,9 +854,9 @@ static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24))
 static struct { Stage s; int at; unsigned key, tint; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static unsigned hero_drawn[2]; // (Episodes' banner, Comics': the frame it was last drawn in)
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. Not what a banner showed as its page was left: there at once on the way back. all: the pictures' memory given back)
-  for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || (drawn_no - epics[k].used > 240 && epics[k].used != hero_drawn[0] && epics[k].used != hero_drawn[1]))) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
+  for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || (drawn_no - epics[k].used > 240 && !is_logo(&epics[k]) && epics[k].used != hero_drawn[0] && epics[k].used != hero_drawn[1]))) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
   if (all && ep_in.s.t) { if (epics[ep_in.at].key == ep_in.key) epics[ep_in.at].st = 0; stage_drop(&ep_in.s); }
-  if (all) { tray_release(&ep_tray); for (int k = 0; k < COUNT(ep_spare); k++) { release_tex(ep_spare[k].t); ep_spare[k].t = NULL; } }
+  if (all) { tray_release(&ep_tray); for (int k = 0; k < COUNT(ep_spare); k++) { release_tex(ep_spare[k].t); ep_spare[k].t = NULL; } memset(ep_big, 0, sizeof ep_big); }
 }
 static int poster_odd(const char *url); // (not upright, or not to be had: 1, another one's looked for)
 static void epics_take(void) { // (those that came: a big one or three small a frame)
@@ -868,9 +885,9 @@ static void epics_take(void) { // (those that came: a big one or three small a f
       if (g[k].flat && !e->made && (e->size == EP_POSTER || e->size == EP_TALL) && poster_odd(e->url)) { e->held = 1; e->at = now_at() + 90; }
       if (!g[k].px.rgba) { e->st = 3; e->failed = frame_no; }
       else if (e->size == EP_HERO) { if (stage_put(&ep_in.s, banner_tex(g[k].px.w, g[k].px.h), &g[k].px)) { ep_in.at = g[k].at; ep_in.key = e->key; ep_in.tint = g[k].tint; } else { e->st = 3; e->failed = frame_no; } }
-      else if (e->size == EP_LOGO || e->size == EP_MARK) { // (clear round its letters: a picture of its own, not one of a sheet)
+      else if (is_logo(e)) { // (clear round its letters: a picture of its own, not one of a sheet)
         const LvPixels *p = &g[k].px;
-        vita2d_texture *t = banner_tex(p->w, p->h);
+        vita2d_texture *t = logo_tex(p->w, p->h);
         if (t) {
           uint8_t *to = vita2d_texture_get_datap(t); const size_t row = vita2d_texture_get_stride(t);
           for (int y = 0; y < p->h; y++) memcpy(to + (size_t)y * row, p->rgba + (size_t)y * p->w * 4, (size_t)p->w * 4);
@@ -2820,6 +2837,27 @@ static void ep_title_at(int k, unsigned tint, char *u, size_t cap) { // (the add
   lv_utf8_whole(t);
   snprintf(u, cap, EP_TITLE "%d:%06x|%s", lv_letter_style(s->genres, t), tint, t);
 }
+// (both, worked out once and kept: they're texts of a few hundred letters, and one's name is drawn in every frame. For as long as
+//  what's known of the shows, and the page's list, are what they were)
+typedef struct { unsigned of, cat, shows, built, tint, used; int comics, foreign; char logo[300], white[420], own[420]; } NameAt; // (logo: "" where none's to be had. white, own: lettered in white, in that tint)
+static const NameAt *ep_name_at(int k, unsigned tint) {
+  static NameAt kept[8];
+  const unsigned of = slug_key(cat_.l[k].slug), shows = (unsigned)flag_get(shows_ver), built = ep_built;
+  NameAt *n = &kept[0];
+  for (int i = 0; i < COUNT(kept); i++) {
+    NameAt *q = &kept[i];
+    if (q->used && q->of == of && q->comics == cp->comics && q->cat == cat_ver && q->shows == shows && q->built == built) { n = q; break; }
+    if ((int)(q->used - n->used) < 0) n = q;
+  }
+  if (!n->used || n->of != of || n->comics != cp->comics || n->cat != cat_ver || n->shows != shows || n->built != built) {
+    *n = (NameAt){.of = of, .cat = cat_ver, .shows = shows, .built = built, .comics = cp->comics};
+    if (!ep_logo_at(k, n->logo, sizeof n->logo, &n->foreign)) n->logo[0] = 0;
+    ep_title_at(k, 0xFFFFFF, n->white, sizeof n->white);
+  }
+  if (tint && n->tint != tint) { n->tint = tint; ep_title_at(k, tint, n->own, sizeof n->own); }
+  n->used = drawn_no | 1;
+  return n;
+}
 // That logo; or, with none to be had, one lettered in its banner's own colour, in white till that's here: drawn with its left foot at
 // x, y. What's there first is shown first, and gives way softly to what's better. How much is left for its plain name to show
 static Named ep_name(int k, float x, float y, int size, int ask) {
@@ -2828,17 +2866,17 @@ static Named ep_name(int k, float x, float y, int size, int ask) {
   if (k < 0 || k >= cat_.n || lean()) return o;
   const unsigned key = slug_key(cat_.l[k].slug) & 4095;
   const int h = EP_SIZE[size].h;
-  char u[420];
-  int foreign;
+  const NameAt *at = ep_name_at(k, 0);
+  const int foreign = at->foreign;
   EPic *is[3] = {0};
-  if (ep_logo_at(k, u, sizeof u, &foreign)) is[0] = epic(u, size, 0, ask);
+  if (at->logo[0]) is[0] = epic(at->logo, size, 0, ask);
   const int waits = is[0] && is[0]->st != 2 && is[0]->st != 3 && (!is[0]->since || now_at() - is[0]->since < WAIT);
   if (!is[0] || is[0]->st != 2 || epic_in(is[0]) < 1) {
     const EPic *pic = ep_wide(k, NULL, EP_HERO, 0);
     if (size == EP_MARK && !(pic && pic->st == 2 && pic->tint)) pic = ep_wide(k, NULL, EP_CARD, 0);
     const unsigned tint = pic && pic->st == 2 ? pic->tint : 0;
-    if (tint) { ep_title_at(k, tint, u, sizeof u); is[1] = epic(u, size, 0, ask && !waits); }
-    if (!is[1] || is[1]->st != 2 || epic_in(is[1]) < 1) { ep_title_at(k, 0xFFFFFF, u, sizeof u); is[2] = epic(u, size, 0, ask && !waits && !tint); }
+    if (tint) is[1] = epic(ep_name_at(k, tint)->own, size, 0, ask && !waits);
+    if (!is[1] || is[1]->st != 2 || epic_in(is[1]) < 1) is[2] = epic(at->white, size, 0, ask && !waits && !tint);
   }
   const float show = on_off(key_of(PK(35), key, size), !waits && !(is[0] && is[0]->st == 2));
   for (int i = 0; i < 3 && o.left > 0; i++) {

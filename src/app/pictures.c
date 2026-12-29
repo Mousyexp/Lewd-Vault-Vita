@@ -451,7 +451,7 @@ static void free_due(int all) {
   pthread_mutex_lock(&fmx);
   int kept = 0;
   for (int k = 0; k < npending; k++) {
-    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) vita2d_free_texture(pending_free[k]);
+    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) tex_gone(pending_free[k]);
     else { pending_free[kept] = pending_free[k]; pending_at[kept++] = pending_at[k]; }
   }
   npending = kept;

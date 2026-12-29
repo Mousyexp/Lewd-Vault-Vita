@@ -5,22 +5,23 @@
 // it the first time it's asked for, at the size asked for, and copied from there pixel for pixel ever
 // after, in whatever colour: nothing is stretched, so nothing is soft. And a line of text is one draw: vita2d's
 // own font made one for each letter, and kept a picture of 256 KB for every size.
-// (a second one only when the first is full, some hours in if ever: they take turns, the one begun anew
-//  forgetting what was on it, which comes back as it's asked for)
+// (another one when it's full, made before it's needed (ink_ahead_page): three of them take turns, the one begun anew
+//  forgetting what was on it, which comes back as it's asked for: that's hours in, if ever)
 #ifndef INK_PX
 #define INK_PX 1024
 #endif
 enum { INK_FONT = 1, INK_SCRIPT, INK_DISC, INK_ROUND, INK_SQUIRCLE, INK_RING, INK_ICON, INK_FILLED, INK_GLOW, INK_STRIPE, INK_RINGSQ, INK_TITLE, INK_PAD };
 typedef struct { uint32_t key; short x, y, w, h, left, top, adv; uint8_t page; } Ink; // (left, top, adv: a letter's place by the pen, and how far on the next one is)
-#define INK_KINDS 4096
+#define INK_KINDS 8192
+#define INK_PAGES 3
 static Ink ink_table[INK_KINDS]; // (found by a hash of what it is; key 0: free)
 static int ink_n;
 typedef struct { short y, h, x; } InkShelf; // (a row of things about as tall as each other, filled up to x)
-static struct { vita2d_texture *t; uint8_t *px; unsigned stride; int foot, shelves; InkShelf shelf[128]; } ink_page[2];
+static struct { vita2d_texture *t; uint8_t *px; unsigned stride; int foot, shelves; InkShelf shelf[128]; } ink_page[INK_PAGES];
 static int ink_now, ink_full;
 static uint32_t ink_key(int kind, int size, unsigned code) { return (uint32_t)kind << 28 | (uint32_t)(size & 255) << 20 | (code & 0xFFFFF); }
 static Ink *ink_find(uint32_t key) { // (where it is, or the free place it would have)
-  unsigned k = key * 2654435769u >> 20;
+  unsigned k = key * 2654435769u >> 19;
   while (ink_table[k].key && ink_table[k].key != key) k = (k + 1) & (INK_KINDS - 1);
   return &ink_table[k];
 }
@@ -41,10 +42,11 @@ static int ink_make_page(int p) {
 // (as a frame begins, before anything is drawn: the page in use nearly full, the other one is begun)
 static void ink_turn(void) {
   if (!ink_page[ink_now].t || (!ink_full && ink_page[ink_now].foot + INK_PX / 8 <= INK_PX)) return;
+  int p = ink_now, n = 0;
+  for (int k = 1; k < INK_PAGES; k++) { const int q = (ink_now + k) % INK_PAGES; if (ink_page[q].t || ink_make_page(q)) { p = q; break; } } // (no memory for another: this one, from the start)
+  if (!ink_page[p].foot) { ink_now = p; ink_full = 0; LOG("ink: page %d begun, %d on the others\n", p, ink_n); return; } // (nothing was ever on it: nothing to forget, to clear or to wait for)
   Ink *keep = malloc((size_t)ink_n * sizeof *keep);
   if (!keep && ink_n) return;
-  int p = ink_now ^ 1, n = 0;
-  if (!ink_page[p].t && !ink_make_page(p)) p = ink_now; // (no memory for another: this one, from the start)
   for (int k = 0; k < INK_KINDS; k++) if (ink_table[k].key && ink_table[k].page != p) keep[n++] = ink_table[k];
   memset(ink_table, 0, sizeof ink_table);
   for (int k = 0; k < n; k++) *ink_find(keep[k].key) = keep[k];
@@ -54,6 +56,11 @@ static void ink_turn(void) {
   vita2d_wait_rendering_done(); // (the last frame may still be drawing from it)
   memset(ink_page[p].px, 0, (size_t)ink_page[p].stride * INK_PX);
   ink_page[p].foot = ink_page[p].shelves = 0;
+}
+// (with nothing going on, or under the loading screen: the next one, once this is half full. Made in the middle of a page it was a frame missed)
+static void ink_ahead_page(void) {
+  const int p = (ink_now + 1) % INK_PAGES;
+  if (ink_page[ink_now].t && !ink_page[p].t && ink_page[ink_now].foot > INK_PX / 2) ink_make_page(p);
 }
 // a place for something w x h, clear all round it
 static int ink_room(int w, int h, int *x, int *y) {
@@ -129,7 +136,8 @@ static FT_Face ink_face(int f, int size) {
 static const uint8_t INK_FACE[3] = {INK_FONT, INK_SCRIPT, INK_TITLE};
 static Ink ink_letter_new(int f, int size, unsigned code, uint32_t key);
 #ifdef LV_DEBUG
-static uint64_t ink_us; static int ink_fresh; // (letters drawn into the sheet in this frame, and how long they took)
+static uint64_t ink_us; static int ink_fresh; static char ink_new[120]; // (letters drawn into the sheet in this frame, how long they took, and which: each size, with its letters)
+static void ink_name(int f, int size, unsigned code) { static int of; const size_t n = strlen(ink_new); if (n > 100) return; if (!n || of != f * 1000 + size) snprintf(ink_new + n, sizeof ink_new - n, " %d:%d ", f, size); of = f * 1000 + size; const size_t m = strlen(ink_new); snprintf(ink_new + m, sizeof ink_new - m, "%c", code > 32 && code < 127 ? (int)code : '?'); }
 #endif
 static Ink ink_letter(int f, int size, unsigned code) {
   const uint32_t key = ink_key(INK_FACE[f], size, code);
@@ -138,7 +146,7 @@ static Ink ink_letter(int f, int size, unsigned code) {
 #ifdef LV_DEBUG
   const uint64_t from = sceKernelGetProcessTimeWide();
   const Ink got = ink_letter_new(f, size, code, key);
-  ink_us += sceKernelGetProcessTimeWide() - from; ink_fresh++;
+  ink_us += sceKernelGetProcessTimeWide() - from; ink_fresh++; ink_name(f, size, code);
   return got;
 #else
   return ink_letter_new(f, size, code, key);
@@ -578,5 +586,6 @@ static void icon_piece(int k, float cx, float cy, float sc, float turn, unsigned
 }
 static void ink_start(void) {
   if (!ink_make_page(0)) LOG("no memory for the letters\n");
+  for (int k = 0; k < LOTS; k++) lot_make(k); // (the small pictures' memory, before anything's shown: base.c)
   icons_load();
 }

@@ -1,6 +1,7 @@
 // The base: the debug log, memory and textures, worker threads, the screen's layout constants.
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 #include <psp2/kernel/clib.h>
+#include "../media/pieces.h"
 #ifdef LV_DEBUG
 // (the last mark passed, for the freeze detector to say where the drawing thread stopped)
 static const char *volatile pt_where = "start";
@@ -142,8 +143,15 @@ static void pin_to_core(int core) {
 static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
 #ifdef LV_DEBUG
 // (and within one of them, what of it took 2 ms or more: PN0(), then PN("what") after each piece. The drawing thread's alone)
+// (and what each comes to, over the frames of a `perf` line: how long in a frame, on the average and at most)
+static struct { const char *label; uint32_t sum, max; } pn_tab[48];
 static void pn_note(const char *label, int scr, uint64_t from) {
   const uint64_t us = sceKernelGetProcessTimeWide() - from;
+  for (int k = 0; k < 48; k++) {
+    if (!pn_tab[k].label) pn_tab[k].label = label; else if (pn_tab[k].label != label) continue;
+    pn_tab[k].sum += (uint32_t)us; if (us > pn_tab[k].max) pn_tab[k].max = (uint32_t)us;
+    break;
+  }
   if (us < 2000) return;
   pt_note(label, scr, (uint32_t)us); LOG("pn   %s %.1fms\n", label, us / 1000.0);
 }
@@ -152,6 +160,20 @@ static void pn_note(const char *label, int scr, uint64_t from) {
 #else
 #define PN(label) do { } while (0)
 #define PN0() do { } while (0)
+#endif
+#ifdef LV_DEBUG
+static void pn_tell(unsigned frames) { // (its longest first, on a line of its own)
+  char l[700]; int n = 0;
+  for (int go = 0; go < 14 && frames; go++) {
+    int b = -1;
+    for (int k = 0; k < 48 && pn_tab[k].label; k++) if (pn_tab[k].sum && (b < 0 || pn_tab[k].sum > pn_tab[b].sum)) b = k;
+    if (b < 0 || n > 600) break;
+    n += snprintf(l + n, sizeof l - (size_t)n, "%s%s %.0f/%.0f", n ? ", " : "", pn_tab[b].label, (double)pn_tab[b].sum / frames, (double)pn_tab[b].max);
+    pn_tab[b].sum = 0;
+  }
+  if (n) LOG("parts (us a frame, average/most): %s\n", l);
+  memset(pn_tab, 0, sizeof pn_tab);
+}
 #endif
 // Work on the memory card that nobody's waiting for (core/card.h): a rest before each piece of it, and none
 // of it as long as a video's open
@@ -191,6 +213,7 @@ static int mem_free(int *user, int *cdram) {
 // (what's past a picture's edge is its edge again, not its other side: drawn between pixels, or bigger than it is, its
 //  outermost row was mixed with the one from over there, a line that flickered as it moved)
 static void tex_ends(vita2d_texture *t) { sceGxmTextureSetUAddrMode(&t->gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(&t->gxm_tex, SCE_GXM_TEXTURE_ADDR_CLAMP); }
+static void tex_over(vita2d_texture *t, void *p, unsigned w, unsigned h) { sceGxmTextureInitLinear(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, 0); tex_ends(t); } // (one that lies there, w by h)
 static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h, int clear) {
   if (!w || !h || w > 4096 || h > 4096) return NULL;
   const unsigned grain = type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256u << 10 : 4096, stride = (w + 7) & ~7u;
@@ -202,9 +225,64 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
   if (t->data_UID < 0) { free(t); return NULL; }
   if (sceKernelGetMemBlockBase(t->data_UID, &p) < 0 || !p || sceGxmMapMemory(p, n, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(t->data_UID); free(t); return NULL; }
   if (clear) memset(p, 0, n);
-  sceGxmTextureInitLinear(&t->gxm_tex, p, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, w, h, 0);
-  tex_ends(t);
+  tex_over(t, p, w, h);
   return t;
+}
+// The small ones' memory: taking some from the system and telling the GPU of it (and giving it back) takes milliseconds, and
+// a logo, a site's icon or a strip of a video's pictures was a frame missed each time. So a piece of main memory and one of
+// video memory are taken once, before the first frame, and they're cut from those (media/pieces.h)
+enum { LOT_MAIN, LOT_VIDEO, LOTS };
+#define LOT_TEX (512u << 10) // (the largest that's cut from the video memory's)
+static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 2u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 4u << 20}};
+static struct { Pieces p; uint8_t *mem; SceUID uid; unsigned no; } lots[LOTS]; // (no: when there was no room for it)
+static pthread_mutex_t lot_mx = PTHREAD_MUTEX_INITIALIZER;
+static unsigned lot_now(void) { return (unsigned)(sceKernelGetProcessTimeWide() >> 20) + 1; } // (about a second)
+static int lot_make(int k) {
+  int user = 0, cdram = 0;
+  void *p = NULL;
+  if (lots[k].mem) return 1;
+  if (lots[k].no && lot_now() - lots[k].no < 30) return 0;
+  lots[k].no = lot_now();
+  if (mem_free(&user, &cdram) || (k == LOT_VIDEO ? cdram < (int)(RESERVE_CDRAM + (16u << 20)) : user < (int)(RESERVE_USER + (16u << 20)))) return 0;
+  const SceUID uid = sceKernelAllocMemBlock("lv_small", LOT[k].type, LOT[k].size, NULL);
+  if (uid < 0) return 0;
+  if (sceKernelGetMemBlockBase(uid, &p) < 0 || !p || sceGxmMapMemory(p, LOT[k].size, SCE_GXM_MEMORY_ATTRIB_RW) < 0) { sceKernelFreeMemBlock(uid); return 0; }
+  lots[k].uid = uid; lots[k].mem = p; lots[k].no = 0;
+  pieces_start(&lots[k].p, LOT[k].size);
+  return 1;
+}
+static vita2d_texture *lot_tex(unsigned w, unsigned h, int clear) { // (NULL: it's not a small one, or there's no room)
+  const size_t n = (size_t)((w + 7) & ~7u) * h * 4;
+  const int k = n <= SMALL_TEX ? LOT_MAIN : LOT_VIDEO;
+  if (!n || n > LOT_TEX || !lock_now(&lot_mx)) return NULL;
+  const int at = lot_make(k) ? pieces_take(&lots[k].p, n) : -1;
+  pthread_mutex_unlock(&lot_mx);
+  if (at < 0) return NULL;
+  vita2d_texture *t = calloc(1, sizeof *t);
+  uint8_t *p = lots[k].mem + (size_t)at * PIECE_PAGE;
+  if (!t) { pthread_mutex_lock(&lot_mx); pieces_let(&lots[k].p, at); pthread_mutex_unlock(&lot_mx); return NULL; }
+  if (clear) memset(p, 0, n);
+  t->data_UID = -1;
+  tex_over(t, p, w, h);
+  return t;
+}
+// A texture let go of for good, whichever memory it's in (the GPU's done with it)
+static void tex_gone(vita2d_texture *t) {
+  if (!t) return;
+  const uint8_t *p = vita2d_texture_get_datap(t);
+  for (int k = 0; k < LOTS; k++) if (lots[k].mem && p >= lots[k].mem && p < lots[k].mem + LOT[k].size) {
+    pthread_mutex_lock(&lot_mx); pieces_let(&lots[k].p, (int)((size_t)(p - lots[k].mem) / PIECE_PAGE)); pthread_mutex_unlock(&lot_mx);
+    free(t);
+    return;
+  }
+  vita2d_free_texture(t);
+}
+static int lots_shed(void) { // (memory's short: those nobody has anything in are given back. How many)
+  int n = 0;
+  pthread_mutex_lock(&lot_mx);
+  for (int k = 0; k < LOTS; k++) if (lots[k].mem && !lots[k].p.held) { sceGxmUnmapMemory(lots[k].mem); sceKernelFreeMemBlock(lots[k].uid); lots[k].mem = NULL; lots[k].no = lot_now(); n++; }
+  pthread_mutex_unlock(&lot_mx);
+  return n;
 }
 // (n of `side` by `side` in the GPU's own compressed blocks, one after another in one piece of memory, for media/blocks.h
 //  to fill: that piece, to be let go of as any other texture is, and each of them in `one`)
@@ -240,9 +318,10 @@ static vita2d_texture *tex_get(unsigned w, unsigned h, int clear) {
 }
 static vita2d_texture *tex_take(unsigned w, unsigned h, int clear) {
   // (video memory comes in 256 KiB granules: a small texture still takes a whole one)
+  vita2d_texture *t = lot_tex(w, h, clear);
+  if (t) return t;
   long need = ((long)((w + 7) & ~7u) * h * 4 + 4096 + 0x3FFFF) & ~0x3FFFFL;
   int user = 0, cdram = 0, known = mem_free(&user, &cdram) == 0;
-  vita2d_texture *t = NULL;
   if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, w, h, clear))) return t;
   if (!known || cdram - need >= (long)RESERVE_CDRAM) t = tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, w, h, clear);
   if (t) return t;
