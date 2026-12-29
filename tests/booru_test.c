@@ -121,10 +121,20 @@ static void clip_sites_test(void) {
     CHECK(n == 1 && lv_item_check(s, &p[0], "<article><a href=\"https://hentaigifz.com/tag/school-girl/\">x</a></article>") == 0, "its page's own tags count");
     lv_posts_free(p, n);
   }
-  // Rule34.xyz: a search that's sent, with what's never shown left out by it; no tags in a list; its page's looked through
+  // Rule34.xyz: a search that's sent; a list with each one's tags, what's never shown not in it; its page's looked through too
   const LvSite *x = named("Rule34.xyz");
   lv_booru_url(x, "big_hat loli -red", 15, LV_SORT_LATEST, 3, u, sizeof u);
-  CHECK(!strncmp(u, "https://rule34.xyz/api/v2/post/search/root#lv-json:{\"includeTags\":[\"big hat\"],\"excludeTags\":[\"loli\"", 98) && strstr(u, "\"take\":40,\"skip\":80,\"sortBy\":0}") && strstr(u, "\"young\""), "its search: %s", u);
+  CHECK(!strcmp(u, "https://rule34.xyz/api/v2/post/search/root#lv-json:{\"includeTags\":[\"big hat\"],\"type\":1,\"take\":40,\"skip\":80,\"sortBy\":0,\"fullPosts\":true}"), "its search: %s", u);
+  {
+#define X34(id, tags) "{\"id\":" #id ",\"type\":1,\"width\":640,\"height\":360,\"files\":{\"12\":[2],\"100\":[2]},\"tags\":[" tags "]}"
+    const char *l = "{\"items\":[" X34(1001, "{\"value\":\"Big Hat\",\"type\":1},{\"value\":\"heart-shaped pupils\",\"type\":1},{\"value\":\"best of the week\",\"type\":32}") ","
+      X34(1002, "{\"value\":\"child bearing hips\",\"type\":1}") "," X34(1003, "{\"value\":\"teenage girl\",\"type\":1}") "," X34(1004, "{\"value\":\"schoolgirl uniform\",\"type\":1}") ","
+      X34(1005, "{\"value\":\"aged down\",\"type\":1}") "," X34(1006, "{\"value\":\"child\",\"type\":1}") "," X34(1007, "{\"value\":\"school pupils\",\"type\":1}") "," X34(1008, "{\"value\":\"young female\",\"type\":1}") "," X34(1009, "") "]}";
+    int n = 0;
+    LvPost *p = lv_booru_parse(x, l, strlen(l), LV_R_ALL, &n);
+    CHECK(n == 3 && p[0].id == 1001 && !strcmp(p[0].tags, "big_hat heart_shaped_pupils") && p[1].id == 1002 && p[2].id == 1009 && !p[2].tags[0], "a list's tags: %d [%s]", n, n ? p[0].tags : "");
+    lv_posts_free(p, n);
+  }
   clip_one("Rule34.xyz", "{\"items\":[{\"id\":1234567,\"type\":1,\"likes\":4,\"duration\":61,\"width\":1280,\"height\":720,\"files\":{\"10\":[2],\"12\":[2],\"14\":[2],\"100\":[2],\"102\":[2]}},{\"id\":5,\"type\":0,\"files\":{\"10\":[2]}}],\"cursor\":\"x\"}",
            1, "https://rule34.xyz/post/1234567", "https://rule34.xyz/post/1234567", "", "mp4");
   CHECK(!strcmp(lv_page_ask("https://rule34.xyz/post/1234567", u, sizeof u), "https://rule34.xyz/api/v2/post/1234567") && !strcmp(lv_page_ask("https://a.test/post/1", t, sizeof t), "https://a.test/post/1"), "what's read of it: %s", u);

@@ -1,9 +1,9 @@
 // Clips and moving pictures from sites that aren't boorus (part of booru.c, which has the words it's built of).
 // Two kinds with an API of their own, Rule34.xyz (BK_R34X) and Redgifs (BK_RGIFS), Eporner's (BK_EPORN), and the ones
 // read as HTML (BK_CLIPS): what each one's cards look like is in CLIP_SITES.
-//  - BK_R34X: its search is JSON sent to it (the address carries it, after "#lv-json:": net.c). A list says no tags, so what's
-//    never shown is left out by the search itself, and each video's own page (lv_page_ask: JSON too) is looked through
-//    before anything of it moves or plays (lv_page_video).
+//  - BK_R34X: its search is JSON sent to it (the address carries it, after "#lv-json:": net.c). Asked for "full posts", a
+//    list has each one's tags, so what's never shown isn't in it. (It takes no notice of tags to be left out.) Where they
+//    aren't said, the video's own page (lv_page_ask: JSON too) is looked through before anything of it moves or plays.
 //  - BK_RGIFS: wants a token of its own first, which anyone gets (lv_rgifs_token), sent with each question.
 //  - BK_EPORN: its list has each one's title and keywords; the files are on its page.
 enum { CL_PORNO, CL_TUBE, CL_FREE, CL_PERV, CL_HCG, CL_GIFZ, CL_WHEN };
@@ -214,8 +214,7 @@ static void r34x_url(const LvSite *s, const char *clean, int sort, int page, cha
     p += l;
   }
   const int pg = sort == LV_SORT_RANDOM ? (int)(time(NULL) / 60 % 20) + page : page;
-  snprintf(out, cap, "%s/api/v2/post/search/root#lv-json:{\"includeTags\":[%s],\"excludeTags\":[\"loli\",\"lolicon\",\"shota\",\"shotacon\",\"toddlercon\",\"toddler\",\"child\",\"children\","
-           "\"young\",\"cub\",\"underage\",\"aged down\",\"preteen\",\"teen\",\"teenager\",\"schoolgirl\"],\"type\":1,\"take\":%d,\"skip\":%d,\"sortBy\":%d}",
+  snprintf(out, cap, "%s/api/v2/post/search/root#lv-json:{\"includeTags\":[%s],\"type\":1,\"take\":%d,\"skip\":%d,\"sortBy\":%d,\"fullPosts\":true}",
            s->base, inc, EACH, (pg < 1 ? 0 : pg - 1) * EACH, sort == LV_SORT_LATEST ? 0 : 1);
 }
 // (one of a video's files, by its number there: its address, on its CDN where that has it)
@@ -229,18 +228,42 @@ static int r34x_file(const Json *j, int files, long long id, int no, const char 
   snprintf(out, cap, "%s/%lld/%lld/%lld.%s", cdn ? R34X_FILES : "https://rule34.xyz/posts", id / 1000, id, id, name);
   return 1;
 }
+// (a post's tags, into tags; and as words for the filter, but for the two whose words mean something else there: "heart-shaped
+//  pupils" are eyes, "child bearing hips" a grown woman's. They left out half a page that nothing was wrong with)
+static int r34x_tags(const Json *j, int list, char *tags, char *words, size_t cap) {
+  char t[200], one[200];
+  size_t o = 0;
+  int any = 0;
+  tags[0] = words[0] = 0;
+  for (int k = list >= 0 ? json_at(j, list, 0) : -1; k >= 0; k = json_next(j, list, k)) {
+    if ((int)json_gn(j, k, "type") == 32) continue; // ("best of the week", ...)
+    json_gs(j, k, "value", t, sizeof t);
+    site_tag(tags, cap, t, strlen(t));
+    words_of(t, one, sizeof one);
+    any |= t[0] != 0;
+    if ((strstr(one, "pupils") && !strstr(one, "school")) || !strcmp(one, "child bearing hips") || !strcmp(one, "childbearing hips")) continue;
+    const size_t w = strlen(one);
+    if (o + w + 2 < cap) { memcpy(words + o, one, w); o += w; words[o++] = ' '; words[o] = 0; }
+  }
+  return any;
+}
 static LvPost *r34x_parse(const LvSite *s, const char *text, size_t len, int *n) {
+  enum { ROOM = 16000, KEPT = 3000 };
   Json j;
   if (json_parse(&j, text, len) != 0) return NULL;
   const int list = json_get(&j, 0, "items");
   if (list < 0 || j.t[list].type != J_ARR) { json_free(&j); return NULL; }
   LvPost *out = calloc((size_t)j.t[list].size + 1, sizeof *out);
+  char *tags = malloc(ROOM), *words = malloc(ROOM);
+  if (!tags || !words) { free(out); out = NULL; }
   for (int k = out ? json_at(&j, list, 0) : -1; k >= 0; k = json_next(&j, list, k)) {
     const int files = json_get(&j, k, "files");
     const long long id = (long long)json_gn(&j, k, "id");
     char pic[300] = "", mid[300] = "", clip[300] = "", file[300] = "", page[300];
     if (files < 0 || id <= 0 || (int)json_gn(&j, k, "type") != 1 || !r34x_file(&j, files, id, 100, "mov.mp4", file, sizeof file)) continue;
     if (!r34x_file(&j, files, id, 12, "pic256ex.jpg", pic, sizeof pic) && !r34x_file(&j, files, id, 10, "pic.jpg", pic, sizeof pic)) continue;
+    if (r34x_tags(&j, json_get(&j, k, "tags"), tags, words, ROOM) && (any_never(tags) || clip_never(words, 0))) continue;
+    if (strlen(tags) > KEPT) { tags[KEPT] = 0; char *e = strrchr(tags, ' '); if (e) *e = 0; }
     r34x_file(&j, files, id, 14, "picsmall.jpg", mid, sizeof mid);
     r34x_file(&j, files, id, 102, "mov256ex.mp4", clip, sizeof clip);
     snprintf(page, sizeof page, "%s/post/%lld", s->base, id);
@@ -251,10 +274,11 @@ static LvPost *r34x_parse(const LvSite *s, const char *text, size_t len, int *n)
     if (q.width < 16 || q.height < 16) { q.width = 320; q.height = 180; q.guess = 1; }
     q.duration = (int)json_gn(&j, k, "duration"); q.score = (int)json_gn(&j, k, "likes");
     snprintf(q.ext, sizeof q.ext, "mp4");
-    if (!post_fill(&q, pic, mid[0] ? mid : pic, page, page, page, "")) break;
+    if (!post_fill(&q, pic, mid[0] ? mid : pic, page, page, page, tags)) break;
     q.mid = larger(mid); q.clip = larger(clip);
     out[(*n)++] = q;
   }
+  free(tags); free(words);
   json_free(&j);
   return out;
 }
@@ -265,14 +289,10 @@ static int r34x_video(const char *text, char *out, size_t cap, int *nev, int sma
   if (json_parse(&j, text, strlen(text)) != 0) return -1;
   const int files = json_get(&j, 0, "files"), tl = json_get(&j, 0, "tags");
   const long long id = (long long)json_gn(&j, 0, "id");
-  size_t cap2 = 6000;
-  char *tags = calloc(1, cap2), *words = malloc(cap2), t[200];
+  const size_t cap2 = 16000;
+  char *tags = malloc(cap2), *words = malloc(cap2);
   int ok = files >= 0 && id > 0 && tl >= 0 && tags && words;
-  for (int k = ok ? json_at(&j, tl, 0) : -1; k >= 0; k = json_next(&j, tl, k)) {
-    json_gs(&j, k, "value", t, sizeof t);
-    if ((int)json_gn(&j, k, "type") != 32) site_tag(tags, cap2, t, strlen(t)); // (32: "best of the week", ...)
-  }
-  if (ok) { words_of(tags, words, cap2); *nev = any_never(tags) || clip_never(words, 0); }
+  if (ok) { r34x_tags(&j, tl, tags, words, cap2); *nev = any_never(tags) || clip_never(words, 0); }
   if (ok && said) snprintf(said, said_cap, "%s", tags);
   static const struct { int no; const char *name; } F[2][5] = {{{113, "mov720.mp4"}, {112, "mov480.mp4"}, {100, "mov.mp4"}, {111, "360.mp4"}, {0, NULL}},
                                                                {{112, "mov480.mp4"}, {111, "360.mp4"}, {113, "mov720.mp4"}, {100, "mov.mp4"}, {0, NULL}}};

@@ -227,6 +227,7 @@ static void web_unshow(int at) { // (its still goes, too)
   wstate[at] = 3;
 }
 static int web_site_of(const LvPost *p) { return p->site1 > 0 && p->site1 <= LV_NSITES ? p->site1 - 1 : job_q.site; }
+static int web_known(const LvPost *p, int kind, uint64_t name) { return names_has(&wknown, name) || (kind == BK_R34X && p->tags && p->tags[0]); } // (whether it may be shown: its page has said so, or its list its tags)
 static int wget_ask(WebGet *g, const Loop *l, int at) {
   if (g->th.state != 2) { g->th.what = wget_main; g->th.with = g; g->th.many = 1; g->th.kb = 256; threads_begin(&g->th); return 0; } // (on its way: asked again in a moment)
   const int site = web_site_of(&posts[at]), head = lv_head_find(l->name);
@@ -234,7 +235,7 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
   if (!post_copy(&posts[at], &g->p)) return 0;
   g->kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1;
   g->loop = (int)(l - loops); g->id = l->id; g->name = l->name;
-  g->known = names_has(&wknown, l->name);
+  g->known = web_known(&posts[at], g->kind, l->name);
   snprintf(g->url, sizeof g->url, "%s", head >= 0 && !g->p.clip ? lv_head_url(head) : ""); // (its page was read for its first moment)
   g->small[0] = 0; // (HentaiCity's 480p; and what's read from its page: page_few)
   if (g->kind == BK_KVS || g->kind == BK_HMOON) snprintf(g->small, sizeof g->small, "few:%s", wres_key(&g->p));
@@ -257,7 +258,7 @@ static int head_for(const LvPost *p, uint64_t name, LvHeadWant *w) {
   static char few[700];
   const char *const file = lv_video_few(p->file, few, sizeof few) == 0 ? few : p->file;
   static char ask[600]; // (its page, or what says what's in it. lv_head_ask makes its own copy)
-  *w = (LvHeadWant){.name = name, .page = p->page ? lv_page_ask(p->page, ask, sizeof ask) : NULL, .read = paged && (!p->clip || !names_has(&wknown, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : file,
+  *w = (LvHeadWant){.name = name, .page = p->page ? lv_page_ask(p->page, ask, sizeof ask) : NULL, .read = paged && (!p->clip || !web_known(p, kind, name)), .kind = kind, .file = p->clip ? p->clip : paged ? NULL : file,
                     .first = p->clip ? HEAD_CLIP : HEAD_VIDEO, .most = p->clip ? HEAD_MOST : 0};
   return 1;
 }
