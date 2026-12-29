@@ -2424,39 +2424,43 @@ static void kind_name(void) { // (over the page, once that's drawn)
   GROUP(0, 0, 1, 0, 0, 1 - chrome_hide);
   if (!said_name(&s, kind_said, kind_said_at, kind_said_x, 8, kind_said_y)) kind_said = NULL;
 }
+// (what's at the header's left is always as wide as "yande.re" needs, a source's button or a page's name, so the kinds beside it
+//  are at one place on all four pages)
+static int head_left_w(void) { static int w, of; const int t = text_w(17, "yande.re"); if (of != t) { of = t; w = 5 + 36 + 9 + t + 30; } return w; }
+#define KINDS_X (10 + head_left_w() + 8)
 static int kind_buttons(int x, int y, int active) {
   static const char *const NAMES[4] = {"Pictures", "Clips", "Episodes", "Comics"};
   static const char *ic[4] = {"kind_image", "kind_clip", "kind_camera", "kind_book"}; // (filled, 28 px)
-  const int s = 44, gap = 6;
+  const int s = 50, h = 44, gap = 6; // (wider than high: easier to hit)
   // (the pressed-in well glides from the kind left to the one chosen; that one pops as it lands,
   //  its icon springing up and a ring of the accent spreading from it)
   static Spring wl, wr; static int last = -1; static unsigned land_at; // (its two sides: the one ahead goes faster, so it stretches on the way)
   const float to = x + active * (s + gap);
   if (last < 0 || fabsf(wl.x - to) > 4 * (s + gap)) { wl = (Spring){to, 0}; wr = (Spring){to + s, 0}; }
   if (active != last) { if (last >= 0) { land_at = kind_said_at = now_at(); kind_said = NAMES[active & 3]; } last = active; }
-  if (kind_said) { kind_said_x = x + active * (s + gap) + s / 2.0f; kind_said_y = y + s + 2; }
+  if (kind_said) { kind_said_x = x + active * (s + gap) + s / 2.0f; kind_said_y = y + h + 2; }
   { const int right = to > wl.x; spring(&wl, to, right ? 0.26f : 0.42f, 1, 0.2f); spring(&wr, to + s, right ? 0.42f : 0.26f, 1, 0.2f); }
   for (int k = 0; k < 4; k++) { // (the raised buttons)
     int bx = x + k * (s + gap);
-    rrect(bx, y + 2, s, s, 13, RGBA(0, 0, 0, 70));
-    rrect(bx, y, s, s, 13, SURF2);
-    sheen(bx, y, s, s, 13, 1, 0.55f, 24);
+    rrect(bx, y + 2, s, h, 13, RGBA(0, 0, 0, 70));
+    rrect(bx, y, s, h, 13, SURF2);
+    sheen(bx, y, s, h, 13, 1, 0.55f, 24);
   }
   if (active >= 0 && active < 4) { // (the well, where it is on its way)
     const float bx = wl.x, bw = wr.x - wl.x;
     SOFT(wl.x != to || wr.x != to + s);
-    rrect(bx, y, bw, s, 13, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
-    shade_box(roundf(bx) + 1, y + 1, roundf(bw) - 2, s - 2, 15, 1, s * 0.5f, RGBA(0, 0, 0, 100), 0);
-    rrect(bx + 6, y + s - 3, bw - 12, 1.5f, 0.75f, with_alpha(ACC, 160));
+    rrect(bx, y, bw, h, 13, mix_col(SURF2, RGBA(0, 0, 0, 255), 0.45f));
+    shade_box(roundf(bx) + 1, y + 1, roundf(bw) - 2, h - 2, 15, 1, h * 0.5f, RGBA(0, 0, 0, 100), 0);
+    rrect(bx + 6, y + h - 3, bw - 12, 1.5f, 0.75f, with_alpha(ACC, 160));
   }
   for (int k = 0; k < 4; k++) {
     int bx = x + k * (s + gap), on = k == active;
-    float cx = bx + s / 2.0f, cy = y + s / 2.0f + (on ? 1 : 0);
-    if (on) pop_ring_at(land_at, cx, cy, s / 2.0f, ACC);
+    float cx = bx + s / 2.0f, cy = y + h / 2.0f + (on ? 1 : 0);
+    if (on) pop_ring_at(land_at, cx, cy, h / 2.0f, ACC);
     const float lit = on_off(key_of(24, 22, k), on);
-    GROUP(0, 0, (on ? 2 - pop_sc_at(land_at) : 1) * sink(key_of(1, bx, y), !on && in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + s && in.down_y >= y - 4 && in.down_y < y + s + 4), cx, cy, 1); // (springing up past its size, then settling)
+    GROUP(0, 0, (on ? 2 - pop_sc_at(land_at) : 1) * sink(key_of(1, bx, y), !on && in.touching && !in.moved && in.down_x >= bx && in.down_x < bx + s && in.down_y >= y - 4 && in.down_y < y + h + 4), cx, cy, 1); // (springing up past its size, then settling)
     icon(ic[k], cx, cy, mix_col(DIM, ACC, cv_01(lit)));
-    if ((!on || (k == 2 && screen == S_WEB) || (k == 3 && screen == S_MANGA)) && hit(bx, y - 4, s, s + 8)) { // (a source's own list: back to the page)
+    if ((!on || (k == 2 && screen == S_WEB) || (k == 3 && screen == S_MANGA)) && hit(bx, y - 4, s, h + 8)) { // (a source's own list: back to the page)
       sfx(SFX_TAB); in.tap = 0;
       if (k == 0) { screen = S_WEB; if (wq_hidden || wvgrid >= 0) { wq_unhide(); web_search(); } }
       else if (k == 1) { int v = vb_first_of(1); if (v >= 0) vb_open(v); }
@@ -3149,12 +3153,10 @@ static void draw_logo(int slot, const char *ic, const char *name, float x, float
   if (t) { const float sc = px / (float)vita2d_texture_get_width(t); vita2d_draw_texture_tint_scale(t, x, y, sc, sc, RGBA(255, 255, 255, a)); }
   else if (!wait) draw_letter_icon((int)x, (int)y, px, name);
 }
-// The source's button at the top of the Browser's pages: its logo always first, then its name; a name
-// too long for the room fades out at the end rather than pushing the logo off. Returns its width.
-static int source_chip(int x, int y, int h, int slot, const char *ic, const char *name, int maxw, unsigned bg, unsigned fg) {
-  const int fs = 17, isz = h - 10;
-  int nw = text_w(fs, name), w = 6 + isz + 10 + nw + 30;
-  if (w > maxw) w = maxw;
+// The source's button at the top of the Browser's pages: its logo first, then its name; a name
+// too long for the room fades out at the end. Always as wide, whatever it's called (head_left_w). Returns its width.
+static int source_chip(int x, int y, int h, int slot, const char *ic, const char *name, unsigned bg, unsigned fg) {
+  const int fs = 17, isz = h - 10, nw = text_w(fs, name), w = head_left_w();
   // (its window opening: a ring of its colour goes out from it, its arrow turns; another source in it: its logo and
   //  name roll in)
   static unsigned open_at, new_at; static int was_open, was_slot = -1;
@@ -3165,11 +3167,9 @@ static int source_chip(int x, int y, int h, int slot, const char *ic, const char
   const float u = run(open_at, 22), nu = cv_out3(run(new_at, 20));
   if (u < 1) { const float g = 18 * cv_out3(u); SOFT(1); rrect_round(x - g, y - g, w + 2 * g, h + 2 * g, h / 2.0f + g, with_alpha(bg == ACC ? ACC : TEXT, (int)(130 * (1 - u) * (1 - u)))); }
   GROUP(0, 0, sink(key_of(1, x, y), in.touching && !in.moved && in.down_x >= x && in.down_x < x + w && in.down_y >= y - 4 && in.down_y < y + h + 4) * (u < 1 ? pop_sc_at(open_at) : 1), x + w / 2.0f, y + h / 2.0f, 1);
-  const float wide = follow_from(key_of(24, 20, y), w, w, 0.32f); // (as wide as its name, on its way there)
-  SOFT(wide != w);
-  rrect(x, y, wide, h, h / 2, bg);
+  rrect(x, y, w, h, h / 2, bg);
   { GROUP(0, 0, 0.6f + 0.4f * nu, x + 5 + isz / 2.0f, y + h / 2.0f, nu); draw_logo(slot, ic, name, x + 5, y + 5, isz, 255); }
-  int tx = x + 5 + isz + 9, room = x + (int)wide - 28 - tx;
+  int tx = x + 5 + isz + 9, room = x + w - 28 - tx;
   if (room > 8) {
     CLIP(tx, y, tx + room, y + h);
     { GROUP(0, 16 * (1 - nu), 1, 0, 0, nu); text(tx, y + h / 2 + 6, fg, fs, name); }
@@ -3177,7 +3177,7 @@ static int source_chip(int x, int y, int h, int slot, const char *ic, const char
   }
   {
     static int mark = -2; if (mark == -2) mark = icon_find("chev_r");
-    icon_turned(mark, x + wide - 17, y + h / 2, on_off(key_of(24, 21, y), open) * 1.5708f, fg);
+    icon_turned(mark, x + w - 17, y + h / 2, on_off(key_of(24, 21, y), open) * 1.5708f, fg);
   }
   return w;
 }
@@ -3530,13 +3530,14 @@ static void draw_sites_sheet(void) {
     }
     if (!vt && !add && site >= 0 && !lv_site_is_booru(&LV_SITES[site])) tile_label(x + 8, y + 8, "IMAGE SITE", RGBA(70, 150, 220, 220), TEXT);
     const int its = add ? -1 : !vt ? site : vt == 1 && !vsrc_is_added(src) ? vsource_site(src) : -1;
-    if (its >= 0 && LV_SITES[its].needs_key && !wkeys[its][0]) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
+    const int nokey = its >= 0 && LV_SITES[its].needs_key && !wkeys[its][0];
+    if (nokey) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
     if (blocked) tile_label(x + 8, y + 8, "locked", RGBA(0, 0, 0, 170), DIM);
     // (a source that didn't answer when checked: grey; one being asked: a small spinner)
     const int st = add ? 0 : src_state(vt, name);
     const float grey = follow(key_of(25, 5, k % 12), st == 4 ? 110 : st == 3 ? 170 : 0);
     if (grey > 1) rrect(x, y, tw, th, 18, RGBA(20, 16, 22, (int)grey));
-    if (st == 4) { const char *l = "API key required"; tile_label(x + tw - text_w(11, l) - 22, y + 8, l, RGBA(0, 0, 0, 190), RGBA(240, 200, 90, 255)); }
+    if (st == 4 && !nokey) { const char *l = "key refused"; tile_label(x + tw - text_w(11, l) - 22, y + 8, l, RGBA(0, 0, 0, 190), RGBA(240, 200, 90, 255)); }
     else if (st == 3) { const char *l = "no answer"; tile_label(x + tw - text_w(11, l) - 22, y + 8, l, RGBA(0, 0, 0, 190), ACC2); }
     else if (st == 1) spinner(x + tw - 18, y + 18, 7);
     const float ok = on_off(key_of(25, 6, k % 12), st == 2);
@@ -3975,20 +3976,19 @@ static void web_ghosts(float a) {
     skeleton(r.x, TOP + WEB_PAD + r.y, r.w, r.h, 8);
   }
 }
-// (a post on its way into the vault: how far, round its corner; and once it's there, a glass "Saved" with a check)
+// (a post on its way into the vault: how far, round its corner; and once it's there, a check on a disc)
 static void web_card_saved(const LvPost *p, Card *card, float x, float y, float cw, float ch, int saved) {
   const float in_ = spring(&card->pick, saved, 0.4f, 0.42f, 0.004f), a = cv_01(in_);
-  if (a > 0.01f) { // (the card dimmed a touch; the pill springs in as the save's done)
+  if (a > 0.01f) { // (the card dimmed a touch; the disc springs in as the save's done)
     rrect(x, y, cw, ch, 10, RGBA(0, 0, 0, (int)(70 * a)));
-    const int pw = text_w(12, "Saved") + 38;
-    GROUP(0, 0, 0.5f + 0.5f * in_, x + 20, y + 20, a);
-    rrect(x + 7, y + 9, pw, 26, 13, RGBA(0, 0, 0, 110));
-    rrect(x + 6, y + 7, pw, 26, 13, with_alpha(mix_col(SURF2, ACC, 0.35f), 225));
-    sheen(x + 6, y + 7, pw, 26, 13, 1, 0.6f, 40); // (light on its top)
-    circle(x + 19, y + 20, 9, ACC);
-    icon("check", x + 19, y + 20, RGBA(20, 12, 16, 255));
-    text(x + 32, y + 25, TEXT, 12, "Saved");
-    if (card->was_pick) pop_ring_at(card->pick_at, x + 19, y + 20, 10, ACC);
+    const float cx = x + 20, cy = y + 20;
+    GROUP(0, 0, 0.5f + 0.5f * in_, cx, cy, a);
+    circle(cx, cy + 1.5f, 14, RGBA(0, 0, 0, 120));
+    circle(cx, cy, 13, mix_col(SURF2, ACC, 0.3f));
+    circle(cx, cy, 11.5f, ACC);
+    sheen(cx - 11.5f, cy - 11.5f, 23, 23, 11.5f, 0, 0.6f, 60); // (light on its top)
+    icon_sc("check", cx, cy, 1.2f, RGBA(20, 12, 16, 255));
+    if (card->was_pick) pop_ring_at(card->pick_at, cx, cy, 12, ACC);
   } else if ((saving || nsaveq) && is_saving(p)) {
     const float cx = x + 22, cy = y + 22;
     circle(cx, cy, 15, RGBA(0, 0, 0, 150));
@@ -4000,14 +4000,14 @@ static void web_card_saved(const LvPost *p, Card *card, float x, float y, float 
     } else spinner(cx, cy, 8);
   }
 }
-// (a video of 1080p or more, heavy going for the Vita: a turtle and how large it is, in the card's upper corner. busy: "Saved"
+// (a video of 1080p or more, heavy going for the Vita: a turtle and how large it is, in the card's upper corner. busy: a check
 //  or a save's ring is in the other one. It slides under that where there's no room for both)
 static void web_card_res(const LvPost *p, int k, float x, float y, float cw, int busy) {
   const char *res = lv_post_res(p);
   if (!res) return;
   const int small = cw < 84, fs = small ? 11 : 12, t = small ? 17 : 20, from = small ? 22 : 28; // (from: where its words begin)
   const float w = from + text_w(fs, res) + (small ? 5 : 7), px = x + cw - w - 4, py = y + 6, u = run(p->told, 18);
-  const float down = cw < w + 88 ? 31 * follow_from(key_of(76, k, 0), busy, busy, 0.22f) : 0;
+  const float down = cw < w + 44 ? 31 * follow_from(key_of(76, k, 0), busy, busy, 0.22f) : 0;
   GROUP(0, down, 0.7f + 0.3f * cv_back(u), px + w / 2, py + 10, cv_01(u * 2));
   rrect(px, py, w, 20, 10, RGBA(0, 0, 0, 150));
   icon_sc("turtle", px + (small ? 3 : 5) + t / 2.0f, py + 10, t / 20.0f, RGBA(170, 226, 138, 255));
@@ -4338,9 +4338,7 @@ static void draw_web(void) {
   snprintf(site, sizeof site, "%s", wvgrid >= 0 ? vsource_name(wvgrid) : LV_SITES[cfg.site].name);
   int chip_slot = wvgrid >= 0 ? VS_SLOT(wvgrid) : SITE_SLOT(cfg.site);
   const char *chip_ic = wvgrid >= 0 ? vsource_icon(wvgrid) : LV_SITES[cfg.site].icon;
-  int ws;
-  ws = 6 + 36 + 10 + text_w(17, site) + 30; if (ws > 236) ws = 236; // (logo, name, chevron; a long name fades)
-  ws = source_chip(10, hy + 9, 46, chip_slot, chip_ic, site, ws, ACC, RGBA(20, 12, 16, 255));
+  const int ws = source_chip(10, hy + 9, 46, chip_slot, chip_ic, site, ACC, RGBA(20, 12, 16, 255));
   if (!sheet_open && hit(10, hy + 8, ws, 48)) sites_open(kind_up(), 0);
   // filter, sort and the light on the right
   char filt[40];
@@ -4362,7 +4360,7 @@ static void draw_web(void) {
   if (sort_tap_at && frame_no - sort_tap_at > 30 && !page_behind) { sort_tap_at = 0; web_search(); }
   rx -= head_button(rx, "sliders", filt, nr == 4 ? SURF2 : with_alpha(ACC, 110), &hb) + 8;
   if (!sheet_open && (hb || (in.pressed & SCE_CTRL_SQUARE))) { sfx(SFX_OPEN); head_pop("sliders"); sheet = SH_FILTER; sheet_sel = 0; in.pressed &= ~SCE_CTRL_SQUARE; in.tap = 0; } // (the tap that opened it isn't also a tap outside it: that closed it at once)
-  int kx = 10 + ws + 8;
+  int kx = KINDS_X;
   { const Input keep = in; if (sheet_open) in_none(); kx += kind_buttons(kx, hy + 10, kind_up() == 3 ? 2 : kind_up()) + 8; if (sheet_open) in = keep; }
   // the search field: the room between, less a round ✕ while something's typed
   int qshow = cfg.wquery[0] && !wq_hidden;

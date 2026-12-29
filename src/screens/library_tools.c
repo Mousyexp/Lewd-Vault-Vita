@@ -573,7 +573,7 @@ static void set_mode(int m) {
 }
 // The modes, as one control: an icon each (as the Browser's kinds), every one the same width, so the
 // row beside it never moves; the chosen one's name hangs under it for a moment (mode_name). Returns its width.
-#define MODE_SEG 45
+#define MODE_SEG 51 // (wider than high: easier to hit)
 static int draw_modes(int x, int y) {
   const int x0 = x, tot = LMODE_N * MODE_SEG, to = mode_pos(cfg.lmode);
   const float cy = y + LB_H / 2.0f;

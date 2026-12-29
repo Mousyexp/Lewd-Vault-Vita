@@ -902,7 +902,7 @@ static void draw_library(void) {
   // (fixed sizes, so the row never moves: whatever the sort, the category's name or the filters, each
   //  button keeps its width and place, a long name cut short with an ellipsis; the small buttons share
   //  the gap between the two sides evenly)
-  enum { CAT_W = 160, SORT_W = 132, FILT_W = 112 };
+  enum { CAT_W = 148, SORT_W = 132, FILT_W = 112 };
   int nf = (cfg.kind != 0) + (lf.nsfw_max != 0) + (lf.stars_min != 0) + (lf.album != 0) + (lf.coll[0] != 0 && !book_inside);
   int hb;
   sx -= stats_corner() + 2; // (Your stats, in the corner)

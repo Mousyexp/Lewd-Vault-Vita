@@ -1568,7 +1568,7 @@ static void mg_ghosts(float a, float top) {
   GROUP(0, 0, 1, 0, 0, a);
   for (int i = 0; i < 12; i++) {
     const float x = (W - 6 * MG_CW - 60) / 2 + (i % 6) * (MG_CW + 12), y = top + (i / 6) * (MG_CH + 52);
-    skeleton(x, y, MG_CW, MG_CH, 10);
+    skeleton(x, y, MG_CW, MG_CH, 4);
     rrect_round(x + 2, y + MG_CH + 10, 96 + (i * 37) % 44, 11, 5, with_alpha(SURF2, 150));
   }
 }
@@ -1662,12 +1662,12 @@ static void draw_manga(void) {
           if (mg_from_cont && fly_card(&bfly, addr_key(prog[k].id), x, y, PC_W, PC_H)) continue;
           const float lu = on_off(key_of(52, k, 1), on);
           GROUP(0, -4 * lu, sink(key_of(52, k, 2), touch_on(x, y, PC_W, PC_H + 40) && in.down_y > TOP), x + PC_W / 2, y + PC_H / 2, 1);
-          rrect_round(x + 2, y + 4 + 3 * lu, PC_W - 4, PC_H, 10, RGBA(0, 0, 0, (int)(70 + 40 * lu)));
+          rrect_round(x + 2, y + 4 + 3 * lu, PC_W - 4, PC_H, 4, RGBA(0, 0, 0, (int)(70 + 40 * lu)));
           unsigned came = 0; int none;
           vita2d_texture *t = pcov_get(prog[k].cover, &came, &none);
           const float in_ = t ? cv_soft(run(came, 16)) : 0;
-          if (in_ < 1) { if (none) blank_card(x, y, PC_W, PC_H, 10, NULL); else skeleton(x, y, PC_W, PC_H, 10); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
-          if (t) draw_cover_round(t, x, y, PC_W, PC_H, 10, RGBA(255, 255, 255, (int)(255 * in_)));
+          if (in_ < 1) { if (none) blank_card(x, y, PC_W, PC_H, 4, NULL); else skeleton(x, y, PC_W, PC_H, 4); icon("book", x + PC_W / 2, y + PC_H / 2, FAINT); }
+          if (t) draw_cover_round(t, x, y, PC_W, PC_H, 4, RGBA(255, 255, 255, (int)(255 * in_)));
           cont_mark(&prog[k], x, y);
           text_fit((int)x, (int)(y + PC_H + 18), mix_col(DIM, TEXT, lu), 13, prog[k].title, PC_W);
           char sub[96];
@@ -1697,15 +1697,15 @@ static void draw_manga(void) {
       GROUP(go.dx, go.dy, go.sc * sink(key_of(52, i & 4095, 4), touch_on(x, y, MG_CW, MG_CH + 30) && in.down_y > TOP && in.down_y < H - BAR), x + MG_CW / 2, y + MG_CH / 2, go.a);
       {
         SCROLLED(0, -3 * lu); // (the chosen one lifts a little, a soft shadow under it)
-        if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, MG_CW + 2 * g - 6, MG_CH + 2 * g, 10, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
-        if (in_ < 1 && mg.cstate && mg.cstate[i] == 3) { rrect(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 10, SURF); text_center(x + MG_CW / 2, y + MG_CH / 2, FAINT, 13, "No cover"); }
+        if (lu > 0.01f) rrect_round(x - g + 3, y - g + 9, MG_CW + 2 * g - 6, MG_CH + 2 * g, 4, RGBA(0, 0, 0, (int)(110 * cv_01(lu))));
+        if (in_ < 1 && mg.cstate && mg.cstate[i] == 3) { rrect(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 4, SURF); text_center(x + MG_CW / 2, y + MG_CH / 2, FAINT, 13, "No cover"); }
         else if (in_ < 1) {
-          skeleton(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 10);
+          skeleton(x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 4);
           if (!t) spinner(x + MG_CW / 2, y + MG_CH / 2, 10);
           // (asked for once the list isn't moving fast: covers flown past aren't fetched for nothing)
           if (mg.cstate && mg.cstate[i] == 0 && b->cover[0] && fabsf(v) < 25 && !(in.touching && fabsf(in.drag_dy) > 25) && !(mg_tray.full_at && frame_no - mg_tray.full_at < 30)) { mg.cstate[i] = 1; mg_push(MJ_COVER, i, 0, b->cover); }
         }
-        if (t) draw_cover_lift(t, x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, g / 3, on, RGBA(255, 255, 255, (int)(255 * in_)));
+        if (t) draw_cover_round(t, x - g, y - g, MG_CW + 2 * g, MG_CH + 2 * g, 4, RGBA(255, 255, 255, (int)(255 * in_)));
         // (started reading: a ribbon of the accent at its top left, where it was left at its foot)
         const int pk = prog_find(LV_MSRC[mg.src].name, b->id);
         if (pk >= 0) {
@@ -1735,7 +1735,7 @@ static void draw_manga(void) {
       if (hit((int)x, (int)y, MG_CW, MG_CH + 30) && in.tap_y > TOP && in.tap_y < H - BAR) open_ = i;
     }
     cards_end(&cards);
-    if (fr_w > 0) focus_ring(fr_x, fr_y, fr_w, fr_h);
+    if (fr_w > 0) focus_ring_round(fr_x, fr_y, fr_w, fr_h, 4);
     if ((in.pressed & SCE_CTRL_CROSS) && mg.sel < 0) cont = -1 - mg.sel;
     else if ((in.pressed & SCE_CTRL_CROSS) && mg.nbooks) open_ = mg.sel;
   }
@@ -1767,9 +1767,9 @@ static void draw_manga(void) {
   // the top: the source (its tab of the sites window), the search, the order
   vita2d_draw_rectangle(0, 0, W, TOP, with_alpha(BG, 250));
   // (no back button: this is the Browser while a comics source is chosen; the source chip switches)
-  int sw = source_chip(16, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, 230, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
-  if (hit(16, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, S_MANGA); return; }
-  int kbw = kind_buttons(16 + sw + 10, 10, 3);
+  int sw = source_chip(10, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
+  if (hit(10, 6, sw, 52) || (in.pressed & SCE_CTRL_START)) { sites_open(2, S_MANGA); return; }
+  int kbw = kind_buttons(KINDS_X, 10, 3);
   if (screen != S_MANGA) return;
   if (ai_moved) { ai_moved = 0; if (mg.nbooks && !mg_alone) mg_search(); } // (the Filter's switch was moved since this list was made)
   int rx = W - 16, hb;
@@ -1789,7 +1789,7 @@ static void draw_manga(void) {
     rx = fx - 10;
   }
   { // the search, in the same row: the room between
-    int qx = 16 + sw + 10 + kbw + 10, qw = rx - qx;
+    int qx = KINDS_X + kbw + 8, qw = rx - qx;
     if (qw > 60) {
       GROUP(0, 0, sink(key_of(1, 6, 7), touch_on(qx, 8, qw, 48)), qx + qw / 2.0f, 32, 1);
       rrect(qx, 12, qw, 40, 20, SURF2);

@@ -76,21 +76,21 @@ static int nav_act(int k, float t, int on, float x, float y, unsigned c) {
     for (int j = 0; j < 10; j++) { char n[12]; snprintf(n, sizeof n, "nav_stop%d", j); stop[j] = icon_find(n); }
     pic[1][0] = icon_find("compass"); pic[1][1] = icon_find("compass_fill"); pic[3][0] = icon_find("gear"); pic[3][1] = icon_find("gear_fill");
   }
-  static const float LAST[4] = {48, 66, 56, 40};
+  static const float LAST[4] = {18, 66, 24, 40};
   if (t < 0 || t >= LAST[k] || (!on && (k == 0 || k == 2))) return 0;
   const float u = t / LAST[k];
   SOFT(1);
   if (k == 1) { icon_piece(pic[1][on], x, y, 1 + 0.10f * cv_bump(fminf(1, u * 2.2f)), 6.2832f * (1 - expf(-4.6f * u) * cosf(10.5f * u) * (1 - u)), c); return 1; }
   if (k == 3) { icon_piece(pic[3][on], x, y, 1 + 0.10f * cv_bump(fminf(1, u * 1.6f)), 2.3562f * cv_back(u), c); return 1; } // (three of its teeth)
   if (k == 2) {
-    const float far = t < 14 ? cv_soft(t / 14) : t < LAST[2] - 14 ? 1 : cv_soft((LAST[2] - t) / 14);
+    const float far = t < 7 ? cv_soft(t / 7) : t < LAST[2] - 7 ? 1 : cv_soft((LAST[2] - t) / 7);
     const int j = (int)(far * 10 + 0.5f);
     if (j < 1) return 0;
     icon_piece(stop[j - 1], x, y, 1 + 0.09f * far, 0, c);
     return 1;
   }
-  // (twice: the front card goes out to the left and in behind, the other out to the right and in front)
-  const float half = LAST[0] / 2, v = (t < half ? t : t - half) / half, e = cv_soft(v), out = sinf(3.14159f * v), px = ICONS[card].px / 24.f, f = cv_soft((v - 0.3f) / 0.4f);
+  // (the front card goes out to the left and in behind, the other out to the right and in front)
+  const float v = u, e = cv_soft(v), out = sinf(3.14159f * v), px = ICONS[card].px / 24.f, f = cv_soft((v - 0.3f) / 0.4f);
   const unsigned a = c >> 24;
   for (int z = 0; z < 2; z++) {
     const int is_front = v < 0.5f ? z == 1 : z == 0; // (which of the two: the one that was in front when this round began)

@@ -213,35 +213,33 @@ static void pad_badge(float bx, float by, float r, int kind, int a) {
   for (int e = 0; e < n; e++) line(px[e], py[e], px[(e + 1) % n], py[(e + 1) % n], th, g);
 }
 enum { PB_TRI, PB_SQUARE, PB_CIRCLE, PB_CROSS };
-// (a page's title as Settings draws it: the word in bold at 52 with a soft drop in the accent's shade, a
+// (a page's title as Settings draws it: the word in bold at ts (52 there) with a soft drop in the accent's shade, a
 //  heart for the dot of the i at byte `dot` (-1: none), a stroke under it. On a plain background the
 //  i's own dot is covered with the background first; on a patterned one the heart covers it alone)
-static void page_title_dot(float x, int ty, const char *word, int dot, int plain, int a, unsigned shade);
-static void page_title2(float x, int ty, const char *word, int dot, int dot2, int plain, int a) {
-  const int ts = 52;
+static void page_title_dot(float x, int ty, int ts, const char *word, int dot, int plain, int a, unsigned shade) { // (the heart over one i)
+  if (dot < 0) return;
+  const float s = ts / 52.0f;
+  char pre[64]; int n = dot < 62 ? dot : 62;
+  memcpy(pre, word, n); pre[n] = 0; float w0 = text_w(ts, pre);
+  pre[n] = word[n]; pre[n + 1] = 0; float w1 = text_w(ts, pre);
+  const float ix = x + (w0 + w1) / 2.0f, b = 1 + 0.1f * beat(150, 26); // (a beat now and then)
+  if (plain) rrect(ix - 9 * s, ty - 48 * s, 19 * s, 19 * s, 2, BG);
+  else heart(ix + 4 * s, ty - 32 * s, 15 * s, shade); // (its drop, as the letters': the heart itself covers the dot)
+  heart(ix + s, ty - 35 * s, 15 * s * b, with_alpha(ACC, a));
+}
+static void page_title_ts(float x, int ty, int ts, const char *word, int dot, int dot2, int plain, int a) {
+  const float s = ts / 52.0f;
+  const int drop = (int)(3 * s + 0.5f);
   unsigned shade = with_alpha(mix_col(with_alpha(BG, 255), ACC, 0.45f), a);
-  text((int)x + 3, ty + 3, shade, ts, word);
+  text((int)x + drop, ty + drop, shade, ts, word);
   text((int)x + 1, ty, with_alpha(TEXT, a), ts, word);
   text((int)x, ty, with_alpha(TEXT, a), ts, word);
-  page_title_dot(x, ty, word, dot, plain, a, shade);
-  page_title_dot(x, ty, word, dot2, plain, a, shade);
-  rrect(x, ty + 13, text_w(ts, word) * 0.55f, 5, 2, with_alpha(ACC, 200 * a / 255));
+  page_title_dot(x, ty, ts, word, dot, plain, a, shade);
+  page_title_dot(x, ty, ts, word, dot2, plain, a, shade);
+  rrect(x, ty + 13 * s, text_w(ts, word) * 0.55f, 5 * s, 2 * s, with_alpha(ACC, 200 * a / 255));
 }
+static void page_title2(float x, int ty, const char *word, int dot, int dot2, int plain, int a) { page_title_ts(x, ty, 52, word, dot, dot2, plain, a); }
 static void page_title(float x, int ty, const char *word, int dot, int plain, int a) { page_title2(x, ty, word, dot, -1, plain, a); }
-// (the heart over one i)
-static void page_title_dot(float x, int ty, const char *word, int dot, int plain, int a, unsigned shade) {
-  const int ts = 52;
-  if (dot >= 0) {
-    char pre[64]; int n = dot < 62 ? dot : 62;
-    memcpy(pre, word, n); pre[n] = 0; float w0 = text_w(ts, pre);
-    pre[n] = word[n]; pre[n + 1] = 0; float w1 = text_w(ts, pre);
-    float ix = x + (w0 + w1) / 2.0f;
-    const float b = 1 + 0.1f * beat(150, 26); // (a beat now and then)
-    if (plain) rrect(ix - 9, ty - 48, 19, 19, 2, BG);
-    else heart(ix + 4, ty - 32, 15, shade); // (its drop, as the letters': the heart itself covers the dot)
-    heart(ix + 1, ty - 35, 15 * b, with_alpha(ACC, a));
-  }
-}
 // (a title in the script (Great Vibes, SIL OFL), its words drawn apart (the script's own space is too narrow), a soft drop
 //  in the accent's shade under it; y its baseline. Its width back)
 static float pk_script(float x, float y, int size, const char *s, int a) {

@@ -1365,10 +1365,11 @@ static void ep_heart(unsigned key, float x, float y, float s, int fav) {
   if (on > 0) icon_sc("heart_fill", x, y, s * up, with_alpha(ACC, (int)(255 * cv_01(on))));
 }
 static int touch_disc(float cx, float cy, float r) { return in.touching && !in.moved && hypotf(in.down_x - cx, in.down_y - cy) < r + 4; }
-static void white_play(float cx, float cy, float r, float sc) { // (to be read: a book on it)
+static void white_play(float cx, float cy, float r, float sc) {
+  if (cp->comics) return; // (a comic's cover is left as it is)
   GROUP(0, 0, sc, cx, cy, 1);
   circle(cx, cy + 2, r, RGBA(0, 0, 0, 90)); circle(cx, cy, r, RGBA(255, 255, 255, 255));
-  if (cp->comics) icon_sc("book", cx, cy, r / 26, RGBA(16, 10, 14, 255)); else vc_tri(cx + r * 0.06f, cy, r * 0.42f, RGBA(16, 10, 14, 255));
+  vc_tri(cx + r * 0.06f, cy, r * 0.42f, RGBA(16, 10, 14, 255));
 }
 static void ring_btn(float cx, float cy, float r, const char *ic, unsigned col, float sc) { // (a round one, dark glass with a light edge)
   GROUP(0, 0, sc, cx, cy, 1);
@@ -1412,6 +1413,7 @@ static vita2d_texture *ep_small(const char *poster) { char u[300]; const LvCatSh
 enum { DO_SHOW = 1, DO_PLAY, DO_OFF, DO_MENU, DO_WATCH, DO_WMENU, DO_SEC, DO_FAV, DO_PAGE };
 static struct { int what, k; } ep_do;
 static struct { float x, y, w, h, r; int on; } ep_ring;
+#define EP_R (cp->comics ? 4.0f : 10.0f) // (a poster's corners: a book has hardly any)
 static Rect ep_from; static unsigned ep_from_at; // (where the opened card's poster is on the screen, and when it was drawn there: a comic's cover sets off from it to its page)
 static void ep_ask(int what, int k) { ep_do.what = what; ep_do.k = k; }
 
@@ -1432,7 +1434,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   ep_poster(s, EP_POSTER, u, sizeof u);
   EPic *p = epic(u, EP_POSTER, 0, 1), *wd = L > 0.02f || chosen ? ep_wide(k, NULL, EP_CARD, chosen ? 2 : 0) : NULL;
   vita2d_texture *t = epic_tex(p), *wt = epic_tex(wd);
-  const float r = 10, full = wt ? cv_01(L * 1.6f) * epic_in(wd) : 0, lit = 1 - 0.55f * dim;
+  const float r = EP_R, full = wt ? cv_01(L * 1.6f) * epic_in(wd) : 0, lit = 1 - 0.55f * dim;
   round_exp = 2;
   if (L > 0.01f) { rrect_round(x - 3 * L, y + 8 * L, w + 6 * L, h, 16, RGBA(0, 0, 0, (int)(70 * cv_01(L)))); }
   if (t) ep_pages(x, y, w, h, r, epic_in(p) * (1 - cv_01(L * 1.6f)) * lit);
@@ -1479,7 +1481,7 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   { const float sc = sink(key_of(PK(28), 8, 1), touch_disc(bx, b1, 21)); ring_btn(bx, b1, 21, NULL, 0, sc); GROUP(0, 0, sc, bx, b1, 1); ep_heart(key_of(PK(34), slug_key(s->slug) & 4095, 4), bx, b1, 0.84f, fav); }
   ring_btn(bx, b2, 21, "save", TEXT, sink(key_of(PK(28), 9, 1), touch_disc(bx, b2, 21)));
   if (!chosen) return;
-  if (ep_tap(px - 24, py - 24, 48, 48)) { in.tap = 0; ep_ask(DO_PLAY, k); }
+  if (!cp->comics && ep_tap(px - 24, py - 24, 48, 48)) { in.tap = 0; ep_ask(DO_PLAY, k); }
   else if (ep_tap(bx - 24, b1 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_FAV, k); }
   else if (ep_tap(bx - 24, b2 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_OFF, k); }
 }
@@ -1493,13 +1495,13 @@ static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
   const float full = gt ? cv_01(L * 1.5f) * epic_in(g) : 0, a = cv_part(L, 0.4f, 1);
   round_exp = 2;
   rrect_round(x - 3 * L, y + 8 * L, w + 6 * L, h, 16, RGBA(0, 0, 0, (int)(110 * cv_01(L))));
-  if (t) ep_pages(x, y, w, h, 10, epic_in(p));
+  if (t) ep_pages(x, y, w, h, EP_R, epic_in(p));
   if (full < 1) {
-    if (t) { const int c = (int)(255 * (1 - 0.35f * cv_01(L))); draw_cover_round(t, x, y, w, h, 10, RGBA(c, c, c, (int)(255 * epic_in(p)))); }
-    else if (p && p->st != 3) skeleton(x, y, w, h, 10);
-    else rrect_round(x, y, w, h, 10, SURF);
+    if (t) { const int c = (int)(255 * (1 - 0.35f * cv_01(L))); draw_cover_round(t, x, y, w, h, EP_R, RGBA(c, c, c, (int)(255 * epic_in(p)))); }
+    else if (p && p->st != 3) skeleton(x, y, w, h, EP_R);
+    else rrect_round(x, y, w, h, EP_R, SURF);
   }
-  if (full > 0) draw_cover_round(gt, x, y, w, h, 10, RGBA(255, 255, 255, (int)(255 * full)));
+  if (full > 0) draw_cover_round(gt, x, y, w, h, EP_R, RGBA(255, 255, 255, (int)(255 * full)));
   round_exp = 3.5f;
   if (cp->comics && !page_behind) { ep_from = on_screen(x, y, w, h); ep_from_at = drawn_no; fly_card(&bfly, slug_key(s->slug), x, y, w, h); }
   if (a <= 0) return;
@@ -1517,7 +1519,7 @@ static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
   white_play(px, by, 18, sink(key_of(PK(28), 17, 1), touch_disc(px, by, 18)));
   { const float sc = sink(key_of(PK(28), 18, 1), touch_disc(fx, by, 16)); ring_btn(fx, by, 16, NULL, 0, sc); GROUP(0, 0, sc, fx, by, 1); ep_heart(key_of(PK(34), slug_key(s->slug) & 4095, 4), fx, by, 0.64f, ep_is_fav(s->slug)); }
   ring_btn(sx, by, 16, "save", TEXT, sink(key_of(PK(28), 19, 1), touch_disc(sx, by, 16)));
-  if (ep_tap(px - 22, by - 22, 44, 44)) { in.tap = 0; ep_ask(DO_PLAY, k); }
+  if (!cp->comics && ep_tap(px - 22, by - 22, 44, 44)) { in.tap = 0; ep_ask(DO_PLAY, k); }
   else if (ep_tap(fx - 20, by - 22, 40, 44)) { in.tap = 0; ep_ask(DO_FAV, k); }
   else if (ep_tap(sx - 20, by - 22, 40, 44)) { in.tap = 0; ep_ask(DO_OFF, k); }
 }
@@ -1525,8 +1527,8 @@ static void ep_card_tall(int k, float x, float y, float w, float h, float L) {
 static void ep_card_ring(float x, float y, float w, float h, float L) {
   if (touch_mode || ring_off || L <= 0.02f) return;
   const float a = cv_01(L), br = 0.5f + 0.5f * wave(0.1f, 0);
-  ring_r(x - 6, y - 6, w + 12, h + 12, 16, 0, with_alpha(ACC, (int)((60 + 50 * br) * a)));
-  ring_r(x - 3, y - 3, w + 6, h + 6, 13, 0, with_alpha(ACC, (int)(255 * a)));
+  ring_r(x - 6, y - 6, w + 12, h + 12, EP_R + 6, 0, with_alpha(ACC, (int)((60 + 50 * br) * a)));
+  ring_r(x - 3, y - 3, w + 6, h + 6, EP_R + 3, 0, with_alpha(ACC, (int)(255 * a)));
 }
 // (held still on one: what can be done with it)
 static int ep_held(float x, float y, float w, float h) {
@@ -1604,9 +1606,9 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
     const float px = x + 10, py = y + 10;
     round_exp = 2;
     rrect_round(x, y, cw, ch, 18, RGBA(8, 6, 10, 120));
-    rrect_round(px - 2, py + 4, CO_W + 4, CO_H, 11, RGBA(0, 0, 0, 90));
-    if (!c || epic_in(p) < 1) skeleton(px, py, CO_W, CO_H, 10);
-    if (c) draw_cover_round(c, px, py, CO_W, CO_H, 10, RGBA(255, 255, 255, (int)(255 * epic_in(p))));
+    rrect_round(px - 2, py + 4, CO_W + 4, CO_H, EP_R + 1, RGBA(0, 0, 0, 90));
+    if (!c || epic_in(p) < 1) skeleton(px, py, CO_W, CO_H, EP_R);
+    if (c) draw_cover_round(c, px, py, CO_W, CO_H, EP_R, RGBA(255, 255, 255, (int)(255 * epic_in(p))));
     round_exp = 3.5f;
   }
   if (!cp->comics && watch[w].eps <= 1 && watch[w].dur > watch[w].secs) left_words(watch[w].secs, watch[w].dur, l, sizeof l); // (the only one there is)
@@ -1685,17 +1687,17 @@ static void er_draw(int ri, float y, int lock) {
     } else if (x < W + 340 && x + w > -240 && nep_later < COUNT(ep_later)) ep_later[nep_later++] = (short)r->l[k];
     x += w + gap;
   }
-  for (int k = 0; r->wait && k < 8; k++, x += cw + gap) { GROUP(0, 0, 1, 0, 0, 1 - k * 0.1f); skeleton(x, cy, cw, ch, 10); } // (on its way)
+  for (int k = 0; r->wait && k < 8; k++, x += cw + gap) { GROUP(0, 0, 1, 0, 0, 1 - k * 0.1f); skeleton(x, cy, cw, ch, EP_R); } // (on its way)
   if (r->more && x < W + 8 && x > -cw - 8) { // the last tile: all of them
     const int on = mine && ep_open && r->col == r->n;
     const float lt = on_off(key_of(PK(29), 200 + r->code, 2), on);
     GROUP(0, 0, sink(key_of(PK(29), ri, 90), touch_on(x, cy, cw, ch)), x + cw / 2, cy + ch / 2, 1);
-    rrect_round(x, cy, cw, ch, 10, mix_col(mix_col(SURF, TEXT, 0.10f), ACC, 0.35f * lt));
-    rrect_round(x + 1, cy + 1, cw - 2, ch - 2, 9, mix_col(SURF, mix_col(SURF2, ACC, 0.22f), lt));
+    rrect_round(x, cy, cw, ch, EP_R, mix_col(mix_col(SURF, TEXT, 0.10f), ACC, 0.35f * lt));
+    rrect_round(x + 1, cy + 1, cw - 2, ch - 2, EP_R - 1, mix_col(SURF, mix_col(SURF2, ACC, 0.22f), lt));
     circle(x + cw / 2, cy + 58, 21, mix_col(mix_col(SURF2, TEXT, 0.06f), ACC, lt));
     icon_sc("chev_r", x + cw / 2 + 1 + 3 * lt, cy + 58, 0.85f, mix_col(TEXT, RGBA(20, 12, 16, 255), lt));
     text_center(x + cw / 2, cy + 108, TEXT, 15, "See all");
-    if (on) ep_ring = (typeof(ep_ring)){x, cy, cw, ch, 10, 1};
+    if (on) ep_ring = (typeof(ep_ring)){x, cy, cw, ch, EP_R, 1};
     if (ep_tap(x, cy, cw, ch)) { in.tap = 0; ep_zone = EZ_ROWS; ep_row = ri; r->col = r->n; ep_ask(DO_SEC, r->code); }
   }
 }
@@ -1712,7 +1714,7 @@ static void eg_draw(float at) {
     for (int k = nep_grid, n = nep_grid + eg_wait(); k < n; k++) {
       const float y = eg_top() + k / EG_COLS * EG_ROW - at;
       if (y > H) break;
-      if (y + EPO_H > 0) skeleton(EG_X + k % EG_COLS * (EPO_W + 12), y, EPO_W, EPO_H, 10);
+      if (y + EPO_H > 0) skeleton(EG_X + k % EG_COLS * (EPO_W + 12), y, EPO_W, EPO_H, EP_R);
     }
   }
   const int first = (int)((at + ep_top() - eg_top()) / EG_ROW) - 1;
@@ -2603,9 +2605,13 @@ static int ep_header(float at) { // (1: the page has changed)
   GROUP(0, hy - 30 * (1 - hu), 1, 0, 0, hu);
   const float gk = cv_01((at - 20) / 80.0f);
   if (gk > 0) { vita2d_draw_rectangle(0, 0, W, 64, RGBA(16, 12, 18, (int)(228 * gk))); vita2d_draw_rectangle(0, 64, W, 1, with_alpha(TEXT, (int)(24 * gk))); }
-  const char *const name = cp->comics ? "Comics" : "Episodes";
-  title(20, 41, TEXT, 26, name);
-  kind_buttons(20 + title_w(26, name) + 20, 10, cp->comics ? 3 : 2);
+  { // (its name, as Settings has its own, in the room a source's button has on the other pages)
+    const char *const name = cp->comics ? "Comics" : "Episodes";
+    int ts = 34;
+    while (ts > 20 && text_w(ts, name) > KINDS_X - 34) ts--;
+    page_title_ts(18, 41, ts, name, cp->comics ? 3 : 2, -1, 0, 255);
+  }
+  kind_buttons(KINDS_X, 10, cp->comics ? 3 : 2);
   if (screen != ep_screen()) return 1;
   const int bx = W - 16 - 46, sx = bx - 54;
   { // (the main source: its logo, small; the window with all of them behind it)
@@ -2743,7 +2749,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
     return;
   }
   if (cat_state != 2) {
-    for (int k = 0; k < 8; k++) skeleton(ER_AT + k * 112, y + 36, EPO_W, EPO_H, 10);
+    for (int k = 0; k < 8; k++) skeleton(ER_AT + k * 112, y + 36, EPO_W, EPO_H, EP_R);
     spinner(60, 150, 16); text(90, 156, DIM, 16, online_now() ? "Getting the catalogue\u2026" : "Waiting for Wi-Fi\u2026");
     return;
   }

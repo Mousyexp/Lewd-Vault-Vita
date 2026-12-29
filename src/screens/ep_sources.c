@@ -311,7 +311,7 @@ static void srs_step(void) {
 }
 
 // ---------- the list ----------
-static int es_top = -1; // (the arrows are on what's over the rows: 0 the best order, 1 Check speed, 2 the switch; -1: on a row)
+static int es_top = -1; // (the arrows are on what's over the rows: 0 the best order, 1 Check speed, 2 Debrid (Episodes' only), 3 the switch; -1: on a row)
 static void es_open(void) { es_on = 1; es_sel = 0; es_top = -1; es_scroll = 0; sfx(SFX_MORE); }
 static void es_browse(int id) { // (its own list, on its own)
   const int v = es_place(id);
@@ -342,7 +342,7 @@ static void es_speed(const char *name, float x, float y) {
 static int es_over(void) { return es_top >= 0; }
 static const char *es_top_says(void) {
   return !es_top ? cp->comics ? "\u2715 Measures them: the one with the most comics and a quick answer leads" : "\u2715 Measures them: the one with the most episodes and a good speed leads"
-       : es_top == 1 ? "\u2715 Measures every one of them again" : "\u2715 Measured again once a week, and put in order by themselves";
+       : es_top == 1 ? "\u2715 Measures every one of them again" : es_top == 2 ? "\u2715 Torrents, streamed by your own TorBox or Real-Debrid account" : "\u2715 Measured again once a week, and put in order by themselves";
 }
 // Two buttons and a switch, then `fit` rows of the sources. The first is the main one; ✕ on or off, L and R up and down.
 // 1: the chosen one's own list was asked for
@@ -351,8 +351,8 @@ static int es_list(float x, float y, float w, int fit) {
   if (!nes) return 0;
   if (es_sel >= nes) es_sel = nes - 1;
   const int ih = ES_ROW, seen = nes < fit ? nes : fit;
-  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0, bestof = 0;
-  // The best order, Check speed, and the switch that keeps the best first
+  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0, bestof = 0, debrid = 0;
+  // The best order, Check speed, Debrid's window, and the switch that keeps the best first
   {
     char l[64]; float far; const char *const chk = "Check speed";
     const int left = srs_left(), wanted = best.want >> cp->comics & 1;
@@ -373,11 +373,22 @@ static int es_list(float x, float y, float w, int fit) {
       if (es_top == 1 && !touch_mode) focus_ring_round(cx, y, cw, 38, 19); }
     if (hit(bx, (int)y - 4, bw + 4, 46)) { bestof = 1; in.tap = 0; }
     if (hit(cx - 4, (int)y - 4, cw + 4, 46)) { check = 1; in.tap = 0; }
+    if (!cp->comics) { // (Debrid: its account's window. A dot says how it stands)
+      const int dx = cx + cw + 10, dw_ = 122;
+      const unsigned dot = !dk_key()[0] ? DK_AMBER : dk.st == DK_REFUSED || dk.st == DK_UNPAID ? DK_RED : dk.st == DK_GOOD ? DK_GREEN : with_alpha(TEXT, 130);
+      GROUP(0, 0, sink(key_of(PK(31), 903, 1), touch_on(dx, y, dw_, 38)), dx + dw_ / 2, y + 19, 1);
+      rrect_round(dx, y, dw_, 38, 19, mix_col(SURF2, TEXT, 0.08f));
+      icon_sc("key", dx + 24, y + 19, 0.72f, TEXT);
+      text(dx + 42, y + 24, TEXT, 14, "Debrid");
+      circle(dx + dw_ - 18, y + 19, 5, dot);
+      if (es_top == 2 && !touch_mode) focus_ring_round(dx, y, dw_, 38, 19);
+      if (hit(dx - 4, (int)y - 4, dw_ + 8, 46)) { debrid = 1; in.tap = 0; }
+    }
     const int sx = x + w - 84;
     pill_switch(31, sx, y + 5, 50, 28, cp->es_auto);
     text(sx - 12 - text_w(14, "Keep the best first"), y + 24, cp->es_auto ? TEXT : DIM, 14, "Keep the best first");
-    if (es_top == 2 && !touch_mode) focus_ring_round(sx - 3, y + 2, 56, 34, 17);
-    if (hit(sx - 160, (int)y - 4, 230, 46)) { order = 1; in.tap = 0; }
+    if (es_top == 3 && !touch_mode) focus_ring_round(sx - 3, y + 2, 56, 34, 17);
+    if (hit(sx - 144, (int)y - 4, 214, 46)) { order = 1; in.tap = 0; }
   }
   const float ly = y + ES_BAR, most = fmaxf(0, (nes - fit) * ih);
   if (!cp->comics) debrid_step(1);
@@ -390,6 +401,7 @@ static int es_list(float x, float y, float w, int fit) {
     for (int k = 0; k < nes; k++) {
       const int id = es_ord[k], on = es_use(id), v = es_place(id), lock = es_debrid(id) && es_locked(id);
       unsigned lc = 0; const char *label = lock ? debrid_label(&lc) : NULL;
+      if (lock && !dk_key()[0]) label = NULL; // ("Add key", at its right, says that)
       const float ry = follow_from(key_of(PK(31), id, 1), k * ih, k * ih, 0.3f) + ly - floorf(es_scroll);
       if (ry < ly - ih || ry > ly + seen * ih) continue;
       const float e = win_item(k < 8 ? k : 8);
@@ -431,10 +443,10 @@ static int es_list(float x, float y, float w, int fit) {
   if (es_top >= 0) { // (over the rows: none of the rows' buttons)
     const unsigned p = in.pressed;
     in.pressed &= SCE_CTRL_TRIANGLE | SCE_CTRL_CIRCLE | SCE_CTRL_START;
-    if (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int to = es_top + (p & SCE_CTRL_RIGHT ? 1 : -1); if (to >= 0 && to < 3) { es_top = to; sfx(SFX_TICK); } else sfx_bump(); }
+    if (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int d = p & SCE_CTRL_RIGHT ? 1 : -1, to = es_top + d == 2 && cp->comics ? es_top + 2 * d : es_top + d; if (to >= 0 && to < 4) { es_top = to; sfx(SFX_TICK); } else sfx_bump(); }
     if (p & SCE_CTRL_DOWN) { es_top = -1; sfx(SFX_TICK); }
     if (p & SCE_CTRL_UP) sfx_bump();
-    if (p & SCE_CTRL_CROSS) { if (!es_top) bestof = 1; else if (es_top == 1) check = 1; else order = 1; }
+    if (p & SCE_CTRL_CROSS) { if (!es_top) bestof = 1; else if (es_top == 1) check = 1; else if (es_top == 2) debrid = 1; else order = 1; }
   } else if (!es_sel && (in.pressed & SCE_CTRL_UP)) { es_top = 0; in.pressed &= ~(unsigned)SCE_CTRL_UP; sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_TRIANGLE) bestof = 1;
   if (in.pressed & SCE_CTRL_LTRIGGER) up = es_sel;
@@ -444,6 +456,7 @@ static int es_list(float x, float y, float w, int fit) {
   if (c >= 0) flip = c;
   if (check) { if (spj.busy) { srs_stop(); sfx(SFX_CLOSE); } else if (!lv_net_online()) { sfx_nope(); say("No Wi-Fi: the sources can't be measured"); } else { srs_start(0); sfx(SFX_MORE); } }
   if (bestof) best_ask(cp->comics);
+  if (debrid) { debrid_open(); return 0; }
   if (order) { cp->es_auto = !cp->es_auto; sfx_toggle(cp->es_auto); if (cp->es_auto) { es_sort(); es_sel = 0; } else es_save(); }
   if (up > 0 || (down >= 0 && down < nes - 1)) { // (by hand: it's your order from now on)
     if (cp->es_auto) { es_by_hand(cp->comics); say("Your own order now. \u25b3 puts the best first again"); }
