@@ -187,6 +187,9 @@ static void pic_sites_test(void) {
     CHECK(n == 3 && p[0].duration == 1027 && p[1].duration == 3723 && p[0].height == 720 && p[0].sized == 2 && !strcmp(p[0].ext, "mp4"), "%d s, %d s", n ? p[0].duration : 0, n > 1 ? p[1].duration : 0);
     CHECK(n && !lv_video_fallback(p[0].file, f, sizeof f) && strstr(f, "/play_480p.mp4") && !lv_video_fallback(f, u, sizeof u) && strstr(u, "/play_360p.mp4") && lv_video_fallback(u, f, sizeof f), "its smaller ones: %s, %s", f, u);
     CHECK(n && !lv_video_few(p[0].file, f, sizeof f) && strstr(f, "/play_360p.mp4"), "the one for a preview: %s", f);
+    CHECK(n && !lv_hyoga_show_url(p[0].page, u, sizeof u) && !strcmp(u, "https://hentai.yoga/series/episodes/copper-sky"), "its show's page: %s", u);
+    CHECK(lv_hyoga_show_url("https://hentai.yoga/series/episodes/copper-sky", u, sizeof u) == -1 && !u[0] && lv_hyoga_show_url(NULL, u, sizeof u) == -1 && (!n || lv_hyoga_show_url(p[0].page, u, 30) == -1), "a page that's no episode's, or too long a name: %s", u);
+    CHECK(t && lv_hyoga_cut(t) && !lv_hyoga_cut("<a class=\"x episode-card\">"), "a search that shows as many as it can");
     lv_posts_free(p, n);
     for (size_t c = l; c > 31; c -= 31) { char *x = malloc(c + 1); memcpy(x, t, c); x[c] = 0; p = lv_booru_parse(s, x, c, LV_R_ALL, &n); lv_posts_free(p, n); free(x); }
     free(t);

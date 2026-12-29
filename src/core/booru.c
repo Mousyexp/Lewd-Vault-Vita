@@ -1182,6 +1182,19 @@ static LvPost *hyoga_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
+int lv_hyoga_cut(const char *html) {
+  int n = 0;
+  for (const char *p = strstr(html, " episode-card\""); p; p = strstr(p + 1, " episode-card\"")) n++;
+  return n >= 8;
+}
+int lv_hyoga_show_url(const char *page, char *out, size_t cap) {
+  const char *a = page ? strstr(page, "/series/") : NULL, *e = a ? strstr(a + 8, "/episode/") : NULL;
+  out[0] = 0;
+  if (!e || e == a + 8 || memchr(a + 8, '/', (size_t)(e - a - 8))) return -1;
+  if (snprintf(out, cap, "%.*s/series/episodes/%.*s", (int)(a - page), page, (int)(e - a - 8), a + 8) < (int)cap) return 0;
+  out[0] = 0;
+  return -1;
+}
 // ---------- torrents (BK_DEBRID) ----------
 int lv_torrent_never(const char *name) {
   // (names there are often in Japanese or Chinese)

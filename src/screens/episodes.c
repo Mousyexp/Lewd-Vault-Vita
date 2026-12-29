@@ -162,9 +162,9 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 //  whole series in chapters, then a few with galleries)
 typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue it has, of 100, in December 2026: the episodes of 211 of its shows; of 120 of its comics, those that are there from beginning to end, and the part that's there of the others; 0: not known)
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
-  {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
-  {"HentaiBros", 1, 46}, {"HStream", 1, 46}, {"Hentaverse", 1, 25},
-  {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Hanimu", 0, 0}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time. Hanimu lists 75, the most of any without a key; but of ten episodes tried on 2026-12-29 none came further than its first seconds)
+  {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"Hentai.yoga", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
+  {"HentaiBros", 1, 28}, {"HStream", 1, 29}, {"Hentaverse", 1, 16},
+  {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Hanimu", 0, 0}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time. Hentai.yoga's, HentaiBros', HStream's and Hentaverse's: of 71 shows. Hanimu lists 71, the most of any without a key; but of ten episodes tried on 2026-12-29 none came further than its first seconds)
   COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 60}, {"Manhwa18", 1, 60}, {"MangaDex", 1, 36}, {"Hentai18", 1, 46}, {"Hentai20", 1, 49}, {"TOONTOP", 1, 43}, {"RawDEX", 1, 31}, {"Omega Scans", 1, 19}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
   {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 16}, {"3Hentai", 0, 11}, {"EAHentai", 0, 7}, {"HenTalk", 0, 4}, {"2Hentai", 0, 0}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand and 2Hentai didn't let themselves be measured)
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
@@ -322,6 +322,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
         if (there) { st = list_ask_n(1, h, u, NULL, &b, &bn, 4u << 20, &ef_cancel[me], ef_still, j->gen, &ef_again[me], err); if (st == 200 && b) p = lv_hmama_episodes((const char *)b, &n); }
       } else if (st == 200 && b) p = lv_booru_parse(&s, (const char *)b, bn, LV_R_ALL, &n);
       LOG("episodes: \"%s\" on %s -> %d, %d posts\n", w, s.name, st, n);
+      const int cut = st == 200 && b && s.kind == BK_HYOGA && lv_hyoga_cut((const char *)b);
       free(b);
       if (st == 404) { heard = 1; continue; } // (nothing by that name)
       if (st == 403 && heard) return -1; // (it has had enough of being asked, or wants a browser: no more of it)
@@ -331,6 +332,16 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
       if (!ep) { lv_posts_free(p, n); continue; }
       if (s.kind == BK_DEBRID && n) ef_ready(h, ukey, p, n, &ef_cancel[me]);
       n = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, p, n, ep);
+      if (n && cut && !lv_hyoga_show_url(p[0].page, u, sizeof u)) { // (its search shows no more than that: all of them, from the show's own page)
+        b = NULL; bn = 0;
+        int all = 0;
+        LvPost *q = list_ask_n(1, h, u, NULL, &b, &bn, 4u << 20, &ef_cancel[me], ef_still, j->gen, &ef_again[me], err) == 200 && b ? lv_booru_parse(&s, (const char *)b, bn, LV_R_ALL, &all) : NULL;
+        LOG("episodes: %s -> %d posts\n", u, all);
+        free(b);
+        int *eq = q ? calloc((size_t)all + 1, sizeof *eq) : NULL;
+        if (eq) all = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, q, all, eq);
+        if (eq && all >= n) { lv_posts_free(p, n); free(ep); p = q; ep = eq; n = all; } else { lv_posts_free(q, all); free(eq); }
+      }
       if (n && lv_site_checks_items(&s)) { n = check_items(m, &s, p, n, &ef_gen, j->gen); if (n) n = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, p, n, ep); }
       if (n) { *out = p; *epn = ep; return n; }
       lv_posts_free(p, 0); free(ep);

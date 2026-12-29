@@ -130,6 +130,10 @@ int lv_post_lines(const LvPost *p);
 int lv_site_checks_items(const LvSite *s);
 // HentaiMama's page of a show: its episodes, as its lists give them (malloc'd; NULL: no memory)
 LvPost *lv_hmama_episodes(const char *html, int *n);
+// Hentai.yoga's search shows eight episodes at most: 1: that's how many this one has, so there may be more. Those of one's
+// whole show are on that show's page: its address, by one's page. 0, or -1
+int lv_hyoga_cut(const char *html);
+int lv_hyoga_show_url(const char *page, char *out, size_t cap);
 // 1: it's no page of the site's own, but one that checks the browser first ("Just a moment...", "One moment, please..."),
 // often sent as if all were well: not an answer
 int lv_page_asks(const char *html);
