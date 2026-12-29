@@ -96,9 +96,10 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit 904390a; only the guide and this list have changed since.
-- [x] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit) passes with that build when done by hand, step for step. The workflow itself
-      couldn't: Vita3K's "continuous" download answered 404 on 2026-12-29. Run it once that's back.
+- [ ] `.github/workflows/vita.yml` (all tests, both VPKs) on commit f766458: its tests and the app's VPK are done, the test kit's was still being built when this was written.
+      Only the guide and this list have changed since.
+- [ ] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit), by hand with that build: running. (The workflow itself couldn't on 2026-12-29: Vita3K's
+      "continuous" download answered 404. All of it passed with 904390a.)
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
@@ -117,7 +118,7 @@ Commits since `main`, oldest first:
   - turn the app's kind of connection down (403): atsu.moe, hanime1.me, muchohentai.com, imhentai.xxx, toonily.com, manga18.club;
   - check the browser first: toonhey.net, hiperdex.tv, hotcomics.io, manhwah.com, manhwaread.com, akuma.moe, yabai.si, hentairead.com, doujinshi.info, missav.ws, haho.moe, pixiv.perennialte.ch, amateursubs.com;
     koakuma.moe, koakuma.si and niyaniya.moe have a step of their own;
-  - guard their player or reader: hentaifox.tv, underhentai.net, javgg.net, jav.guru, sextb.net, hentainexus.com; oreno3d.com only links to a guarded one; mmani.com not worked out;
+  - guard their player or reader: hentaifox.tv, underhentai.net, javgg.net, jav.guru, sextb.net, hentainexus.com; oreno3d.com only links to a guarded one; mmani.com's lists answer "Forbidden" to anything but its own pages;
   - files the player can't stream: henvids.com (HLS, AV1), oppai.stream (4K only), sakuracircle.com and panda.chaika.moe (torrents, archives), javseen.tv (file hosts);
   - nothing for the filter to go by, or shown to have what's never shown: hanimu.tv, hentaigamecg.com, pawchive.pw, xidol.net, ivworld.net (the last two: junior idols among them; not to be added);
   - no source of its own: moeview.app, booruview.com, pixiv.pictures, gel.nadeko.net (fronts for sites that are in), wholesomelist.com, the two sleazyfork scripts, fapservice.com; hdoujin.com has no search and is in Thai;
