@@ -6,7 +6,6 @@
 // addresses and the calls are the same then, only the sockets are of another sort).
 // Compiled inside main.c, after wifi.c and debrid_ui.c.
 #include <psp2/netcheck_dialog.h>
-#include "core/near.h"
 enum { NR_ID = 129, NR_W = 760, NR_H = 452, NR_X = (W - NR_W) / 2, NR_Y = (H - NR_H) / 2, NR_SEEN = 4, NR_PORT = 3658, NR_STREAM = 10, NR_PATIENCE = 90 }; // (the last ones: SCE_NET_ADHOC_PORT, SCE_NET_SOCK_STREAM_P2P; how many seconds the other may be away)
 enum { NR_PICK, NR_JOIN, NR_FIND, NR_WAIT, NR_SORT, NR_SEND, NR_SENT, NR_OPEN, NR_ASK, NR_TAKE, NR_TAKEN, NR_FAIL }; // (where it is: sending up to NR_SENT, then taking)
 enum { NR_CHOSEN, NR_SHOWN, NR_ALL };

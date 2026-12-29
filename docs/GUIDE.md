@@ -394,7 +394,7 @@ this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:dat
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
 
 **JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
-They have a section of their own, **JAV**, beside Episodes and Comics as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
+They have a section of their own, **JAV**, beside Home on the Episodes page as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
 search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
 Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
 what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
@@ -421,7 +421,7 @@ that one's key (typed there or sent from a phone, the Wi-Fi transfer page's code
 (`lv_torrent_wish` in `src/core/booru.c`): **What's taken first** (best for the Vita, quality then seeders or size, most seeders, largest, smallest), the **Qualities** left out, the **Largest file** an episode may be,
 the language its **Subtitles** are first wanted in, **uncensored** ones first or only, **HEVC, AV1 and 10-bit** last, never or as any other, **Only what's ready** (what the service would have to fetch isn't shown;
 a service that doesn't say beforehand is asked, and it's passed over and left out of the account again when it hasn't got it), and how long one that isn't ready is waited for. They're in `config.txt` (`debrid=`), and take effect as the window's shut.
-**While a torrent is being fetched** the player waits for it: over the episode's picture it says what the service is doing, how far it is and how fast (a bar that slides to and fro as long as that isn't known), and the
+**While a torrent is being fetched** the player waits for it and says what the service is doing, how far it is and how fast (a bar that slides to and fro as long as that isn't known), and the
 video starts by itself the moment it's there (`debrid_wait`, `src/screens/web.c`). □ tries another source, ○ leaves; the service goes on fetching it, so it's ready the next time.
 The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
 a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.

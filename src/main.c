@@ -76,6 +76,7 @@
 #include "core/favmerge.h"
 #include "core/pcsync.h"
 #include "core/net.h"
+#include "core/near.h" // (from one Vita to another: the sender's calls)
 #include "media/stream.h"
 #include "media/hls.h"
 #include "media/remux.h"
