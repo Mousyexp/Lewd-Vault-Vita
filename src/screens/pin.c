@@ -59,10 +59,7 @@ static int pin_hash_of(const char *typed, char o[65]) {
   else if (pin_job.state != 1) { snprintf(pin_job.typed, sizeof pin_job.typed, "%s", typed); memcpy(pin_job.salt, pin.salt, sizeof pin_job.salt); pin_job.state = 1; pin_job.drop = 0; begin = 1; }
   pthread_mutex_unlock(&pin_job.m);
   if (begin) {
-    pthread_t th; pthread_attr_t at;
-    pthread_attr_init(&at); pthread_attr_setstacksize(&at, 32 * 1024);
-    if (pthread_create(&th, &at, pin_main, NULL) == 0) pthread_detach(th);
-    else { pin_main(NULL); return pin_hash_of(typed, o); }
+    if (!aside(pin_main, NULL, 32)) { pin_main(NULL); return pin_hash_of(typed, o); }
   }
   return there;
 }

@@ -774,8 +774,7 @@ static void draw_settings(void) {
         if (cross) {
           if (cache_clearing) { sfx_nope(); say("Still clearing\u2026"); break; }
           cache_clearing = 1;
-          pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64 * 1024);
-          if (pthread_create(&t, &at, cache_clear_main, NULL) == 0) { pthread_detach(t); say("Clearing the thumbnail cache\u2026"); }
+          if (aside(cache_clear_main, NULL, 64)) { say("Clearing the thumbnail cache\u2026"); }
           else { cache_clear_main(NULL); }
         }
         break;

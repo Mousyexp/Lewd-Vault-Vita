@@ -47,6 +47,20 @@ static int aside(void *(*what)(void *), void *arg, int kb) {
   if (ok) pthread_detach(t);
   return ok;
 }
+// A job that wants more room than a helper has: its thread is made by a helper, not by who asks. none: called with arg if there
+// was no thread to be had (by a helper, or right here)
+typedef struct { void *(*what)(void *); void *arg; int kb; void (*none)(void *); } BigJob;
+static void *big_main(void *arg) {
+  const BigJob b = *(BigJob *)arg;
+  free(arg);
+  if (!aside(b.what, b.arg, b.kb)) b.none(b.arg);
+  return NULL;
+}
+static void aside_big(void *(*what)(void *), void *arg, int kb, void (*none)(void *)) {
+  BigJob *b = malloc(sizeof *b);
+  if (b) { *b = (BigJob){what, arg, kb, none}; if (aside(big_main, b, 32)) return; free(b); }
+  if (!aside(what, arg, kb)) none(arg);
+}
 // Threads that stay, a page's own, begun by a helper: making one takes the drawing thread a moment, and a page that opens wanted
 // up to ten at once, in its first frame. Each is given `with`, or which of them it is. (state: 1 they're being begun, 2 all
 // there, -1 not all: the memory was short; asked for again, it's tried again)

@@ -22,6 +22,8 @@ static void *slow(void *a) { usleep(20000); return quick(a); }
 static int seen[8], with_ok;
 static void *numbered(void *a) { __atomic_add_fetch(&seen[(intptr_t)a & 7], 1, __ATOMIC_ACQ_REL); return NULL; }
 static void *handed(void *a) { if (a == &with_ok) __atomic_add_fetch(&with_ok, 1, __ATOMIC_ACQ_REL); return NULL; }
+static int nones;
+static void big_none(void *a) { (void)a; __atomic_add_fetch(&nones, 1, __ATOMIC_ACQ_REL); }
 static int now(int *v) { return __atomic_load_n(v, __ATOMIC_ACQUIRE); }
 static int comes(int *v, int to) { for (int k = 0; k < 2000 && now(v) != to; k++) usleep(1000); usleep(2000); return now(v) == to; }
 static void check(int ok, const char *what) { if (!ok) { printf("FAIL: %s\n", what); bad = 1; } }
@@ -59,6 +61,12 @@ int main(void) {
   check(settled(&two) == -1 && threads_none(&two), "none to be had: it says so");
   threads_begin(&two);
   check(settled(&two) == 2 && !threads_none(&two) && comes(&seen[0], 1) && comes(&seen[1], 1), "asked for again, they're begun");
+  int was = now(&done);
+  aside_big(quick, (void *)1, 256, big_none);
+  check(comes(&done, was + 1) && !now(&nones), "a job that wants more room is done, once");
+  refuse = 1; // (the helper has none to hand)
+  aside_big(quick, (void *)1, 256, big_none);
+  check(comes(&nones, 1) && now(&done) == was + 1, "no thread for it: it says so, once");
   if (!bad) printf("aside: all passed\n");
   return bad;
 }

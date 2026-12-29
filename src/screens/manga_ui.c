@@ -1115,6 +1115,7 @@ static void *strip_pf_main(void *arg) {
   strip_pf_busy = 0;
   return NULL;
 }
+static void strip_pf_none(void *url) { free(url); strip_pf_busy = 0; }
 static void strip_prefetch(int page) {
   if (strip_pf_busy || page < 0 || page >= mg.npages) return;
   char cur[700], next[700];
@@ -1129,12 +1130,7 @@ static void strip_prefetch(int page) {
     char *url = strdup(mg.pages[q]);
     if (!url) return;
     strip_pf_busy = 1;
-    pthread_t t;
-    pthread_attr_t at;
-    pthread_attr_init(&at);
-    pthread_attr_setstacksize(&at, 256 * 1024);
-    if (pthread_create(&t, &at, strip_pf_main, url) == 0) pthread_detach(t);
-    else { free(url); strip_pf_busy = 0; }
+    aside_big(strip_pf_main, url, 256, strip_pf_none);
     return;
   }
 }

@@ -409,7 +409,7 @@ link to the video. **It needs that account's API key, and without one it isn't u
 button, **Add key**, where the others have their switch, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
 `src/screens/episodes.c`). Its window (`src/screens/debrid_ui.c`) opens from **Settings › Debrid**, from the **Debrid** button in the episode sources' window, with ✕ on its row there (□ once there's a key), and from the
 Browser's first window; it has episodes only, so the comic sources' window has no such button. On its left are the five services, each with a key of its own; the chosen one's is used. On its right:
-that one's key (typed there or sent from a phone, the Wi-Fi transfer page's code leading to the right box; looked at by the service, changed, checked again or removed) and what's wanted of the torrents
+that one's key (typed there or sent from a phone, the Wi-Fi transfer page's code leading to the right box; looked at by the service, changed, checked again or removed), a switch for **using Debrid** at all (the key stays; as the main source it leaves its place to the next) and what's wanted of the torrents
 (`lv_torrent_wish` in `src/core/booru.c`): **What's taken first** (best for the Vita, quality then seeders or size, most seeders, largest, smallest), the **Qualities** left out, the **Largest file** an episode may be,
 the language its **Subtitles** are first wanted in, **uncensored** ones first or only, **HEVC, AV1 and 10-bit** last, never or as any other, **Only what's ready** (what the service would have to fetch isn't shown;
 a service that doesn't say beforehand is asked, and it's passed over and left out of the account again when it hasn't got it), and how long one that isn't ready is waited for. They're in `config.txt` (`debrid=`), and take effect as the window's shut.
@@ -967,7 +967,7 @@ a pixel. The page before, a window's blurred page and what a full view leaves be
 on show, made by the DMA (`src/app/turns.c`). Nothing slow is done on the drawing thread: once the app is up
 it opens no file (what it needs from the card comes through `src/app/kept.c`, what it changes goes to the
 writer), starts no connection and waits for no job. The network's base starts on a thread of its own at launch (the online light
-shows offline until it's up), threads are made by a helper (`src/app/aside.c`: small jobs go to two that stay), sounds and the sites' icons are read
+shows offline until it's up), threads are made by a helper (`src/app/aside.c`: small jobs go to two that stay, there from the app's start; bigger ones get a thread a helper makes), sounds and the sites' icons are read
 beside the screen, the font's letters at the sizes used most and the app's icons under the loading screen, and
 pictures that come in are put in a few at a time, none once a frame has spent 5 ms (`frame_busy`), the rest the
 next frame.

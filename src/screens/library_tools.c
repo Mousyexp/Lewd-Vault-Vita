@@ -179,9 +179,8 @@ static void dur_fill_tick(void) {
   const int kept_too = !no_traces && (!szs.read || (i >= vault.n && dur_pass && szs.n != szs.on_card)); // (the table read, or written: the job does it when it has no videos)
   dur_from = i;
   if (!dur_n && !kept_too) return;
-  pthread_t t; pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setstacksize(&at, 64 * 1024);
   dur_state = 1;
-  if (pthread_create(&t, &at, dur_main, NULL) == 0) pthread_detach(t); else { dur_state = 0; dur_n = 0; dur_nseen = 0; memset(dur_seen, 0, sizeof dur_seen); dur_from = 0; }
+  if (!aside(dur_main, NULL, 64)) { dur_state = 0; dur_n = 0; dur_nseen = 0; memset(dur_seen, 0, sizeof dur_seen); dur_from = 0; }
 }
 static void save_edits_now(void) {
   if (!vault.index_dirty) { edits_at = 0; return; }

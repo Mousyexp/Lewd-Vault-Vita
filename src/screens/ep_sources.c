@@ -173,6 +173,7 @@ static void *srs_main(void *arg) {
   if (h) lv_http_free(h);
   return NULL;
 }
+static void srs_none(void *arg) { (void)arg; pthread_mutex_lock(&spj.mx); spj.n = 0; spj.busy = 0; pthread_mutex_unlock(&spj.mx); }
 static void srs_stop(void) { spj.off = 1; }
 // Whether this page's source is to be measured. days: 0 each is; else only one that's on, and wasn't in that many days
 static int srs_due(int id, int days) {
@@ -195,12 +196,7 @@ static void srs_start(int days) { // (this page's)
       snprintf(j->name, sizeof j->name, "%s", es_tab[id].name);
     }
     spj.all = spj.n;
-    pthread_t t; pthread_attr_t at;
-    if (spj.n) {
-      pthread_attr_init(&at); pthread_attr_setstacksize(&at, 256 * 1024);
-      if (pthread_create(&t, &at, srs_main, NULL) == 0) { pthread_detach(t); spj.busy = 1; } else spj.n = 0;
-      pthread_attr_destroy(&at);
-    }
+    if (spj.n) { spj.busy = 1; aside_big(srs_main, NULL, 256, srs_none); }
   }
   pthread_mutex_unlock(&spj.mx);
 }
