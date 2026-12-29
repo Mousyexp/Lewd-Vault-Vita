@@ -84,6 +84,7 @@ typedef struct {
   unsigned told;      // (... and when)
   signed char ready;  // (a torrent: 1 the account's service has it already, -1 it has to fetch it first, 0 it doesn't say)
   signed char sized;  // (an episode: its own size, by its file's header: 0 not looked at, 1 being looked at, 2 it has been, 3 there's no such file any more, 4 it didn't come, or not in time)
+  signed char dub;    // (an episode whose sound isn't the original: its file says so)
   char *from;         // (malloc'd, or NULL. A torrent: who put it there, how sharp it is, how many share it. lv_torrent_from)
 } LvPost;
 

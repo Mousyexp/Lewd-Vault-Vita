@@ -45,7 +45,8 @@ static void long_one(void) {
     unsigned char *o = video ? v : t;
     memset(x, 0, sizeof x); if (video) { x[76] = 7; x[77] = 128; x[80] = 4; x[81] = 56; } // (1920 x 1080)
     k = box(o, "tkhd", x, 84);
-    unsigned char d[64]; memset(x, 0, sizeof x); memcpy(x + 8, video ? "vide" : "soun", 4); const size_t dn = box(d, "hdlr", x, 24);
+    unsigned char d[128]; memset(x, 0, sizeof x); x[20] = 0x4A; x[21] = 0xB3; size_t dn = box(d, "mdhd", x, 24); // ("rus")
+    memset(x, 0, sizeof x); memcpy(x + 8, video ? "vide" : "soun", 4); dn += box(d + dn, "hdlr", x, 24);
     if (!video) { const size_t at = k; memcpy(o + at + 8, d, dn); memset(o + at + 8 + dn, 0, 300000); box(o + at + 8 + dn, "minf", NULL, 300000 - 8); k += box(o + at, "mdia", NULL, dn + 300000); }
     else k += box(o + k, "mdia", d, dn);
     memmove(a + m + 8, o, k); m += box(a + m, "trak", NULL, k);
@@ -54,6 +55,7 @@ static void long_one(void) {
   LvMedia got; lv_media_facts_mem(f, n, &got);
   near("a long one", got.secs, 1800); near("its width", got.w, 1920); near("its height", got.h, 1080);
   from_afar("a long one", f, n, 3);
+  if (strcmp(got.lang, "rus") || !lv_lang_dub(got.lang) || lv_lang_dub("jpn") || lv_lang_dub("eng") || lv_lang_dub("") || !lv_lang_japanese("ja") || !lv_lang_japanese("ja-JP") || !lv_lang_japanese("jpn") || lv_lang_japanese("jav")) { printf("FAIL its sound's language: %s\n", got.lang); fails++; }
 }
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "tests/media";

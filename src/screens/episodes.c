@@ -241,7 +241,7 @@ typedef struct { int st, alt; unsigned since; LvPost *p; int *ep; int n; char er
 typedef struct { unsigned key, used; FoundAt at[ES_MAX]; } Found;
 static Found founds[8]; // (the last shows looked at; the drawing thread's)
 typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; int size; long long post; char *page, *file; } FindJob; // (size: not the show, but how large that post's video is)
-typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h; long long post; } FindDone; // (size: LvPost's sized, 0: it was given up)
+typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h, dub; long long post; } FindDone; // (dub: its sound isn't the original. size: LvPost's sized, 0: it was given up)
 static pthread_mutex_t efmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t efcv = PTHREAD_COND_INITIALIZER;
 #define EF_N 3
@@ -341,7 +341,7 @@ static void ef_size(int me, LvHttp *h, const FindJob *j, FindDone *d) {
     if ((f.st == 403 || f.st == 404 || f.st == 410) && lv_video_fallback(url, other, sizeof other) == 0) { snprintf(url, sizeof url, "%s", other); lv_media_facts_far(far_part, &f, &m); }
     lv_http_set_referer(h, NULL);
     d->size = f.st == 404 || f.st == 410 ? 3 : m.w > 0 || f.st == 206 ? 2 : 4;
-    d->w = m.w; d->h = m.h;
+    d->w = m.w; d->h = m.h; d->dub = lv_lang_dub(m.lang);
     if (paged && d->size == 2) found_keep(j->page, url);
   }
   if (d->size != 2 && ef_gen != j->gen) d->size = 0;
@@ -446,7 +446,7 @@ static void ef_take(void) {
     for (int k = 0; k < COUNT(founds); k++) if (founds[k].key == d->key) f = &founds[k];
     FoundAt *a = f ? &f->at[d->id] : NULL;
     if (d->post >= 0) { // (how large one is)
-      for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
+      for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; a->p[k].dub = (signed char)d->dub; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
       free(d);
       ef_ver++;
       continue;
@@ -1759,7 +1759,7 @@ static int ep_window(void) { return debrid_shown() || ew_on || es_on || eq_on ||
 static void sq_open(int k, const Watch *w, int ep, int off); static void sq_missed(void); static int sq_found(void); static void sq_behind(void); static void draw_ep_quick(void); // (ep_play.c)
 static Watch *sp_watch(void) { const int w = watch_of(sp.slug); return w >= 0 ? &watch[w] : NULL; }
 // Which source has each episode: the first that does, in their order (those that are off, if they've been asked, after those that are on),
-// but one of 1080p only when none has it smaller, then one that may be dubbed (lv_old_moon), then a torrent that Debrid's service would have to fetch first, then a file that's gone
+// but one of 1080p only when none has it smaller, then a torrent that Debrid's service would have to fetch first, then a file that's gone. One that's dubbed: never, but chosen by hand
 static const LvPost *sp_post(int e);
 static int sp_late(int e) { const LvPost *p = sp_post(e); return p && (p->ready < 0 || p->sized == 3) && !sp.pick[e]; }
 static void sp_sort(void) {
@@ -1931,7 +1931,7 @@ static int sp_less(Found *f, int e) {
     left |= a->st == FS_NOT || a->st == FS_ASKED;
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
       LvPost *q = &a->p[i];
-      if (a->ep[i] != e || q->ready < 0 || lv_post_lines(q)) continue;
+      if (a->ep[i] != e || q->ready < 0 || (lv_post_lines(q) && q != p)) continue; // (the one that would be played is looked at whatever its size: it may be dubbed)
       if (over) { if (q->sized == 1) { q->sized = 4; ef_ver++; } } // (it's slow to come: no better than what's there)
       else if (q == p || sp.less_big) left |= ef_want_size(f, id, i);
     }
@@ -1939,12 +1939,13 @@ static int sp_less(Found *f, int e) {
   if (over) return 0;
   if (p->sized == 1) return 1;
   const int rank = lv_episode_rank(p, ef_big(&f->at[sp.src[e] - 1]));
-  if (rank != LV_EP_BIG && rank != LV_EP_DUB) return 0;
+  if (rank != LV_EP_BIG) return 0;
   sp.less_big = 1;
   return left ? 2 : 0;
 }
 // A frame of looking for them: the main source, then, as long as one's missing, the others that are on, each in its
 // turn, three at a time at most, the next after 1.2 s without a word; asked to look everywhere, all of them at once
+static int sp_dubbed(int e) { const Found *f = ef_of(sp.key); for (int id = 0; id < ES_MAX; id++) for (int i = 0; f->at[id].st == FS_GOT && i < f->at[id].n; i++) if (f->at[id].ep[i] == e && f->at[id].p[i].dub) return 1; return 0; }
 static void sp_names(const LvShow *i, const char *title, char *o, size_t cap) { const int own = strcmp(i->title, title) != 0; snprintf(o, cap, "%s%s%s", own ? i->title : "", i->alt[0] && own ? "|" : "", i->alt); } // (what else it's called)
 static void sp_step(void) {
   if (page_behind) return;
@@ -1983,7 +1984,7 @@ static void sp_step(void) {
       sfx_nope();
       if (!online_now()) say("Offline: turn on Wi-Fi in the Vita's settings");
       else if (sp_others()) { say("Not on your sources: the others can be searched"); sp.foc = 1; sp.btn = SB_MORE; }
-      else say("This episode isn't on any of the sources");
+      else say(sp_dubbed(sp.play) ? "Only dubbed ones found: \u25a1 lists them" : "This episode isn't on any of the sources");
       sp.play = sp.off = 0;
     }
   }
@@ -2041,7 +2042,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (p) {
     const int waits = sp.less && sp.play == e; // (Play's been pressed)
     char big[12]; sp_lines(p, big, sizeof big);
-    if (waits) snprintf(l, sizeof l, sp.less == 2 ? lv_old_moon(p) ? "This one may be dubbed: looking for another\u2026" : "%s there: looking for a smaller one\u2026" : "Found, checking its size\u2026", big[0] ? big : "Large");
+    if (waits) snprintf(l, sizeof l, sp.less == 2 ? "%s there: looking for a smaller one\u2026" : "Found, checking its size\u2026", big[0] ? big : "Large");
     else if (p->duration >= 60) snprintf(l, sizeof l, "%d min \u00b7 %s", (p->duration + 30) / 60, es_name(sp.src[e] - 1)); else snprintf(l, sizeof l, "%s%s", es_name(sp.src[e] - 1), p->ready > 0 ? " \u00b7 ready to play" : p->ready < 0 ? " \u00b7 fetched first" : "");
     if (!waits && big[0] && !es_debrid(sp.src[e] - 1)) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, " \u00b7 %s", big); }
     char from[120];
@@ -2231,7 +2232,7 @@ static void draw_ep_where(void) {
       char l[72];
       if (has >= 0) {
         const LvPost *q = &a->p[has]; char big[12]; sp_lines(q, big, sizeof big);
-        if (q->duration >= 60) snprintf(l, sizeof l, "%d min", (q->duration + 30) / 60); else snprintf(l, sizeof l, "%s", q->ready > 0 ? "Ready to play" : q->ready < 0 ? "Fetched first" : q->sized == 3 ? "Its file is gone" : big[0] ? "" : "Has it");
+        if (q->duration >= 60) snprintf(l, sizeof l, "%d min", (q->duration + 30) / 60); else snprintf(l, sizeof l, "%s", q->ready > 0 ? "Ready to play" : q->ready < 0 ? "Fetched first" : q->dub ? "Dubbed" : q->sized == 3 ? "Its file is gone" : big[0] ? "" : "Has it");
         if (big[0] && !tor) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, "%s%s", n ? " \u00b7 " : "", big); }
       }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");

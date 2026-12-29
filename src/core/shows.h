@@ -85,14 +85,14 @@ int lv_show_search(const char *title, const char *alts, int k, char *out, size_t
 // answer, or gave no video. 0: last of all; 1: not measured yet, after those that were
 int lv_source_worth(int ms, int kbps, int has);
 // Of an episode's sources, which goes first (the lowest; among equals their own order): 0 it plays at once and has less than 1080 lines, or it isn't
-// known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 one that may be dubbed (lv_old_moon); 3 a torrent that has to be fetched first; 4 its file's gone.
+// known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 a torrent that has to be fetched first; 3 its file's gone; 4 it's dubbed: never
+// taken, unless it's chosen by hand.
 // others: what the show's other episodes from there are, where this one isn't known: 1 they're 1080p, 0 they aren't, or nobody knows
-enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_DUB, LV_EP_LATE, LV_EP_GONE };
+enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_LATE, LV_EP_GONE, LV_EP_DUB };
 int lv_episode_rank(const LvPost *p, int others);
-// One of Hentai Moon's first uploads (till the middle of 2021, by its number there): some are spoken in Russian or English with no
-// Japanese to choose, and nothing on their page says which. (December 2026, listened to: of about 100 such 2 were in Russian and 6 in
-// English, of 80 later ones none in Russian)
-int lv_old_moon(const LvPost *p);
+// Its name or its page's says it's dubbed. (Where nothing does, its file may: LvPost.dub, lv_lang_dub. December 2026, listened to: of
+// 194 of Hentai Moon's 2 were dubbed, in Russian, and both files say so; the ones in English were made in it)
+int lv_dub_named(const LvPost *p);
 // The k-th of the names in a list with "|" between. 0: there are no more
 int lv_alt_name(const char *alts, int k, char *out, size_t cap);
 // Of a site's answer, the show's episodes, in order, each once, moved to the front (the others freed); ep: which each is.

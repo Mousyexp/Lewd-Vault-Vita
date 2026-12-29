@@ -206,9 +206,10 @@ int main(void) {
       p[2].ready = -1; CHECK(lv_episode_rank(&p[2], 0) == LV_EP_LATE, "a torrent to be fetched first");
       p[0].sized = 4; CHECK(lv_episode_rank(&p[0], 0) == LV_EP_BIG, "it didn't come when it was looked at: no better than a large one");
       p[3].sized = 3; CHECK(lv_episode_rank(&p[3], 0) == LV_EP_GONE, "a file that's gone");
-      p[0].sized = 2; p[0].page = "https://hentai-moon.com/videos/594/some-show-ep-2/"; CHECK(lv_old_moon(&p[0]) && lv_episode_rank(&p[0], 0) == LV_EP_DUB && LV_EP_DUB > LV_EP_BIG && LV_EP_DUB < LV_EP_LATE, "one that may be dubbed");
-      p[0].page = "https://hentai-moon.com/videos/7819/some-show-ep-6/"; CHECK(!lv_old_moon(&p[0]) && lv_episode_rank(&p[0], 0) == LV_EP_GOOD, "a later one there");
-      p[0].page = "https://elsewhere.example/videos/594/x/"; CHECK(!lv_old_moon(&p[0]), "another site's"); p[0].page = NULL;
+      p[0].sized = 2; p[0].dub = 1; CHECK(lv_episode_rank(&p[0], 0) == LV_EP_DUB && LV_EP_DUB > LV_EP_GONE, "a dubbed one: after all of them"); p[0].dub = 0;
+      { static const struct { const char *tags, *page; int dub; } D[] = {{"Some Show Episode 2", "https://a.example/videos/9/some-show-ep-2/", 0}, {"Some Show Episode 2 English Dubbed", "https://a.example/v/9", 1},
+          {"Some Show 2", "https://a.example/videos/9/some-show-ep-2-english-dub/", 1}, {"some_show_2_dublado", NULL, 1}, {"Dublin Nights 1", "https://dubious.example/dublin-nights", 0}, {NULL, NULL, 0}};
+        for (int k = 0; k < 6; k++) { LvPost q; memset(&q, 0, sizeof q); q.tags = (char *)D[k].tags; q.page = (char *)D[k].page; CHECK(lv_dub_named(&q) == D[k].dub, "dubbed or not, %d", k); } }
       LvPost t; memset(&t, 0, sizeof t); t.guess = 1; t.width = 1280; t.height = 720;
       t.from = "Group \u00b7 1080p \u00b7 52 seeders"; CHECK(lv_post_lines(&t) == 1080 && lv_episode_rank(&t, 0) == LV_EP_BIG, "a torrent by its name");
       t.from = "Group \u00b7 720p \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 720, "720p"); t.from = "Group \u00b7 4K \u00b7 5 seeders"; CHECK(lv_post_lines(&t) == 2160, "4K"); t.from = "Group \u00b7 5 seeders"; CHECK(!lv_post_lines(&t), "it doesn't say");

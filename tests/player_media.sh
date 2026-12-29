@@ -19,6 +19,8 @@ f -f lavfi -i "$(pic 30 8)" -f lavfi -i "$(snd 8)" -af "aselect='not(between(t,2
 f -f lavfi -i "$(pic 30 8)" -f lavfi -i "$(snd 8)" -af "aselect='gte(t,3)'" $x264 -g 60 $pcm "$d/latesnd.mkv" &
 wait
 f -f lavfi -i "$(pic 30 8)" $x264 -g 60 "$d/mute.mov" &
+# (two sounds: silence, said to be English, and then the one that belongs to it, said to be Japanese)
+f -f lavfi -i "$(pic 30 12)" -f lavfi -i "aevalsrc=0|0:s=48000:d=12" -f lavfi -i "$(snd 12)" -map 0 -map 1 -map 2 $x264 -g 60 $pcm -metadata:s:a:0 language=eng -metadata:s:a:1 language=jpn "$d/dual.mov" &
 f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" $x264 -g 60 $pcm -output_ts_offset 7 "$d/offset.mkv" &
 f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 300k -g 60 $pcm "$d/vp9.mkv" &
 f -f lavfi -i "$(pic 30 12)" -f lavfi -i "$(snd 12)" -c:v mpeg4 -q:v 4 -bf 2 -g 60 $pcm "$d/mp4v.avi" &

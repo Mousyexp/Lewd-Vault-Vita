@@ -707,14 +707,21 @@ int lv_source_worth(int ms, int kbps, int has) {
   // (a video's speed counts less the more there is of it: past what plays without a stop, it's having the title that counts)
   return (2 + quick + 800 * v / (v + 2)) * (has < 1 ? 30 : has > 100 ? 100 : has);
 }
-int lv_old_moon(const LvPost *p) {
-  const char *v = p->page ? strstr(p->page, "hentai-moon.com/videos/") : NULL;
-  const int no = v ? atoi(v + 23) : 0;
-  return no > 0 && no < 5300;
+int lv_dub_named(const LvPost *p) {
+  static const char *const DUB[] = {"dub", "dubs", "dubbed", "dubbing", "dublado", "dublada", "doblado", "doblada", "doblaje", "synchro", "doppiato"};
+  const char *const in[] = {p->tags, p->page ? strstr(p->page, "://") : NULL};
+  for (int k = 0; k < 2; k++) for (const char *c = in[k]; c && *c; ) {
+    while (*c && !isalpha((unsigned char)*c)) c++;
+    size_t n = 0;
+    while (isalpha((unsigned char)c[n])) n++;
+    for (size_t j = 0; n && j < sizeof DUB / sizeof *DUB; j++) if (strlen(DUB[j]) == n && !strncasecmp(c, DUB[j], n)) return 1;
+    c += n;
+  }
+  return 0;
 }
 int lv_episode_rank(const LvPost *p, int others) {
   const int l = lv_post_lines(p);
-  return p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : lv_old_moon(p) ? LV_EP_DUB : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
+  return p->dub ? LV_EP_DUB : p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
 }
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];
@@ -725,6 +732,7 @@ int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *
     float a = is_episode(title, name, &e);
     char other[160];
     for (int i = 0; a < 0.999f && lv_alt_name(alt, i, other, sizeof other); i++) { const float b = is_episode(other, name, &e2); if (b > a) { a = b; e = e2; } }
+    if (lv_dub_named(&p[k])) a = 0; // (never one that's dubbed, nor in place of the original beside it)
     s[k] = a; ep[k] = e > 0 && e < 1000 ? e : 1; // (one that doesn't say is the first)
     if (a > best) best = a;
   }

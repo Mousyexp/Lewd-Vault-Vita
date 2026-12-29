@@ -8,6 +8,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
+#include "sound_of.h"
 #include <math.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -425,10 +426,11 @@ static int open_in(Make *m) {
   m->in->pb = m->io;
   if (lv_ready_streams(&m->in) < 0) return -1;
   m->vin = m->ain = NULL;
+  const int sound = sound_of(m->in);
   for (unsigned k = 0; k < m->in->nb_streams; k++) {
     AVStream *st = m->in->streams[k];
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !m->vin && !(st->disposition & AV_DISPOSITION_ATTACHED_PIC) && avcodec_find_decoder(st->codecpar->codec_id)) m->vin = st;
-    else if (st->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && !m->ain && avcodec_find_decoder(st->codecpar->codec_id)) m->ain = st;
+    else if ((int)k == sound) m->ain = st;
     else st->discard = AVDISCARD_ALL;
   }
   return m->vin ? 0 : -1;

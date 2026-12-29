@@ -108,7 +108,7 @@ static void draw_ep_quick(void) {
   else if (!sq.failed) {
     char big[12] = "", s[64]; if (p) sp_lines(p, big, sizeof big);
     if (sq.found) snprintf(s, sizeof s, p && p->ready < 0 ? "It has to be fetched first" : big[0] ? "%s \u00b7 starting\u2026" : "Starting\u2026", big);
-    else snprintf(s, sizeof s, sp.less == 2 ? lv_old_moon(p) ? "May be dubbed: looking on" : "%s so far: looking for less" : sp.less ? "Found, checking its size" : now_ >= 0 ? "Checking the source" : "", big[0] ? big : "Large");
+    else snprintf(s, sizeof s, sp.less == 2 ? "%s so far: looking for less" : sp.less ? "Found, checking its size" : now_ >= 0 ? "Checking the source" : "", big[0] ? big : "Large");
     text_center(cx, py + 196, with_alpha(TEXT, 150), 13, s);
   }
   // ---- the sources, in the order they're asked ----

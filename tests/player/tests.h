@@ -15,6 +15,7 @@ static void whole_film(const char *name, double f, double secs, int uneven) {
   close_it();
 }
 static void t_film(void) { whole_film("a.mov", 30, 12, 4); }
+static void t_dual(void) { whole_film("dual.mov", 30, 12, 4); } // (two sounds, silence first: the Japanese one's heard, all of it)
 static void t_index_last(void) { whole_film("end.mov", 30, 12, 4); }
 static void t_offset(void) { // (its times start at 7 s: played, and said, from 0)
   if (!open_it("offset.mkv", 30, 0)) return;
@@ -231,7 +232,7 @@ static void t_woke(void) {
       close(none);
     }
     play(4);
-    sixty_all(first_shot(0) + 30, nshot - 20, 4, names[m]);
+    if (lv_video_smooth) sixty_all(first_shot(0) + 30, nshot - 20, 4, names[m]); else smooth(first_shot(0) + 30, nshot - 20, 4, names[m]);
     in_sync(first_shot(0) + 30, nshot - 20, names[m]);
     close_it();
     if (!open_it(names[m], 30, 1)) return;
@@ -261,7 +262,8 @@ static void t_fast_coming(void) {
     for (int k = a + 1; k < nshot; k++) { waits += shot[k].buf; still += shot[k].is - shot[k - 1].is < 0.2; }
     const double went = (shot[nshot - 1].is - shot[a].is) / ((nshot - 1 - a) * LV_SCREEN_MS) * 100;
     if (getenv("LV_SHOW")) printf("coming at %.1f: %d screens waiting, %d with nothing new, at %.0f%%\n", comes[m], waits, still, went);
-    CHECK(waits <= 6 && still <= 24 && went > (comes[m] < 1.5 ? 115 : comes[m] < 2 ? 140 : 185), "coming at %.1f: %d screens waiting, %d with nothing new, at %.0f%%", comes[m], waits, still, went);
+    const int own = lv_video_smooth ? 0 : (int)((nshot - a) * (1 - went / 200)); // (thirty a second, faster than that: not one for each screen)
+    CHECK(waits <= 6 && still <= 24 + own && went > (comes[m] < 1.5 ? 115 : comes[m] < 2 ? 140 : 185), "coming at %.1f: %d screens waiting, %d with nothing new, at %.0f%%", comes[m], waits, still, went);
     grow_end();
   }
 }
@@ -523,7 +525,10 @@ static void t_speed(void) {
     play(m == 2 ? 1.5 : 2);
     // (back at its usual speed it goes right on, nothing stands still, and its sound is there again within half a second)
     if (!round) CHECK(shot[a + 30].num >= at - 2 && shot[a + 30].num < at + 40, "%s: from picture %d to %d on slowing down", names[m], at, shot[a + 30].num);
-    if (!round) { sixty_all(a + 1, nshot, 4, names[m]); smooth(nshot - 30, nshot, 2, names[m]); }
+    if (!round) {
+      if (lv_video_smooth) sixty_all(a + 1, nshot, 4, names[m]); else held_most(a + 1, nshot, 4, names[m]);
+      smooth(nshot - 30, nshot, 2, names[m]);
+    }
     for (int n = 0; n < 2; n++) {
       int none = 0;
       for (int k = n ? nshot - 60 : a + 30; k < nshot && V->as >= 0; k++) {
@@ -1902,7 +1907,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"any", t_any}, {"slow_decoding", t_slow_decoding}, {"no_room", t_no_room},
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
   {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},
-  {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
+  {"dual", t_dual}, {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},

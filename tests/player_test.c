@@ -614,6 +614,14 @@ static void sixty_all(int a, int b, int most, const char *what) {
   if (getenv("LV_SHOW")) printf("%s: %d screens, %d with nothing new, %d uneven, %.1f ms at worst\n", what, b - a, still_now, off_now, worst);
   CHECK(still_now <= most && off_now <= most, "%s: %d of %d screens with nothing new, %d uneven (%.1f ms at worst)", what, still_now, b - a, off_now, worst);
 }
+// (without the made-up ones: none stands there for longer than that many screens)
+static void held_most(int a, int b, int most, const char *what) {
+  int run = 1, longest = 1;
+  while (b > a + 1 && shot[b - 1].num == shot[b - 2].num) b--; // (it may be over)
+  for (int k = a + 1; k < b; k++) { run = shot[k].num == shot[k - 1].num ? run + 1 : 1; if (run > longest) longest = run; }
+  if (getenv("LV_SHOW")) printf("%s: one picture for %d screens at most\n", what, longest);
+  CHECK(longest <= most, "%s: one picture for %d screens", what, longest);
+}
 static int first_shot(int from) { while (from < nshot && shot[from].num < 0) from++; return from; }
 // (the sound: no holes, nothing twice, from block a on)
 static void sound_whole(int a, const char *what) {

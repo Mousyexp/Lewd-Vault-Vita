@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static uint32_t be32(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static uint64_t be64(const unsigned char *p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
@@ -42,8 +43,16 @@ static void mvhd(const Src *s, const Box *x, LvMedia *m) {
   const uint64_t d = b[0] == 1 ? be64(b + 24) : be32(b + 16);
   if (ts && d != (b[0] == 1 ? UINT64_MAX : UINT32_MAX)) m->secs = (double)d / ts;
 }
+int lv_lang_dub(const char *l) {
+  static const char DUB[] = "rus spa por fra fre deu ger ita pol tur ara hin tam tel tha vie kor zho chi ind may msa ukr ces cze hun ron rum ell gre nld dut swe ces fil tgl ";
+  if (!l || strlen(l) != 3) return 0;
+  for (const char *p = DUB; *p; p += 4) if (!strncasecmp(p, l, 3)) return 1;
+  return 0;
+}
+static void lang_is(LvMedia *m, const char *l) { if (l[0] && (!m->lang[0] || (lv_lang_japanese(l) && !lv_lang_japanese(m->lang)))) snprintf(m->lang, sizeof m->lang, "%.3s", l); }
 static void trak(const Src *s, const Box *t, LvMedia *m) {
   int w = 0, h = 0, video = 0;
+  char lang[4] = "";
   Box x;
   for (int64_t at = t->body, k = 0; k < 16 && box_at(s, at, t->end, &x); at = x.end, k++) {
     if (!memcmp(x.is, "tkhd", 4)) {
@@ -57,11 +66,18 @@ static void trak(const Src *s, const Box *t, LvMedia *m) {
       Box y;
       for (int64_t q = x.body, j = 0; j < 8 && box_at(s, q, x.end, &y); q = y.end, j++) {
         unsigned char b[12];
-        if (!memcmp(y.is, "hdlr", 4)) { video = get(s, y.body, b, 12) == 12 && !memcmp(b + 8, "vide", 4); break; }
+        if (!memcmp(y.is, "mdhd", 4)) { // (its language: three letters of five bits)
+          unsigned char d[36];
+          const size_t n = get(s, y.body, d, sizeof d), o = n && d[0] == 1 ? 32 : 20;
+          const unsigned v = n >= o + 2 ? d[o] << 8 | d[o + 1] : 0;
+          for (int c = 0; c < 3; c++) { const int l = (v >> (10 - 5 * c) & 31) + 0x60; lang[c] = (char)(l >= 'a' && l <= 'z' ? l : 0); }
+          if (!lang[0] || !lang[1] || !lang[2] || !strcmp(lang, "und")) lang[0] = 0;
+        }
+        if (!memcmp(y.is, "hdlr", 4)) { if (get(s, y.body, b, 12) == 12 && !memcmp(b + 8, "soun", 4)) lang_is(m, lang); video = get(s, y.body, b, 12) == 12 && !memcmp(b + 8, "vide", 4); break; }
       }
     }
   }
-  if (video && w > 0 && h > 0) { m->w = w; m->h = h; }
+  if (video && w > 0 && h > 0 && !m->w) { m->w = w; m->h = h; }
 }
 static void mp4(const Src *s, LvMedia *m) {
   Box x, y;
@@ -69,9 +85,9 @@ static void mp4(const Src *s, LvMedia *m) {
   for (int k = 0; k < 4096 && box_at(s, at, s->size, &x); at = x.end, k++) {
     if (memcmp(x.is, "moov", 4)) continue;
     if (x.end > s->size) x.end = s->size;
-    for (int64_t q = x.body, j = 0; j < 64 && !(m->w && m->secs > 0) && box_at(s, q, x.end, &y); q = y.end, j++) {
+    for (int64_t q = x.body, j = 0; j < 64 && !(m->w && m->secs > 0 && lv_lang_japanese(m->lang)) && box_at(s, q, x.end, &y); q = y.end, j++) {
       if (!memcmp(y.is, "mvhd", 4)) mvhd(s, &y, m);
-      else if (!memcmp(y.is, "trak", 4) && !m->w) trak(s, &y, m);
+      else if (!memcmp(y.is, "trak", 4)) trak(s, &y, m);
     }
     return;
   }
@@ -146,9 +162,18 @@ static void webm(const Src *s, LvMedia *m) {
       got |= 1;
     } else { // (Tracks > TrackEntry > Video > PixelWidth, PixelHeight, and what's cut off them)
       while (element(p, &q, have, &cid, &c, &cn)) {
-        if (cid != 0xAE || m->w) continue;
+        if (cid != 0xAE) continue;
         size_t e = c, ec, en;
         const size_t eend = c + cn;
+        char lang[4] = "eng"; // (what it is when it isn't said)
+        int sound = 0;
+        while (element(p, &e, eend, &cid, &ec, &en)) {
+          if (cid == 0x83 && en) sound = p[ec] == 2;
+          else if ((cid == 0x22B59C || cid == 0x22B59D) && en && en < 9) snprintf(lang, sizeof lang, "%.*s", (int)(en < 3 ? en : 3), (const char *)p + ec);
+        }
+        if (sound && strcmp(lang, "und")) lang_is(m, lang);
+        if (m->w) continue;
+        e = c;
         while (element(p, &e, eend, &cid, &ec, &en)) {
           if (cid != 0xE0) continue;
           size_t v = ec, vc, vn;

@@ -50,6 +50,7 @@
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+#include "sound_of.h"
 #include <malloc.h>
 #include <math.h>
 #include <psp2/audioout.h>
@@ -1198,7 +1199,7 @@ static void sw_sound_joins(LvVideo *v) {
     v->ring_n -= n;
     pthread_cond_broadcast(&v->cv);
   }
-  if (v->eof ? 0 : gone < 0 || v->ring_n < 200 * 48) return;
+  if (v->rate.now > 100 || (v->eof ? 0 : gone < 0 || v->ring_n < 200 * 48)) return;
   v->clock_us = c;
   v->played = 0;
   v->played_at = 0;
@@ -1338,10 +1339,11 @@ static int64_t place_of(LvVideo *v, int64_t ms) {
 static Found *found_in(LvVideo *v) {
   AVStream *st = NULL, *as = NULL;
   int keys = 0;
+  const int sound = sound_of(v->fmt);
   for (unsigned k = 0; k < v->fmt->nb_streams; k++) {
     AVStream *s = v->fmt->streams[k];
     if (s->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !st && !(s->disposition & AV_DISPOSITION_ATTACHED_PIC)) st = s;
-    if (s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && !as) as = s;
+    if (s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO && (sound < 0 ? !as : (int)k == sound)) as = s;
   }
   const int n = st ? avformat_index_get_entries_count(st) : 0;
   if (n < 2) return NULL;
@@ -2532,8 +2534,11 @@ static int sw_open(LvVideo *v, Way *way) {
     const AVStream *st = v->fmt->streams[k];
     if (st->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(st->disposition & AV_DISPOSITION_ATTACHED_PIC)) v->per_s = lv_pace_samples(st->avg_frame_rate.num, st->avg_frame_rate.den);
   }
-  for (unsigned k = 0; k < v->fmt->nb_streams; k++) {
+  const int sound = v->pictures ? -1 : sound_of(v->fmt);
+  for (unsigned n = 0; n < 2 * v->fmt->nb_streams; n++) { // (the sound that's wanted; the second time round another, if that can't be played)
+    const unsigned k = n % v->fmt->nb_streams;
     AVCodecParameters *cp = v->fmt->streams[k]->codecpar;
+    if (cp->codec_type == AVMEDIA_TYPE_AUDIO ? n < v->fmt->nb_streams && (int)k != sound : n >= v->fmt->nb_streams) continue;
     if (cp->codec_type == AVMEDIA_TYPE_VIDEO && v->vs < 0) {
       // (H.264 by the Vita's own hardware, the others by FFmpeg: a cover picture among them isn't the video)
       if (v->fmt->streams[k]->disposition & AV_DISPOSITION_ATTACHED_PIC) continue;
@@ -2662,6 +2667,24 @@ static void sw_rate(LvVideo *v, int64_t t, int sure) {
   v->clock_us = c;
   v->wall_start = t;
 }
+// Back at the usual speed: what's ready by then is far apart, as it was wanted (four times as fast, every fourth picture or
+// so), and at the usual speed each of them stood there for up to a fifth of a second. So it comes down as they run out: no more than
+// two screens or so each, until what follows is as close as it should be. The sound waits for that (sw_sound_joins)
+static void sw_slows(LvVideo *v, int64_t t, int sure) {
+  const int64_t c = sw_clock_us(v, t);
+  if (sure > 0 && v->pic_front >= 0) {
+    const AVRational per = v->fmt->streams[v->vs]->avg_frame_rate;
+    const double as_filmed = per.num > 4LL * per.den && per.num < 250LL * per.den ? 1000.0 * per.den / per.num : 1000.0 / 30;
+    double far = 0; // (how far the next two are at most, ms)
+    for (int k = 0, from = v->pic_front; k < 2 && k < sure; from = v->pic_q[k++]) { const double d = (double)(v->pic_ms[v->pic_q[k]] - v->pic_ms[from]); if (d > far) far = d; }
+    double to = far < as_filmed * 1.4 ? 100 : far / (LV_SCREEN_MS * 2.1) * 100;
+    if (to < 100) to = 100;
+    if (to < v->rate.now) v->rate.now += (to - v->rate.now) * 0.4;
+    if (v->rate.now < 104) v->rate.now = 100;
+  }
+  v->clock_us = c;
+  v->wall_start = t;
+}
 // The picture for the screen being drawn: the one whose time has come, or the one before still. As it
 // was decoded, in its frame: nothing copied, and no wait for the GPU, which may still be drawing the
 // two before (they're left alone until it's done).
@@ -2678,6 +2701,8 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   int64_t ms[LV_PICS];
   int sure = pics_sure(v);
   if (v->speed != 100 && !still) sw_rate(v, t, sure);
+  else if (v->rate.now > 100 && (v->seek_to >= 0 || by_sound(v))) v->rate.now = 100; // (gone elsewhere: nothing of it is left)
+  else if (v->rate.now > 100 && !still) sw_slows(v, t, sure);
   double speed = v->rate.now * 48000.0 / v->per_s;
   lv_pace_clock(&v->pace, (double)sw_clock_us(v, on) / 1000.0, on, speed, still);
   for (int k = 0; k < sure; k++) ms[k] = v->pic_ms[v->pic_q[k]];
@@ -2761,6 +2786,8 @@ int lv_video_any(void) { return __sync_add_and_fetch(&videos, 0) > 0; }
 // (whether the system's player can play this: it takes H.264 up to 720p, and no other. Asked of its header, which is read
 //  for its index too where it's still coming)
 static int sys_can(LvVideo *v, Way *way) {
+  const int sound = sound_of(v->fmt);
+  for (int k = 0; k < sound; k++) if (v->fmt->streams[k]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) { way->not_sys = 1; return 0; } // (it would play the first, a dub)
   for (unsigned k = 0; k < v->fmt->nb_streams; k++) {
     const AVCodecParameters *cp = v->fmt->streams[k]->codecpar;
     LvH264Sps sps;
@@ -3322,7 +3349,7 @@ void lv_video_set_speed(LvVideo *v, int pct) {
   v->wall_start = now_us();
   v->speed = pct;
   v->snd_back = 0;
-  if (pct == 100) lv_rate_new(&v->rate);
+  if (pct == 100) { const double now = v->rate.now; lv_rate_new(&v->rate); if (!lv_video_smooth && now > 100) v->rate.now = now; } // (sw_slows)
   if (v->tw && !v->tw->lines) v->tw->lines = 1; // (given up on where there was less time for it: tried again)
   // (back to normal speed: the pictures go on as they are, and the reader goes back for the sound that belongs to them
   //  (sw_sound_from): while it was fast it ran ahead for the pictures, up to twenty seconds, and left the sound out. It
