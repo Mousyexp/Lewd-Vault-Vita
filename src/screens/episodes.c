@@ -3356,8 +3356,9 @@ static void ep_ahead(int from, int to) {
   const int mine = ep_zone == EZ_ROWS ? ep_row : 0;
   if (mine < nep_rows && ep_rows[mine].code != SEC_HOME) { const ERow *r = &ep_rows[mine]; for (int i = from; i < to; i++) { const int k = r->col + NEAR[i]; if (k >= 0 && k < r->n) ep_wide(r->l[k], NULL, EP_CARD, 1); } }
   for (int d = -1; d <= 2 && !from; d++) {
+    if (!d || mine + d < 0 || mine + d >= nep_rows) continue;
     const ERow *r = &ep_rows[mine + d];
-    if (d && mine + d >= 0 && mine + d < nep_rows && r->code != SEC_HOME && r->col < r->n) ep_wide(r->l[r->col], NULL, EP_CARD, 1);
+    if (r->code != SEC_HOME && r->col < r->n) ep_wide(r->l[r->col], NULL, EP_CARD, 1);
   }
 }
 static void cm_begin(void); static void cm_tick(int still); // (comics.c. still: nothing's in the way of what's come being taken)
