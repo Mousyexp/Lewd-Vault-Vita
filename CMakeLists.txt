@@ -43,7 +43,7 @@ set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--wrap=__sfp -Wl,--wra
 add_executable(${PROJECT_NAME} src/main.c
   src/core/vault.c src/core/lvcrypt.c src/core/json.c src/core/net.c src/core/booru.c src/core/manga.c
   src/core/discover.c src/core/conv.c src/core/debrid.c src/core/favmerge.c src/core/fold.c src/core/lists.c src/core/lists_card.c src/core/shows.c src/core/comics.c src/core/pcsync.c src/core/md5.c src/core/drive.c src/core/drive_files.c src/core/drive_sync.c src/core/mediainfo.c src/core/cond.c
-  src/core/card.c src/core/shelf.c src/core/threads.c src/core/files.c src/media/image.c src/media/webpanim.c src/media/resize.c src/media/blocks.c src/media/reel.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/heads.c src/media/sfx.c src/media/quiet.c
+  src/core/card.c src/core/shelf.c src/core/threads.c src/core/files.c src/media/image.c src/media/avif.c src/media/webpanim.c src/media/resize.c src/media/blocks.c src/media/reel.c src/media/video.c src/media/ready.c src/media/bigmem.c src/media/vmem.c src/media/stream.c src/media/heads.c src/media/sfx.c src/media/quiet.c
   src/third_party/qrcodegen.c)
 # (src/app/ink.c draws the letters itself, each at its exact size)
 target_include_directories(${PROJECT_NAME} PRIVATE "$ENV{VITASDK}/arm-vita-eabi/include/freetype2")
@@ -253,4 +253,20 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE sites/hentaigif.png sites/hentaigif.png
   FILE sites/porngifs.png sites/porngifs.png
   FILE sites/add.png sites/add.png
+  FILE sites/hstream.png sites/hstream.png
+  FILE sites/hentaverse.png sites/hentaverse.png
+  FILE sites/hentaibros.png sites/hentaibros.png
+  FILE sites/hanimu.png sites/hanimu.png
+  FILE sites/nozomi.png sites/nozomi.png
+  FILE sites/kusowanka.png sites/kusowanka.png
+  FILE sites/pixiv.png sites/pixiv.png
+  FILE sites/hentai20.png sites/hentai20.png
+  FILE sites/hentai18.png sites/hentai18.png
+  FILE sites/omegascans.png sites/omegascans.png
+  FILE sites/toontop.png sites/toontop.png
+  FILE sites/eahentai.png sites/eahentai.png
+  FILE sites/2hentai.png sites/2hentai.png
+  FILE sites/hentalk.png sites/hentalk.png
+  FILE sites/rawdex.png sites/rawdex.png
+  FILE sites/jav.png sites/jav.png
 )

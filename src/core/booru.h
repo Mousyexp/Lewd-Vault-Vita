@@ -5,7 +5,7 @@
 #include <stddef.h>
 
 enum { BK_DANBOORU, BK_GELBOORU, BK_MOEBOORU, BK_E621, BK_KVS, BK_ESHUU, BK_BOORUIO, BK_XV, BK_HWORLD, BK_HCLOUD, BK_HCITY, BK_HOCEAN,
-       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID, BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN };
+       BK_HMOON, BK_HGASM, BK_4CHAN, BK_BOORUORG, BK_MIO, BK_HMAMA, BK_CARDS, BK_DEBRID, BK_CLIPS, BK_R34X, BK_RGIFS, BK_EPORN, BK_NOZOMI, BK_KUSO, BK_PIXIV };
 // (BK_HWORLD, BK_HCLOUD: hentai episode sites, hentaiworld.tv and hentaicloud.com, read as HTML. Their
 //  lists say little, so each episode's own page is read before it's shown (lv_item_check): its title,
 //  description and categories checked against the never-shown words, its MP4 found there.)
@@ -35,14 +35,14 @@ typedef struct {
   const char *base;
   const char *page_base; // (posts' own pages, when not on base)
   int hot;               // has a "Hot" order
-  int needs_key;         // only answers with an account's API key (user ID and key)
+  int needs_key;         // 1: only answers with an account's API key (user ID and key); 2: without one its own pages are read
   const char *icon;      // its tile in the site switcher: app0:sites/<icon>.png
   const char *about;     // a few words on what it has
   const char *preset;    // tags every search on it carries (a site that's a slice of another)
   int hidden;            // kept (saved settings point at sites by their place) but not offered
 } LvSite;
 // The built-in sites, then the ones added on the Vita (lv_booru_add_site), up to LV_MAX_SITES.
-#define LV_MAX_SITES 72
+#define LV_MAX_SITES 128
 extern LvSite LV_SITES[LV_MAX_SITES];
 extern int LV_NSITES;
 extern const int LV_NBUILTIN;
@@ -145,6 +145,9 @@ int lv_kvs_video_of(const char *html, char *out, size_t cap, int *never, int sma
 // isn't the page itself (Rule34.xyz: its data): returns out; and the tags said there, where its list says none: 0, or -1
 int lv_page_video(int kind, const char *html, char *out, size_t cap, int *never, int small);
 const char *lv_page_ask(const char *page, char *out, size_t cap);
+// Where a list doesn't say what a post's file is called, LvPost.file is what does (1), read when the file's wanted: its address out of that answer. 0, or -1
+int lv_file_asks(const char *file);
+int lv_file_find(const char *file, const char *said, char *out, size_t cap);
 int lv_page_tags(int kind, const char *html, char *out, size_t cap);
 int lv_rgifs_token(const char *json, size_t len, char *out, size_t cap); // (Redgifs: what lets it be asked, out of RGIFS_TOKEN's answer: 0, or -1)
 #define LV_RGIFS_HOST "api.redgifs.com"

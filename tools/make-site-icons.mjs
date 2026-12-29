@@ -86,6 +86,22 @@ const SITES = {
   blacked: ['#718096', '#1a202c', 'B'],
   drunkenpumken: ['#fbd38d', '#c05621', 'DP'],
   comicporn: ['#fbb6ce', '#97266d', 'CP'],
+  hstream: ['#5aa9e6', '#b3143c', 'HS'],
+  hentaverse: ['#ff8a4c', '#3a3f4b', 'HV'],
+  hentaibros: ['#8fdcff', '#1d3f9e', 'HB'],
+  hanimu: ['#c4a5ff', '#2a2140', 'HN'],
+  nozomi: ['#d5dae6', '#5a6379', 'N'],
+  kusowanka: ['#5a86ff', '#7a1fa0', 'KW'],
+  pixiv: ['#4cc0ff', '#0070c9', 'P'],
+  hentai20: ['#ffd9a8', '#a8552a', 'H20'],
+  hentai18: ['#ff6f9f', '#3a0716', 'H18'],
+  omegascans: ['#e6cf7a', '#1e3a2a', 'Ω'],
+  toontop: ['#a78bfa', '#5b21b6', 'T'],
+  eahentai: ['#8ed0ff', '#2c5a9e', 'EA'],
+  '2hentai': ['#8df0c8', '#127a5a', '2H'],
+  hentalk: ['#d0d3da', '#26282e', 'TK'],
+  rawdex: ['#7fb2ff', '#0c1220', 'RD'],
+  jav: ['#ff8ab5', '#8a0f4a', 'JAV'],
   add: ['#3a2f3c', '#241c26', '@plus'],
 };
 
@@ -110,7 +126,7 @@ const glyph = (mono) => {
   if (mono === '@spiral') return spiral();
   if (mono === '@plus') return `<path d="M112 70 V154 M70 112 H154" stroke="#fff" stroke-opacity=".85" stroke-width="16" stroke-linecap="round"/>`;
   const cjk = /[　-鿿]/.test(mono);
-  const size = cjk ? 112 : mono.length > 1 ? 104 : 132;
+  const size = cjk ? 112 : mono.length > 2 && /\d|JAV/.test(mono) ? 84 : mono.length > 1 ? 104 : 132;
   return `<text x="112" y="${cjk ? 152 : 112 + size * 0.36}" text-anchor="middle" font-family="${cjk ? 'IPAGothic' : 'Inter Display'}" font-weight="900" font-size="${size}" letter-spacing="${mono.length > 1 ? -6 : 0}" fill="#fff">${mono}</text>`;
 };
 const icon = (key, [a, b, mono]) => {

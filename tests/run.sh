@@ -44,7 +44,9 @@ build gif && "$out-gif" tests/gif
 # (the picture decoder needs libpng, libjpeg-turbo and libwebp's headers: skipped, and said, without them)
 if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include <webp/encode.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then
   # (the libraries' own complaints about the broken copies, thousands of lines, aren't shown)
-  build image src/media/image.c src/media/resize.c -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
+  # (an AVIF's read by FFmpeg: its pictures' part is skipped, and said, without that)
+  if printf '#include <libavcodec/avcodec.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then avif="-DAVIF src/media/avif.c -lavcodec -lavutil"; else avif=; echo "image: AVIF skipped (no FFmpeg headers here)"; fi
+  build image src/media/image.c src/media/resize.c $avif -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
   build webpanim src/media/webpanim.c -lwebp && "$out-webpanim" tests/webp
   # (a comic's pages: which are fetched and made first, on a made-up site and card where everything goes wrong)
   build pages -std=gnu11 -Wno-clobbered -Wno-format-truncation src/media/image.c src/media/resize.c src/core/manga.c src/core/json.c -lpng -ljpeg -lwebp -lpthread && "$out-pages"

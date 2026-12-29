@@ -91,6 +91,81 @@ static void clip_one(const char *site, const char *text, int want, const char *f
   // (cut short anywhere, and broken: read or not, nothing falls over)
   for (size_t l = strlen(text); s && l > 7; l -= 7) { char *t = malloc(l + 1); memcpy(t, text, l); t[l] = 0; p = lv_booru_parse(s, t, l, LV_R_ALL, &n); lv_posts_free(p, n); free(t); }
 }
+// (added 2026-12-29: Gelbooru by its own pages, Nozomi, Kusowanka, Pixiv; the card sites' pages with tags and a file of their own)
+static void pic_sites_test(void) {
+  char u[2048], f[600];
+  int n = 0;
+  { // Gelbooru: with a key its API, without one its pages
+    const LvSite *s = named("Gelbooru");
+    lv_booru_url_ex(s, "red_hat", LV_R_ALL, LV_SORT_LATEST, 0, "", 2, u, sizeof u);
+    CHECK(s->needs_key == 2 && strstr(u, "page=post&s=list&tags=red_hat") && strstr(u, "&pid=42"), "its own pages: %s", u);
+    lv_booru_url_ex(s, "red_hat", LV_R_ALL, LV_SORT_LATEST, 0, "2 1", 2, u, sizeof u);
+    CHECK(strstr(u, "s=post&q=index") && strstr(u, "api_key=1"), "its API: %s", u);
+#define GELP(id, md5, title, cls) "<article class=\"thumbnail-preview\"><a id=\"p" id "\" href=\"x\"><img src=\"https://img4.gelbooru.com/thumbnails/42/64/thumbnail_" md5 ".jpg\" title=\" " title " \" alt=\"x\" class=\"" cls "\"/></a></article>"
+    const char *t = "<html><body>" GELP("11", "4264aa00", "1girl red_hat score:3 rating:explicit", "") GELP("12", "4264bb00", "1girl loli score:1 rating:explicit", "") GELP("13", "4264cc00", "1girl blue_hat video score:9 rating:general", "webm") "</body></html>";
+    LvPost *p = lv_booru_parse(s, t, strlen(t), LV_R_ALL, &n);
+    CHECK(n == 2 && p[0].id == 11 && p[0].score == 3 && p[0].rating == LV_R_EXPLICIT && !strcmp(p[0].sample, "https://img4.gelbooru.com/samples/42/64/sample_4264aa00.jpg") && lv_file_asks(p[0].file), "a picture: %d, %s, %s", n, n ? p[0].sample : "", n ? p[0].file : "");
+    CHECK(n == 2 && p[1].id == 13 && !strcmp(p[1].ext, "mp4") && !strcmp(p[1].file, "https://img4.gelbooru.com/images/42/64/4264cc00.mp4") && !lv_file_asks(p[1].file) && strstr(p[1].tags, "blue_hat"), "a clip: %s", n == 2 ? p[1].file : "");
+    lv_posts_free(p, n);
+    p = lv_booru_parse(s, t, strlen(t), LV_R_GENERAL, &n);
+    CHECK(n == 1, "by rating: %d", n);
+    lv_posts_free(p, n);
+    for (size_t l = strlen(t); l > 5; l -= 5) { char *c = malloc(l + 1); memcpy(c, t, l); c[l] = 0; p = lv_booru_parse(s, c, l, LV_R_ALL, &n); lv_posts_free(p, n); free(c); }
+    CHECK(!lv_file_find("https://gelbooru.com/index.php?page=post&s=view&id=11", "<a href=\"https://img4.gelbooru.com/images/42/64/4264aa00.png\" target=\"_blank\" style=\"font-weight: bold;\">Original image</a>", f, sizeof f) && !strcmp(f, "https://img4.gelbooru.com/images/42/64/4264aa00.png"), "its own file: %s", f);
+    CHECK(lv_file_find("https://gelbooru.com/index.php?page=post&s=view&id=11", "<html></html>", f, sizeof f) != 0, "none there");
+  }
+  { // Nozomi: numbers, four bytes each; each post's own JSON
+    const LvSite *s = named("Nozomi");
+    lv_booru_url(s, "red_hat", LV_R_ALL, LV_SORT_LATEST, 2, u, sizeof u);
+    CHECK(strstr(u, "/nozomi/red_hat.nozomi#lv-part:") && strstr(u, "@"), "a tag's list: %s", u);
+    lv_booru_url(s, "", LV_R_ALL, LV_SORT_HOT, 1, u, sizeof u);
+    CHECK(strstr(u, "/index-Popular.nozomi#lv-part:"), "what's popular: %s", u);
+    const char list[12] = {2, 0, 0, 1, 2, 0, 0, 2, 0, 0, 0, 0};
+    LvPost *p = lv_booru_parse(s, list, sizeof list, LV_R_ALL, &n);
+    CHECK(n == 2 && p[0].id == 33554433 && !strcmp(p[0].page, "https://nozomi.la/post/33554433.html") && lv_site_checks_items(s), "two of them: %d", n);
+#define NOZ(tag, kind) "{\"artist\":[{\"tag\":\"someone\"}],\"general\":[{\"tag\":\"" tag "\"},{\"tag\":\"smile\"}],\"imageurls\":[{\"dataid\":\"00112233445566778899aabbccddeeff\",\"type\":\"" kind "\",\"is_video\":\"\",\"width\":800,\"height\":600}]}"
+    CHECK(n == 2 && lv_item_check(s, &p[0], NOZ("red_hat", "jpg")) == 1 && !strcmp(p[0].tags, "someone red_hat smile") && p[0].width == 800 && strstr(p[0].file, "/f/ef/00112233445566778899aabbccddeeff"), "one: %s [%s]", n ? p[0].file : "", n ? p[0].tags : "");
+    CHECK(n == 2 && lv_item_check(s, &p[1], NOZ("loli", "jpg")) == 0 && lv_item_check(s, &p[1], "{}") == 0 && lv_item_check(s, &p[1], "") == 0, "not these");
+    lv_posts_free(p, n);
+  }
+  { // Kusowanka: tags are on each one's page
+    const LvSite *s = named("Kusowanka");
+    lv_booru_url(s, "blue_hat", LV_R_ALL, LV_SORT_LATEST, 3, u, sizeof u);
+    CHECK(!strcmp(u, "https://kusowanka.com/search/?q=blue+hat&page=3") || !strcmp(u, "https://kusowanka.com/search/?q=blue%20hat&page=3"), "its search: %s", u);
+    const char *t = "<div class=\"box_thumb\"><a href=\"/post/71/\" data-bg=\"https://thumbs.kusowanka.com/a/71.jpg\"></a></div><div class=\"box_thumb\"><a class=\"box_preview video\" href=\"/post/72/\" data-bg=\"https://thumbs.kusowanka.com/a/72.jpg\"></a></div>";
+    LvPost *p = lv_booru_parse(s, t, strlen(t), LV_R_ALL, &n);
+    CHECK(n == 1 && p[0].id == 71 && !strcmp(p[0].page, "https://kusowanka.com/post/71/"), "its list: %d", n);
+#define KUSO(tag) "<div class='tags_list'><a href=\"/tag/" tag "/\">x</a><a href=\"/artist/some-one/\">y</a></div><div class=\"expand\" data-width=\"900\" data-height=\"700\" data-type=\"png\"></div><img src=\"https://img.kusowanka.com/samples/a/71.jpg\">"
+    CHECK(n == 1 && lv_item_check(s, &p[0], KUSO("blue-hat")) == 1 && !strcmp(p[0].tags, "blue_hat some_one") && !strcmp(p[0].file, "https://img.kusowanka.com/original/a/71.png") && p[0].width == 900, "its page: %s [%s]", n ? p[0].file : "", n ? p[0].tags : "");
+    CHECK(n == 1 && lv_item_check(s, &p[0], KUSO("loli")) == 0 && lv_item_check(s, &p[0], "") == 0, "not that");
+    lv_posts_free(p, n);
+  }
+  { // Pixiv: what anyone sees without an account
+    const LvSite *s = named("Pixiv");
+    lv_booru_url(s, "red_hat", LV_R_ALL, LV_SORT_LATEST, 2, u, sizeof u);
+    CHECK(strstr(u, "/ajax/search/illustrations/red%20hat?word=red%20hat&") && strstr(u, "p=2"), "its search: %s", u);
+#define PIX(id, tag, title) "{\"id\":\"" id "\",\"title\":\"" title "\",\"url\":\"https://i.pximg.net/c/250x250/img-master/img/2026/12/29/15/04/25/" id "_p0_square1200.jpg\",\"tags\":[\"" tag "\",\"hat\"],\"userName\":\"Some One\",\"width\":1000,\"height\":1400,\"xRestrict\":0,\"aiType\":1}"
+    const char *t = "{\"error\":false,\"body\":{\"illust\":{\"data\":[" PIX("9001", "\u5973\u306e\u5b50", "Hat") "," PIX("9002", "\u30ed\u30ea", "x") "," PIX("9003", "x", "\u5c0f\u5b66\u751f") "]}}}";
+    LvPost *p = lv_booru_parse(s, t, strlen(t), LV_R_ALL, &n);
+    CHECK(n == 1 && p[0].id == 9001 && !strcmp(p[0].sample, "https://i.pximg.net/img-master/img/2026/12/29/15/04/25/9001_p0_master1200.jpg") && lv_file_asks(p[0].file), "its answer, without the two: %d, %s", n, n ? p[0].sample : "");
+    CHECK(n && !lv_file_find(p[0].file, "{\"error\":false,\"body\":{\"urls\":{\"regular\":\"https://i.pximg.net/a.jpg\",\"original\":\"https:\\/\\/i.pximg.net\\/img-original\\/img\\/9001_p0.png\"}}}", f, sizeof f) && !strcmp(f, "https://i.pximg.net/img-original/img/9001_p0.png"), "its own file: %s", f);
+    lv_posts_free(p, n);
+  }
+  { // the episode sites: tags and a file off each one's page
+    struct { const char *site, *page, *file, *tag, *bad; } T[] = {
+      {"HStream", "<title>Some Show - 3</title><a href=\"https://hstream.moe/search?tags%5B0%5D=big-hats\">x</a><a href=\"https://str.example.net/2023/Some.Show/E03/eng.ass\">subs</a>", "https://str.example.net/2023/Some.Show/E03/x264.720p.mp4", "big_hats", "<a href=\"https://hstream.moe/search?tags%5B0%5D=loli\">x</a><a href=\"https://str.example.net/2023/Some.Show/E03/eng.ass\">subs</a>"},
+      {"HentaiBros", "<article class=\"post-1 post type-post hentry category-x tag-red-hats-new tag-smile\"><div data-item=\"{&quot;sources&quot;:[{&quot;src&quot;:&quot;https:\\/\\/v.example.net\\/a b\\/3.mp4&quot;}]}\"></div></article>", "https://v.example.net/a%20b/3.mp4", "red_hats", "<article class=\"post-1 post hentry tag-shota\"><div data-item=\"{&quot;sources&quot;:[{&quot;src&quot;:&quot;https:\\/\\/v.example.net\\/3.mp4&quot;}]}\"></div></article>"}};
+    for (int k = 0; k < 2; k++) {
+      const LvSite *s = named(T[k].site);
+      LvPost p = {.id = 1, .preview = strdup(""), .sample = strdup(""), .file = strdup(""), .page = strdup("https://x.example/some-show-episode-3"), .source = strdup(""), .tags = strdup("some_show_episode_3"), .from = strdup("")};
+      CHECK(s && lv_site_episodes(s) && lv_item_check(s, &p, T[k].page) == 1 && strstr(p.tags, T[k].tag) && !strcmp(p.file, T[k].file), "%s: %s [%s]", T[k].site, p.file, p.tags);
+      CHECK(lv_item_check(s, &p, T[k].bad) == 0, "%s: that one isn't shown", T[k].site);
+      lv_post_let(&p);
+    }
+    lv_booru_url(named("Hentaverse"), "Some Show 2!", LV_R_ALL, 0, 1, u, sizeof u);
+    CHECK(strstr(u, "/some-show-2"), "by its name: %s", u);
+  }
+}
 static void clip_sites_test(void) {
   char u[2048], t[4000];
   int nev = 0;
@@ -306,11 +381,12 @@ int main(void) {
       for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_CARDS) {
         char a[600], b[600], c[600];
         lv_booru_url(&LV_SITES[k], "", 15, 0, 1, a, sizeof a); lv_booru_url(&LV_SITES[k], "", 15, 0, 3, b, sizeof b); lv_booru_url(&LV_SITES[k], "amber_lake", 15, 0, 3, c, sizeof c);
-        CHECK(!strncmp(a, LV_SITES[k].base, strlen(LV_SITES[k].base)) && strcmp(a, b) && strstr(b, "3") && strstr(c, "3") && strstr(c, "amber") && !strstr(c, "_"), "%s: %s, %s, %s", LV_SITES[k].name, a, b, c);
+        const int page = !strstr(c, "/hentai/amber-lake"); // (Hentaverse: a show's asked for by its own page, and that's all of it)
+        CHECK(!strncmp(a, LV_SITES[k].base, strlen(LV_SITES[k].base)) && strcmp(a, b) && strstr(b, "3") && (strstr(c, "3") || !page) && strstr(c, "amber") && !strstr(c, "_"), "%s: %s, %s, %s", LV_SITES[k].name, a, b, c);
         eps += lv_site_episodes(&LV_SITES[k]);
         if (!strcmp(LV_SITES[k].name, "Rule34s")) cs = &LV_SITES[k];
       }
-      CHECK(cs && eps == 5 && !lv_site_episodes(cs), "%d of the card sites have episodes", eps);
+      CHECK(cs && eps == 8 && !lv_site_episodes(cs), "%d of the card sites have episodes", eps);
       size_t cn; int c = 0;
       char *ct = slurp("tests/booru/cards_list.html", &cn);
       LvPost *cp = lv_booru_parse(cs, ct, cn, LV_R_ALL, &c);
@@ -345,6 +421,7 @@ int main(void) {
       }
     }
     clip_sites_test();
+  pic_sites_test();
     char *t = slurp("tests/booru/hworld_list.html", &n);
     int c = 0;
     LvPost *p = lv_booru_parse(&hw, t, n, LV_R_ALL, &c);
@@ -739,7 +816,7 @@ int main(void) {
     int room = 0;
     while (LV_NSITES < LV_MAX_SITES && lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") == 0) room++;
     CHECK(lv_booru_add_site("More", BK_MOEBOORU, "https://more.example") != 0 && LV_NSITES == LV_MAX_SITES, "full is said");
-    CHECK(LV_MAX_SITES - LV_NBUILTIN >= 15 && LV_MAX_SITES <= 96, "as much room for your own as there ever was (%d)", LV_MAX_SITES - LV_NBUILTIN);
+    CHECK(LV_MAX_SITES - LV_NBUILTIN >= 15 && LV_MAX_SITES <= 128, "as much room for your own as there ever was (%d)", LV_MAX_SITES - LV_NBUILTIN);
     LV_NSITES = before;
   }
   // Top's spans and an account's key

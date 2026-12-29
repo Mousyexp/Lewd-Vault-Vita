@@ -25,7 +25,7 @@ static int cm_own_fav(const char *slug); static void cm_own_fav_flip(const char 
 static void fav_pop_start(void); static float fav_pop_x, fav_pop_y; static unsigned ep_burst; // (ep_burst: a show's just become a favourite; its hearts come out of the heart that's drawn for it)
 
 // ---------- what each of the two has of its own; cp: whose turn it is ----------
-#define ES_MAX 24   // (sources)
+#define ES_MAX 64   // (sources)
 #define EHID_MAX 1200
 #define EFAV_MAX 400
 #define ER_SHOW 14
@@ -123,7 +123,7 @@ static CatPage cat_pages[2] = {
 static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if (!vsource_short(k) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
 static int es_site(int id) { return vsource_site(es_vsrc(id)); }
 // (it takes a key of yours, and there's none, or Debrid's service turns it down: it's never asked, whatever its switch says)
-static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key && (LV_SITES[s].kind == BK_DEBRID ? !debrid_usable() : !wkeys[s][0]); }
+static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key == 1 && (LV_SITES[s].kind == BK_DEBRID ? !debrid_usable() : !wkeys[s][0]); }
 static int es_use(int id) { return es_tab[id].on && !es_locked(id); }
 static int es_debrid(int id) { return !cp->comics && id >= 0 && es_site(id) == debrid_site(); }
 // (the first is the main one: always on, and none that's locked)
@@ -161,9 +161,10 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue it has, of 100, in December 2026: the episodes of 211 of its shows; of 120 of its comics, those that are there from beginning to end, and the part that's there of the others; 0: not known)
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
   {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
+  {"HentaiBros", 1, 46}, {"HStream", 1, 46}, {"Hentaverse", 1, 25},
   {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time)
-  COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 60}, {"Manhwa18", 1, 60}, {"MangaDex", 1, 36}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
-  {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 16}, {"3Hentai", 0, 11}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand didn't let itself be measured)
+  COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 60}, {"Manhwa18", 1, 60}, {"MangaDex", 1, 36}, {"Hentai18", 1, 46}, {"Hentai20", 1, 49}, {"TOONTOP", 1, 43}, {"RawDEX", 1, 31}, {"Omega Scans", 1, 19}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},
+  {"HentaiFox", 0, 18}, {"HentaiRox", 0, 15}, {"HentaiEnvy", 0, 15}, {"AsmHentai", 0, 16}, {"3Hentai", 0, 11}, {"EAHentai", 0, 7}, {"HenTalk", 0, 4}, {"2Hentai", 0, 0}, {"HentaiManga", 0, 1}, {"HentaiWebtoon", 0, 1}, {"HentaiEra", 0, 1}, {"nhentai.xxx", 0, 1}, {"ComicPorn", 0, 1}, {"FreeAdultComix", 0, 1}, {"HentaiHand", 0, 0}}; // (HentaiHand and 2Hentai didn't let themselves be measured)
 static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < COUNT(SHOWS_FIRST); k++) if (!strcmp(SHOWS_FIRST[k].name, name)) return SHOWS_FIRST[k].on; return 0; } // (one that's new since the list was saved)
 static int es_has(const char *name) { // (this page's)
   const First *const F = cp->comics ? COMICS_FIRST : SHOWS_FIRST;

@@ -53,6 +53,11 @@ static const Case CASES[] = {
   {"booru/hcity_episode.html", ITEM, BK_HCITY}, {"booru/hcloud_episode.html", ITEM, BK_HCLOUD}, {"booru/hgasm_episode.html", ITEM, BK_HGASM},
   {"booru/hworld_episode.html", ITEM, BK_HWORLD}, {"booru/mio_episode.html", ITEM, BK_MIO}, {"booru/booruorg_view.html", ITEM, BK_BOORUORG},
   {"booru/hocean_watch.html", ITEM, BK_HOCEAN}, {"booru/cards_list.html", POSTS, BK_CARDS, 0, "https://rule34s.com"}, {"booru/cards_page.html", ITEM, BK_CARDS, 0, "https://rule34s.com"}, {"booru/hmama_episode.html", ITEM, BK_HMAMA},
+  {"booru/gelbooru_page.html", POSTS, BK_GELBOORU, 2, "https://gelbooru.com"}, {"booru/pixiv_list.json", POSTS, BK_PIXIV, 0, "https://www.pixiv.net"},
+  {"booru/nozomi_post.json", ITEM, BK_NOZOMI, 0, "https://nozomi.la"}, {"booru/kusowanka_page.html", POSTS, BK_KUSO, 0, "https://kusowanka.com"}, {"booru/kusowanka_page.html", ITEM, BK_KUSO, 0, "https://kusowanka.com"},
+  {"booru/hentaibros_page.html", ITEM, BK_CARDS, 0, "https://hentaibros.net"},
+  {"manga/omegascans_list.json", MS_LIST, 0, MS_OMEGA}, {"manga/omegascans_list.json", MS_CHAPS, 0, MS_OMEGA}, {"manga/omegascans_list.json", MS_PAGES, 0, MS_OMEGA},
+  {"manga/hentai18_book.html", MS_PAGES, 0, MS_EAHENTAI}, {"manga/hentai18_book.html", MS_PAGES, 0, MS_HENTALK}, {"manga/hentai18_book.html", MS_PAGES, 0, MS_2HENTAI},
   {"manga/mangadex_list.json", MD_LIST}, {"manga/mangadex_feed.json", MD_FEED}, {"manga/mangadex_athome.json", MD_PAGES},
   {"manga/ehentai_gdata.json", EH_GDATA}, {"manga/ehentai_gallery.html", EH_PAGES},
   {"manga/comicporn_list.html", MS_LIST, 0, MS_COMICPORN}, {"manga/comicporn_gallery.html", MS_GALLERY, 0, MS_COMICPORN},
@@ -73,7 +78,7 @@ static LvBook books[200];
 static LvChapter chaps[600];
 static char gid[40];
 static void read_it(const Case *c, const char *t, size_t n, Got *g) {
-  const LvSite s = {c->file, c->kind, c->base ? c->base : "https://example.com", NULL, 1};
+  const LvSite s = {c->file, c->kind, c->base ? c->base : "https://example.com", NULL, 1, c->how == POSTS ? c->src : 0}; // (src: needs_key, of a picture site)
   char **u = NULL;
   int total = 0, nb = 0, nc = 0;
   LvPost p = {0}, *ps = NULL;

@@ -63,7 +63,7 @@ static void warm_icons(void) {
     int nv = nvsources();
     int slot, wait; const char *ic;
     if (site < LV_NSITES) { slot = SITE_SLOT(site); ic = LV_SITES[site].icon; }
-    else if (site < LV_NSITES + nv && site - LV_NSITES < 48) { int k = site - LV_NSITES; slot = VS_SLOT(k); ic = vsource_icon(k); }
+    else if (site < LV_NSITES + nv && site - LV_NSITES < VSRC_MAX) { int k = site - LV_NSITES; slot = VS_SLOT(k); ic = vsource_icon(k); }
     else if (site < LV_NSITES + nv + MS_N) { int k = site - LV_NSITES - nv; slot = 64 + k; ic = LV_MSRC[k].icon; }
     else return;
     site_icon_named(slot, ic, LOGO_BIG, &wait);

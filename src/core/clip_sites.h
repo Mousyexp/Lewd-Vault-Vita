@@ -614,9 +614,11 @@ static int eporn_video(const char *html, char *out, size_t cap, int *nev, int sm
   return -1;
 }
 
+static const char *nozomi_ask(const char *page, char *out, size_t cap);
 // What's read to know a video's file and tags, where that isn't the page a person looks at. Returns out.
 const char *lv_page_ask(const char *page, char *out, size_t cap) {
   static const char AT[] = "https://rule34.xyz/post/";
+  if (!strncmp(page, "https://nozomi.la/post/", 23)) return nozomi_ask(page, out, cap);
   if (!strncmp(page, AT, sizeof AT - 1)) snprintf(out, cap, "https://rule34.xyz/api/v2/post/%.*s", (int)strspn(page + sizeof AT - 1, "0123456789"), page + sizeof AT - 1);
   else snprintf(out, cap, "%s", page);
   return out;

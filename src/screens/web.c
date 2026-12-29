@@ -338,7 +338,7 @@ static void saved_add(const char *src) { if (src && src[0]) saved_put(lv_hash64(
 // (each episode's answer kept for the session: the rows of the video browser overlap, and a page is
 //  ~55 KB, slow to fetch again and again on the Vita's Wi-Fi)
 #define ICHECK_N 512
-static struct { unsigned long long h; signed char ok; char *file; } icheck[ICHECK_N];
+static struct { unsigned long long h; signed char ok; char *file; LvPost p; } icheck[ICHECK_N]; // (file: what was found; p: what else its page said, where the list says nothing itself: page_says)
 static pthread_mutex_t icmx = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long long page_hash(const char *s) { unsigned long long h = 1469598103934665603ull; while (*s) h = (h ^ (unsigned char)*s++) * 1099511628211ull; return h | 1; }
 // (one item's check: its page read and looked through, or the answer kept from before. 1 keep, 0 not)
@@ -367,6 +367,9 @@ static int hmama_video(LvHttp *h, const char *page, char *mp4, size_t cap, volat
   if (!ok && err) *err = "The episode has no file";
   return ok ? 0 : -1;
 }
+// (those whose list says next to nothing of a post, or whose tags are on its own page: all of it is kept)
+static int page_says(int kind) { return kind == BK_NOZOMI || kind == BK_KUSO || kind == BK_BOORUORG || kind == BK_CARDS; }
+static int post_copy(const LvPost *s, LvPost *d);
 // (what's known of it from before: 1 it passes, -1 it doesn't, 0 not looked at yet)
 static int check_known(LvPost *q) {
   const unsigned long long ph = page_hash(q->page);
@@ -375,7 +378,9 @@ static int check_known(LvPost *q) {
   pthread_mutex_lock(&icmx);
   if (icheck[slot].h == ph) {
     r = icheck[slot].ok ? 1 : -1;
-    if (r > 0 && icheck[slot].file) { char *f = strdup(icheck[slot].file); if (f) { free(q->file); q->file = f; } else r = 0; }
+    LvPost whole;
+    if (r > 0 && icheck[slot].p.page) { if (post_copy(&icheck[slot].p, &whole)) { lv_post_let(q); *q = whole; } else r = 0; }
+    else if (r > 0 && icheck[slot].file) { char *f = strdup(icheck[slot].file); if (f) { free(q->file); q->file = f; } else r = 0; }
   }
   pthread_mutex_unlock(&icmx);
   return r;
@@ -422,7 +427,8 @@ static int checks_more(Checks *c, int hold) {
       if (!c->ok[k]) c->ok[k] = (signed char)check_known(&c->p[k]);
       if (!c->ok[k]) {
         if (lv_many_room(c->m) <= 0) break;
-        if (!lv_many_add(c->m, c->p[k].page, NULL, 2u << 20, &c->off, (void *)(intptr_t)k)) c->ok[k] = -1;
+        char ask[600];
+        if (!lv_many_add(c->m, lv_page_ask(c->p[k].page, ask, sizeof ask), NULL, 2u << 20, &c->off, (void *)(intptr_t)k)) c->ok[k] = -1;
       }
       c->next++;
     }
@@ -439,7 +445,9 @@ static int checks_more(Checks *c, int hold) {
     const int slot = (int)(ph % ICHECK_N);
     pthread_mutex_lock(&icmx);
     free(icheck[slot].file);
+    lv_post_let(&icheck[slot].p);
     icheck[slot].h = ph; icheck[slot].ok = (signed char)ok; icheck[slot].file = ok ? strdup(c->p[k].file) : NULL;
+    if (ok && page_says(c->s->kind) && !post_copy(&c->p[k], &icheck[slot].p)) icheck[slot].h = 0;
     pthread_mutex_unlock(&icmx);
   }
 }
@@ -605,7 +613,7 @@ static int addr_moves(const char *u) { // (a video's)
   const char *q = u + strcspn(u, "?#");
   return q - u > 5 && (!strncasecmp(q - 4, ".mp4", 4) || !strncasecmp(q - 5, ".webm", 5) || !strncasecmp(q - 4, ".mkv", 4) || !strncasecmp(q - 4, ".zip", 4) || !strncasecmp(q - 4, ".swf", 4));
 }
-static const char *preview_addr(const LvPost *p, int alt) { const char *u = alt == 0 ? p->preview : alt == 1 ? p->sample : p->file; return u ? u : ""; }
+static const char *preview_addr(const LvPost *p, int alt) { const char *u = alt == 0 ? p->preview : alt == 1 ? p->sample : p->file; return u && !lv_file_asks(u) ? u : ""; }
 static int preview_other(LvPost *p) {
   while (p->pv_alt < 2 && !lv_post_is_video(p)) {
     const char *u = preview_addr(p, ++p->pv_alt);
@@ -731,6 +739,18 @@ static int post_copy(const LvPost *s, LvPost *d) {
   return 0;
 }
 
+// (a post's file, where its address may be that of what says what it's called: that's read first)
+static int file_get(LvHttp *h, const char *url, uint8_t **b, size_t *n, size_t max, volatile int *cancel, volatile float *progress, const char **err) {
+  char real[1000];
+  if (lv_file_asks(url)) {
+    uint8_t *said = NULL; size_t sn = 0;
+    const int st = lv_http_get(h, url, &said, &sn, 3u << 20, cancel, NULL, err), ok = st == 200 && said && !lv_file_find(url, (const char *)said, real, sizeof real);
+    free(said);
+    if (!ok) return st == 200 ? 404 : st;
+    url = real;
+  }
+  return lv_http_get(h, url, b, n, max, cancel, progress, err);
+}
 // A save: the file as the Vita wants it, and a card-sized thumbnail.
 static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, WDone *d, int full) {
   int video = lv_post_is_video(p), gif = !strcmp(p->ext, "gif") || (post_gif(p) && lv_webp_moves(raw, rawn, &(int){0}, &(int){0}));
@@ -762,7 +782,7 @@ static void prepare_save(LvHttp *h, const LvPost *p, uint8_t *raw, size_t rawn, 
   if (full) {
     // the original as it is, its own format (the PC opens it at its full size)
     d->a = raw; d->an = rawn; d->w = w; d->h = hh; raw = NULL;
-    const char *ext = p->ext[0] ? p->ext : "jpg";
+    const char *ext = rawn > 12 && !memcmp(d->a, "\x89PNG", 4) ? "png" : rawn > 12 && !memcmp(d->a, "\xFF\xD8", 2) ? "jpg" : p->ext[0] ? p->ext : "jpg"; // (what it is: the list may not have said)
     snprintf(d->ext, sizeof d->ext, "%s", !strcmp(ext, "jpeg") ? "jpg" : ext);
   } else if (lv_jpeg_size(raw, rawn, &w, &hh) && w <= mw && hh <= mh) {
     // a JPEG that fits: kept byte for byte (no second compression)
@@ -953,7 +973,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
         if (u > 0 && urls[0] && !strcmp(urls[u], urls[0])) continue;
         uint8_t *b = NULL;
         size_t n = 0;
-        st = lv_http_get(h, urls[u], &b, &n, 32u * 1024 * 1024, &save_cancel, &save_progress, NULL);
+        st = file_get(h, urls[u], &b, &n, 32u * 1024 * 1024, &save_cancel, &save_progress, NULL);
         if (st == 200 && n) { raw = b; rawn = n; }
         else { free(b); if (u == 0 && (st < 400 || st >= 500)) break; }
       }
@@ -965,7 +985,7 @@ static void save_one(LvHttp *h, WSave *j, WDone *d) {
       size_t n = 0;
       const char *err = NULL;
       // (only with room for it beside the sample: else the sample is what's saved, as when it fails)
-      if (heap_room(rawn + (56u << 20)) && lv_http_get(h, post->file, &b, &n, 48u * 1024 * 1024, &save_cancel, &save_progress, &err) == 200 && n) { free(raw); raw = b; rawn = n; }
+      if (heap_room(rawn + (56u << 20)) && file_get(h, post->file, &b, &n, 48u * 1024 * 1024, &save_cancel, &save_progress, &err) == 200 && n) { free(raw); raw = b; rawn = n; }
       else { free(b); j->full = 0; }
     }
   }
@@ -1190,7 +1210,7 @@ static void *sample_main(void *arg) {
         // (that copy not there (404, 403, 410): the picture itself, then the preview, before an error)
         const char *alts[2] = {post.file, post.preview};
         for (int a2 = 0; a2 < 2 && st >= 400 && st < 500 && !(*cancelp); a2++)
-          if (alts[a2] && alts[a2][0] && strcmp(alts[a2], post.sample ? post.sample : "")) { free(b); b = NULL; n = 0; st = lv_http_get(h, alts[a2], &b, &n, 32u * 1024 * 1024, cancelp, &big_progress, &err); }
+          if (alts[a2] && alts[a2][0] && strcmp(alts[a2], post.sample ? post.sample : "")) { free(b); b = NULL; n = 0; st = file_get(h, alts[a2], &b, &n, 32u * 1024 * 1024, cancelp, &big_progress, &err); }
         d.may = st != 200 && lv_http_passing(h);
       }
       if (st != 200) {
@@ -1383,7 +1403,7 @@ static void web_search(void) {
   snprintf(job_q.key, sizeof job_q.key, "%s", wkeys[cfg.site]);
   snprintf(job_q.hidden, sizeof job_q.hidden, "%s", whidden);
   if (!wq_hidden) recent_add(cfg.site, cfg.wquery); // (a clip source's own search isn't one of yours, and isn't written to the card as it opens)
-  if (LV_SITES[cfg.site].needs_key && !wkeys[cfg.site][0]) {
+  if (LV_SITES[cfg.site].needs_key == 1 && !wkeys[cfg.site][0]) {
     // (no key: nothing asked, and the grid says where to get one)
     list_want = 0;
     wloading = 0;
@@ -2396,7 +2416,7 @@ static void src_next_offer(int y) {
   for (int k = 0; k < nv; k++) if (video ? k == wvgrid : vis[k] == cfg.site) at = k;
   for (int pass = 0; pass < 2 && next < 0; pass++) for (int j = 1; j < nv && next < 0; j++) {
     const int k = (at + j) % nv, site = video ? vsource_site(k) : vis[k];
-    if (site < 0 || (video && (vsource_short(k) != kind || !vsource_listed(k) || site == cfg.site)) || (LV_SITES[site].needs_key && !wkeys[site][0])) continue;
+    if (site < 0 || (video && (vsource_short(k) != kind || !vsource_listed(k) || site == cfg.site)) || (LV_SITES[site].needs_key == 1 && !wkeys[site][0])) continue;
     if (!pass && src_failing(video, video ? vsource_name(k) : LV_SITES[site].name)) continue;
     next = k;
   }
@@ -2801,8 +2821,8 @@ static void *find_main(void *arg) {
       if (o->r.site >= 0) o->site = find_sites[o->r.site];
       o->key = o->r.site >= 0 && wkeys[o->r.site][0] ? wkeys[o->r.site] : NULL;
       o->state = 3;
-      snprintf(o->why, sizeof o->why, o->site.needs_key && !o->key ? "needs an account key" : "doesn't answer");
-      if ((o->site.needs_key && !o->key) || !find_ask(m, o)) { find_told(o); o->k = -1; }
+      snprintf(o->why, sizeof o->why, o->site.needs_key == 1 && !o->key ? "needs an account key" : "doesn't answer");
+      if ((o->site.needs_key == 1 && !o->key) || !find_ask(m, o)) { find_told(o); o->k = -1; }
     }
     LvGot g;
     if (!lv_many_next(m, 200, &g)) continue;
@@ -3059,8 +3079,9 @@ static float sites_scroll;
 // (the icons by slot: the sites 0-30, the add tile 31, the video sources 32-63, the comics' 64-95, the sites past 30 from 96)
 // (the sites from the 32nd on: slots 96 and up)
 #define SITE_SLOT(k) ((k) < 31 ? (k) : 96 + (k) - 31)
-#define VS_SLOT(k) (96 + LV_MAX_SITES + (k)) // (the video sources', vbrowse.c: as many as VSRC_MAX)
-#define LOGO_SLOTS VS_SLOT(48)
+#define VSRC_MAX 96
+#define VS_SLOT(k) (96 + LV_MAX_SITES + (k)) // (the video sources', vbrowse.c)
+#define LOGO_SLOTS VS_SLOT(VSRC_MAX)
 // The logos (app0:sites/, 112 px), each made at the very size it's shown: LOGO_BIG in the sites window, about
 // half that on a chip or a pill. (In main memory: 20 KB, not a 256 KB granule of video memory, each.)
 #define LOGO_BIG 70
@@ -3313,7 +3334,7 @@ static void *check_main(void *arg) {
     SrcStat *s = srcstat_of(j->tab, j->name, 1);
     // (one that wants an account's API key and wasn't given one, or turned the key down: "API key
     //  required" (4), not "no answer": it answered, it wants the key)
-    if (s) s->st = ok ? 2 : (j->site.needs_key && (j->nokey || g.st == 401 || g.st == 403 || g.st == 200)) ? 4 : 3;
+    if (s) s->st = ok ? 2 : (j->site.needs_key == 1 && (j->nokey || g.st == 401 || g.st == 403 || g.st == 200)) ? 4 : 3;
     pthread_mutex_unlock(&ssmx);
     if (check_left > 1) check_left--; // (the last one's counted once all this is over: another check may start then)
   }
@@ -3353,7 +3374,7 @@ static void check_sources(int tab) {
       if (j->site.kind == BK_RGIFS) { snprintf(j->url, sizeof j->url, "%s", LV_RGIFS_TOKEN); SrcStat *s = srcstat_of(tab, j->name, 1); if (s) s->st = 1; m++; continue; } // (it answers when it gives out what lets it be asked)
       // (one that wants a key is asked all the same: without one, as the Browser would ask it)
       lv_booru_url_ex(&j->site, tab ? vsource_tags(k) : "", LV_R_ALL, LV_SORT_LATEST, 0, wkeys[site][0] ? wkeys[site] : NULL, 1, j->url, sizeof j->url);
-      j->nokey = j->site.needs_key && !wkeys[site][0];
+      j->nokey = j->site.needs_key == 1 && !wkeys[site][0];
     }
     SrcStat *s = srcstat_of(tab, j->name, 1);
     if (s) s->st = 1;
@@ -3560,7 +3581,7 @@ static void draw_sites_sheet(void) {
     }
     if (!vt && !add && site >= 0 && !lv_site_is_booru(&LV_SITES[site])) tile_label(x + 8, y + 8, "IMAGE SITE", RGBA(70, 150, 220, 220), TEXT);
     const int its = add ? -1 : !vt ? site : vt == 1 && !vsrc_is_added(src) ? vsource_site(src) : -1;
-    const int nokey = its >= 0 && LV_SITES[its].needs_key && !wkeys[its][0];
+    const int nokey = its >= 0 && LV_SITES[its].needs_key == 1 && !wkeys[its][0];
     if (nokey) tile_label(x + 8, y + 8, "API KEY NEEDED", RGBA(255, 190, 70, 255), RGBA(24, 14, 6, 255));
     if (blocked) tile_label(x + 8, y + 8, "locked", RGBA(0, 0, 0, 170), DIM);
     // (a source that didn't answer when checked: grey; one being asked: a small spinner)
@@ -4339,7 +4360,7 @@ static void draw_web(void) {
         text_center(W / 2, TOP + 186, DIM, 14, "Try other tags or ratings");
       } else text_center(W / 2, TOP + 150, DIM, 18, werr);
       // (a button to ask again, but where it's the key that's missing; \u25a1 too when it's the site that said no)
-      if (werr[0] && !page_behind && !(LV_SITES[cfg.site].needs_key && !wkeys[cfg.site][0]) && again_button(W / 2, TOP + 176, strstr(werr, "answered") != NULL)) { web_search(); return; }
+      if (werr[0] && !page_behind && !(LV_SITES[cfg.site].needs_key == 1 && !wkeys[cfg.site][0]) && again_button(W / 2, TOP + 176, strstr(werr, "answered") != NULL)) { web_search(); return; }
       // (an error of any kind: the next source of pictures offered, and taken by itself after 5 s)
       if (werr[0] && !page_behind) src_next_offer(TOP + 236);
     }

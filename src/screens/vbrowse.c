@@ -22,6 +22,10 @@ static const VSource VSRC_BUILTIN[] = {
   {"HentaiPlay", "HentaiPlay", "", "hentaiplay", "Hentai episodes, new each week", 0},
   {"Hentai Uncensored", "Hentai Uncensored", "", "hentaiuncensored", "Hentai episodes, uncensored", 0},
   {"HentaiPRN", "HentaiPRN", "", "hentaiprn", "Hentai episodes, a slow server", 0},
+  // (added 2026-12-29)
+  {"HStream", "HStream", "", "hstream", "Hentai episodes, 720p, subtitles", 0},
+  {"Hentaverse", "Hentaverse", "", "hentaverse", "Hentai episodes, 720p, subtitles", 0},
+  {"HentaiBros", "HentaiBros", "", "hentaibros", "Hentai episodes, new each day", 0},
   {"Debrid", "Debrid", "", "debrid", "Torrents from sukebei.nyaa.si", 0},
   // (Rule34Video's four taken off, 2026-12: its host shows a certificate that isn't its own, to everybody, so nothing
   //  gets through to it. Rule34.xyz has the same animations, each at 480p or 720p and with a few small seconds of it)
@@ -34,7 +38,7 @@ static const VSource VSRC_BUILTIN[] = {
   {"Eporner", "Eporner", "", "eporner", "Hentai videos of every length", 0},
   {"Rule34s", "Rule34s", "", "rule34s", "Hentai and game animations", 0},
   {"Rule34", "Rule34", "video -furry -3d -real", "rule34", "Hentai videos (your API key)", 0},
-  {"Gelbooru", "Gelbooru", "video", "gelbooru", "Anime and hentai clips (your API key)", 0},
+  {"Gelbooru", "Gelbooru", "video", "gelbooru", "Anime and hentai clips", 0},
   {"Danbooru", "Danbooru", "filetype:mp4", "danbooru", "Anime clips", 0},
   // (moving pictures: a few seconds each)
   {"PornoGifs", "PornoGifs", "", "pornogifs", "Very short hentai clips", 0},
@@ -49,7 +53,7 @@ static const VSource VSRC_BUILTIN[] = {
 #define NVSRC_BUILTIN ((int)(sizeof VSRC_BUILTIN / sizeof *VSRC_BUILTIN))
 // The sources offered: the built-in ones that answer, the ones added (the site finder, web.c: saved
 // in ux0:data/LWDV00001/video_sources.txt, "<site name>\t<tags>" a line), then the locked ones.
-#define VSRC_MAX 48 // (the built-in ones, 33 now, and as many added as there's room for: icon slots VS_SLOT)
+// (VSRC_MAX: the built-in ones and as many added as there's room for. web.c, with their icons' slots)
 static VSource VSRC[VSRC_MAX];
 static int NVSRC, vsrc_built, nvs_added;
 static char vs_name[VSRC_MAX][48], vs_tags[VSRC_MAX][64], vs_title[VSRC_MAX][48]; // (vs_title: your own source's name; "" an added site's)
@@ -208,7 +212,7 @@ static void ep_main_from(int k), ep_open_page(void); static int ep_main_src(void
 static void vb_open(int k) { // (a clips source's grid; an episode source is the page's main one from now on)
   const int site = vsource_site(k);
   if (site >= 0 && LV_SITES[site].kind == BK_DEBRID && !debrid_usable()) { debrid_open(); return; }
-  if (site >= 0 && LV_SITES[site].needs_key && !wkeys[site][0] && !ime_open) { // (its key first: your user ID, then the key)
+  if (site >= 0 && LV_SITES[site].needs_key == 1 && !wkeys[site][0] && !ime_open) { // (its key first: your user ID, then the key)
     cfg.site = site; vb_key_src = k; sfx(SFX_OPEN);
     ime_start(10, "User ID (a number) for your API key", "", 0);
     return;

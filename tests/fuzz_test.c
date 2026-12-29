@@ -13,6 +13,12 @@ static char *slurp(const char *p, size_t *n) { FILE *f = fopen(p, "rb"); if (!f)
 static void freeurls(char **u, int n) { if (n > 0 && u) { for (int k = 0; k < n; k++) free(u[k]); } free(u); }
 static void run(const char *t, size_t n) {
   for (int s = 0; s < LV_NSITES; s++) { int c = 0; LvPost *p = lv_booru_parse(&LV_SITES[s], t, n, 15, &c); if (p) lv_posts_free(p, c); }
+  for (int s = 0; s < LV_NSITES; s++) if (lv_site_checks_items(&LV_SITES[s])) { // (each as the page of one of its posts)
+    LvPost p = {.id = 1, .preview = strdup(""), .sample = strdup(""), .file = strdup(""), .page = strdup("https://x.example/some-show-episode-3"), .source = strdup(""), .tags = strdup("x"), .from = strdup("")};
+    lv_item_check(&LV_SITES[s], &p, t);
+    lv_post_let(&p);
+  }
+  { char f[600]; lv_file_find("https://gelbooru.com/index.php?page=post&s=view&id=11", t, f, sizeof f); lv_file_find("https://www.pixiv.net/ajax/illust/9001", t, f, sizeof f); }
   static LvBook bk[64]; static LvChapter ch[256]; char **u = NULL; int r; char out[1024]; long long g[64]; char tk[64][16]; int tot;
   for (int m = 0; m < MS_N; m++) {
     lv_ms_parse_list(m, t, bk, 64);
@@ -55,6 +61,11 @@ static void fuzz_vault(const char *golden, const char *tmp, int iters) { // (pat
 }
 static const char *const PAGES[] = {
   "tests/booru/booruio.json",
+  "tests/booru/gelbooru_page.html",
+  "tests/booru/hentaibros_page.html",
+  "tests/booru/kusowanka_page.html",
+  "tests/booru/nozomi_post.json",
+  "tests/booru/pixiv_list.json",
   "tests/booru/booruorg_list.html",
   "tests/booru/booruorg_view.html",
   "tests/booru/fourchan_catalog.json",
@@ -97,6 +108,8 @@ static const char *const PAGES[] = {
   "tests/manga/mangadex_athome.json",
   "tests/manga/mangadex_feed.json",
   "tests/manga/mangadex_list.json",
+  "tests/manga/hentai18_book.html",
+  "tests/manga/omegascans_list.json",
   NULL};
 int main(int argc, char **argv) {
   const char *fixtures = argc > 1 ? argv[1] : "tests/fixtures";

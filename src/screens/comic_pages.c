@@ -150,7 +150,12 @@ static int mg_fetch_page(LvHttp *h, int src, const char *url, volatile int *off,
     if (lv_band_of(url, base, sizeof base, &bk, &brows, &btot)) return mg_fetch_band(h, base, bk, brows, btot, off, b, n, err);
   }
   if (src != MS_EHENTAI) {
-    if (mg_get(h, url, b, n, 16u << 20, off, err) == 200) return 1;
+    if (mg_get(h, url, b, n, 16u << 20, off, err) == 200) {
+      size_t jn; // (an AVIF is saved as the JPEG made of it: the PC and the Vita both read that)
+      uint8_t *j = lv_from_avif(*b, *n, &jn);
+      if (j) { free(*b); *b = j; *n = jn; }
+      return 1;
+    }
     // (a gallery site's page that isn't the kind its thumbnail was: the others tried)
     if (LV_MSRC[src].family != MF_GALLERY || (off && *off)) return 0;
     static const char *const EXT[] = {"webp", "jpg", "png", "gif"};

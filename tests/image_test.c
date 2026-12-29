@@ -4,7 +4,8 @@
 // reads back. Shrunk, a plain colour stays that colour, a slope stays the slope and fine lines keep their
 // weight, wherever they fall. Every way a JPEG can keep its colour (in half, a quarter as many pixels, one plane, four
 // inks) and odd sizes come out as what was put in. Then broken copies of every file (cut short, bytes changed) through
-// every reader: none may read or write out of bounds (run it under ASan). Needs libpng, libjpeg-turbo and libwebp.
+// every reader: none may read or write out of bounds (run it under ASan). Needs libpng, libjpeg-turbo and libwebp;
+// with -DAVIF and src/media/avif.c (FFmpeg) the AVIFs too.
 //   cc tests/image_test.c src/media/image.c src/media/resize.c -lm -lpng -ljpeg -lwebp -o image_test && ./image_test tests/image
 #include "../src/media/image.h"
 #include "../src/media/resize.h"
@@ -270,8 +271,12 @@ static void kinds(void) {
 int main(int argc, char **argv) {
   const char *dir = argc > 1 ? argv[1] : "tests/image";
   int iters = argc > 2 ? atoi(argv[2]) : 600;
-  const char *pics[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp"}; // (the last moves: its first frame)
-  for (int k = 0; k < 7; k++) {
+  const char *pics[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp", // (the last moves: its first frame)
+#ifdef AVIF
+    "quarters_420.avif", "quarters_444.avif", "quarters_10bit.avif", "quarters_709.avif", // (its colour in half and whole, finer steps, a video's own way of it)
+#endif
+  };
+  for (int k = 0; k < (int)(sizeof pics / sizeof *pics); k++) {
     size_t n;
     uint8_t *b = slurp(dir, pics[k], &n);
     CHECK(b && n, "%s: not read", pics[k]);
@@ -313,13 +318,34 @@ int main(int argc, char **argv) {
     for (size_t cut = 0; b && cut < n; cut += n / 7 + 1) { int cw, ch; free(lv_decode_grey(b, cut, &cw, &ch)); } // (cut short: nothing, or what's there)
     free(p.rgba); free(g); free(b);
   }
+  { // (an AVIF's size from its first few hundred bytes, where its picture's still to come; and the JPEG made of it)
+    size_t n, from, len;
+    int w = 0, h = 0, sw = 0, sh = 0;
+    uint8_t *b = slurp(dir, "strip.avif", &n);
+    CHECK(b && lv_avif_item(b, n, &w, &h, &from, &len) && from + len <= n && len > 8, "strip.avif: its picture's at %zu, %zu long, of %zu", from, len, n);
+    CHECK(b && lv_image_size(b, from, &sw, &sh) && sw == w && sh == h && h == 2000, "strip.avif: from its front alone %dx%d, not %dx%d", sw, sh, w, h);
+#ifdef AVIF
+    size_t jn;
+    uint8_t *j = b ? lv_from_avif(b, n, &jn) : NULL;
+    CHECK(j && lv_jpeg_size(j, jn, &sw, &sh) && sw == w && sh == h, "strip.avif: the JPEG of it is %dx%d", sw, sh);
+    free(j);
+#endif
+    free(b);
+    b = slurp(dir, "quarters.webp", &n);
+    CHECK(!lv_from_avif(b, n, &from), "a WebP taken for an AVIF");
+    free(b);
+  }
   shrinking();
   kinds();
   { long card = line_colours(1), half = line_colours(0);
     CHECK(card >= 0 && half > 0 && card * 5 < half, "thin coloured lines are off by %ld kept whole, %ld at half the size", card, half); }
   // the tall strip: rows 500 to 700 (greys 60 then 72), and bands of 300 rows
-  const char *strips[] = {"strip.jpg", "strip.png"};
-  for (int k = 0; k < 2; k++) {
+  const char *strips[] = {"strip.jpg", "strip.png",
+#ifdef AVIF
+    "strip.avif",
+#endif
+  };
+  for (int k = 0; k < (int)(sizeof strips / sizeof *strips); k++) {
     size_t n;
     uint8_t *b = slurp(dir, strips[k], &n);
     CHECK(b && n, "%s: not read", strips[k]);
@@ -352,8 +378,8 @@ int main(int argc, char **argv) {
     free(c);
   }
   // broken copies through every reader
-  const char *all[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp", "strip.jpg", "strip.png"};
-  for (int k = 0; k < 9; k++) {
+  const char *all[] = {"quarters.jpg", "quarters_prog.jpg", "quarters.png", "quarters_alpha.png", "quarters.webp", "quarters_lossless.webp", "quarters_anim.webp", "strip.jpg", "strip.png", "quarters_420.avif", "strip.avif"};
+  for (int k = 0; k < 11; k++) {
     size_t n;
     uint8_t *b = slurp(dir, all[k], &n);
     if (!b) continue;

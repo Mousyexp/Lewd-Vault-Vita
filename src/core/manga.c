@@ -3,6 +3,7 @@
 #endif
 #include "manga.h"
 #include "json.h"
+#include "wide_words.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -332,7 +333,18 @@ const LvMSrc LV_MSRC[MS_N] = {
   {"Manga18fx", "manga18fx", "Adult webtoons, some raw (Korean)", MF_SERIES, MK_HWEBTOON, "https://manga18fx.com", "/page/%d", "/search?q=%s&page=%d", "/manga/", NULL, "/chapters/|/uploads/|/online/"},
   {"ManhwaDen", "manhwaden", "Adult manhwa", MF_SERIES, MK_HWEBTOON, "https://www.manhwaden.com", "/page/%d/", "/page/%d/?s=%s&post_type=wp-manga", "/manga/", NULL, "-Chapter-|/WP-manga/data/|/manga_", 0, 1},
   {"ComicPorn", "comicporn", "Hentai manga and doujinshi", MF_GALLERY, MK_HMANGA, "https://comicporn.xxx", "/?page=%d", "/search/?key=%s&page=%d", "/gallery/"},
+  // (added 2026-12-29)
+  {"Hentai20", "hentai20", "Adult webtoons in English", MF_SERIES, MK_HWEBTOON, "https://hentai20.io", "/manga/?page=%d&order=update", "/page/%d/?s=%s", "/manga/", NULL, "//img.", .how = MH_HENTAI20},
+  {"Hentai18", "hentai18", "Webtoons, manga and doujinshi", MF_SERIES, MK_HWEBTOON, "https://hentai18.net", "/new-manga-hentai?page=%d", "/search?s=%s", "/read-hentai/", NULL, "/images/manga/", .how = MH_HENTAI18},
+  {"Omega Scans", "omegascans", "Adult webtoons in English", MF_SERIES, MK_HWEBTOON, "https://api.omegascans.org", "/", "/?%s%d", "/", .how = MH_OMEGA},
+  {"TOONTOP", "toontop", "Webtoons, adult ones among them", MF_SERIES, MK_HWEBTOON, "https://toontop.io", "/latest?page=%d", "/?%s%d", "/titles/", NULL, "/r/p/", .how = MH_TOONTOP},
+  {"EAHentai", "eahentai", "Hentai manga in English", MF_SERIES, MK_HMANGA, "https://eahentai.com", "/latest?p=%d", "/search?type=gallery&q=%s&p=%d", "/a/", .single = 1, .how = MH_EAH},
+  {"2Hentai", "2hentai", "Hentai manga and doujinshi, quick", MF_SERIES, MK_HMANGA, "https://2hentai.com", "/?page=%d", "/search?q=%s&page=%d", "/read/#", .single = 1, .how = MH_2HENTAI},
+  {"HenTalk", "hentalk", "Hentai manga in English", MF_SERIES, MK_HMANGA, "https://hentalk.pw", "/?page=%d", "/?q=%s&page=%d", "/g/", .single = 1, .how = MH_HENTALK},
+  {"RawDEX", "rawdex", "Webtoons not translated (Korean)", MF_SERIES, MK_HWEBTOON, "https://rawdex.net", "/page/%d/", "/page/%d/?s=%s&post_type=wp-manga", "/manga/", NULL, "//img.", .how = MH_RAWDEX},
 };
+static int more_list_url(int src, const char *q, int page, char *out, size_t cap), more_list(int src, const char *html, LvBook *out, int cap),
+           more_chapters(int src, const char *html, const char *book, LvChapter *out, int cap), more_pages(int src, const char *html, char ***urls); // (manga_more.h)
 
 void lv_ms_url(int src, const char *path, char *out, size_t cap) {
   if (!strncmp(path, "http", 4)) snprintf(out, cap, "%s", path);
@@ -342,13 +354,14 @@ void lv_ms_url(int src, const char *path, char *out, size_t cap) {
 void lv_ms_list_url(int src, const char *query, int page, char *out, size_t cap) {
   const LvMSrc *s = &LV_MSRC[src];
   int pg = s->page0 ? page - 1 : page;
+  if (s->how && more_list_url(src, query, page, out, cap)) return;
   char path[600], own[200];
   if (src == MS_ASMHENTAI && query) { // (it looks for "english" in the titles, and finds none: its English list, else all of them, and each book says its language)
     size_t n = strlen(query);
     if (!strcmp(query, "english")) { snprintf(out, cap, "%s/language/english/?page=%d", s->base, pg); return; }
     if (n > 8 && !strcmp(query + n - 8, " english")) { snprintf(own, sizeof own, "%.*s", (int)(n - 8), query); query = own; }
   }
-  if (query && query[0]) {
+  if (query && query[0] && s->search) {
     char e[300];
     enc(query, e, sizeof e);
     // (the search's words and page, in whichever order its address has them)
@@ -442,6 +455,7 @@ static const char *site_path(int src, const char *href) {
   if (href[0] == '/' && href[1] != '/') return href;
   return NULL;
 }
+static int chapter_slug(const char *p, size_t n) { while (n && isdigit((unsigned char)p[n - 1])) n--; return n > 12 && !strncmp(p + n - 3, "-ch", 3); }
 // a book's path: the item prefix and one more part ("/gallery/123/", "/webtoon/name"), else 0
 static int book_path(int src, const char *path, char *out, size_t cap) {
   const LvMSrc *s = &LV_MSRC[src];
@@ -460,14 +474,18 @@ static int book_path(int src, const char *path, char *out, size_t cap) {
       rest = path + 1;
     } else {
       size_t l = strlen(it);
+      const int num = it[l - 1] == '#'; // ("/read/#": a number, then the name: "/read/417742/some-name")
+      if (num) l--;
       if (strncmp(path, it, l) || !path[l]) continue;
       rest = path + l;
+      if (num) { while (isdigit((unsigned char)*rest)) rest++; if (rest == path + l || *rest != '/') continue; rest++; }
     }
     size_t seg = strcspn(rest, "/?#\"");
     if (seg < 2) continue;
+    if (s->how == MH_HENTAI18 && chapter_slug(rest, seg)) continue; // (its chapters are at the same place: "some-name-chapter-12-ch123")
     // (nothing after that part but a slash)
     if (rest[seg] == '/' && rest[seg + 1] && rest[seg + 1] != '"' && rest[seg + 1] != '?' && rest[seg + 1] != '#') continue;
-    if (rest[seg] == '?' || rest[seg] == '#') continue;
+    if (rest[seg] == '#' || (rest[seg] == '?' && s->how != MH_HENTALK)) continue; // (HenTalk's say where they were found: "/g/18837?q=teacher")
     snprintf(out, cap, "%.*s%s", (int)(rest - path + seg), path, rest[seg] == '/' ? "/" : "");
     return 1;
   }
@@ -513,11 +531,13 @@ static int weak_title(const char *t) {
   if (!alnum) return 1;
   if ((unsigned char)t[0] >= 0xF0 && strlen(t) <= 8) return 1;
   if (!strncasecmp(t, "read", 4) || !strncasecmp(t, "chapter", 7) || !strncasecmp(t, "ch.", 3) || !strncasecmp(t, "view", 4)) return 1;
-  return isdigit((unsigned char)t[0]) && strspn(t, "0123456789 .,") == strlen(t);
+  const size_t d = strspn(t, "0123456789 .,"); // ("27P": how many pages)
+  return isdigit((unsigned char)t[0]) && (!t[d] || ((t[d] == 'P' || t[d] == 'p') && !t[d + 1]));
 }
 int lv_ms_foreign(int src, const LvBook *b) { return src == MS_ASMHENTAI && !strncmp(b->tags, "language:", 9) && strcmp(b->tags + 9, "english"); }
 int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
   if (src < 0 || src >= MS_N || !html || !LV_MSRC[src].base || !LV_MSRC[src].item) return 0; // (a source read from its HTML only)
+  if (LV_MSRC[src].how) { const int m = more_list(src, html, out, cap); if (m >= 0) return m; }
   int got = 0;
   for (const char *p = strstr(html, "<a "); p && got < cap; p = strstr(p + 3, "<a ")) {
     char href[400], path[200];
@@ -549,6 +569,10 @@ int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
     if (!b->title[0] || weak_title(b->title)) {
       char t[200] = "";
       if (attr(p, "title", t, sizeof t) == 0) unescape_html(t);
+      if (LV_MSRC[src].how == MH_2HENTAI) { // (its cover's words: "[Who] Some Name — cover")
+        const char *im = strstr(gt, "<img");
+        if (im && im - gt < 400 && attr(im, "alt", t, sizeof t) == 0) { unescape_html(t); char *c = strstr(t, " \u2014 cover"); if (c) *c = 0; }
+      }
       if (!t[0]) inner_text(gt + 1, t, sizeof t);
       if (!t[0]) { const char *im = strstr(gt, "<img"); if (im && im - gt < 400) { attr(im, "alt", t, sizeof t); unescape_html(t); } }
       if (!t[0] || strlen(t) < 2) {
@@ -578,7 +602,7 @@ int lv_ms_parse_list(int src, const char *html, LvBook *out, int cap) {
   int kept = 0, any_cover = 0;
   for (int k = 0; k < got; k++) any_cover |= out[k].cover[0] != 0;
   for (int k = 0; k < got; k++) {
-    if (!out[k].title[0] || weak_title(out[k].title) || lv_ms_leave_out(lv_manga_never(out[k].title))) continue;
+    if (!out[k].title[0] || weak_title(out[k].title) || lv_ms_leave_out(lv_manga_never(out[k].title) || lv_manga_never(out[k].tags) || lv_wide_minors(out[k].title))) continue;
     if (!out[k].cover[0] && any_cover) continue; // (a carousel's or a menu's link: the list's cards have covers)
     out[kept++] = out[k];
   }
@@ -656,6 +680,7 @@ static void chapter_label(const char *path, char *out, size_t cap) {
   while (e > path && e[-1] == '/') e--;
   const char *s = e;
   while (s > path && s[-1] != '/') s--;
+  for (const char *c = s; c + 8 < e && c - s < 14; c++) if (c > s && c[-1] == '-' && !strncmp(c, "chapter-", 8)) { s = c; break; } // ("W2W4n1A8-chapter-104": its own number first)
   char seg[120];
   snprintf(seg, sizeof seg, "%.*s", (int)(e - s), s);
   for (char *c = seg; *c; c++) if (*c == '-' || *c == '_') *c = ' ';
@@ -672,6 +697,7 @@ static int cmp_ch(const void *a, const void *b) {
 }
 int lv_ms_parse_chapters(int src, const char *html, const char *book, LvChapter *out, int cap) {
   if (src < 0 || src >= MS_N || !html || !LV_MSRC[src].base || !LV_MSRC[src].item) return 0; // (a source read from its HTML only)
+  if (LV_MSRC[src].how) { const int m = more_chapters(src, html, book, out, cap); if (m > -3) return m; }
   char tags[3000];
   page_tags(html, tags, sizeof tags);
   if (lv_manga_never(tags)) return -2;
@@ -721,9 +747,11 @@ static void urls_strip(Urls *u, const char *url, int iw, int ih) { // (one pictu
     urls_add(u, one);
   }
 }
+#include "manga_more.h"
 int lv_ms_parse_pages(int src, const char *html, char ***urls) {
   *urls = NULL;
   if (src < 0 || src >= MS_N || !html || !LV_MSRC[src].base || !LV_MSRC[src].item) return 0;
+  if (LV_MSRC[src].how) { const int m = more_pages(src, html, urls); if (m > -3) return m; }
   const LvMSrc *s = &LV_MSRC[src];
   char tags[3000];
   page_tags(html, tags, sizeof tags);

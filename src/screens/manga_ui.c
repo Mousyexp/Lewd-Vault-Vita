@@ -219,8 +219,8 @@ static int mg_ask_chs(const MgAsk *a, int src, const char *of, LvChapter **ch, c
       const LvReq rq = {.method = "POST", .headers = MG_UA, .body = "", .body_len = 0};
       st = mg_ask(a, ajax, &rq, &b, &n, 4u << 20, err);
     } else st = mg_ask(a, url, NULL, &b, &n, 6u << 20, err);
-    *ch = calloc(300, sizeof **ch);
-    if (st == 200 && *ch) got = lv_ms_parse_chapters(src, (char *)b, of, *ch, 300);
+    *ch = calloc(MG_CHS, sizeof **ch);
+    if (st == 200 && *ch) got = lv_ms_parse_chapters(src, (char *)b, of, *ch, MG_CHS);
     if (got == -2) { got = -1; *err = "Not shown here: tagged as something never shown"; }
   }
   free(b);

@@ -7,10 +7,12 @@
 
 enum { MS_HENTAIZAP, MS_EHENTAI, MS_MANGADEX, MS_HENTAIFOX, MS_ASMHENTAI, MS_HENTAIERA, MS_NHXXX, MS_HENTAIENVY, MS_3HENTAI,
        MS_HENTAIHAND, MS_MANHWA18, MS_HWEBTOON, MS_MDISTRICT, MS_MULTPORN, MS_FAC,
-       MS_HENTAIROX, MS_HENTAIMANGA, MS_MANGA18FX, MS_MANHWADEN, MS_COMICPORN, MS_N };
+       MS_HENTAIROX, MS_HENTAIMANGA, MS_MANGA18FX, MS_MANHWADEN, MS_COMICPORN,
+       MS_HENTAI20, MS_HENTAI18, MS_OMEGA, MS_TOONTOP, MS_EAHENTAI, MS_2HENTAI, MS_HENTALK, MS_RAWDEX, MS_N };
 // How a source is read: its own code (MangaDex, E-Hentai), or one of three kinds of site
 enum { MF_MANGADEX, MF_EHENTAI, MF_GALLERY, MF_HHAND, MF_SERIES };
 // What it has, shown on its tile: manga (all kinds, 18+ included), hentai manga, hentai webtoons, short comics
+enum { MH_SAME, MH_OMEGA, MH_TOONTOP, MH_HENTAI18, MH_HENTAI20, MH_RAWDEX, MH_EAH, MH_HENTALK, MH_2HENTAI };
 enum { MK_MANGA, MK_HMANGA, MK_HWEBTOON, MK_SHORT, MK_N };
 extern const char *const LV_MK_NAME[MK_N];
 typedef struct {
@@ -19,13 +21,14 @@ typedef struct {
   const char *base;    // https://site
   const char *list;    // a page of its list: %d the page, from 1 (NULL: one page only)
   const char *search;  // a search: %s the words, %d the page
-  const char *item;    // the start of a book's address ("/gallery/", "/webtoon/"); "*" any one-part path
+  const char *item;    // the start of a book's address ("/gallery/", "/webtoon/"); "*" any one-part path; "/read/#" a number, then its name
   const char *item2;   // (another, or NULL)
   const char *img;     // series: a piece every page picture's address has
   int single;          // series: a book is its own pages (no chapters)
   int ajax;            // series: its chapters from <book>ajax/chapters/ (POST: WordPress "Madara" sites)
   int page0;           // the list's pages counted from 0
   int whole;           // the list is all it has, on one page, and its own search finds all of it: looked through in the app
+  int how;             // (one whose pages aren't like the others': MH_*, manga_more.h)
 } LvMSrc;
 extern const LvMSrc LV_MSRC[MS_N];
 typedef struct {

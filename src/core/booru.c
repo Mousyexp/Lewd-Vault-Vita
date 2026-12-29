@@ -3,6 +3,7 @@
 #endif
 #include "booru.h"
 #include "json.h"
+#include "wide_words.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,7 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"AIBooru", BK_DANBOORU, "https://aibooru.online", NULL, 1, 0, "aibooru", "AI-made anime art", NULL, 1},
   {"Safebooru", BK_GELBOORU, "https://safebooru.org", NULL, 0, 0, "safebooru", "Anime art, all ages"},
   {"Danbooru Comics", BK_DANBOORU, "https://danbooru.donmai.us", NULL, 1, 0, "dancomics", "Manga-style comic pages", "comic"},
-  {"Gelbooru", BK_GELBOORU, "https://gelbooru.com", NULL, 0, 1, "gelbooru", "Anime and hentai (API key)"},
+  {"Gelbooru", BK_GELBOORU, "https://gelbooru.com", NULL, 0, 2, "gelbooru", "Anime and hentai"}, // (2: a key only makes it better: pic_sites.h)
   {"Rule34", BK_GELBOORU, "https://api.rule34.xxx", "https://rule34.xxx", 0, 1, "rule34", "Rule 34, games and anime (API key)", NULL, 1},
   {"Sakugabooru", BK_MOEBOORU, "https://www.sakugabooru.com", NULL, 0, 0, "sakugabooru", "Anime animation clips (videos)", NULL, 1},
   // (video sites: only in the video browser)
@@ -77,11 +78,19 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Whentai", BK_CLIPS, "https://whentai.com", NULL, 0, 0, "whentai", "Hentai GIFs by their artists", NULL, 1},
   {"HentaiGif", BK_CLIPS, "https://hentaigif.org", NULL, 0, 0, "hentaigif", "Hentai GIFs, as moving WebPs", NULL, 1},
   {"PornGifs", BK_CLIPS, "https://porngifs.com", NULL, 0, 0, "porngifs", "Hentai GIFs, 500 pixels wide", NULL, 1},
+  // (added 2026-12-29, asked for)
+  {"HStream", BK_CARDS, "https://hstream.moe", NULL, 0, 0, "hstream", "Hentai episodes, 720p, subtitles", NULL, 1},
+  {"Hentaverse", BK_CARDS, "https://hentaverse.com", NULL, 0, 0, "hentaverse", "Hentai episodes, 720p, subtitles", NULL, 1},
+  {"HentaiBros", BK_CARDS, "https://hentaibros.net", NULL, 0, 0, "hentaibros", "Hentai episodes, new each day", NULL, 1},
+  {"Nozomi", BK_NOZOMI, "https://nozomi.la", NULL, 1, 0, "nozomi", "Anime and hentai, 38 million"},
+  {"Kusowanka", BK_KUSO, "https://kusowanka.com", NULL, 0, 0, "kusowanka", "Hentai and Rule 34 art"},
+  {"Pixiv", BK_PIXIV, "https://www.pixiv.net", NULL, 1, 0, "pixiv", "Artists' own art, all ages"},
 };
-const int LV_NBUILTIN = 52; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 52;
+const int LV_NBUILTIN = 58; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 58;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
-typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before; } CardSite; // (before: the picture's ahead of the link)
+typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before, slug; } CardSite; // (before: the picture's ahead of the link; slug: a
+//  show is asked for by its name in its own page's address, "/hentai/some-show": the site's search isn't for programs, or isn't in its page)
 static const CardSite CARD_SITES[] = {
   {"https://hentaisea.com", "/video/", "/online-stream/", "/online-stream/?page=%d", "/search?q=%s", "/search?q=%s&page=%d", 0, 0},
   {"https://animesex.club", "/video/", "/", "/page/%d/", "/?s=%s", "/page/%2$d/?s=%1$s", 0, 0},
@@ -89,6 +98,9 @@ static const CardSite CARD_SITES[] = {
   {"https://hentaiuncensored.to", "-", "/", "/page/%d/", "/?s=%s", "/page/%2$d/?s=%1$s", 0, 0},
   {"https://hentaiprn.com", "/Hentai/", "/?s=episode", "/page/%d/?s=episode", "/?s=%s", "/page/%2$d/?s=%1$s", 0, 1},
   {"https://rule34s.com", "/watch/", "/recently-added", "/recently-added?page=%d", "/search?q=%s", "/search?q=%s&page=%d", 1, 0},
+  {"https://hstream.moe", "/hentai/", "/search?search=&order=recently-uploaded&page=1", "/search?search=&order=recently-uploaded&page=%d", "/search?search=%s&order=recently-uploaded&page=1", "/search?search=%s&order=recently-uploaded&page=%d", 0, 0},
+  {"https://hentaverse.com", "/video/", "/newest", "/trending?page=%d", "/hentai/%s", "/hentai/%s?page=%d", 0, 0, 1},
+  {"https://hentaibros.net", "episode", "/", "/page/%d/", "/?s=%s", "/page/%2$d/?s=%1$s", 0, 0},
 };
 // (what these sites tag is looser than a booru: nothing set among school pupils or teenagers either, as on the
 //  Episodes page. told 1: the site's name or tags for it; 0: its description, where "student" may be a grown one)
@@ -115,7 +127,7 @@ int lv_site_episodes(const LvSite *s) {
   return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID;
 }
 static int clip_checks(const LvSite *s);
-int lv_site_checks_items(const LvSite *s) { return clip_checks(s) || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS; }
+int lv_site_checks_items(const LvSite *s) { return clip_checks(s) || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS || s->kind == BK_NOZOMI || s->kind == BK_KUSO; }
 int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && lv_site_episodes(s))); }
 int lv_site_is_booru(const LvSite *s) { return s->kind <= BK_E621; }
 // (the strings of the sites added by hand, kept here)
@@ -253,7 +265,10 @@ static void unent(char *s);
 static int dur_of(const char *t);
 static void words_of(const char *in, char *out, size_t cap);
 static unsigned long long fnv(const char *x);
+static int rating_of(const char *r);
+static int jsval(const char *p, const char *end, const char *key, char *out, size_t cap);
 #include "clip_sites.h"
+#include "pic_sites.h"
 static int clip_checks(const LvSite *s) { const ClipSite *c = clip_site(s); return c && c->how == CL_GIFZ; }
 
 void lv_booru_url(const LvSite *s, const char *tags, int ratings, int sort, int page, char *out, size_t cap) {
@@ -291,7 +306,11 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     // (Danbooru's random over everything times out (500): random among the last two months)
     case LV_SORT_RANDOM: order = s->kind == BK_GELBOORU ? " sort:random" : s->kind == BK_DANBOORU ? " order:random age:<2mo" : " order:random"; break;
   }
+  if (s->kind == BK_NOZOMI) { nozomi_url(clean, sort, page, out, cap); return; }
+  if (s->kind == BK_KUSO) { kuso_url(s, clean, sort, page, out, cap); return; }
+  if (s->kind == BK_PIXIV) { pixiv_url(s, clean, sort, span, page, out, cap); return; }
   strncat(q, order, sizeof q - strlen(q) - 1);
+  if (gel_by_pages(s, key)) { gel_url(s, q, page, out, cap); return; }
   // Top's span: Danbooru's age, e621's date, Moebooru's date from (Gelbooru's kind has none)
   if (sort == LV_SORT_TOP && span > LV_SPAN_ALL && span < LV_NSPANS) {
     char sp[48] = "";
@@ -381,6 +400,13 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     char w[300], e[700] = "", path[900];
     snprintf(w, sizeof w, "%s", clean);
     for (char *x = w; *x; x++) if (*x == '_') *x = ' ';
+    if (c->slug) { // ("Ikkyuu Nyuukon 3!" -> ikkyuu-nyuukon-3)
+      char v[300]; size_t o = 0;
+      for (const char *x = w; *x; x++) if (isalnum((unsigned char)*x)) v[o++] = (char)tolower((unsigned char)*x); else if (o && v[o - 1] != '-' && *x != '\'') v[o++] = '-';
+      while (o && v[o - 1] == '-') o--;
+      v[o] = 0;
+      snprintf(w, sizeof w, "%s", v);
+    }
     if (w[0]) enc(w, e, sizeof e);
     int pg = sort == LV_SORT_RANDOM && !w[0] ? 2 + (int)(time(NULL) / 60 % 10) + page - 1 : page;
     if (e[0]) { if (pg > 1) snprintf(path, sizeof path, c->found, e, pg); else snprintf(path, sizeof path, c->find, e); }
@@ -1185,32 +1211,45 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
+#include "card_words.h"
+// (the next link in a page: "<a href", or "<a" with its attributes on the lines after)
+static const char *link_next(const char *p) { while ((p = strstr(p, "<a")) && !isspace((unsigned char)p[2])) p += 2; return p; }
 static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
   const CardSite *c = card_site(s);
   if (!c) return calloc(1, sizeof(LvPost));
   const size_t bl = strlen(s->base);
   int cap = 0, room = 0;
-  for (const char *p = strstr(text, "<a "); p; p = strstr(p + 3, "<a ")) cap++;
+  for (const char *p = link_next(text); p; p = link_next(p + 2)) cap++;
   if (cap > 96) cap = 96;
   LvPost *out = calloc((size_t)cap + 1, sizeof *out);
   if (!out) return NULL;
   const char *last = text;
-  long long no[96]; int nno = 0;
-  for (const char *p = strstr(text, "<a "), *next; p && room < cap; p = next) {
-    next = strstr(p + 3, "<a ");
+  long long nos[96]; int nno = 0;
+  for (const char *p = link_next(text), *next; p && room < cap; p = next) {
+    next = link_next(p + 2);
     const char *gt = strchr(p, '>');
     if (!gt) break;
     const char *end = next ? next : gt + strlen(gt), *shut = strstr(gt, "</a>");
     char href[500], img[900] = "", title[300] = "", page[700], pic_url[1000];
     if (!attr(p, gt, "href=", href, sizeof href)) continue;
     unent(href);
-    const char *path = !strncmp(href, s->base, bl) ? href + bl : href;
+    char *path = !strncmp(href, s->base, bl) ? href + bl : href, *way;
     if (path[0] != '/' || path[1] == '/' || strlen(path) < 12 || !strstr(path, c->mark) || strstr(path, "/blog") || strstr(path, "/tag/") || strstr(path, "/category/") || strstr(path, "/author/") || strstr(path, "/genre/")) continue;
     const char *im = strstr(gt, "<img"), *ie = NULL;
     if (im && (!shut || im > shut)) im = NULL;
     if (!im && c->before) for (const char *b = strstr(last, "<img"); b && b < p; b = strstr(b + 4, "<img")) im = b;
     if (!im || !(ie = strchr(im, '>'))) continue;
     if (!attr(im, ie, " data-src=", img, sizeof img) && !attr(im, ie, " src=", img, sizeof img)) continue;
+    // (Hentaverse: a smaller one, by way of the site. The address of the picture itself is in it)
+    if ((way = strstr(img, "/_next/image?url="))) {
+      char raw[900]; size_t o = 0;
+      for (const char *b = way + 17; *b && *b != '&' && o + 1 < sizeof raw; b++) {
+        unsigned v;
+        if (*b == '%' && sscanf(b + 1, "%2x", &v) == 1) { raw[o++] = (char)v; b += 2; } else raw[o++] = *b;
+      }
+      raw[o] = 0;
+      snprintf(img, sizeof img, "%s", raw);
+    }
     attr(p, gt, "title=", title, sizeof title);
     if (!title[0]) attr(p, gt, "aria-label=", title, sizeof title);
     if (!title[0]) attr(im, ie, "alt=", title, sizeof title);
@@ -1221,10 +1260,11 @@ static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
     last = gt;
     char tags[600];
     words_of(title, tags, sizeof tags);
+    const int no = any_never(tags) || left_out(card_minors(tags, 1) || lv_wide_minors(title));
     // (a coming episode's trailer isn't the episode)
     const long long id = (long long)fnv(path);
-    if (any_never(tags) || left_out(card_minors(tags, 1))) { // (refused: by another link to it, under a shorter name, too)
-      if (nno < 96) no[nno++] = id;
+    if (no) { // (refused: by another link to it, under a shorter name, too)
+      if (nno < 96) nos[nno++] = id;
       for (int k = 0; k < *n; k++) if (out[k].id == id) { lv_post_let(&out[k]); memmove(out + k, out + k + 1, (size_t)(--*n - k) * sizeof *out); memset(out + *n, 0, sizeof *out); room--; break; }
       continue;
     }
@@ -1236,7 +1276,7 @@ static LvPost *cards_parse(const LvSite *s, const char *text, int *n) {
     memset(&q, 0, sizeof q);
     q.id = id;
     int dup = 0;
-    for (int k = 0; k < nno && !dup; k++) dup = no[k] == id;
+    for (int k = 0; k < nno && !dup; k++) dup = nos[k] == id;
     for (int k = 0; k < *n && !dup; k++) dup = out[k].id == q.id;
     if (dup) continue;
     q.width = 320; q.height = 180; q.guess = 1;
@@ -1268,7 +1308,7 @@ static int cards_file(const char *html, char *out, size_t cap) {
     for (const char *p = strstr(html, "<source "); p; p = strstr(p + 8, "<source ")) {
       const char *e = strchr(p, '>');
       char one[1000];
-      if (!e || !attr(p, e, "src=", one, sizeof one) || !strstr(one, ".mp4")) continue;
+      if (!e || !(attr(p, e, " src=", one, sizeof one) || attr(p, e, "data-src=", one, sizeof one)) || !strstr(one, ".mp4")) continue;
       const int worth = source_worth(p, e);
       if (worth > best) { best = worth; snprintf(raw, sizeof raw, "%s", one); }
     }
@@ -1279,6 +1319,8 @@ static int cards_file(const char *html, char *out, size_t cap) {
       raw[0] = 0;
     }
   unent(raw);
+  char *big = strstr(raw, "/renditions/"); // (Hentaverse: it names the 1080p one; 720p, 480p and 360p lie beside it)
+  if (big && (big = strstr(big, "/1080p.mp4"))) memcpy(big, "/720p.mp4", 10);
   if (strncmp(raw, "https://", 8) || strstr(raw, "/preview/") || strstr(raw, ".mp4.")) return 0;
   spaces_enc(raw, out, cap);
   return 1;
@@ -1565,6 +1607,8 @@ static LvPost *booruorg_parse(const LvSite *s, const char *text, int ratings, in
 }
 int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
   if (s->kind == BK_CLIPS) return clip_check(s, post, html);
+  if (s->kind == BK_NOZOMI) return nozomi_check(post, html);
+  if (s->kind == BK_KUSO) return kuso_check(post, html);
   char text[4000] = "", meta[1200];
   size_t o = 0;
   // the page's own words for it: its title, its description, its keywords, and (HentaiCloud) its categories
@@ -1643,8 +1687,12 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
     o += (size_t)snprintf(text + o, sizeof text - o, " %s", post->tags);
     if (o >= sizeof text) o = sizeof text - 1;
   }
-  char words[4000];
+  char words[4000], own_tags[1000] = "";
   if (s->kind == BK_CARDS) {
+    card_page_tags(s->base, html, own_tags, sizeof own_tags);
+    if (o + 2 < sizeof text) o += (size_t)snprintf(text + o, sizeof text - o, " %s", own_tags);
+    if (o >= sizeof text) o = sizeof text - 1;
+    if (left_out(lv_wide_minors(own_tags) || lv_wide_minors(post->tags))) return 0;
     words_of(text + told, words, sizeof words);
     if (card_minors(words, 1)) return 0;
   }
@@ -1656,10 +1704,16 @@ int lv_item_check(const LvSite *s, LvPost *post, const char *html) {
   if (s->kind == BK_HMAMA) { char id[24]; return lv_hmama_post(html, id, sizeof id) == 0; }
   if (s->kind == BK_CARDS) {
     char url[1200];
-    char *d = cards_file(html, url, sizeof url) ? sdup(url) : NULL;
+    char *d = card_page_file(s->base, html, url, sizeof url) || cards_file(html, url, sizeof url) ? sdup(url) : NULL;
     if (!d) return 0;
     free(post->file);
     post->file = d;
+    if (own_tags[0] && !(post->tags && strstr(post->tags, own_tags))) { // (its title's words, then what the site tags it with)
+      const size_t l = post->tags ? strlen(post->tags) : 0;
+      char *t = malloc(l + strlen(own_tags) + 2);
+      if (!t) return 0;
+      sprintf(t, "%s%s%s", l ? post->tags : "", l ? " " : "", own_tags); free(post->tags); post->tags = t;
+    }
     return 1;
   }
   // (MioHentai: its player's MP4, data-video-src="https://cdn.miohentai.com/index.php?data=...")
@@ -2099,6 +2153,10 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   if (s->kind == BK_EPORN) return eporn_parse(text, len, n);
   if (s->kind == BK_DEBRID) return torrents_parse(s, text, n);
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
+  if (s->kind == BK_NOZOMI) return nozomi_parse(text, len, n);
+  if (s->kind == BK_KUSO) return kuso_parse(s, text, n);
+  if (s->kind == BK_PIXIV) return pixiv_parse(s, text, len, n);
+  if (s->kind == BK_GELBOORU && s->needs_key == 2 && text[strspn(text, " \t\r\n")] == '<') return gel_parse(s, text, ratings, n);
   if (s->kind == BK_HOCEAN) return hocean_parse(text, n);
   if (s->kind == BK_ESHUU || s->kind == BK_BOORUIO) return image_site_parse(s, text, len, ratings, n);
   Json j;
@@ -2266,7 +2324,7 @@ void lv_post_name(const LvPost *p, char *out, size_t cap) {
   out[j] = 0;
   if (p && p->tags && digit_more(out, p->tags)) out[--j] = 0;
   // (an address like /posts/123 or /video/123 names no title: then its first few tags, spelled out)
-  static const char *const GENERIC[] = {"posts", "post", "video", "videos", "watch", "view", "show", "play", "index", "index php", "page", "embed", "v", "p", NULL};
+  static const char *const GENERIC[] = {"posts", "post", "video", "videos", "watch", "view", "show", "play", "index", "index php", "page", "embed", "v", "p", "artworks", NULL};
   for (int k = 0; GENERIC[k]; k++) if (!strcasecmp(out, GENERIC[k])) { out[0] = 0; break; }
   if (!out[0] && p && p->tags) {
     char tg[400]; snprintf(tg, sizeof tg, "%s", p->tags);

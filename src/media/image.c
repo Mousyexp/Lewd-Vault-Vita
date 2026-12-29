@@ -168,8 +168,16 @@ static int png(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) 
   return sized(buf, (int)im.width, (int)im.height, ow, oh, out);
 }
 
+// (an AVIF: the JPEG made of it, freed by the caller; NULL, it isn't one or can't be read. There's none where avif.c isn't built in)
+extern uint8_t *lv_avif_jpeg(const uint8_t *data, size_t n, size_t *out_n) __attribute__((weak));
+static int is_avif(const uint8_t *d, size_t n) { return n >= 16 && !memcmp(d + 4, "ftypavif", 8); }
+uint8_t *lv_from_avif(const uint8_t *d, size_t n, size_t *jn) { return is_avif(d, n) && lv_avif_jpeg ? lv_avif_jpeg(d, n, jn) : NULL; }
+
 int lv_decode(const uint8_t *d, size_t n, int max_w, int max_h, LvPixels *out) {
   memset(out, 0, sizeof *out);
+  size_t jn;
+  uint8_t *j = lv_from_avif(d, n, &jn);
+  if (j) { const int r = jpeg(j, jn, NULL, max_w, max_h, out); free(j); return r; }
   if (n >= 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4)) return webp(d, n, max_w, max_h, out);
   if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) return jpeg(d, n, NULL, max_w, max_h, out);
   if (n >= 8 && !memcmp(d, "\x89PNG", 4)) return png(d, n, max_w, max_h, out);
@@ -270,6 +278,73 @@ int lv_jpeg_size(const uint8_t *d, size_t n, int *w, int *h) { // (its frame's h
   return 0;
 }
 
+// (an MP4's boxes: the next one within d[*i, n): its name, and d[*from, *to) is what's in it. One that goes on past n: to n)
+static uint32_t be(const uint8_t *b, int k) { uint32_t v = 0; while (k-- > 0) v = v << 8 | *b++; return v; }
+static const uint8_t *box(const uint8_t *d, size_t n, size_t *i, size_t *from, size_t *to) {
+  if (*i > n || n - *i < 8) return NULL;
+  const uint8_t *name = d + *i + 4;
+  const uint32_t l = be(d + *i, 4);
+  if (l < 8 && l) return NULL; // (1: a size of 64 bits. No still needs one)
+  *from = *i + 8;
+  *to = !l || l > n - *i ? n : *i + l;
+  *i = *to;
+  return name;
+}
+int lv_avif_item(const uint8_t *d, size_t n, int *w, int *h, size_t *from, size_t *len) {
+  if (!is_avif(d, n)) return 0;
+  size_t i = 0, a, z, meta = 0, end = 0, idat = 0;
+  for (const uint8_t *b; !meta && (b = box(d, n, &i, &a, &z)); ) if (!memcmp(b, "meta", 4) && z - a > 4) { meta = a + 4; end = z; }
+  if (!meta) return 0;
+  unsigned want = 0;
+  long long most = 0;
+  int found = 0;
+  for (int go = 0; go < 2; go++) { // (first which item it is and how big; then where that one is)
+    i = meta;
+    for (const uint8_t *b; (b = box(d, end, &i, &a, &z)); ) {
+      const size_t l = z - a;
+      if (!go && !memcmp(b, "pitm", 4) && l >= 6) want = be(d + a + 4, d[a] ? (l >= 8 ? 4 : 2) : 2);
+      if (!go && !memcmp(b, "idat", 4)) idat = a;
+      if (!go && !memcmp(b, "iprp", 4)) {
+        size_t j = a, a2, z2;
+        for (const uint8_t *q; (q = box(d, z, &j, &a2, &z2)); ) if (!memcmp(q, "ipco", 4)) {
+          size_t m = a2, a3, z3;
+          for (const uint8_t *s; (s = box(d, z2, &m, &a3, &z3)); ) if (!memcmp(s, "ispe", 4) && z3 - a3 >= 12) { // (the biggest one's the picture's: a part of it, or how see-through it is, is no bigger)
+            const uint32_t pw = be(d + a3 + 4, 4), ph = be(d + a3 + 8, 4);
+            if (pw && ph && pw <= 65536 && ph <= 65536 && (long long)pw * ph > most) { most = (long long)pw * ph; *w = (int)pw; *h = (int)ph; }
+          }
+        }
+      }
+      if (go && !memcmp(b, "iloc", 4) && l >= 8) {
+        const int v = d[a], so = d[a + 4] >> 4, sl = d[a + 4] & 15, sb = d[a + 5] >> 4, si = v ? d[a + 5] & 15 : 0, id = v < 2 ? 2 : 4;
+        size_t p = a + 6;
+        if (so > 4 || sl > 4 || sb > 4 || si > 4 || v > 2 || z - p < (size_t)id) continue;
+        unsigned items = be(d + p, id);
+        for (p += id; items && z - p >= (size_t)id + 6 + sb && !found; items--) {
+          const unsigned it = be(d + p, id);
+          p += id;
+          unsigned how = 0;
+          if (v) { how = be(d + p, 2) & 15; p += 2; }
+          p += 2; // (which file: this one)
+          const uint32_t base = be(d + p, sb);
+          p += sb;
+          if (z - p < 2) break;
+          const unsigned parts = be(d + p, 2);
+          p += 2;
+          const size_t each = (size_t)(si + so + sl);
+          if (parts > (z - p) / (each ? each : 1)) break;
+          if (it == want && parts == 1 && how < 2 && sl) {
+            *from = (size_t)base + be(d + p + si, so) + (how ? idat : 0);
+            *len = be(d + p + si + so, sl);
+            found = !how || idat;
+          }
+          p += each * parts;
+        }
+      }
+    }
+  }
+  return found && most > 0;
+}
+
 int lv_image_size(const uint8_t *d, size_t n, int *w, int *h) {
   if (lv_jpeg_size(d, n, w, h)) return 1;
   if (n >= 24 && !memcmp(d, "\x89PNG", 4)) {
@@ -282,7 +357,8 @@ int lv_image_size(const uint8_t *d, size_t n, int *w, int *h) {
     return 1;
   }
   if (n >= 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4)) return WebPGetInfo(d, n, w, h) ? 1 : 0;
-  return 0;
+  size_t from, len;
+  return lv_avif_item(d, n, w, h, &from, &len);
 }
 
 // ----- libjpeg's memory: its system part (jmemnobs.c's, replaced here) -----
@@ -641,6 +717,9 @@ static int png_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int m
 }
 int lv_decode_rows(const uint8_t *d, size_t n, int y0, int y1, int max_w, int max_h, LvPixels *out) {
   memset(out, 0, sizeof *out);
+  size_t jn;
+  uint8_t *j = lv_from_avif(d, n, &jn);
+  if (j) { const int r = lv_decode_rows(j, jn, y0, y1, max_w, max_h, out); free(j); return r; }
   if (n >= 12 && !memcmp(d, "RIFF", 4) && !memcmp(d + 8, "WEBP", 4)) return webp_rows(d, n, y0, y1, max_w, max_h, out);
   if (n >= 3 && d[0] == 0xFF && d[1] == 0xD8) return jpeg_rows(d, n, y0, y1, max_w, max_h, out);
   if (n >= 8 && !memcmp(d, "\x89PNG", 4)) return png_rows(d, n, y0, y1, max_w, max_h, out);
@@ -683,6 +762,9 @@ static int png_bands(const uint8_t *d, size_t n, int w, int h, int band_h, int m
 // WebP a few bands per pass. Returns how many bands, or -1.
 int lv_decode_bands(const uint8_t *d, size_t n, int band_h, int max_w, int (*cb)(void *ctx, int k, LvPixels *px), void *ctx) {
   if (band_h < 16) return -1;
+  size_t jn;
+  uint8_t *j = lv_from_avif(d, n, &jn);
+  if (j) { const int r = lv_decode_bands(j, jn, band_h, max_w, cb, ctx); free(j); return r; }
   int w = 0, h = 0;
   if (!lv_image_size(d, n, &w, &h) || w < 1 || h < 1) return -1;
   int nb = (h + band_h - 1) / band_h;

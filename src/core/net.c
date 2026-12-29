@@ -900,9 +900,11 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   // (or a form's fields: "...#lv-form:a=b&c=d")
   const char *const json = strstr(url, "#lv-json:"), *const with = json ? json : strstr(url, "#lv-form:"), *const part = with ? NULL : strstr(url, "#lv-part:");
   if (part) {
-    char at[1200], much[24];
+    char at[1200], much[48];
+    const char *from = strchr(part, '@'); // ("#lv-part:160@320": 160 bytes from the 320th on)
+    const long long skip = from ? atoll(from + 1) : 0;
     snprintf(at, sizeof at, "%.*s", (int)(part - url), url);
-    snprintf(much, sizeof much, "0-%ld", atol(part + 9) - 1);
+    snprintf(much, sizeof much, "%lld-%lld", skip, skip + atol(part + 9) - 1);
     curl_easy_setopt(c, CURLOPT_URL, at);
     if (!s->total && !s->flow && !s->from) curl_easy_setopt(c, CURLOPT_RANGE, much);
   } else if (with) {
@@ -918,8 +920,12 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   if (!rq && a->hl) curl_easy_setopt(c, CURLOPT_HTTPHEADER, a->hl);
   curl_easy_setopt(c, CURLOPT_USERAGENT, UA);
   curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // (cookies kept, in memory: a video page's for its file)
-  // (ThatPervert's pictures, too, are only handed over to who says that's where they come from)
-  if (!(h && h->referer[0]) && strstr(url, ".thatpervert.com/")) curl_easy_setopt(c, CURLOPT_REFERER, "https://thatpervert.com/");
+  // (ThatPervert's pictures, too, are only handed over to who says that's where they come from; Gelbooru's, Pixiv's and TOONTOP's as well)
+  if (!(h && h->referer[0])) {
+    static const char *const FROM[][2] = {{".thatpervert.com/", "https://thatpervert.com/"}, {"//img", "https://gelbooru.com/"}, {"//i.pximg.net/", "https://www.pixiv.net/"}, {"//www.pixiv.net/", "https://www.pixiv.net/"},
+                                         {".toontop.io/", "https://toontop.io/"}, {".ttfiles.site/", "https://toontop.io/"}};
+    for (int k = 0; k < 6; k++) if (strstr(url, FROM[k][0]) && (k != 1 || strstr(url, ".gelbooru.com/"))) { curl_easy_setopt(c, CURLOPT_REFERER, FROM[k][1]); break; }
+  }
   if (h && h->referer[0]) curl_easy_setopt(c, CURLOPT_REFERER, h->referer); // (a video's file: the page it's on, as a browser says; some sites send a stub without it)
   curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(c, CURLOPT_MAXREDIRS, 5L);
@@ -928,7 +934,7 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   // comes plain, as Vita3K's zlib needs. Not a video played as it comes: it's compressed already, the
   // player needs the file's own bytes and sizes, and a download picked up part way asks for a range
   // of those)
-  if (!no_compress && !s->total && !s->flow) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip");
+  if (!no_compress && !part && !s->total && !s->flow) curl_easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "gzip"); // (nor a part: of the bytes as they are)
   if (s->flow || s->from > 0) { // (a part of a file; take() sees to what comes. A flow's first too, as browsers ask for a video: it says whether the site sends parts)
     char part[64];
     int n = snprintf(part, sizeof part, "%lld-", (long long)s->from);
