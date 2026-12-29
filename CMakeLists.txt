@@ -97,7 +97,7 @@ if(LV_TESTKIT)
     target_compile_options(${PROJECT_NAME} PRIVATE -g1 -fsanitize=alignment,bounds,null,integer-divide-by-zero,vla-bound -fsanitize-recover=all)
     foreach(call sceGxmMapMemory sceGxmUnmapMemory sceGxmSetFragmentTexture sceGxmSetVertexStream sceGxmFinish sceGxmDisplayQueueAddEntry
             sceGxmTextureInitLinear sceGxmTextureInitLinearStrided sceGxmTextureInitSwizzled sceKernelAllocMemBlock sceKernelFreeMemBlock
-            malloc calloc realloc memalign free pthread_create)
+            malloc calloc realloc memalign free)
       target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--wrap=${call}")
     endforeach()
   endif()

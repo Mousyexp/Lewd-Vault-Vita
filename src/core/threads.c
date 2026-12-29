@@ -24,6 +24,12 @@ void lv_threads_decode(int on) {
 }
 
 int __real_pthread_create(pthread_t *t, const pthread_attr_t *at, void *(*f)(void *), void *arg);
+#ifdef LV_STRICT // (the strict kit looks at how much of its stack each one uses: strict.c)
+int lv_strict_create(pthread_t *t, const pthread_attr_t *at, void *(*f)(void *), void *arg);
+#define CREATE lv_strict_create
+#else
+#define CREATE __real_pthread_create
+#endif
 
 // ---- no frame waits long for a job ----
 // A job that's put off its core while it holds a lock (the heap's own, the vault's) keeps it until it gets a core again, and
@@ -94,7 +100,7 @@ int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *at, void *(*f)(voi
   *s = (Start){f, arg, decode_from > 0 && decode_from == me ? 1 : last_from > 0 && last_from == me ? 2 : 0};
   pthread_attr_t own;
   if (!at) { pthread_attr_init(&own); pthread_attr_setstacksize(&own, 256 * 1024); }
-  int r = __real_pthread_create(t, at ? at : &own, start, s);
+  int r = CREATE(t, at ? at : &own, start, s);
   if (!at) pthread_attr_destroy(&own);
   if (r != 0) free(s);
   return r;

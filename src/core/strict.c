@@ -278,7 +278,7 @@ PLAIN static void *begun(void *u) {
   return r;
 }
 extern int __real_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*what)(void *), void *arg);
-PLAIN int __wrap_pthread_create(pthread_t *t, const pthread_attr_t *a, void *(*what)(void *), void *arg) {
+PLAIN int lv_strict_create(pthread_t *t, const pthread_attr_t *a, void *(*what)(void *), void *arg) { // (threads.c's: every thread goes through there already)
   Begin *b = __real_malloc(sizeof *b);
   if (!b) return __real_pthread_create(t, a, what, arg);
   *b = (Begin){what, arg};
