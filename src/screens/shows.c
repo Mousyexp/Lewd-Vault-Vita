@@ -1,11 +1,13 @@
 // The shows of the Episodes page (core/shows.c): hentaidb.xyz's whole catalogue, fetched once a week and kept in
 // ux0:data/LWDV00001/shows_db.tsv; and what AniList, or HentaiMama, says of the ones that are looked at (a wide banner,
-// a score, the story), asked for on this thread, several in one question, and kept in shows.tsv. A wide picture or a cover
-// they lack comes from hstream.moe, HentaiOcean, HentaiWorld, HentaiPlay or HentaiMama (a thread of its own, show_pics.tsv). None of it is kept for an
+// a score, the story), asked for on this thread, several in one question, and kept in shows2.tsv. A wide picture or a cover
+// they lack comes from hstream.moe, HentaiOcean, HentaiWorld, HentaiPlay, HentaiMama, or, for the older ones above all, Hentai Moon or
+// HentaiSea (a thread of its own, show_pics.tsv). None of it is kept for an
 // Untraceable vault. Only a show's name is sent. Included in main.c, before episodes.c, whose page they're for.
 
 #define SHOWS_MAX 768 // (in one session; one's never let go of: the cards know them by their place here)
 #define SHOWS_KEEP 500 // (on the card, the last ones)
+#define SHOWS_FILE DATA "/shows2.tsv"
 // (state: 0 to ask for, 1 asked, 2 known (s.id 0: nobody has it), 3 couldn't be asked. p: its pictures from elsewhere;
 //  pst: 0 to be looked for, 1 it isn't there by this name, its others are waited for, 2 known; want: when its pictures were
 //  first wanted, 0 they weren't. pick: whose wide picture it has, 1 AniList's, 2 another's; bad: those that couldn't be had)
@@ -71,6 +73,12 @@ static const char *show_banner(int i, int wide) {
   if (p && p->wide[0] && !(s->bad & 2) && (!p->ww || p->ww >= wide)) { s->pick = 2; return p->wide; }
   return b;
 }
+// The one that was drawn to be a banner (AniList's, or what it goes on from), for the carousel: a still of an episode, as large, isn't one
+static const char *show_proper(int i) {
+  const LvShow *a = show_never(i) ? NULL : show_at(i);
+  return a && a->banner[0] && !(shows[i]->bad & 1) ? a->banner : NULL;
+}
+static int show_proper_told(int i) { return i >= 0 && i < nshows && (show_never(i) || flag_get(shows[i]->state) >= 2); } // (whether it has one is known, or can't be asked for just now)
 // (that picture couldn't be had: the next one's then. 1: it was this show's)
 static int show_banner_bad(int i, const char *url) {
   if (i < 0 || i >= nshows) return 0;
@@ -95,7 +103,8 @@ static void shows_changed(void) { pthread_mutex_lock(&shmx); shows_news(); pthre
 
 static int show_today(void) { return (int)(time(NULL) / 86400); }
 static void shows_load(void) {
-  char *t = no_traces ? NULL : file_text(DATA "/shows.tsv");
+  char *t = no_traces ? NULL : file_text(SHOWS_FILE);
+  sceIoRemove(DATA "/shows.tsv"); // (as it was before a show without a banner had that of what it goes on from: all of them are asked for anew)
   const int today = show_today();
   Lines l = {t, t};
   char ln[2200], key[96];
@@ -125,9 +134,9 @@ static void shows_save(void) {
     mf_printf(&f, "%s", ln);
   }
   pthread_mutex_unlock(&shmx);
-  file_save(DATA "/shows.tsv", &f);
+  file_save(SHOWS_FILE, &f);
 }
-// The pictures from elsewhere, a show a line (show_pics.tsv), for the shows of shows.tsv
+// The pictures from elsewhere, a show a line (show_pics.tsv), for the shows of shows2.tsv
 static void pics_load(void) {
   char *t = no_traces ? NULL : file_text(DATA "/show_pics.tsv");
   const int today = show_today();
@@ -162,7 +171,7 @@ static void pics_save(void) {
 // What each site has: hstream.moe's list of all its episodes, HentaiMama's of its shows, HentaiOcean's, HentaiWorld's and
 // HentaiPlay's of their episodes, made small and kept (shows_hs.tsv and so on: its day in the first line), fetched anew after
 // a week, HentaiOcean's (7 kB, and the newest are in it) each day. Nothing's sent for them but the page's address
-enum { PL_HSTREAM, PL_HMAMA, PL_OCEAN, PL_WORLD, PL_PLAY, PL_N };
+enum { PL_HSTREAM, PL_HMAMA, PL_OCEAN, PL_WORLD, PL_PLAY, PL_N, PL_MOON = PL_N, PL_SEA, PL_ALL }; // (the last two have no list that is read: they're asked)
 static struct { char *text; int day, read; uint64_t off; } pic_list[PL_N]; // (off: it couldn't be had; not asked again until then)
 static char *pics_sitemap(LvHttp *h, int k) { // (made small; NULL: it couldn't be had)
   static const char *const URL[PL_N] = {LV_HSTREAM "/sitemap.xml", LV_HMAMA "/wp-sitemap-posts-tvshows-1.xml", LV_HOCEAN "/sitemap.xml", LV_HWORLD "/sitemap-videos.xml", LV_HPLAY "/sitemap_index.xml"};
@@ -213,6 +222,39 @@ static int pics_next(void) { // (shmx held: the one wanted last. One that isn't 
   if (screen != S_VIDEOS || cfg.noshows) return -1;
   for (int k = 0; k < nshows; k++) { const Show *s = shows[k]; if (s->want && (s->pst == 0 || (s->pst == 1 && s->state >= 2)) && (at < 0 || s->want > shows[at]->want)) at = k; }
   return at;
+}
+// (its wide picture's address is known: looked at here, for how large it is only it says. 0: it's none, or can't be had just now (*ok))
+static int pics_look(LvHttp *h, LvShowPics *p, int *ok) {
+  uint8_t *b = NULL; size_t n = 0; const char *err = NULL;
+  int w = 0, hi = 0;
+  const int st = lv_http_get(h, p->wide, &b, &n, 1u << 20, NULL, NULL, &err);
+  const int is = st == 200 && b && pic_size(b, n, &w, &hi) && w >= 320 && w * 10 > hi * 12;
+  if (is) { p->ww = (short)(w < 30000 ? w : 30000); pv_cache_put(p->wide, b, n); } else { p->wide[0] = 0; *ok &= st >= 200 && st < 500; }
+  free(b);
+  return is;
+}
+// Nobody's list has it, as with most from before 2012: the two video sites that have those are asked for it, and a still of its first
+// episode there is taken. (December 2026: 343 of 833 shows had no wide picture; of 60 of those Hentai Moon had 43, HentaiSea 4 more)
+static int pics_video(LvHttp *h, const char *site, const char *key, const char *alt, LvShowPics *p, int *ok) {
+  const LvSite *s = NULL;
+  for (int k = 0; k < LV_NSITES && !s; k++) if (!strcmp(LV_SITES[k].name, site)) s = &LV_SITES[k];
+  char words[200], u[1200];
+  for (int w = 0; s && w < 2 && worker_run && !p->wide[0] && lv_show_search(key, alt, w, words, sizeof words); w++) {
+    uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
+    lv_booru_url(s, words, LV_R_ALL, LV_SORT_LATEST, 1, u, sizeof u);
+    const int st = lv_http_get(h, u, &b, &bn, 1u << 20, NULL, NULL, &err);
+    int n = 0, m = 0;
+    LvPost *l = st == 200 && b ? lv_booru_parse(s, (const char *)b, bn, LV_R_ALL, &n) : NULL;
+    int *ep = n > 0 ? calloc((size_t)n, sizeof *ep) : NULL;
+    if (ep) { m = lv_show_episodes(key, alt, l, n, ep); n = m; }
+    if (m > 0) snprintf(p->wide, sizeof p->wide, "%s", l[0].mid ? l[0].mid : l[0].preview ? l[0].preview : "");
+    free(ep); free(b);
+    lv_posts_free(l, n);
+    *ok &= st == 200 || st == 404;
+    if (p->wide[0]) pics_look(h, p, ok);
+    sceKernelDelayThread(300 * 1000); // (gently)
+  }
+  return p->wide[0] != 0;
 }
 static int pics_first(unsigned eps) { int e = 1; while (eps && e < 32 && !(eps >> (e - 1) & 1)) e++; return e; } // (the lowest of those there are)
 static void *pics_main(void *arg) {
@@ -276,20 +318,16 @@ static void *pics_main(void *arg) {
         if (lv_pics_find(pic_list[PL_HMAMA].text, slug, key, alt, nm, sizeof nm, &e)) {
           lv_pics_url(LV_PIC_PAGE, nm, 0, u, sizeof u);
           asked = 1; by = PL_HMAMA;
-          int st = lv_http_get(h, u, &b, &bn, 1u << 20, NULL, NULL, &err);
+          const int st = lv_http_get(h, u, &b, &bn, 1u << 20, NULL, NULL, &err);
           if (st == 200 && b) lv_pics_hmama((const char *)b, p.wide, sizeof p.wide, p.tall, sizeof p.tall);
           ok = st == 200 || st == 404;
-          free(b); b = NULL;
-          if (p.wide[0]) {
-            int w = 0, hi = 0;
-            st = lv_http_get(h, p.wide, &b, &bn, 1u << 20, NULL, NULL, &err);
-            if (st == 200 && b && pic_size(b, bn, &w, &hi) && w >= 320 && w * 10 > hi * 12) { p.ww = (short)(w < 30000 ? w : 30000); pv_cache_put(p.wide, b, bn); } else { p.wide[0] = 0; ok &= st >= 200 && st < 500; }
-            free(b);
-          }
+          free(b);
+          if (p.wide[0]) pics_look(h, &p, &ok);
         }
+        for (int l = PL_MOON; l <= PL_SEA && !p.wide[0]; l++) { asked = 1; if (pics_video(h, l == PL_MOON ? "Hentai Moon" : "HentaiSea", key, alt, &p, &ok)) by = l; }
       }
     }
-    static const char *const BY[PL_N] = {"by hstream", "by HentaiMama", "by HentaiOcean", "by HentaiWorld", "by HentaiPlay"};
+    static const char *const BY[PL_ALL] = {"by hstream", "by HentaiMama", "by HentaiOcean", "by HentaiWorld", "by HentaiPlay", "by Hentai Moon", "by HentaiSea"};
     LOG("shows: \"%s\": pictures %s%s%s\n", key, by >= 0 ? BY[by] : "nowhere else", p.tall[0] ? ", a cover" : "", ok ? "" : " (couldn't be asked)");
     pthread_mutex_lock(&shmx);
     if (ok || ++s->ptries >= 3) { s->p = p; s->pday = ok && pic_list[PL_HSTREAM].text && (p.name[0] || p.wide[0] || (pic_list[PL_HMAMA].text && pic_list[PL_OCEAN].text) || has) ? show_today() : 0; fresh_n += s->pday > 0; flag_set(s->pst, 2); shows_news(); }
@@ -436,7 +474,7 @@ static void *shows_main(void *arg) {
     memset(got, 0, sizeof got);
     uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
     if (sceKernelGetProcessTimeWide() >= ani_after) {
-      char ask[2048];
+      char ask[2560];
       const LvReq rq = {.method = "POST", .headers = HEAD, .body = ask, .body_len = lv_anilist_ask(ask, sizeof ask, kp, n)};
       const int st = rq.body_len ? lv_http_req(h, LV_ANILIST, &rq, &b, &bn, 1u << 20, NULL, &err) : -1;
       const int ok = st == 200 && b && !lv_anilist_read((const char *)b, bn, kp, n, got);

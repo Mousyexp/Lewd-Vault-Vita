@@ -177,8 +177,11 @@ static int tag_place(TagNames *t, const char *name) {
   return t->n++;
 }
 // Whether a page is a comic's own on a publisher's site whose pages name a wide picture (og:image), the best first; -1: it isn't
+// (Lezhin's and Bomtoon's own hide it from those who aren't signed in; their editions in other countries name it, 720x330. The
+//  smaller pages of those first: 25 KB, against 90 and 170)
 int lv_comic_page(const char *url) {
-  static const char *const P[] = {"toptoon.com/comic/ep_list/", "toomics.com/", "bomtoon.com/comic/ep_list/"};
+  static const char *const P[] = {"toptoon.com/comic/ep_list/", "lezhinfr.com/detail/", "lezhinde.com/detail/", "delitoonb.de/detail/", "delitoon.de/detail/", "delitoon.com/detail/", "lezhinx.com/detail/", "lezhinth.com/detail/",
+    "bomtoon.tw/detail/", "lezhin.es/detail/", "toomics.com/", "bomtoon.com/comic/ep_list/", "comic-days.com/episode/", "ynjn.jp/title/", "magazine.yanmaga.jp/c/", "ganganonline.com/title/", "ganma.jp/", "wecomics.in.th/comics/"};
   if (strncmp(url, "https://", 8)) return -1;
   url += 8;
   if (!strncmp(url, "www.", 4)) url += 4;
@@ -193,6 +196,9 @@ int lv_wide_of(const char *html, char *out, size_t cap) {
   if (c[n] != '"' || n >= cap) return 0;
   memcpy(out, c, n); out[n] = 0;
   lv_unent(out);
+  // (the site's own sign, for all it doesn't show a picture of)
+  static const char *const SIGN[] = {"/common/", "/logo", "logo_", "splash.", "sns-share", "sns_share", "default-share", "/main_link_img"};
+  for (size_t k = 0; k < sizeof SIGN / sizeof *SIGN; k++) if (strstr(out, SIGN[k])) return out[0] = 0;
   return 1;
 }
 // (one comic: a line, or none if it's never to be shown. 1: it's there)
@@ -255,7 +261,7 @@ static int pack_one(const Json *j, int m, int asked, Txt *o, TagNames *names) {
   if (c >= 0 && j->t[c].type == J_OBJ) lv_text_url(poster, sizeof poster, str_or(j, c, "extraLarge", s, sizeof s));
   lv_text_url(banner, sizeof banner, str_or(j, m, "bannerImage", s, sizeof s));
   const int ln = banner[0] ? -1 : json_get(j, m, "externalLinks"); // (none: its publisher's own page has a wide one)
-  int far = 9;
+  int far = 99;
   if (ln >= 0 && j->t[ln].type == J_ARR) for (int x = json_at(j, ln, 0); x >= 0; x = json_next(j, ln, x)) {
     if (j->t[x].type != J_OBJ) continue;
     str_or(j, x, "url", s, sizeof s);

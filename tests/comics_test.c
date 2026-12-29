@@ -199,6 +199,10 @@ static void answers(void) {
     lv_comics_free(&k);
     char u[64];
     CHECK(lv_wide_of("<meta name=\"a\"><meta property=\"og:image\" content=\"https://img.example/w.jpg?a=1&amp;b=2\" /><meta property=\"og:image:width\" content=\"750\">", u, sizeof u) && !strcmp(u, "https://img.example/w.jpg?a=1&b=2"), "%s", u);
+    // (a site's own sign isn't a comic's picture; and whose pages have one, the smaller pages first)
+    CHECK(!lv_wide_of("<meta property=\"og:image\" content=\"https://image.example/BOM/images/common/meta-image.jpg\">", u, sizeof u) && !lv_wide_of("<meta property=\"og:image\" content=\"https://cdn.example/img/jaymee-sns-share.jpg\">", u, sizeof u) && !u[0], "%s", u);
+    CHECK(lv_comic_page("https://www.lezhinfr.com/detail/bt_1") > 0 && lv_comic_page("https://www.lezhinfr.com/detail/bt_1") < lv_comic_page("https://www.bomtoon.tw/detail/murmur") && lv_comic_page("https://toptoon.com/comic/ep_list/x") == 0 &&
+          lv_comic_page("https://www.lezhinus.com/en/comic/murmur") < 0 && lv_comic_page("https://www.bomtoon.com/detail/murmur") < 0 && lv_comic_page("https://www.lezhin.es/detail/") < 0, "whose pages");
     CHECK(!lv_wide_of("<meta property=\"og:image\" content=\"/w.jpg\">", u, sizeof u) && !lv_wide_of("<meta property=\"og:image\" content=\"https://img.example/w.jpg", u, sizeof u) && !lv_wide_of("", u, sizeof u) && !lv_wide_of(NULL, u, sizeof u) && !lv_wide_of("<meta property=\"og:image\" content=\"https://img.example/w.jpg\">", u, 12) && !u[0], "%s", u);
   }
   CHECK(!lv_comics_pack("{\"errors\":[{\"message\":\"no\"}],\"data\":null}", 44, q, 2, &count), "an error");

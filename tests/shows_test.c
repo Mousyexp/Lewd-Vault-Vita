@@ -116,6 +116,16 @@ int main(void) {
   const size_t n = lv_anilist_ask(q, sizeof q, k, 3);
   CHECK(n == strlen(q) && strstr(q, "a2:Page") && strstr(q, "\"s1\":\"misty pier\"") && strstr(q, "isAdult:true"), "%s", q);
   CHECK(!lv_anilist_ask(q, 200, k, 3), "asked with no room");
+  { // (one without a banner has that of what it goes on from, the nearest kin first; a stranger's, or one of its own, isn't looked at)
+#define KIN(t, b) "{\"relationType\":\"" t "\",\"node\":{\"bannerImage\":" b "}}"
+#define ONE(own, kin) "{\"data\":{\"a0\":{\"media\":[{\"id\":5,\"title\":{\"romaji\":\"Amber Lake 2\",\"english\":null},\"synonyms\":[],\"genres\":[],\"coverImage\":{\"large\":\"https://img.example/2.jpg\"},\"bannerImage\":" own ",\"relations\":{\"edges\":[" kin "]}}]}}}"
+    static const struct { const char *t, *want; } B[] = {
+      {ONE("null", KIN("SOURCE", "\"https://img.example/s.jpg\"") "," KIN("PREQUEL", "null") "," KIN("SEQUEL", "\"https://img.example/q.jpg\"")), "https://img.example/q.jpg"},
+      {ONE("null", KIN("CHARACTER", "\"https://img.example/c.jpg\"") "," KIN("OTHER", "\"https://img.example/o.jpg\"")), ""},
+      {ONE("\"https://img.example/own.jpg\"", KIN("PREQUEL", "\"https://img.example/p.jpg\"")), "https://img.example/own.jpg"}, {ONE("null", "7,null"), ""}};
+    const char *const kk[1] = {"amber lake 2"}; LvShow o;
+    for (size_t i = 0; i < sizeof B / sizeof *B; i++) CHECK(!lv_anilist_read(B[i].t, strlen(B[i].t), kk, 1, &o) && o.id == 5 && !strcmp(o.banner, B[i].want), "%zu: \"%s\"", i, o.banner);
+  }
   { const char *odd[1] = {"a\"b\\c\n"}; CHECK(lv_anilist_ask(q, sizeof q, odd, 1) && strstr(q, "\"s0\":\"abc\"}}"), "%s", q); }
 
   LvShow s[3];

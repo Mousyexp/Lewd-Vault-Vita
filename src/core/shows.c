@@ -285,7 +285,7 @@ size_t lv_anilist_ask(char *out, size_t cap, const char *const *keys, int n) {
   for (int k = 0; k < n; k++) ADD("%s$s%d:String", k ? "," : "", k);
   ADD("){");
   for (int k = 0; k < n; k++) ADD("a%d:Page(perPage:6){media(search:$s%d,type:ANIME,isAdult:true){...f}}", k, k);
-  ADD("}fragment f on Media{id title{romaji english}synonyms episodes averageScore startDate{year}genres tags{name}description(asHtml:false)coverImage{extraLarge large}bannerImage}\",\"variables\":{");
+  ADD("}fragment f on Media{id title{romaji english}synonyms episodes averageScore startDate{year}genres tags{name}description(asHtml:false)coverImage{extraLarge large}bannerImage relations{edges{relationType(version:2)node{bannerImage}}}}\",\"variables\":{");
   for (int k = 0; k < n; k++) {
     ADD("%s\"s%d\":\"", k ? "," : "", k);
     for (const char *c = keys[k]; *c; c++) if ((unsigned char)*c >= 32 && *c != '"' && *c != '\\') ADD("%c", *c);
@@ -352,6 +352,20 @@ int lv_anilist_read(const char *text, size_t len, const char *const *keys, int n
     }
     if (c >= 0 && j.t[c].type == J_OBJ) { lv_text_url(o->poster, sizeof o->poster, json_gs(&j, c, "extraLarge", s, sizeof s)); if (!o->poster[0]) lv_text_url(o->poster, sizeof o->poster, json_gs(&j, c, "large", s, sizeof s)); }
     lv_text_url(o->banner, sizeof o->banner, json_gs(&j, it, "bannerImage", s, sizeof s));
+    // (none of its own: that of what it goes on from, or was made of. It's the same people in it)
+    const int rel = o->banner[0] ? -1 : json_get(&j, it, "relations"), eds = rel >= 0 && j.t[rel].type == J_OBJ ? json_get(&j, rel, "edges") : -1;
+    int far = 99;
+    if (eds >= 0 && j.t[eds].type == J_ARR) for (int x = json_at(&j, eds, 0); x >= 0; x = json_next(&j, eds, x)) {
+      static const char *const KIN[] = {"PREQUEL", "SEQUEL", "PARENT", "ALTERNATIVE", "SIDE_STORY", "SOURCE", "ADAPTATION"};
+      if (j.t[x].type != J_OBJ) continue;
+      json_gs(&j, x, "relationType", s, sizeof s);
+      int kin = 0; while (kin < 7 && strcmp(s, KIN[kin])) kin++;
+      const int nd = json_get(&j, x, "node");
+      if (kin >= 7 || kin >= far || nd < 0 || j.t[nd].type != J_OBJ) continue;
+      char u[sizeof o->banner];
+      lv_text_url(u, sizeof u, json_gs(&j, nd, "bannerImage", s, sizeof s));
+      if (u[0]) { strcpy(o->banner, u); far = kin; }
+    }
     o->episodes = (int)json_gn(&j, it, "episodes"); o->score = (int)json_gn(&j, it, "averageScore");
     if (d >= 0 && j.t[d].type == J_OBJ) o->year = (int)json_gn(&j, d, "year");
     int ng = 0;

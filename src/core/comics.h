@@ -31,8 +31,8 @@ char *lv_comics_books(int src, int code, const LvBook *b, int n, int more);
 void lv_comic_short(const char *title, char *out, size_t cap);
 int lv_comic_book_ok(const LvBook *b); // (0: never to be shown, or made by AI)
 // Its wide picture: AniList's banner; for one that has none, its publisher's own page with this after it (LvCatShow.banner):
-// the page names the picture (lv_wide_of; 0: it doesn't), 750x400 for most. (December 2026: of the 157 comics in the page's first rows
-// 63 had a banner; 62 more have this one, the newest above all)
+// the page names the picture (lv_wide_of; 0: it doesn't), 720x330 to 1200x600. (December 2026: of the 50 trending comics 28 have a
+// banner, and with these 43 a wide picture; of the 50 from Korea 27 and 46; of the 50 most popular 47 have the banner)
 #define LV_WIDE_OF "#wide"
 int lv_comic_page(const char *url);
 int lv_wide_of(const char *html, char *out, size_t cap);

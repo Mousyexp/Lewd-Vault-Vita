@@ -651,14 +651,14 @@ static int ep_cut(LvPixels *px, int size) {
 }
 // (darker where words are drawn on it, once and for all: at the left of an opened card, at the foot of one being
 //  watched; the banner runs out into the page at its left and its foot)
-static void ep_shade(LvPixels *px, int size) {
+static void ep_shade(LvPixels *px, int size, int own) { // (own: a wide picture as it came, not one made of a poster)
   const int w = px->w, h = px->h;
   if (size != EP_CARD && size != EP_CONT && size != EP_HERO && size != EP_TALL) return;
   for (int y = 0; y < h; y++) {
     uint8_t *d = px->rgba + (size_t)y * w * 4;
-    const float v = (y + 0.5f) / h, foot = size == EP_HERO ? 1 - cv_soft(cv_part(v, 0.45f, 0.93f)) : size == EP_CONT ? 1 - 0.8f * cv_soft(cv_part(v, 0.4f, 0.95f)) : size == EP_TALL ? 1 - 0.88f * cv_soft(cv_part(v, 0.42f, 0.84f)) : 1 - 0.35f * cv_part(v, 0.4f, 1), top = size == EP_HERO ? 0.55f + 0.45f * cv_part(v, 0, 0.3f) : 1;
+    const float v = (y + 0.5f) / h, foot = size == EP_HERO ? 1 - cv_soft(cv_part(v, 0.45f, 0.93f)) : size == EP_CONT ? 1 - 0.8f * cv_soft(cv_part(v, 0.4f, 0.95f)) : size == EP_TALL ? 1 - 0.88f * cv_soft(cv_part(v, 0.42f, 0.84f)) : own ? 1 - 0.9f * cv_soft(cv_part(v, 0.28f, 0.98f)) : 1 - 0.35f * cv_part(v, 0.4f, 1), top = size == EP_HERO ? 0.55f + 0.45f * cv_part(v, 0, 0.3f) : 1;
     for (int x = 0; x < w; x++, d += 4) {
-      const float u = (x + 0.5f) / w, side = size == EP_HERO ? 0.12f + 0.88f * cv_soft(cv_part(u, 0.12f, 0.72f)) : size == EP_CARD ? 0.26f + 0.74f * cv_soft(cv_part(u, 0.15f, 0.85f)) : 1, a = foot * side * top;
+      const float u = (x + 0.5f) / w, side = size == EP_HERO ? 0.12f + 0.88f * cv_soft(cv_part(u, 0.12f, 0.72f)) : size == EP_CARD ? own ? 0.62f + 0.38f * cv_soft(cv_part(u, 0, 0.6f)) : 0.26f + 0.74f * cv_soft(cv_part(u, 0.15f, 0.85f)) : 1, a = foot * side * top;
       if (size == EP_HERO) { d[0] = (uint8_t)cv_mix(8, d[0], a); d[1] = (uint8_t)cv_mix(6, d[1], a); d[2] = (uint8_t)cv_mix(10, d[2], a); } // (VB_BG)
       else for (int c = 0; c < 3; c++) d[c] = (uint8_t)(d[c] * a);
     }
@@ -666,7 +666,7 @@ static void ep_shade(LvPixels *px, int size) {
 }
 static void ep_here(PicAsk *a, LvPixels *px) {
   if (px->rgba && ((a->kind && !a->flat) || a->up) && !(a->kind == 2 && !a->up ? ep_cut : ep_made)(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
-  if (px->rgba) ep_shade(px, epics[a->a].size);
+  if (px->rgba) ep_shade(px, epics[a->a].size, (!a->kind || a->flat) && !a->up);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
   if (e->key == (unsigned)a->c && e->st == 4) {
@@ -865,8 +865,19 @@ static const LvShow *cat_info(int k) { // (a comic's own entry says it all)
 }
 static int cat_show(int k) { cat_info(k); return k >= 0 && k < cat_.n && cat_.show[k] > 1 ? cat_.show[k] - 2 : -1; } // (its place in shows[])
 static int cat_told(int k) { const int i = cat_show(k); return cfg.noshows || pics_on <= 0 || (i < 0 ? k >= 0 && k < cat_.n && cat_.show[k] == 1 : show_pics_told(i)); } // (whether hstream.moe has stills of it)
+// A picture that was drawn to be a banner, for the carousel; NULL: it has none, or not that anybody knows yet (cat_proper_told)
+static unsigned wide_bad[48]; static int nwide_bad; // (a comic's that couldn't be had, till the page is opened again)
+static const char *cat_proper(int k) {
+  if (!cp->comics) return show_proper(cat_show(k));
+  if (k < 0 || k >= cat_.n || !cat_.l[k].banner[0]) return NULL;
+  const unsigned key = vbh_hash(cat_.l[k].banner);
+  for (int i = 0; i < nwide_bad && i < COUNT(wide_bad); i++) if (wide_bad[i] == key) return NULL;
+  return cat_.l[k].banner;
+}
+static int cat_proper_told(int k) { return cp->comics || cfg.noshows || cat_.show[k] == 1 || (cat_.show[k] > 1 && show_proper_told(cat_.show[k] - 2)); }
 static const char *cat_banner(int k, int size) { // (its wide picture, one that's large enough for this)
   if (cp->comics) return k >= 0 && k < cat_.n && cat_.l[k].banner[0] ? cat_.l[k].banner : NULL;
+  if (size == EP_HERO) { const char *b = cat_proper(k); if (b) return b; }
   return show_banner(cat_show(k), size == EP_HERO ? 900 : 300);
 }
 static int cat_settled(int k) { return cp->comics || cfg.noshows || cat_.show[k] == 1 || (cat_.show[k] > 1 && show_told(cat_.show[k] - 2)); } // (whether it has a banner is known, or won't be)
@@ -1161,12 +1172,12 @@ static int sec_list(int code, int *o, int most) { // (its shows, in its order)
   return n;
 }
 static int sec_off(int k) { return cat_.n && cat_.sec[k] >= 0 && cat_.hid[cat_.sec[k]]; } // (hidden)
-static void feat_put(int s, int wide) { // (one more for the banner. wide: only if it has a wide picture of its own)
-  if (nep_feat >= FEATS || !cat_.l[s].poster[0] || (wide && !cat_banner(s, EP_HERO)) || cat_out(s)) return;
+static void feat_put(int s, int wide) { // (one more for the banner. wide: only if it has one that was drawn to be that)
+  if (nep_feat >= FEATS || !cat_.l[s].poster[0] || cat_out(s) || (wide && !cat_proper(s))) return;
   for (int k = 0; k < nep_feat; k++) if (ep_feat[k] == s) return;
   ep_feat[nep_feat++] = s;
 }
-// For the banner: those with a wide picture of their own, out of these, in this order. What isn't known yet of a dozen of
+// For the banner: those with a proper one of their own, no still of an episode and no poster, out of these, in this order. What isn't known yet of a dozen of
 // them is asked for; the page is made again as that comes, till there are enough
 static int ep_feat_more, ep_feat_due; // (some of them aren't known yet; more's known since)
 static void feat_from(int (*nth)(int k), int n) {
@@ -1176,7 +1187,7 @@ static void feat_from(int (*nth)(int k), int n) {
     const int s = nth(k);
     if (s < 0 || !cat_.l[s].poster[0] || cat_out(s)) continue;
     feat_put(s, 1);
-    if (!cat_settled(s)) waits++;
+    if (!cat_proper_told(s)) waits++;
   }
   ep_feat_more = waits > 0 && nep_feat < FEATS;
 }
@@ -1271,17 +1282,23 @@ static void ep_build_feats(void) {
   // the banner's: the newest and, another few each day, some of the most popular; elsewhere the section's first
   const int cur = ep_hero < nep_feat ? ep_feat[ep_hero] : -1;
   nep_feat = 0;
-  if (!ep_has_rows()) { feat_from(feat_sec, 60); if (!nep_feat) for (int k = 0; k < nep_grid && nep_feat < FEATS; k++) feat_put(ep_grid[k], 0); }
+  if (!ep_has_rows()) { // (none of this section's: others that have one)
+    feat_from(feat_sec, nep_grid);
+    if (!nep_feat && !ep_feat_more) { if (cp->comics) for (int k = 0; k < cat_.n && nep_feat < FEATS; k++) feat_put(k, 1); else feat_from(feat_home, 170); }
+  }
   else if (!cp->comics) feat_from(feat_home, 170);
-  if (cp->comics && ep_has_rows()) { // (the trending and the popular ones, those with a wide picture first; elsewhere the first of each row, then the second)
+  if (cp->comics && ep_has_rows()) { // (the trending and the popular ones with a banner, then the other rows'; elsewhere the first of each row, then the second)
     const int home = ep_sec == SEC_HOME;
-    for (int pass = 1; pass >= 0 && (pass || nep_feat < 2); pass--) for (int k = 0; k < ER_SHOW * ER_MAX && nep_feat < FEATS; k++) {
+    for (int pass = home ? 0 : 1; pass < 2; pass++) for (int k = 0; k < ER_SHOW * ER_MAX && nep_feat < FEATS; k++) {
       const ERow *r = &ep_rows[home ? k / ER_SHOW : k % ER_MAX];
       const int i = home ? k % ER_SHOW : k / ER_MAX;
-      if (r - ep_rows < nep_rows && i < r->n && (home ? r->code == SEC_TREND || r->code == SEC_POP : r->code != SEC_HOME)) feat_put(r->l[i], pass);
+      if (r - ep_rows < nep_rows && i < r->n && (pass ? r->code != SEC_HOME : r->code == SEC_TREND || r->code == SEC_POP)) feat_put(r->l[i], 1);
     }
+    for (int k = 0; k < cat_.n && nep_feat < 2; k++) feat_put(k, 1); // (any there is)
   }
-  if (!nep_feat && !cp->comics) {
+  if (cp->comics) for (int k = 0; k < nep_grid && !nep_feat; k++) feat_put(ep_grid[k], 0);
+  for (int r = 0; r < nep_rows && cp->comics && !nep_feat; r++) for (int i = 0; i < ep_rows[r].n && nep_feat < FEATS; i++) feat_put(ep_rows[r].l[i], 0); // (nobody has one, the sites' newest alone being here: their covers)
+  if (!nep_feat && !cp->comics && !ep_feat_more) { // (nothing to be had of any of them just now: posters)
     for (int k = 0; k < cat_.n && !nep_feat; k++) if (cat_.l[cat_new[k]].poster[0] && !cat_out(cat_new[k])) ep_feat[nep_feat++] = cat_new[k];
     unsigned seed = (unsigned)show_today() * 2654435761u;
     for (int t = 0; t < 60 && nep_feat < FEATS; t++) {
@@ -1395,6 +1412,7 @@ static EPic *ep_wide(int k, const char *poster, int size, int ask) {
   EPic *w = b ? epic(b, size, 0, ask) : NULL;
   if (w && w->st == 3 && !cp->comics && show_banner_bad(cat_show(k), b)) { b = cat_banner(k, size); w = b ? epic(b, size, 0, ask) : NULL; } // (it can't be had: the next source's)
   if (w && w->st == 2) return w;
+  if (w && w->st == 3 && cp->comics && size == EP_HERO && online_now() && nwide_bad < COUNT(wide_bad) && cat_proper(k)) { wide_bad[nwide_bad++] = vbh_hash(b); ep_stale = 1; } // (another one for the carousel)
   if (cp->comics && size != EP_HERO) { // (a comic's: cut out of its cover where it has none, till then where it's long in coming)
     EPic *c = !w || w->st == 3 || (w->since && now_at() - w->since > 30) ? ep_cut_of(k, poster, size, ask) : NULL;
     return c && (c->st == 2 || !w || w->st == 3) ? c : w ? w : c;
@@ -2513,7 +2531,12 @@ static void hero_picture(int k, float x, float y, float a, int ask) {
 static void ep_draw_hero(float at) { // (it goes away with the page, its picture a little slower)
   if (at > 420) return;
   const float py = -floorf(at * 0.6f), gone = cv_01(at / 380);
-  if (!nep_feat) return;
+  if (!nep_feat) { // (which of them have a banner is being asked)
+    if (!ep_feat_more || cp->comics) return;
+    GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
+    skeleton(28, 92, 400, 36, 9); skeleton(28, 144, 230, 15, 7); skeleton(28, 200, 118, 48, 13);
+    return;
+  }
   const int k = ep_feat[ep_hero];
   const LvCatShow *s = &cat_.l[k];
   const float u = run(ep_hero_at, 26), e = cv_out3(u);
@@ -2830,7 +2853,7 @@ static void draw_cat_page(void) {
   PN0();
   es_look();
   if (page_behind && !cp->comics) sq_behind();
-  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) cm_begin(); else shows_wake(1); np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else shows_wake(1); np_start(&ep_pics); ep_go.v = ep_vy = 0; }
   if (!cp->comics) { shows_start(); shows_wake(0); }
   PN("page: threads");
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
