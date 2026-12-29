@@ -1,5 +1,6 @@
 // The shows behind an episode site's videos: names, which of the databases' answers are taken for the same
 // show, and answers that are cut short or no answer at all.
+#include "../src/core/names.h"
 #include "../src/core/shows.h"
 #include <stdio.h>
 #include <stdlib.h>
