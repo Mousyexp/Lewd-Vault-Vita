@@ -26,13 +26,13 @@ so order matters there.
 
 ## Checking your work
 
-- `sh tests/run.sh`: the vault core against the golden vaults, the site readers, the JAV films' (`tests/jav_test.c`: a new source must pass its word filter too), subtitles (`tests/subs_test.c`), where shows' logos are (`tests/logos_test.c`, `tests/tmdb_test.c`), the Debrid services (`tests/debrid_test.c`), fuzzing, the GIF
+- `sh tests/run.sh`: the vault core against the golden vaults, the site readers, the JAV films' (`tests/jav_test.c`: a new source must pass its word filter too), subtitles (`tests/subs_test.c`), where shows' logos are (`tests/logos_test.c`, `tests/tmdb_test.c`), the Debrid services (`tests/debrid_test.c`), from one Vita to another (`tests/near_test.c`), fuzzing, the GIF
   and picture decoders and the loading of a comic's pages (both need libpng, libjpeg-turbo and libwebp's headers), logos and lettered names (`tests/letter_test.c`; FreeType too), what the
   interface moves by, the fingers on the screen, what the Wi-Fi check goes by, the app's condition variables, the jobs and threads begun aside (`tests/aside_test.c`) and those that mustn't hold up the drawing (`tests/threads_test.c`), the list of open files (`tests/files_test.c`), the memory card's upkeep, the Library's kept cards and those decoded ahead
   (`tests/shelf_test.c`, `tests/ahead_test.c`), the memory small pictures are cut from (`tests/pieces_test.c`), the large textures kept from page to page (`tests/bigs_test.c`), the vault and the syncs with
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
-  (`tests/buffer_test.c`), videos that come in pieces (`tests/hls_test.c`, `tests/remux_test.c`), how a video's pictures are made
+  (`tests/buffer_test.c`), videos that come in pieces (`tests/hls_test.c`, `tests/remux_test.c`), a picture out of a far video (`tests/shot_test.c`), how a video's pictures are made
   smaller (`tests/less_test.c`), sound at twice the speed (`tests/stretch_test.c`), moving WebPs (`tests/webpanim_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
   (`tests/fold_test.c`), the downloads, and the first bytes for the Browser's cards, against

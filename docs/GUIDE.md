@@ -78,7 +78,7 @@ chosen row and the edge tabs are glass, and Settings' rows slide in.
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
 | Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
 | A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ heart; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
-| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R the next or the one before (an episode: they only ask, and no swipe leaves it) |
+| A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× (its sound at twice the speed, as high as it was: `src/media/stretch.h`) / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R the next or the one before (an episode: they only ask, and no swipe leaves it) |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
 | Anywhere | | SELECT covers the screen with a lock screen: wallpaper, date, a big clock and widgets (again to come back); ○ in the Library, Browser and Settings goes round those three |
@@ -343,9 +343,9 @@ clip source opens as a grid, an episode source becomes the Episodes page's main 
 source's own list: that source's list).
 
 **Episodes.** What's on the page comes from **hentaidb.xyz**'s catalogue, not from a video site: a
-banner over the whole screen that scrolls away with the page, sections to choose from (Home, New, Popular,
+banner over the whole screen that scrolls away with the page (popular shows; none that isn't out yet), sections to choose from (Home, New, Popular,
 Favourites, then genres; L and R go through them), rows of upright posters, and **Continue watching** with
-how much is left. The chosen poster opens in place into a wide card with Play, Favourite and Offline on it; the
+how much is left. The chosen poster opens in place into a wide card with the show's logo or its lettered name on it; the
 others stay as they are. With a finger, the first tap opens a card, the second its show. A show's page has
 its poster, story and buttons at the left and its episodes at the right. Search looks through the names in the
 catalogue; one it hasn't got can be searched for on the main source. Hold a card still (or △ on it) for its quick
@@ -394,11 +394,19 @@ this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:dat
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
 
 **JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
-They have a section of their own, **JAV**, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
+They have a section of their own, **JAV**, beside Episodes and Comics as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
 search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
 Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
 what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
 wherever it stands among the episodes' sources. What was read is kept in `jav_db.tsv`, not in Untraceable.
+
+**What's new, and what isn't out:** the catalogue says when a show came into it (the number behind its poster's address) and how long each episode is. An episode under 200 seconds is a trailer
+(`lv_cat_soon` in `src/core/shows.c`): such a show isn't on the banner nor in New or Popular, and its page says **Not out yet, only a trailer**. A source whose video of an episode is under
+170 seconds (`LV_BRIEF`) comes after every other, says **Only a trailer**, and isn't kept as watched.
+
+**A picture for each episode:** many a site has one picture for all episodes of a show. That's noticed by what they look like (64 bits of each, `lv_look_of`; `sp_twins` in `src/screens/episodes.c`): such a source's
+pictures count for nothing, and others are asked. Where nobody has better, each episode in sight gets one out of its own video (`src/media/shot.c`): its header and the one keyframe at a third of it, 200 to 600 KB, one after
+the other, kept on the card like any other. Not from Debrid, not in Battery saver, and not where memory is short.
 
 **Subtitles** (`src/core/subs.c`, `src/screens/subs.c`): HStream has them as ASS and Hentaverse as WebVTT, a file beside the video. They're drawn over the picture, white with a dark edge; **CC** over the bar and
 Settings › Subtitles switch them. An episode saved for offline has them kept with it on this Vita (not in the vault, and not in Untraceable).
@@ -413,6 +421,8 @@ that one's key (typed there or sent from a phone, the Wi-Fi transfer page's code
 (`lv_torrent_wish` in `src/core/booru.c`): **What's taken first** (best for the Vita, quality then seeders or size, most seeders, largest, smallest), the **Qualities** left out, the **Largest file** an episode may be,
 the language its **Subtitles** are first wanted in, **uncensored** ones first or only, **HEVC, AV1 and 10-bit** last, never or as any other, **Only what's ready** (what the service would have to fetch isn't shown;
 a service that doesn't say beforehand is asked, and it's passed over and left out of the account again when it hasn't got it), and how long one that isn't ready is waited for. They're in `config.txt` (`debrid=`), and take effect as the window's shut.
+**While a torrent is being fetched** the player waits for it: over the episode's picture it says what the service is doing, how far it is and how fast (a bar that slides to and fro as long as that isn't known), and the
+video starts by itself the moment it's there (`debrid_wait`, `src/screens/web.c`). □ tries another source, ○ leaves; the service goes on fetching it, so it's ready the next time.
 The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
 a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.
 The keys are kept on this Vita's card only (`debrid_keys.txt`; the chosen one's also with the other sites' keys, its service before it: `tb:`, `rd:`, `ad:`, `pm:`, `dl:`). What's likely to play well comes first (720p, H.264), and what TorBox or Premiumize has
@@ -647,6 +657,20 @@ thread, the changes to the vault a few at a time between two frames (`src/screen
 `src/core/pcsync.c`). An answer that would have something missing (no memory, the card not reading) isn't
 given: the PC would take what isn't in it for deleted here. Videos without a length (sent from the PC) get it, and their size, from their file's
 header in the background (`src/core/mediainfo.c`), so Clips and Episodes tell them apart.
+
+## From Vita to Vita
+
+The Wi-Fi button in the Library's or the Browser's header → **Another Vita** (`src/screens/near.c`), on both: one on **Receive**, the other on **Send**, with what's to go: what was picked (also **Send them to
+another Vita…** in the sheet for what's picked), what the Library shows (a book on the shelf stands for all its pages), or all of it. The sender finds the others that wait by themselves, each with a number of four figures that's
+also on its own screen; choosing one asks there, and nothing goes before somebody has said yes on it.
+
+- **Over the Wi-Fi both are on**, the first choice: the one that takes has the transfer's server on, for this alone. **Vita to Vita, without Wi-Fi** is chosen by itself when there's none: the Vita's own window joins the two
+  (ad hoc). Bluetooth isn't used: a Vita has it for pads and headsets only, and it would take ten times as long.
+- **What goes along:** tags, levels, stars, categories, collections, where it's from, when it was added, and its small picture. Not hearts and views: they're each Vita's own.
+- **What's there already isn't sent** (the same name, added at the same moment). A file goes in pieces of 4 MB: when the connection breaks it's tried for a minute and a half and carried on where it was, also on another day.
+- Files go over the network as they are, as with the page: into an Untraceable vault they're encrypted there. An unfinished one is `incoming-*.part` in the app's folder until it's carried on, a week at most.
+
+How the two talk is in `src/core/near.c` (its test: `tests/near_test.c`). The way over Wi-Fi was tried between two emulators; ad hoc, which the emulator hasn't got, on no real Vita yet.
 
 ## The Wi-Fi check
 
@@ -1195,6 +1219,10 @@ than half a second notes where (the last marked step), on which screen and for h
 `ux0:data/LWDV00001/freezes.txt` (the last 30) and in the report, beside a table of the slowest steps
 by screen. The app itself has none of this.
 
+**The strict kit** (`-DLV_STRICT=ON` too, or `strict` ticked when the workflow's run by hand; `src/core/strict.c`): slower, and it writes down in `log.txt` (`strict: …`), once for each place, what an emulator lets pass and a Vita stops at:
+addresses that aren't aligned, null, or outside their array (the compiler's own checks); textures and corners in memory the GPU hasn't got, or that's taken from it while it may still draw; memory used after it was given back, never filled
+in, or written past its end; threads that have used half their stack. With `ux0:data/LWDV00001/strict.txt` holding `SECONDS ONE_IN LEAST` one in so many of the pieces of memory asked for, of so many bytes or more, isn't given, from that second on.
+
 Crashes: where the app is (the test, its step, the screen) is kept in `testkit_marker.txt` as it
 goes, and the previous run's log is kept as `log-prev.txt`. A run that ended without saying it was put
 away (the PS button) is a crash: at the next start a crash report is written (where it was, the
@@ -1238,6 +1266,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/hls.c`, `media/remux.c` | A video that comes in pieces as one long file; the same as an MP4 for the vault |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
+| `media/shot.c` | One picture out of a far video, and which pictures are the same |
 | `media/mark.c`, `media/letter.c` | A show's own logo made to fit a banner; a name lettered for one that has none (FreeType) |
 | `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
@@ -1277,6 +1306,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `screens/manga_ui.c`, `screens/favs.c` | Comics' covers, chapters and reader; Favourites |
 | `screens/pin.c`, `screens/privacy.c` | The PIN lock (and decoy PIN) and the stats page; the calculator disguise and touch lock |
 | `screens/clean.c`, `screens/dupes.c` | Clean up and the health check; duplicates |
+| `core/near.c`, `screens/near.c` | From Vita to Vita: the sender's calls; its window, finding, asking, receiving |
 | `screens/wifi.c`, `screens/wifi_sync.c`, `app/synced.c`, `screens/drive_ui.c`, `screens/livearea.c` | Wi-Fi transfer and the desktop app's sync; what a Drive sync brings put into the open vault, a few items a frame, and syncs that come by themselves; the Google Drive screen; the LiveArea's frames |
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |

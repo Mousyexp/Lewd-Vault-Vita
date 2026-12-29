@@ -33,6 +33,8 @@ build shows -D_GNU_SOURCE src/core/shows.c src/core/logos.c src/core/booru.c src
 # (a show's own logo: where one's to be had, and what the pages that have one name)
 build logos -D_GNU_SOURCE src/core/logos.c && "$out-logos"
 build tmdb -D_GNU_SOURCE src/core/booru.c src/core/json.c && "$out-tmdb"
+# (from one Vita to another, made up here: one that breaks off, answers late, is full or says no)
+build near -std=gnu11 -D_GNU_SOURCE src/core/near.c -lpthread && "$out-near"
 build subs src/core/subs.c && "$out-subs"
 build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
 build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/logos.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
