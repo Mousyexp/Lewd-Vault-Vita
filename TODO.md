@@ -91,15 +91,15 @@ Commits since `main`, oldest first:
 ### 2. Tests: `sh tests/run.sh` passes, all parts
 - [x] Played through in the emulator (offline): both ways an older version's sites can be numbered, the Library with its
       Continue rows, Episodes with a show's page, its menu and Play's window, the sources' lists with Debrid's row, the player.
+- [x] And of the last round, on made-up sites: the first set-up's JAV question, the JAV page, a film from Eporner and one from Debrid, subtitles and CC, the Featured comics, Settings' girl.
 - [ ] Not tried: a comic's page with real pages, anything with a real account.
 
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [ ] `.github/workflows/vita.yml` (all tests, both VPKs) on commit f766458: its tests and the app's VPK are done, the test kit's was still being built when this was written.
-      Only the guide and this list have changed since.
-- [ ] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit), by hand with that build: running. (The workflow itself couldn't on 2026-12-29: Vita3K's
-      "continuous" download answered 404. All of it passed with 904390a.)
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit f766458; only the guide and this list have changed since.
+- [x] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit) passes with that build when done by hand, step for step. The workflow itself
+      couldn't on 2026-12-29: it fails as it fetches Vita3K. Run it once that's back.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over
