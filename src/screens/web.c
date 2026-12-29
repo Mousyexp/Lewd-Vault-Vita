@@ -5201,7 +5201,7 @@ static void wv_save_pill_draw(float shown_, float in_) {
   circle(cx, cy, r, mix_col4(with_alpha(ACC, a), with_alpha(mix_col(SURF2, ACC, 0.25f), a * 220 / 255), done));
   gloss(cx, cy, r, RGBA(255, 255, 255, a / 3));
   const unsigned ink = with_alpha(mix_col(RGBA(20, 12, 16, 255), TEXT, done), a);
-  save_icon(key_of(23, 6, wv & 4095), cx, cy - 7, 0.92f, saved ? 2 : going, going ? saving_far(&posts[wv]) : -1, ink); // (its arrow falls into the tray while it comes, and turns into a tick)
+  save_icon(key_of(23, 6, (int)(addr_key(wres_key(&posts[wv])) & 4095)), cx, cy - 7, 0.92f, saved ? 2 : going, going ? saving_far(&posts[wv]) : -1, ink); // (its arrow falls into the tray while it comes, and turns into a tick)
   text_center(cx, cy + 22, ink, 13, saved ? "Saved" : "Save");
   if (busy < 0.99f && done < 0.99f) { GROUP(0, 0, 1, 0, 0, 1 - fmaxf(busy, done)); tri_badge(cx + r * 0.72f, cy - r * 0.72f, 12, a); } // (its button on the Vita)
 }

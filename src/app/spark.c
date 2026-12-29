@@ -4,7 +4,8 @@
 
 // How many of the screen's frames ago this one (key) went from one state to another; a long time, when it's just come into sight
 #define LONG_AGO 1e6f
-static float flipped(unsigned key, int state) {
+// (late: one that went on to more while a window was over it, half a minute ago at most, does so once it's back in sight: less than 0 till then)
+static float flipped_late(unsigned key, int state, int late) {
   static struct { unsigned key, seen, at; int state; } f[64];
   const unsigned h = (key * 2654435761u) >> 26;
   int at = -1, old = (int)h;
@@ -14,14 +15,18 @@ static float flipped(unsigned key, int state) {
     if (f[i].seen < f[old].seen) old = i;
   }
   if (at < 0) { at = old; f[at].seen = 0; }
-  if (!f[at].seen || drawn_no - f[at].seen > 2) { f[at].key = key; f[at].state = state; f[at].at = 0; }
+  if (!f[at].seen || drawn_no - f[at].seen > 2) {
+    const int more = late && f[at].seen && drawn_no - f[at].seen < 1800 && state > f[at].state;
+    f[at].key = key; f[at].state = state; f[at].at = more ? now_at() + 8 : 0;
+  }
   f[at].seen = drawn_no;
   if (f[at].state != state) { f[at].state = state; f[at].at = now_at(); }
   if (!f[at].at) return LONG_AGO;
-  const unsigned n = now_at() - f[at].at;
+  const int n = (int)(now_at() - f[at].at);
   if (n < 60) live(); else f[at].at = 0;
   return (float)n;
 }
+static float flipped(unsigned key, int state) { return flipped_late(key, state, 0); }
 // Up from nothing, a fifth past its size, and back: n frames in, of `of`
 static float popped(float n, float of) { const float u = n / of; return u >= 1 ? 1 : u <= 0 ? 0 : 1 - expf(-7 * u) * cosf(12 * u); }
 
@@ -86,7 +91,8 @@ static void plus_tick(float x, float y, float s, float u, unsigned c) {
 // ring round it (less than 0: not known); 2 here: the arrow's head opens into a tick. s: as icon_sc's
 static void save_icon(unsigned key, float x, float y, float s, int state, float far, unsigned ink) {
   static const float HEAD[8] = {-0.5f, -0.02f, 0, 0.46f, 0, 0.46f, 0.5f, -0.02f};
-  const float n = flipped(key, state), h = 12 * s, th = 1.05f * s;
+  const float n = flipped_late(key, state, 1), h = 12 * s, th = 1.05f * s;
+  if (n < 0) state = 0;
   const unsigned done = with_alpha((ink & 255) + (ink >> 8 & 255) + (ink >> 16 & 255) < 220 ? ink : mix_col(ACC, TEXT, 0.12f), (int)(ink >> 24)); // (dark, on a disc of the accent's: dark still)
   if (state == 2) {
     const float u = popped(n, 24), gone = 1 - cv_part(n, 0, 6);
