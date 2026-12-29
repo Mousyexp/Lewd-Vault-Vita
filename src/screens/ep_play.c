@@ -61,7 +61,7 @@ static void draw_ep_quick(void) {
   int asked = 0, told = 0, tries = 0, lost = 0, now_ = -1; // (lost: that didn't answer)
   for (int k = 0; k < srcs_n(sp.jav); k++) {
     const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
-    if (es_locked(id) || (!es_tab[id].on && a->st == FS_NOT && !sp.hunt && !sp.all)) continue;
+    if (es_locked(id) || (!srcs_on(sp.jav, id) && a->st == FS_NOT && !sp.hunt && !sp.all)) continue;
     tries++; told += a->st == FS_GOT || a->st == FS_FAILED; lost += a->st == FS_FAILED;
     if (a->st == FS_ASKED) { asked++; if (now_ < 0) now_ = id; }
   }
@@ -114,7 +114,7 @@ static void draw_ep_quick(void) {
   // ---- the sources, in the order they're asked ----
   const float ly = py + SQ_PH + 20;
   { int shown = 0; int l_[24];
-    for (int k = 0; k < srcs_n(sp.jav) && shown < COUNT(l_); k++) { const int id = srcs_at(sp.jav, k); if (!es_locked(id) && (es_tab[id].on || f->at[id].st != FS_NOT || sp.hunt || sp.all)) l_[shown++] = id; }
+    for (int k = 0; k < srcs_n(sp.jav) && shown < COUNT(l_); k++) { const int id = srcs_at(sp.jav, k); if (!es_locked(id) && (srcs_on(sp.jav, id) || f->at[id].st != FS_NOT || sp.hunt || sp.all)) l_[shown++] = id; }
     const float gap = fminf(54, (SQ_W - 48.0f) / (shown ? shown : 1)), s = fminf(36, gap - 6), x0 = W / 2 - gap * (shown - 1) / 2;
     for (int k = 0; k < shown; k++) {
       const int id = l_[k]; const FoundAt *a = &f->at[id];

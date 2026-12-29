@@ -95,7 +95,7 @@ static void bs_finish(void) {
   sfx(SFX_DONE);
   say("Browser set up");
 }
-enum { BS_H = 440, BS_FOLD = 56 };
+enum { BS_H = 464, BS_FOLD = 56 };
 static void bs_unfold(int which) { bs_unf[bs_step] = which; bs_unf_at = now_at(); bs_scroll = 0; sfx(which ? SFX_MORE : SFX_CLOSE); }
 static void bs_go(int step) {
   if (step < 0 || step >= BS_N || step == bs_step) return;
@@ -216,7 +216,7 @@ static void draw_browser_setup(void) {
       rrect_round(px0, jy, pw, BS_FOLD, 18, with_alpha(mix_col(SURF2, TEXT, 0.04f), 235));
       icon_sc("kind_camera_l", px0 + 30, jy + BS_FOLD / 2, 0.8f, mix_col(DIM, ACC, on_off(key_of(46, 60, 8), cfg.jav)));
       bold(px0 + 58, jy + 25, TEXT, 16, "JAV films too?", pw - 230);
-      text_fit(px0 + 58, jy + 43, DIM, 13, "Real films from Japan, with adults. Can be changed any time", pw - 220);
+      text_fit(px0 + 58, jy + 43, DIM, 13, "Real Japanese films with adults. Change it any time", pw - 220);
       yes_no(0, pxmax - 146, jy + (BS_FOLD - 38) / 2, 132, 38, cfg.jav);
       if (bs_up == 5 && !open && !touch_mode) focus_ring_round(px0, jy, pw, BS_FOLD, 18);
       if (!open && hit(px0, (int)jy, pw, BS_FOLD)) { jav_set(in.tap_x < pxmax - 150 ? !cfg.jav : in.tap_x >= pxmax - 80); sfx_toggle(cfg.jav); in.tap = 0; }

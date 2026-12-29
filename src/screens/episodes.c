@@ -182,6 +182,7 @@ static int srcs_at(int jav, int k) {
   const int id = es_id(ES_JAV);
   return id >= 0 ? id : (k = es_add(ES_JAV, 1)) >= 0 ? k : es_id("Debrid");
 }
+static int srcs_on(int jav, int id) { return es_tab[id].on || (jav && es_debrid(id)); } // (asked by itself. A film has two places only: Debrid's asked for it wherever it stands among the episodes' sources, once it has a key)
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
   int sum = 0;
@@ -1877,7 +1878,7 @@ static void sp_sort(void) {
   for (int id = 0; id < ES_MAX; id++) big[id] = (signed char)ef_big(&f->at[id]);
   for (int rank = LV_EP_GOOD; rank <= LV_EP_GONE; rank++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < srcs_n(sp.jav); k++) {
     const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
-    if (es_tab[id].on == pass || a->st != FS_GOT || es_locked(id)) continue;
+    if (srcs_on(sp.jav, id) == pass || a->st != FS_GOT || es_locked(id)) continue;
     for (int i = 0; i < a->n && i < 127; i++) {
       const int e = a->ep[i];
       if (e < 1 || e > EPL_MAX) continue;
@@ -1964,7 +1965,7 @@ static int sp_seek(Found *f) {
   return 0;
 }
 static const char *sp_lines(const LvPost *p, char *o, size_t cap) { const int l = lv_post_lines(p); if (l >= 2160) snprintf(o, cap, "4K"); else if (l) snprintf(o, cap, "%dp", l); else o[0] = 0; return o; } // (how large its video is, "": that isn't known)
-static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < srcs_n(sp.jav); k++) { const int id = srcs_at(sp.jav, k); n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
+static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < srcs_n(sp.jav); k++) { const int id = srcs_at(sp.jav, k); n += !srcs_on(sp.jav, id) && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
 static void sp_begin(int e, int off, int from) { // (all its episodes that were found, this one first shown)
   Watch *w = calloc((size_t)sp.n, sizeof *w); const LvPost *src[EPL_MAX];
   int n = 0, at = 0;
@@ -2036,7 +2037,7 @@ static int sp_less(Found *f, int e) {
   int left = 0;
   for (int k = 0; k < srcs_n(sp.jav); k++) {
     const int id = srcs_at(sp.jav, k); FoundAt *a = &f->at[id];
-    if (!es_tab[id].on || es_locked(id)) continue;
+    if (!srcs_on(sp.jav, id) || es_locked(id)) continue;
     left |= a->st == FS_NOT || a->st == FS_ASKED;
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
       LvPost *q = &a->p[i];
@@ -2078,7 +2079,7 @@ static void sp_step(void) {
   if (sp.news != ef_ver * 64 + sp.all) { sp.news = ef_ver * 64 + sp.all; sp_sort(); }
   for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all || sp.less == 2); pass++) for (int k = 0; k < srcs_n(sp.jav); k++) {
     const int id = srcs_at(sp.jav, k); FoundAt *a = &f->at[id];
-    if (es_tab[id].on == pass || es_locked(id)) continue;
+    if (srcs_on(sp.jav, id) == pass || es_locked(id)) continue;
     const int renamed = a->st == FS_GOT && !a->n && !a->alt && sp.alt[0];
     if ((a->st == FS_GOT && !renamed) || a->st == FS_FAILED) continue;
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
@@ -2236,7 +2237,7 @@ static void draw_show(float u) {
     const float by = floorf(y); // (its top)
     { GROUP(0, 0, sink(key_of(30, 2, 40), touch_on(x, by, w, 46)), x + w / 2, by + 23, 1);
       rrect(x, by, w, 46, 13, RGBA(255, 255, 255, 255));
-      if (wt && wt->secs > 0) snprintf(l, sizeof l, "Resume episode %d", pe); else if (sp.n == 1) snprintf(l, sizeof l, "Play"); else snprintf(l, sizeof l, "Play episode %d", pe);
+      if (wt && wt->secs > 0) snprintf(l, sizeof l, sp.jav ? "Resume" : "Resume episode %d", pe); else if (sp.n == 1) snprintf(l, sizeof l, "Play"); else snprintf(l, sizeof l, "Play episode %d", pe);
       const int tw = text_w(17, l) + 24, tx = x + (w - tw) / 2;
       vc_tri(tx + 6, by + 23, 7, RGBA(16, 10, 14, 255)); text(tx + 24, by + 29, RGBA(16, 10, 14, 255), 17, l); text(tx + 25, by + 29, RGBA(16, 10, 14, 255), 17, l);
       if (sp.foc && sp.btn == SB_PLAY) focus_ring_box(x, by, w, 46, 13);
@@ -2625,7 +2626,7 @@ static void ep_draw_hero(float at) { // (it goes away with the page, its picture
   text_fit(x, y + 28, TEXT, 16, l, maxw); text_fit(x, y + 51, DIM, 15, s->genres, maxw);
   const float by = 200;
   if (cp->comics) snprintf(l, sizeof l, "%s", wk >= 0 ? "Go on reading" : "Read");
-  else if (wk >= 0) snprintf(l, sizeof l, "Resume episode %d", watch[wk].ep); else snprintf(l, sizeof l, "Play");
+  else if (wk >= 0) snprintf(l, sizeof l, lv_jav_is(watch[wk].slug) ? "Resume" : "Resume episode %d", watch[wk].ep); else snprintf(l, sizeof l, "Play");
   const int bw = text_w(18, l) + 72;
   {
     GROUP(0, 0, sink(key_of(PK(28), 60, 1), touch_on(x, by, bw, 48)), x + bw / 2, by + 24, 1);
@@ -2825,7 +2826,7 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
   const float y = ep_rows_y() - at;
   if (cat_.n) {
     static unsigned seen, from; static int of;
-    if (ep_sec == SEC_HOME || nep_grid) return;
+    if (ep_has_rows() || nep_grid) return;
     if (drawn_no - seen > 2 || of != ep_sec) { from = now_at(); of = ep_sec; }
     seen = drawn_no;
     const float e = cv_out3(run(from, 20));
