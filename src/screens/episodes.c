@@ -1180,6 +1180,7 @@ enum { SEC_HOME, SEC_FOUND, SEC_NEW, SEC_POP, SEC_FAVS, SEC_TAG, SEC_GENRE, // (
        //  it has of a search: + its number, LV_MSRC)
        SEC_TREND = 60, SEC_TOP, SEC_SRCS, SEC_FGRID,
        SEC_JAV, SEC_JPOP, SEC_JNEW, // (JAV: its page of rows, the most watched, the newest. Its kinds are sections too, after the shows')
+       SEC_FEAT, // (the comics': what two sites show large on their front pages, core/comics.h)
        SEC_SRC, SEC_FSRC = SEC_SRC + 32, SEC_END = SEC_FSRC + 32 };
 static int sec_genre(int code) { return code >= SEC_GENRE && code < SEC_TREND; }
 static int jav_n(void) { return cp->comics || !cfg.jav ? 0 : cat_.n - cat_.own; } // (how many films there are)
@@ -1268,7 +1269,7 @@ static void ep_build(void) {
 #define SEC(nm, c) (ep_secs[nep_secs].name = (nm), ep_secs[nep_secs++].code = (c))
   SEC("Home", SEC_HOME); if (ep_words[0]) SEC("Search", SEC_FOUND);
   if (ep_tag_name[0]) SEC(ep_tag_name, SEC_TAG);
-  if (cp->comics) SEC("Trending", SEC_TREND);
+  if (cp->comics) { SEC("Trending", SEC_TREND); SEC("Featured", SEC_FEAT); }
   SEC("New", SEC_NEW); SEC("Popular", SEC_POP); if (cp->comics) SEC("Top rated", SEC_TOP); SEC("Favourites", SEC_FAVS);
   if (cp->comics) SEC("On the sources", SEC_SRCS);
   const int jav = sec_jav(ep_sec); // (then the kinds of whichever of the two is looked at)
@@ -1343,6 +1344,12 @@ static void ep_build_feats(void) {
   else if (!cp->comics) feat_from(ep_sec == SEC_JAV ? feat_jav : feat_home, 170);
   if (cp->comics && ep_has_rows()) { // (the trending and the popular ones with a banner, then the other rows'; elsewhere the first of each row, then the second)
     const int home = ep_sec == SEC_HOME;
+    const ERow *tr = NULL, *fr = NULL; // (at home: a trending one and one the sites show large, in turn; those others every day)
+    for (int r = 0; home && r < nep_rows; r++) { if (ep_rows[r].code == SEC_TREND) tr = &ep_rows[r]; if (ep_rows[r].code == SEC_FEAT) fr = &ep_rows[r]; }
+    for (int i = 0, t = 0; fr && i < fr->n && nep_feat < FEATS; i++) {
+      for (const int had = nep_feat; tr && t < tr->n && nep_feat == had; t++) feat_put(tr->l[t], 1);
+      feat_put(fr->l[(i + show_today() * (FEATS / 2)) % fr->n], 1);
+    }
     for (int pass = home ? 0 : 1; pass < 2; pass++) for (int k = 0; k < ER_SHOW * ER_MAX && nep_feat < FEATS; k++) {
       const ERow *r = &ep_rows[home ? k / ER_SHOW : k % ER_MAX];
       const int i = home ? k % ER_SHOW : k / ER_MAX;

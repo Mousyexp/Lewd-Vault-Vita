@@ -37,6 +37,14 @@ int lv_comic_book_ok(const LvBook *b); // (0: never to be shown, or made by AI)
 int lv_comic_page(const char *url);
 int lv_wide_of(const char *html, char *out, size_t cap);
 #define LV_CROW_SRC 1000 // (+ the source: that row's code)
+// The comics two sites show large on their front pages, each with a wide picture made for that (December 2026: Omega Scans 5,
+// 2160x800, and MangaDistrict 10, 1608x322 to 3000x1600; neither names it on the comic's own page)
+typedef struct { int src; char id[200], title[200], page[260], poster[400], banner[600], story[640]; } LvFront; // (page: the comic's own, which names its cover, lv_wide_of; poster: none yet)
+#define LV_FRONTS 2
+extern const struct LvFrontOf { int src; const char *url; } LV_FRONT[LV_FRONTS];
+int lv_comics_front(int src, const char *html, LvFront *out, int cap); // (how many it shows)
+char *lv_comics_fronts(int code, const LvFront *f, int n);             // (as a row, one of each site's in turn; those without a cover left out)
+int lv_comics_poster(const char *pack, const char *slug, char *out, size_t cap); // (a comic's cover in what's kept of such a row; 0: it isn't there)
 // Those of which no more than that is known (a favourite's line), until the database says the rest: as one row
 typedef struct { const char *slug, *title, *poster; } LvComicName;
 char *lv_comics_names(int code, const LvComicName *v, int n);

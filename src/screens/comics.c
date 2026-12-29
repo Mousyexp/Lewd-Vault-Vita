@@ -25,7 +25,7 @@ static int cm_src(int code) { return code >= SEC_FSRC ? code - SEC_FSRC : code >
 
 enum { CJ_HOME, CJ_PAGE, CJ_IDS, SJ_ROW, SJ_FIND }; // (the database's: the home page's rows, a section's page, what these are; a site's: a row of its own, a comic to be found there)
 typedef struct { int kind, code, page; unsigned word; char words[480]; } CJob;
-typedef struct { int kind, src, code, id, gen, alts, names; unsigned word; char words[128], book[200], token[16], title[256], alt[600]; } SJob; // (book: which one it is, known already; names: that many of its names are tried)
+typedef struct { int kind, src, code, id, gen, alts, names; unsigned word; char words[128], book[200], token[16], title[256], alt[600]; } SJob; // (src: -1: the two front pages'. book: which one it is, known already; names: that many of its names are tried)
 typedef struct CGot { struct CGot *next; int kind, code, page, id, gen, ok, old, alts; unsigned word; LvComics c; LvBook *b; int n; LvChapter *ch; int nch; char err[72]; } CGot;
 static pthread_mutex_t cgmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cacv = PTHREAD_COND_INITIALIZER, cscv = PTHREAD_COND_INITIALIZER;
@@ -52,6 +52,7 @@ static int cm_today(void) { const time_t t = time(NULL); struct tm m; localtime_
 static int cm_hour(void) { return (int)(time(NULL) / 3600); }
 static int cm_on(int g) { (void)g; return screen == S_COMICS || screen == S_BOOK || screen == S_READER; }
 static volatile int cm_again, cm_cancel;
+#define CM_FRONT 3 // (that file: what two sites show large)
 static void cm_keep(int p, const char *pack) { // (a question's rows, onto the card)
   char f[64]; MemF m = {0};
   snprintf(f, sizeof f, DATA "/comics_%d.tsv", p);
@@ -62,14 +63,14 @@ static void cm_keep(int p, const char *pack) { // (a question's rows, onto the c
 static void *cm_ani_main(void *arg) {
   (void)arg;
   pin_to_core(2);
-  for (int p = 0; p < 3 && !no_traces; p++) { // (as they were the last time: there at once)
+  for (int p = 0; p <= CM_FRONT && !no_traces; p++) { // (as they were the last time: there at once)
     char f[64]; int hour = 0, form = 0;
     snprintf(f, sizeof f, DATA "/comics_%d.tsv", p);
     char *t = file_text(f), *e = t ? strchr(t, '\n') : NULL;
     CGot *g = e && sscanf(t, "%d %d", &hour, &form) == 2 && form == CM_FORM ? calloc(1, sizeof *g) : NULL;
     if (!g) { free(t); continue; }
     memmove(t, e + 1, strlen(e + 1) + 1);
-    g->kind = CJ_HOME; g->code = p; g->old = abs(cm_hour() - hour) >= CM_HOURS;
+    g->kind = p == CM_FRONT ? SJ_ROW : CJ_HOME; g->code = p == CM_FRONT ? SEC_FEAT : p; g->old = abs(cm_hour() - hour) >= CM_HOURS;
     g->ok = lv_comics_split(t, &g->c) > 0;
     if (g->ok) cg_give(0, g); else free(g);
   }
@@ -158,6 +159,34 @@ static int cs_find(const MgAsk *a, const SJob *j, CGot *g, const char **err) {
   if (series && g->n && (g->nch = mg_ask_chs(a, j->src, g->b->id, &g->ch, err)) < 0) { g->nch = 0; return 0; }
   return heard;
 }
+// What two sites show large on their front pages. Each one's cover is named on its own page only: read once, and kept with the rest. A site that doesn't answer: the other's alone
+static int cs_fronts(const MgAsk *a, CGot *g, const char **err) {
+  enum { MOST = 20 };
+  LvFront *f = malloc(MOST * 2 * sizeof *f);
+  char *was = f && !no_traces ? file_text(DATA "/comics_3.tsv") : NULL;
+  int n = 0, all = 1, heard = 0;
+  if (!f) { *err = NO_MEMORY; return 0; }
+  for (int s = 0; s < LV_FRONTS && cs_on(a->gen); s++) {
+    uint8_t *b = NULL; size_t bn = 0;
+    const int st = mg_ask(a, LV_FRONT[s].url, NULL, &b, &bn, 4u << 20, err), m = st == 200 && b ? lv_comics_front(LV_FRONT[s].src, (char *)b, f + n, MOST) : 0;
+    free(b);
+    LOG("comics: %s's front page -> %d, %d with a wide picture\n", LV_MSRC[LV_FRONT[s].src].name, st, m);
+    n += m; all &= m > 0; heard |= st == 200;
+  }
+  for (int k = 0; k < n && cs_on(a->gen); k++) {
+    char slug[280]; uint8_t *b = NULL; size_t bn = 0; const char *no = NULL;
+    snprintf(slug, sizeof slug, "%s/%s", LV_MSRC[f[k].src].name, f[k].id);
+    if (was && lv_comics_poster(was, slug, f[k].poster, sizeof f[k].poster)) continue;
+    if (mg_ask(a, f[k].page, NULL, &b, &bn, 4u << 20, &no) != 200 || !b || !lv_wide_of((char *)b, f[k].poster, sizeof f[k].poster)) all = 0;
+    free(b);
+  }
+  if (!cs_on(a->gen)) n = 0;
+  char *p = n ? lv_comics_fronts(SEC_FEAT, f, n) : NULL;
+  if (p && !no_traces && (all || !was)) cm_keep(CM_FRONT, p); // (half of it doesn't take the place of all that's kept)
+  free(f); free(was);
+  if (n && !p) *err = NO_MEMORY; else if (heard && !n) *err = "No comics on the front pages";
+  return p && lv_comics_split(p, &g->c) > 0;
+}
 static void *cm_site_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   pin_to_core(2);
@@ -180,6 +209,7 @@ static void *cm_site_main(void *arg) {
     const MgAsk a = {h, &cs_off[me], &cs_again[me], cs_on, j.gen, 2};
     const char *err = NULL;
     if (j.kind == SJ_FIND) g->ok = cs_find(&a, &j, g, &err);
+    else if (j.src < 0) g->ok = cs_fronts(&a, g, &err);
     else {
       char u[1600]; LvBook *b = NULL; int total, st, m = 0;
       mg_list_url(j.src, j.words, j.src == MS_MANGADEX && !j.words[0], 0, u, sizeof u);
@@ -296,7 +326,7 @@ static void cm_put(CGot *g) {
   } else if (g->code > 0 && g->code < SEC_END) {
     CFeed *f = cm_feed(g->code);
     if (f->word != g->word) ; // (other words since)
-    else if (ok && g->c.nrow) cm_fill(f, &g->c.row[0], g->page, 0);
+    else if (ok && g->c.nrow) cm_fill(f, &g->c.row[0], g->page, g->old);
     else cm_not(f, tried || ok);
   }
   if (ok) lv_comics_free(&g->c);
@@ -321,7 +351,7 @@ static void cm_want(int code, int grid) {
   if (code == SEC_HOME || code == SEC_SRCS || code == SEC_FOUND || !flag_get(cm_kept)) return;
   CFeed *f = cm_feed(code);
   if (f->st == 1 || (f->st == 3 && !cm_due(f->fails, f->at))) return;
-  if (code >= SEC_SRC) { if (f->st != 2 || f->old) cm_ask_site(code, f); return; }
+  if (code >= SEC_SRC || code == SEC_FEAT) { if (f->st != 2 || f->old) cm_ask_site(code, f); return; }
   const int p = cm_home_of(code);
   if (!grid && p >= 0) { // (its row: with the others of its question)
     if (chome[p].st == 1 || (chome[p].st == 2 && !chome[p].old) || (chome[p].st == 3 && !cm_due(chome[p].fails, chome[p].at)) || !cm_ask(CJ_HOME, p, 1, 0, "")) return;
@@ -415,7 +445,7 @@ static int cm_row(int c) {
     if (ep_sec == SEC_SRCS) for (; at < ns; at++) ROW(SEC_SRC + s[at]);
     else if (ep_sec == SEC_FOUND) { ROW(SEC_FGRID); for (; at < ns; at++) ROW(SEC_FSRC + s[at]); }
     else {
-      ROW(SEC_HOME); ROW(SEC_TREND); ROW(SEC_NEW); if (at < ns) ROW(SEC_SRC + s[at++]);
+      ROW(SEC_HOME); ROW(SEC_TREND); ROW(SEC_FEAT); ROW(SEC_NEW); if (at < ns) ROW(SEC_SRC + s[at++]);
       ROW(SEC_POP); if (at < ns) ROW(SEC_SRC + s[at++]);
       ROW(SEC_TOP); ROW(SEC_FAVS); if (at < ns) ROW(SEC_SRC + s[at++]);
       for (int k = 0; k < LV_CSECTS; k++) { if (!sec_off(k)) ROW(SEC_GENRE + k); if (k % 2 && at < ns) ROW(SEC_SRC + s[at++]); }
@@ -427,10 +457,10 @@ static int cm_row(int c) {
 static const char *cm_name(int code) {
   static char b[80];
   if (code >= SEC_SRC) { snprintf(b, sizeof b, "%s %s", code >= SEC_FSRC ? "On" : "New on", msource_name(cm_src(code))); return b; }
-  return code == SEC_HOME ? "Continue reading" : code == SEC_FOUND ? ep_words : code == SEC_FGRID ? "In the catalogue" : code == SEC_TREND ? "Trending" : code == SEC_NEW ? "New comics" : code == SEC_POP ? "Popular" : code == SEC_TOP ? "Top rated"
+  return code == SEC_HOME ? "Continue reading" : code == SEC_FOUND ? ep_words : code == SEC_FGRID ? "In the catalogue" : code == SEC_TREND ? "Trending" : code == SEC_FEAT ? "Featured" : code == SEC_NEW ? "New comics" : code == SEC_POP ? "Popular" : code == SEC_TOP ? "Top rated"
     : code == SEC_FAVS ? "Your favourites" : code == SEC_SRCS ? "On the sources" : code == SEC_TAG ? ep_tag_name : LV_CSECT[code - SEC_GENRE].name;
 }
-static const char *cm_icon(int code) { return code == SEC_HOME ? "sec_book" : code == SEC_FOUND || code == SEC_FGRID ? "search" : code == SEC_TREND ? "flame" : code == SEC_NEW ? "newest" : code == SEC_POP ? "crown" : code == SEC_TOP ? "star" : code == SEC_FAVS ? "sec_heart" : code >= SEC_SRC || code == SEC_SRCS ? "layers" : "tag"; }
+static const char *cm_icon(int code) { return code == SEC_HOME ? "sec_book" : code == SEC_FOUND || code == SEC_FGRID ? "search" : code == SEC_TREND ? "flame" : code == SEC_FEAT ? "layers" : code == SEC_NEW ? "newest" : code == SEC_POP ? "crown" : code == SEC_TOP ? "star" : code == SEC_FAVS ? "sec_heart" : code >= SEC_SRC || code == SEC_SRCS ? "layers" : "tag"; }
 static int cm_list(int code, int *o, int most) {
   int n = 0;
   if (code == SEC_HOME || code == SEC_FOUND || code == SEC_SRCS) return 0;

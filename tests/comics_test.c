@@ -230,6 +230,62 @@ static void answers(void) {
   free(p);
 }
 
+// ---------- what two sites show large ----------
+static void fronts(void) {
+  static const char OMEGA[] = "<script>push([1,\"x:[{\\\"heroes\\\":[{\\\"id\\\":4,\\\"banner\\\":\\\"https://media.omegascans.org/file/a/one.webp\\\",\\\"is_hidden\\\":false,\\\"series\\\":{\\\"series_slug\\\":\\\"harbour-lights\\\",\\\"id\\\":758,\\\"title\\\":\\\"Harbour Lights\\\","
+    "\\\"description\\\":\\\"A \\\\\\\"lamp\\\\\\\" [and] a boat, \\\\u2019tis all\\\\nof it \\u0026 more\\\"}},"
+    "{\\\"id\\\":5,\\\"banner\\\":\\\"https://media.omegascans.org/file/a/two.png\\\",\\\"is_hidden\\\":true,\\\"series\\\":{\\\"series_slug\\\":\\\"hidden\\\",\\\"id\\\":1,\\\"title\\\":\\\"Hidden\\\"}},"
+    "{\\\"id\\\":6,\\\"banner\\\":\\\"https://elsewhere.example/x.png\\\",\\\"series\\\":{\\\"series_slug\\\":\\\"other\\\",\\\"id\\\":2,\\\"title\\\":\\\"Other\\\"}},"
+    "{\\\"id\\\":7,\\\"banner\\\":\\\"https://media.omegascans.org/file/a/three.png\\\",\\\"series\\\":{\\\"series_slug\\\":\\\"school-lamps\\\",\\\"id\\\":3,\\\"title\\\":\\\"School Lamps\\\"}},"
+    "{\\\"id\\\":8,\\\"banner\\\":\\\"https://media.omegascans.org/file/a/four.png\\\",\\\"is_hidden\\\":false,\\\"series\\\":{\\\"series_slug\\\":\\\"amber-sails\\\",\\\"id\\\":9,\\\"title\\\":\\\"Amber Sails\\\",\\\"description\\\":null}}],\\\"next\\\":[1]\"])</script>";
+#define SLIDE(id, bg, md, title, story, page) "<li class=\"splide__slide reco-slide\" data-manga-id=\"" id "\"><div class=\"reco-slide-bg\" data-bg=\"" bg "\" data-bg-md=\"" md "\"></div><h3 class=\"reco-slide-title\">" title "</h3><p class=\"reco-slide-description\">" story "</p><a class=\"reco-slide-cta\" href=\"" page "\"> Read</a></li>\n"
+  static const char DISTRICT[] = "<style>.splide__slide{}</style><ul>"
+    SLIDE("1", "https://cdn.mangadistrict.com/banner/copper-sky.webp", "https://mangadistrict.com/m/copper-md.webp", "Copper &amp; Sky (Official)", "Two people&#039;s boat\tand all", "https://mangadistrict.com/series/copper-sky/")
+    SLIDE("2", "https://mangadistrict.com/m/fern.png", "https://mangadistrict.com/m/fern-md.webp", "Fern Valley", "", "https://mangadistrict.com/series/fern-valley/")
+    SLIDE("3", "https://cdn.mangadistrict.com/banner/x.webp", "", "My Classmate", "", "https://mangadistrict.com/series/my-classmate/")
+    SLIDE("4", "", "", "No Picture", "", "https://mangadistrict.com/series/no-picture/")
+    SLIDE("5", "https://cdn.mangadistrict.com/banner/y.webp", "", "Quiet Sea", "The youngest in her middle school", "https://mangadistrict.com/series/quiet-sea/") "</ul>";
+  LvFront *f = calloc(20, sizeof *f);
+  int n = lv_comics_front(MS_OMEGA, OMEGA, f, 10);
+  CHECK(n == 2, "Omega Scans: %d", n);
+  CHECK(!strcmp(f[0].id, "/chapter/query?page=1&perPage=500&series_id=758") && !strcmp(f[0].title, "Harbour Lights") && !strcmp(f[0].page, "https://omegascans.org/series/harbour-lights") && !strcmp(f[1].title, "Amber Sails"), "\"%s\" \"%s\"", f[0].id, f[0].page);
+  CHECK(!strcmp(f[0].banner, "https://omegascans.org/_next/image?url=https://media.omegascans.org/file/a/one.webp&w=1080&q=75"), "%s", f[0].banner);
+  CHECK(!strcmp(f[0].story, "A \"lamp\" [and] a boat, ’tis all\nof it & more") && !f[1].story[0], "\"%s\"", f[0].story);
+  const int d = lv_comics_front(MS_MDISTRICT, DISTRICT, f + n, 10);
+  CHECK(d == 3, "MangaDistrict: %d", d); // (the story's word is met as the row's taken apart)
+  CHECK(!strcmp(f[2].id, "/series/copper-sky/") && !strcmp(f[2].title, "Copper & Sky (Official)") && !strcmp(f[2].banner, "https://cdn.mangadistrict.com/banner/copper-sky.webp") && !strcmp(f[3].banner, "https://mangadistrict.com/m/fern-md.webp"), "\"%s\" \"%s\" \"%s\"", f[2].id, f[2].title, f[3].banner);
+  CHECK(!lv_comics_fronts(66, f, n + d), "none has its cover yet");
+  for (int k = 0; k < n + d; k++) if (k != 1) snprintf(f[k].poster, sizeof f[k].poster, "https://img.example/%d.jpg", k);
+  char *p = lv_comics_fronts(66, f, n + d), u[400];
+  CHECK(p && lv_comics_poster(p, "MangaDistrict//series/fern-valley/", u, sizeof u) && !strcmp(u, "https://img.example/3.jpg"), "\"%s\"", p ? u : "");
+  CHECK(p && !lv_comics_poster(p, "MangaDistrict//series/fern", u, sizeof u) && !lv_comics_poster(p, "x", u, sizeof u) && !lv_comics_poster("C\tx\n", "x", u, sizeof u) && !lv_comics_poster("C\tx\tb\tc\td\t", "x", u, sizeof u) && !lv_comics_poster("", "", u, sizeof u), "no other's");
+  LvComics c; LvComicPool pool = {0};
+  static LvBook b[1];
+  strcpy(b[0].id, "/series/copper-sky/"); strcpy(b[0].title, "Copper Sky"); strcpy(b[0].cover, "https://img.example/list.jpg");
+  CHECK(lv_comics_split(lv_comics_books(MS_MDISTRICT, 1, b, 1, 0), &c) == 1 && lv_pool_take(&pool, &c) == 0 && !pool.l[0].banner[0], "one's here already, from its site's row");
+  lv_comics_free(&c);
+  CHECK(lv_comics_split(p, &c) == 3 && c.nrow == 1 && c.row[0].code == 66 && c.row[0].n == 3 && !strcmp(c.l[1].title, "Copper & Sky"), "%d", c.n);
+  CHECK(lv_pool_take(&pool, &c) == 0 && pool.n == 3 && c.row[0].at[0] == 1 && c.row[0].at[1] == 0 && c.row[0].at[2] == 2, "one of each site's in turn (%d)", pool.n);
+  CHECK(!strcmp(pool.l[0].banner, "https://cdn.mangadistrict.com/banner/copper-sky.webp") && !strcmp(pool.l[0].poster, "https://img.example/list.jpg") && !strcmp(pool.l[0].story, "Two people's boat and all") && pool.l[0].src == MS_MDISTRICT + 1, "it has its wide picture now, and its story \"%s\"", pool.l[0].story);
+  lv_comics_free(&c);
+  lv_pool_free(&pool);
+  // cut short anywhere, or changed
+  unsigned r = 11;
+  for (int k = 0; k < 6000; k++) {
+    char *h = strdup(k % 2 ? OMEGA : DISTRICT);
+    const size_t l = strlen(h);
+    r = r * 1103515245u + 12345;
+    if (k % 3) h[(r >> 8) % l] = 0;
+    for (int i = 0; i < k % 7; i++) { r = r * 1103515245u + 12345; h[(r >> 8) % l] = "\\\"[]{}<u,:0"[(r >> 4) % 11]; }
+    const int m = lv_comics_front(k % 2 ? MS_OMEGA : MS_MDISTRICT, h, f, 3);
+    CHECK(m >= 0 && m <= 3, "%d", m);
+    for (int i = 0; i < m; i++) strcpy(f[i].poster, "https://img.example/p.jpg");
+    if (lv_comics_split(lv_comics_fronts(66, f, m), &c)) lv_comics_free(&c);
+    free(h);
+  }
+  free(f);
+}
+
 // ---------- a site's books ----------
 static void books(void) {
   static LvBook b[6];
@@ -322,6 +378,7 @@ int main(void) {
   question();
   filter();
   answers();
+  fronts();
   books();
   tiles();
   names();

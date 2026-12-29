@@ -418,6 +418,141 @@ char *lv_comics_books(int src, int code, const LvBook *b, int n, int more) {
   if (!ok) { free(out.s); return NULL; }
   return out.s;
 }
+// ----- what two sites show large on their front pages -----
+const struct LvFrontOf LV_FRONT[LV_FRONTS] = {{MS_OMEGA, "https://omegascans.org/"}, {MS_MDISTRICT, "https://mangadistrict.com/"}};
+// (what's behind a mark, up to a quote or a tag, before end)
+static int behind(const char *p, const char *end, const char *mark, char *out, size_t cap) {
+  const char *s = strstr(p, mark);
+  out[0] = 0;
+  if (!s || s >= end) return 0;
+  s += strlen(mark);
+  size_t n = strcspn(s, "\"<");
+  if (s + n > end) return 0;
+  if (n >= cap) for (n = cap - 1; n && ((unsigned char)s[n] & 0xC0) == 0x80; n--) ; // (not in the middle of a letter)
+  memcpy(out, s, n); out[n] = 0;
+  lv_unent(out);
+  return out[0] != 0;
+}
+// (a list inside a text inside a page's code: {\"heroes\":[{\"id\":4,... -> [{"id":4,... NULL: it isn't there, or not all of it)
+static char *list_within(const char *html, const char *mark) {
+  enum { MOST = 96 << 10 };
+  const char *p = strstr(html, mark);
+  if (!p) return NULL;
+  p += strlen(mark) - 1;
+  const size_t room = strnlen(p, MOST);
+  char *o = malloc(room + 1);
+  int deep = 0, text = 0, esc = 0;
+  size_t n = 0;
+  for (size_t k = 0; o && k < room; k++) {
+    char c = p[k];
+    if (c == '"') break; // (the text ends before the list does)
+    if (c == '\\') {
+      if (++k >= room) break;
+      c = p[k];
+      if (c == 'u') { if (!text || esc) break; o[n++] = '\\'; } // (as it is: the list's own reader knows it)
+      else if (c != '"' && c != '\\' && c != '/') c = ' ';
+    }
+    o[n++] = c;
+    if (text) { if (esc) esc = 0; else if (c == '\\') esc = 1; else if (c == '"') text = 0; }
+    else if (c == '"') text = 1;
+    else if (c == '[' || c == '{') deep++;
+    else if ((c == ']' || c == '}') && !--deep) { o[n] = 0; return o; }
+  }
+  free(o);
+  return NULL;
+}
+static int front_ok(LvFront *f, int src) {
+  LvBook b;
+  f->src = src;
+  memset(&b, 0, sizeof b);
+  snprintf(b.title, sizeof b.title, "%s", f->title);
+  return f->id[0] && f->title[0] && !strncmp(f->banner, "https://", 8) && !strncmp(f->page, "https://", 8) && !strpbrk(f->page, "\"' <>#") && lv_comic_book_ok(&b);
+}
+int lv_comics_front(int src, const char *html, LvFront *out, int cap) {
+  int n = 0;
+  if (!html) return 0;
+  if (src == MS_OMEGA) { // ({"banner":"https://...png","is_hidden":false,"series":{"series_slug":"...","id":758,"title":"...","description":"..."}}; its own server makes the pictures of 3 MB smaller)
+    char *l = list_within(html, "\\\"heroes\\\":[");
+    Json j;
+    if (!l || json_parse(&j, l, strlen(l)) != 0) { free(l); return 0; }
+    for (int h = json_at(&j, 0, 0); h >= 0 && n < cap; h = json_next(&j, 0, h)) {
+      LvFront *f = &out[n];
+      char s[260], w[300];
+      const int o = json_get(&j, h, "series"), hid = json_get(&j, h, "is_hidden");
+      memset(f, 0, sizeof *f);
+      if (o < 0 || j.t[o].type != J_OBJ || (hid >= 0 && j.t[hid].type == J_TRUE) || json_gn(&j, o, "id") < 1) continue;
+      snprintf(f->id, sizeof f->id, "/chapter/query?page=1&perPage=500&series_id=%d", (int)json_gn(&j, o, "id"));
+      json_gs(&j, o, "title", f->title, sizeof f->title);
+      json_gs(&j, o, "description", f->story, sizeof f->story);
+      json_gs(&j, o, "series_slug", s, sizeof s);
+      snprintf(f->page, sizeof f->page, "https://omegascans.org/series/%.200s", s);
+      json_gs(&j, h, "banner", w, sizeof w);
+      if (!s[0] || strncmp(w, "https://media.omegascans.org/", 29) || strpbrk(w, "&?#%\"' ")) continue;
+      snprintf(f->banner, sizeof f->banner, "https://omegascans.org/_next/image?url=%s&w=1080&q=75", w);
+      n += front_ok(f, src);
+    }
+    json_free(&j);
+    free(l);
+    return n;
+  }
+  for (const char *p = strstr(html, "splide__slide reco-slide\""), *next; p && n < cap; p = next) {
+    next = strstr(p + 10, "splide__slide reco-slide\"");
+    const char *e = strstr(p, "</li>");
+    if (!e || (next && next < e)) e = next ? next : p + strlen(p);
+    LvFront *f = &out[n];
+    memset(f, 0, sizeof *f);
+    char small[600];
+    behind(p, e, "reco-slide-title\">", f->title, sizeof f->title);
+    behind(p, e, "reco-slide-description\">", f->story, sizeof f->story);
+    behind(p, e, "reco-slide-cta\" href=\"", f->page, sizeof f->page);
+    behind(p, e, "data-bg=\"", f->banner, sizeof f->banner);
+    const size_t l = strlen(f->banner);
+    if ((l < 5 || strcmp(f->banner + l - 5, ".webp")) && behind(p, e, "data-bg-md=\"", small, sizeof small)) memcpy(f->banner, small, sizeof small); // (as it was handed in, a picture of megabytes: the one made of it)
+    const char *at = strstr(f->page, "/series/");
+    if (at) snprintf(f->id, sizeof f->id, "%.*s", (int)sizeof f->id - 1, at);
+    n += front_ok(f, src);
+  }
+  return n;
+}
+char *lv_comics_fronts(int code, const LvFront *f, int n) {
+  Txt out = {0}, row = {0}, list = {0};
+  int m = 0;
+  add(&row, "T\nR\t%d\t0\t", code);
+  for (int nth = 0, more = 1; more; nth++) { // (each site's first, then each one's second ...)
+    more = 0;
+    for (int s = 0; s < LV_FRONTS; s++) {
+      int k = 0, seen = 0;
+      while (k < n && !(f[k].src == LV_FRONT[s].src && seen++ == nth)) k++;
+      if (k == n) continue;
+      more = 1;
+      char title[200], name[200], id[200], poster[400], banner[600], story[640];
+      lv_text_put(title, sizeof title, f[k].title); lv_comic_short(title, name, sizeof name); lv_text_put(id, sizeof id, f[k].id); lv_text_url(poster, sizeof poster, f[k].poster); lv_text_url(banner, sizeof banner, f[k].banner);
+      lv_text_put(story, sizeof story, f[k].story);
+      if (!name[0] || !poster[0] || !banner[0]) continue;
+      add(&list, "C\t%s/%s\t%s\t%s\t\t%s\t%s\t\t0\t0\t0\t0\t-\t0\t%d\t\t%s\n", LV_MSRC[f[k].src].name, id, name, strcmp(name, title) ? title : "", poster, banner, f[k].src + 1, story);
+      add(&row, "%s%d", m ? " " : "", m);
+      m++;
+    }
+  }
+  add(&out, "%s\n%s", row.s ? row.s : "", list.s ? list.s : "");
+  const int ok = m && !row.bad && !list.bad && !out.bad;
+  free(row.s); free(list.s);
+  if (!ok) { free(out.s); return NULL; }
+  return out.s;
+}
+int lv_comics_poster(const char *pack, const char *slug, char *out, size_t cap) {
+  const size_t l = strlen(slug);
+  for (const char *p = pack; p && *p; p = strchr(p, '\n'), p += p != NULL) {
+    if (strncmp(p, "C\t", 2) || strncmp(p + 2, slug, l) || p[2 + l] != '\t') continue;
+    const char *c = p + 2 + l;
+    for (int k = 0; k < 4 && c; k++) c = strpbrk(k ? c + 1 : c, "\t\n"), c = c && *c == '\t' ? c : NULL;
+    const size_t n = c ? strcspn(c + 1, "\t\n") : 0;
+    if (!n || n >= cap) return 0;
+    memcpy(out, c + 1, n); out[n] = 0;
+    return 1;
+  }
+  return 0;
+}
 char *lv_comics_names(int code, const LvComicName *v, int n) {
   Txt out = {0};
   add(&out, "T\nR\t%d\t0\t", code);
@@ -552,7 +687,7 @@ int lv_pool_take(LvComicPool *p, LvComics *c) {
       if (more) s->slug = p->l[at].slug; else at = p->n++;
       p->l[at] = *s;
       new_ = 1;
-    }
+    } else if (at >= 0 && !p->l[at].banner[0] && s->banner[0]) { p->l[at].banner = s->banner; if (!p->l[at].story[0]) p->l[at].story = s->story; new_ = 1; } // (here already, from a site's row: now with its wide picture)
     place[k] = at;
   }
   for (int r = 0; r < c->nrow; r++) { int m = 0; for (int k = 0; k < c->row[r].n; k++) if (place[c->row[r].at[k]] >= 0) c->row[r].at[m++] = place[c->row[r].at[k]]; c->row[r].n = m; }
