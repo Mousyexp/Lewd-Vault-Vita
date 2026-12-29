@@ -11,6 +11,10 @@ on:
         description: 'Also attach the VPK to this release (its tag, e.g. v1.2.0), replacing a VPK already there'
         type: string
         default: ''
+      strict:
+        description: 'The test kit stops at a mistake the emulator lets pass and a Vita may not (an address that isn''t aligned, a place outside an array)'
+        type: boolean
+        default: false
   push:
     branches: [main]
   pull_request:
@@ -79,7 +83,7 @@ jobs:
       - name: Build the test kit VPK
         run: |
           docker run --rm -v "$PWD":/w -w /w -u "$(id -u):$(id -g)" vitasdk/vitasdk:latest \
-            sh -c 'cmake -S . -B build-test -DLV_TESTKIT=ON -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake && cmake --build build-test -j4'
+            sh -c 'cmake -S . -B build-test -DLV_TESTKIT=ON -DLV_STRICT=${{ inputs.strict && 'ON' || 'OFF' }} -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake && cmake --build build-test -j4'
           cp build-test/LewdVaultTest.vpk Lewd.Vault.Vita.Test.vpk
           ls -la Lewd.Vault.Vita.Test.vpk
       - uses: actions/upload-artifact@v4
@@ -87,6 +91,14 @@ jobs:
           name: LewdVault-test-kit-vpk
           path: Lewd.Vault.Vita.Test.vpk
           if-no-files-found: error
+      # (which address is which function: what a Vita's crash report, ux0:data/psp2core-*, is read with)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LewdVault-symbols
+          path: |
+            build/LewdVault
+            build-test/LewdVault
+          if-no-files-found: warn
       - name: Attach the VPK to the release
         if: github.event_name == 'workflow_dispatch' && inputs.release != ''
         env:
