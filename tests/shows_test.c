@@ -173,7 +173,7 @@ int main(void) {
     LvCatShow *l; LvCatTags tg;
     const int m = lv_cat_split(pk, &l, &tg);
     CHECK(m == 122, "%d of them shown", m); // (four by their tags, one by its name)
-    CHECK(l && m > 2 && !strcmp(l[0].title, "Amber {Lake}: \"One\"") && !strcmp(l[0].slug, "amber-lake") && l[0].year == 2014 && l[0].episodes == 4 && !strcmp(l[0].genres, "Fantasy \xc2\xb7 Romance \xc2\xb7 NTR") && l[0].rank == 3 && l[0].days == 12, "%s %s %d %d %s %d %d", l[0].title, l[0].slug, l[0].year, l[0].episodes, l[0].genres, l[0].rank, l[0].days);
+    CHECK(l && m > 2 && !strcmp(l[0].title, "Amber {Lake}: \"One\"") && !strcmp(l[0].slug, "amber-lake") && l[0].year == 2014 && l[0].episodes == 4 && !strcmp(l[0].genres, "Fantasy \xc2\xb7 Romance \xc2\xb7 NTR") && l[0].rank == 3 && l[0].days == 0 && l[0].secs == 400 && !lv_cat_soon(&l[0]), "%s %s %d %d %s %d %d", l[0].title, l[0].slug, l[0].year, l[0].episodes, l[0].genres, l[0].rank, l[0].days);
     CHECK(tg.n == 5 && !strcmp(tg.name[0], "Fantasy") && !strcmp(tg.name[1], "Toys") && !strcmp(tg.name[2], "Romance") && !strcmp(tg.name[3], "NTR") && !strcmp(tg.name[4], "Hand Job"), "%d categories", tg.n); // (none of a word that's never shown)
     CHECK(l[0].ntags == 4 && lv_cat_has(&l[0], 1) && lv_cat_has(&l[0], 0) && lv_cat_has(&l[0], 2) && lv_cat_has(&l[0], 3) && !lv_cat_has(&l[0], 4) && !l[1].ntags && l[3].ntags == 1, "%d and %d of them", l[0].ntags, l[1].ntags); // (two names for one: once)
     lv_cat_poster(&l[0], 320, u, sizeof u); CHECK(!strcmp(u, LV_HDB "/i/320/v/1/amber-lake-1/poster.webp?v=17"), "%s", u);
@@ -186,6 +186,25 @@ int main(void) {
     CHECK(!lv_cat_search(l, m, "", o, 8) && !lv_cat_search(l, m, "qx", o, 8), "found for nothing");
     free(l); lv_cat_tags_free(&tg);
     free(pk);
+  }
+  { // what's new, by when it was put there and only of the last two years; a trailer known by its length
+    static char c2[24000]; size_t n2 = (size_t)snprintf(c2, sizeof c2, "self.CAT={\"tags\":[\"Fantasy\"],\"rows\":["
+      "{\"s\":\"a\",\"t\":\"Aa Soon\",\"a\":\"/v/1/a/poster.webp?v=1797292800\",\"y\":2026,\"e\":2,\"g\":[0],\"d\":[60,60],\"p\":3},"
+      "{\"s\":\"b\",\"t\":\"Bb Old One\",\"a\":\"/v/1/b/poster.webp?v=1797552000\",\"y\":2014,\"e\":2,\"g\":[0],\"d\":[60,1500],\"p\":3},"
+      "{\"s\":\"c\",\"t\":\"Cc New One\",\"a\":\"/v/1/c/poster.webp?v=1797033600\",\"y\":2025,\"e\":1,\"g\":[0],\"d\":[1601],\"p\":3},"
+      "{\"s\":\"d\",\"t\":\"Dd No Length\",\"a\":\"/v/1/d/poster.webp?v=1\",\"y\":2026,\"e\":1,\"g\":[0],\"d\":[0]}");
+    for (int i = 0; i < 120; i++) n2 += (size_t)snprintf(c2 + n2, sizeof c2 - n2, ",{\"s\":\"o-%d\",\"t\":\"Zz %d\",\"a\":\"/v/3/o%d/cover.jpg\",\"y\":1999,\"e\":1,\"g\":[0]}", i, i, i);
+    snprintf(c2 + n2, sizeof c2 - n2, "]};");
+    int c = 0; char *q = lv_hdb_pack(c2, &c); LvCatShow *l = NULL; LvCatTags tg;
+    const int m = q ? lv_cat_split(q, &l, &tg) : 0;
+    CHECK(m == 124, "%d of them", m);
+    if (m == 124) {
+      CHECK(lv_cat_soon(&l[0]) && !lv_cat_soon(&l[1]) && !lv_cat_soon(&l[2]) && !lv_cat_soon(&l[3]) && !lv_cat_soon(&l[9]), "%d %d %d %d", l[0].secs, l[1].secs, l[2].secs, l[3].secs);
+      CHECK(l[0].days == 4 && l[1].days == 0 && l[2].days == 7 && l[3].days == 0 && l[9].days == 0, "%d %d %d %d", l[0].days, l[1].days, l[2].days, l[3].days);
+    }
+    if (q) { free(l); lv_cat_tags_free(&tg); } free(q);
+    LvPost v; memset(&v, 0, sizeof v); v.own_w = 1280; v.own_h = 720; v.sized = 2;
+    CHECK(lv_episode_rank(&v, 0) == LV_EP_GOOD, "a video as ever"); v.duration = 50; CHECK(lv_episode_rank(&v, 0) == LV_EP_BRIEF && LV_EP_BRIEF > LV_EP_GONE, "50 seconds: a trailer, by the site"); v.duration = 1500; v.brief = 1; CHECK(lv_episode_rank(&v, 0) == LV_EP_BRIEF, "by its file");
   }
   for (int t = 0; t < 3000; t++) { // (cut short, bytes changed)
     char *x = strdup(cat); const size_t l = strlen(x);

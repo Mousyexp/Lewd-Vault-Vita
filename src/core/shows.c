@@ -491,15 +491,19 @@ static const char *tag_name(const char *t) {
   for (int k = 0; SAME[k][0]; k++) if (!strcmp(SAME[k][0], t)) return SAME[k][1];
   return t;
 }
-// (how long ago its newest episode came out, in days: of the list of them all, 0 for one not known)
-static int newest(const Json *j, int l) {
+// (how long its longest episode is, in seconds: "d" has the length of each, 0 for one not known. It was taken for how many days
+//  ago each came out: the shortest of all, trailers of what isn't out yet, were the newest shows there were)
+static int longest(const Json *j, int l) {
   int best = 0;
-  if (l >= 0 && j->t[l].type == J_ARR) for (int x = json_at(j, l, 0); x >= 0; x = json_next(j, l, x)) { const double d = json_num(j, x); if (d >= 1 && d < 30000 && (!best || d < best)) best = (int)d; }
+  if (l >= 0 && j->t[l].type == J_ARR) for (int x = json_at(j, l, 0); x >= 0; x = json_next(j, l, x)) { const double d = json_num(j, x); if (d >= 1 && d < 30000 && d > best) best = (int)d; }
   return best;
 }
+// (when its picture was put there, which is when it came into the catalogue, in days since 1970: "/poster.webp?v=1788727833")
+static int put_there(const char *path) { const char *v = strstr(path, "?v="); const double s = v ? strtod(v + 3, NULL) : 0; return s > 1.5e9 && s < 4e9 ? (int)(s / 86400) : 0; }
+int lv_cat_soon(const LvCatShow *s) { return s->secs > 0 && s->secs < 200; } // (of 2112 there, eight: trailers and bonus clips. The shortest real episodes have over 200)
 static int in_range(double v, int most) { return v >= 0 && v <= most ? (int)v : 0; }
 // Made small: a line for each (its name, its other name, year, episodes, genres, picture, how popular, its newest
-// episode's age, its categories; "!" for the genres of one that's never to be shown), after a line of the categories'
+// age there, its categories, how long its longest episode is; "!" for the genres of one that's never to be shown), after a line of the categories'
 // names, malloc'd. NULL: it isn't the catalogue, or no memory
 char *lv_hdb_pack(const char *js, int *count) {
   enum { TAGS = 2048 };
@@ -534,6 +538,9 @@ char *lv_hdb_pack(const char *js, int *count) {
   }
   json_free(&jt);
   if (out) out[n++] = '\n';
+  int newest = 0, year = 0; // (the day the last one came, and its latest year: what "new" goes by, whatever day it is here)
+  for (const char *q = p; (q = strstr(q, "?v=")); q += 3) { const int d = put_there(q); if (d > newest) newest = d; }
+  for (const char *q = p; (q = strstr(q, "\"y\":")); q += 4) { const int y = atoi(q + 4); if (y > year && y < 2200) year = y; }
   for (p += 8; nt && out && *p; ) {
     while (*p == ',' || *p == ' ' || *p == '\n') p++;
     if (*p != '{') break;
@@ -553,6 +560,7 @@ char *lv_hdb_pack(const char *js, int *count) {
       int bad = lv_never_name(s), ng = 0;
       json_gs(&j, 0, "s", s, sizeof s); lv_text_put(slug, sizeof slug, s);
       json_gs(&j, 0, "a", s, sizeof s); lv_text_put(path, sizeof path, s);
+      const int there = put_there(path);
       if (path[0] != '/' || (!strstr(path, "/poster.") && !strstr(path, "/cover.")) || strpbrk(path, " \"<>")) path[0] = 0; // (a still of an episode isn't one)
       g[0] = 0;
       char in_[560]; int inn = 0, nin = 0; short had[100];
@@ -565,8 +573,8 @@ char *lv_hdb_pack(const char *js, int *count) {
         if (kind[k] == 1) bad = 1; else if (kind[k] == 2) lv_text_genre(g, sizeof g, name[k], &ng);
       }
       if (n + 1500 > cap) { char *m = realloc(out, cap += cap / 2); if (!m) { json_free(&j); free(out); out = NULL; break; } out = m; }
-      if (title[0]) { n += (size_t)snprintf(out + n, cap - n, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\t%s\n", title, slug, in_range(json_gn(&j, 0, "y"), 2200), in_range(json_gn(&j, 0, "e"), 999), bad ? "!" : g, path,
-                                        json_get(&j, 0, "p") >= 0 ? in_range(json_gn(&j, 0, "p"), 30000) : 30000, newest(&j, json_get(&j, 0, "d")), bad ? "" : in_); ++*count; }
+      if (title[0]) { n += (size_t)snprintf(out + n, cap - n, "%s\t%s\t%d\t%d\t%s\t%s\t%d\t%d\t%s\t%d\n", title, slug, in_range(json_gn(&j, 0, "y"), 2200), in_range(json_gn(&j, 0, "e"), 999), bad ? "!" : g, path,
+                                        json_get(&j, 0, "p") >= 0 ? in_range(json_gn(&j, 0, "p"), 30000) : 30000, there && json_gn(&j, 0, "y") >= year - 1 ? newest - there + 1 : 0, bad ? "" : in_, longest(&j, json_get(&j, 0, "d"))); ++*count; } // (an old show that has just been put there isn't a new one)
       json_free(&j);
     }
     p = e + 1;
@@ -609,10 +617,10 @@ int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags) {
     int k = 0;
     if ((next = strchr(p, '\n'))) *next++ = 0;
     for (char *c = p; k < 11; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
-    if ((k != 9 && k != 11) || !f[0][0] || !strcmp(f[4], "!") || lv_never_name(f[0])) continue;
+    if ((k < 9 || k > 11) || !f[0][0] || !strcmp(f[4], "!") || lv_never_name(f[0])) continue;
     const int rank = atoi(f[6]), days = atoi(f[7]);
     LvCatShow *s = &l[n];
-    *s = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), NULL, 0};
+    *s = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), (short)(k == 10 ? in_range(atoi(f[9]), 30000) : 0), NULL, 0};
     s->alt = s->banner = s->story = s->by = "";
     if (k == 11) { s->banner = f[9]; s->story = f[10]; } // (its own: lv_jav_join's)
     if (tags->of) {
@@ -742,7 +750,7 @@ int lv_dub_named(const LvPost *p) {
 }
 int lv_episode_rank(const LvPost *p, int others) {
   const int l = lv_post_lines(p);
-  return p->dub ? LV_EP_DUB : p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
+  return p->dub ? LV_EP_DUB : lv_post_brief(p) ? LV_EP_BRIEF : p->sized == 3 ? LV_EP_GONE : p->ready < 0 ? LV_EP_LATE : l >= 1080 || p->sized == 4 || (!l && p->sized != 2 && others) ? LV_EP_BIG : LV_EP_GOOD;
 }
 int lv_show_episodes(const char *title, const char *alt, LvPost *p, int n, int *ep) {
   char name[320];

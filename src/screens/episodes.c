@@ -257,7 +257,7 @@ typedef struct { int st, alt; unsigned since; LvPost *p; int *ep; int n; char er
 typedef struct { unsigned key, used; FoundAt at[ES_MAX]; } Found;
 static Found founds[8]; // (the last shows looked at; the drawing thread's)
 typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; int size; long long post; char *page, *file; } FindJob; // (size: not the show, but how large that post's video is)
-typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h, dub; long long post; } FindDone; // (dub: its sound isn't the original. size: LvPost's sized, 0: it was given up)
+typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h, dub, brief; long long post; } FindDone; // (dub: its sound isn't the original. size: LvPost's sized, 0: it was given up)
 static pthread_mutex_t efmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t efcv = PTHREAD_COND_INITIALIZER;
 #define EF_N 3
@@ -387,7 +387,7 @@ static void ef_size(int me, LvHttp *h, const FindJob *j, FindDone *d) {
     if ((f.st == 403 || f.st == 404 || f.st == 410) && lv_video_fallback(url, other, sizeof other) == 0) { snprintf(url, sizeof url, "%s", other); lv_media_facts_far(far_part, &f, &m); }
     lv_http_set_referer(h, NULL);
     d->size = f.st == 404 || f.st == 410 ? 3 : m.w > 0 || f.st == 206 ? 2 : 4;
-    d->w = m.w; d->h = m.h; d->dub = lv_lang_dub(m.lang);
+    d->w = m.w; d->h = m.h; d->dub = lv_lang_dub(m.lang); d->brief = m.secs > 0 && m.secs < LV_BRIEF;
     if (paged && d->size == 2) found_keep(j->page, url);
   }
   if (d->size != 2 && ef_gen != j->gen) d->size = 0;
@@ -504,7 +504,7 @@ static void ef_take(void) {
     for (int k = 0; k < COUNT(founds); k++) if (founds[k].key == d->key) f = &founds[k];
     FoundAt *a = f ? &f->at[d->id] : NULL;
     if (d->post >= 0) { // (how large one is)
-      for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; a->p[k].dub = (signed char)d->dub; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
+      for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; a->p[k].dub = (signed char)d->dub; a->p[k].brief = (signed char)d->brief; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
       free(d);
       ef_ver++;
       continue;
@@ -1319,10 +1319,11 @@ static int sec_list(int code, int *o, int most) { // (its shows, in its order)
     return n; }
   const int *from = code == SEC_NEW || code == SEC_JNEW ? cat_new : cat_pop, tag = code == SEC_TAG ? ep_tag : sec_genre(code) ? cat_.sec[code - SEC_GENRE] : -1;
   if ((code == SEC_TAG || sec_genre(code)) && tag < 0) return 0;
+  const int early = code == SEC_NEW || code == SEC_POP; // (nothing there to watch yet: not where one looks for something to watch)
   const int to = code == SEC_TAG || sec_jav(code) ? cat_.own + jav_n() : cat_.own; // (the JAV ones are the last in both, and aren't among the others unless a category's asked for that has them)
   for (int k = sec_jav(code) ? cat_.own : 0; k < to && n < most; k++) {
     const int s = from[k];
-    if ((sec_genre(code) ? cat_.in[s] >> (code - SEC_GENRE) & 1 : tag < 0 || lv_cat_has(&cat_.l[s], tag)) && !cat_out(s)) o[n++] = s;
+    if ((sec_genre(code) ? cat_.in[s] >> (code - SEC_GENRE) & 1 : tag < 0 || lv_cat_has(&cat_.l[s], tag)) && !cat_out(s) && !(early && lv_cat_soon(&cat_.l[s]))) o[n++] = s;
   }
   return n;
 }
@@ -1347,11 +1348,10 @@ static void feat_from(int (*nth)(int k), int n) {
   ep_feat_more = waits > 0 && nep_feat < FEATS;
 }
 static int feat_jav(int k) { return k < jav_n() ? cat_pop[cat_.own + (k + show_today() * 5) % (jav_n() < 30 ? jav_n() : 30)] : -1; }
-static int feat_home(int k) { // (the newest, then the popular ones, each day from another place on)
-  if (k < 10) return k < cat_.own ? cat_new[k] : -1;
+static int feat_home(int k) { // (the popular ones, each day from another place on; none that isn't out yet)
   const int m = cat_.own < 160 ? cat_.own : 160;
-  k -= 10;
-  return k < m ? cat_pop[k < 48 && m >= 48 ? (k + show_today() * 7) % 48 : k] : -1;
+  const int s = k < m ? cat_pop[k < 48 && m >= 48 ? (k + show_today() * 7) % 48 : k] : -1;
+  return s >= 0 && lv_cat_soon(&cat_.l[s]) ? -1 : s;
 }
 static int feat_sec(int k) { return k < nep_grid ? ep_grid[k] : -1; }
 static float er_h(const ERow *r, float room);
@@ -1439,7 +1439,7 @@ static void ep_build(void) {
 }
 static void ep_build_feats(void) {
   if (!cat_.n) { nep_feat = 0; return; }
-  // the banner's: the newest and, another few each day, some of the most popular; elsewhere the section's first
+  // the banner's: another few each day of the most popular; elsewhere the section's first
   const int cur = ep_hero < nep_feat ? ep_feat[ep_hero] : -1;
   nep_feat = 0; ep_feat_more = 0;
   if (!cp->comics && ep_sec == SEC_JAV && !jav_n()) return; // (none of them yet: no other's banner over that)
@@ -1466,7 +1466,7 @@ static void ep_build_feats(void) {
   if (cp->comics) for (int k = 0; k < nep_grid && !nep_feat; k++) feat_put(ep_grid[k], 0);
   for (int r = 0; r < nep_rows && cp->comics && !nep_feat; r++) for (int i = 0; i < ep_rows[r].n && nep_feat < FEATS; i++) feat_put(ep_rows[r].l[i], 0); // (nobody has one, the sites' newest alone being here: their covers)
   if (!nep_feat && !cp->comics && !ep_feat_more) { // (nothing to be had of any of them just now: posters)
-    for (int k = 0; k < cat_.n && !nep_feat; k++) if (cat_.l[cat_new[k]].poster[0] && !cat_out(cat_new[k])) ep_feat[nep_feat++] = cat_new[k];
+    for (int k = 0; k < cat_.n && !nep_feat; k++) if (cat_.l[cat_pop[k]].poster[0] && !cat_out(cat_pop[k])) ep_feat[nep_feat++] = cat_pop[k];
     unsigned seed = (unsigned)show_today() * 2654435761u;
     for (int t = 0; t < 60 && nep_feat < FEATS; t++) {
       seed = seed * 1664525u + 1013904223u;
@@ -1538,6 +1538,7 @@ static void ep_facts(const LvCatShow *s, char *o, size_t cap) { // "4 episodes Â
     return;
   }
   if (lv_jav_is(s->slug)) n = (size_t)snprintf(o, cap, "Film");
+  else if (lv_cat_soon(s)) n = (size_t)snprintf(o, cap, "Not out yet, only a trailer");
   else if (s->episodes > 0) n = (size_t)snprintf(o, cap, "%d episode%s", s->episodes, s->episodes == 1 ? "" : "s");
   if (s->year > 0 && n < cap) snprintf(o + n, cap - n, "%s%d", n ? " \u00b7 " : "", s->year);
 }
@@ -2200,6 +2201,7 @@ static int sp_less(Found *f, int e) {
 }
 // A frame of looking for them: the main source, then, as long as one's missing, the others that are on, each in its
 // turn, three at a time at most, the next after 1.2 s without a word; asked to look everywhere, all of them at once
+static int sp_brief(int e) { const Found *f = ef_of(sp.key); for (int id = 0; id < ES_MAX; id++) for (int i = 0; f->at[id].st == FS_GOT && i < f->at[id].n; i++) if (f->at[id].ep[i] == e && lv_post_brief(&f->at[id].p[i])) return 1; return 0; } // (somewhere there's a trailer of it)
 static int sp_dubbed(int e) { const Found *f = ef_of(sp.key); for (int id = 0; id < ES_MAX; id++) for (int i = 0; f->at[id].st == FS_GOT && i < f->at[id].n; i++) if (f->at[id].ep[i] == e && f->at[id].p[i].dub) return 1; return 0; }
 static void sp_names(const LvShow *i, const char *title, char *o, size_t cap) { const int own = strcmp(i->title, title) != 0; snprintf(o, cap, "%s%s%s", own ? i->title : "", i->alt[0] && own ? "|" : "", i->alt); } // (what else it's called)
 static void sp_step(void) {
@@ -2239,7 +2241,7 @@ static void sp_step(void) {
       sfx_nope();
       if (!online_now()) say("Offline: turn on Wi-Fi in the Vita's settings");
       else if (sp_others()) { say("Not on your sources: the others can be searched"); sp.foc = 1; sp.btn = SB_MORE; }
-      else say(sp_dubbed(sp.play) ? "Only dubbed ones found: \u25a1 lists them" : "This episode isn't on any of the sources");
+      else say(sp_brief(sp.play) ? "It isn't out yet, it seems: there's only a trailer of it (\u25a1 lists it)" : sp_dubbed(sp.play) ? "Only dubbed ones found: \u25a1 lists them" : "This episode isn't on any of the sources");
       sp.play = sp.off = 0;
     }
   }
@@ -2589,7 +2591,7 @@ static void draw_ep_where(void) {
       char l[72];
       if (has >= 0) {
         const LvPost *q = &a->p[has]; char big[12]; sp_lines(q, big, sizeof big);
-        if (q->duration >= 60) snprintf(l, sizeof l, "%d min", (q->duration + 30) / 60); else snprintf(l, sizeof l, "%s", q->ready > 0 ? "Ready to play" : q->ready < 0 ? "Fetched first" : q->dub ? "Dubbed" : q->sized == 3 ? "Its file is gone" : big[0] ? "" : "Has it");
+        if (q->duration >= 60) snprintf(l, sizeof l, "%d min", (q->duration + 30) / 60); else snprintf(l, sizeof l, "%s", q->ready > 0 ? "Ready to play" : q->ready < 0 ? "Fetched first" : q->dub ? "Dubbed" : lv_post_brief(q) ? "Only a trailer" : q->sized == 3 ? "Its file is gone" : big[0] ? "" : "Has it");
         if (big[0] && !tor) { const size_t n = strlen(l); snprintf(l + n, sizeof l - n, "%s%s", n ? " \u00b7 " : "", big); }
       }
       else snprintf(l, sizeof l, "%s", a->st == FS_GOT ? "Hasn't got it" : a->st == FS_FAILED ? a->err : a->st == FS_ASKED ? "Looking\u2026" : "Tap to look");

@@ -343,7 +343,7 @@ static void *pics_main(void *arg) {
 }
 // The catalogue, made small: kept in shows_db.tsv (its day, then how it's written, in the first line), fetched anew
 // after a week. What's here is on the page at once; a newer one is, once the page is opened again
-#define CAT_FORM 3
+#define CAT_FORM 4
 // (what the page goes by, made here, on the thread that read it: thousands of shows sorted twice, looked through for each
 //  section and hashed took the page's first frame three screens' time and more)
 #define SECTS (LV_SECTIONS + LV_JSECTS) // (the shows' sections, then the JAV ones')
@@ -364,7 +364,7 @@ static int by_day(const void *a, const void *b) {
   JAV_LAST(a, b);
   const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b];
   const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
-  return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
+  return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : *(const int *)a - *(const int *)b;
 }
 static int cat_make(CatMade *c) {
   const int n = c->n;

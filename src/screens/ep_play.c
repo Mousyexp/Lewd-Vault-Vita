@@ -91,7 +91,7 @@ static void draw_ep_quick(void) {
   char l[120];
   const LvPost *p = sp_post(sq.ep);
   if (sq.found && p) snprintf(l, sizeof l, "Found on %s", es_name(sp.src[sq.ep] - 1));
-  else if (sq.failed) snprintf(l, sizeof l, "%s", !online_now() ? "Wi-Fi is off" : "Not found");
+  else if (sq.failed) snprintf(l, sizeof l, "%s", !online_now() ? "Wi-Fi is off" : sp_brief(sq.ep) ? "Only a trailer" : "Not found");
   else if (p && sp.less && (sp.less == 1 || now_ < 0)) snprintf(l, sizeof l, "%s\u2026", es_name(sp.src[sq.ep] - 1));
   else if (now_ >= 0) snprintf(l, sizeof l, "%s\u2026", es_name(now_));
   else snprintf(l, sizeof l, "Getting ready\u2026");

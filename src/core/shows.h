@@ -59,7 +59,8 @@ extern const struct LvSection { const char *name, *tag; } LV_SECTION[LV_SECTIONS
 typedef struct {
   const char *title, *slug, *genres, *poster; // (poster: its path there, "" for none: lv_cat_poster)
   short year, episodes;                       // (0: not known)
-  short rank, days;                           // (how popular, 0 the most; how long ago its newest episode came out as the catalogue was made, 0 not known)
+  short rank, days;                           // (how popular, 0 the most; how long ago it came out, or into the catalogue, as that was made, 0 not known)
+  short secs;                                 // (how long the longest of its episodes there is, in seconds, 0 not known)
   const short *tag; short ntags;              // (its categories, all of them: places in LvCatTags)
   // (a comic's, besides: comics.h. alt: its other names, a line each; by: who made it; src: whose it is, 0 the database's,
   //  else the source's number, from 1; land: where from, "KR"; going: 1 there's more to come, 2 it's done)
@@ -72,6 +73,7 @@ typedef struct { const char **name; int n; short *of; } LvCatTags; // (every cat
 int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags);
 void lv_cat_tags_free(LvCatTags *tags);
 int lv_cat_has(const LvCatShow *s, int tag);
+int lv_cat_soon(const LvCatShow *s); // (1: it isn't out yet, there's a trailer of it at most)
 void lv_cat_poster(const LvCatShow *s, int width, char *out, size_t cap); // (width: 160, 320 or 480)
 // Those whose names have these words in them, the likeliest first: their places in s
 int lv_cat_search(const LvCatShow *s, int n, const char *words, int *out, int most);
@@ -90,7 +92,9 @@ int lv_source_worth(int ms, int kbps, int has);
 // known how many; 1 it's 1080p or more: heavy going for the Vita, and longer to come (or its file didn't come when it was looked at); 2 a torrent that has to be fetched first; 3 its file's gone; 4 it's dubbed: never
 // taken, unless it's chosen by hand.
 // others: what the show's other episodes from there are, where this one isn't known: 1 they're 1080p, 0 they aren't, or nobody knows
-enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_LATE, LV_EP_GONE, LV_EP_DUB };
+enum { LV_EP_GOOD, LV_EP_BIG, LV_EP_LATE, LV_EP_GONE, LV_EP_DUB, LV_EP_BRIEF };
+#define LV_BRIEF 170 // (seconds: a video under an episode's name that's no longer than this is its trailer)
+static inline int lv_post_brief(const LvPost *p) { return p->brief || (p->duration > 0 && p->duration < LV_BRIEF); }
 int lv_episode_rank(const LvPost *p, int others);
 // Its name or its page's says it's dubbed. (Where nothing does, its file may: LvPost.dub, lv_lang_dub. December 2026, listened to: of
 // 194 of Hentai Moon's 2 were dubbed, in Russian, and both files say so; the ones in English were made in it)
