@@ -5,6 +5,7 @@
 // becomes of it, is the page's own (NetPics). Compiled inside main.c.
 
 typedef struct NetPics NetPics;
+#define LV_OWN "https://own.invalid/" // (a picture the app has made itself, asked for like any other. Nothing of it is on the network: own_put)
 typedef struct {
   char *url;            // (malloc'd)
   int w, h;             // (as big as it's drawn: decode_exact)
@@ -62,6 +63,30 @@ static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
 }
 
 // ----- a logo looked up at The Movie Database, by the key of whoever uses the app -----
+// The app's own (LV_OWN): the last few in memory, and on the card like the others
+static struct { uint64_t key; uint8_t *b; size_t n; unsigned used; } own_pics[24];
+static unsigned own_no;
+static pthread_mutex_t own_mx = PTHREAD_MUTEX_INITIALIZER;
+static int is_own(const char *url) { return !strncmp(url, LV_OWN, sizeof LV_OWN - 1); }
+static void own_put(const char *url, uint8_t *b, size_t n) { // (b: a JPEG's bytes, kept or let go of here. Not on the drawing thread: it goes onto the card)
+  pv_cache_put(url, b, n);
+  const uint64_t key = addr_key(url);
+  pthread_mutex_lock(&own_mx);
+  int k = 0;
+  for (int i = 0; i < COUNT(own_pics); i++) { if (own_pics[i].b && own_pics[i].key == key) { k = i; break; } if (own_pics[k].b && (!own_pics[i].b || own_pics[i].used < own_pics[k].used)) k = i; }
+  uint8_t *was = own_pics[k].b;
+  own_pics[k] = (typeof(own_pics[0])){key, b, n, ++own_no};
+  pthread_mutex_unlock(&own_mx);
+  free(was);
+}
+static int own_get(const char *url, uint8_t **b, size_t *n) {
+  const uint64_t key = addr_key(url);
+  int got = 0;
+  pthread_mutex_lock(&own_mx);
+  for (int i = 0; i < COUNT(own_pics) && !got; i++) if (own_pics[i].b && own_pics[i].key == key && (*b = malloc(own_pics[i].n + 1))) { memcpy(*b, own_pics[i].b, own_pics[i].n); (*b)[*n = own_pics[i].n] = 0; own_pics[i].used = ++own_no; got = 1; }
+  pthread_mutex_unlock(&own_mx);
+  return got || pv_cache_get(url, b, n);
+}
 static char tmdb_key[LV_TMDB_KEY]; // ("": none, nothing's asked there. screens/tmdb_ui.c)
 static volatile int tmdb_bad;      // (it turned the key down: nothing more's asked with it)
 static pthread_mutex_t tkmx = PTHREAD_MUTEX_INITIALIZER;
@@ -318,6 +343,7 @@ static void *np_main(void *arg) {
       uint8_t *b = NULL;
       size_t n = 0;
       if (!p.url || !p.url[0]) { np_failed(&p, 404); continue; }
+      if (is_own(p.url)) { if (own_get(p.url, &b, &n)) np_came(&p, b, n, 0); else np_failed(&p, 404); free(b); if (lv_many_running(m)) break; continue; }
       if (p.of->make) { LvPixels px = {0}; if (p.of->make(&p, &px)) { np_over(&p, &px); if (lv_many_running(m)) break; continue; } }
       if (by_tmdb(p.url) && tmdb_known_none(p.url)) { np_failed(&p, 404); continue; }
       if (by_tmdb(p.url) && pv_cache_get(p.url, &b, &n)) {

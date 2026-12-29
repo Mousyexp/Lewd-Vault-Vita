@@ -256,8 +256,8 @@ enum { FS_NOT, FS_ASKED, FS_GOT, FS_FAILED };
 typedef struct { int st, alt; unsigned since; LvPost *p; int *ep; int n; char err[72]; } FoundAt; // (alt: its other name was known when it was looked for)
 typedef struct { unsigned key, used; FoundAt at[ES_MAX]; } Found;
 static Found founds[8]; // (the last shows looked at; the drawing thread's)
-typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; int size; long long post; char *page, *file; } FindJob; // (size: not the show, but how large that post's video is)
-typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h, dub, brief; long long post; } FindDone; // (dub: its sound isn't the original. size: LvPost's sized, 0: it was given up)
+typedef struct { unsigned key; int id, site, gen; char title[200], alt[320]; int size; long long post; char *page, *file; int ep; } FindJob; // (size: not the show, but how large that post's video is; 2: a picture out of it, for that episode)
+typedef struct FindDone { struct FindDone *next; unsigned key; int id, n, ok, dead, ms; LvPost *p; int *ep; char err[72]; int size, w, h, dub, brief; long long post; int of; } FindDone; // (dub: its sound isn't the original. size: LvPost's sized, 0: it was given up)
 static pthread_mutex_t efmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t efcv = PTHREAD_COND_INITIALIZER;
 #define EF_N 3
@@ -393,6 +393,76 @@ static void ef_size(int me, LvHttp *h, const FindJob *j, FindDone *d) {
   if (d->size != 2 && ef_gen != j->gen) d->size = 0;
   LOG("episodes: a video of source %d: %dx%d (%d)\n", j->id, d->w, d->h, f.st);
 }
+static void shot_came(unsigned key, int ep, int ok);
+#define SHOT_W 320
+#define SHOT_H 180
+static void shot_url(const char *slug, int ep, char *out, size_t cap) { snprintf(out, cap, LV_OWN "episode/%s/%d", slug, ep); }
+// A picture out of an episode's video, at a third of it, where no source has one of that very episode (media/shot.h): a few hundred KB of it
+static long shot_mem(void *u, int64_t at, void *b, size_t n) {
+  const LvGot *g = u;
+  if (at >= (int64_t)g->n) return -1;
+  if (n > g->n - (size_t)at) n = g->n - (size_t)at;
+  memcpy(b, g->b + at, n);
+  return (long)n;
+}
+static int shot_hls(int me, LvHttp *h, char *url, size_t cap, LvPixels *px) { // (it comes in pieces: the one that's played then)
+  char pics[2048], sound[2048]; const char *err = NULL, *why = NULL; int rate = 0, r = -1;
+  LvGot g = {0};
+  if (lv_http_get(h, url, &g.b, &g.n, 1u << 20, &ef_cancel[me], NULL, &err) != 200 || !g.b) { free(g.b); return -1; }
+  if (lv_hls_pick((char *)g.b, url, 480, pics, sound, sizeof pics, &rate) == 1) {
+    snprintf(url, cap, "%s", pics);
+    free(g.b); g = (LvGot){0};
+    if (lv_http_get(h, url, &g.b, &g.n, 1u << 20, &ef_cancel[me], NULL, &err) != 200 || !g.b) { free(g.b); return -1; }
+  }
+  LvHls *l = lv_hls_new((char *)g.b, url, NULL, NULL, rate, &why);
+  free(g.b); g = (LvGot){0};
+  for (int t = 0; l && t < 2 && r < 0 && !ef_cancel[me]; t++) {
+    const int k = lv_hls_when(l, lv_hls_ms(l) * (t ? 11 : 7) / 20);
+    char piece[2048]; uint8_t *key = NULL; size_t nk = 0;
+    if (!lv_hls_url(l, 0, k, piece, sizeof piece)) break;
+    const char *lock = lv_hls_locked(l, 0, k);
+    if (lock && (lv_http_get(h, lock, &key, &nk, 4096, &ef_cancel[me], NULL, &err) != 200 || nk != 16)) { free(key); break; }
+    if (lv_http_get(h, piece, &g.b, &g.n, 6u << 20, &ef_cancel[me], NULL, &err) == 200 && g.b && lv_hls_open(l, 0, k, key, g.b, &g.n) == 0) {
+      LvShotOf of = {.part = shot_mem, .u = &g, .stop = &ef_cancel[me], .most = 8 << 20, .whole = 1};
+      r = lv_shot(&of, SHOT_W, SHOT_H, px);
+      if (!r && !t && !lv_shot_shows(px)) { free(px->rgba); px->rgba = NULL; r = -1; }
+    }
+    free(key); free(g.b); g = (LvGot){0};
+  }
+  if (l) lv_hls_free(l);
+  return r;
+}
+static void ef_shot(int me, LvHttp *h, const FindJob *j, FindDone *d) {
+  pthread_mutex_lock(&wmx);
+  int kind = LV_SITES[j->site].kind;
+  pthread_mutex_unlock(&wmx);
+  char url[2048], other[2048];
+  const char *err = NULL;
+  LvPixels px = {0};
+  int r = -1; int64_t took = 0;
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  snprintf(url, sizeof url, "%s", j->file ? j->file : "");
+  if (paged_kind(kind) && page_video(h, j->page ? j->page : "", url, sizeof url, &ef_cancel[me], &err, &kind)) url[0] = 0;
+  if (!strncmp(url, "http", 4)) {
+    if (paged_kind(kind)) found_keep(j->page, url); // (its address, for when it's played in a moment)
+    lv_http_set_referer(h, j->page);
+    if (lv_hls_is(url)) r = shot_hls(me, h, url, sizeof url, &px);
+    else {
+      FarFile f = {h, url, &ef_cancel[me], 0};
+      LvShotOf of = {.part = far_part, .u = &f, .stop = &ef_cancel[me], .most = 5 << 20};
+      r = lv_shot(&of, SHOT_W, SHOT_H, &px);
+      if (r < 0 && !of.took && (f.st == 403 || f.st == 404 || f.st == 410) && lv_video_fallback(url, other, sizeof other) == 0) { snprintf(url, sizeof url, "%s", other); r = lv_shot(&of, SHOT_W, SHOT_H, &px); }
+      took = of.took;
+    }
+    lv_http_set_referer(h, NULL);
+  }
+  size_t n = 0;
+  uint8_t *b = r ? NULL : lv_encode_jpeg(&px, 90, &n);
+  free(px.rgba);
+  if (b) { char own[300]; shot_url(j->title, j->ep, own, sizeof own); own_put(own, b, n); }
+  d->ok = b != NULL;
+  LOG("episodes: a picture out of episode %d of source %d: %s, %d KB, %d ms\n", j->ep, j->id, b ? "had" : "none", (int)(took >> 10), (int)((sceKernelGetProcessTimeWide() - t0) / 1000));
+}
 static void *ef_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   pin_to_core(2);
@@ -410,8 +480,9 @@ static void *ef_main(void *arg) {
     if (!d) { if (j.size) { free(j.page); free(j.file); } pthread_mutex_lock(&efmx); ef_now[me].key = 0; pthread_mutex_unlock(&efmx); continue; }
     const char *err = NULL;
     const uint64_t t0 = sceKernelGetProcessTimeWide();
-    d->key = j.key; d->id = j.id; d->post = j.size ? j.post : -1;
-    if (j.size) { ef_size(me, h, &j, d); free(j.page); free(j.file); }
+    d->key = j.key; d->id = j.id; d->post = j.size ? j.post : -1; d->of = j.ep;
+    if (j.size == 2) { d->size = 2; ef_shot(me, h, &j, d); free(j.page); free(j.file); }
+    else if (j.size) { ef_size(me, h, &j, d); free(j.page); free(j.file); }
     else {
       const int n = ef_ask(me, h, m, &j, &d->p, &d->ep, &err);
       d->ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
@@ -503,6 +574,7 @@ static void ef_take(void) {
     Found *f = NULL;
     for (int k = 0; k < COUNT(founds); k++) if (founds[k].key == d->key) f = &founds[k];
     FoundAt *a = f ? &f->at[d->id] : NULL;
+    if (d->of) { shot_came(d->key, d->of, d->ok); free(d); continue; } // (a picture out of one)
     if (d->post >= 0) { // (how large one is)
       for (int k = 0; a && a->st == FS_GOT && k < a->n; k++) if (a->p[k].id == d->post && (a->p[k].sized == 1 || a->p[k].sized == 4)) { a->p[k].sized = (signed char)d->size; a->p[k].dub = (signed char)d->dub; a->p[k].brief = (signed char)d->brief; if (d->w > 0) { a->p[k].own_w = d->w; a->p[k].own_h = d->h; } }
       free(d);
@@ -559,6 +631,22 @@ static int ef_want_size(Found *f, int id, int i) {
   pthread_mutex_unlock(&efmx);
   return 1;
 }
+// A picture out of the i-th of a source's, for that episode, after all else. 1: it's asked for
+static int ef_want_shot(Found *f, int id, int i, const char *slug, int ep) {
+  const LvPost *p = &f->at[id].p[i];
+  const int site = es_site(id);
+  int ok = 0;
+  if (site < 0 || es_debrid(id) || !ef_on || !lock_now(&efmx)) return 0;
+  if (!nef_jobs) {
+    FindJob *j = &ef_jobs[nef_jobs++];
+    *j = (FindJob){.key = f->key, .id = id, .site = site, .gen = ef_gen, .size = 2, .post = p->id, .ep = ep, .page = strdup(p->page ? p->page : ""), .file = strdup(p->file ? p->file : "")};
+    snprintf(j->title, sizeof j->title, "%s", slug);
+    pthread_cond_signal(&efcv);
+    ok = 1;
+  }
+  pthread_mutex_unlock(&efmx);
+  return ok;
+}
 // (all that are known of the show from there are 1080p: so are the others, most likely)
 static int ef_big(const FoundAt *a) {
   int big = 0;
@@ -598,7 +686,7 @@ static void ef_drop(void) {
   ef_gen++;
   for (int k = 0; k < nef_jobs; k++) for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key && founds[f].at[ef_jobs[k].id].st == FS_ASKED) founds[f].at[ef_jobs[k].id].st = FS_NOT;
   for (int k = 0; k < nef_jobs; k++) if (ef_jobs[k].size) {
-    for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key) { FoundAt *a = &founds[f].at[ef_jobs[k].id]; for (int i = 0; a->st == FS_GOT && i < a->n; i++) if (a->p[i].id == ef_jobs[k].post && a->p[i].sized == 1) a->p[i].sized = 0; }
+    if (ef_jobs[k].size == 1) for (int f = 0; f < COUNT(founds); f++) if (founds[f].key == ef_jobs[k].key) { FoundAt *a = &founds[f].at[ef_jobs[k].id]; for (int i = 0; a->st == FS_GOT && i < a->n; i++) if (a->p[i].id == ef_jobs[k].post && a->p[i].sized == 1) a->p[i].sized = 0; }
     free(ef_jobs[k].page); free(ef_jobs[k].file);
   }
   nef_jobs = 0;
@@ -628,13 +716,13 @@ static const struct { short w, h, pw, fade, from; } EP_SIZE[] = { // (pw: how wi
 };
 #define EPICS 224
 // (tint: a banner's strongest colour, 0xRRGGBB. top, wide: a logo's: how far down it begins, how wide it came out)
-typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed, since; unsigned tint; short top, wide; } EPic; // (since: first asked for. made: 1 of a poster at its right, 2 cut out of the poster, as wide as it is. held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
+typedef struct { char *url; unsigned key; volatile signed char st; signed char size, made, held; PicRef ref; vita2d_texture *t; unsigned at, used, failed, since; unsigned tint; short top, wide; uint64_t look; } EPic; // (since: first asked for. made: 1 of a poster at its right, 2 cut out of the poster, as wide as it is. held: a poster that came as a wide picture, not shown before `at`: an upright one from elsewhere may take its place.) (t: the banner's, a texture of its own, and when it came; st: 0 to be asked for, 1 asked, 4 on its way, 2 here, 3 not to be had)
 static EPic epics[EPICS];
 static Tray ep_tray;
 static pthread_mutex_t epmx = PTHREAD_MUTEX_INITIALIZER;
 static short ep_asked[72], ep_want[72]; // (this frame's, the first the most wanted; what the picture threads were told)
 static int nep_asked, nep_want;
-static struct { int at, flat; unsigned key, tint; short top, wide; LvPixels px; } ep_got[8];
+static struct { int at, flat; unsigned key, tint; short top, wide; uint64_t look; LvPixels px; } ep_got[8]; // (look: of an episode's still, media/shot.h)
 static volatile int nep_got;
 static int ep_next(PicAsk *a) {
   int got = 0;
@@ -752,11 +840,12 @@ static void ep_here(PicAsk *a, LvPixels *px) {
   if (px->rgba && a->mark) { int x, w, h; lv_mark_box(px, &x, &top, &w, &h); wide = x + w; }
   if (px->rgba && ((a->kind && !a->flat) || a->up) && !(a->kind == 2 && !a->up ? ep_cut : ep_made)(px, epics[a->a].size)) { free(px->rgba); px->rgba = NULL; }
   if (px->rgba && (size == EP_HERO || size == EP_CARD)) tint = lv_tint_of(px->rgba, px->w, px->h, 0xFFD2E2);
+  const uint64_t look = px->rgba && size == EP_STILL ? lv_look_of(px) : 0;
   if (px->rgba) ep_shade(px, size, (!a->kind || a->flat) && !a->up);
   pthread_mutex_lock(&epmx);
   EPic *e = &epics[a->a];
   if (e->key == (unsigned)a->c && e->st == 4) {
-    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].flat = a->flat || !px->rgba; ep_got[nep_got].key = e->key; ep_got[nep_got].tint = tint; ep_got[nep_got].top = (short)top; ep_got[nep_got].wide = (short)wide; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
+    if (nep_got < COUNT(ep_got)) { ep_got[nep_got].at = a->a; ep_got[nep_got].flat = a->flat || !px->rgba; ep_got[nep_got].key = e->key; ep_got[nep_got].tint = tint; ep_got[nep_got].top = (short)top; ep_got[nep_got].wide = (short)wide; ep_got[nep_got].look = look; ep_got[nep_got].px = *px; nep_got++; px->rgba = NULL; }
     else e->st = 0; // (no room to hand it over: asked for again)
   }
   pthread_mutex_unlock(&epmx);
@@ -925,7 +1014,7 @@ static void epics_take(void) { // (those that came: a big one or three small a f
           banner_let(e->t); e->t = t; e->top = g[k].top; e->wide = g[k].wide; e->at = now_at(); e->st = 2;
         } else e->st = 0;
       }
-      else { e->tint = g[k].tint; e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
+      else { e->tint = g[k].tint; e->look = g[k].look; e->ref = tray_keep(&ep_tray, &g[k].px, g[k].px.h); e->st = e->ref.id ? 2 : 0; }
     }
     free(g[k].px.rgba);
   }
@@ -2005,6 +2094,9 @@ static struct {
   signed char src[EPL_MAX + 1], ix[EPL_MAX + 1]; // (the source each episode's to come from, + 1, and which of its posts)
   signed char still[EPL_MAX + 1], stix[EPL_MAX + 1], stay[EPL_MAX + 1]; // (the source with the best picture of it, + 1, and which of its posts; which of sp_still's it has been shown with, + 1)
   int seek, seeks, sought; // (better pictures may come; how many sources have been asked for those alone; that's over)
+  signed char same[EPL_MAX + 1], shot[EPL_MAX + 1]; // (what it's shown with is another episode's picture too; one out of its video: 1 asked for, 2 there, 3 not to be had)
+  signed char dull[ES_MAX]; int nohad, shot_gen; // (sources that have the same picture for several; those of the last time are such ones; as of when it was asked for)
+  struct { short at, from; unsigned key, from_key; } pic[EPL_MAX + 1]; // (what it's drawn with, as epics' place + 1, and what it was before: that stays under it till it's here)
 } sp;
 static char *sp_had; // (the stills it had the last time: its line of episode_stills.tsv)
 static int ew_on, ew_sel; static unsigned ew_seen; // (the window with an episode's sources; the one with their order: es_on)
@@ -2047,7 +2139,7 @@ static void sp_sort(void) {
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e] || sp_late(e); // (another may have it to play at once)
   signed char best[EPL_MAX + 1] = {0}; // (whose picture of each is the best: a real still before a small one before a poster; among equals its own source's)
   for (int k = 0; k < srcs_n(sp.jav); k++) {
-    const int id = srcs_at(sp.jav, k), worth = 2 * lv_still_worth(es_name(id)) + 1; const FoundAt *a = &f->at[id];
+    const int id = srcs_at(sp.jav, k), worth = 2 * (sp.dull[id] ? 0 : lv_still_worth(es_name(id))) + 1; const FoundAt *a = &f->at[id];
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
       const int e = a->ep[i], w = e >= 1 && e <= sp.n ? worth + (sp.src[e] == id + 1) : 0;
       if (w > best[e < 1 || e > sp.n ? 0 : e] && a->p[i].preview && !strncmp(a->p[i].preview, "http", 4)) { best[e] = (signed char)w; sp.still[e] = (signed char)(id + 1); sp.stix[e] = (signed char)i; }
@@ -2055,29 +2147,69 @@ static void sp_sort(void) {
   }
 }
 static const LvPost *sp_post(int e) { return e >= 1 && e <= sp.n && sp.src[e] ? &ef_of(sp.key)->at[sp.src[e] - 1].p[(int)sp.ix[e]] : NULL; }
-static int sp_worth(int e) { return sp.still[e] ? lv_still_worth(es_name(sp.still[e] - 1)) : -1; } // (what the sources' best picture of it is; -1: they have none)
+static int sp_worth(int e) { return sp.still[e] ? sp.dull[sp.still[e] - 1] ? 0 : lv_still_worth(es_name(sp.still[e] - 1)) : -1; } // (what the sources' best picture of it is; -1: they have none)
 // An episode's still, the best there is: 0 hstream.moe's of that very one (960 across, and known before any source has answered), 1 the one it had
-// the last time, 2 the best of the sources'. A poster or a small one only once there's nothing better to come
+// the last time, 2 the best of the sources', 3 one out of its own video. A poster or a small one only once there's nothing better to come
 static const char *sp_still(int e, int which) {
-  static char u[400];
+  static char u[400], own[300];
   if (e < 1 || e > sp.n) return NULL;
   if (which == 0) return cat_still(sp.k, e);
-  if (which == 1) return sp_had && lv_stills_get(sp_had, sp.slug, e, u, sizeof u) ? u : NULL;
-  if (!sp.still[e] || (sp.seek && sp_worth(e) < 2)) return NULL;
+  if (which == 3) { if (sp.shot[e] != 2) return NULL; shot_url(sp.slug, e, own, sizeof own); return own; }
+  if (which == 1) return sp_had && !sp.nohad && lv_stills_get(sp_had, sp.slug, e, u, sizeof u) ? u : NULL;
+  if (!sp.still[e] || (sp.seek && sp_worth(e) < 2 && !sp.same[e])) return NULL;
   return ef_of(sp.key)->at[sp.still[e] - 1].p[(int)sp.stix[e]].preview;
 }
 static EPic *sp_pic(int e, int ask) { // (the one that's been shown stays, whatever comes after it; one that can't be had makes room for the next)
+  static const signed char ORDER[] = {0, 1, 3, 2};
   const int was = sp.stay[e] - 1;
-  for (int k = was < 0 ? 0 : -1; k < 3; k++) {
-    const int which = k < 0 ? was : k;
-    if (k >= 0 && k == was) continue;
+  EPic *comes = NULL;
+  for (int k = was < 0 ? 0 : -1; k < 4; k++) {
+    const int which = k < 0 ? was : ORDER[k];
+    if (k >= 0 && which == was) continue;
     const char *u = sp_still(e, which);
     EPic *p = u ? epic(u, EP_STILL, 0, ask) : NULL;
     if (!p || p->st == 3) continue;
-    if (epic_tex(p) && (which < 2 || sp_worth(e) > 0)) sp.stay[e] = (signed char)(which + 1);
-    return p;
+    if (epic_tex(p) && (which != 2 || sp_worth(e) > 0)) sp.stay[e] = (signed char)(which + 1);
+    if (which != 3 || epic_tex(p)) return comes && !epic_tex(p) ? comes : p;
+    comes = p; // (till it's here, the one there was)
   }
-  return NULL;
+  return comes;
+}
+// Several episodes shown with one and the same picture (many a site has the show's poster, or its first episode's still, for all of them): that source's count for
+// nothing from then on, and better ones are looked for once more
+static void sp_twins(void) {
+  uint64_t look[EPL_MAX + 1];
+  signed char by[EPL_MAX + 1];
+  int found = 0;
+  if (sp.n < 2 || sp.jav || !every(15)) return;
+  for (int e = 1; e <= sp.n; e++) {
+    const int which = sp.stay[e] ? sp.stay[e] - 1 : 2;
+    const char *u = which == 0 || which == 3 || sp.same[e] ? NULL : sp_still(e, which);
+    EPic *p = u && !is_own(u) ? epic(u, EP_STILL, 0, 0) : NULL;
+    look[e] = p && epic_tex(p) ? p->look : 0; by[e] = (signed char)which;
+  }
+  for (int e = 1; e <= sp.n; e++) for (int g = 1; look[e] && g <= sp.n; g++) {
+    if (g == e || !look[g] || lv_look_far(look[e], look[g]) > LV_LIKE) continue;
+    if (by[e] == 1) sp.nohad = 1; else if (sp.still[e]) sp.dull[sp.still[e] - 1] = 1;
+    sp.same[e] = 1; sp.stay[e] = 0; found = 1;
+    break;
+  }
+  if (found) { sp.news = -1; sp.sought = 0; }
+}
+static void shot_came(unsigned key, int ep, int ok) { if (sp.key == key && ep >= 1 && ep <= EPL_MAX && sp.shot[ep] == 1) sp.shot[ep] = ok ? 2 : 3; }
+// One that has none of its own, once nothing better can come: taken out of its video, one after another, those in sight first
+static void sp_shots(Found *f) {
+  if (sp.shot_gen != ef_gen) { sp.shot_gen = ef_gen; for (int e = 1; e <= sp.n; e++) if (sp.shot[e] == 1) sp.shot[e] = 0; } // (given up: something else was wanted)
+  if (sp.quick || sp.seek || sp.play || sp.less || sp.busy >= 0 || now_at() - sp.at < 60 || eco_on || !online_now() || !every(6) || lean() || mem_short(24u << 20)) return;
+  for (int e = 1; e <= sp.n; e++) if (sp.shot[e] == 1) return;
+  const int first = (int)(sp.y / SP_ROW) + 1;
+  for (int e = first < 1 ? 1 : first; e <= sp.n && e < first + 4; e++) {
+    if (sp.shot[e] || (sp.stay[e] && !sp.same[e]) || sp_still(e, 0) || sp_still(e, 1) || (sp_worth(e) > 0 && !sp.same[e]) || !sp.src[e] || sp_late(e)) continue;
+    const LvPost *p = sp_post(e);
+    if (!p || lv_post_brief(p) || !ef_want_shot(f, sp.src[e] - 1, sp.ix[e], sp.slug, e)) { if (es_debrid(sp.src[e] - 1)) sp.shot[e] = 3; continue; }
+    sp.shot[e] = 1;
+    return;
+  }
 }
 static void sp_keep(void) { // (its page left, or one begun: the sources' stills it has are there at once the next time. hstream.moe's needn't be kept: their address is made of the name)
   LvStill s[16]; char u[16][400];
@@ -2087,7 +2219,7 @@ static void sp_keep(void) { // (its page left, or one begun: the sources' stills
     const int st = sp.stay[e];
     const char *a = st == 3 && sp_worth(e) < 1 ? NULL : st > 1 ? sp_still(e, st - 1) : NULL;
     if (!a || strlen(a) >= sizeof u[0]) continue;
-    strcpy(u[n], a); s[n].ep = e; s[n].url = u[n]; n++; news |= st == 3;
+    strcpy(u[n], a); s[n].ep = e; s[n].url = u[n]; n++; news |= st >= 3;
   }
   if (news) stills_keep(sp.slug, s, n);
 }
@@ -2130,7 +2262,7 @@ static void sp_begin(int e, int off, int from) { // (all its episodes that were 
     snprintf(q->site, sizeof q->site, "%s", LV_SITES[site].name);
     snprintf(q->page, sizeof q->page, "%s", p->page ? p->page : ""); snprintf(q->file, sizeof q->file, "%s", p->file ? p->file : ""); { // (its picture)
       const char *u = NULL;
-      for (int k = sp.stay[i] ? -1 : 0; k < 3 && !u; k++) { u = sp_still(i, k < 0 ? sp.stay[i] - 1 : k); const EPic *had = u ? epic(u, EP_STILL, 0, 0) : NULL; if (had && had->st == 3) u = NULL; }
+      for (int k = sp.stay[i] ? -1 : 0; k < 4 && !u; k++) { u = sp_still(i, k < 0 ? sp.stay[i] - 1 : k == 2 ? 3 : k == 3 ? 2 : k); const EPic *had = u ? epic(u, EP_STILL, 0, 0) : NULL; if (had && had->st == 3) u = NULL; }
       if (!u && p->preview) u = p->preview;
       snprintf(q->still, sizeof q->still, "%s", u ? u : "");
     }
@@ -2244,7 +2376,9 @@ static void sp_step(void) {
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
     if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = srcs_n(sp.jav); pass = 2; } }
   }
+  sp_twins();
   sp.seek = sp_seek(f);
+  sp_shots(f);
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
   if (sp.play && !sp.less && (sp.quick || !ep_window())) { // (less: it's there, but there may be a smaller one)
     if (sp.play <= sp.n && sp.src[sp.play] && (sp.busy < 0 || !sp_late(sp.play))) { const int from = sp.quick ? 3 : 0; if (from && !sq_found()) return; sp.quick = 0; const int e = sp.play, off = sp.off; sp.play = sp.off = 0; sp_begin(e, off, from); }
@@ -2294,6 +2428,12 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (lit > 0.01f) rrect_round(x - 6, y, SP_W + 6, h, 14, with_alpha(SURF2, (int)(150 * lit)));
   EPic *w = sp_pic(e, on ? 2 : 1), *under = w && epic_tex(w) && epic_in(w) >= 1 ? NULL : ep_wide(sp.k, sp.poster, EP_STILL, 1); // (till its still's here: the show's picture, which it comes up out of)
   if (!w || (!epic_tex(w) && epic_tex(under))) { w = under; under = NULL; }
+  if (epic_tex(w)) { // (a better one than there was comes up over that)
+    typeof(sp.pic[0]) *q = &sp.pic[e];
+    if (q->key != w->key) { q->from = q->at; q->from_key = q->key; q->at = (short)(w - epics + 1); q->key = w->key; }
+    EPic *was = q->from && epic_in(w) < 1 && epics[q->from - 1].key == q->from_key ? &epics[q->from - 1] : NULL;
+    if (epic_tex(was)) { was->used = drawn_no; under = was; }
+  }
   vita2d_texture *t = epic_tex(w), *ut = epic_tex(under);
   if (!(epl_flies(sp.slug, e, 0) && fly_card(&wfly, wfly.id, x, y + 6, pw, ph))) {
     const int c = 110 + (int)(100 * cv_01(on_off(key_of(30, i, 6), p || sp.busy >= 0)) + 45 * cv_01(got)); // (dark only when it's nowhere to be had)

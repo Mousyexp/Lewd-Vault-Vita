@@ -80,6 +80,7 @@
 #include "media/hls.h"
 #include "media/remux.h"
 #include "media/heads.h"
+#include "media/shot.h"
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/debrid.h"

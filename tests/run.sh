@@ -126,6 +126,10 @@ if command -v ffmpeg >/dev/null && has libavformat/avformat.h libavcodec/avcodec
   # (what FFmpeg says of a download broken off is no news)
   r=0; "$out-player" "$d" 2>"$d/said" || { r=$?; cat "$d/said"; }
   rm -rf "$d"; [ $r = 0 ]
+  # (a picture out of a far video: shot.c)
+  shd=$(mktemp -d); sh tests/shot_media.sh "$shd"
+  build shot -std=gnu11 src/media/shot.c -lavformat -lavcodec -lavutil -lm && { "$out-shot" "$shd" 2>"$shd/said" || { r=$?; cat "$shd/said"; exit $r; }; }
+  rm -rf "$shd"
   # (and what's saved of one that came in pieces: an MP4 of the same pictures and sound)
   build remux -std=gnu11 src/media/remux.c -lavformat -lavcodec -lavutil && "$out-remux" "$hlsd"
 else
