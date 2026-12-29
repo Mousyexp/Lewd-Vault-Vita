@@ -80,6 +80,10 @@ Commits since `main`, oldest first:
 30. The owner's list of some seventy sites (`5ca3a4a` and after), each looked at the way the app would reach it (HTTP/1.1, its own name). In: eight comic sources (`src/core/manga_more.h`), HStream, Hentaverse and
     HentaiBros for episodes, Nozomi, Kusowanka and Pixiv for pictures, Gelbooru without a key (`src/core/pic_sites.h`); AVIF pages; subtitles (`src/screens/subs.c`); **JAV films** as an option (`src/core/jav.c`), through
     Debrid too; the Featured comics with the wide pictures of Omega Scans' and MangaDistrict's front pages. The word filter knows Chinese, Japanese and Korean words. Settings' girl turns at once with her arm down.
+31. Motion, logos and what a press answers with (`3c2739c` and after). The banner over Episodes, Comics and JAV has the show's own logo where one's to be had (`src/core/logos.c`, trimmed and fitted in `src/media/mark.c`), else its name
+    lettered for it in one of 14 faces by its genres, in its banner's colour (`src/media/letter.c`); it moves on every 6 s instead of 9, one picture sliding over the other, and follows a finger. The banner or card pressed becomes the page of the
+    show, a row's still the player's picture, a cover the comic's page, and back. Hearts burst, a plus and a save's arrow turn into a tick, switches write one (`src/app/spark.c`). For a finger only: a light on the card held, cards that
+    lean apart as a row is drawn past its end, a glow at that end, the banner stretching as the page is drawn down.
 
 ## To do, in this order
 
@@ -109,6 +113,8 @@ Commits since `main`, oldest first:
 
 ## What to tell the owner
 
+- **Logos:** there's no open source of them that the app may use without a key: fanart.tv checks the browser, TMDB's rules and robots.txt keep programs without a key out. In the app: 19 shows (and the comics they come from) looked up one by one, new shows whose
+  own website shows its logo (AnimeFesta's), and comics on Manta and Tappytoon (33 of 395 popular ones). All the others get lettering made for them. With a TMDB key of the owner's own, more could come from there: offered.
 - **How long a real Vita's decoders take can't be known here**: Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 - **The app standing still after a ten-second skip** couldn't be made to happen here: what could have held the drawing up was taken out of its way. Ask whether it still does.
 - **Rule34.xyz's filter for minors stays**, as with every source: what it catches is left out of the list now instead of being refused when it's opened, and what it caught by mistake is let through.

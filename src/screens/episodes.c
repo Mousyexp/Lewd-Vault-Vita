@@ -3028,7 +3028,7 @@ static void ep_draw_tabs(float at, int lock) {
     const float on = on_off(key_of(PK(28), 299, 1), ec_on);
     GROUP(0, 0, sink(key_of(PK(28), 299, 2), touch_on(x0, y - 18, cw, 36)), x0 + cw / 2, y, 1);
     rrect_round(x0, y - 17, cw, 34, 17, mix_col4(RGBA(255, 255, 255, 34), ACC, on));
-    icon_sc("tag", x0 + 21, y, 0.62f, mix_col(TEXT, RGBA(20, 12, 16, 255), on)); text(x0 + 36, y + 5, mix_col(TEXT, RGBA(20, 12, 16, 255), on), 15, "Categories");
+    icon_sc("tag", x0 + 21, y, 0.62f, mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(on, 0.4f, 0.6f))); text(x0 + 36, y + 5, mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(on, 0.4f, 0.6f)), 15, "Categories");
     if (ep_catb && ep_zone == EZ_TABS && !ep_free) ep_ring = (typeof(ep_ring)){x0, y - 17, cw, 34, 17, 1};
     if (ep_tap(x0, y - 22, cw, 46)) { in.tap = 0; ec_open(); }
   }

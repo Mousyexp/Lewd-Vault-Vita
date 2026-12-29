@@ -4741,7 +4741,7 @@ static void draw_save_wizard(void) {
             SW_ITEM(2 + (k < 14 ? k : 14));
             GROUP(0, 0, sink(key_of(26, 6, k), sw_chip_held(k, 48)), cx + w / 2, cy + 24, 1);
             rrect(cx, cy, w, 48, 24, mix_col4(k == n - 1 ? with_alpha(SURF2, 160) : SURF2, ACC, on));
-            text_fit(cx + 22, cy + 31, mix_col(TEXT, RGBA(20, 12, 16, 255), on), 17, lb, (int)w - 34);
+            text_fit(cx + 22, cy + 31, mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(on, 0.4f, 0.6f)), 17, lb, (int)w - 34);
           }
           if (sw_chip_hit(k, 48)) { sw_catsel = k; sfx(SFX_TICK); if (k == n - 1 && !ime_open) ime_start(16, "The new category's name", "", 0); }
         }
@@ -4827,7 +4827,7 @@ static void draw_save_wizard(void) {
             rrect_round(cx, cy, cw, 40, 20, mix_col4(!place ? with_alpha(ACC, 50) : SURF2, ACC, picked));
             const int is = place && otag_pick[place - 1];
             const float n = flipped(key_of(26, 13, place), is), turn_ = is ? popped(n, 24) : 1 - cv_out3(n / 12);
-            const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), picked);
+            const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(picked, 0.4f, 0.6f)); // (at once, in the middle: it'd be as its ground is, else)
             if (is && n == 0) burst(cx + 21, cy + 20, 10, ACC, 0);
             if (place) plus_tick(cx + 21, cy + 20, 7.5f, turn_, with_alpha(ink, 150 + (int)(105 * picked)));
             text_fit(cx + (place ? 35 : 17), cy + 26, ink, 16, lab, (int)cw - (place ? 42 : 24));
@@ -5200,7 +5200,7 @@ static void wv_save_pill_draw(float shown_, float in_) {
   circle(cx, cy + 3, r + 1, RGBA(0, 0, 0, a / 3));
   circle(cx, cy, r, mix_col4(with_alpha(ACC, a), with_alpha(mix_col(SURF2, ACC, 0.25f), a * 220 / 255), done));
   gloss(cx, cy, r, RGBA(255, 255, 255, a / 3));
-  const unsigned ink = with_alpha(mix_col(RGBA(20, 12, 16, 255), TEXT, done), a);
+  const unsigned ink = with_alpha(mix_col(RGBA(20, 12, 16, 255), TEXT, cv_part(done, 0.4f, 0.6f)), a);
   save_icon(key_of(23, 6, (int)(addr_key(wres_key(&posts[wv])) & 4095)), cx, cy - 7, 0.92f, saved ? 2 : going, going ? saving_far(&posts[wv]) : -1, ink); // (its arrow falls into the tray while it comes, and turns into a tick)
   text_center(cx, cy + 22, ink, 13, saved ? "Saved" : "Save");
   if (busy < 0.99f && done < 0.99f) { GROUP(0, 0, 1, 0, 0, 1 - fmaxf(busy, done)); tri_badge(cx + r * 0.72f, cy - r * 0.72f, 12, a); } // (its button on the Vita)
@@ -5621,7 +5621,7 @@ static void draw_webview(void) {
       SOFT(run(pop, 34) < 1);
       rrect(x1, 12, w1, 38, 19, mix_col4(with_alpha(SURF2, a), with_alpha(ACC, a), lit));
       sheen(x1, 12, w1, 38, 19, 1, 0.6f, a / 7); // (glass light along its top)
-      text(x1 + 14, 37, with_alpha(mix_col(TEXT, RGBA(20, 12, 16, 255), lit), a), 16, l1);
+      text(x1 + 14, 37, with_alpha(mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(lit, 0.4f, 0.6f)), a), 16, l1);
       tri_badge(x1 + w1 - 15, 31, 10, a); // (△ on the pad: the same)
     }
     {

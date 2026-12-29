@@ -1987,7 +1987,7 @@ static void draw_book(void) {
         circle(cx, by + 3, r + 1, RGBA(0, 0, 0, 110));
         circle(cx, by, r, mix_col(mix_col(SURF2, ACC, 0.18f), ACC, on));
         gloss(cx, by, r, RGBA(255, 255, 255, (int)(60 + 60 * on)));
-        const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), on);
+        const unsigned ink = mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(on, 0.4f, 0.6f));
         if (k2 == 0) heart(cx, by + 2, 10, ink);
         else save_icon(key_of(52, 2, 11), cx, by, 0.92f, msave_icon_state(), msave_far(), ink);
       }
