@@ -600,14 +600,16 @@ int lv_cat_split(char *pack, LvCatShow **out, LvCatTags *tags) {
   int left = most, lines = 0;
   for (const char *c = p; (c = strchr(c, '\n')); c++) lines++;
   for (char *next; p && *p && n < lines; p = next) {
-    char *f[9];
+    char *f[11];
     int k = 0;
     if ((next = strchr(p, '\n'))) *next++ = 0;
-    for (char *c = p; k < 9; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
-    if (k != 9 || !f[0][0] || !strcmp(f[4], "!") || lv_never_name(f[0])) continue;
+    for (char *c = p; k < 11; ) { f[k++] = c; if (!(c = strchr(c, '\t'))) break; *c++ = 0; }
+    if ((k != 9 && k != 11) || !f[0][0] || !strcmp(f[4], "!") || lv_never_name(f[0])) continue;
     const int rank = atoi(f[6]), days = atoi(f[7]);
     LvCatShow *s = &l[n];
     *s = (LvCatShow){f[0], f[1], f[4], f[5], (short)in_range(atoi(f[2]), 2200), (short)in_range(atoi(f[3]), 999), (short)(rank < 0 || rank > 30000 ? 30000 : rank), (short)in_range(days, 30000), NULL, 0};
+    s->alt = s->banner = s->story = s->by = "";
+    if (k == 11) { s->banner = f[9]; s->story = f[10]; } // (its own: lv_jav_join's)
     if (tags->of) {
       int bad = 0;
       s->tag = tags->of + nof;

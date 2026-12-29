@@ -125,6 +125,17 @@ static int bs_fold(int id, float x, float y, float w, const char *ic, const char
   if (lit && !touch_mode) focus_ring_round(x, y, w, BS_FOLD, 18);
   return hit((int)x, (int)y, (int)w, BS_FOLD);
 }
+// Yes or No, side by side, the light on the one it is
+static void yes_no(int id, float x, float y, float w, float h, int on) {
+  static Slide lens;
+  const float half = w / 2, u = follow_from(key_of(46, 90 + id, 1), on, on, 0.24f);
+  rrect_round(x, y, w, h, h / 2, with_alpha(mix_col(SURF2, BG, 0.35f), 240));
+  SOFT(slide_to(&lens, x + 3 + (on ? half - 3 : 0), half));
+  rrect_round(lens.l.x, y + 3, lens.r.x - lens.l.x, h - 6, h / 2 - 3, mix_col(mix_col(SURF2, TEXT, 0.22f), ACC, cv_01(u)));
+  sheen(lens.l.x, y + 3, lens.r.x - lens.l.x, h - 6, h / 2 - 3, 0, 0.5f, 26);
+  text_center(x + half / 2 + 1, y + h / 2 + 6, mix_col(TEXT, DIM, u), 15, "No");
+  text_center(x + half * 1.5f - 1, y + h / 2 + 6, mix_col(DIM, TEXT, u), 15, "Yes");
+}
 static void draw_browser_setup(void) {
   if (bs_close_at) { bs_close_at = 0; bs_open_at = 0; bs_finish(); return; } // (its picture goes away over the Browser: turns.c)
   { // (the Browser's just come, for the first time or back from where a key was sent from a phone: once it's there and still, so
@@ -199,6 +210,17 @@ static void draw_browser_setup(void) {
     const int s = bs_sel[bs_step];
     GROUP((1 - in2) * from, 0, 1, 0, 0, in2);
     if (bs_fold(comics, px0, r0 + (ch + 14) * (1 - u1), pw, "sliders", "Choose it myself", "", s < 0 ? "" : comics ? msource_name(s) : vsource_name(s), NULL, 0, open, bs_up == 1)) { act = 1; in.tap = 0; }
+    if (!comics && u1 < 1) { // (the Episodes' alone: JAV too?)
+      const float in3 = cv_out3(run(bs_step_at + 4, 16)), jy = r0 + ch + 14 + BS_FOLD + 12 + 20 * u1;
+      GROUP((1 - in3) * from, 0, 1, 0, 0, in3 * (1 - u1));
+      rrect_round(px0, jy, pw, BS_FOLD, 18, with_alpha(mix_col(SURF2, TEXT, 0.04f), 235));
+      icon_sc("kind_camera_l", px0 + 30, jy + BS_FOLD / 2, 0.8f, mix_col(DIM, ACC, on_off(key_of(46, 60, 8), cfg.jav)));
+      bold(px0 + 58, jy + 25, TEXT, 16, "JAV films too?", pw - 230);
+      text_fit(px0 + 58, jy + 43, DIM, 13, "Real films from Japan, with adults. Can be changed any time", pw - 220);
+      yes_no(0, pxmax - 146, jy + (BS_FOLD - 38) / 2, 132, 38, cfg.jav);
+      if (bs_up == 5 && !open && !touch_mode) focus_ring_round(px0, jy, pw, BS_FOLD, 18);
+      if (!open && hit(px0, (int)jy, pw, BS_FOLD)) { jav_set(in.tap_x < pxmax - 150 ? !cfg.jav : in.tap_x >= pxmax - 80); sfx_toggle(cfg.jav); in.tap = 0; }
+    }
   }
   if (more) {
     unsigned c = 0;
@@ -318,15 +340,18 @@ static void draw_browser_setup(void) {
   in.pressed |= stick_dirs();
   const unsigned dirs = SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT, way = in.pressed & dirs;
   if (two || more) {
-    const int foot = more && open == 1 ? 2 : more && open == 2 ? 1 : 1; // (the lowest of them)
+    const int jav = two && !comics && !open, foot = jav ? 5 : more && open == 1 ? 2 : 1; // (the lowest of them)
     if (bs_up >= 0) {
       int to = bs_up;
-      if (bs_up >= 2) to = way & SCE_CTRL_UP ? 0 : way & SCE_CTRL_DOWN ? -1 : way & SCE_CTRL_RIGHT ? 3 : way & SCE_CTRL_LEFT ? 2 : bs_up;
+      if (bs_up == 5) { to = way & SCE_CTRL_UP ? 1 : way & SCE_CTRL_DOWN ? -1 : 5; if (way & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int yes = (way & SCE_CTRL_RIGHT) != 0; if (yes != cfg.jav) { jav_set(yes); sfx_toggle(yes); } in.pressed &= ~dirs; } }
+      else if (jav && bs_up == 1 && (way & SCE_CTRL_DOWN)) to = 5;
+      else if (bs_up >= 2) to = way & SCE_CTRL_UP ? 0 : way & SCE_CTRL_DOWN ? -1 : way & SCE_CTRL_RIGHT ? 3 : way & SCE_CTRL_LEFT ? 2 : bs_up;
       else if (way & SCE_CTRL_DOWN) to = bs_up == 1 || (two && open) ? -1 : more && open == 1 ? 2 : 1;
       else if ((way & SCE_CTRL_UP) && bs_up == 1 && !open) to = 0;
-      if (to != bs_up) { bs_up = to; sfx(SFX_TICK); } else if (way) sfx_bump();
+      if (to != bs_up) { bs_up = to; sfx(SFX_TICK); } else if (way & in.pressed) sfx_bump();
       in.pressed &= ~dirs;
-      if (in.pressed & SCE_CTRL_CROSS) { act = two && !bs_up ? 4 : bs_up; in.pressed &= ~(unsigned)SCE_CTRL_CROSS; }
+      if (bs_up == 5) { if (in.pressed & SCE_CTRL_CROSS) { jav_set(!cfg.jav); sfx_toggle(cfg.jav); in.pressed &= ~(unsigned)SCE_CTRL_CROSS; } }
+      else if (in.pressed & SCE_CTRL_CROSS) { act = two && !bs_up ? 4 : bs_up; in.pressed &= ~(unsigned)SCE_CTRL_CROSS; }
     } else if ((way & SCE_CTRL_UP) && (!n || !pys[sel])) { bs_up = foot; sfx(SFX_TICK); in.pressed &= ~dirs; }
     else if (!n && way) { sfx_bump(); in.pressed &= ~dirs; }
     if (two && (in.pressed & SCE_CTRL_TRIANGLE)) act = 4;

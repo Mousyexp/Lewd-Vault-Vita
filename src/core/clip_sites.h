@@ -557,7 +557,7 @@ static void eporn_url(const LvSite *s, const char *clean, int sort, int page, ch
   snprintf(out, cap, "%s/api/v2/video/search/?query=%s&per_page=40&page=%d&thumbsize=big&order=%s&gay=0&lq=0&format=json", s->base, e, pg,
            sort == LV_SORT_LATEST ? "latest" : sort == LV_SORT_TOP ? "top-rated" : "top-weekly");
 }
-static LvPost *eporn_parse(const char *text, size_t len, int *n) {
+static LvPost *eporn_read(const char *text, size_t len, int *n, int films) { // (films: whatever they are, jav.c looks through them)
   Json j;
   if (json_parse(&j, text, len) != 0) return NULL;
   const int list = json_get(&j, 0, "videos");
@@ -574,7 +574,7 @@ static LvPost *eporn_parse(const char *text, size_t len, int *n) {
       const size_t l = strlen(kw);
       snprintf(kw + l, 3000 - l, " %s", title);
       words_of(kw, words, 3600);
-      ok = strstr(words, "hentai") && !clip_never(words, 1); // (its search finds others beside them)
+      ok = (films || strstr(words, "hentai")) && !clip_never(words, 1); // (its search finds others beside them)
     }
     free(kw); free(words);
     if (!ok) continue;
@@ -592,6 +592,8 @@ static LvPost *eporn_parse(const char *text, size_t len, int *n) {
   json_free(&j);
   return out;
 }
+static LvPost *eporn_parse(const char *text, size_t len, int *n) { return eporn_read(text, len, n, 0); }
+LvPost *lv_eporner_films(const char *text, size_t len, int *n) { *n = 0; return eporn_read(text, len, n, 1); }
 static int eporn_video(const char *html, char *out, size_t cap, int *nev, int small) {
   static const char *const SHARP[2][6] = {{"/720/", "/480/", "/360/", "/1080/", "/240/", NULL}, {"/360/", "/240/", "/480/", "/720/", "/1080/", NULL}};
   out[0] = 0; *nev = 0;

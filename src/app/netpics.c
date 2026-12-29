@@ -162,16 +162,29 @@ static void own_bars(PicAsk *p, LvPixels *px) { // (and after)
   for (int y = 0; y < px->h; y++) memmove(px->rgba + (size_t)y * w * 4, px->rgba + ((size_t)y * px->w + cut) * 4, (size_t)w * 4);
   px->w = w; p->iw = w; p->ih = px->h;
 }
+// (a film's whole jacket, its front asked for: that's the right part of it, 47 in 100 of its width)
+static int front_of(const uint8_t *b, size_t n, int w, int h, LvPixels *px) {
+  int iw, ih;
+  if (!pic_size(b, n, &iw, &ih) || iw <= ih) return decode_exact(b, n, w, h, px) == 0;
+  int high = h, all = (int)((float)h * iw / ih + 0.5f), own = all * 473 / 1000;
+  if (own < w) { high = h * w / own + 1; all = (int)((float)high * iw / ih + 0.5f); own = all * 473 / 1000; }
+  if (own < w || decode_exact(b, n, all, high, px)) return 0;
+  const int x = all - own + (own - w) / 2, y = (high - h) / 2;
+  for (int k = 0; k < h; k++) memmove(px->rgba + (size_t)k * w * 4, px->rgba + ((size_t)(k + y) * all + x) * 4, (size_t)w * 4);
+  px->w = w; px->h = h;
+  return 1;
+}
 // (its bytes: made into a picture and handed over. The copy on the card after that, nobody waits for it)
 static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   LvPixels px = {0};
   p->iw = p->ih = 0;
   if (b) own_shape(p, b, n);
-  if (b && p->fw) { int w, h; if (pic_size(b, n, &w, &h) && w * 10 > h * 12) { p->flat = 1; if (p->fw > 0) { p->w = p->fw; p->h = p->fh; } } }
+  const int front = strstr(p->url, LV_JAV_FRONT) != NULL;
+  if (b && p->fw && !front) { int w, h; if (pic_size(b, n, &w, &h) && w * 10 > h * 12) { p->flat = 1; if (p->fw > 0) { p->w = p->fw; p->h = p->fh; } } }
   if (b && p->uw) { int w, h; if (pic_size(b, n, &w, &h) && h * 10 > w * 11) { p->up = 1; p->w = p->uw; p->h = p->uh; } }
   int iw, ih;
   const int none = b && strstr(p->url, LV_WIDE_OF) && pic_size(b, n, &iw, &ih) && (iw < 480 || iw * 10 < ih * 13); // (the site's own sign, for a comic it has no picture of)
-  const int ok = b && !none && decode_exact(b, n, p->w, p->h, &px) == 0;
+  const int ok = b && !none && (front ? front_of(b, n, p->w, p->h, &px) : decode_exact(b, n, p->w, p->h, &px) == 0);
   if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
   else if (p->iw && p->shape == 1) own_bars(p, &px);
   char *url = p->url;

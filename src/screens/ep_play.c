@@ -56,11 +56,11 @@ static void draw_ep_quick(void) {
   sq.pic = on_screen(px, py, SQ_PW, SQ_PH);
   { short en[3]; const int n = in_lines(TITLE, sp.name, 20, 196, 3, en); float ty = py + SQ_PH - 40 - (n - 1) * 24;
     for (int i = 0, a = 0; i < n; a = en[i++] + 1, ty += 24) { char l[200]; if (i == n - 1) snprintf(l, sizeof l, "%s", sp.name + a); else snprintf(l, sizeof l, "%.*s", en[i] - a, sp.name + a); bold(px + 18, ty, TEXT, 20, l, 200); }
-    char l[40]; snprintf(l, sizeof l, sp.n == 1 ? "The episode" : "Episode %d", sq.ep); text(px + 18, py + SQ_PH - 18, with_alpha(TEXT, 210), 14, l); }
+    char l[40]; snprintf(l, sizeof l, sp.jav ? "Film" : sp.n == 1 ? "The episode" : "Episode %d", sq.ep); text(px + 18, py + SQ_PH - 18, with_alpha(TEXT, 210), 14, l); }
   // ---- how far it is: a ring that fills as the sources answer, a light going round it meanwhile ----
   int asked = 0, told = 0, tries = 0, lost = 0, now_ = -1; // (lost: that didn't answer)
-  for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k]; const FoundAt *a = &f->at[id];
+  for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
     if (es_locked(id) || (!es_tab[id].on && a->st == FS_NOT && !sp.hunt && !sp.all)) continue;
     tries++; told += a->st == FS_GOT || a->st == FS_FAILED; lost += a->st == FS_FAILED;
     if (a->st == FS_ASKED) { asked++; if (now_ < 0) now_ = id; }
@@ -114,7 +114,7 @@ static void draw_ep_quick(void) {
   // ---- the sources, in the order they're asked ----
   const float ly = py + SQ_PH + 20;
   { int shown = 0; int l_[24];
-    for (int k = 0; k < nes && shown < COUNT(l_); k++) { const int id = es_ord[k]; if (!es_locked(id) && (es_tab[id].on || f->at[id].st != FS_NOT || sp.hunt || sp.all)) l_[shown++] = id; }
+    for (int k = 0; k < srcs_n(sp.jav) && shown < COUNT(l_); k++) { const int id = srcs_at(sp.jav, k); if (!es_locked(id) && (es_tab[id].on || f->at[id].st != FS_NOT || sp.hunt || sp.all)) l_[shown++] = id; }
     const float gap = fminf(54, (SQ_W - 48.0f) / (shown ? shown : 1)), s = fminf(36, gap - 6), x0 = W / 2 - gap * (shown - 1) / 2;
     for (int k = 0; k < shown; k++) {
       const int id = l_[k]; const FoundAt *a = &f->at[id];

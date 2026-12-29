@@ -30,6 +30,7 @@ build conv src/core/conv.c src/core/json.c && "$out-conv"
 # (a torrent by way of TorBox or Real-Debrid, both made up)
 build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/json.c -lpthread && "$out-debrid"
 build shows -D_GNU_SOURCE src/core/shows.c src/core/booru.c src/core/json.c && "$out-shows"
+build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
 build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
 build favmerge src/core/favmerge.c && "$out-favmerge"
 # (two devices' lists made one: its rules, made-up months on several devices, memory running out, damaged lists)

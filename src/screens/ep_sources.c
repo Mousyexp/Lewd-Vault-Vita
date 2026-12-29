@@ -311,7 +311,7 @@ static void srs_step(void) {
 }
 
 // ---------- the list ----------
-static int es_top = -1; // (the arrows are on what's over the rows: 0 the best order, 1 Check speed, 2 Debrid (Episodes' only), 3 the switch; -1: on a row)
+static int es_top = -1; // (the arrows are on what's over the rows: 0 the best order, 1 Check speed, 2 Debrid (Episodes' only), 3 the switch, 4 JAV's, under those (Episodes' only); -1: on a row)
 static void es_open(void) { es_on = 1; es_sel = 0; es_top = -1; es_scroll = 0; sfx(SFX_MORE); }
 static void es_browse(int id) { // (its own list, on its own)
   const int v = es_place(id);
@@ -339,9 +339,11 @@ static void es_speed(const char *name, float x, float y) {
 }
 #define ES_ROW 50
 #define ES_BAR 46 // (what's over the rows)
+#define ES_JAV_H 48 // (and, of the Episodes, JAV's own row under that)
 static int es_over(void) { return es_top >= 0; }
 static const char *es_top_says(void) {
   return !es_top ? cp->comics ? "\u2715 Measures them: the one with the most comics and a quick answer leads" : "\u2715 Measures them: the one with the most episodes and a good speed leads"
+       : es_top == 4 ? "\u2715 On or off: they have a tab of their own on the page, and are never among the other shows"
        : es_top == 1 ? "\u2715 Measures every one of them again" : es_top == 2 ? "\u2715 Torrents, streamed by your own TorBox or Real-Debrid account" : "\u2715 Measured again once a week, and put in order by themselves";
 }
 // Two buttons and a switch, then `fit` rows of the sources. The first is the main one; ✕ on or off, L and R up and down.
@@ -351,7 +353,7 @@ static int es_list(float x, float y, float w, int fit) {
   if (!nes) return 0;
   if (es_sel >= nes) es_sel = nes - 1;
   const int ih = ES_ROW, seen = nes < fit ? nes : fit;
-  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0, bestof = 0, debrid = 0;
+  int up = -1, down = -1, flip = -1, browse = 0, check = 0, order = 0, bestof = 0, debrid = 0, jav = 0;
   // The best order, Check speed, Debrid's window, and the switch that keeps the best first
   {
     char l[64]; float far; const char *const chk = "Check speed";
@@ -390,7 +392,18 @@ static int es_list(float x, float y, float w, int fit) {
     if (es_top == 3 && !touch_mode) focus_ring_round(sx - 3, y + 2, 56, 34, 17);
     if (hit(sx - 144, (int)y - 4, 214, 46)) { order = 1; in.tap = 0; }
   }
-  const float ly = y + ES_BAR, most = fmaxf(0, (nes - fit) * ih);
+  if (!cp->comics) { // (JAV, on or off)
+    const float jy = y + ES_BAR - 2, on = on_off(key_of(PK(31), 905, 2), cfg.jav);
+    GROUP(0, 0, sink(key_of(PK(31), 905, 1), touch_on(x + 14, jy, w - 28, ES_JAV_H - 6)), x + w / 2, jy + ES_JAV_H / 2, 1);
+    rrect_round(x + 14, jy, w - 28, ES_JAV_H - 6, 14, mix_col4(RGBA(255, 255, 255, 16), with_alpha(ACC, 50), on));
+    draw_logo(ES_JAV_SLOT, "jav", "JAV", x + 27, jy + 5, 32, 255);
+    text_fit(x + 72, jy + 19, mix_col(DIM, TEXT, on), 16, "JAV films", 300);
+    text_fit(x + 72, jy + 35, with_alpha(TEXT, 150), 12, !cfg.jav ? "Off. Real films from Japan, on a tab of their own" : debrid_usable() ? "On Eporner, and through Debrid. What they are: JAV Database" : "On Eporner; more of them with Debrid. What they are: JAV Database", w - 220);
+    pill_switch(29, x + w - 84, jy + 7, 50, 28, cfg.jav);
+    if (es_top == 4 && !touch_mode) focus_ring_round(x + 14, jy, w - 28, ES_JAV_H - 6, 14);
+    if (hit((int)x + 14, (int)jy, (int)w - 28, ES_JAV_H - 6)) { jav = 1; in.tap = 0; }
+  }
+  const float ly = y + ES_BAR + (cp->comics ? 0 : ES_JAV_H), most = fmaxf(0, (nes - fit) * ih);
   if (!cp->comics) debrid_step(1);
   static int drag = -1;
   if (in.touching && in.down_y > ly && in.down_y < ly + seen * ih && in.moved) { drag = 1; scroll_drag(&es_scroll, -in.drag_dy, most); }
@@ -443,17 +456,19 @@ static int es_list(float x, float y, float w, int fit) {
   if (es_top >= 0) { // (over the rows: none of the rows' buttons)
     const unsigned p = in.pressed;
     in.pressed &= SCE_CTRL_TRIANGLE | SCE_CTRL_CIRCLE | SCE_CTRL_START;
-    if (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int d = p & SCE_CTRL_RIGHT ? 1 : -1, to = es_top + d == 2 && cp->comics ? es_top + 2 * d : es_top + d; if (to >= 0 && to < 4) { es_top = to; sfx(SFX_TICK); } else sfx_bump(); }
-    if (p & SCE_CTRL_DOWN) { es_top = -1; sfx(SFX_TICK); }
-    if (p & SCE_CTRL_UP) sfx_bump();
-    if (p & SCE_CTRL_CROSS) { if (!es_top) bestof = 1; else if (es_top == 1) check = 1; else if (es_top == 2) debrid = 1; else order = 1; }
-  } else if (!es_sel && (in.pressed & SCE_CTRL_UP)) { es_top = 0; in.pressed &= ~(unsigned)SCE_CTRL_UP; sfx(SFX_TICK); }
+    if (es_top == 4 && (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT))) { if (((p & SCE_CTRL_RIGHT) != 0) != cfg.jav) jav = 1; else sfx_bump(); }
+    else if (p & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { const int d = p & SCE_CTRL_RIGHT ? 1 : -1, to = es_top + d == 2 && cp->comics ? es_top + 2 * d : es_top + d; if (to >= 0 && to < 4) { es_top = to; sfx(SFX_TICK); } else sfx_bump(); }
+    if (p & SCE_CTRL_DOWN) { es_top = !cp->comics && es_top != 4 ? 4 : -1; sfx(SFX_TICK); }
+    if (p & SCE_CTRL_UP) { if (es_top == 4) { es_top = 0; sfx(SFX_TICK); } else sfx_bump(); }
+    if (p & SCE_CTRL_CROSS) { if (es_top == 4) jav = 1; else if (!es_top) bestof = 1; else if (es_top == 1) check = 1; else if (es_top == 2) debrid = 1; else order = 1; }
+  } else if (!es_sel && (in.pressed & SCE_CTRL_UP)) { es_top = cp->comics ? 0 : 4; in.pressed &= ~(unsigned)SCE_CTRL_UP; sfx(SFX_TICK); }
   if (in.pressed & SCE_CTRL_TRIANGLE) bestof = 1;
   if (in.pressed & SCE_CTRL_LTRIGGER) up = es_sel;
   if (in.pressed & SCE_CTRL_RTRIGGER) down = es_sel;
   if (in.pressed & SCE_CTRL_SQUARE) browse = 1;
   const int c = row_pick(&es_sel, nes);
   if (c >= 0) flip = c;
+  if (jav) { jav_set(!cfg.jav); sfx_toggle(cfg.jav); ep_stale = 1; }
   if (check) { if (spj.busy) { srs_stop(); sfx(SFX_CLOSE); } else if (!lv_net_online()) { sfx_nope(); say("No Wi-Fi: the sources can't be measured"); } else { srs_start(0); sfx(SFX_MORE); } }
   if (bestof) best_ask(cp->comics);
   if (debrid) { debrid_open(); return 0; }
@@ -472,7 +487,7 @@ static int es_list(float x, float y, float w, int fit) {
 // The page's own window with it
 static void draw_ep_sources(void) {
   es_look();
-  const int fit = 6, seen = nes < fit ? nes : fit, w = 760, h = 76 + ES_BAR + seen * ES_ROW + 40, x = (W - w) / 2, y = (H - h) / 2;
+  const int fit = 6, seen = nes < fit ? nes : fit, w = 760, h = 76 + ES_BAR + (cp->comics ? 0 : ES_JAV_H) + seen * ES_ROW + 40, x = (W - w) / 2, y = (H - h) / 2;
   if (!nes) { es_on = 0; return; }
   WINDOW(125, GO_BACK, x, y, w, h);
   popup_backdrop(120, win_up);
@@ -494,7 +509,7 @@ static int es_tab_draw(int comics, float x, float y, float w, float h) {
   static int seen = -1;
   if (seen != comics) { seen = comics; es_sel = 0; es_top = -1; es_scroll = 0; }
   int gone = 0;
-  const int browse = es_list(x, y, w, 5);
+  const int browse = es_list(x, y, w, comics ? 5 : 4);
   // (the way in: tall, to a little over the window's foot)
   const float bh = 60, bw = 252, bx = x + w - 14 - bw, by = y + h - 8 - bh, mid = by + bh / 2;
   text_fit(x + 28, mid + 5, with_alpha(TEXT, 170), 13, es_over() ? es_top_says() : es_debrid(es_ord[es_sel]) ? es_locked(es_ord[es_sel]) ? "\u2715 Your API key: Debrid stays off without one" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Your account" : "\u2715 On or off    \u24c1 \u24c7 Move    \u25a1 Browse this source", w - bw - 60);

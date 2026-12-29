@@ -346,18 +346,22 @@ static void *pics_main(void *arg) {
 #define CAT_FORM 3
 // (what the page goes by, made here, on the thread that read it: thousands of shows sorted twice, looked through for each
 //  section and hashed took the page's first frame three screens' time and more)
+#define SECTS (LV_SECTIONS + LV_JSECTS) // (the shows' sections, then the JAV ones')
 typedef struct {
   char *pack; LvCatShow *l; int n; LvCatTags tags;
   int *pop, *fresh, *show;          // (their order: the most popular first, the newest first; show: a place in shows[] and 2 more, of those known to be never shown)
-  unsigned short *in; char *out, *hid; // (which sections each is in; the page's own, empty)
+  unsigned *in; char *out, *hid;    // (which sections each is in; the page's own, empty)
   unsigned *key;                    // (vbh_hash's, of each)
-  int sec[LV_SECTIONS];
+  int sec[SECTS], own;              // (own: how many of them are hentaidb's; in pop and fresh the JAV ones come after those)
 } CatMade;
 static CatMade cat_ready; // (shmx: for the page to take)
 static void cat_let(CatMade *c) { free(c->pack); free(c->l); lv_cat_tags_free(&c->tags); free(c->pop); free(c->fresh); free(c->show); free(c->in); free(c->out); free(c->hid); free(c->key); memset(c, 0, sizeof *c); }
 static const LvCatShow *cat_by; // (while they're sorted)
-static int by_rank(const void *a, const void *b) { const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b]; return p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b; }
+static int cat_owns; // (of those being sorted, as CatMade.own)
+#define JAV_LAST(a, b) if ((*(const int *)(a) < cat_owns) != (*(const int *)(b) < cat_owns)) return *(const int *)(a) < cat_owns ? -1 : 1
+static int by_rank(const void *a, const void *b) { JAV_LAST(a, b); const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b]; return p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b; }
 static int by_day(const void *a, const void *b) {
+  JAV_LAST(a, b);
   const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b];
   const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
   return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : *(const int *)a - *(const int *)b;
@@ -367,11 +371,15 @@ static int cat_make(CatMade *c) {
   c->pop = malloc((size_t)n * sizeof *c->pop); c->fresh = malloc((size_t)n * sizeof *c->fresh); c->show = calloc((size_t)n, sizeof *c->show);
   c->in = calloc((size_t)n, sizeof *c->in); c->out = calloc((size_t)n, 1); c->hid = calloc((size_t)c->tags.n + 1, 1); c->key = malloc((size_t)n * sizeof *c->key);
   if (!c->pop || !c->fresh || !c->show || !c->in || !c->out || !c->hid || !c->key) return 0;
-  for (int k = 0; k < LV_SECTIONS; k++) {
+  for (int k = 0; k < SECTS; k++) {
+    const char *const tag = k < LV_SECTIONS ? LV_SECTION[k].tag : LV_JSECT[k - LV_SECTIONS].tag;
     c->sec[k] = -1;
-    for (int t = 0; t < c->tags.n && c->sec[k] < 0; t++) if (!strcmp(c->tags.name[t], LV_SECTION[k].tag)) c->sec[k] = t;
-    for (int i = 0; i < n && c->sec[k] >= 0; i++) if (lv_cat_has(&c->l[i], c->sec[k])) c->in[i] |= (unsigned short)(1u << k);
+    for (int t = 0; t < c->tags.n && c->sec[k] < 0; t++) if (!strcmp(c->tags.name[t], tag)) c->sec[k] = t;
+    for (int i = 0; i < n && c->sec[k] >= 0; i++) if (lv_cat_has(&c->l[i], c->sec[k])) c->in[i] |= 1u << k;
   }
+  c->own = n;
+  while (c->own && lv_jav_is(c->l[c->own - 1].slug)) c->own--; // (they're the last)
+  for (int i = c->own; i < n; i++) c->show[i] = 1; // (nobody's asked about those: their own entry says it all)
   int nv = 0;
   for (int i = 0, m = flag_get(nshows); i < m; i++) nv += show_never(i);
   for (int k = 0; k < n; k++) {
@@ -379,25 +387,44 @@ static int cat_make(CatMade *c) {
     snprintf(p, sizeof p, "show:%s", c->l[k].slug);
     c->key[k] = vbh_hash(p); c->pop[k] = c->fresh[k] = k;
     // (what's known already to be never shown isn't, before anything's drawn)
-    if (nv && lv_show_key(c->l[k].title, 0, key, sizeof key, &ep)) { const int i = show_find(key); if (i >= 0 && show_never(i)) c->show[k] = i + 2; }
+    if (nv && k < c->own && lv_show_key(c->l[k].title, 0, key, sizeof key, &ep)) { const int i = show_find(key); if (i >= 0 && show_never(i)) c->show[k] = i + 2; }
   }
-  cat_by = c->l;
+  cat_by = c->l; cat_owns = c->own;
   qsort(c->pop, (size_t)n, sizeof *c->pop, by_rank);
   qsort(c->fresh, (size_t)n, sizeof *c->fresh, by_day);
   return 1;
 }
 static volatile int cat_state; // (0 looked for, 1 one's been handed over, 2 there's none here and none to be had just now)
 static int cat_day;
-static void cat_give(char *pack) { // (pack's the page's from here on)
+static pthread_mutex_t catmx = PTHREAD_MUTEX_INITIALIZER; // (held while one's made: by the shows' thread, or the JAV ones')
+static char *cat_raw; // (hentaidb's, as lv_hdb_pack made it: what the JAV ones are added to)
+static char *jav_joined(const char *pack); // (jav.c: with them; NULL: there are none)
+static void cat_put(void) { // (what's known, for the page to take. Of JAV alone only when there's no catalogue to be had)
+  if (!cat_raw && !cat_state) return;
+  pthread_mutex_lock(&catmx);
+  char *pack = jav_joined(cat_raw);
+  if (!pack && cat_raw) pack = strdup(cat_raw);
   CatMade c = {.pack = pack};
   c.n = pack ? lv_cat_split(pack, &c.l, &c.tags) : 0;
-  if (!c.n || !cat_make(&c)) { if (c.n && cat_state != 1) cat_state = 2; cat_let(&c); return; }
+  const int ok = c.n && cat_make(&c);
+  if (!ok && cat_state != 1) cat_state = 2;
+  pthread_mutex_unlock(&catmx);
+  if (!ok) { cat_let(&c); return; }
   pthread_mutex_lock(&shmx);
   CatMade was = cat_ready;
   cat_ready = c;
   cat_state = 1;
   pthread_mutex_unlock(&shmx);
   cat_let(&was);
+}
+static int cat_give(char *pack) { // (pack's its own from here on. 0: it's none)
+  pthread_mutex_lock(&catmx);
+  char *const was = cat_raw;
+  cat_raw = pack;
+  pthread_mutex_unlock(&catmx);
+  free(was);
+  cat_put();
+  return cat_state == 1;
 }
 // (the page's: one that's ready, its own from now on: how many it has, or 0)
 static int shows_cat_take(CatMade *c) {
@@ -415,11 +442,11 @@ static void cat_look(LvHttp *h) {
     char *t = file_text(DATA "/shows_db.tsv");
     int day = 0, form = 0;
     char *e = t ? strchr(t, '\n') : NULL;
-    if (e && sscanf(t, "%d %d", &day, &form) == 2 && form == CAT_FORM) { memmove(t, e + 1, strlen(e + 1) + 1); cat_give(t); if (cat_state == 1) cat_day = day; } // (another form: an older app's)
+    if (e && sscanf(t, "%d %d", &day, &form) == 2 && form == CAT_FORM) { memmove(t, e + 1, strlen(e + 1) + 1); if (cat_give(t)) cat_day = day; } // (another form: an older app's)
     else free(t);
   }
   read = 1;
-  if (!flag_get(shows_open) || (cat_state == 1 && abs(today - cat_day) < 7)) return;
+  if (!flag_get(shows_open) || (cat_raw && cat_state == 1 && abs(today - cat_day) < 7)) return;
   uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
   char u[200], *p = NULL; int n = 0;
   snprintf(u, sizeof u, "%s/", LV_HDB);
@@ -428,7 +455,7 @@ static void cat_look(LvHttp *h) {
   free(b); b = NULL;
   if (there) { st = lv_http_get(h, u, &b, &bn, 4u << 20, NULL, NULL, &err); if (st == 200 && b) p = lv_hdb_pack((const char *)b, &n); free(b); }
   LOG("shows: hentaidb's catalogue -> %d, %d series\n", st, n);
-  if (!p) { if (cat_state != 1) cat_state = 2; return; } // (the one that's here does)
+  if (!p) { if (cat_state != 1) { cat_state = 2; cat_put(); } return; } // (the one that's here does)
   cat_day = today;
   if (!no_traces) {
     MemF f = {0};

@@ -45,7 +45,7 @@ typedef struct {
   struct { char name[48]; signed char on, dead, quiet; } es_tab[ES_MAX]; // (one keeps its place here for as long as the app runs: what was found on it is known by that)
   int nes_tab, es_ord[ES_MAX], nes; // (nes: those there are now)
   int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the best first, by what each has and how fast it is; 0: in your own order)
-  struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[LV_SECTIONS]; unsigned short *in; unsigned vbh, *key; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
+  struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[SECTS], own; unsigned *in, vbh, *key; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
   int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
   int ep_stale;           // (what's on the page is to be put together again)
   char (*ehid)[48]; int nehid, ehid_read; // (the categories hidden here)
@@ -120,7 +120,9 @@ static CatPage cat_pages[2] = {
 
 // ---------- the sources: their order, and which are on (ux0:data/LWDV00001/episode_sources.txt: "<name>\t<0 or 1>"
 //            a line, the main one first) ----------
-static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if (!vsource_short(k) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
+#define ES_JAV "Eporner" // (a site of clips, that has whole JAV films too: asked for those alone, and not among the sources there are to choose from)
+static int es_jav(int id) { return id >= 0 && !strcmp(es_tab[id].name, ES_JAV); }
+static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if ((!vsource_short(k) || es_jav(id)) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
 static int es_site(int id) { return vsource_site(es_vsrc(id)); }
 // (it takes a key of yours, and there's none, or Debrid's service turns it down: it's never asked, whatever its switch says)
 static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key == 1 && (LV_SITES[s].kind == BK_DEBRID ? !debrid_usable() : !wkeys[s][0]); }
@@ -152,7 +154,7 @@ static void es_save(void) {
   if (nes) { char *b = cp->comics ? cfg.bcomic : cfg.bep; snprintf(b, sizeof cfg.bep, "%s", es_tab[es_ord[0]].name); cfg_save(); }
 }
 static void es_put(int id) { // (once, at the end, if there's such a source)
-  if (id < 0 || nes >= ES_MAX || es_place(id) < 0) return;
+  if (id < 0 || nes >= ES_MAX || (!cp->comics && es_jav(id)) || es_place(id) < 0) return;
   for (int k = 0; k < nes; k++) if (es_ord[k] == id) return;
   es_ord[nes++] = id;
 }
@@ -171,6 +173,14 @@ static int es_has(const char *name) { // (this page's)
   for (int k = 0; k < (cp->comics ? COUNT(COMICS_FIRST) : COUNT(SHOWS_FIRST)); k++) if (!strcmp(F[k].name, name))
     return !cp->comics && !strcmp(name, "Debrid") && lv_debrid_svc(wkeys[debrid_site()]) != DB_TORBOX ? F[k].has / 2 : F[k].has; // (Real-Debrid doesn't say what it has ready: often it'd have to be waited for)
   return 0;
+}
+// What a show can come from, in the order they're asked: all of these; a JAV film from Eporner and Debrid's torrents
+static int srcs_n(int jav) { return jav ? 1 + (es_id("Debrid") >= 0) : nes; }
+static int srcs_at(int jav, int k) {
+  if (!jav) return es_ord[k];
+  if (k) return es_id("Debrid");
+  const int id = es_id(ES_JAV);
+  return id >= 0 ? id : (k = es_add(ES_JAV, 1)) >= 0 ? k : es_id("Debrid");
 }
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
@@ -280,6 +290,23 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
   pthread_mutex_unlock(&wmx);
   int heard = 0;
   *out = NULL; *epn = NULL;
+  if (lv_jav_is(j->alt)) { // (a JAV film: by its code, once)
+    char code[LV_JAV_CODE], u[900];
+    uint8_t *b = NULL; size_t bn = 0; int n = 0;
+    lv_jav_code_of(j->alt, code);
+    if (!lv_jav_ask_url(&s, code, u, sizeof u)) return 0;
+    const int st = list_ask_n(1, h, u, NULL, &b, &bn, 4u << 20, &ef_cancel[me], ef_still, j->gen, &ef_again[me], err);
+    LvPost *p = st == 200 && b ? lv_jav_ask_read(&s, (const char *)b, bn, code, &n) : NULL;
+    LOG("episodes: %s on %s -> %d, %d posts\n", code, s.name, st, n);
+    free(b);
+    if (st != 200) return st <= 0 && lv_net_online() ? -2 : -1;
+    int *ep = p ? calloc((size_t)n + 1, sizeof *ep) : NULL;
+    if (!ep) { lv_posts_free(p, n); return 0; }
+    if (s.kind == BK_DEBRID) ef_ready(h, ukey, p, n, &ef_cancel[me]);
+    for (int k = 1; k < n; k++) lv_post_let(&p[k]); // (the first: the most watched, or the torrent that's the best to be had)
+    ep[0] = 1; *out = p; *epn = ep;
+    return 1;
+  }
   {
     char w[128], u[2048];
     for (int nth = 0; nth < LV_SHOW_ASKS && lv_show_search(j->title, j->alt, nth, w, sizeof w); nth++) {
@@ -824,6 +851,7 @@ static LvComicPool cpool; // (the comics that have come so far: comics.c)
 static int tag_at(const char *name) { if (cp->comics) return cpool.tagat.cap ? smap_get(&cpool.tagat, name) : -1; for (int k = 0; k < cat_.tags.n; k++) if (!strcmp(cat_.tags.name[k], name)) return k; return -1; }
 static const char *poster_other(const char *path);
 static void ep_poster(const LvCatShow *s, int size, char *u, size_t cap) {
+  if (!strncmp(s->poster, "jav:", 4)) { lv_jav_cover(s->poster, size == EP_POSTER ? 160 : 480, u, cap); return; } // (the front of its jacket)
   if (!cp->comics) {
     const char *t = size == EP_POSTER || size == EP_TALL ? poster_other(s->poster) : NULL;
     if (t) snprintf(u, cap, "%s", t); else lv_cat_poster(s, size == EP_HERO && strstr(s->poster, "/cover.") ? 640 : EP_SIZE[size].from, u, cap); // (those called so are often wide: as large as there is)
@@ -841,7 +869,7 @@ static void cat_take(void) { // (a newer one than the page has, if it's come)
   CatMade *was = cat_.n ? calloc(1, sizeof *was) : NULL, old = {.pack = cat_.pack, .l = cat_.l, .n = cat_.n, .tags = cat_.tags, .pop = cat_pop, .fresh = cat_new, .show = cat_.show, .in = cat_.in, .out = cat_.out, .hid = cat_.hid, .key = cat_.key};
   if (was) { *was = old; if (!aside(cat_let_main, was, 32)) { cat_let(was); free(was); } } else cat_let(&old);
   cat_ver++;
-  cat_.pack = c.pack; cat_.l = c.l; cat_.n = c.n; cat_.tags = c.tags; cat_.show = c.show; cat_.in = c.in; cat_.out = c.out; cat_.hid = c.hid; cat_.key = c.key; cat_pop = c.pop; cat_new = c.fresh;
+  cat_.pack = c.pack; cat_.l = c.l; cat_.n = c.n; cat_.tags = c.tags; cat_.show = c.show; cat_.in = c.in; cat_.out = c.out; cat_.hid = c.hid; cat_.key = c.key; cat_.own = c.own; cat_pop = c.pop; cat_new = c.fresh;
   memcpy(cat_.sec, c.sec, sizeof c.sec);
   cat_.vbh = 0; cat_.tagged = 0;
   ep_stale = 1;
@@ -868,7 +896,10 @@ static int cat_show(int k) { cat_info(k); return k >= 0 && k < cat_.n && cat_.sh
 static int cat_told(int k) { const int i = cat_show(k); return cfg.noshows || pics_on <= 0 || (i < 0 ? k >= 0 && k < cat_.n && cat_.show[k] == 1 : show_pics_told(i)); } // (whether hstream.moe has stills of it)
 // A picture that was drawn to be a banner, for the carousel; NULL: it has none, or not that anybody knows yet (cat_proper_told)
 static unsigned wide_bad[48]; static int nwide_bad; // (a comic's that couldn't be had, till the page is opened again)
+static int cat_jav(int k) { return !cp->comics && k >= cat_.own && k < cat_.n; }
+static const char *jav_wide(int k) { static char u[2][200]; static int t; t = !t; lv_jav_cover(cat_.l[k].banner, 960, u[t], sizeof u[t]); return u[t]; } // (its whole jacket)
 static const char *cat_proper(int k) {
+  if (cat_jav(k)) return jav_wide(k);
   if (!cp->comics) return show_proper(cat_show(k));
   if (k < 0 || k >= cat_.n || !cat_.l[k].banner[0]) return NULL;
   const unsigned key = vbh_hash(cat_.l[k].banner);
@@ -878,6 +909,7 @@ static const char *cat_proper(int k) {
 static int cat_proper_told(int k) { return cp->comics || cfg.noshows || cat_.show[k] == 1 || (cat_.show[k] > 1 && show_proper_told(cat_.show[k] - 2)); }
 static const char *cat_banner(int k, int size) { // (its wide picture, one that's large enough for this)
   if (cp->comics) return k >= 0 && k < cat_.n && cat_.l[k].banner[0] ? cat_.l[k].banner : NULL;
+  if (cat_jav(k)) return jav_wide(k);
   if (size == EP_HERO) { const char *b = cat_proper(k); if (b) return b; }
   return show_banner(cat_show(k), size == EP_HERO ? 900 : 300);
 }
@@ -935,7 +967,7 @@ static unsigned slug_key(const char *slug) { return (unsigned)addr_key(slug); }
 static const char *cat_title(int k) { const LvShow *i = cat_info(k); return i && i->title[0] ? i->title : cat_.l[k].title; }
 static int cat_score(int k) { const LvShow *i = cat_info(k); return cp->comics ? cat_.l[k].score : i && i->score > 0 ? i->score : 0; }
 static int cat_never(int k) { return cp->comics ? cat_.l[k].going == LV_NAME_NEVER : cat_.show[k] > 1 && show_never(cat_.show[k] - 2); }
-static int cat_out(int k) { return cat_.out[k] || cat_never(k); } // (never to be shown, or hidden)
+static int cat_out(int k) { return cat_.out[k] || cat_never(k) || (!cfg.jav && cat_jav(k)); } // (never to be shown, or hidden)
 // The categories hidden here (episode_hidden.txt: a name a line; this Vita's own): their shows aren't on the page
 static void ehid_load(void) {
   if (ehid_read || !(ehid = calloc(EHID_MAX, sizeof *ehid))) return;
@@ -1091,6 +1123,7 @@ static void left_words(int secs, int dur, char *o, size_t cap) { if (dur > secs)
 static void ew_words(int w, char *o, size_t cap) { // "Episode 3 · 8 min left", "Chapter 12 · page 5"
   if (cp->comics) { cm_read_words(w, o, cap); return; }
   char m[32]; left_words(watch[w].secs, watch[w].dur, m, sizeof m);
+  if (lv_jav_is(watch[w].slug)) { snprintf(o, cap, "%s", m[0] ? m : "Film"); return; }
   snprintf(o, cap, "Episode %d%s%s", watch[w].ep, m[0] ? " \u00b7 " : "", m);
 }
 static char *tidy(char *s) { for (char *c = s; *c; c++) if ((unsigned char)*c < 32) *c = ' '; return s; }
@@ -1145,30 +1178,45 @@ static int ep_play_list(Watch *w, const LvPost *const *src, int n, int k, int fr
 enum { SEC_HOME, SEC_FOUND, SEC_NEW, SEC_POP, SEC_FAVS, SEC_TAG, SEC_GENRE, // (SEC_TAG: any category, chosen from them all)
        // (the comics' besides: the sites' own, a row a site; all the catalogue has of a search; a site's newest, and what
        //  it has of a search: + its number, LV_MSRC)
-       SEC_TREND = 60, SEC_TOP, SEC_SRCS, SEC_FGRID, SEC_SRC, SEC_FSRC = SEC_SRC + 32, SEC_END = SEC_FSRC + 32 };
+       SEC_TREND = 60, SEC_TOP, SEC_SRCS, SEC_FGRID,
+       SEC_JAV, SEC_JPOP, SEC_JNEW, // (JAV: its page of rows, the most watched, the newest. Its kinds are sections too, after the shows')
+       SEC_SRC, SEC_FSRC = SEC_SRC + 32, SEC_END = SEC_FSRC + 32 };
 static int sec_genre(int code) { return code >= SEC_GENRE && code < SEC_TREND; }
-static int ep_genres(void) { return cp->comics ? LV_CSECTS : LV_SECTIONS; }
-static const char *ep_genre_name(int k) { return cp->comics ? LV_CSECT[k].name : LV_SECTION[k].name; }
-static int ep_has_rows(void) { return ep_sec == SEC_HOME || (cp->comics && (ep_sec == SEC_SRCS || ep_sec == SEC_FOUND)); } // (and not a grid)
-static const char *sec_name(int code) { return cp->comics ? cm_name(code) : code == SEC_HOME ? "Continue watching" : code == SEC_FOUND ? ep_words : code == SEC_NEW ? "New episodes" : code == SEC_POP ? "Popular" : code == SEC_FAVS ? "Your favourites" : code == SEC_TAG ? ep_tag_name : LV_SECTION[code - SEC_GENRE].name; }
+static int jav_n(void) { return cp->comics || !cfg.jav ? 0 : cat_.n - cat_.own; } // (how many films there are)
+static int sec_jav(int code) { return !cp->comics && ((code >= SEC_JAV && code <= SEC_JNEW) || (sec_genre(code) && code >= SEC_GENRE + LV_SECTIONS)); }
+static int ep_genres(void) { return cp->comics ? LV_CSECTS : SECTS; }
+static const char *ep_genre_name(int k) { return cp->comics ? LV_CSECT[k].name : k < LV_SECTIONS ? LV_SECTION[k].name : LV_JSECT[k - LV_SECTIONS].name; }
+static int ep_has_rows(void) { return ep_sec == SEC_HOME || (!cp->comics && ep_sec == SEC_JAV) || (cp->comics && (ep_sec == SEC_SRCS || ep_sec == SEC_FOUND)); } // (and not a grid)
+static const char *sec_name(int code) { return cp->comics ? cm_name(code) : code == SEC_HOME ? "Continue watching" : code == SEC_FOUND ? ep_words : code == SEC_NEW ? "New episodes" : code == SEC_POP ? "Popular" : code == SEC_FAVS ? "Your favourites" : code == SEC_TAG ? ep_tag_name : code == SEC_JAV ? "JAV" : code == SEC_JPOP ? "Popular JAV" : code == SEC_JNEW ? "New JAV" : ep_genre_name(code - SEC_GENRE); }
 static const char *genre_icon(const char *name) {
   static const char *const G[][2] = {{"Fantasy", "g_fantasy"}, {"Romance", "g_romance"}, {"Comedy", "g_comedy"}, {"Harem", "g_harem"}, {"MILF", "g_milf"}, {"Maids", "g_maids"}, {"Vanilla", "g_vanilla"}, {"Yuri", "g_yuri"}, {"Monsters", "g_monsters"}, {"Office", "g_office"}, {"Elves", "g_elves"},
-    {"Nurses", "g_nurses"}, {"Action", "g_action"}, {"Supernatural", "g_supernatural"}, {"Horror", "g_horror"}, {"Sci-Fi", "g_scifi"}, {"Webtoons", "g_webtoons"}, {"Manga", "g_manga"}, {"Netorare", "g_netorare"}, {"Isekai", "g_isekai"}, {"Femdom", "g_femdom"}, {"Drama", "g_drama"}};
+    {"Nurses", "g_nurses"}, {"Action", "g_action"}, {"Supernatural", "g_supernatural"}, {"Horror", "g_horror"}, {"Sci-Fi", "g_scifi"}, {"Webtoons", "g_webtoons"}, {"Manga", "g_manga"}, {"Netorare", "g_netorare"}, {"Isekai", "g_isekai"}, {"Femdom", "g_femdom"}, {"Drama", "g_drama"},
+    {"Mature", "g_milf"}, {"Married women", "g_romance"}, {"Office ladies", "g_office"}, {"Beauties", "g_vanilla"}, {"Threesomes", "g_harem"}, {"Cosplay", "g_maids"}, {"Cowgirl", "g_femdom"}, {"Massage", "g_supernatural"}, {"Slender", "g_elves"}, {"Big tits", "g_milf"}};
   for (int k = 0; k < COUNT(G); k++) if (!strcmp(G[k][0], name)) return G[k][1];
   return "tag";
 }
-static const char *sec_icon(int code) { return sec_genre(code) ? genre_icon(ep_genre_name(code - SEC_GENRE)) : cp->comics ? cm_icon(code) : code == SEC_HOME ? "sec_play" : code == SEC_FOUND ? "search" : code == SEC_NEW ? "newest" : code == SEC_POP ? "flame" : code == SEC_FAVS ? "sec_heart" : "tag"; }
+static const char *sec_icon(int code) { return sec_genre(code) ? genre_icon(ep_genre_name(code - SEC_GENRE)) : cp->comics ? cm_icon(code) : code == SEC_HOME ? "sec_play" : code == SEC_FOUND ? "search" : code == SEC_NEW || code == SEC_JNEW ? "newest" : code == SEC_POP || code == SEC_JPOP ? "flame" : code == SEC_FAVS ? "sec_heart" : "tag"; }
 static int sec_at(int code) { if (code == SEC_FGRID) code = SEC_FOUND; for (int k = 0; k < nep_secs; k++) if (ep_secs[k].code == code) return k; return 0; }
 static int sec_list(int code, int *o, int most) { // (its shows, in its order)
   int n = 0;
   if (cp->comics) return cm_list(code, o, most);
   if (code == SEC_FAVS) { efavs_load(); for (int k = 0; k < nefavs && n < most; k++) { const int c = cat_slug(efavs[k].slug); if (c >= 0 && !cat_out(c)) o[n++] = c; } return n; }
-  if (code == SEC_FOUND) { int l[96]; const int m = lv_cat_search(cat_.l, cat_.n, ep_words, l, COUNT(l)); for (int k = 0; k < m && n < most; k++) if (!cat_out(l[k])) o[n++] = l[k]; return n; }
-  const int *from = code == SEC_NEW ? cat_new : cat_pop, tag = code == SEC_TAG ? ep_tag : code >= SEC_GENRE ? cat_.sec[code - SEC_GENRE] : -1;
-  if (code >= SEC_TAG && tag < 0) return 0;
-  for (int k = 0; k < cat_.n && n < most; k++) {
+  if (code == SEC_FOUND) { int l[96]; const int m = lv_cat_search(cat_.l, cat_.n, ep_words, l, COUNT(l)); for (int k = 0; k < m && n < most; k++) if (!cat_out(l[k])) o[n++] = l[k];
+    if (jav_n() && njav_hits && jav_hits_of == vbh_hash(ep_words) && lock_now(&jvmx)) { // (what the sites found for it, by more than their names)
+      for (int k = 0; k < njav_hits && n < most; k++) {
+        char slug[24] = LV_JAV_SLUG; size_t e = strlen(slug); for (const char *c = jav_hits[k]; *c && e + 1 < sizeof slug; c++) slug[e++] = (char)tolower((unsigned char)*c); slug[e] = 0;
+        const int s = cat_slug(slug); int is = s < 0 || cat_out(s); for (int i = 0; i < n && !is; i++) is = o[i] == s;
+        if (!is) o[n++] = s;
+      }
+      pthread_mutex_unlock(&jvmx);
+    }
+    return n; }
+  const int *from = code == SEC_NEW || code == SEC_JNEW ? cat_new : cat_pop, tag = code == SEC_TAG ? ep_tag : sec_genre(code) ? cat_.sec[code - SEC_GENRE] : -1;
+  if ((code == SEC_TAG || sec_genre(code)) && tag < 0) return 0;
+  const int to = code == SEC_TAG || sec_jav(code) ? cat_.own + jav_n() : cat_.own; // (the JAV ones are the last in both, and aren't among the others unless a category's asked for that has them)
+  for (int k = sec_jav(code) ? cat_.own : 0; k < to && n < most; k++) {
     const int s = from[k];
-    if ((code > SEC_TAG ? cat_.in[s] >> (code - SEC_GENRE) & 1 : tag < 0 || lv_cat_has(&cat_.l[s], tag)) && !cat_out(s)) o[n++] = s;
+    if ((sec_genre(code) ? cat_.in[s] >> (code - SEC_GENRE) & 1 : tag < 0 || lv_cat_has(&cat_.l[s], tag)) && !cat_out(s)) o[n++] = s;
   }
   return n;
 }
@@ -1192,9 +1240,10 @@ static void feat_from(int (*nth)(int k), int n) {
   }
   ep_feat_more = waits > 0 && nep_feat < FEATS;
 }
+static int feat_jav(int k) { return k < jav_n() ? cat_pop[cat_.own + (k + show_today() * 5) % (jav_n() < 30 ? jav_n() : 30)] : -1; }
 static int feat_home(int k) { // (the newest, then the popular ones, each day from another place on)
-  if (k < 10) return k < cat_.n ? cat_new[k] : -1;
-  const int m = cat_.n < 160 ? cat_.n : 160;
+  if (k < 10) return k < cat_.own ? cat_new[k] : -1;
+  const int m = cat_.own < 160 ? cat_.own : 160;
   k -= 10;
   return k < m ? cat_pop[k < 48 && m >= 48 ? (k + show_today() * 7) % 48 : k] : -1;
 }
@@ -1214,7 +1263,7 @@ static void ep_build(void) {
     if (ep_tag >= 0 && cat_.hid[ep_tag]) { ep_tag = -1; ep_tag_name[0] = 0; }
     if (ep_tag < 0 && !cp->comics) ep_tag_name[0] = 0;
     // (the section that's open has just been hidden, or isn't there any more)
-    if (ep_sec == SEC_TAG ? ep_tag < 0 && (!cp->comics || !ep_tag_name[0]) : sec_genre(ep_sec) && sec_off(ep_sec - SEC_GENRE)) { ep_sec = SEC_HOME; ep_zone = EZ_HERO; ep_fresh_list = 1; ep_grid_sel = 0; }
+    if (ep_sec == SEC_TAG ? ep_tag < 0 && (!cp->comics || !ep_tag_name[0]) : (sec_genre(ep_sec) && sec_off(ep_sec - SEC_GENRE)) || (sec_jav(ep_sec) && !jav_n())) { ep_sec = SEC_HOME; ep_zone = EZ_HERO; ep_fresh_list = 1; ep_grid_sel = 0; }
   }
 #define SEC(nm, c) (ep_secs[nep_secs].name = (nm), ep_secs[nep_secs++].code = (c))
   SEC("Home", SEC_HOME); if (ep_words[0]) SEC("Search", SEC_FOUND);
@@ -1222,7 +1271,10 @@ static void ep_build(void) {
   if (cp->comics) SEC("Trending", SEC_TREND);
   SEC("New", SEC_NEW); SEC("Popular", SEC_POP); if (cp->comics) SEC("Top rated", SEC_TOP); SEC("Favourites", SEC_FAVS);
   if (cp->comics) SEC("On the sources", SEC_SRCS);
-  for (int k = 0; k < ep_genres(); k++) if (!sec_off(k)) SEC(ep_genre_name(k), SEC_GENRE + k);
+  const int jav = sec_jav(ep_sec); // (then the kinds of whichever of the two is looked at)
+  if (jav_n()) SEC("JAV", SEC_JAV);
+  if (jav) { SEC("Popular JAV", SEC_JPOP); SEC("New JAV", SEC_JNEW); }
+  for (int k = 0; k < ep_genres(); k++) if (!sec_off(k) && (cp->comics || (k >= LV_SECTIONS) == jav)) SEC(ep_genre_name(k), SEC_GENRE + k);
 #undef SEC
   memcpy(was, ep_rows, sizeof was);
   nep_rows = nep_grid = 0;
@@ -1232,7 +1284,8 @@ static void ep_build(void) {
   memset(used, 0, (size_t)cat_.n);
   if (ep_has_rows()) {
     for (int c = 0; nep_rows < ER_MAX; c++) {
-      const int code = cp->comics ? cm_row(c) : c == 0 ? SEC_HOME : c == 1 ? SEC_NEW : c == 2 ? SEC_POP : c == 3 ? SEC_FAVS : c < 4 + LV_SECTIONS ? SEC_GENRE + c - 4 : -1;
+      const int code = cp->comics ? cm_row(c) : jav ? c == 0 ? SEC_JPOP : c == 1 ? SEC_JNEW : c < 2 + LV_JSECTS ? SEC_GENRE + LV_SECTIONS + c - 2 : -1
+                     : c == 0 ? SEC_HOME : c == 1 ? SEC_NEW : c == 2 ? SEC_POP : c == 3 ? SEC_JPOP : c == 4 ? SEC_FAVS : c < 5 + LV_SECTIONS ? SEC_GENRE + c - 5 : -1;
       if (code < 0) break;
       ERow *r = &ep_rows[nep_rows];
       memset(r, 0, sizeof *r);
@@ -1287,7 +1340,7 @@ static void ep_build_feats(void) {
     feat_from(feat_sec, nep_grid);
     if (!nep_feat && !ep_feat_more) { if (cp->comics) for (int k = 0; k < cat_.n && nep_feat < FEATS; k++) feat_put(k, 1); else feat_from(feat_home, 170); }
   }
-  else if (!cp->comics) feat_from(feat_home, 170);
+  else if (!cp->comics) feat_from(ep_sec == SEC_JAV ? feat_jav : feat_home, 170);
   if (cp->comics && ep_has_rows()) { // (the trending and the popular ones with a banner, then the other rows'; elsewhere the first of each row, then the second)
     const int home = ep_sec == SEC_HOME;
     for (int pass = home ? 0 : 1; pass < 2; pass++) for (int k = 0; k < ER_SHOW * ER_MAX && nep_feat < FEATS; k++) {
@@ -1333,6 +1386,7 @@ static void ep_search(const char *words) {
   if (screen == S_COMICS || screen == S_VIDEOS) cp = &cat_pages[screen == S_COMICS];
   snprintf(ep_words, sizeof ep_words, "%s", words);
   lv_utf8_whole(ep_words);
+  if (screen == S_VIDEOS) jav_look_for(ep_words);
   if (!ep_words[0]) { if (ep_sec == SEC_FOUND) ep_sec_go(SEC_HOME); ep_stale = 1; return; }
   ep_sec = SEC_FOUND; ep_grid_sel = 0; ep_stale = ep_fresh_list = 1; ep_tfree = 0;
   ep_zone = EZ_ROWS; ep_free = 0; ep_open = 1; ep_row = 0;
@@ -1360,6 +1414,7 @@ static int in_lines(int f, const char *s, int size, int w, int most, short *ends
   }
   return n;
 }
+static void ep_name_of(const char *slug, int ep, char *o, size_t cap) { if (lv_jav_is(slug)) snprintf(o, cap, "Full film"); else snprintf(o, cap, "Episode %d", ep); }
 static void ep_facts(const LvCatShow *s, char *o, size_t cap) { // "4 episodes · 2014"; "71 chapters · 2017", "24 pages · E-Hentai"
   size_t n = 0; o[0] = 0;
   if (cp->comics) {
@@ -1369,7 +1424,8 @@ static void ep_facts(const LvCatShow *s, char *o, size_t cap) { // "4 episodes �
     else if (s->year > 0 && n < cap) snprintf(o + n, cap - n, "%s%d", n ? " \u00b7 " : "", s->year);
     return;
   }
-  if (s->episodes > 0) n = (size_t)snprintf(o, cap, "%d episode%s", s->episodes, s->episodes == 1 ? "" : "s");
+  if (lv_jav_is(s->slug)) n = (size_t)snprintf(o, cap, "Film");
+  else if (s->episodes > 0) n = (size_t)snprintf(o, cap, "%d episode%s", s->episodes, s->episodes == 1 ? "" : "s");
   if (s->year > 0 && n < cap) snprintf(o + n, cap - n, "%s%d", n ? " \u00b7 " : "", s->year);
 }
 static void ep_bar(float x, float y, float w, float u) { rrect_round(x, y, w, 3, 1.5f, RGBA(255, 255, 255, 64)); rrect_round(x, y, fmaxf(3, w * cv_01(u)), 3, 1.5f, ACC); }
@@ -1779,6 +1835,7 @@ static void eg_draw(float at) {
 #define SP_Y 70
 enum { SB_PLAY, SB_FAV, SB_OFF, SB_WHERE, SB_MORE };
 static struct {
+  int jav; // (a JAV film: srcs_at)
   int on, k, eps, n, sel, foc, btn, all, play, off, free; // (k: its place in the catalogue, or -1; eps: how many the catalogue has; n: how many are listed; foc: 1 the buttons at the left; all: every source is asked; play: the episode to begin once it's found, off: to be kept offline)
   int quick, hunt; // (quick: only the small window that looks for the one to play, ep_play.c; hunt: the episode the other sources are asked for, one after another till one has it)
   int busy, missing, news;     // (the source being asked, or -1; an episode's not found yet; what was known when that was worked out)
@@ -1811,8 +1868,8 @@ static void sp_sort(void) {
   signed char big[ES_MAX];
   memset(sp.src, 0, sizeof sp.src); memset(sp.still, 0, sizeof sp.still);
   for (int id = 0; id < ES_MAX; id++) big[id] = (signed char)ef_big(&f->at[id]);
-  for (int rank = LV_EP_GOOD; rank <= LV_EP_GONE; rank++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k]; const FoundAt *a = &f->at[id];
+  for (int rank = LV_EP_GOOD; rank <= LV_EP_GONE; rank++) for (int pass = 0; pass < 2; pass++) for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
     if (es_tab[id].on == pass || a->st != FS_GOT || es_locked(id)) continue;
     for (int i = 0; i < a->n && i < 127; i++) {
       const int e = a->ep[i];
@@ -1832,8 +1889,8 @@ static void sp_sort(void) {
   sp.missing = 0;
   for (int e = 1; e <= sp.n; e++) sp.missing += !sp.src[e] || sp_late(e); // (another may have it to play at once)
   signed char best[EPL_MAX + 1] = {0}; // (whose picture of each is the best: a real still before a small one before a poster; among equals its own source's)
-  for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k], worth = 2 * lv_still_worth(es_name(id)) + 1; const FoundAt *a = &f->at[id];
+  for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k), worth = 2 * lv_still_worth(es_name(id)) + 1; const FoundAt *a = &f->at[id];
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
       const int e = a->ep[i], w = e >= 1 && e <= sp.n ? worth + (sp.src[e] == id + 1) : 0;
       if (w > best[e < 1 || e > sp.n ? 0 : e] && a->p[i].preview && !strncmp(a->p[i].preview, "http", 4)) { best[e] = (signed char)w; sp.still[e] = (signed char)(id + 1); sp.stix[e] = (signed char)i; }
@@ -1887,8 +1944,8 @@ static int sp_seek(Found *f) {
   if (!miss) return 0;
   if (sp.k >= 0 && t < 60 && !cat_told(sp.k)) return 1; // (whether hstream.moe has it isn't known yet)
   if (sp.play || (sp.busy >= 0 && lv_still_worth(es_name(sp.busy)) == 2)) return 1; // (that first)
-  for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k]; const FoundAt *a = &f->at[id];
+  for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
     if (!es_tab[id].on || es_locked(id) || lv_still_worth(es_name(id)) < 2) continue;
     if (a->st == FS_ASKED) return 1;
     if (a->st != FS_NOT || sp.seeks >= 3) continue;
@@ -1900,7 +1957,7 @@ static int sp_seek(Found *f) {
   return 0;
 }
 static const char *sp_lines(const LvPost *p, char *o, size_t cap) { const int l = lv_post_lines(p); if (l >= 2160) snprintf(o, cap, "4K"); else if (l) snprintf(o, cap, "%dp", l); else o[0] = 0; return o; } // (how large its video is, "": that isn't known)
-static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < nes; k++) { const int id = es_ord[k]; n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
+static int sp_others(void) { int n = 0; const Found *f = ef_of(sp.key); for (int k = 0; k < srcs_n(sp.jav); k++) { const int id = srcs_at(sp.jav, k); n += !es_tab[id].on && f->at[id].st == FS_NOT && !es_locked(id); } return n; } // (sources that are off, and haven't been asked)
 static void sp_begin(int e, int off, int from) { // (all its episodes that were found, this one first shown)
   Watch *w = calloc((size_t)sp.n, sizeof *w); const LvPost *src[EPL_MAX];
   int n = 0, at = 0;
@@ -1942,6 +1999,8 @@ static void sp_open(int k, const Watch *w, int play, int off) { // (a show of th
   sp.n = sp.eps;
   if (s) ep_facts(s, sp.sub, sizeof sp.sub);
   sp.key = slug_key(sp.slug); sp.grown = EPL_MAX;
+  sp.jav = lv_jav_is(sp.slug);
+  if (sp.jav) { snprintf(sp.alt, sizeof sp.alt, "%s", sp.slug); if (s && s->story) snprintf(sp.story, sizeof sp.story, "%s", s->story); lv_utf8_whole(sp.story); } // (its slug is what the sources are asked by: ef_ask)
   if (ef_ahead && ef_ahead != sp.key) ef_drop();
   ef_ahead = 0;
   free(sp_had); sp_had = lv_stills_show(stills_kept(), sp.slug);
@@ -1968,8 +2027,8 @@ static int sp_less(Found *f, int e) {
   if (!sp.less_at) sp.less_at = now_at() | 1;
   const int over = now_at() - sp.less_at > 600;
   int left = 0;
-  for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k]; FoundAt *a = &f->at[id];
+  for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k); FoundAt *a = &f->at[id];
     if (!es_tab[id].on || es_locked(id)) continue;
     left |= a->st == FS_NOT || a->st == FS_ASKED;
     for (int i = 0; a->st == FS_GOT && i < a->n && i < 127; i++) {
@@ -2010,13 +2069,13 @@ static void sp_step(void) {
   if (sp.sel != sp.sel_was) { sp.sel_was = sp.sel; sp.sel_at = now_at(); }
   sp.less = online_now() ? sp_less(f, sp.play ? sp.play <= sp.n ? sp.play : 0 : sp.on && !ep_window() && now_at() - sp.sel_at > 24 ? sp.sel + 1 : 0) : 0;
   if (sp.news != ef_ver * 64 + sp.all) { sp.news = ef_ver * 64 + sp.all; sp_sort(); }
-  for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all || sp.less == 2); pass++) for (int k = 0; k < nes; k++) {
-    const int id = es_ord[k]; FoundAt *a = &f->at[id];
+  for (int pass = 0; pass < 1 + (sp.all || sp.hunt) && (sp.missing || sp.all || sp.less == 2); pass++) for (int k = 0; k < srcs_n(sp.jav); k++) {
+    const int id = srcs_at(sp.jav, k); FoundAt *a = &f->at[id];
     if (es_tab[id].on == pass || es_locked(id)) continue;
     const int renamed = a->st == FS_GOT && !a->n && !a->alt && sp.alt[0];
     if ((a->st == FS_GOT && !renamed) || a->st == FS_FAILED) continue;
     if (a->st != FS_ASKED) ef_want(f, id, sp.title, sp.alt);
-    if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = nes; pass = 2; } }
+    if (a->st == FS_ASKED) { if (sp.busy < 0) sp.busy = id; if (!sp.all && (++out >= EF_N || (sp.less != 2 && now_at() - a->since < 72))) { k = srcs_n(sp.jav); pass = 2; } }
   }
   sp.seek = sp_seek(f);
   const int waits = sp.busy < 0 && sp.k >= 0 && !cfg.noshows && !cat_.show[sp.k] && frame_no - sp.at < 240; // (its other name may be on its way still)
@@ -2078,7 +2137,7 @@ static void sp_row(int i, float y, int tapped_ok) {
   int secs = 0, dur = 0;
   if (p) { const int r = wres_find(wres_key(p)); if (r >= 0) { secs = wres[r].secs; dur = wres[r].dur; } }
   if (!secs && at && at->ep == e) { secs = at->secs; dur = at->dur; }
-  snprintf(l, sizeof l, "Episode %d", e);
+  ep_name_of(sp.slug, e, l, sizeof l);
   bold(ty, y + 38, mix_col(DIM, TEXT, 0.2f + 0.8f * cv_01(got)), 20, l, 200);
   const int bx = SP_X + SP_W - 34;
   GROUP(0, 10 * (1 - gin), 1, 0, 0, gin);
@@ -2106,7 +2165,7 @@ static void sp_row(int i, float y, int tapped_ok) {
     ring_btn(bx, y + h / 2, 21, "save", TEXT, sink(key_of(30, i, 3), touch_disc(bx, y + h / 2, 21)));
     if (tapped_ok && sp_tap(bx - 26, y + h / 2 - 26, 52, 52)) { in.tap = 0; sp.sel = i; sp.foc = 0; sp_want(e, 1); }
   } else {
-    const FoundAt *main_ = nes ? &ef_of(sp.key)->at[es_ord[0]] : NULL;
+    const FoundAt *main_ = srcs_n(sp.jav) ? &ef_of(sp.key)->at[srcs_at(sp.jav, 0)] : NULL;
     if (sp.busy >= 0) { spinner(ty + 8, y + 60, 7); snprintf(l, sizeof l, "Looking on %s\u2026", es_name(sp.busy)); text_fit(ty + 26, y + 65, DIM, 15, l, 280); }
     else if (!online_now()) text(ty, y + 65, ACC2, 15, "Offline");
     else if (main_ && main_->st == FS_FAILED && !sp_others()) text_fit(ty, y + 65, ACC2, 15, main_->err, 300);
@@ -2228,37 +2287,37 @@ static int row_pick(int *sel, int n) { // (up and down a window's list)
   return in.pressed & SCE_CTRL_CROSS ? *sel : -1;
 }
 static int away(float x, float y, float w, float h) { return in.tap && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h); }
-static void es_logo(int id, float x, float y, float s) { const int v = es_place(id); if (v >= 0) draw_logo((cp->comics ? 64 : 32) + v, cp->comics ? LV_MSRC[v].icon : vsource_icon(v), es_tab[id].name, (int)x, (int)y, (int)s, 255); }
+static void es_logo(int id, float x, float y, float s) { const int v = es_place(id); if (v >= 0) draw_logo(cp->comics ? 64 + v : VS_SLOT(v), cp->comics ? LV_MSRC[v].icon : vsource_icon(v), es_tab[id].name, (int)x, (int)y, (int)s, 255); }
 // Where an episode's to be had: each source and what it said; one that has it can be chosen for it, another's asked. And
 // two large buttons: all those not asked yet at once, or one after another till one has it
 static void draw_ep_where(void) {
   es_look();
   Found *f = ef_of(sp.key);
-  const int e = sp.sel + 1, ih = 58, fit = 6, seen = nes < fit ? nes : fit, w = 640, h = 84 + seen * ih + 78, x = (W - w) / 2, y = (H - h) / 2;
-  if (!nes) { ew_on = 0; return; }
-  if (ew_sel >= nes + 2) ew_sel = nes + 1;
+  const int e = sp.sel + 1, ih = 58, fit = 6, seen = srcs_n(sp.jav) < fit ? srcs_n(sp.jav) : fit, w = 640, h = 84 + seen * ih + 78, x = (W - w) / 2, y = (H - h) / 2;
+  if (!srcs_n(sp.jav)) { ew_on = 0; return; }
+  if (ew_sel >= srcs_n(sp.jav) + 2) ew_sel = srcs_n(sp.jav) + 1;
   static float at_; static int drag;
   if (fresh(&ew_seen)) { at_ = 0; drag = 0; }
   WINDOW(126, GO_BACK, x, y, w, h);
   popup_backdrop(120, win_up);
   glass_ex(x, y, w, h, 1, 26);
   int left = 0, has_ = 0, busy = 0;
-  for (int k = 0; k < nes; k++) { const FoundAt *a = &f->at[es_ord[k]]; left += (a->st == FS_NOT || a->st == FS_FAILED) && !es_locked(es_ord[k]); busy += a->st == FS_ASKED; for (int j = 0; a->st == FS_GOT && j < a->n; j++) if (a->ep[j] == e) { has_++; break; } }
-  { char l[64]; snprintf(l, sizeof l, "Episode %d: choose a source", e); bold(x + 28, y + 38, TEXT, 22, l, w - 60);
+  for (int k = 0; k < srcs_n(sp.jav); k++) { const FoundAt *a = &f->at[srcs_at(sp.jav, k)]; left += (a->st == FS_NOT || a->st == FS_FAILED) && !es_locked(srcs_at(sp.jav, k)); busy += a->st == FS_ASKED; for (int j = 0; a->st == FS_GOT && j < a->n; j++) if (a->ep[j] == e) { has_++; break; } }
+  { char l[64]; if (sp.jav) snprintf(l, sizeof l, "Choose a source"); else snprintf(l, sizeof l, "Episode %d: choose a source", e); bold(x + 28, y + 38, TEXT, 22, l, w - 60);
     if (busy) snprintf(l, sizeof l, "Looking on %d\u2026", busy); else if (has_) snprintf(l, sizeof l, has_ == 1 ? "1 source has it" : "%d sources have it", has_); else snprintf(l, sizeof l, "None found so far");
     if (busy) spinner(x + 36, y + 58, 7);
     text(x + (busy ? 52 : 28), y + 63, with_alpha(TEXT, 180), 14, l); }
-  const float most = fmaxf(0, (nes - fit) * ih), ly = y + 80;
+  const float most = fmaxf(0, (srcs_n(sp.jav) - fit) * ih), ly = y + 80;
   if (in.touching && in.moved && in.down_y > ly && in.down_y < ly + seen * ih) { drag = 1; scroll_drag(&at_, -in.drag_dy, most); }
-  else { if (!in.touching && drag) drag = 2; if (!touch_mode) drag = 0; if (!drag && ew_sel < nes) { const float top = ew_sel * ih; if (top < at_) glide(&at_, top, 0.3f, 0.1f); else if (top > at_ + (fit - 1) * ih) glide(&at_, top - (fit - 1) * ih, 0.3f, 0.1f); } }
+  else { if (!in.touching && drag) drag = 2; if (!touch_mode) drag = 0; if (!drag && ew_sel < srcs_n(sp.jav)) { const float top = ew_sel * ih; if (top < at_) glide(&at_, top, 0.3f, 0.1f); else if (top > at_ + (fit - 1) * ih) glide(&at_, top - (fit - 1) * ih, 0.3f, 0.1f); } }
   if (at_ > most) at_ = most;
   int pick = -1;
   {
     CLIP(x, (int)ly - 4, x + w, (int)ly + seen * ih + 2);
-    for (int k = 0; k < nes; k++) {
+    for (int k = 0; k < srcs_n(sp.jav); k++) {
       const float ry = ly + k * ih - floorf(at_);
       if (ry < ly - ih || ry > ly + seen * ih) continue;
-      const int id = es_ord[k]; const FoundAt *a = &f->at[id];
+      const int id = srcs_at(sp.jav, k); const FoundAt *a = &f->at[id];
       const float i = win_item(k < 7 ? k : 7);
       int has = -1;
       const int lock_ = es_locked(id);
@@ -2300,27 +2359,27 @@ static void draw_ep_where(void) {
     const unsigned c = b ? RGBA(16, 10, 14, 255) : TEXT; const int tw = text_w(17, NM[b]) + 28; const float tx = bx + (bw - tw) / 2;
     if (b && sp.hunt) spinner(tx + 9, by + 25, 8); else icon_sc(IC[b], tx + 9, by + 25, 0.78f, c);
     text(tx + 28, by + 31, c, 17, NM[b]);
-    if (ew_sel == nes + b) focus_ring_box(bx, by, bw, 50, 15);
-    if (win_up > 0.5f && hit((int)bx, (int)by, (int)bw, 50)) { ew_sel = nes + b; pick = nes + b; in.tap = 0; }
+    if (ew_sel == srcs_n(sp.jav) + b) focus_ring_box(bx, by, bw, 50, 15);
+    if (win_up > 0.5f && hit((int)bx, (int)by, (int)bw, 50)) { ew_sel = srcs_n(sp.jav) + b; pick = srcs_n(sp.jav) + b; in.tap = 0; }
   }
   win_done(26);
   if (away(x, y, w, h) || (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE))) { ew_on = 0; sfx(SFX_CLOSE); return; }
   in.pressed |= stick_dirs();
   if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { // (the two buttons lie side by side, under the list)
-    const int to = ew_sel >= nes ? (in.pressed & SCE_CTRL_UP ? nes - 1 : -1) : in.pressed & SCE_CTRL_DOWN ? ew_sel + 1 : ew_sel - 1;
+    const int to = ew_sel >= srcs_n(sp.jav) ? (in.pressed & SCE_CTRL_UP ? srcs_n(sp.jav) - 1 : -1) : in.pressed & SCE_CTRL_DOWN ? ew_sel + 1 : ew_sel - 1;
     if (to < 0) sfx_bump(); else { ew_sel = to; drag = 0; sfx(SFX_TICK); }
   }
-  if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { if (ew_sel < nes) sfx_bump(); else { ew_sel = nes + ((in.pressed & SCE_CTRL_RIGHT) != 0); sfx(SFX_TICK); } }
+  if (in.pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) { if (ew_sel < srcs_n(sp.jav)) sfx_bump(); else { ew_sel = srcs_n(sp.jav) + ((in.pressed & SCE_CTRL_RIGHT) != 0); sfx(SFX_TICK); } }
   if (in.pressed & SCE_CTRL_CROSS) pick = ew_sel;
   if (pick < 0) return;
-  if (pick >= nes) {
-    if (!left || (pick > nes && has_)) { sfx_bump(); return; }
-    for (int k = 0; k < nes; k++) if (f->at[es_ord[k]].st == FS_FAILED && !es_locked(es_ord[k])) f->at[es_ord[k]].st = FS_NOT; // (those that said nothing, once more)
-    if (pick > nes) sp.hunt = e; else sp.all = 1;
+  if (pick >= srcs_n(sp.jav)) {
+    if (!left || (pick > srcs_n(sp.jav) && has_)) { sfx_bump(); return; }
+    for (int k = 0; k < srcs_n(sp.jav); k++) if (f->at[srcs_at(sp.jav, k)].st == FS_FAILED && !es_locked(srcs_at(sp.jav, k))) f->at[srcs_at(sp.jav, k)].st = FS_NOT; // (those that said nothing, once more)
+    if (pick > srcs_n(sp.jav)) sp.hunt = e; else sp.all = 1;
     sp.news = -1; sfx(SFX_SELECT);
     return;
   }
-  const int id = es_ord[pick]; FoundAt *a = &f->at[id];
+  const int id = srcs_at(sp.jav, pick); FoundAt *a = &f->at[id];
   if (es_debrid(id) && es_locked(id)) { debrid_open(); return; } // (its key first)
   int has = 0;
   for (int j = 0; a->st == FS_GOT && j < a->n; j++) has |= a->ep[j] == e;
@@ -2683,7 +2742,8 @@ static void ep_run(void) { // (what was asked for, now that it's all drawn)
     case DO_OFF: { const int w = watch_of(cat_.l[k].slug); sq_open(k, NULL, w >= 0 ? watch[w].ep : 1, 1); break; }
     case DO_FAV: efav_toggle(cat_.l[k].slug, cat_.l[k].title, cat_.l[k].poster); break;
     case DO_MENU: case DO_WMENU: eq_on = 1; eq_sel = 0; eq_kind = what == DO_MENU ? 1 : 2; snprintf(eq_slug, sizeof eq_slug, "%s", what == DO_MENU ? cat_.l[k].slug : ew_slug(k)); sfx(SFX_MORE); break;
-    case DO_SEC: ep_sec_go(k); ep_zone = EZ_ROWS; ep_open = 1; ep_free = 0; ep_row = 0; break;
+    case DO_SEC: ep_sec_go(k == SEC_JPOP && ep_sec == SEC_HOME ? SEC_JAV : k); // (Home's row of them: to their own page)
+      ep_zone = EZ_ROWS; ep_open = 1; ep_free = 0; ep_row = 0; break;
     case DO_WATCH: { // (right on; the next one of it, not looked for yet: its page looks)
       Watch *w = &watch[k];
       if (w->page[0] && site_named(w->site) >= 0) { Watch one = *w; sfx(SFX_SELECT); ep_play_list(&one, NULL, 1, 0, 1); }
@@ -2748,6 +2808,7 @@ static void ep_keys(void) {
   else if (in.pressed & SCE_CTRL_CIRCLE) {
     if (ep_sec == SEC_FGRID) { ep_sec_go(SEC_FOUND); ep_zone = EZ_ROWS; ep_free = 0; sfx(SFX_BACK); } // (all of the catalogue's: back to the search)
     else if (ep_zone == EZ_ROWS || ep_y > 60) { ep_zone = ep_sec == SEC_HOME ? EZ_HERO : EZ_TABS; ep_free = 0; chrome_lead(-1, 1000); sfx(SFX_BACK); } // (to the top first)
+    else if (sec_jav(ep_sec) && ep_sec != SEC_JAV) ep_sec_go(SEC_JAV);
     else if (ep_sec != SEC_HOME) { ep_sec_go(SEC_HOME); ep_zone = EZ_HERO; }
     else { sfx(SFX_BACK); screen = S_LIBRARY; }
   }
@@ -2803,11 +2864,13 @@ static Found *ep_look_ahead(int k, int still) { // (still: its page has one to b
   ef_ahead = key;
   const LvShow *info = cat_info(k);
   char alt[sizeof sp.alt] = "";
+  const int jav = lv_jav_is(s->slug);
+  if (jav) snprintf(alt, sizeof alt, "%s", s->slug);
   if (info) sp_names(info, s->title, alt, sizeof alt);
   Found *f = ef_of(key);
   int main_ = -1, more = -1;
-  for (int i = 0; i < nes; i++) {
-    const int id = es_ord[i];
+  for (int i = 0; i < srcs_n(jav); i++) {
+    const int id = srcs_at(jav, i);
     if (!es_use(id) || es_debrid(id)) continue;
     if (main_ < 0) main_ = id;
     if (more < 0 && lv_still_worth(es_name(id)) == 2) more = id;
@@ -2854,8 +2917,8 @@ static void draw_cat_page(void) {
   PN0();
   es_look();
   if (page_behind && !cp->comics) sq_behind();
-  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else shows_wake(1); np_start(&ep_pics); ep_go.v = ep_vy = 0; }
-  if (!cp->comics) { shows_start(); shows_wake(0); }
+  if (!page_behind && fresh(&cp->ep_drawn)) { if (cp->comics) { nwide_bad = 0; cm_begin(); } else { shows_wake(1); jav_wake(1); } np_start(&ep_pics); ep_go.v = ep_vy = 0; }
+  if (!cp->comics) { shows_start(); shows_wake(0); jav_start(); }
   PN("page: threads");
   if (cp->comics) cm_tick(!ep_window() && !page_behind);
   else if (!sp.on && sp.u.x <= 0 && !ep_window() && !wfly.phase && !page_behind) cat_take();

@@ -1,0 +1,63 @@
+// The Episodes page's JAV part (cfg.jav: off unless it's asked for): whole films, each known by its code, "SSIS-100".
+// Which there are comes from where they can be watched: Eporner's own search, by the studios' labels, most watched first. What each
+// one is comes from its page on JAV Database: its name, who's in it, what kind it is, its cover. Nothing's shown before that page has
+// been read: its genres are what the filter goes by (lv_jav_never). No network and no files here: what to ask, and what the answer says.
+#pragma once
+#include "shows.h"
+#include <stddef.h>
+
+#ifndef LV_JAVDB // (another one while testing)
+#define LV_JAVDB "https://www.javdatabase.com"
+#define LV_JAV_FILMS "https://www.eporner.com"
+#endif
+#define LV_JAV_CODE 16  // (room for a code)
+#define LV_JAV_SHORT 1200 // (seconds: what's shorter is a piece of one)
+#define LV_JAV_LABELS 24
+extern const char *const LV_JAV_LABEL[LV_JAV_LABELS + 1];
+
+// A code as it's written: "ssis 100", "[SSIS-00100]" -> "SSIS-100". The first in a line of text; 0: there's none
+int lv_jav_code(const char *text, char *out);
+int lv_jav_same(const char *text, const char *code); // (whether it names that very one, wherever it stands in it)
+// Never to be shown: stricter than the rest of the app, as these are real people. A name, a genre, or several in one line
+int lv_jav_never(const char *words);
+
+// ----- which there are -----
+typedef struct { char code[LV_JAV_CODE]; int views; } LvJavSeen;
+void lv_jav_films_url(const char *words, int latest, char *out, size_t cap);
+// (label: only this one's; NULL: any code). Those whole and allowed by their own words, each once. How many; -1: it isn't an answer
+int lv_jav_films_read(const char *json, size_t len, const char *label, LvJavSeen *out, int most);
+void lv_jav_find_url(const char *words, char *out, size_t cap); // (JAV Database's own search)
+int lv_jav_find_read(const char *html, LvJavSeen *out, int most);
+
+// ----- what each one is -----
+typedef struct {
+  char code[LV_JAV_CODE];
+  char title[180], who[100], maker[48], genres[160]; // (who: "One, Another"; genres: "|" between)
+  char cover[100];                                   // (its path there: the whole jacket, 800 x 538, the front at its right)
+  int date, mins, rank;                              // (date: in days since 1970, 0 not known; rank: how much it's watched, 0 the most)
+  signed char no;                                    // (1: never to be shown; 2: JAV Database hasn't got it)
+} LvJav;
+void lv_jav_page_url(const char *code, char *out, size_t cap);
+int lv_jav_page_read(const char *html, const char *code, LvJav *o); // (1: it's there, no says whether it's shown; 0: that isn't a film's page)
+void lv_jav_line(const LvJav *j, char *out, size_t cap); // (as it's kept, a line)
+int lv_jav_unline(const char *line, LvJav *j);
+
+// ----- among the catalogue's shows -----
+// Their slug there is "jav/ssis-100". What lv_cat_split takes apart: the catalogue as it is (pack, or NULL), and these after it,
+// their genres among its categories as "JAV: Nurse", all of them in "JAV". malloc'd; NULL: no memory
+#define LV_JAV_SLUG "jav/"
+#define LV_JAV_ALL "JAV"
+#define LV_JSECTS 12
+extern const struct LvSection LV_JSECT[LV_JSECTS]; // (a row each)
+int lv_jav_is(const char *slug);
+char *lv_jav_join(const char *pack, const LvJav *j, int n, int today);
+void lv_jav_code_of(const char *slug, char *out); // ("jav/ssis-100" -> "SSIS-100")
+// Its cover's front alone, small (for a card), or the whole jacket with where the front is said after it (LV_JAV_FRONT)
+#define LV_JAV_FRONT "#lv-front"
+void lv_jav_cover(const char *path, int width, char *out, size_t cap);
+
+// ----- where it can be watched -----
+// What a site's asked for it (0: this isn't one that has them), and of its answer those that are it, whole, moved to the front (the
+// others freed)
+int lv_jav_ask_url(const LvSite *s, const char *code, char *out, size_t cap);
+LvPost *lv_jav_ask_read(const LvSite *s, const char *text, size_t len, const char *code, int *n);

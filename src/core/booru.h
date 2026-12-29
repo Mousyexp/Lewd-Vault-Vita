@@ -114,6 +114,9 @@ int lv_torrent_from(const char *page, const char *from, char *out, size_t cap);
 // the first of them with *last the last; 0: it doesn't say
 int lv_torrent_name(const char *name, char *show, size_t cap, int *last);
 int lv_name_ep(const char *name); // (a number at a name's end, or 0)
+// Eporner's answer, whatever's in it, and a list of torrents, a film each whatever figures its name has: jav.c looks through both
+LvPost *lv_eporner_films(const char *text, size_t len, int *n);
+LvPost *lv_torrents_films(const LvSite *s, const char *text, int *n);
 int lv_torrent_never(const char *name); // (1: it's not to be shown, by its name)
 // What a video as large as this one is called, 1080p and up: "1080p", "1440p", "4K". NULL: it's smaller, or how large isn't known
 const char *lv_post_res(const LvPost *p);

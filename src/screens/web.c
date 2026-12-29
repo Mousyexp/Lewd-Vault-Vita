@@ -3081,7 +3081,8 @@ static float sites_scroll;
 #define SITE_SLOT(k) ((k) < 31 ? (k) : 96 + (k) - 31)
 #define VSRC_MAX 96
 #define VS_SLOT(k) (96 + LV_MAX_SITES + (k)) // (the video sources', vbrowse.c)
-#define LOGO_SLOTS VS_SLOT(VSRC_MAX)
+#define ES_JAV_SLOT VS_SLOT(VSRC_MAX) // (JAV's own, ep_sources.c)
+#define LOGO_SLOTS (ES_JAV_SLOT + 1)
 // The logos (app0:sites/, 112 px), each made at the very size it's shown: LOGO_BIG in the sites window, about
 // half that on a chip or a pill. (In main memory: 20 KB, not a 256 KB granule of video memory, each.)
 #define LOGO_BIG 70

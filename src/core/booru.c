@@ -1163,7 +1163,7 @@ int lv_torrent_from(const char *page, const char *from, char *out, size_t cap) {
   if (from && from[0]) snprintf(out, cap, "%.*s \u00b7 %s", host, h, from); else snprintf(out, cap, "%.*s \u00b7 torrent %.*s", host, h, no, v + 6);
   return 1;
 }
-static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
+static LvPost *torrents_read(const LvSite *s, const char *text, int *n, int films) { // (films: each is one whole film, whatever figures its name has)
   enum { MOST = 160, EACH = 24 };
   LvPost *out = calloc(MOST + 1, sizeof *out);
   if (!out) return NULL;
@@ -1181,7 +1181,8 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
     for (char *c = hash; *c; c++) *c = (char)tolower((unsigned char)*c);
     unent(title);
     if (lv_torrent_never(title)) continue;
-    int last = 0, first = lv_torrent_name(title, show, sizeof show, &last), one = first;
+    int last = 0, first = films ? 0 : lv_torrent_name(title, show, sizeof show, &last), one = first;
+    if (films) snprintf(show, sizeof show, "%s", title);
     char said[96]; torrent_said(title, atoi(seeds), said, sizeof said);
     if (!first) first = last = 1;
     if (last - first >= EACH) last = first + EACH - 1;
@@ -1190,6 +1191,7 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
       sep = strstr(nm, " / ");
       char *bar = strstr(nm, " | ");
       if (bar && (!sep || bar < sep)) sep = bar;
+      if (films) sep = NULL;
       if (sep) { *sep = 0; sep += 3; }
       for (int e = first; e <= last && *n < MOST; e++) {
         char page[700], plain[300]; size_t o = 0;
@@ -1211,6 +1213,8 @@ static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) {
   }
   return out;
 }
+static LvPost *torrents_parse(const LvSite *s, const char *text, int *n) { return torrents_read(s, text, n, 0); }
+LvPost *lv_torrents_films(const LvSite *s, const char *text, int *n) { *n = 0; return torrents_read(s, text, n, 1); }
 #include "card_words.h"
 // (the next link in a page: "<a href", or "<a" with its attributes on the lines after)
 static const char *link_next(const char *p) { while ((p = strstr(p, "<a")) && !isspace((unsigned char)p[2])) p += 2; return p; }
