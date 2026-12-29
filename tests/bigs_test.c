@@ -45,25 +45,26 @@ static int kept(void) { int n = 0; for (int k = 0; k < BIGS; k++) for (int i = 0
 
 int main(void) {
   frames(30);
-  check(kept() == 3 && live == 3, "two sheets and a banner are made");
+  check(kept() == 4 && live == 4, "two sheets and two banners are made");
   vita2d_texture *a = big_take(1024, 1024), *b = big_take(1024, 1024), *c = big_take(1024, 1024), *d = big_take(960, 400);
   check(a && b && a != b && !c && d && d->w == 960, "each is taken once");
+  check(big_comes(BIG_SHEET) && !big_comes(BIG_BANNER), "one that's on its way is said to be, one that's there isn't");
   check(!big_take(512, 512) && !big_there(1024, 1024), "none of another size, none that isn't there");
   frames(30);
-  check(kept() == 3 && live == 6, "those that were taken are made up for");
+  check(kept() == 4 && live == 7, "those that were taken are made up for");
   check(!big_keep(a), "no more than so many are kept");
   vita2d_texture *e = big_take(1024, 1024);
   check(e && big_keep(a) && big_there(1024, 1024), "one let go of is there for the next");
   // memory short, a video open, the page to be lean: none made, none kept
-  check(bigs_shed() == 3 && !kept(), "all given back when memory's short");
-  frames(100); check(!kept(), "and none made again at once");
+  check(bigs_shed() == 4 && !kept(), "all given back when memory's short");
+  frames(100); check(!kept() && !big_comes(BIG_SHEET), "and none made again at once, nor waited for");
   cdram = (int)(RESERVE_CDRAM + BIG_PLENTY) + 100; frames(400); check(!kept(), "none made that would leave less than plenty");
   cdram -= 200; frames(400); check(!kept() && !big_keep(b), "none kept either with less than that left");
-  cdram = 100 << 20; video = 1; frames(400); check(!kept() && !big_keep(b), "nor while a video's open");
+  cdram = 100 << 20; video = 1; frames(400); check(!kept() && !big_keep(b) && !big_comes(BIG_SHEET), "nor while a video's open");
   video = 0; is_lean = 1; frames(400); check(!kept() && !big_keep(b), "nor when it's to be lean");
   is_lean = 0; busy = 1; frames(40); check(!kept() && !bigs.busy, "every helper busy: another time");
   busy = 0; refuse = 1; frames(40); check(!kept() && !bigs.busy, "no memory after all: it goes on");
-  refuse = 0; frames(40); check(kept() == 3, "and they're there once it can be had");
+  refuse = 0; frames(40); check(kept() == 4, "and they're there once it can be had");
   // (taken, let go of, shed and made at the same time, over and over: none is anyone's twice, and all of it comes back)
   vita2d_texture *have[6] = {b, e}; unsigned r = 5; int twice = 0;
   for (int go = 0; go < 60000; go++) {

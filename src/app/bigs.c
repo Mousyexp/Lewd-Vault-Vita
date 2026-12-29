@@ -5,7 +5,7 @@
 // makes what's missing of them, and gives back what's too many. Only while there's plenty of video memory and no video is
 // open; when it's short they're the first to go.
 enum { BIG_SHEET, BIG_BANNER, BIGS, BIG_MOST = 2 };
-static const struct { unsigned w, h; int most; } BIG_OF[BIGS] = {{1024, 1024, 2}, {960, 400, 1}};
+static const struct { unsigned w, h; int most; } BIG_OF[BIGS] = {{1024, 1024, 2}, {960, 400, 2}};
 #define BIG_PLENTY (24u << 20) // (so much video memory is left over with one more of them)
 static struct { pthread_mutex_t mx; vita2d_texture *t[BIGS][BIG_MOST]; volatile int busy; unsigned again; } bigs = {.mx = PTHREAD_MUTEX_INITIALIZER};
 static int big_kind(unsigned w, unsigned h) { for (int k = 0; k < BIGS; k++) if (BIG_OF[k].w == w && BIG_OF[k].h == h) return k; return -1; }
@@ -31,6 +31,7 @@ static int big_room(int k) { // (memory for one more of those)
   int user = 0, cdram = 0;
   return mem_free(&user, &cdram) == 0 && cdram >= (int)(BIG_OF[k].w * BIG_OF[k].h * 4 + RESERVE_CDRAM + BIG_PLENTY);
 }
+static int big_comes(int k) { return !big_there(BIG_OF[k].w, BIG_OF[k].h) && !lean() && !lv_video_any() && (int)(frame_no - bigs.again) >= -1 && big_room(k); } // (none now, but in a frame or two)
 static int big_keep(vita2d_texture *t) { // (one the GPU's done with. 1: it's kept for the next page)
   const int k = big_kind(vita2d_texture_get_width(t), vita2d_texture_get_height(t));
   int user = 0, cdram = 0;
@@ -62,8 +63,8 @@ static void bigs_look(void) { // (every frame: whether some are missing, and the
   int want = 0;
   for (int k = 0; k < BIGS && !want; k++) for (int i = 0; i < BIG_OF[k].most; i++) if (!__atomic_load_n(&bigs.t[k][i], __ATOMIC_ACQUIRE)) { want = 1 + k; break; }
   if (!want) return;
-  bigs.again = frame_no + 10; // (looked at again in a moment if it comes to nothing)
-  if (!big_room(want - 1)) return;
+  bigs.again = frame_no + 1;
+  if (!big_room(want - 1)) { bigs.again = frame_no + 20; return; } // (looked at again in a moment)
   __atomic_store_n(&bigs.busy, 1, __ATOMIC_RELEASE);
   if (!aside_idle(bigs_main, NULL)) __atomic_store_n(&bigs.busy, 0, __ATOMIC_RELEASE);
 }

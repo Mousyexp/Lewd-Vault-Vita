@@ -805,12 +805,23 @@ static vita2d_texture *banner_tex(int w, int h) {
   tex_over(t, vita2d_texture_get_datap(t), (unsigned)w, (unsigned)h);
   return t;
 }
+// (the next one's memory isn't there, but it's on its way: a banner that came waits those one or two frames, no longer than a quarter of a second)
+static int banner_soon(void) {
+  static unsigned from, last;
+  int all = 1;
+  for (int k = 0; k < COUNT(ep_spare); k++) if (ep_spare[k].t && drawn_no - ep_spare[k].at >= 4) return 0;
+  for (int k = 0; k < EP_BANNERS; k++) all &= ep_big[k] != NULL;
+  if (all || !big_comes(BIG_BANNER)) return 0;
+  if (drawn_no - last > 1) from = drawn_no;
+  last = drawn_no;
+  return drawn_no - from < 15;
+}
 static int banners_ready(void) { // (under the loading screen, or from the Browser, nothing going on there: one at a time. 1: they're there)
   _Static_assert(EHP_H == 400, "BIG_OF's");
   int all = 1;
   for (int k = 0; k < EP_BANNERS; k++) all &= ep_big[k] != NULL;
   if (all) return 1;
-  if (!big_there(W, EHP_H) && big_room(BIG_BANNER)) return 0; // (a helper's at it)
+  if (big_comes(BIG_BANNER)) return 0; // (a helper's at it)
   vita2d_texture *t = banner_new();
   if (t) banner_let(t);
   return !t;
@@ -888,9 +899,10 @@ static void epics_take(void) { // (those that came: a big one or three small a f
   int n = 0, banner = ep_in.s.t != NULL; size_t px = 0;
   while (n < nep_got && n < 3) {
     const size_t is = (size_t)ep_got[n].px.w * ep_got[n].px.h;
-    if ((n && px + is > 100000) || (epics[ep_got[n].at].size == EP_HERO && banner++)) break; // (one banner at a time)
+    if ((n && px + is > 100000) || (epics[ep_got[n].at].size == EP_HERO && (banner++ || banner_soon()))) break; // (one banner at a time)
     px += is; n++;
   }
+  if (!n) { pthread_mutex_unlock(&epmx); return; }
   typeof(ep_got[0]) g[3];
   memcpy(g, ep_got, (size_t)n * sizeof *g);
   memmove(ep_got, ep_got + n, (size_t)(nep_got - n) * sizeof *ep_got);
