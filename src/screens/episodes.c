@@ -1796,22 +1796,21 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   else if (tapped) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; in.tap = 0; ep_ask(DO_WATCH, r->l[k]); }
 }
 static short ep_later[40]; static int nep_later; // (just out of sight: their posters asked for after those in sight)
+static float er_head(const ERow *r, float y, int mine) { // (its name, and that there's more of it. Where that ends)
+  const float lit = on_off(key_of(PK(29), 200 + r->code, 1), mine), he = section_head(ER_AT, y + 22, sec_icon(r->code), sec_name(r->code), -1);
+  if (r->more) icon_sc("chev_r", he + 14 + 2 * lit, y + 15, 0.66f, mix_col(FAINT, TEXT, lit));
+  return he;
+}
 static void er_draw(int ri, float y, int lock) {
   ERow *r = &ep_rows[ri];
   const int home = r->code == SEC_HOME, mine = ep_zone == EZ_ROWS && ri == ep_row, places = er_places(r), open = mine && ep_open && r->col < r->n;
   const float cw = er_w(r), ch = home ? 158 : EPO_H, gap = er_gap(r), cy = y + 36 + (home ? 0 : (EPW_H - EPO_H) / 2 * r->room.x);
   // its name, and a way to all of it
-  const float lit = on_off(key_of(PK(29), 200 + r->code, 1), mine);
-  const char *nm = sec_name(r->code);
   if (r->off.x > 0 && now_at() - r->off_at > 30) r->off = (Spring){0, 0}; // (it was out of sight as the rows changed: scrolled to later, it's in its place)
   const float off = spring(&r->off, 0, 0.25f, 1, 0.0015f);
   GROUP(0, r->from * off, 1, 0, 0, r->from == 40 ? 1 - cv_01(off) : 1);
-  const float he = section_head(ER_AT, y + 22, sec_icon(r->code), nm, -1);
-  if (r->more) {
-    const float hx = he + 14;
-    icon_sc("chev_r", hx + 2 * lit, y + 15, 0.66f, mix_col(FAINT, TEXT, lit));
-    if (ep_tap(ER_AT, y - 4, hx + 14 - ER_AT, 34)) { in.tap = 0; ep_ask(DO_SEC, r->code); }
-  }
+  const float he = er_head(r, y, mine);
+  if (r->more && ep_tap(ER_AT, y - 4, he + 28 - ER_AT, 34)) { in.tap = 0; ep_ask(DO_SEC, r->code); }
   // along: by a finger, on by itself, or after the chosen one
   const int held = in.touching && ep_lock == 1 && in.down_y > y + 28 && in.down_y < y + er_h(r, r->room.x) && in.down_y > ep_top() && in.down_y < H - BAR;
   const float hi = fmaxf(0, places * (cw + gap) - gap - (W - 2 * ER_AT) + (r->col < r->n ? (EPW_W - EPO_W) * r->lift[r->col].x * !home : 0));
@@ -2280,6 +2279,20 @@ static void sp_row(int i, float y, int tapped_ok) {
   if (on && in_ > 0.9f) ep_ring = (typeof(ep_ring)){x - 6, y, SP_W + 6, h, 14, 1};
   if (tapped_ok && sp_tap(x, y, SP_W, h)) { in.tap = 0; sp.sel = i; sp.foc = 0; if (p || sp.busy >= 0) sp_want(e, 0); else if (sp_others() && !sp.all) sp_act(SB_MORE); else ep_where(); }
 }
+// What of the page the banner covers on its way: over it, going as it sets off and there again as it lands
+static int ep_header(float at); static void ep_draw_tabs(float at, int lock); static void hero_pills(void);
+static void ep_over_hero(float u) {
+  const float w = 1 - cv_part(u, 0.02f, 0.4f), at = floorf(ep_y + 0.5f);
+  if (w <= 0) return;
+  const Input keep = in; const int ring_was = ring_off;
+  in_none(); ring_off = 1;
+  GROUP(0, 0, 1, 0, 0, w);
+  { GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200)); hero_pills(); }
+  ep_draw_tabs(at, 0);
+  if (ep_has_rows() && nep_rows) er_head(&ep_rows[0], floorf(ep_rows_y() - at + 0.5f), ep_zone == EZ_ROWS && !ep_row);
+  ep_header(at);
+  in = keep; ring_off = ring_was;
+}
 #define SP_HEAD 176 // (how high its picture is, at the head of the left side)
 #define SP_NAME 146 // (where its name stands)
 // Its picture, on its way there out of its card or the banner, or home again; and what's written on that, which goes at once.
@@ -2321,6 +2334,7 @@ static int sp_head(float u) {
     grad(p.x, p.y + p.h * 0.3f, p.w, p.h * 0.7f + 1, VB_BG, 0, out, 0);
     grad(p.x + p.w - 90, p.y, 91, p.h, VB_BG, 0, out, 1);
   }
+  if (kind == SPOT_HERO) ep_over_hero(u);
   const float w = 1 - cv_part(u, 0, 0.3f);
   if (kind && w > 0 && sp.k >= 0) { // (what stood on it, going along)
     const Input keep = in; const int ring_was = ring_off;
@@ -2384,8 +2398,8 @@ static void draw_show(float u) {
     if (ep_ring.on && sp.foc == 0) focus_ring_round(ep_ring.x, ep_ring.y, ep_ring.w, ep_ring.h, ep_ring.r);
   }
   { // (they go under the heading, fading into the page)
+    { GROUP(0, 0, 1, 0, 0, fly ? cv_part(u, 0.8f, 1) : u); vita2d_draw_rectangle(322, 0, W - 322, 50, VB_BG); grad(322, 50, W - 322, 26, VB_BG, 255, 0, 0); } // (not over its picture as that flies by)
     GROUP(60 * (1 - u), 0, 1, 0, 0, u);
-    vita2d_draw_rectangle(322, 0, W - 322, 50, VB_BG); grad(322, 50, W - 322, 26, VB_BG, 255, 0, 0);
     bold(SP_X, 40, TEXT, 22, "Episodes", 200);
     int have = 0; for (int e = 1; e <= sp.n; e++) have += sp.src[e] != 0;
     char l[80];
@@ -2759,8 +2773,9 @@ static void draw_ep_menu(void) {
 }
 
 // ---------- the banner, the sections, the top ----------
+static float hero_here = 1; // (how much of it has taken the place of what stood there till it was known)
 static int hero_btn(int b, float x, float y, float w, const char *ic) { // (one of the square ones beside Play)
-  const float c = ep_come(4 + b);
+  const float c = ep_come(4 + b) * cv_part(hero_here, 0.12f * b, 1);
   GROUP(0, 16 * (1 - c), 0.8f + 0.2f * c, x + w / 2, y + w / 2, c);
   square_btn(x, y, w, b == 1 ? NULL : ic, TEXT, touch_on(x, y, w, w), ep_zone == EZ_HERO && ep_btn == b && !ep_free);
   if (b == 1 && nep_feat) ep_heart(key_of(PK(34), slug_key(cat_.l[ep_feat[ep_hero]].slug) & 4095, 6), x + w / 2, y + w / 2, 0.85f, ep_is_fav(cat_.l[ep_feat[ep_hero]].slug));
@@ -2890,7 +2905,7 @@ static int hero_buttons(int k, float at, int still) {
   if (strcmp(was, l)) { was_at = was[0] ? now_at() : 0; snprintf(was, sizeof was, "%.47s", l); }
   const int bw = (int)(follow_from(key_of(PK(28), 62, 1), text_w(18, l) + 72, text_w(18, l) + 72, 0.34f) + 0.5f); // (they stay where they are, whatever goes by: only Play's words may be others)
   {
-    const float in_ = ep_come(4);
+    const float in_ = ep_come(4) * hero_here;
     GROUP(0, 16 * (1 - in_), sink(key_of(PK(28), 60, 1), touch_on(x, by, bw, 48)) * (0.9f + 0.1f * in_), x + bw / 2, by + 24, in_);
     rrect(x, by, bw, 48, 13, RGBA(255, 255, 255, 255));
     if (cp->comics) icon_sc("book", x + 28, by + 24, 0.78f, RGBA(16, 10, 14, 255)); else vc_tri(x + 27, by + 24, 7.5f, RGBA(16, 10, 14, 255));
@@ -2908,15 +2923,29 @@ static int hero_buttons(int k, float at, int still) {
   in.tap_y -= (int)at; in.down_y -= (int)at;
   return act;
 }
+static void hero_pills(void) { // (which of them it is, and how much of its time is up)
+  if (nep_feat < 2) return;
+  static float up; static int of;
+  const float t = hero_time();
+  if (of != ep_hero + (cp->comics ? 64 : 0) || t >= up) up = of != ep_hero + (cp->comics ? 64 : 0) ? 0 : t; else glide(&up, t, 0.25f, 0.01f);
+  of = ep_hero + (cp->comics ? 64 : 0);
+  float px = 28;
+  for (int i = 0; i < nep_feat; i++) {
+    const float on = cv_01(on_off(key_of(PK(28), 70 + i, 1), i == ep_hero)), w = 7 + 21 * on;
+    rrect_round(px, 272, w, 5, 2.5f, RGBA(255, 255, 255, 70));
+    if (on > 0.02f) rrect_round(px, 272, fmaxf(5, w * (i == ep_hero ? up : 1)), 5, 2.5f, RGBA(255, 255, 255, (int)(230 * on)));
+    px += w + 7;
+  }
+}
 static void ep_draw_hero(float at) { // (it goes away with the page, its picture a little slower)
   if (at > 420) return;
   const float py = at > 0 ? -floorf(at * 0.6f) : 0, gone = cv_01(at / 380);
-  if (!nep_feat) { // (which of them have a banner is being asked)
-    if (!ep_feat_more || cp->comics) return;
-    GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
+  hero_here = cv_01(on_off(key_of(PK(28), 77, 1), nep_feat > 0));
+  if (hero_here < 1 && (nep_feat || ep_feat_more) && !cp->comics) { // (which of them have a banner is being asked)
+    GROUP(0, -at, 1, 0, 0, (1 - cv_01((at - 60) / 200)) * (1 - hero_here));
     skeleton(28, 92, 400, 60, 9); skeleton(28, 174, 230, 15, 7); skeleton(28, 206, 118, 48, 13);
-    return;
   }
+  if (!nep_feat) return;
   // from the one before, or, under a finger, from this one to the one it's drawing in: how far, and which way
   const int k = ep_feat[ep_hero], n = nep_feat;
   int from = ep_was_hero < cat_.n ? ep_was_hero : -1, to = k, dir = ep_hero_dir < 0 ? -1 : 1;
@@ -2947,21 +2976,8 @@ static void ep_draw_hero(float at) { // (it goes away with the page, its picture
     hero_words(to, p >= 1 ? 1 : cv_soft(cv_part(p, 0.3f, 0.86f)), p >= 1 ? 0 : dir * 300 * (1 - p), at, 2, 1);
   }
   GROUP(0, -at, 1, 0, 0, 1 - cv_01((at - 60) / 200));
-  const int x = 28, act = hero_buttons(k, at, p >= 1);
-  // (which of them it is, and how much of its time is up)
-  if (nep_feat > 1) {
-    static float up; static int of;
-    const float t = hero_time();
-    if (of != ep_hero + (cp->comics ? 64 : 0) || t >= up) up = of != ep_hero + (cp->comics ? 64 : 0) ? 0 : t; else glide(&up, t, 0.25f, 0.01f);
-    of = ep_hero + (cp->comics ? 64 : 0);
-    float px = x;
-    for (int i = 0; i < nep_feat; i++) {
-      const float on = cv_01(on_off(key_of(PK(28), 70 + i, 1), i == ep_hero)), w = 7 + 21 * on;
-      rrect_round(px, 272, w, 5, 2.5f, RGBA(255, 255, 255, 70));
-      if (on > 0.02f) rrect_round(px, 272, fmaxf(5, w * (i == ep_hero ? up : 1)), 5, 2.5f, RGBA(255, 255, 255, (int)(230 * on)));
-      px += w + 7;
-    }
-  }
+  const int act = hero_buttons(k, at, p >= 1);
+  hero_pills();
   ep_from_soft = 0;
   if (cp->comics && !page_behind && (ep_zone == EZ_HERO || act >= 0) && p >= 1) { ep_from = on_screen(W - 292, 24 - at * 0.6f, 204, 291); ep_from_at = drawn_no; ep_from_soft = 1; }
   if (act >= 0) { in.tap = 0; ep_zone = EZ_HERO; if (act < 4) ep_btn = act; ep_ask(act == 0 ? DO_PLAY : act == 1 ? DO_FAV : act == 2 ? DO_OFF : DO_SHOW, k); }
@@ -3231,6 +3247,7 @@ static void ep_stills_ahead(int k, int look) { // (the stills the chosen show's 
   static int was = -1; static unsigned ver, since; static char had[4][400]; // (looked up once for each)
   if (was != k || ver != cat_ver + 1) { was = k; ver = cat_ver + 1; since = now_at(); char *l = lv_stills_show(stills_kept(), s->slug); for (int i = 0; i < 4; i++) lv_stills_get(l, s->slug, first + i, had[i], sizeof had[i]); free(l); }
   if (now_at() - since < 15) return; // (only passed by)
+  { GROUP(0, 0, 1, 0, 0, 0); ep_name(k, 0, 0, EP_MARK, 1); } // (and its name, as that page has it)
   const int known = cat_told(k) || now_at() - since > 60;
   const Found *f = look && now_at() - since > 30 && known ? ep_look_ahead(k, cat_still(k, first) || had[0][0]) : NULL;
   for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes || f); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (!u && f) u = ef_still_of(f, first + i); if (u) epic(u, EP_STILL, 0, 1); }
