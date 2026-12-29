@@ -83,6 +83,7 @@
 #include "core/discover.h"
 #include "core/conv.h"
 #include "core/debrid.h"
+#include "core/tmdb.h"
 #include "core/manga.h"
 #include "core/names.h"
 #include "core/comics.h"
@@ -165,6 +166,7 @@
 #include "screens/vbrowse.c"
 #include "screens/episodes.c"
 #include "screens/debrid_ui.c"
+#include "screens/tmdb_ui.c"
 #include "screens/ep_play.c"
 #include "screens/ep_sources.c"
 #include "screens/manga_ui.c"
@@ -519,7 +521,7 @@ int main(void) {
     if (web_started) web_take_results();
     PT("web_take_results");
     if (loaded_vault) wf_take();
-    debrid_step(0);
+    debrid_step(0); tmdb_step();
     wf_sync_tick();
     synced_tick();
     synced_auto();
@@ -572,7 +574,8 @@ int main(void) {
       if (r == 1 && ime_for == 17 && got[0]) { snprintf(conv_keys[conv_sel], sizeof conv_keys[conv_sel], "%s", got); conv_keys_save(); sfx(SFX_DONE); say("Key saved"); }
       if (r == 1 && ime_for == 16 && got[0]) { for (char *c = got; *c; c++) if (*c == ',' || *c == '"') *c = ' '; snprintf(sw_cat, sizeof sw_cat, "%s", got); lv_utf8_whole(sw_cat); int n = sw_ncats(); sw_catsel = n - 2; for (int k = 0; k < n - 1; k++) if (!strcasecmp(sw_cat_name(k), sw_cat)) { sw_catsel = k; break; } if (sw_catsel == 0) sw_cat[0] = 0; }
       if (r == 1 && ime_for == 9) { snprintf(whidden, sizeof whidden, "%s", got); hidden_save(); web_search(); }
-      if (r == 1 && ime_for == 26) debrid_key_set(got);
+      if (r == 1 && ime_for == 26 && got[0]) debrid_key_set(got);
+      if (r == 1 && ime_for == 27 && got[0]) tmdb_key_set(got);
       if (r == 1 && ime_for == 10 && got[0]) { snprintf(wkey_user, sizeof wkey_user, "%s", got); wkey_ask = 1; }
       if (r == 1 && ime_for == 11 && got[0]) { snprintf(wkeys[cfg.site], sizeof wkeys[cfg.site], "%s %s", wkey_user, got); wkeys_save(); sfx(SFX_DONE); if (vb_key_src >= 0) { int k = vb_key_src; vb_key_src = -1; screen = S_VIDEOS; vb_open(k); } else web_search(); }
       if (r != 0 && ime_for == 11 && !got[0]) vb_key_src = -1;

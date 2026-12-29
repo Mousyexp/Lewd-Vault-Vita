@@ -39,10 +39,10 @@ typedef struct { LvNew nw; LvAdded added; char *words; int reads; } WfDone; // (
 static WfDone wf_done[8];
 static volatile int nwf_done;
 static pthread_mutex_t wfmx = PTHREAD_MUTEX_INITIALIZER;
-static char wf_key[CV_N + 1][2048]; // (conversion keys pasted on the page, for the drawing thread)
+static char wf_key[CV_N + 2][2048]; // (conversion keys pasted on the page, for the drawing thread)
 static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
-static volatile int wf_key_set[CV_N + 1]; // (the last: Debrid's)
+static volatile int wf_key_set[CV_N + 2]; // (the last two: Debrid's, The Movie Database's)
 
 static volatile int wf_drive_key; // (Drive's key has come and is kept: the drawing thread signs in with it)
 
@@ -687,13 +687,13 @@ static void wf_answer(int c, const char *method, const char *path, long long len
     while (len > 0 && (long long)have < len && have < sizeof key - 1 && wf_run) { int r = recv(c, key + have, sizeof key - 1 - have, 0); if (r <= 0) break; have += (size_t)r; }
     key[have] = 0;
     while (have && (key[have - 1] == ' ' || key[have - 1] == '\n' || key[have - 1] == '\r')) key[--have] = 0;
-    if (svc < 0 || svc > CV_N || len > (long long)sizeof key - 1) { wf_text(c, 400, "Not a key the Vita can keep"); return; }
-    if (svc == CV_N && have && !lv_debrid_svc(key)) { wf_text(c, 400, "That isn't the shape of a TorBox or Real-Debrid key: a letter may be missing"); return; }
+    if (svc < 0 || svc > CV_N + 1 || len > (long long)sizeof key - 1) { wf_text(c, 400, "Not a key the Vita can keep"); return; }
+    if ((svc == CV_N && have && !(have == 3 && key[2] == ':') && !lv_debrid_svc(key)) || (svc == CV_N + 1 && have && !lv_tmdb_fits(key))) { wf_text(c, 400, "That isn't the shape of such a key: a letter may be missing"); return; }
     pthread_mutex_lock(&wfmx);
     snprintf(wf_key[svc], sizeof wf_key[svc], "%s", key);
     wf_key_set[svc] = 1;
     pthread_mutex_unlock(&wfmx);
-    wf_text(c, 200, !have ? "\u2713 removed from the Vita" : svc == CV_N ? "\u2713 saved on the Vita, which now checks it with the service" : "\u2713 saved on the Vita");
+    wf_text(c, 200, !have || (svc == CV_N && have == 3) ? "\u2713 removed from the Vita" : svc >= CV_N ? "\u2713 saved on the Vita, which now checks it with the service" : "\u2713 saved on the Vita");
   }
   else wf_text(c, 404, "Nothing here");
 }
@@ -857,7 +857,7 @@ static void wf_stop(void) {
 static void wf_take(void) {
   // (nothing from the Wi-Fi page: back at once, no lock: most frames, and every one while it's off)
   int keys = 0;
-  for (int s = 0; s <= CV_N; s++) keys |= wf_key_set[s];
+  for (int s = 0; s <= CV_N + 1; s++) keys |= wf_key_set[s];
   if (!nwf_done && !keys) return;
   // (the vault taken by a thread writing a file with it: these wait for the next frame, the screen not
   //  held up meanwhile)
@@ -865,6 +865,7 @@ static void wf_take(void) {
   pthread_mutex_lock(&wfmx);
   if (keys && !conv_loaded) conv_keys_load(); // (the others kept: saving writes them all)
   if (wf_key_set[CV_N]) { wf_key_set[CV_N] = 0; debrid_key_set(wf_key[CV_N]); }
+  if (wf_key_set[CV_N + 1]) { wf_key_set[CV_N + 1] = 0; tmdb_key_set(wf_key[CV_N + 1]); }
   for (int s = 0; s < CV_N; s++)
     if (wf_key_set[s]) { wf_key_set[s] = 0; snprintf(conv_keys[s], sizeof conv_keys[s], "%s", wf_key[s]); conv_keys_save(); sfx(SFX_DONE); say(conv_keys[s][0] ? "A conversion key came from the Wi-Fi page" : "A conversion key was removed"); }
   int n = vlock ? nwf_done : 0;
@@ -944,7 +945,7 @@ static int wf_offline(void) { // (no Wi-Fi: asked once a second, not every frame
   return !online && !wf_ip[0];
 }
 
-static void debrid_told(char *o, size_t cap, unsigned *col); // (screens/debrid_ui.c)
+static void debrid_told(char *o, size_t cap, unsigned *col), tmdb_told(char *o, size_t cap, unsigned *col); // (screens/debrid_ui.c, tmdb_ui.c)
 static void draw_wifi(void) {
   // (styled as the vault picker: its sliding stripes, Settings's title, glass cards; the address in a pill)
   static unsigned seen, born;
@@ -960,7 +961,7 @@ static void draw_wifi(void) {
   snprintf(url, sizeof url, "http://%s:%d", wf_ip[0] ? wf_ip : "?", WF_PORT);
   int qr = wf_ip[0] && wf_run;
   char lead[80];
-  snprintf(lead, sizeof lead, "%s/#debrid", url);
+  snprintf(lead, sizeof lead, "%s/#%s", url, wf_debrid == 2 ? "tmdb" : "debrid");
   if (qr) wf_scan_card(wf_debrid ? lead : url, born + 4);
   const int x = qr ? 356 : 20, cw = W - x - 20;
   const float e = WF_IN(8), cx = x;
@@ -973,11 +974,11 @@ static void draw_wifi(void) {
   else {
     text((int)lx, 130, with_alpha(DIM, a), 17, "On a phone or PC on the same Wi-Fi, open");
     wf_address(url, lx, 146);
-    text((int)lx, 222, with_alpha(DIM, a), 17, wf_debrid ? "(or scan the code) and paste your Debrid API key there." : "(or scan the code) and send pictures and videos.");
+    text((int)lx, 222, with_alpha(DIM, a), 17, wf_debrid ? wf_debrid == 2 ? "(or scan the code) and paste your TMDB key there." : "(or scan the code) and paste your Debrid API key there." : "(or scan the code) and send pictures and videos.");
     char b[200];
     if (wf_debrid) { // (how it is with that key)
       unsigned col = TEXT;
-      debrid_told(b, sizeof b, &col);
+      if (wf_debrid == 2) tmdb_told(b, sizeof b, &col); else debrid_told(b, sizeof b, &col);
       icon("key", lx + 10, 258, with_alpha(col, a));
       text_fit((int)lx + 30, 264, TEXT, 17, b, cw - 60);
     }

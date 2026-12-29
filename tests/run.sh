@@ -32,6 +32,7 @@ build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/logos.c sr
 build shows -D_GNU_SOURCE src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c && "$out-shows"
 # (a show's own logo: where one's to be had, and what the pages that have one name)
 build logos -D_GNU_SOURCE src/core/logos.c && "$out-logos"
+build tmdb -D_GNU_SOURCE src/core/booru.c src/core/json.c && "$out-tmdb"
 build subs src/core/subs.c && "$out-subs"
 build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
 build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/logos.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"

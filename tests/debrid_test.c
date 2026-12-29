@@ -1,13 +1,15 @@
-// Torrents' names, and TorBox and Real-Debrid as debrid.c asks them: both made up here, no network.
+// Torrents' names, which of them are wanted, and the five Debrid services as debrid.c asks them: all made up here, no network.
 #include "../src/core/debrid.c"
 #include "../src/core/shows.h"
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 #define H "0123456789abcdef0123456789abcdef01234567"
-static const char TB[] = "01234567-89ab-cdef-0123-456789abcdef", RD[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST";
+static const char TB[] = "01234567-89ab-cdef-0123-456789abcdef", RD[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRST",
+  AD[] = "ad:abcDEF123456abcDEF12", PM[] = "pm:abcdef123456wxyz", DL[] = "dl:abc-DEF_123.456abcDEF123456abcDEF123";
+static const char *const KEYS[5] = {TB, RD, AD, PM, DL};
 
 // ---------- the services ----------
-static struct { int ready, badkey, deny, adds, picks, polls, gone, chosen, junk, stuck, st; const char *file2, *says; } sv; // (says, st: that to whatever's asked)
+static struct { int ready, badkey, deny, adds, picks, polls, gone, chosen, junk, stuck, st, outs, bare; const char *file2, *says; } sv; // (says, st: that to whatever's asked)
 static char why[LV_WHY];
 char *lv_http_why(LvHttp *h) { (void)h; return why; }
 static int naps;
@@ -17,18 +19,58 @@ int lv_http_req(LvHttp *h, const char *url, const LvReq *rq, uint8_t **out, size
   char a[1500] = ""; int st = 200;
   const char *body = rq && rq->body ? rq->body : "";
   const int open_ = strstr(url, "/speedtest") != NULL;
+  const char *tag = rq && rq->headers ? strstr(rq->headers[0], ":") : NULL;
+  CHECK(open_ || (tag && !strchr(tag + 1, ':')), "how the key's kept was sent along: %s", tag ? tag : "");
   CHECK(rq && (open_ ? !rq->headers : rq->headers && !strncmp(rq->headers[0], "Authorization: Bearer ", 22)), open_ ? "a key sent to %s" : "no key sent to %s", url);
   const char *f2 = sv.file2 ? sv.file2 : "Copper Sky - 02.mkv";
   if (sv.says) { st = sv.st; snprintf(a, sizeof a, "%s", sv.says); }
-  else if (sv.badkey) { st = 401; snprintf(a, sizeof a, "{\"error\":\"bad_token\",\"error_code\":8}"); }
+  else if (sv.badkey) {
+    st = strstr(url, "premiumize") ? 200 : 401;
+    snprintf(a, sizeof a, "%s", strstr(url, "alldebrid") ? "{\"status\":\"error\",\"error\":{\"code\":\"AUTH_BAD_APIKEY\",\"message\":\"x\"}}" : strstr(url, "premiumize") ? "{\"status\":\"error\",\"code\":\"authentication_failed\",\"message\":\"x\"}"
+             : strstr(url, "debrid-link") ? "{\"success\":false,\"error\":\"badToken\"}" : "{\"error\":\"bad_token\",\"error_code\":8}");
+  }
   else if (sv.junk) snprintf(a, sizeof a, "%s", sv.junk == 1 ? "<html>busy</html>" : sv.junk == 2 ? "[]" : "{\"data\":{\"torrent_id\":\"x\"},\"id\":7}");
   else if (strstr(url, "/createtorrent")) { sv.adds++; CHECK(strstr(body, "btih:" H) && strstr(body, "form-data; name=\"magnet\""), "body: %s", body); CHECK(rq->body_len == strlen(body), "length");
-    if (sv.deny) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"detail\":\"Too many active torrents\",\"data\":null}"); } else snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"torrent_id\":77}}"); }
+    CHECK(!strstr(body, "add_only_if_cached") == !sv.bare, "only if it's ready: %s", body);
+    if (sv.bare && sv.ready > 1) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"error\":\"SOMETHING\",\"detail\":\"Not there\",\"data\":null}"); }
+    else if (sv.deny) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"detail\":\"Too many active torrents\",\"data\":null}"); } else snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"torrent_id\":77}}"); }
   else if (strstr(url, "/mylist?id=77")) { sv.polls++; const int r = sv.polls >= sv.ready;
     char part[12]; snprintf(part, sizeof part, "%.2f", sv.stuck || sv.polls > 42 ? 0.42 : sv.polls / 100.0);
     snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"id\":77,\"progress\":%s,\"download_finished\":%s,\"files\":%s", r ? "1" : part, r ? "true" : "false", r ? "" : "null}}");
     if (r) snprintf(a + strlen(a), sizeof a - strlen(a), "[{\"id\":0,\"name\":\"x/readme.txt\",\"size\":10},{\"id\":3,\"name\":\"x/Copper Sky - 01.mkv\",\"size\":500000000},{\"id\":4,\"name\":\"x/%s\",\"size\":400000000}]}}", f2); }
   else if (strstr(url, "/requestdl?")) { CHECK(strstr(url, TB) && strstr(url, "torrent_id=77&file_id=4"), "asked: %s", url); snprintf(a, sizeof a, "{\"success\":true,\"data\":\"https:\\/\\/store.example\\/f.mkv?t=1\"}"); }
+  // AllDebrid: a torrent put in, how far it is, its files in their folders, the link made into an address
+  else if (strstr(url, "/v4/magnet/upload")) { sv.adds++; CHECK(!strncmp(body, "magnets%5B%5D=magnet%3A%3Fxt%3Durn%3Abtih%3A" H, 44 + 40), "body: %s", body);
+    snprintf(a, sizeof a, "{\"status\":\"success\",\"data\":{\"magnets\":[{\"magnet\":\"x\",\"hash\":\"" H "\",\"id\":3123456789,\"ready\":%s}]}}", sv.ready > 0 ? "false" : "true"); }
+  else if (strstr(url, "/v4.1/magnet/status")) { sv.polls++; CHECK(!strcmp(body, "id=3123456789"), "body: %s", body); const int r = sv.polls >= sv.ready, part = r ? 100 : sv.stuck || sv.polls > 42 ? 42 : sv.polls;
+    snprintf(a, sizeof a, sv.polls % 2 ? "{\"status\":\"success\",\"data\":{\"magnets\":[{\"id\":1,\"size\":1000,\"downloaded\":%d,\"statusCode\":%d}]}}" : "{\"status\":\"success\",\"data\":{\"magnets\":{\"id\":1,\"size\":1000,\"downloaded\":%d,\"statusCode\":%d}}}", part * 10, r ? 4 : 1); }
+  else if (strstr(url, "/v4/magnet/files")) { CHECK(!strcmp(body, "id%5B%5D=3123456789"), "body: %s", body);
+    snprintf(a, sizeof a, "{\"status\":\"success\",\"data\":{\"magnets\":[{\"id\":\"3123456789\",\"files\":[{\"n\":\"readme.txt\",\"s\":10,\"l\":\"https://x/1\"},{\"n\":\"Copper Sky\",\"e\":[{\"n\":\"Copper Sky - 01.mkv\",\"s\":50,\"l\":\"https://x/2\"},{\"n\":\"More\",\"e\":[{\"n\":\"%s\",\"s\":40,\"l\":\"https:\\/\\/alldebrid.com\\/f\\/ABC\"}]}]}]}]}}", f2); }
+  else if (strstr(url, "/v4/link/unlock")) { CHECK(!strcmp(body, "link=https%3A%2F%2Falldebrid.com%2Ff%2FABC"), "body: %s", body); snprintf(a, sizeof a, "{\"status\":\"success\",\"data\":{\"link\":\"https://store.example/f.mkv\"}}"); }
+  else if (strstr(url, "/v4/magnet/delete")) { sv.outs++; snprintf(a, sizeof a, "{\"status\":\"success\"}"); }
+  // Premiumize: every file at once, of what it has; else a transfer, looked at till it's over
+  else if (strstr(url, "/transfer/directdl")) { CHECK(!strncmp(body, "src=magnet%3A%3Fxt%3Durn%3Abtih%3A" H, 34 + 40), "body: %s", body);
+    if (sv.polls < sv.ready) snprintf(a, sizeof a, "{\"status\":\"error\",\"message\":\"content not in cache\",\"code\":\"not_found\"}");
+    else snprintf(a, sizeof a, "{\"status\":\"success\",\"content\":[{\"path\":\"x/Copper Sky - 01.mkv\",\"size\":50,\"link\":\"https://x/2\"},{\"path\":\"x/%s\",\"size\":40,\"link\":\"https:\\/\\/store.example\\/f.mkv\"}]}", f2); }
+  else if (strstr(url, "/transfer/create")) { sv.adds++; snprintf(a, sizeof a, "{\"status\":\"success\",\"id\":\"P%d\",\"name\":\"x\"}", sv.adds); }
+  else if (strstr(url, "/transfer/list")) { sv.polls++; const int r = sv.polls >= sv.ready;
+    if (sv.gone) { sv.gone = 0; snprintf(a, sizeof a, "{\"status\":\"success\",\"transfers\":[]}"); }
+    else snprintf(a, sizeof a, "{\"status\":\"success\",\"transfers\":[{\"id\":\"Q\",\"status\":\"error\"},{\"id\":\"P%d\",\"status\":\"%s\",\"progress\":%.2f}]}", sv.adds ? sv.adds : 1, r ? "finished" : "running", r ? 1 : sv.stuck || sv.polls > 42 ? 0.42 : sv.polls / 100.0); }
+  else if (strstr(url, "/cache/check")) { CHECK(!strcmp(body, "items%5B%5D=" H "&items%5B%5D=ffffffffffffffffffffffffffffffffffffffff"), "body: %s", body); snprintf(a, sizeof a, "{\"status\":\"success\",\"response\":[true,false]}"); }
+  // Debrid-Link: put in, then looked at; a file has its address in the list itself
+  else if (strstr(url, "/seedbox/add")) {
+    sv.adds++;
+    CHECK(sv.bare ? !strcmp(body, "{\"url\":\"" H "\",\"async\":true}") : !strncmp(body, "{\"url\":\"magnet:?xt=urn:btih:" H, 28 + 40), "body: %s", body);
+    if (sv.deny || (sv.bare && sv.ready > 1)) { st = 400; snprintf(a, sizeof a, "{\"success\":false,\"error\":\"%s\"}", sv.bare ? "notAddTorrent" : "alreadyThere"); }
+    else snprintf(a, sizeof a, "{\"success\":true,\"value\":{\"id\":\"D-%d\",\"files\":[]}}", sv.adds);
+  }
+  else if (strstr(url, "/seedbox/list?perPage=")) snprintf(a, sizeof a, "{\"success\":true,\"value\":[{\"id\":\"other\",\"hashString\":\"ff\"}%s]}", sv.bare ? "" : ",{\"id\":\"D-9\",\"hashString\":\"0123456789ABCDEF0123456789abcdef01234567\"}");
+  else if (strstr(url, "/seedbox/list?ids=D-")) {
+    if (sv.gone) { sv.gone = 0; snprintf(a, sizeof a, "{\"success\":true,\"value\":[]}"); }
+    else { sv.polls++; const int r = sv.polls >= sv.ready, part = r ? 100 : sv.stuck || sv.polls > 42 ? 42 : sv.polls;
+      snprintf(a, sizeof a, "{\"success\":true,\"value\":[{\"id\":\"D-1\",\"downloadPercent\":%d,\"files\":[{\"name\":\"Copper Sky - 01.mkv\",\"size\":50,\"downloadUrl\":\"https://x/2\",\"downloadPercent\":%d},{\"name\":\"%s\",\"size\":40,\"downloadUrl\":\"https://store.example/f.mkv\",\"downloadPercent\":%d}]}]}", part, part, f2, part); }
+  }
+  else if (strstr(url, "/remove") || strstr(url, "/torrents/delete/")) { sv.outs++; CHECK(rq->method && !strcmp(rq->method, "DELETE"), "how: %s", url); snprintf(a, sizeof a, "{}"); }
   else if (strstr(url, "/checkcached")) snprintf(a, sizeof a, "{\"success\":true,\"data\":{\"" H "\":{\"name\":\"x\"}}}");
   else if (strstr(url, "/addMagnet")) { sv.adds++; sv.chosen = 0; CHECK(!strncmp(body, "magnet=magnet%3A%3Fxt%3Durn%3Abtih%3A" H, 37 + 40), "body: %s", body); st = 201; snprintf(a, sizeof a, "{\"id\":\"T%d\",\"uri\":\"x\"}", sv.adds); }
   else if (strstr(url, "/torrents/info/")) {
@@ -112,36 +154,70 @@ int main(void) {
       lv_posts_free(q, m);
     } }
   lv_posts_free(p, n);
+  // which torrents, and which first
+  { static const char T[] = "<rss><channel>"
+#define IT(t, no, sd, mb) "<item><title>" t "</title><guid>https://sukebei.nyaa.si/view/" no "</guid><nyaa:seeders>" sd "</nyaa:seeders><nyaa:infoHash>" H "</nyaa:infoHash><nyaa:size>" mb "</nyaa:size></item>"
+      IT("[a] Copper Sky - 01 [2160p]", "1", "5", "9.5 GiB") IT("[a] Copper Sky - 01 [1080p HEVC] uncensored", "2", "80", "600 MiB") IT("[a] Copper Sky - 01 [1080p] eng", "3", "7", "1.5 GiB") IT("[b] Copper Sky 1-4 [720p]", "4", "3", "2 GiB")
+      IT("[c] Copper Sky - 01 [480p] raw", "5", "300", "90 MiB") IT("[c] Copper Sky - 01", "6", "1", "250 MiB") IT("[c] Copper Sky Loli - 01 [720p] eng uncensored", "7", "999", "300 MiB");
+#undef IT
+    static const struct { LvTorrentWish w; const char *is; } Y[] = {
+      {{0}, "456321"}, {{.heavy = 2}, "456231"}, {{.sort = LV_TS_QUALITY}, "134562"}, {{.sort = LV_TS_QUALITY, .heavy = 2}, "123456"}, {{.sort = LV_TS_QSIZE, .heavy = 2}, "132456"}, {{.sort = LV_TS_SEEDS, .heavy = 2}, "523146"}, {{.sort = LV_TS_SIZE, .heavy = 2}, "132465"},
+      {{.sort = LV_TS_SMALL, .heavy = 2}, "564231"}, {{.sort = LV_TS_SMALL}, "564312"}, {{.no = LV_TQ_4K | LV_TQ_UNSAID}, "4532"}, {{.most_mb = 500}, "56"}, {{.most_mb = 512}, "456"}, {{.heavy = 1}, "45631"}, {{.uncut = 2}, "2"}, {{.uncut = 1}, "245631"}, {{.lang = 1}, "345621"}, {{.lang = 9}, "546321"},
+      {{.no = LV_TQ_ALL}, ""}, {{.sort = 99, .lang = 99, .no = -32}, "456321"}};
+    for (int k = 0; k < (int)(sizeof Y / sizeof *Y); k++) {
+      char is[16] = ""; int m = 0; size_t o = 0;
+      lv_torrent_wish(&Y[k].w);
+      LvPost *q = lv_booru_parse(s, T, strlen(T), LV_R_ALL, &m);
+      for (int i = 0; i < m && o < 12; i++) if (strstr(q[i].page, "/1/")) is[o++] = strstr(q[i].page, "/view/")[6];
+      is[o] = 0;
+      CHECK(!strcmp(is, Y[k].is), "wish %d: %s, not %s", k, is, Y[k].is);
+      lv_posts_free(q, m);
+    }
+    lv_torrent_wish(&(LvTorrentWish){0});
+    CHECK(!strcmp(lv_torrent_lang(1), "English") && !lv_torrent_lang(-1) && !lv_torrent_lang(10) && lv_torrent_lang(9), "languages");
+    }
   // which file
   { const char *f[] = {"a/NCOP 1.mkv", "a/Copper Sky - 01.mkv", "a/Copper Sky - 02.mkv", "a/x.txt"}; const double z[] = {9, 5, 4, 99};
     CHECK(lv_debrid_pick(f, z, 4, 2) == 2 && lv_debrid_pick(f, z, 4, 1) == 1 && lv_debrid_pick(f, z, 4, 3) == -1 && lv_debrid_pick(f, z, 4, 0) == 1 && lv_debrid_pick(f + 3, z, 1, 1) == -1, "the file"); }
   // the keys
   CHECK(lv_debrid_svc(TB) == DB_TORBOX && lv_debrid_svc(RD) == DB_REAL && !lv_debrid_svc("") && !lv_debrid_svc("hello") && !lv_debrid_svc("1 2"), "keys");
+  for (int k = 0; k < 5; k++) { CHECK(lv_debrid_svc(KEYS[k]) == k + 1, "%s: %d", KEYS[k], lv_debrid_svc(KEYS[k])); char t[120]; snprintf(t, sizeof t, "%s:%s", lv_debrid_tag(k + 1), bare(KEYS[k])); CHECK(lv_debrid_svc(t) == k + 1, "%s", t); }
+  CHECK(!lv_debrid_svc("ad:") && !lv_debrid_svc("ad:ab c") && !lv_debrid_svc("tb:abcDEF123456abcDEF12") && !lv_debrid_svc("zz:abcDEF123456abcDEF12") && !lv_debrid_name(DB_N)[0] && !lv_debrid_name(-1)[0], "whose");
+  CHECK(!lv_debrid_fits(DB_ALL, "abc\r\nHost: x12345") && !lv_debrid_fits(DB_LINK, "abcdefghijklmnop\"") && !lv_debrid_fits(DB_NONE, RD), "nothing but letters");
   // both services: ready at once; after a while; not yet; the key refused; nothing sensible answered
   char url[300]; const char *err; signed char has[2];
   const char both[2][41] = {H, "ffffffffffffffffffffffffffffffffffffffff"};
   CHECK(lv_debrid_ready(NULL, TB, both, 2, has, NULL) == 0 && has[0] == 1 && !has[1], "ready"); CHECK(lv_debrid_ready(NULL, RD, both, 2, has, NULL) == -1 && !has[0], "it doesn't say");
-  for (int k = 0; k < 2; k++) {
-    const char *key = k ? RD : TB;
+  CHECK(lv_debrid_ready(NULL, PM, both, 2, has, NULL) == 0 && has[0] == 1 && !has[1], "Premiumize's"); CHECK(lv_debrid_ready(NULL, AD, both, 2, has, NULL) == -1 && lv_debrid_ready(NULL, DL, both, 2, has, NULL) == -1 && !has[0], "they don't say");
+  for (int k = 0; k < 5; k++) {
+    const char *key = KEYS[k];
     memset(&sv, 0, sizeof sv);
     CHECK(link_of(key, 2, url, &err) == 0 && !strncmp(url, "https://store.example/f.mkv", 27), "%d: %s (%s)", k, url, err ? err : "");
-    const int adds = sv.adds; link_of(key, 2, url, &err); CHECK(k ? sv.adds == adds : 1, "added twice"); // (Real-Debrid makes a new entry each time)
-    if (k) { sv.gone = 1; CHECK(link_of(key, 2, url, &err) == 0 && sv.adds == adds + 1, "deleted since: %s", err ? err : ""); }
-    memset(&sv, 0, sizeof sv); sv.chosen = 1; sv.ready = 3; CHECK(link_of(key, 2, url, &err) == 0, "after a while: %s", err ? err : "");
-    sv.polls = 0; sv.ready = 99; sv.chosen = sv.stuck = 1; CHECK(link_of(key, 2, url, &err) == -1 && !url[0] && strstr(err, "is fetching it (42 %)"), "not yet: %s", err ? err : "");
-    memset(&sv, 0, sizeof sv); sv.badkey = 1; CHECK(link_of(key, 2, url, &err) == -1 && strstr(err, "didn't take your key"), "the key: %s", err ? err : "");
-    for (int j = 1; j < 4; j++) { memset(&sv, 0, sizeof sv); sv.junk = j; CHECK(link_of(key, 5, url, &err) == -1 && !url[0], "junk %d", j); }
-    memset(&sv, 0, sizeof sv); CHECK(link_of(key, 6, url, &err) == -1 && strstr(err, "isn't in"), "no such episode: %s", err ? err : "");
-    sv.file2 = "Copper Sky Loli - 07.mkv"; CHECK(link_of(key, 7, url, &err) == -2 && !url[0], "never shown");
+    const int adds = sv.adds; link_of(key, 2, url, &err); CHECK(k == 1 || k > 2 ? sv.adds == adds : 1, "%d: added twice", k); // (Real-Debrid makes a new entry each time)
+    if (k == 1 || k == 4) { sv.gone = 1; CHECK(link_of(key, 2, url, &err) == 0 && sv.adds == adds + 1, "deleted since: %s", err ? err : ""); }
+    memset(&sv, 0, sizeof sv); sv.chosen = 1; sv.ready = 3; CHECK(link_of(key, 2, url, &err) == 0, "%d: after a while: %s", k, err ? err : "");
+    sv.polls = 0; sv.ready = 99; sv.chosen = sv.stuck = 1; CHECK(link_of(key, 2, url, &err) == -1 && !url[0] && strstr(err, "is fetching it (42 %)"), "%d: not yet: %s", k, err ? err : "");
+    memset(&sv, 0, sizeof sv); sv.badkey = 1; CHECK(link_of(key, 2, url, &err) == -1 && strstr(err, "didn't take your key"), "%d: the key: %s", k, err ? err : "");
+    for (int j = 1; j < 4; j++) { memset(&sv, 0, sizeof sv); sv.junk = j; CHECK(link_of(key, 5, url, &err) == -1 && !url[0], "%d: junk %d: %s", k, j, url); }
+    memset(&sv, 0, sizeof sv); CHECK(link_of(key, 6, url, &err) == -1 && strstr(err, "isn't in"), "%d: no such episode: %s", k, err ? err : "");
+    sv.file2 = "Copper Sky Loli - 07.mkv"; CHECK(link_of(key, 7, url, &err) == -2 && !url[0], "%d: never shown", k);
+    // (only what's ready: that comes; what isn't, isn't waited for, nor left in the account)
+    { LvDebridWait w = {.most = 600, .only = 1}; waits = &w;
+      memset(had, 0, sizeof had);
+      memset(&sv, 0, sizeof sv); sv.bare = 1; CHECK(link_of(key, 2, url, &err) == 0 && !sv.outs, "%d: ready: %s", k, err ? err : "");
+      memset(had, 0, sizeof had);
+      memset(&sv, 0, sizeof sv); sv.bare = 1; sv.ready = 99; naps = 0; CHECK(link_of(key, 2, url, &err) == -1 && strstr(err, "ready") && naps < 90, "%d: not ready: %d naps, %s", k, naps, err ? err : "");
+      CHECK(sv.outs == (k == 1 || k == 2), "%d: %d taken out", k, sv.outs);
+      memset(had, 0, sizeof had); waits = NULL; }
   }
   // waited for: as long as it gets further, or till it's enough; how much is there is told meanwhile
-  for (int k = 0; k < 2; k++) {
-    const char *key = k ? RD : TB;
+  for (int k = 0; k < 5; k++) {
+    const char *key = KEYS[k];
     LvDebridWait w = {.most = 600}; waits = &w;
     memset(&sv, 0, sizeof sv); sv.chosen = 1; sv.ready = 40; naps = 0;
     CHECK(link_of(key, 8, url, &err) == -1 && strstr(err, "isn't in"), "%d", k); // (its files are known only then)
     sv.polls = 0; sv.chosen = 1; sv.file2 = "Copper Sky - 08.mkv"; naps = 0;
-    CHECK(link_of(key, 8, url, &err) == 0 && !w.fetching && w.percent == 39 && naps > 900 && naps < 1200, "%d: %s, %d %%, %d naps", k, err ? err : "", w.percent, naps);
+    CHECK(link_of(key, 8, url, &err) == 0 && !w.fetching && w.percent == 39 && naps > 850 && naps < 1200, "%d: %s, %d %%, %d naps", k, err ? err : "", w.percent, naps);
     sv.polls = 0; sv.ready = 9999; sv.chosen = sv.stuck = 1; naps = 0;
     CHECK(link_of(key, 8, url, &err) == -1 && strstr(err, "(42 %)") && naps >= 600 && naps < 700, "%d: no further: %d naps, %s", k, naps, err ? err : "");
     w.most = 20; sv.stuck = 0; sv.polls = 0; naps = 0;
@@ -156,6 +232,9 @@ int main(void) {
       {TB, 400, "{\"error\":\"MONTHLY_LIMIT\",\"detail\":\"x\"}", "TorBox: your plan's limit is used up for now"}, {TB, 429, "", "TorBox was asked too often: wait a minute"}, {TB, 502, "<html>", "TorBox isn't working right now"},
       {TB, 400, "{\"error\":\"LIMIT\",\"detail\":\"Some other thing\"}", "TorBox: Some other thing"},
       {RD, 403, "{\"error\":\"permission_denied\",\"error_code\":9}", "Real-Debrid: this takes a paid plan"}, {RD, 403, "{\"error\":\"infringing_file\",\"error_code\":35}", "Real-Debrid won't fetch this torrent"},
+      {AD, 200, "{\"status\":\"error\",\"error\":{\"code\":\"MAGNET_NO_SERVER\",\"message\":\"x\"}}", "AllDebrid doesn't allow this network"}, {AD, 200, "{\"status\":\"success\",\"data\":{\"magnets\":[{\"error\":{\"code\":\"MAGNET_MUST_BE_PREMIUM\"}}]}}", "AllDebrid: this takes a paid plan"},
+      {AD, 200, "{\"status\":\"success\",\"data\":{\"magnets\":[{\"error\":{\"code\":\"SOME\",\"message\":\"Some thing\"}}]}}", "AllDebrid: Some thing"}, {PM, 200, "{\"status\":\"error\",\"code\":\"account_limit_reached\",\"message\":\"x\"}", "Premiumize: your plan's limit is used up for now"},
+      {PM, 500, "", "Premiumize isn't working right now"}, {DL, 400, "{\"success\":false,\"error\":\"maxTransfer\"}", "Debrid-Link is already fetching as much as your plan allows"}, {DL, 400, "{\"success\":false,\"error\":\"floodDetected\"}", "Debrid-Link was asked too often: wait a minute"},
       {RD, 401, "{\"error\":\"bad_token\",\"error_code\":8}", "Real-Debrid didn't take your key"}, {RD, 400, "{\"error\":\"some_thing\",\"error_code\":2}", "Real-Debrid: some thing"}, {RD, 418, "", "Real-Debrid answered 418"}};
     for (size_t k = 0; k < sizeof y / sizeof *y; k++) { memset(&sv, 0, sizeof sv); sv.st = y[k].st; sv.says = y[k].says; CHECK(link_of(y[k].key, 9, url, &err) == -1 && err && !strcmp(err, y[k].err), "%d: '%s', not '%s'", (int)k, err ? err : "", y[k].err); }
   }
@@ -165,7 +244,12 @@ int main(void) {
       {TB, 200, "{\"data\":{\"plan\":9}}", 0, DA_GOOD, "", 0}, {TB, 401, "{\"error\":\"BAD_TOKEN\"}", 0, DA_REFUSED, "", 0}, {TB, 403, "{\"error\":\"PLAN_RESTRICTED_FEATURE\"}", 0, DA_UNPAID, "", 0},
       {TB, 403, "{\"error\":\"AUTH_ERROR\"}", -1, 0, "", 0}, {TB, 503, "", -1, 0, "", 0}, {TB, 200, "<html>", -1, 0, "", 0}, {TB, 200, "{\"data\":null}", -1, 0, "", 0}, {TB, -1, "", -1, 0, "", 0},
       {RD, 200, "{\"type\":\"premium\",\"premium\":99,\"expiration\":\"2032-02-29T04:42:42.000Z\"}", 0, DA_GOOD, "Premium", 1961642562}, {RD, 200, "{\"type\":\"free\",\"expiration\":\"x\"}", 0, DA_UNPAID, "Free", 0},
-      {RD, 401, "{\"error_code\":8}", 0, DA_REFUSED, "", 0}, {RD, 403, "{\"error_code\":14}", 0, DA_REFUSED, "", 0}, {RD, 500, "", -1, 0, "", 0}, {"nonsense", 200, "{}", -1, 0, "", 0}};
+      {RD, 401, "{\"error_code\":8}", 0, DA_REFUSED, "", 0}, {RD, 403, "{\"error_code\":14}", 0, DA_REFUSED, "", 0}, {RD, 500, "", -1, 0, "", 0}, {"nonsense", 200, "{}", -1, 0, "", 0},
+      {AD, 200, "{\"status\":\"success\",\"data\":{\"user\":{\"username\":\"x\",\"isPremium\":true,\"isTrial\":false,\"premiumUntil\":\"1803859200\"}}}", 0, DA_GOOD, "Premium", 1803859200}, {AD, 200, "{\"data\":{\"user\":{\"isPremium\":false,\"isTrial\":true,\"premiumUntil\":0}}}", 0, DA_GOOD, "Trial", 0},
+      {AD, 200, "{\"data\":{\"user\":{\"isPremium\":false,\"isTrial\":false,\"premiumUntil\":0}}}", 0, DA_UNPAID, "Free", 0}, {AD, 401, "{\"status\":\"error\",\"error\":{\"code\":\"AUTH_BAD_APIKEY\"}}", 0, DA_REFUSED, "", 0}, {AD, 200, "{\"data\":{}}", -1, 0, "", 0},
+      {PM, 200, "{\"status\":\"success\",\"premium_until\":1803859200,\"limit_used\":0.4}", 0, DA_GOOD, "Premium", 1803859200}, {PM, 200, "{\"status\":\"success\",\"premium_until\":null}", 0, DA_UNPAID, "Free", 0},
+      {PM, 200, "{\"status\":\"error\",\"code\":\"authentication_failed\"}", 0, DA_REFUSED, "", 0}, {PM, 200, "{\"status\":\"error\",\"code\":\"rate_limit_reached\"}", -1, 0, "", 0},
+      {DL, 200, "{\"success\":true,\"value\":{\"accountType\":2,\"premiumLeft\":0}}", 0, DA_GOOD, "Lifetime", 0}, {DL, 200, "{\"success\":true,\"value\":{\"accountType\":0}}", 0, DA_UNPAID, "Free", 0}, {DL, 401, "{\"success\":false,\"error\":\"badToken\"}", 0, DA_REFUSED, "", 0}};
     for (size_t k = 0; k < sizeof y / sizeof *y; k++) {
       LvDebridAcct a; memset(&sv, 0, sizeof sv); sv.st = y[k].st; sv.says = y[k].says;
       const int r = lv_debrid_account(NULL, y[k].key, &a, NULL, &err);

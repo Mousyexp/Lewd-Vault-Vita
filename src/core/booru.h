@@ -123,6 +123,19 @@ int lv_name_ep(const char *name); // (a number at a name's end, or 0)
 LvPost *lv_eporner_films(const char *text, size_t len, int *n);
 LvPost *lv_torrents_films(const LvSite *s, const char *text, int *n);
 int lv_torrent_never(const char *name); // (1: it's not to be shown, by its name)
+// Which of the torrents are wanted (those that may be shown at all: the one above goes before any of this) and which first.
+// All 0: any, what the Vita plays best first
+enum { LV_TS_VITA, LV_TS_QUALITY, LV_TS_QSIZE, LV_TS_SEEDS, LV_TS_SIZE, LV_TS_SMALL, LV_TS_N }; // (sort: the sharpest, by seeders or by size; seeders; the largest; the smallest)
+enum { LV_TQ_4K = 1, LV_TQ_1080 = 2, LV_TQ_720 = 4, LV_TQ_480 = 8, LV_TQ_UNSAID = 16, LV_TQ_ALL = 31 };
+typedef struct {
+  int sort, no;  // (no: the LV_TQ_ kinds that are left out)
+  int most_mb;   // (the most an episode may take; 0: no matter)
+  int heavy;     // (HEVC, AV1, 10-bit: 0 after the others, 1 never, 2 as any other)
+  int uncut;     // (uncensored: 0 no matter, 1 first, 2 only)
+  int lang;      // (lv_torrent_lang's, those first; 0: no matter)
+} LvTorrentWish;
+void lv_torrent_wish(const LvTorrentWish *w);
+const char *lv_torrent_lang(int k); // (NULL: there's no such one)
 // What a video as large as this one is called, 1080p and up: "1080p", "1440p", "4K". NULL: it's smaller, or how large isn't known
 const char *lv_post_res(const LvPost *p);
 // How many lines a video has, by the 16:9 it fits in (240, 360, 480, 540, 720, 900, 1080, 1440 or 2160), a torrent's by what it's called; 0: that isn't known.

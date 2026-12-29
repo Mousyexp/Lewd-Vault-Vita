@@ -87,12 +87,12 @@ static void ime_start(int what, const char *title, const char *initial, int pass
   p.languagesForced = SCE_FALSE;
   p.type = ime_number ? SCE_IME_TYPE_NUMBER : SCE_IME_TYPE_DEFAULT;
   ime_number = 0;
-  const unsigned literal = 1u << 7 | 1u << 8 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 17 | 1u << 24; // (keys and addresses: nothing guessed or made a capital)
+  const unsigned literal = 1u << 7 | 1u << 8 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 17 | 1u << 24 | 1u << 26 | 1u << 27; // (keys and addresses: nothing guessed or made a capital)
   p.option = password || literal >> what & 1 ? SCE_IME_OPTION_NO_AUTO_CAPITALIZATION | SCE_IME_OPTION_NO_ASSISTANCE : 0;
   p.textBoxMode = password ? SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD : SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
   p.title = ime_title;
   // (an item's tags, hidden ones, keys and addresses as long as they are; names and searches needn't be)
-  const unsigned lengthy = 1u << 4 | 1u << 7 | 1u << 8 | 1u << 9 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 17 | 1u << 24;
+  const unsigned lengthy = 1u << 4 | 1u << 7 | 1u << 8 | 1u << 9 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 17 | 1u << 24 | 1u << 27;
   p.maxTextLength = lengthy >> what & 1 ? SCE_IME_DIALOG_MAX_TEXT_LENGTH : 120;
   p.initialText = ime_init;
   p.inputTextBuffer = ime_text;

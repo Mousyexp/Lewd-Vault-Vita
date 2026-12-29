@@ -308,6 +308,6 @@ static void draw_unlocking(int stage) {
 }
 
 static int set_sel, plan_sel;
-static int wf_debrid;      // (it was opened for Debrid's key: the code leads to that part of the page)
+static int wf_debrid;      // (it was opened for Debrid's key, 2 for TMDB's: the code leads to that part of the page)
 static int wf_return;      // (wifi.c: the screen to go back to,
 static char wf_last[160];  //  and the last file, or why it stopped)

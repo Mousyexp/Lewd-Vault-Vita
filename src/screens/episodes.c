@@ -175,7 +175,7 @@ static int es_at_first(const char *name) { for (int k = 0; !cp->comics && k < CO
 static int es_has(const char *name) { // (this page's)
   const First *const F = cp->comics ? COMICS_FIRST : SHOWS_FIRST;
   for (int k = 0; k < (cp->comics ? COUNT(COMICS_FIRST) : COUNT(SHOWS_FIRST)); k++) if (!strcmp(F[k].name, name))
-    return !cp->comics && !strcmp(name, "Debrid") && lv_debrid_svc(wkeys[debrid_site()]) != DB_TORBOX ? F[k].has / 2 : F[k].has; // (Real-Debrid doesn't say what it has ready: often it'd have to be waited for)
+    return !cp->comics && !strcmp(name, "Debrid") && !lv_debrid_tells(lv_debrid_svc(wkeys[debrid_site()])) ? F[k].has / 2 : F[k].has; // (most services don't say what they have ready: often it'd have to be waited for)
   return 0;
 }
 // What a show can come from, in the order they're asked: all of these; a JAV film from Eporner and Debrid's torrents
@@ -270,7 +270,7 @@ static int ef_still(int g) { return ef_gen == g; }
 // (each page is asked for twice at most: another source may have it)
 // What a site has of a show: its names searched for, then the first few words of each when that finds nothing. *n of them, in order, each one's page read where the site says too little of it in its lists. -1: it can't
 // say; -2: no answer at all
-static void ef_ready(LvHttp *h, const char *key, LvPost *p, int n, volatile int *cancel) { // (torrents: those the account's service has ready before the others)
+static int ef_ready(LvHttp *h, const char *key, LvPost *p, int n, volatile int *cancel) { // (torrents: those the account's service has ready before the others, or they alone. How many there are now)
   char (*hash)[41] = calloc((size_t)n, sizeof *hash);
   signed char *has = calloc((size_t)n, 1);
   LvPost *q = malloc((size_t)n * sizeof *q);
@@ -283,9 +283,11 @@ static void ef_ready(LvHttp *h, const char *key, LvPost *p, int n, volatile int 
       for (int k = 0, to = at; k < n; k++) if (!has[k]) q[to++] = p[k];
       memcpy(p, q, (size_t)n * sizeof *p);
       for (int k = 0; k < n; k++) p[k].ready = k < at ? 1 : -1;
+      if (cfg.donly && lv_debrid_tells(lv_debrid_svc(key))) { for (int k = at; k < n; k++) lv_post_let(&p[k]); n = at; }
     }
   }
   free(hash); free(has); free(q);
+  return n;
 }
 static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, int **epn, const char **err) {
   pthread_mutex_lock(&wmx); // (the list of sites can change on the drawing thread)
@@ -307,7 +309,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
     if (st != 200) return st <= 0 && lv_net_online() ? -2 : -1;
     int *ep = p ? calloc((size_t)n + 1, sizeof *ep) : NULL;
     if (!ep) { lv_posts_free(p, n); return 0; }
-    if (s.kind == BK_DEBRID) ef_ready(h, ukey, p, n, &ef_cancel[me]);
+    if (s.kind == BK_DEBRID && !(n = ef_ready(h, ukey, p, n, &ef_cancel[me]))) { free(p); free(ep); return 0; }
     for (int k = 1; k < n; k++) lv_post_let(&p[k]); // (the first: the most watched, or the torrent that's the best to be had)
     ep[0] = 1; *out = p; *epn = ep;
     return 1;
@@ -334,7 +336,7 @@ static int ef_ask(int me, LvHttp *h, LvMany *m, const FindJob *j, LvPost **out, 
       heard = 1;
       int *ep = p ? calloc((size_t)n + 1, sizeof *ep) : NULL;
       if (!ep) { lv_posts_free(p, n); continue; }
-      if (s.kind == BK_DEBRID && n) ef_ready(h, ukey, p, n, &ef_cancel[me]);
+      if (s.kind == BK_DEBRID && n) n = ef_ready(h, ukey, p, n, &ef_cancel[me]);
       n = lv_show_episodes(j->title, j->alt[0] ? j->alt : NULL, p, n, ep);
       if (n && cut && !lv_hyoga_show_url(p[0].page, u, sizeof u)) { // (its search shows no more than that: all of them, from the show's own page)
         b = NULL; bn = 0;
@@ -2820,6 +2822,15 @@ static int ep_logo_at(int k, char *u, size_t cap, int *foreign) {
   const int id = cp->comics ? strncmp(s->slug, "al/", 3) ? 0 : atoi(s->slug + 3) : i ? i->id : 0;
   if (lv_logo_known(id, u, cap, foreign)) return 1;
   const char *page = cp->comics ? s->logo : i ? i->site : NULL;
+  if ((!page || !page[0]) && !cp->comics && tmdb_on() && !cat_never(k)) { // (looked up by its names, as many as fit: core/tmdb.h)
+    size_t n = (size_t)snprintf(u, cap, LV_TMDB "%d|%s", i && i->year ? i->year : s->year, cat_title(k));
+    for (const char *a = i && n < cap ? i->alt : ""; *a; ) {
+      const size_t l = strcspn(a, "|");
+      if (l && n + l + 1 < cap) { u[n++] = '|'; memcpy(u + n, a, l); n += l; u[n] = 0; }
+      a += l; if (*a) a++;
+    }
+    return n < cap;
+  }
   if (!page || !page[0]) return 0;
   *foreign = !cp->comics;
   return (size_t)snprintf(u, cap, "%s" LV_LOGO_OF, page) < cap;
@@ -2839,18 +2850,18 @@ static void ep_title_at(int k, unsigned tint, char *u, size_t cap) { // (the add
 }
 // (both, worked out once and kept: they're texts of a few hundred letters, and one's name is drawn in every frame. For as long as
 //  what's known of the shows, and the page's list, are what they were)
-typedef struct { unsigned of, cat, shows, built, tint, used; int comics, foreign; char logo[300], white[420], own[420]; } NameAt; // (logo: "" where none's to be had. white, own: lettered in white, in that tint)
+typedef struct { unsigned of, cat, shows, built, tint, used, tmdb; int comics, foreign; char logo[300], white[420], own[420]; } NameAt; // (logo: "" where none's to be had. white, own: lettered in white, in that tint)
 static const NameAt *ep_name_at(int k, unsigned tint) {
   static NameAt kept[8];
   const unsigned of = slug_key(cat_.l[k].slug), shows = (unsigned)flag_get(shows_ver), built = ep_built;
   NameAt *n = &kept[0];
   for (int i = 0; i < COUNT(kept); i++) {
     NameAt *q = &kept[i];
-    if (q->used && q->of == of && q->comics == cp->comics && q->cat == cat_ver && q->shows == shows && q->built == built) { n = q; break; }
+    if (q->used && q->of == of && q->comics == cp->comics && q->cat == cat_ver && q->shows == shows && q->built == built && q->tmdb == tmdb_ver) { n = q; break; }
     if ((int)(q->used - n->used) < 0) n = q;
   }
-  if (!n->used || n->of != of || n->comics != cp->comics || n->cat != cat_ver || n->shows != shows || n->built != built) {
-    *n = (NameAt){.of = of, .cat = cat_ver, .shows = shows, .built = built, .comics = cp->comics};
+  if (!n->used || n->of != of || n->comics != cp->comics || n->cat != cat_ver || n->shows != shows || n->built != built || n->tmdb != tmdb_ver) {
+    *n = (NameAt){.of = of, .cat = cat_ver, .shows = shows, .built = built, .tmdb = tmdb_ver, .comics = cp->comics};
     if (!ep_logo_at(k, n->logo, sizeof n->logo, &n->foreign)) n->logo[0] = 0;
     ep_title_at(k, 0xFFFFFF, n->white, sizeof n->white);
   }

@@ -2,6 +2,8 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 // ----- settings -----
 static void shows_changed(void); // (shows.c)
+static void debrid_open(void), draw_debrid(void), tmdb_open(void), draw_tmdb(void); // (debrid_ui.c, tmdb_ui.c)
+static int debrid_shown(void), debrid_row_on(void), tmdb_shown(void), tmdb_row_on(void); static const char *debrid_row(void), *tmdb_row(void);
 static float set_scroll;
 // The conversion services' keys (yours: ux0:data/LWDV00001/convert_keys.txt, "<service>\t<key>" a line;
 // never in the app or its sources). Used for offline copies made smaller elsewhere (web.c, conv_main).
@@ -278,6 +280,8 @@ static void draw_settings(void) {
   snprintf(vtheme, sizeof vtheme, "%s", cfg.theme == NTHEMES + 1 ? "Custom (\u2715 colour)" : cfg.theme > 0 ? THEMES[cfg.theme - 1].name : "The vault's own");
   if (cfg.theme > 0) vtheme[0] = (char)toupper((unsigned char)vtheme[0]);
   if (rw_open) { draw_rear_window(); return; } // (Rear touchpad: its window)
+  if (debrid_shown()) { draw_debrid(); return; }
+  if (tmdb_shown()) { draw_tmdb(); return; }
   if (wheel_open) { draw_wheel(); return; }
   if (ro_open) { draw_reading_options(); return; } // (Reading comics: the reader's own panel)
   if (vo_open) { draw_view_options(); return; } // (Viewing: the full views' own panel)
@@ -299,7 +303,7 @@ static void draw_settings(void) {
   if (cfg.sounds) snprintf(v4, sizeof v4, "%d%%", cfg.sounds); else snprintf(v4, sizeof v4, "Off");
   char vd[96] = "Off";
   if (pin.decoy_hash[0] && !decoy_session) { const char *nm = strrchr(pin.decoy_vault, '/'); snprintf(vd, sizeof vd, "→ %s", pin.decoy_vault[0] ? (nm ? nm + 1 : pin.decoy_vault) : "the vault list"); }
-  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_SUBS, ST_N };
+  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_SUBS, ST_DEBRID, ST_TMDB, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "↔ to change; past 100% it's made louder than the video itself"},
@@ -344,6 +348,8 @@ static void draw_settings(void) {
     {"Moving previews", cfg.eco ? "Off \u00b7 saver" : cfg.oneprev ? "Chosen one" : "All in sight", loops_say()},
     {"Banners and stories", cfg.noshows ? "Off" : "On", "Episodes: each show's score and story from AniList and HentaiMama (sent its name), its banner from them or hstream.moe"},
     {"Subtitles", cfg.nosubs ? "Off" : "On", "An episode's own, where its source has them in a file: HStream, Hentaverse (while it plays: CC over the bar)"},
+    {"Debrid", debrid_row(), "Torrents through your own account: the service, its key, quality, size, language and more"},
+    {"TMDB key", tmdb_row(), "Shows' real logos from The Movie Database, with your own free key"},
   };
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
   //  the others' in grey, just saying what it is)
@@ -352,7 +358,7 @@ static void draw_settings(void) {
   changed[ST_DBL] = cfg.dbltap != 0; changed[ST_GLOW] = cfg.glow != 0; changed[ST_DRIVE] = drive_here();
   changed[ST_PIN] = pin.on && !decoy_session; changed[ST_DECOY] = pin.decoy_hash[0] && !decoy_session; changed[ST_COVER] = cfg.hide != 0;
   changed[ST_TLOCK] = (cfg.tlock & 3) != 0; changed[ST_THEME] = cfg.theme != 0; changed[ST_BGS] = cfg.bgstyle != 0;
-  changed[ST_SNDPACK] = cfg.sndpack != 0; changed[ST_CONV] = cfg.conv != 0;
+  changed[ST_SNDPACK] = cfg.sndpack != 0; changed[ST_CONV] = cfg.conv != 0; changed[ST_DEBRID] = debrid_row_on(); changed[ST_TMDB] = tmdb_row_on();
   changed[ST_COMICS] = cfg.cmode || cfg.corient || cfg.canim || cfg.cdir || cfg.ctap || cfg.cdbl || cfg.cback || cfg.cspread;
   changed[ST_VIEW] = cfg.ifit || cfg.vfit; changed[ST_TEXT] = text_pct != 100;
   changed[ST_ACCPIC] = cfg.accpic != 0; changed[ST_REAR] = cfg.rear_l || cfg.rear_r; changed[ST_ORIENT] = cfg.iorient != 0;
@@ -363,7 +369,7 @@ static void draw_settings(void) {
     -2, ST_VIEW, ST_ORIENT, ST_VOL, ST_VPLAYER, ST_EVEN, ST_LOOPS, ST_SUBS, ST_REAR,
     -6, ST_COMICS,
     -3, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK,
-    -4, ST_SHOWS, ST_DRIVE, ST_WIFI, ST_CONV,
+    -4, ST_DEBRID, ST_TMDB, ST_SHOWS, ST_DRIVE, ST_WIFI, ST_CONV,
     -5, ST_SEARCH, ST_DATEDIV, ST_OTAGS, ST_SAVEQ, ST_STORAGE, ST_STATS, ST_CLEAN, ST_DUPES, ST_HEALTH, ST_VAULT, ST_CACHE,
     -7, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET,
   };
@@ -468,7 +474,7 @@ static void draw_settings(void) {
     const char *rv = rows[r].value;
     const int on = !strncmp(rv, "On", 2) || (r == ST_ECO && cfg.eco) || (r == ST_SOUNDS && cfg.sounds > 0)
                 || (r == ST_DRIVE && rv[0]) || ((r == ST_DECOY || r == ST_TLOCK) && rv[0] && strncmp(rv, "Off", 3))
-                || (r == ST_CONV && cfg.conv) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
+                || (r == ST_CONV && cfg.conv) || (r == ST_DEBRID && debrid_row_on()) || (r == ST_TMDB && tmdb_row_on()) || (r == ST_DBL && cfg.dbltap) || (r == ST_SAVEQ && cfg.wfull)
                 || (r == ST_REAR && (rear_of(0) != 6 || rear_of(1) != 6)) || (r == ST_ORIENT && cfg.iorient);
     const int del = r == ST_DELPICS || r == ST_DELVIDS || r == ST_DELCOMICS || r == ST_DELALL || r == ST_RESET;
     set_on[r] = on_off(key_of(39, 1, r), on && !del);
@@ -531,7 +537,7 @@ static void draw_settings(void) {
         [ST_COMICS] = "book", [ST_VIEW] = "vf_fit", [ST_TEXT] = "textsize", [ST_ACCPIC] = "drop", [ST_DUPES] = "stack",
         [ST_REAR] = "touchpad", [ST_ORIENT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
-        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize",
+        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize", [ST_DEBRID] = "key", [ST_TMDB] = "star",
       };
       // (an option that's on: its icon in its own colour, chosen or not, the leaf green, the lock gold,
       //  the bell yellow...; chosen but off: bright; else dim)
@@ -544,6 +550,8 @@ static void draw_settings(void) {
         case ST_DECOY: on_col = RGBA(176, 138, 246, 255); break;  // (a violet eye)
         case ST_TLOCK: on_col = RGBA(255, 128, 72, 255); break;   // (orange)
         case ST_CONV: on_col = RGBA(72, 206, 190, 255); break;    // (teal)
+        case ST_DEBRID: on_col = RGBA(90, 214, 120, 255); break;  // (a green key)
+        case ST_TMDB: on_col = RGBA(72, 190, 226, 255); break;    // (a blue star)
         case ST_ACCPIC: on_col = RGBA(240, 110, 200, 255); break; // (a magenta drop)
         case ST_DBL: on_col = RGBA(255, 105, 150, 255); break;    // (a pink tap: hearts)
         case ST_SAVEQ: on_col = RGBA(132, 142, 255, 255); break;  // (indigo: kept as they are)
@@ -683,6 +691,8 @@ static void draw_settings(void) {
         }
         break;
       case ST_STATS: if (cross) { sfx(SFX_OPEN); stats_back = S_SETTINGS; screen = S_STATS; return; } break;
+      case ST_DEBRID: if (cross || d) { debrid_open(); return; } break;
+      case ST_TMDB: if (cross || d) { tmdb_open(); return; } break;
       case ST_WIFI: if (cross) { sfx(SFX_OPEN); wf_return = S_SETTINGS; wf_last[0] = 0; wf_debrid = 0; screen = S_WIFI; return; } break;
       case ST_VAULT: if (cross) { views_save_async(); resume_save(); find_vaults_soon(0); screen = S_PICK; return; } break;
       case ST_THEME:

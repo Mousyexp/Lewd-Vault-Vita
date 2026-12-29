@@ -34,7 +34,7 @@ static Tray web_tray = {.gone = web_gone};
 static float post_aspect(int k) { return posts[k].width > 0 && posts[k].height > 0 ? (float)posts[k].width / posts[k].height : 0.75f; }
 static float post_shape(int k) { return clamp_aspect(post_aspect(k)); } // (as its card shows it)
 static int vsource_listed(int k), debrid_site(void); // (vbrowse.c)
-static int debrid_usable(void), debrid_shown(void); static const char *debrid_service(void); static const char *debrid_label(unsigned *col); static float key_label(float x, float y, const char *l, unsigned col), key_label_w(const char *l); static void debrid_open(void), debrid_step(int look), draw_debrid(void), debrid_key_set(const char *got); static volatile int dk_again; // (debrid_ui.c)
+static int debrid_usable(void), debrid_shown(void); static const char *debrid_service(void); static const char *debrid_label(unsigned *col); static float key_label(float x, float y, const char *l, unsigned col), key_label_w(const char *l); static void debrid_open(void), debrid_step(int look), draw_debrid(void), debrid_key_set(const char *got), tmdb_key_set(const char *got); static volatile int dk_again; // (debrid_ui.c)
 static pthread_mutex_t wmx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wcv = PTHREAD_COND_INITIALIZER;
 static volatile int wgen = 1;
@@ -870,14 +870,15 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   int kind = *(const int *)u, nev = 0;
   if (found_take(page, url, cap)) return 0;
   if (kind == BK_DEBRID) { // (by the account's own key)
-    char key[100] = "";
+    char key[LV_WHY] = "";
     pthread_mutex_lock(&wmx);
     for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) snprintf(key, sizeof key, "%s", wkeys[k]);
     pthread_mutex_unlock(&wmx);
     // (one its service hasn't got yet is waited for as long as it gets further; a save, with others behind it, two minutes)
     const int seen = cancel != &save_cancel;
     LvDebridWait less = {.most = 120}, *w = seen ? &debrid_wait : &less;
-    if (seen) { w->fetching = w->percent = 0; }
+    if (seen) { w->fetching = w->percent = 0; w->most = cfg.dwait > 0 ? cfg.dwait : 1800; }
+    w->only = cfg.donly;
     const int r = lv_debrid_link(h, key, page, url, cap, w, cancel, err);
     if (r == -1 && !(cancel && *cancel)) flag_set(dk_again, 1); // (is the account still good?)
     memset(key, 0, sizeof key);

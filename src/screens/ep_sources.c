@@ -344,7 +344,7 @@ static int es_over(void) { return es_top >= 0; }
 static const char *es_top_says(void) {
   return !es_top ? cp->comics ? "\u2715 Measures them: the one with the most comics and a quick answer leads" : "\u2715 Measures them: the one with the most episodes and a good speed leads"
        : es_top == 4 ? "\u2715 On or off: they have a tab of their own on the page, and are never among the other shows"
-       : es_top == 1 ? "\u2715 Measures every one of them again" : es_top == 2 ? "\u2715 Torrents, streamed by your own TorBox or Real-Debrid account" : "\u2715 Measured again once a week, and put in order by themselves";
+       : es_top == 1 ? "\u2715 Measures every one of them again" : es_top == 2 ? "\u2715 Torrents, streamed by your own account: whose, its key, and which are wanted" : "\u2715 Measured again once a week, and put in order by themselves";
 }
 // Two buttons and a switch, then `fit` rows of the sources. The first is the main one; ✕ on or off, L and R up and down.
 // 1: the chosen one's own list was asked for

@@ -146,6 +146,7 @@ static void draw_browser_setup(void) {
     if (here_at && (run(here_at, 32) < 1 || drawn_no - here_no < 12)) { live(); in.pressed = 0; in.tap = 0; return; }
     here_at = 0;
   }
+  if (debrid_shown()) { draw_debrid(); return; } // (all there is to set about it: its window, in place of this one)
   bs_start();
   bs_best();
   enum { ww = 640, wh = BS_H, wx = (W - ww) / 2, wy = (H - wh) / 2, A = 255 };
@@ -360,7 +361,7 @@ static void draw_browser_setup(void) {
   if (act == 4) { if (bs_mine >> bs_step & 1) bs_mine &= ~(1 << bs_step); if (open) bs_unfold(0); best_ask(comics); bs_up = -1; } // (✕ again is Next, the measuring going on)
   else if (act == 2 || act == 3) { // (back with a key, ✕ is Done)
     bs_up = -1; in.pressed = 0; in.tap = 0;
-    if (act == 2) debrid_key_ask(); else debrid_phone();
+    if (act == 2) debrid_open(); else debrid_phone();
     return;
   } else if (act >= 0) {
     const int which = more ? act + 1 : 1;

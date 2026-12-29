@@ -1046,7 +1046,7 @@ static int ask_over(Ask *a) {
   const int lost = r == CURLE_COULDNT_RESOLVE_HOST, wrong = r == CURLE_PEER_FAILED_VERIFICATION || r == CURLE_COULDNT_CONNECT || r == CURLE_SSL_CONNECT_ERROR;
   if ((lost || (wrong && !a->asked_out && (r == CURLE_PEER_FAILED_VERIFICATION || a->again))) && a->asked_out < 2 && !proxy[0] && !s->came && s->n == a->n0 && !(s->cancel && *s->cancel) && lv_net_online() &&
       (a->asked_out || out_by(a->url) >= 0)) {
-    LOG("net: %.60s: %s; its address asked for from %s\n", a->url, a->why[0] ? a->why : curl_easy_strerror(r), outside[a->asked_out]);
+    LOG("net: %.*s: %s; its address asked for from %s\n", (int)strcspn(a->url, "?"), a->url, a->why[0] ? a->why : curl_easy_strerror(r), outside[a->asked_out]);
     if (!a->asked_out) { a->first = (int)r; snprintf(a->first_why, sizeof a->first_why, "%s", a->why); }
     curl_easy_setopt(a->c, CURLOPT_DOH_URL, outside[a->asked_out++]);
     curl_easy_setopt(a->c, CURLOPT_DNS_CACHE_TIMEOUT, 0L);

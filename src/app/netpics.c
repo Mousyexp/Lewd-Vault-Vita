@@ -18,7 +18,7 @@ typedef struct {
   const NetPics *of;
   volatile int cancel;
   int tries;
-  int page;             // (what's on its way is a page that names the picture: LV_WIDE_OF, LV_LOGO_OF. 2: that picture now)
+  int page;             // (what's on its way is a page that names the picture: LV_WIDE_OF, LV_LOGO_OF. 2: that picture now. TMDB_1 on: where a look-up there has got to)
   uint64_t at;          // (when it was asked for; one that's to be asked for again: when)
 } PicAsk;
 struct NetPics {
@@ -29,7 +29,8 @@ struct NetPics {
   const LvReq *rq;                       // (or NULL: what's said along with it)
   int (*make)(PicAsk *p, LvPixels *px);  // (or NULL) for what's nobody's picture but made here, by its address: 1 it was one of those, and px what came of it
 };
-static int names_pic(const char *url) { return strstr(url, LV_WIDE_OF) || strstr(url, LV_LOGO_OF); } // (a page that names it, not the picture itself)
+static int by_tmdb(const char *url) { return !strncmp(url, LV_TMDB, sizeof LV_TMDB - 1); } // (a logo that's looked up: core/tmdb.h)
+static int names_pic(const char *url) { return by_tmdb(url) || strstr(url, LV_WIDE_OF) || strstr(url, LV_LOGO_OF); } // (a page that names it, not the picture itself)
 
 // ----- their copies on the card (PREVIEWS: pictures.c), a file per address (its hash). Not for an
 //       Untraceable vault: nothing of what was browsed is left on the card plain -----
@@ -58,6 +59,60 @@ static void pv_cache_put(const char *url, const uint8_t *b, size_t n) {
   int ok = sceIoWrite(fd, b, (SceSize)n) == (int)n;
   sceIoClose(fd);
   if (!ok || sceIoRename(t, p) < 0) sceIoRemove(t); // (written whole, then put in place: never half a file)
+}
+
+// ----- a logo looked up at The Movie Database, by the key of whoever uses the app -----
+static char tmdb_key[LV_TMDB_KEY]; // ("": none, nothing's asked there. screens/tmdb_ui.c)
+static volatile int tmdb_bad;      // (it turned the key down: nothing more's asked with it)
+static pthread_mutex_t tkmx = PTHREAD_MUTEX_INITIALIZER;
+static unsigned tmdb_ver; // (one more when it's another, or it's found not to be taken: the drawing thread's, as is its text)
+static int tmdb_on(void) { return tmdb_key[0] && !flag_get(tmdb_bad); }
+enum { TMDB_1 = 11, TMDB_2, TMDB_PICS }; // (searched for by its first name, by its second; what logos it has)
+static int tmdb_ask(LvMany *m, PicAsk *q, const char *path) {
+  char key[LV_TMDB_KEY], url[900], auth[LV_TMDB_KEY + 32];
+  const char *hd[2] = {auth, NULL};
+  pthread_mutex_lock(&tkmx);
+  snprintf(key, sizeof key, "%s", tmdb_bad ? "" : tmdb_key);
+  pthread_mutex_unlock(&tkmx);
+  int ok = 0;
+  if (key[0]) {
+    lv_tmdb_url(path, key, url, sizeof url); lv_tmdb_auth(key, auth, sizeof auth);
+    const LvReq rq = {.headers = auth[0] ? hd : NULL};
+    ok = lv_many_req(m, url, NULL, &rq, NULL, 2u << 20, &q->cancel, q);
+    memset(url, 0, sizeof url); memset(auth, 0, sizeof auth);
+  }
+  memset(key, 0, sizeof key);
+  return ok;
+}
+// (that it has none is kept for a month, where the logo would be: "none <the day>", as long as a kept picture has to be)
+static int tmdb_today(void) { return (int)(time(NULL) / 86400); }
+static uintptr_t tmdb_nones[128]; static unsigned ntmdb_nones; // (and while the app runs, where nothing's kept: under tkmx)
+static void tmdb_none(const char *url) {
+  char l[65];
+  pthread_mutex_lock(&tkmx);
+  tmdb_nones[ntmdb_nones++ % COUNT(tmdb_nones)] = addr_key(url);
+  pthread_mutex_unlock(&tkmx);
+  snprintf(l, sizeof l, "none %-59d", tmdb_today()); pv_cache_put(url, (const uint8_t *)l, 64);
+}
+static int tmdb_known_none(const char *url) {
+  const uintptr_t key = addr_key(url);
+  int is = 0;
+  pthread_mutex_lock(&tkmx);
+  for (int k = 0; k < COUNT(tmdb_nones) && !is; k++) is = tmdb_nones[k] == key;
+  pthread_mutex_unlock(&tkmx);
+  return is;
+}
+static int tmdb_was_none(const uint8_t *b, size_t n) { if (n != 64 || memcmp(b, "none ", 5)) return 0; const int d = tmdb_today() - atoi((const char *)b + 5); return d >= 0 && d < 30; }
+// What's come for one of those: asked further (1), or the logo's address (2, in pic), or there's none (0), or what went wrong (its status, below 0 or from 300 up)
+static int tmdb_next(LvMany *m, PicAsk *q, const LvGot *g, char *pic, size_t cap) {
+  char path[600];
+  if (g->st == 401 || g->st == 403) { flag_set(tmdb_bad, 1); return 404; }
+  if (g->st != 200 || !g->b) return g->st == 200 ? -1 : g->st ? g->st : -1;
+  if (q->page == TMDB_PICS) return lv_tmdb_logo((const char *)g->b, g->n, pic, cap) ? 2 : 0;
+  if (lv_tmdb_pick((const char *)g->b, g->n, q->url, path, sizeof path)) q->page = TMDB_PICS;
+  else if (q->page == TMDB_1 && lv_tmdb_search(q->url, 1, path, sizeof path)) q->page = TMDB_2;
+  else return 0;
+  return tmdb_ask(m, q, path) ? 1 : -1;
 }
 
 // ----- the threads -----
@@ -264,13 +319,23 @@ static void *np_main(void *arg) {
       size_t n = 0;
       if (!p.url || !p.url[0]) { np_failed(&p, 404); continue; }
       if (p.of->make) { LvPixels px = {0}; if (p.of->make(&p, &px)) { np_over(&p, &px); if (lv_many_running(m)) break; continue; } }
-      if (pv_cache_get(p.url, &b, &n)) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; } // (seen before: from the card)
+      if (by_tmdb(p.url) && tmdb_known_none(p.url)) { np_failed(&p, 404); continue; }
+      if (by_tmdb(p.url) && pv_cache_get(p.url, &b, &n)) {
+        const int none = tmdb_was_none(b, n), old = !none && n == 64; // (asked again a month on)
+        if (none) { free(b); np_failed(&p, 404); continue; }
+        if (!old) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; }
+        free(b); b = NULL; n = 0;
+      } else if (pv_cache_get(p.url, &b, &n)) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; } // (seen before: from the card)
       int k = 0;
       while (k < NP_AT_ONCE - 1 && on[k].of) k++;
       on[k] = p;
       on[k].at = sceKernelGetProcessTimeWide();
       on[k].page = names_pic(on[k].url);
-      if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
+      if (by_tmdb(on[k].url)) {
+        char path[600];
+        on[k].page = TMDB_1;
+        if (!lv_tmdb_search(on[k].url, 0, path, sizeof path) || !tmdb_ask(m, &on[k], path)) np_failed(&on[k], 404);
+      } else if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
       char url[600];
@@ -281,7 +346,12 @@ static void *np_main(void *arg) {
       if (lv_many_next(m, took ? 0 : 40, &g)) {
         PicAsk *q = g.tag;
         char pic[600];
-        if (q && q->page == 1 && g.st == 200 && g.b && g.n && (strstr(q->url, LV_LOGO_OF) ? lv_logo_of((const char *)g.b, q->url, pic, sizeof pic) : lv_wide_of((const char *)g.b, pic, sizeof pic))) { // (the picture itself, then)
+        if (q && q->page >= TMDB_1) {
+          const int r = tmdb_next(m, q, &g, pic, sizeof pic);
+          if (r == 0) { tmdb_none(q->url); np_failed(q, 404); }
+          else if (r == 2) { q->page = 2; if (!lv_many_req(m, pic, NULL, NULL, NULL, 4u << 20, &q->cancel, q)) np_failed(q, -1); }
+          else if (r != 1) np_failed(q, r);
+        } else if (q && q->page == 1 && g.st == 200 && g.b && g.n && (strstr(q->url, LV_LOGO_OF) ? lv_logo_of((const char *)g.b, q->url, pic, sizeof pic) : lv_wide_of((const char *)g.b, pic, sizeof pic))) { // (the picture itself, then)
           q->page = 2;
           if (!lv_many_req(m, pic, NULL, q->of->rq, NULL, q->cap ? q->cap : 4u << 20, &q->cancel, q)) np_failed(q, -1);
         } else if (q && q->page == 1) np_failed(q, g.st == 200 ? 404 : g.st);

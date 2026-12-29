@@ -63,8 +63,8 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Hentai Uncensored", BK_CARDS, "https://hentaiuncensored.to", NULL, 0, 0, "hentaiuncensored", "Hentai episodes, uncensored", NULL, 1},
   {"HentaiPRN", BK_CARDS, "https://hentaiprn.com", NULL, 0, 0, "hentaiprn", "Hentai episodes, a slow server", NULL, 1},
   {"Rule34s", BK_CARDS, "https://rule34s.com", NULL, 1, 0, "rule34s", "Hentai and game animations", NULL, 1},
-  // (torrents, played through the account of whoever has one at TorBox or Real-Debrid: core/debrid.h)
-  {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents from sukebei.nyaa.si, by TorBox or Real-Debrid", NULL, 1},
+  // (torrents, played through the account of whoever has one at one of five services: core/debrid.h)
+  {"Debrid", BK_DEBRID, "https://sukebei.nyaa.si", NULL, 0, 1, "debrid", "Torrents from sukebei.nyaa.si, by your Debrid account", NULL, 1},
   // (added 2026-12, asked for: clips and GIFs, only in the video browser. clip_sites.h reads them)
   {"Rule34.xyz", BK_R34X, "https://rule34.xyz", NULL, 0, 0, "rule34xyz", "Hentai and game animations", NULL, 1},
   {"Redgifs", BK_RGIFS, "https://api.redgifs.com", "https://www.redgifs.com", 1, 0, "redgifs", "Short hentai clips, 480p", NULL, 1},
@@ -1279,10 +1279,60 @@ int lv_torrent_name(const char *name, char *show, size_t cap, int *last) {
   *last = b;
   return a;
 }
-static int torrent_worth(const char *t) { // (what plays best here first)
-  int w = strcasestr(t, "720p") ? 40 : strcasestr(t, "2160p") || strcasestr(t, "4k") ? 0 : strcasestr(t, "1080p") ? 30 : 34;
-  if (strcasestr(t, "hevc") || strcasestr(t, "x265") || strcasestr(t, "h265") || strcasestr(t, "h.265") || strcasestr(t, "av1") || strcasestr(t, "10bit") || strcasestr(t, "10-bit")) w -= 20;
-  return w;
+// Which torrents are wanted, and which of them first (lv_torrent_wish): as Settings has it, for whichever thread reads the next list
+static LvTorrentWish twish;
+void lv_torrent_wish(const LvTorrentWish *w) { twish = *w; }
+static int torrent_sharp(const char *t) { // (the kind it is, as LvTorrentWish has them)
+  return strcasestr(t, "2160p") || strcasestr(t, "4k") ? LV_TQ_4K : strcasestr(t, "1080p") ? LV_TQ_1080 : strcasestr(t, "720p") ? LV_TQ_720 : strcasestr(t, "480p") || strcasestr(t, "540p") || strcasestr(t, "576p") || strcasestr(t, "360p") ? LV_TQ_480 : LV_TQ_UNSAID;
+}
+static int torrent_heavy(const char *t) {
+  static const char *const H[] = {"hevc", "x265", "h265", "h.265", "av1", "10bit", "10-bit"};
+  for (int k = 0; k < (int)(sizeof H / sizeof *H); k++) if (strcasestr(t, H[k])) return 1;
+  return 0;
+}
+static int has_word(const char *t, const char *w) { // (on its own: "eng", not "vengeance". What isn't of A to Z: anywhere)
+  const size_t n = strlen(w);
+  if ((unsigned char)w[0] >= 128) return strstr(t, w) != NULL;
+  for (const char *p = t; (p = strcasestr(p, w)); p++) if ((p == t || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[n])) return 1;
+  return 0;
+}
+static const struct { const char *name, *says[9]; } TLANG[] = { // ("multi" is all of them)
+  {"Any", {0}}, {"English", {"eng", "english", "engsub", "engsubs", "en-sub"}}, {"Spanish", {"esp", "spa", "spanish", "espa\u00f1ol", "espanol", "castellano", "latino"}}, {"French", {"vostfr", "french", "subfrench", "fre", "fran\u00e7ais"}},
+  {"German", {"ger", "german", "deutsch", "gersub"}}, {"Portuguese", {"portuguese", "pt-br", "ptbr", "por", "legendado", "portugu\u00eas"}}, {"Italian", {"ita", "italian", "italiano", "subita"}},
+  {"Russian", {"rus", "russian", "\u0440\u0443\u0441"}}, {"Chinese", {"chs", "cht", "chinese", "big5", "\u5b57\u5e55", "\u4e2d\u6587", "\u7e41\u9ad4", "\u7b80\u4f53"}}, {"No subtitles", {"raw", "raws"}}};
+const char *lv_torrent_lang(int k) { return k >= 0 && k < (int)(sizeof TLANG / sizeof *TLANG) ? TLANG[k].name : NULL; }
+static int torrent_speaks(const char *t, int lang) {
+  if (!lv_torrent_lang(lang) || !lang) return 0;
+  for (int k = 0; k < 9 && TLANG[lang].says[k]; k++) if (has_word(t, TLANG[lang].says[k])) return 1;
+  return lang != 9 && (has_word(t, "multi") || has_word(t, "multisub") || has_word(t, "multi-subs"));
+}
+static int torrent_uncut(const char *t) { return has_word(t, "uncensored") || has_word(t, "decensored") || has_word(t, "uncen") || strstr(t, "\u7121\u4fee\u6b63") || strstr(t, "\u65e0\u4fee\u6b63") || strstr(t, "\u65e0\u7801") || strstr(t, "\u7121\u78bc"); }
+static int torrent_mb(const char *p, const char *end) { // (what the list says a torrent's size is: "1.4 GiB". 0: it doesn't)
+  const char *z = strstr(p, "<nyaa:size>");
+  double v = 0; char u[8] = "";
+  if (!z || z > end || sscanf(z + 11, "%lf %7[A-Za-z]", &v, u) < 2 || !(v > 0) || v > 1e6) return 0;
+  v *= u[0] == 'T' ? 1048576 : u[0] == 'G' ? 1024 : u[0] == 'M' ? 1 : u[0] == 'K' ? 1 / 1024.0 : 0;
+  return v > 1e8 ? 100000000 : v < 1 ? 1 : (int)v;
+}
+// (how much it's wanted: the most first. mb: what an episode of it takes. -1: not at all)
+static int torrent_worth(const LvTorrentWish *w, const char *t, int seeds, int mb) {
+  const int q = torrent_sharp(t), heavy = torrent_heavy(t), uncut = torrent_uncut(t);
+  if ((w->no & q) || (w->most_mb && mb > w->most_mb) || (heavy && w->heavy == 1) || (!uncut && w->uncut == 2)) return -1;
+  const int sharp = q == LV_TQ_4K ? 4 : q == LV_TQ_1080 ? 3 : q == LV_TQ_720 ? 2 : q == LV_TQ_480 ? 1 : 0, near_ = seeds > 999 ? 999 : seeds;
+  int v;
+  switch (w->sort) {
+    case LV_TS_QUALITY: v = sharp * 1000 + near_; break;
+    case LV_TS_QSIZE: v = sharp * 10000 + (mb / 4 > 9999 ? 9999 : mb / 4); break;
+    case LV_TS_SEEDS: v = seeds > 99999 ? 99999 : seeds; break;
+    case LV_TS_SIZE: v = mb > 99999 ? 99999 : mb; break;
+    case LV_TS_SMALL: v = !mb || mb > 99998 ? 0 : 99999 - mb; break;
+    default: { // (what plays best here first)
+      static const signed char BEST[] = {34, 34, 40, 30, 0};
+      v = (BEST[sharp] - (heavy && !w->heavy ? 20 : 0) + 20) * 1000 + near_;
+    }
+  }
+  const int last = heavy && !w->heavy && w->sort > LV_TS_VITA && w->sort < LV_TS_N;
+  return v + 100000 * ((last ? 0 : 4) + (torrent_speaks(t, w->lang) ? 2 : 0) + (uncut && w->uncut == 1));
 }
 // ("Group \u00b7 1080p \u00b7 52 seeders", as much of it as the torrent's name says. The group's what's in brackets before all else)
 static void torrent_said(const char *t, int seeds, char *out, size_t cap) {
@@ -1316,6 +1366,7 @@ int lv_torrent_from(const char *page, const char *from, char *out, size_t cap) {
 static LvPost *torrents_read(const LvSite *s, const char *text, int *n, int films) { // (films: each is one whole film, whatever figures its name has)
   enum { MOST = 160, EACH = 24 };
   LvPost *out = calloc(MOST + 1, sizeof *out);
+  const LvTorrentWish wish = twish;
   if (!out) return NULL;
   for (const char *p = strstr(text, "<item>"), *next; p && *n < MOST; p = next) {
     next = strstr(p + 6, "<item>");
@@ -1334,6 +1385,8 @@ static LvPost *torrents_read(const LvSite *s, const char *text, int *n, int film
     int last = 0, first = films ? 0 : lv_torrent_name(title, show, sizeof show, &last), one = first;
     if (films) snprintf(show, sizeof show, "%s", title);
     char said[96]; torrent_said(title, atoi(seeds), said, sizeof said);
+    const int eps = first && last > first ? last - first + 1 : 1, all = torrent_mb(p, end), worth = torrent_worth(&wish, title, atoi(seeds), all ? (all + eps - 1) / eps : 0);
+    if (worth < 0) continue;
     if (!first) first = last = 1;
     if (last - first >= EACH) last = first + EACH - 1;
     // (its names, "one / another": each a post of its own, the first that fits the show is taken)
@@ -1351,7 +1404,7 @@ static LvPost *torrents_read(const LvSite *s, const char *text, int *n, int film
         if (one) snprintf(page, sizeof page, "%s/view/%s#%s/%d/%s-episode-%d", s->base, no, hash, e, plain, e);
         else snprintf(page, sizeof page, "%s/view/%s#%s/0/%s", s->base, no, hash, plain);
         LvPost q = {0};
-        q.id = (long long)fnv(page); q.score = torrent_worth(title) * 1000 + (atoi(seeds) > 999 ? 999 : atoi(seeds)); q.guess = 1; q.width = 1280; q.height = 720; q.rating = LV_R_EXPLICIT;
+        q.id = (long long)fnv(page); q.score = worth; q.guess = 1; q.width = 1280; q.height = 720; q.rating = LV_R_EXPLICIT;
         snprintf(q.ext, sizeof q.ext, "mp4");
         q.preview = sdup(""); q.sample = sdup(""); q.file = sdup(""); q.page = sdup(page); q.source = sdup(""); q.tags = sdup(""); q.from = sdup(said);
         if (!q.preview || !q.sample || !q.file || !q.page || !q.source || !q.tags || !q.from) { lv_post_let(&q); break; }

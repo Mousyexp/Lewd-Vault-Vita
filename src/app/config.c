@@ -34,6 +34,8 @@ static struct {
   int datediv; // the Library's date labels (Newest/Oldest): off unless chosen
   int vloop;   // which videos go round and round isn't as usual: 1 the Library's and the Browser's clips don't, 2 the Browser's episodes do (the button under the bar)
   int vsys;    // MP4s through the system player (sceAvPlayer), not FFmpeg and the H.264 hardware
+  int dsvc, dsort, dno, dmost, dlang, duncut, dheavy, donly, dwait; // Debrid (screens/debrid_ui.c): whose account (DB_TORBOX...; 0: not chosen yet), what's taken first, the qualities left out, the largest an episode may be in MB,
+  //                  the language wanted first, uncensored ones, the codecs that are heavy going, 1: only what it has ready, how long one that isn't is waited for in seconds (0: as long as it gets further)
   int jav; // Episodes: JAV films too (screens/jav.c). Off till it's asked for
   int nosubs; // (an episode's subtitles, where it has them, aren't shown)
   int noshows; // the episode sites' own pictures and names, no show looked up (screens/shows.c)
@@ -117,6 +119,7 @@ static void cfg_load(void) {
     else if (!strcmp(line, "noshows")) cfg.noshows = atoi(eq) != 0;
     else if (!strcmp(line, "nosubs")) cfg.nosubs = atoi(eq) != 0;
     else if (!strcmp(line, "jav")) cfg.jav = atoi(eq) != 0;
+    else if (!strcmp(line, "debrid")) sscanf(eq, "%d,%d,%d,%d,%d,%d,%d,%d,%d", &cfg.dsvc, &cfg.dsort, &cfg.dno, &cfg.dmost, &cfg.dlang, &cfg.duncut, &cfg.dheavy, &cfg.donly, &cfg.dwait);
     else if (!strcmp(line, "oneprev")) cfg.oneprev = atoi(eq) != 0;
     else if (!strcmp(line, "cspread")) { cfg.cspread = atoi(eq); if (cfg.cspread < 0 || cfg.cspread > 2) cfg.cspread = 0; }
     else if (!strcmp(line, "reader_light")) { sscanf(eq, "%d,%d", &cfg.rdim, &cfg.rwarm); if (cfg.rdim < 0 || cfg.rdim > 6) cfg.rdim = 0; if (cfg.rwarm < 0 || cfg.rwarm > 5) cfg.rwarm = 0; }
@@ -177,6 +180,7 @@ static void cfg_write(void) {
           cfg.vault, cfg.sort, cfg.kind, cfg.interval, cfg.shuffle, cfg.volume, wsite_, cfg.ratings, wsort_, wq_, cfg.save_cat,
           cfg.wpages, cfg.wsel, cfg.sounds, cfg.dbltap, cfg.glow, wspan_, cfg.wfull, cfg.hide, cfg.tlock, cfg.local_vault, cfg.lmode, cfg.theme, cfg.bgstyle, cfg.sndpack, cfg.conv, cfg.acc_h, cfg.acc_s, cfg.acc_v, cfg.onboarded,
           cfg.cmode, cfg.corient, cfg.canim, cfg.cdir, cfg.ctap, cfg.cdbl, cfg.cback, cfg.ifit, cfg.iorient, cfg.vfit, cfg.vorient, cfg.tscale, cfg.accpic, cfg.wsize, cfg.rear_l, cfg.rear_r, cfg.nodecor, cfg.notags, site_base);
+  mf_printf(&f, "debrid=%d,%d,%d,%d,%d,%d,%d,%d,%d\n", cfg.dsvc, cfg.dsort, cfg.dno, cfg.dmost, cfg.dlang, cfg.duncut, cfg.dheavy, cfg.donly, cfg.dwait);
   mf_printf(&f, "vplayer=%d\nvloop=%d\nnoshows=%d\noneprev=%d\nmotion=%d\ndauto=%d\ncintro=%d\neco=%d\ncel=%d\nowl=%d\njav=%d\nnosubs=%d\n", cfg.vsys, cfg.vloop, cfg.noshows, cfg.oneprev, cfg.motion, cfg.dauto, cfg.cintro, cfg.eco, cfg.cel, cfg.owl, cfg.jav, cfg.nosubs);
 
   mf_printf(&f, "cspread=%d\nloads=", cfg.cspread);
