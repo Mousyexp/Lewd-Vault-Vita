@@ -69,7 +69,7 @@ page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art 
 devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
 Decorations). The one in Settings swings her arm up to her eye and back: `tools/make-girl.py` made a picture for each of
-the screen's, by moving the arm at its joints between her ten drawings, at the very size she's shown. The sign at the top left also says when a save starts, ends or fails, and Google Drive
+the screen's, by moving the arm at its joints between her ten drawings, at the very size she's shown. She stops at the peace sign only; with her arm down she turns at once. The sign at the top left also says when a save starts, ends or fails, and Google Drive
 syncs. Corners are rounder; the header buttons, messages, Settings'
 chosen row and the edge tabs are glass, and Settings' rows slide in.
 
@@ -279,18 +279,19 @@ The first time the Browser opens, a small window over the blurred Browser sets i
 source, the episodes, the comics, and extras. Each asks one thing, and what most won't need is folded away. Of the sites two
 rows are there, **More** unfolds the rest. For the episodes and the comics the app picks: **Choose the best for me** (△, or ✕ as the step opens) measures the
 sources and puts the best first ("Best order", below), which goes on while you do, and once the window's closed; **Choose it myself** unfolds
-them all. The extras are two folded rows: **Debrid** (its key, typed in or sent from a phone; the best order is then made once
+them all. The episodes' step also asks **JAV films too?**, No unless it's changed. The extras are two folded rows: **Debrid** (its key, typed in or sent from a phone; the best order is then made once
 more, with it) and the **order of pictures**. ✕ goes on, or does what the arrows are on; ○ folds what's unfolded, then goes back; L / R or a tap on
 the step bar jumps. It's saved in `config.txt` (`bsetup`, `bclip`, `bep`, `bcomic`) and never asked again.
 
 Anime and hentai boorus: Danbooru, Yande.re, Konachan, Xbooru, Hypnohub, Safebooru, Sakugabooru,
-Gelbooru, and Xbooru's and Danbooru's comics, read through their JSON APIs; and **image sites** that
+Gelbooru, and Xbooru's and Danbooru's comics, read through their JSON APIs (Gelbooru without a key by its own pages, as a browser would get them, clips too); and **image sites** that
 aren't boorus, marked IMAGE SITE in the sites window after the boorus: **E-Shuushuu** (anime art; its
 own API, a search word looked up as its tag number first), **booru.io** (anime and hentai art, one
 page of 50 a search), **4chan /h/** (the board's catalog: its threads' pictures, 40 a page, a search
 matched against a thread's subject and text) and seven **booru.org** boards (All Girl, HGoon,
 MyFapBooru, Censored, Dominatrix, Blacked, DrunkenPumken: their HTML list, each post's page read for
-its picture). Each is a kind of its own in `src/core/booru.c` (`BK_ESHUU`, `BK_BOORUIO`, `BK_4CHAN`,
+its picture), and three more (`src/core/pic_sites.h`): **Nozomi** (its index files, read in parts), **Kusowanka** and **Pixiv** (what it shows to who isn't
+signed in: nothing for adults, its pictures at the size of its pages). Each is a kind of its own in `src/core/booru.c` (`BK_ESHUU`, `BK_BOORUIO`, `BK_4CHAN`,
 `BK_BOORUORG`), with
 tests against saved answers (the same four kinds of site as the desktop's Discover: `src/core/booru.c`), so no web page
 loads. The grid is the Library's; the site button is the tab bar (L/R step through it), Filter picks
@@ -305,10 +306,10 @@ pages with ←/→, a tap at either side or a swipe, L / R for the chapters, ✕
 vault as a comic: its pages as they are, the category Comics, the book's tags and `comic`, one
 collection, so it's a book in the Library's Comics mode). Each comic source's tile says what it has:
 **MANGA** (MangaDex: manga of all kinds), **H MANGA** (E-Hentai, HentaiFox, AsmHentai, HentaiEra,
-nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, HentaiManga, ComicPorn: doujinshi and hentai manga, one gallery a
-book), **H WEBTOON** (Manhwa18, HentaiWebtoon, MangaDistrict, Manga18fx, ManhwaDen: adult webtoons, a series with its chapters, read as one continuous strip) or **SHORT
+nhentai.xxx, HentaiZap, HentaiEnvy, 3Hentai, HentaiHand, HentaiRox, HentaiManga, ComicPorn, EAHentai, HenTalk, 2Hentai: doujinshi and hentai manga, one gallery a
+book), **H WEBTOON** (Manhwa18, HentaiWebtoon, MangaDistrict, Manga18fx, ManhwaDen, Hentai20, Hentai18, Omega Scans, TOONTOP, RawDEX: adult webtoons, a series with its chapters, read as one continuous strip) or **SHORT
 COMICS** (Multporn, FreeAdultComix: short adult comics on one page). They're read from the sites'
-own pages as a browser would get them (`LV_MSRC` in `src/core/manga.c`), with the app's own User-Agent; a
+own pages as a browser would get them (`LV_MSRC` in `src/core/manga.c`; those built unlike the others in `src/core/manga_more.h`), a chapter that costs money there left out, with the app's own User-Agent; a
 gallery tagged as something never shown isn't opened (its own tags, not its "related" ones). A webtoon's chapter can come as a few strips, each 700 x 20,000 pixels or more: it's never decoded whole.
 Where the page gives a strip's size, it's read as bands of about a page's shape (`#lvband=` in its
 address): the strip is downloaded once and cut top to bottom in one pass (`lv_decode_bands` in
@@ -383,6 +384,16 @@ answers are kept for as long as the app runs. Favourite shows, the sources' orde
 this Vita (`episode_favs.tsv`, `episode_sources.txt`, `watching.tsv` in `ux0:data/LWDV00001`), not in the
 vault, and nothing's written of what's watched in Untraceable (`src/screens/episodes.c`).
 
+**JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
+They have a section of their own, **JAV**, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
+search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
+Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
+what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
+wherever it stands among the episodes' sources. What was read is kept in `jav_db.tsv`, not in Untraceable.
+
+**Subtitles** (`src/core/subs.c`, `src/screens/subs.c`): HStream has them as ASS and Hentaverse as WebVTT, a file beside the video. They're drawn over the picture, white with a dark edge; **CC** over the bar and
+Settings › Subtitles switch them. An episode saved for offline has them kept with it on this Vita (not in the vault, and not in Untraceable).
+
 **Debrid** finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
 **TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
 link to the video. **It needs that account's API key, and without one it isn't used at all**: its row has one amber
@@ -441,6 +452,8 @@ The banner over the page shows only comics that have one, the trending first. Th
 (`src/media/cut.h`: skin tones, sooner near the top; 0.3 ms on a PC); the banner fades in over it. The catalogue isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
+**Featured**, after the trending ones, are the comics Omega Scans and MangaDistrict show on their front pages, with the wide pictures made for that (1080x400 to 3000x1600; `lv_comics_front`): asked twice a day,
+kept in `comics_3.tsv`; at home the banner over the page shows one of them after each trending one. Each opens on its own site.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
 are on; all of them in the section **On the sources**, where a row's **See all** opens that source's whole list; and in a search,
 what each source found. Such a book opens on its source's own page; a series that the catalogue has by the very same name opens the
@@ -456,7 +469,7 @@ list: the page is the app's own choice of what to offer.
 
 **Clips** come from the boorus' videos and from sites of their own (`src/core/clip_sites.h`): **Rule34.xyz** (its hentai, longer ones, 2D and Genshin Impact; its JSON answers a POST, tags and all, so what's never shown isn't in the list to begin with),
 **Redgifs** (a token for the session, as its own page gets one), **Eporner**, and seven GIF sites that have their GIFs as MP4 or WebM: PornoGifs, GifPornTube, ThatPervert, HardcoreGify, HentaiGifz, Whentai and
-Free-Hentai. **HentaiGif** has moving WebPs and **PornGifs** GIFs: neither is a video, so they play as GIFs do (`src/media/webpanim.c`, `app/gifplay.c`). XGifsBR isn't in: it says neither what a GIF shows nor how old anyone in it is. Rule34Video is gone: its certificate is broken for everybody (December 2026). What a list doesn't say, the video's own page does,
+Free-Hentai. **HentaiGif** has moving WebPs and **PornGifs** GIFs: neither is a video, so they play as GIFs do (`src/media/webpanim.c`, `app/gifplay.c`). XGifsBR isn't in: hardly any of its GIFs says who it shows, and characters who are minors in their shows are among those that do. Rule34Video is gone: its certificate is broken for everybody (December 2026). What a list doesn't say, the video's own page does,
 whose tags are checked again. **Check sources** in the sites window asks every source of the tab, four at a time, and
 moves the ones that don't answer to the end, greyed; one that fails while it's shown offers the next of its own kind, clips after clips (`src_next_offer`) (the button sits centred between the tabs' pill
 and the ✕). Each site keeps its own order, time span and ratings (`site_prefs.txt` in the app's data):
@@ -498,7 +511,7 @@ A name the network can't or won't look up is asked for over HTTPS at Cloudflare 
 then reached by the address they give, its own certificate checked by its name: they learn that name and nothing else, and only when the network's own look-up failed.
 
 **Favourites and long videos.** A long video (8 minutes or more, or from a source of whole episodes:
-**HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its MP4, 720p where the player names one, found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
+**HStream** (720p, its own tags), **Hentaverse** and **HentaiBros**, **HentaiWorld**, **HentaiCloud**, **HentaiCity**, **Hentaigasm**, **MioHentai** (its lists from the site's own JSON) and **HentaiMama** (its MP4, 720p where the player names one, found when played: the episode's players asked for, then its player's page read) (each episode's own page read before it's shown:
 its title, description, categories or tags checked against the never-shown words, its MP4 found
 there; the answers kept for the session), Hentai Episodes and Uncensored Episodes (xvideos' hentai
 search of 10 minutes and longer), **Hentai Moon** (a KVS site: a video's page names its MP4s, its cookie going along with the file)) gets two buttons in the full view instead of Save: **♥ Favorite** keeps
@@ -693,7 +706,7 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 
 ## What plays
 
-- Pictures: WebP, JPEG, PNG (decoded at screen size; zoom goes to 1920 px).
+- Pictures: WebP, JPEG, PNG (decoded at screen size; zoom goes to 1920 px), and AVIF, which some comics' pages are (`src/media/avif.c`: FFmpeg's AV1 decoder).
 - Videos with **H.264** (MP4/M4V/MOV, MKV, AVI, FLV, TS) are read by FFmpeg and decoded by the Vita's hardware
   (sceAvcdec, as the open-source Vita players do it), up to 1080p, wide or upright; an MP4 that can't be
   played so, or a build without the app's own FFmpeg, uses the system player (sceAvPlayer).
@@ -1171,7 +1184,9 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/conv.c` | Conversions (Settings › Convert) |
 | `core/debrid.c` | TorBox and Real-Debrid: a torrent's video by the user's own account, and whether that account can be used |
 | `core/shows.c` | The shows' catalogue (hentaidb.xyz), which video is which show's episode, what AniList and HentaiMama say of a show, and its pictures from hstream.moe and HentaiMama |
-| `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic |
+| `core/comics.c` | The comics' catalogue: what's asked of AniList, its answers made small, which book on a site is which comic; the wide pictures on two sites' front pages |
+| `core/jav.c` | The JAV films: their codes, which there are, what JAV Database says of each, and what's never shown |
+| `core/subs.c` | Subtitles: ASS, WebVTT and SRT read into lines with their times |
 | `core/net.c` | libcurl over the Vita's network |
 | `core/shelf.c` | The Library's kept cards, many in a file, read a screenful at a time |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
@@ -1182,7 +1197,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/favmerge.c` | Two-way Favourites (two lists and the last agreed one made one) |
 | `core/pcsync.c` | What the desktop app sends in a sync, read and made a few changes at a time |
 | **`src/media/`** | **Pictures, videos, sounds** |
-| `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
+| `media/image.c`, `media/avif.c`, `media/resize.c` | WebP/JPEG/PNG/AVIF to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
 | `media/ready.c`, `media/spare.h`, `media/less.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made a half or a quarter of its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |

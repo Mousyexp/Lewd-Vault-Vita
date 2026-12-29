@@ -77,6 +77,9 @@ Commits since `main`, oldest first:
     drawing up (`src/core/threads.c`); the frames over the bar are kept on the card (`src/app/strips.c`). Browser: the source button's one width with a fade, the kinds at one place on all pages and 13 % wider (the Library's
     too), titles like Settings', the saved label a tick alone, a Debrid button, one key label, comics' covers less round. Rule34.xyz's list comes with its tags, so nothing in it is refused later. HentaiGif
     and PornGifs, moving WebPs (`src/media/webpanim.c`). Banners: only real ones over the page, ten more publishers' for comics, stills of old shows from Hentai Moon and HentaiSea.
+30. The owner's list of some seventy sites (`5ca3a4a` and after), each looked at the way the app would reach it (HTTP/1.1, its own name). In: eight comic sources (`src/core/manga_more.h`), HStream, Hentaverse and
+    HentaiBros for episodes, Nozomi, Kusowanka and Pixiv for pictures, Gelbooru without a key (`src/core/pic_sites.h`); AVIF pages; subtitles (`src/screens/subs.c`); **JAV films** as an option (`src/core/jav.c`), through
+    Debrid too; the Featured comics with the wide pictures of Omega Scans' and MangaDistrict's front pages. The word filter knows Chinese, Japanese and Korean words. Settings' girl turns at once with her arm down.
 
 ## To do, in this order
 
@@ -108,7 +111,18 @@ Commits since `main`, oldest first:
 - **How long a real Vita's decoders take can't be known here**: Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
 - **The app standing still after a ten-second skip** couldn't be made to happen here: what could have held the drawing up was taken out of its way. Ask whether it still does.
 - **Rule34.xyz's filter for minors stays**, as with every source: what it catches is left out of the list now instead of being refused when it's opened, and what it caught by mistake is let through.
-- **XGifsBR isn't in**: it says neither what a GIF shows nor how old anyone in it is, and its drawn ones have many of child characters.
+- **XGifsBR isn't in** (looked at again 2026-12-29, the names of its latest 500 posts): most are filmed or of grown-ups, but some name characters who are minors in their shows (Teen Titans, Kim Possible, Bart and Lisa Simpson),
+  and of 85 drawn ones only 15 say who it is. With nothing for the filter to go by, it stays out.
+- **Asked for on 2026-12-29 and not usable** (from a data centre; a home's Wi-Fi may fare better with the first two):
+  - turn the app's kind of connection down (403): atsu.moe, hanime1.me, muchohentai.com, imhentai.xxx, toonily.com, manga18.club;
+  - check the browser first: toonhey.net, hiperdex.tv, hotcomics.io, manhwah.com, manhwaread.com, akuma.moe, yabai.si, hentairead.com, doujinshi.info, missav.ws, haho.moe, pixiv.perennialte.ch, amateursubs.com;
+    koakuma.moe, koakuma.si and niyaniya.moe have a step of their own;
+  - guard their player or reader: hentaifox.tv, underhentai.net, javgg.net, jav.guru, sextb.net, hentainexus.com; oreno3d.com only links to a guarded one; mmani.com not worked out;
+  - files the player can't stream: henvids.com (HLS, AV1), oppai.stream (4K only), sakuracircle.com and panda.chaika.moe (torrents, archives), javseen.tv (file hosts);
+  - nothing for the filter to go by, or shown to have what's never shown: hanimu.tv, hentaigamecg.com, pawchive.pw, xidol.net, ivworld.net (the last two: junior idols among them; not to be added);
+  - no source of its own: moeview.app, booruview.com, pixiv.pictures, gel.nadeko.net (fronts for sites that are in), wholesomelist.com, the two sleazyfork scripts, fapservice.com; hdoujin.com has no search and is in Thai;
+  - no answer: dojindb.net; behind an age page: adultcomic.dbsearch.net; the Zoho sheet can't be read by a program.
+- **Wide pictures of comics:** hentai18.net and hentaiera.com have covers only (350 across).
 - **Banners over the page:** 3 of 10 popular shows have a proper one, 8 of 10 popular comics. A section without one shows others that have it. The newest comics have none anywhere.
 
 - **Hentai Moon isn't a dubbed source**: of 194 of its videos listened to, 2 were dubbed (Russian), and both say so in their files, which is looked at now before one plays.
@@ -168,7 +182,7 @@ Commits since `main`, oldest first:
   - behind a browser check: hentai222.com, hentaicity.it.com, hentaifreak.org, oppai.stream;
   - the player guards its file: r34tube.com, uncensoredhentai.xxx, hentaiyes.com, hentaifox.tv, zhentube.com,
     hentaitube.online, hentais.tube, watchhentai.net, hentaiastra.com, e-hentaiplay.com, underhentai.net;
-  - streams in HLS pieces, which the player doesn't play: hanimu.tv, hent-tv.com, hentaverse.com, hentai.yoga;
+  - streams in HLS pieces, which the player doesn't play: hent-tv.com, hentai.yoga;
   - no video of its own to stream: okioto.net, xanimeporn.com, h-suki.com, fapforfun.net;
   - hentaidb.xyz: used as the catalogue; as a video source left out, its rules bar automated downloads.
   - Added: HentaiSea, AnimeSex, HentaiPlay, Hentai Uncensored, HentaiPRN (slow, so off), Rule34s. MioHentai was there.
