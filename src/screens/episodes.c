@@ -1875,7 +1875,7 @@ static float er_along(const ERow *r, int k, int open) { // (how far along, for i
   const float w = er_w(r), g = er_gap(r), wide = r->code != SEC_HOME && open && k < r->n ? EPW_W : w, all = er_places(r) * (w + g) - g + (wide - w), room = W - 2 * ER_AT;
   return fmaxf(0, fminf(k * (w + g) - (room - wide) / 2, all - room));
 }
-static float ep_rows_y(void) { return 352; } // (where they begin, under the sections)
+static float ep_rows_y(void) { return cm_plain ? 144 : 352; } // (where they begin, under the sections; plain: with no banner over them)
 static float er_y(int r, int open) { float y = ep_rows_y(); for (int k = 0; k < r; k++) y += er_h(&ep_rows[k], open ? 0 : ep_rows[k].room.x); return y; }
 static int ep_lock, ep_held_row = -1; // (a touch: across, 1, or down, 2; the row it moves)
 static uintptr_t er_key(const ERow *r, int k) { return r->code == SEC_HOME ? addr_key(ew_slug(r->l[k])) ^ 0x5A5A5A5Au : slug_key(cat_.l[r->l[k]].slug) + (unsigned)(r->code + 1) * 0x9E3779B1u; }
@@ -3253,7 +3253,7 @@ static void hero_pull(int lock, int may) {
   if (!cp->ep_pulled && ep_pull != 0) { glide(&ep_pull, 0, 0.28f, 0.5f); if (ep_pull == 0) ep_hero_at = now_at() - HERO_LONG; }
 }
 static void ep_draw_tabs(float at, int lock) {
-  const float y = 318 - at, come = ep_come(6);
+  const float y = ep_rows_y() - 34 - at, come = ep_come(6);
   if (y > H || y < -40) return;
   GROUP(0, 18 * (1 - come), 1, 0, 0, come);
   static float xs[COUNT(ep_secs) + 1];
