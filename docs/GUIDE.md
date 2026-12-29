@@ -416,7 +416,7 @@ can't be had, is replaced by AniList's cover or hstream.moe's. No show's name is
 once a week (`shows_hs.tsv`, `shows_hm.tsv`), HentaiOcean's each day (7 KB, `shows_ho.tsv`), HentaiWorld's and HentaiPlay's (`shows_hw.tsv`, 0.4 MB; `shows_hp.tsv`) once a week too, and looked through here;
 only the pictures themselves, and, for a show nobody else has a picture of, HentaiMama's page and a search on the two video sites, are asked for. One that nobody had a picture of is looked for again after three days.
 It's a thread of its own, so a banner waits for nobody's answer: the first source that's known gives it, and one that can't be had makes room for the next. What was found is
-kept in `show_pics.tsv`.
+kept in `show_pics2.tsv`.
 **The banner over the page takes only pictures drawn to be banners** (`show_proper`, `cat_proper`): AniList's, or that of what the show goes on from or was made of (about 3 of 10 popular ones have one). No still, no
 poster: a section where nobody has one shows popular shows that do, and while AniList is being asked its place is held. Posters are left for when AniList can't be reached, or is off in Settings. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
 

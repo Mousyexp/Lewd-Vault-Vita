@@ -2,7 +2,7 @@
 // ux0:data/LWDV00001/shows_db.tsv; and what AniList, or HentaiMama, says of the ones that are looked at (a wide banner,
 // a score, the story), asked for on this thread, several in one question, and kept in shows2.tsv. A wide picture or a cover
 // they lack comes from hstream.moe, HentaiOcean, HentaiWorld, HentaiPlay, HentaiMama, or, for the older ones above all, Hentai Moon or
-// HentaiSea (a thread of its own, show_pics.tsv). None of it is kept for an
+// HentaiSea (a thread of its own, show_pics2.tsv). None of it is kept for an
 // Untraceable vault. Only a show's name is sent. Included in main.c, before episodes.c, whose page they're for.
 
 #define SHOWS_MAX 768 // (in one session; one's never let go of: the cards know them by their place here)
@@ -136,16 +136,19 @@ static void shows_save(void) {
   pthread_mutex_unlock(&shmx);
   file_save(SHOWS_FILE, &f);
 }
-// The pictures from elsewhere, a show a line (show_pics.tsv), for the shows of shows2.tsv
+// The pictures from elsewhere, a show a line (show_pics2.tsv), for the shows of shows2.tsv
+#define PICS_FILE DATA "/show_pics2.tsv"
+#define PICS_OLD DATA "/show_pics.tsv"
 static void pics_load(void) {
-  char *t = no_traces ? NULL : file_text(DATA "/show_pics.tsv");
+  char *t = no_traces ? NULL : file_text(PICS_FILE);
+  const int old = !t && !no_traces && (t = file_text(PICS_OLD)); // (from before Hentai Moon and HentaiSea were asked: those that had none are looked for again now)
   const int today = show_today();
   Lines l = {t, t};
   char ln[900], key[96];
   LvShowPics p; int day;
   pthread_mutex_lock(&shmx);
   while (line_next(&l, ln, sizeof ln)) {
-    if (!lv_pics_unline(ln, key, sizeof key, &p, &day) || abs(today - day) > (p.wide[0] ? 90 : 3)) continue; // (those that had none are looked for again soon: the newest get theirs with their episodes)
+    if (!lv_pics_unline(ln, key, sizeof key, &p, &day) || abs(today - day) > (p.wide[0] ? 90 : old ? -1 : 3)) continue; // (those that had none are looked for again soon: the newest get theirs with their episodes)
     const int k = show_find(key);
     if (k >= 0 && shows[k]->pst != 2) { shows[k]->p = p; shows[k]->pday = day; flag_set(shows[k]->pst, 2); }
   }
@@ -166,7 +169,8 @@ static void pics_save(void) {
     mf_printf(&f, "%s", ln);
   }
   pthread_mutex_unlock(&shmx);
-  file_save(DATA "/show_pics.tsv", &f);
+  file_save(PICS_FILE, &f);
+  sceIoRemove(PICS_OLD);
 }
 // What each site has: hstream.moe's list of all its episodes, HentaiMama's of its shows, HentaiOcean's, HentaiWorld's and
 // HentaiPlay's of their episodes, made small and kept (shows_hs.tsv and so on: its day in the first line), fetched anew after
