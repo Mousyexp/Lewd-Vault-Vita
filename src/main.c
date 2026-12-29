@@ -176,6 +176,7 @@
 #include "screens/comics.c"
 #include "screens/carry_on.c"
 #include "screens/wifi_sync.c"
+#include "screens/near.c"
 #include "app/synced.c"
 #include "screens/drive_ui.c"
 #include "screens/browser_setup.c"
@@ -500,7 +501,7 @@ int main(void) {
       if ((screen == S_WEBVIEW || (screen == S_PIN && pin_return == S_WEBVIEW) || (screen == S_COVER && cover_return == S_WEBVIEW)) && wv >= 0 && wv < nposts && lv_post_is_video(&posts[wv]) && (wv_vid || wv_loading || wv_asked)) web_woke();
       else if (wv_vid) { wv_note(); video_close_later(wv_vid); wv_vid = NULL; }
       // (the Wi-Fi transfer's socket doesn't outlive a sleep: a fresh one)
-      if (wf_run) { wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(WF_ALL); } // (Drive's page starts its own)
+      if (wf_run) { const int near_too = wf_for == WF_NEAR; wf_stop(); wf_last[0] = 0; if (screen == S_WIFI) wf_start(WF_ALL); else if (near_too) near_woke(); } // (Drive's page starts its own)
       synced_soon();
     }
     { // (the photo Browser come to from elsewhere (the tabs, the Library): its own search back, not a video row's)
@@ -514,7 +515,7 @@ int main(void) {
       if (up && screen == S_PIN) pin_from_loading();
     }
     // (a video playing, or a slideshow: the Vita doesn't dim or sleep)
-    if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || (drive.state == DRV_SYNCING && !drive.quiet) || drive.state == DRV_CODE || wf_run ||
+    if ((vid && !lv_video_paused(vid)) || (wv_vid && !lv_video_paused(wv_vid)) || (screen == S_VIEWER && slideshow) || (drive.state == DRV_SYNCING && !drive.quiet) || drive.state == DRV_CODE || wf_run || near_busy() ||
         (wv_loading && debrid_wait.stage) || lv_stream_busy() || msave_on || conv_on) { // (and while a video downloads or a chapter is saved: sleep would cut the Wi-Fi)
       // (once a second: the dimming and sleep timers are minutes long, a call every frame is wasted)
       static unsigned tick_at;
@@ -567,7 +568,7 @@ int main(void) {
     if (screen != S_LIBRARY && screen != S_WEB && screen != S_VIDEOS && screen != S_COMICS && screen != S_SETTINGS && screen != S_VIEWER && screen != S_WEBVIEW) chrome_target = 0; // (a full view: its page is as it was left)
     { static Spring tuck; chrome_hide = spring(&tuck, chrome_target, 0.38f, 1, 0.002f); } // (snappy, but it sets off and stops softly)
     if (every(30)) la_poll_events();
-    if (wf_run && screen != (wf_for == WF_KEY ? S_DRIVE : S_WIFI) && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
+    if (wf_run && wf_for != WF_NEAR && screen != (wf_for == WF_KEY ? S_DRIVE : S_WIFI) && screen != S_COVER) wf_leave(); // (the server only while its screen is open)
 
     // the keyboard's answer
     if (ime_open) {
@@ -696,6 +697,7 @@ int main(void) {
     tally_tick();
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
     wc_input(); // (and the window it opens)
+    nr_input(); // (and the other: from Vita to Vita)
     const int drawing = screen; // (the screen this frame draws)
     { GROUP_TO(turn_page()); // (a new page, on its way to its place: turns.c)
     switch (screen) {
@@ -735,6 +737,7 @@ int main(void) {
     wm_draw(); // (the Wi-Fi button's bubble, over its page)
     srs_step();
     wc_draw(); // (and the Wi-Fi check's window, over both)
+    nr_draw();
     if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }
     else turn_old();
     win_end(screen != drawing || page_was != drawing);

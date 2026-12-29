@@ -149,11 +149,12 @@ static void ev_notice(const char *ic, unsigned col, const char *fmt, ...);
 static char otag_list[40][48], otag_pick[40]; // (your own tags, newest first, and which are picked for a save: screens/own_tags.c)
 static int otag_n;
 static void otag_load(void), otag_save(void), otag_add(const char *t);
-// The Wi-Fi button's bubble (the Library's and the Browser's): two choices under it, Wi-Fi transfer
-// (its own screen, an address to open from a phone or a PC) and the Wi-Fi check (screens/wifi_check.c). It takes the input
+// The Wi-Fi button's bubble (the Library's and the Browser's): three choices under it, Wi-Fi transfer
+// (its own screen, an address to open from a phone or a PC), another Vita (screens/near.c) and the Wi-Fi check (screens/wifi_check.c). It takes the input
 // before the screen under it does (wm_input, each frame before the screens draw) and is drawn over
 // everything (wm_draw, after them).
 static void wc_open(void); // (screens/wifi_check.c)
+static void nr_open(int what); // (screens/near.c)
 static unsigned wm_at;
 static Spring wm_sp; // (how far open it is, 0 to 1)
 static int wm_open_, wm_sel, wm_online;
@@ -164,7 +165,7 @@ static void wm_open(float cx, float foot, int on) {
   net_state_cached = -1;
   sfx(SFX_OPEN);
 }
-enum { WM_W = 340, WM_RH = 56 };
+enum { WM_W = 340, WM_RH = 56, WM_N = 3 };
 static void wm_box(float *x, float *y) {
   *x = fminf(W - 12 - WM_W, fmaxf(12, wm_x - WM_W / 2.0f));
   *y = wm_y + 10;
@@ -172,18 +173,19 @@ static void wm_box(float *x, float *y) {
 static void wm_do(int k) {
   wm_open_ = 0;
   if (k == 0) { sfx(SFX_OPEN); wf_return = screen; wf_last[0] = 0; wf_debrid = 0; screen = S_WIFI; }
+  else if (k == 1) nr_open(-1);
   else wc_open();
 }
 static void wm_input(void) {
   if (!wm_open_) return;
   if (screen != S_LIBRARY && screen != S_WEB) { wm_open_ = 0; return; }
   float x, y; wm_box(&x, &y);
-  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = wm_sel < 0 ? 0 : in.pressed & SCE_CTRL_DOWN ? 1 : 0; if (k == wm_sel) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
+  if (in.pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) { int k = wm_sel < 0 ? 0 : wm_sel + (in.pressed & SCE_CTRL_DOWN ? 1 : -1); if (k < 0 || k >= WM_N) sfx_bump(); else { wm_sel = k; sfx(SFX_TICK); } }
   if (in.pressed & SCE_CTRL_CROSS) { if (wm_sel < 0) wm_sel = 0; else wm_do(wm_sel); }
   else if (in.pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) { wm_open_ = 0; sfx(SFX_CLOSE); }
   else if (in.tap) {
     int k = -1;
-    for (int j = 0; j < 2; j++) if (hit((int)x + 8, (int)(y + 8 + j * WM_RH), WM_W - 16, WM_RH)) k = j;
+    for (int j = 0; j < WM_N; j++) if (hit((int)x + 8, (int)(y + 8 + j * WM_RH), WM_W - 16, WM_RH)) k = j;
     if (k >= 0) { wm_sel = k; wm_do(k); }
     else { wm_open_ = 0; sfx(SFX_CLOSE); }
   }
@@ -208,7 +210,7 @@ static void wm_draw(void) {
   if (u <= 0.004f) return;
   const int a = 255;
   float x, y; wm_box(&x, &y);
-  const float sc = 1, w = WM_W, hh = 16 + 2 * WM_RH, bx = x, by = y;
+  const float sc = 1, w = WM_W, hh = 16 + WM_N * WM_RH, bx = x, by = y;
   vita2d_draw_rectangle(0, 0, W, H, RGBA(0, 0, 0, (int)(90 * cv_01(u))));
   GROUP(0, 0, 0.8f + 0.2f * u, wm_x, y - 9, u * 1.6f); // (growing out of the button, everything in it with it)
   rrect_round(bx, by + 6, w, hh, 20, RGBA(0, 0, 0, 80 * a / 255));
@@ -216,14 +218,14 @@ static void wm_draw(void) {
   rrect_round(bx, by, w, hh, 20, with_alpha(SURF, a));
   // (its point, up at the button)
   for (int i = 0; i < 9; i++) vita2d_draw_rectangle(wm_x - i, by - 9 + i, 2 * i + 1, 1, with_alpha(SURF, a));
-  static const char *const IC[2] = {"sec_wifi", "pulse"};
-  static const char *const T1[2] = {"Transfer over Wi-Fi", "Wi-Fi check"};
-  const char *t2[2] = {"An address to open on a phone or PC", wm_online ? "Live speed, load times, Wi-Fi Turbo" : "Offline just now: what's known of it"};
-  unsigned cols[2] = {RGBA(80, 160, 255, 255), RGBA(70, 200, 110, 255)};
-  const float sy_ = follow(key_of(2, 0, 0), wm_sel > 0), chosen = on_off(key_of(2, 0, 1), wm_sel >= 0); // (the chosen one's place, going from one to the other)
-  SOFT(sy_ != (wm_sel > 0));
+  static const char *const IC[WM_N] = {"sec_wifi", "convert", "pulse"};
+  static const char *const T1[WM_N] = {"Transfer over Wi-Fi", "Another Vita", "Wi-Fi check"};
+  const char *t2[WM_N] = {"An address to open on a phone or PC", wm_online ? "Send or receive, by Wi-Fi or without it" : "Send or receive, without any Wi-Fi", wm_online ? "Live speed, load times, Wi-Fi Turbo" : "Offline just now: what's known of it"};
+  unsigned cols[WM_N] = {RGBA(80, 160, 255, 255), RGBA(176, 110, 240, 255), RGBA(70, 200, 110, 255)};
+  const float sel = wm_sel < 0 ? 0 : wm_sel, sy_ = follow(key_of(2, 0, 0), sel), chosen = on_off(key_of(2, 0, 1), wm_sel >= 0); // (the chosen one's place, going from one to the other)
+  SOFT(sy_ != sel);
   if (chosen > 0.01f) rrect_round(bx + 8, by + 8 + sy_ * WM_RH, w - 16, WM_RH - 4, 16, with_alpha(mix_col(SURF2, ACC, 0.25f), (int)(255 * cv_01(chosen))));
-  for (int j = 0; j < 2; j++) {
+  for (int j = 0; j < WM_N; j++) {
     const float e2 = cv_out3(run(wm_at + 2 + j * 4, 18)), ry = by + 8 + j * WM_RH, ra = a;
     GROUP(0, (1 - e2) * -10, 1, 0, 0, e2); // (one after the other)
     float mid = ry + (WM_RH / 2.0f - 2) * sc;

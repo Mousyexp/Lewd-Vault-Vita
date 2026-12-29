@@ -23,7 +23,7 @@
 
 #define WF_PORT 8080
 #define WF_TMP DATA "/incoming.part"
-enum { WF_ALL, WF_KEY }; // (what it's there for: the transfer; Google Drive's key)
+enum { WF_ALL, WF_KEY, WF_NEAR }; // (what it's there for: the transfer; Google Drive's key; another Vita that sends: screens/near.c)
 static int wf_for;
 static volatile int wf_run;
 static int wf_started;
@@ -43,6 +43,14 @@ static char wf_key[CV_N + 2][2048]; // (conversion keys pasted on the page, for 
 static char wf_code[8]; // (the pairing code shown while the screen is open)
 static volatile int wf_bad, wf_paired_n;
 static volatile int wf_key_set[CV_N + 2]; // (the last two: Debrid's, The Movie Database's)
+
+// (another Vita's files: asked, answered and counted in screens/near.c)
+static void near_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n);
+static int near_socket(int direct), near_direct(void);
+static void near_address(struct sockaddr_in *a, uint32_t ip, int direct);
+static int near_said(char *out, size_t cap);
+static uint8_t *near_thumb(const char *query, size_t *n);
+static void near_came(long long bytes, int how), near_code(char code[8]);
 
 static volatile int wf_drive_key; // (Drive's key has come and is kept: the drawing thread signs in with it)
 
@@ -343,7 +351,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
     pthread_mutex_lock(&vmx);
     for (int i = 0; i < vault.n && !have; i++) have = vault.hot[i].added == when && !strcmp(vault.items[i].added, m->added) && !strcmp(vault.items[i].name, m->orig[0] ? m->orig : name);
     pthread_mutex_unlock(&vmx);
-    if (have) { wf_drop_body(c, len - (long long)already_n); if (pieces) remove(part); wf_text(c, 200, "already there"); return; }
+    if (have) { wf_drop_body(c, len - (long long)already_n); if (pieces) remove(part); near_came(total, 0); wf_text(c, 200, "already there"); return; }
   }
   const char *tmp = pieces ? part : WF_TMP;
   if (at == 0) {
@@ -385,12 +393,15 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   uint8_t *thumb = NULL;
   size_t tn = 0;
   int w = 0, h = 0, tw = 0, th = 0;
-  if (!strcmp(kind, "image") && len < 48LL * 1024 * 1024) {
+  if (paired) { char wv[16]; wf_field(query, "w", wv, sizeof wv); w = atoi(wv); wf_field(query, "h", wv, sizeof wv); h = atoi(wv); if (w < 0 || h < 0 || w > 65535 || h > 65535) w = h = 0; }
+  if (wf_for == WF_NEAR && (thumb = near_thumb(query, &tn)) && !lv_image_size(thumb, tn, &tw, &th)) { free(thumb); thumb = NULL; tn = 0; tw = th = 0; } // (the other Vita's, as it has it)
+  if (thumb && w && h) {}
+  else if (!strcmp(kind, "image") && len < 48LL * 1024 * 1024) {
     size_t n = 0;
     uint8_t *b = lv_read_all(tmp, NULL, &n);
     if (b) {
       lv_image_size(b, n, &w, &h);
-      thumb = saved_thumb(b, n, &tn, &tw, &th);
+      if (!thumb) thumb = saved_thumb(b, n, &tn, &tw, &th);
       free(b);
     }
   }
@@ -422,6 +433,7 @@ static void wf_upload_locked(int c, const char *query, long long len, const char
   pthread_mutex_unlock(&wfmx);
   free(d.words);
   wf_got++;
+  near_came(total, 1);
   wf_text(c, 200, "ok");
 }
 
@@ -515,7 +527,7 @@ static int wf_serve_one(int c, char **at, size_t cap) {
   *path++ = 0;
   path[strcspn(path, " \r\n")] = 0;
   // (nothing came with it but its head: once it's answered, the next one may come. An upload says so itself)
-  const int stays = wf_conn[wf_place(c)].stays = stay && strstr(ua, "Mozilla");
+  const int stays = wf_conn[wf_place(c)].stays = stay && (strstr(ua, "Mozilla") || strstr(ua, "LewdVault-Near"));
   wf_keep(c, stays && len <= 0 && !body_n);
   // (a browser with the page open: what it is, for the screen; the desktop app's calls aren't a browser's)
   if (strstr(ua, "Mozilla") && strcmp(path, "/bye")) {
@@ -589,6 +601,7 @@ static void wf_drive(int c, const char *method, const char *path, long long len,
 }
 static void wf_answer(int c, const char *method, const char *path, long long len, const char *body, size_t body_n) {
   if (wf_for == WF_KEY) { wf_drive(c, method, path, len, body, body_n); return; }
+  if (wf_for == WF_NEAR) { near_answer(c, method, path, len, body, body_n); return; }
 #ifdef LV_TESTKIT
   // (the test kit's reports: a list, and each one to download; only names in the reports folder)
   if (!strcmp(method, "GET") && (!strcmp(path, "/reports") || !strcmp(path, "/reports/"))) {
@@ -727,7 +740,8 @@ static void *wf_worker(void *arg) {
 static void *wf_main(void *arg) {
   pin_to_core(2); // (off the drawing thread's core)
   (void)arg;
-  int s = socket(AF_INET, SOCK_STREAM, 0);
+  const int direct = wf_for == WF_NEAR && near_direct(); // (from Vita to Vita, with no Wi-Fi between them)
+  int s = near_socket(direct);
   if (s < 0) { wf_words(wf_last, sizeof wf_last, "No network socket"); wf_run = 0; wf_ended = 1; return NULL; }
   int one = 1;
   setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
@@ -736,18 +750,31 @@ static void *wf_main(void *arg) {
   for (int k = 0, big[2] = {256 * 1024, 128 * 1024}; k < 2; k++) if (setsockopt(s, SOL_SOCKET, SO_RCVBUF, &big[k], sizeof big[k]) == 0) break;
   for (int k = 0, big[2] = {192 * 1024, 96 * 1024}; k < 2; k++) if (setsockopt(s, SOL_SOCKET, SO_SNDBUF, &big[k], sizeof big[k]) == 0) break;
   struct sockaddr_in a;
-  memset(&a, 0, sizeof a);
-  a.sin_family = AF_INET;
-  a.sin_port = htons(WF_PORT);
-  a.sin_addr.s_addr = htonl(INADDR_ANY);
+  near_address(&a, htonl(INADDR_ANY), direct);
   if (bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) {
     { char m[40]; snprintf(m, sizeof m, "Port %d is taken", WF_PORT); wf_words(wf_last, sizeof wf_last, m); }
     close(s);
     wf_run = 0; wf_ended = 1;
     return NULL;
   }
+  // (what was begun by some other device and never carried on: gone after a week)
+  SceUID dir = sceIoDopen(DATA);
+  if (dir >= 0) {
+    SceIoDirent e;
+    char p[320];
+    memset(&e, 0, sizeof e);
+    while (sceIoDread(dir, &e) > 0) {
+      const size_t l = strlen(e.d_name);
+      struct stat st;
+      if (strncmp(e.d_name, "incoming-", 9) || l < 6 || strcmp(e.d_name + l - 5, ".part")) continue;
+      snprintf(p, sizeof p, DATA "/%.255s", e.d_name);
+      if (stat(p, &st) == 0 && time(NULL) - st.st_mtime > 7 * 86400) remove(p);
+    }
+    sceIoDclose(dir);
+  }
   // (found by the desktop app: it asks the network "LVVITA?" on UDP 8081, the Vita answers with its port)
-  int u = wf_for == WF_ALL ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
+  // (and by another Vita, that asks "LVNEAR?")
+  int u = wf_for == WF_ALL || (wf_for == WF_NEAR && !direct) ? socket(AF_INET, SOCK_DGRAM, 0) : -1;
   if (u >= 0) {
     struct sockaddr_in ua;
     memset(&ua, 0, sizeof ua);
@@ -767,9 +794,9 @@ static void *wf_main(void *arg) {
       struct sockaddr_in who;
       socklen_t wl = sizeof who;
       int qn = (int)recvfrom(u, q, sizeof q - 1, 0, (struct sockaddr *)&who, &wl);
-      if (qn >= 7 && !memcmp(q, "LVVITA?", 7)) {
+      if (qn >= 7 && !memcmp(q, wf_for == WF_NEAR ? "LVNEAR?" : "LVVITA?", 7)) {
         char a2[64];
-        int an = snprintf(a2, sizeof a2, "LVVITA %d %d", WF_PORT, loaded_vault ? vault.n : 0);
+        int an = wf_for == WF_NEAR ? near_said(a2, sizeof a2) : snprintf(a2, sizeof a2, "LVVITA %d %d", WF_PORT, loaded_vault ? vault.n : 0);
         sendto(u, a2, (size_t)an, 0, (struct sockaddr *)&who, wl);
       }
       if (!FD_ISSET(s, &rs)) continue;
@@ -816,7 +843,7 @@ static void wf_start(int what) {
   if (wf_started) { pthread_join(wf_thread, NULL); wf_started = 0; }
   wf_for = what;
   wf_drive_key = 0;
-  if (what == WF_ALL) undo_commit(); // (a delete held for its Undo: made now. The PC would see the items gone, not told they're deleted, and send them again)
+  if (what != WF_KEY) undo_commit(); // (a delete held for its Undo: made now. The PC would see the items gone, not told they're deleted, and send them again)
   lv_net_base(); // (the rest on the worker that fetches)
   SceNetCtlInfo info;
   memset(&info, 0, sizeof info);
@@ -828,6 +855,7 @@ static void wf_start(int what) {
   lv_random(rnd, sizeof rnd);
   char code[sizeof wf_code];
   snprintf(code, sizeof code, "%06u", (unsigned)(((uint32_t)rnd[0] << 24 | (uint32_t)rnd[1] << 16 | (uint32_t)rnd[2] << 8 | rnd[3]) % 1000000u));
+  if (what == WF_NEAR) near_code(code); // (the same one after a sleep: the other goes on where it was)
   wf_words(wf_code, sizeof wf_code, code);
   wf_bad = wf_paired_n = 0;
   wf_peer_at = 0;
@@ -876,7 +904,7 @@ static void wf_take(void) {
   int before = vault.n;
   for (int k = 0; k < n; k++) {
     WfDone *d = &got[k];
-    if (d->reads == index_reads && loaded_vault) { vault_join(&d->nw, &d->added); sfx(SFX_SAVED); }
+    if (d->reads == index_reads && loaded_vault) { vault_join(&d->nw, &d->added); if (wf_for != WF_NEAR) sfx(SFX_SAVED); }
     free(d->words);
   }
   if (vlock) pthread_mutex_unlock(&vmx);

@@ -1560,9 +1560,9 @@ static void batch_put(const char *col, const char *to, const char *done) {
 }
 // what to do with the ones chosen
 static void draw_batch_sheet(void) {
-  enum { B_STARS, B_LEVEL, B_CAT, B_TAG, B_HEART, B_COLL, B_SHOW, B_ALL, B_DELETE, B_N };
+  enum { B_STARS, B_LEVEL, B_CAT, B_TAG, B_HEART, B_COLL, B_SHOW, B_SEND, B_ALL, B_DELETE, B_N };
   static int stars_v = 2, level_v = 5, cat_v = 0;
-  int w = 440, x = W / 2 - w / 2, y = 70, rh = 44;
+  int w = 440, x = W / 2 - w / 2, y = 22, rh = 44;
   WINDOW(100 + LS_BATCH, GO_BACK, x, y, w, B_N * rh + 60);
   sheet_frame(x, y, w, B_N * rh + 60);
   char t[80];
@@ -1579,6 +1579,7 @@ static void draw_batch_sheet(void) {
       case B_HEART: sheet_row(k, x, ry, w, rh, "Give them a heart", ""); break;
       case B_COLL: sheet_row(k, x, ry, w, rh, "Put them in a collection…", ""); break;
       case B_SHOW: sheet_row(k, x, ry, w, rh, "A slideshow of them", ""); break;
+      case B_SEND: sheet_row(k, x, ry, w, rh, "Send them to another Vita\u2026", ""); break;
       case B_ALL: sheet_row(k, x, ry, w, rh, npicked < nshown ? "Choose all shown" : "Choose none", ""); break;
       case B_DELETE: sheet_row(k, x, ry, w, rh, "Delete them", ""); break;
     }
@@ -1606,6 +1607,7 @@ static void draw_batch_sheet(void) {
       sfx(SFX_DONE);
       char m[48]; snprintf(m, sizeof m, "%d hearts given", n); say(m);
     }
+    else if (lsheet_sel == B_SEND) { if (npicked) { lsheet = LS_NONE; nr_open(0); in.pressed = 0; return; } else sfx_nope(); }
     else if (lsheet_sel == B_ALL) {
       int all = npicked < nshown;
       picks_clear();
