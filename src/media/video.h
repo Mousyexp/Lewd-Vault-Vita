@@ -113,7 +113,7 @@ void lv_video_seek(LvVideo *v, int64_t ms);
 // go, to go there exactly and play on. 0: this player can't (seek now and then instead).
 int lv_video_scrub(LvVideo *v, int64_t ms);
 void lv_video_set_volume(LvVideo *v, int vol);
-// 100 (normal), 200 or 400: faster, without sound; as fast as that where its pictures can be decoded in time, and else as
+// 100 (normal), 200 or 400: faster; twice with its sound at its own pitch (stretch.h), four times without; as fast as that where its pictures can be decoded in time, and else as
 // fast as they can, always smoothly (lv_video_rate: what it really goes at just now, percent)
 void lv_video_set_speed(LvVideo *v, int pct);
 int lv_video_speed(const LvVideo *v);

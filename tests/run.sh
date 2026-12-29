@@ -72,6 +72,8 @@ build aside -D_GNU_SOURCE -lpthread && "$out-aside"
 build bigs -D_GNU_SOURCE -lpthread && "$out-bigs"
 # (a picture made as small as it's drawn, as it comes from the decoder)
 build less && "$out-less"
+# (sound at twice the speed: its pitch kept, no clicks)
+build stretch && "$out-stretch"
 # The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, heads_test.c, against a
 # site that breaks off, is busy or expires: tests/net/stand_in.py): tests/player/vita.h stands in for the
 # Vita's own headers. They need FFmpeg and its libraries, or libcurl and python3 (skipped, and said,

@@ -465,7 +465,7 @@ static void vc_ours_due(LvVideo *v) { // (it's here: as fast as was asked for)
 static void vc_faster(LvVideo *v) { // (up)
   const int sp = lv_video_speed(v) == 100 ? 200 : lv_video_speed(v) == 200 ? 400 : 100;
   sfx(SFX_TOGGLE);
-  if (vc_speed_to(v, sp)) say(sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+  if (vc_speed_to(v, sp)) say(sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7" : "4\u00d7 (no sound)");
   else say("The system player has one speed. Settings, Video player: Smooth");
 }
 // Held on the right half, its controls away: twice as fast for as long as the finger's there. (may: nothing else is going on

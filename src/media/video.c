@@ -40,6 +40,7 @@
 #include "ready.h"
 #include "small.h"
 #include "spare.h"
+#include "stretch.h"
 #include "vmem.h"
 #include "../core/card.h"
 #include "../core/lvcrypt.h"
@@ -105,6 +106,8 @@ void lv_log_line(const char *b, int n);
 #define DECODERS 3 // (pictures decoded at a time in software, each on a thread of its own)
 #define VQ_N 600   // (the pictures' packets read ahead of the decoder, at most: twenty seconds at 30 a second)
 #define VQ_BYTES (6u << 20) // (...and this much of them)
+#define SQ_N 1200
+#define SQ_BYTES (2u << 20) // (and the sound's, while it plays faster: as long)
 #define SEEK_UNSEEN_US 500000 // (a seek's pictures before the place asked for are shown once it has taken this long)
 
 // the clock held still (hold)
@@ -146,7 +149,7 @@ struct LvVideo {
   volatile int volume;
   volatile int run;
   volatile int paused;
-  volatile int speed; // percent: 100, 200, 400 (faster plays without sound)
+  volatile int speed; // percent: 100, 200, 400 (four times as fast plays without sound)
   LvRate rate;        // (what it really goes at: faster only as far as its pictures come that fast (pace.h). Ours only)
   int w, h;
   volatile uint64_t duration;
@@ -200,6 +203,10 @@ struct LvVideo {
   int ring_cap, ring_r, ring_n;
   int64_t ring_end;     // (the time the next sound put there is for, in samples: sound is placed by its own time, sw_sound)
   int snd_slack;        // (how far its times may be off before that's done, in samples)
+  // (faster than usual the reader's far ahead, for the pictures: their sound's kept as it was read, and decoded as the ring has room)
+  AVPacket *aq[SQ_N]; int64_t aq_round[SQ_N]; char aq_new[SQ_N]; // (with each: loop_at as it was read; the first after a jump in the file)
+  int aq_r, aq_n, aq_tight; size_t aq_bytes;
+  LvStretch fast;       // (what's heard then)
   int mute;             // (it ran out with pictures still to come: the clock goes on in silence, sw_sound_over)
   volatile int dry;     // (it ran out and more is coming: the clock waits)
   // the clock
@@ -906,14 +913,19 @@ static int pics_sure(LvVideo *v) {
 
 // ---- the sound ----
 // (the reader's wanted elsewhere: a seek; the sound from where the pictures are; the end. Under v->mx)
+static void aq_drop(LvVideo *v) { // (under v->mx)
+  for (; v->aq_n > 0; v->aq_n--) { av_packet_free(&v->aq[v->aq_r]); v->aq_r = (v->aq_r + 1) % SQ_N; }
+  v->aq_bytes = 0;
+}
 static int sw_called(const LvVideo *v) { return v->seek_to >= 0 || v->snd_back == 1 || v->cut; }
 // (s NULL: silence)
 static void ring_put(LvVideo *v, const int16_t *s, int frames) {
   pthread_mutex_lock(&v->mx);
   if (s) v->mute = 0;
   while (frames > 0) {
-    while (v->ring_n == v->ring_cap && v->run && v->speed == 100 && !sw_called(v)) pthread_cond_wait(&v->cv, &v->mx);
-    if (!v->run || v->speed != 100 || sw_called(v)) break;
+    // (twice as fast it's the clock that makes room, and that stands still while it waits for pictures: never waited for then)
+    while (v->ring_n == v->ring_cap && v->run && (v->speed == 100 || (v->speed == 200 && !v->hold)) && !sw_called(v)) pthread_cond_wait(&v->cv, &v->mx);
+    if (!v->run || v->speed > 200 || sw_called(v) || v->ring_n == v->ring_cap) break;
     // (copied in at most two pieces, where the ring wraps round. One sample at a time, each with a
     //  division (the Vita's CPU has no divide instruction: a call each), held the lock the sound thread
     //  waits on many times longer)
@@ -940,7 +952,8 @@ static int snd_setup(LvVideo *v, const AVChannelLayout *in, int fmt, int rate) {
 // exactly there: it lands on the pictures' key frame, up to seconds before the place asked for, and the
 // sound from there on, played at once, ran behind the picture by as much. Later on, a hole in the
 // track is filled with silence: closed up, all the sound after it came that much too early.
-static void sw_sound(LvVideo *v, const AVPacket *pkt, AVFrame *af, int16_t *pcm, int *tight) {
+// (round: how far on this round of a loop is, as the packet was read)
+static void sw_sound(LvVideo *v, const AVPacket *pkt, int64_t round, AVFrame *af, int16_t *pcm, int *tight) {
   if (avcodec_send_packet(v->actx, pkt) != 0) return;
   while (avcodec_receive_frame(v->actx, af) == 0) {
     // (its rate or channels not what the file said: HE-AAC only shows its own in its first frame. Taken
@@ -955,8 +968,9 @@ static void sw_sound(LvVideo *v, const AVPacket *pkt, AVFrame *af, int16_t *pcm,
     const int16_t *s = pcm;
     int64_t bt = af->best_effort_timestamp != AV_NOPTS_VALUE ? af->best_effort_timestamp : af->pts;
     if (bt != AV_NOPTS_VALUE) {
-      int64_t at = av_rescale_q(bt, v->fmt->streams[v->as]->time_base, sample) + (v->loop_at - v->t0) * v->per_s / 1000;
+      int64_t at = av_rescale_q(bt, v->fmt->streams[v->as]->time_base, sample) + (round - v->t0) * v->per_s / 1000;
       pthread_mutex_lock(&v->mx);
+      if (!v->ring_n && v->speed != 100) v->ring_end = at; // (nothing's here: it begins there)
       int64_t gap = at - v->ring_end;
       pthread_mutex_unlock(&v->mx);
       int slack = *tight ? 240 : v->snd_slack;
@@ -969,11 +983,62 @@ static void sw_sound(LvVideo *v, const AVPacket *pkt, AVFrame *af, int16_t *pcm,
     ring_put(v, s, n);
   }
 }
+// The sound of what's read while it's fast: kept, and decoded as there's room
+static int aq_due(const LvVideo *v) { return v->aq_n && v->speed <= 200 && v->ring_cap - v->ring_n >= 16 * GRAIN; }
+static int aq_full(const LvVideo *v) { return v->aq_n >= SQ_N || v->aq_bytes >= SQ_BYTES; }
+static void aq_feed(LvVideo *v, AVFrame *af, int16_t *pcm) {
+  for (;;) {
+    AVPacket *p = NULL; int64_t round = 0;
+    pthread_mutex_lock(&v->mx);
+    if (v->run && aq_due(v) && !sw_called(v)) {
+      p = v->aq[v->aq_r]; round = v->aq_round[v->aq_r]; v->aq_tight = v->aq_new[v->aq_r];
+      v->aq[v->aq_r] = NULL; v->aq_r = (v->aq_r + 1) % SQ_N; v->aq_n--; v->aq_bytes -= (size_t)p->size;
+    }
+    pthread_mutex_unlock(&v->mx);
+    if (!p) return;
+    if (v->aq_tight) avcodec_flush_buffers(v->actx);
+    sw_sound(v, p, round, af, pcm, &v->aq_tight);
+    av_packet_free(&p);
+  }
+}
+// (no room for it: it waits, as the pictures do, for as long as there are some to show; else it's left out)
+static void aq_put(LvVideo *v, AVPacket *pkt, int *tight, AVFrame *af, int16_t *pcm) {
+  AVPacket *c = av_packet_alloc();
+  if (c) av_packet_move_ref(c, pkt);
+  pthread_mutex_lock(&v->mx);
+  while (aq_full(v) && v->vq_n > 12 && v->run && !sw_called(v)) {
+    if (aq_due(v)) { pthread_mutex_unlock(&v->mx); aq_feed(v, af, pcm); pthread_mutex_lock(&v->mx); continue; }
+    pthread_cond_wait(&v->vcv, &v->mx);
+  }
+  if (c && !aq_full(v)) {
+    const int k = (v->aq_r + v->aq_n++) % SQ_N;
+    v->aq[k] = c; v->aq_round[k] = v->loop_at; v->aq_new[k] = (char)*tight; v->aq_bytes += (size_t)c->size;
+    *tight = 0; c = NULL;
+  }
+  pthread_mutex_unlock(&v->mx);
+  av_packet_free(&c);
+}
+// Twice as fast (or on the way back from there): the sound of what's shown now, at its own pitch (stretch.h). 1: a block of
+// it is in out. Under v->mx
+static int sw_fast_sound(LvVideo *v, int16_t *out) {
+  // (a piece goes at the usual speed while the video goes twice as far: as much ahead of it at first as it's behind at the end)
+  const int64_t want = sw_clock_us(v, now_us()) * v->per_s / 1000000 + (int64_t)(LV_ST_PIECE / 2 * (v->rate.now - 100) / 100), old = want - LV_ST_LOOK - LV_ST_PIECE - (v->ring_end - v->ring_n);
+  if (old > 0 && v->ring_n) { // (what's gone by)
+    const int n = old < v->ring_n ? (int)old : v->ring_n;
+    v->ring_r = (v->ring_r + n) % v->ring_cap;
+    v->ring_n -= n;
+    pthread_cond_broadcast(&v->cv);
+    if (v->aq_n) pthread_cond_broadcast(&v->vcv);
+  }
+  const LvSound in = {v->ring, v->ring_cap, v->ring_r, v->ring_n, v->ring_end - v->ring_n};
+  return out && lv_stretch_block(&v->fast, &in, want, out);
+}
 // (the sound has run out and none is coming before more pictures are shown: its track is shorter, or
 //  has a long hole, or the file keeps it far behind them. The clock goes on in silence then. It waited
 //  for sound that only came once those pictures had been shown: the picture froze, for good)
 static int sw_sound_over(LvVideo *v) {
   int left = v->vq_n || v->pic_qn || v->vbusy;
+  if (v->aq_n) return 0; // (there's more of it here, about to be decoded)
   if (v->eof) return v->ring_n || left;
   if (!v->mute && vq_full(v) && v->pic_qn && v->pic_ms[v->pic_q[0]] > sw_clock(v)) v->mute = 1;
   return v->mute && left;
@@ -1171,16 +1236,22 @@ static void *sw_sound_main(void *arg) {
   if (port >= 0) { int lr[2] = {SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB}; sceAudioOutSetVolume(port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, lr); }
   while (v->run) {
     int16_t *blk = mem ? mem + cur * GRAIN * 2 : NULL;
-    int real = 0, n = 0;
+    int real = 0, n = 0, fast = 0;
     unsigned gen;
     pthread_mutex_lock(&v->mx);
     sw_hold_check(v);
+    if (v->hold && v->speed == 200) pthread_cond_broadcast(&v->cv); // (ring_put waits no longer)
     if (v->snd_back == 2 && !v->paused && !v->hold) sw_sound_joins(v);
     if (!v->paused && !v->hold && by_sound(v)) {
       real = v->ring_n >= GRAIN || sw_sound_over(v);
       if (!real && !v->dry && v->played) v->st_under++; // (the sound ran dry while playing: a gap heard)
       v->dry = !real;
-    } else v->dry = 0;
+    } else {
+      v->dry = 0;
+      if (!v->paused && !v->hold && v->as >= 0 && v->speed <= 200 && v->snd_back != 1 && v->seek_to < 0) fast = sw_fast_sound(v, blk);
+      if (fast) n = GRAIN;
+    }
+    if (real) lv_stretch_over(&v->fast, blk);
     gen = v->clock_gen;
     if (real) {
       // (one copy: the ring holds whole blocks (sw_open), so a block seldom wraps; two when it does)
@@ -1214,7 +1285,7 @@ static void *sw_sound_main(void *arg) {
       if (!heard) memset(blk, 0, (size_t)n * 4);
       else if (v->volume != SCE_AUDIO_VOLUME_0DB) gain_into(blk, blk, n * 2, v->volume);
       // (where it stops or starts (a pause, a seek, a wait), faded from one to the other over 5 ms: no pops)
-      if (heard != was || (heard && real && gen != was_gen))
+      if (heard != was || (heard && (real || fast) && gen != was_gen))
         for (int k = 0; k < 256; k++) for (int c = 0; c < 2; c++) blk[k * 2 + c] = (int16_t)((blk[k * 2 + c] * k + last[c] * (256 - k)) / 256);
       last[0] = blk[GRAIN * 2 - 2]; last[1] = blk[GRAIN * 2 - 1];
       was = heard; was_gen = gen;
@@ -1353,6 +1424,7 @@ static int sw_seek_now(LvVideo *v) {
   if (ok && v->actx) avcodec_flush_buffers(v->actx);
   pthread_mutex_lock(&v->mx);
   if (ok) {
+    aq_drop(v); lv_stretch_new(&v->fast);
     v->ring_n = 0;
     v->ring_r = 0;
     v->ring_end = to * v->per_s / 1000;
@@ -1406,6 +1478,7 @@ static int sw_sound_from(LvVideo *v) {
     if (ok) {
       v->skip_round = v->vq_round; v->skip_pos = v->vq_pos;
       v->loop_at = round;
+      aq_drop(v);
       v->ring_n = v->ring_r = 0;
       v->ring_end = to * v->per_s / 1000;
       v->mute = 0;
@@ -2336,6 +2409,15 @@ static void *sw_read_main(void *arg) {
   while (v->run && pkt && af && pcm) {
     if (v->seek_to >= 0 && !first) { if (sw_seek_now(v)) { tight = 1; end = 0; } continue; }
     if (v->snd_back == 1) { if (sw_sound_from(v)) tight = 1; continue; }
+    if (v->aq_n) {
+      aq_feed(v, af, pcm);
+      // (at the usual speed again, with sound kept from before: that first, so it's read no further ahead than ever. Unless the pictures want more)
+      pthread_mutex_lock(&v->mx);
+      while (v->aq_n && !aq_due(v) && v->speed == 100 && v->vq_n > 12 && v->run && !v->hold && !sw_called(v)) pthread_cond_wait(&v->cv, &v->mx);
+      const int more = aq_due(v) && v->speed == 100;
+      pthread_mutex_unlock(&v->mx);
+      if (more) continue;
+    }
     const int cut = v->cut; // (it goes round no more: this is the end)
     int r = cut ? AVERROR_EOF : av_read_frame(v->fmt, pkt);
     int mine = r >= 0 && (pkt->stream_index == v->vs || (pkt->stream_index == v->as && v->actx));
@@ -2362,7 +2444,7 @@ static void *sw_read_main(void *arg) {
         // (looping: from the start again at once, while its end still plays, the times going on from
         //  there. Sought back once it had all played, it stood still for a moment every round)
         if (v->grow && v->grow->at ? seek_file(v, 0) : av_seek_frame(v->fmt, -1, v->t0 * 1000, AVSEEK_FLAG_BACKWARD) >= 0) {
-          if (v->actx) avcodec_flush_buffers(v->actx);
+          if (v->actx && !v->aq_n) avcodec_flush_buffers(v->actx); // (else once what's kept of this round is decoded)
           pthread_mutex_lock(&v->mx);
           if (!v->loop_len) v->loop_len = end;
           v->loop_at += v->loop_len;
@@ -2379,7 +2461,10 @@ static void *sw_read_main(void *arg) {
       }
       v->eof = 1;
       pthread_cond_broadcast(&v->vcv);
-      while (v->run && !sw_called(v)) pthread_cond_wait(&v->cv, &v->mx); // (at the end: until a seek, or the sound's wanted again)
+      while (v->run && !sw_called(v)) { // (at the end: until a seek, or the sound's wanted again)
+        if (aq_due(v)) { pthread_mutex_unlock(&v->mx); aq_feed(v, af, pcm); pthread_mutex_lock(&v->mx); continue; }
+        pthread_cond_wait(&v->cv, &v->mx);
+      }
       pthread_mutex_unlock(&v->mx);
       continue;
     }
@@ -2393,7 +2478,8 @@ static void *sw_read_main(void *arg) {
       pthread_mutex_unlock(&v->mx);
     }
     if (pkt->stream_index == v->as) {
-      if (v->speed == 100) sw_sound(v, pkt, af, pcm, &tight);
+      if (v->speed == 200 || (v->speed == 100 && v->aq_n)) aq_put(v, pkt, &tight, af, pcm);
+      else if (v->speed == 100) sw_sound(v, pkt, v->loop_at, af, pcm, &tight);
       av_packet_unref(pkt);
       continue;
     }
@@ -2415,7 +2501,10 @@ static void *sw_read_main(void *arg) {
     if (!c) { av_packet_unref(pkt); continue; }
     av_packet_move_ref(c, pkt);
     pthread_mutex_lock(&v->mx);
-    while (vq_full(v) && v->run && !sw_called(v)) pthread_cond_wait(&v->vcv, &v->mx);
+    while (vq_full(v) && v->run && !sw_called(v)) {
+      if (aq_due(v)) { pthread_mutex_unlock(&v->mx); aq_feed(v, af, pcm); pthread_mutex_lock(&v->mx); continue; }
+      pthread_cond_wait(&v->vcv, &v->mx);
+    }
     if (v->run && !sw_called(v)) { v->vq_round = v->loop_at; v->vq_pos = pos; v->vq[(v->vq_r + v->vq_n) % VQ_N] = c; v->vq_n++; v->vq_bytes += (size_t)c->size; v->vq_dts = c->dts != AV_NOPTS_VALUE ? c->dts : INT64_MAX; c = NULL; pthread_cond_broadcast(&v->vcv); }
     pthread_mutex_unlock(&v->mx);
     if (c) av_packet_free(&c);
@@ -2603,7 +2692,7 @@ static int sw_close(LvVideo *v, int ms) {
   if (ended_by(&v->vdec_done, &v->vdec_started, v->vdec_thread, by)) { if (decoded) tell(v); pics_close(v); }
   int snd = ended_by(&v->snd_done, &v->snd_started, v->snd_thread, by), dec = ended_by(&v->dec_done, &v->dec_started, v->dec_thread, by);
   if (!snd || !dec || v->vdec_started) { LOG("video: closed but for its%s%s%s\n", v->vdec_started ? " pictures" : "", snd ? "" : " sound", dec ? "" : " reader"); return 0; }
-  vq_drop(v, v->vq_n);
+  vq_drop(v, v->vq_n); aq_drop(v);
   if (v->actx) avcodec_free_context(&v->actx);
   if (v->swr) swr_free(&v->swr);
   file_close(v);
@@ -2702,7 +2791,7 @@ static vita2d_texture *sw_frame(LvVideo *v) {
   // (a seek empties the queue, and the GPU may still be drawing the one out of it that was on the last screen)
   if (v->pic_also[2] != also || v->pic_also[1] != also || v->pic_also[0] != also) pthread_cond_broadcast(&v->vcv);
   v->pic_also[2] = v->pic_also[1]; v->pic_also[1] = v->pic_also[0]; v->pic_also[0] = also;
-  if (v->eof && !v->loop && v->seek_to < 0 && !v->vq_n && !v->pic_qn && !v->vbusy && !avc_last(v) && !(v->ring_n && by_sound(v))) v->ended = 1;
+  if (v->eof && !v->loop && v->seek_to < 0 && !v->vq_n && !v->pic_qn && !v->vbusy && !avc_last(v) && !((v->ring_n || v->aq_n) && by_sound(v))) v->ended = 1;
   pthread_mutex_unlock(&v->mx);
   if (v->has_frame) yuv_as(v->hd, v->full);
   return v->has_frame ? v->rgb : NULL;
@@ -3281,12 +3370,14 @@ int lv_video_rate(const LvVideo *v) { return !v ? 100 : v->sw ? (int)(v->rate.no
 void lv_video_set_speed(LvVideo *v, int pct) {
   if (!v || pct == v->speed || (pct != 100 && pct != 200 && pct != 400)) return;
   if (!v->sw) return; // (faster, the system's player shows its key frames alone, one or two a second: not worth having)
-  // the clock goes on from where it is, now at the new pace (on the wall clock while it's fast: the
-  // sound stops, as the system player's does)
+  // the clock goes on from where it is, now at the new pace (on the wall clock while it's fast. Twice as fast the
+  // sound goes after it, sw_fast_sound; four times as fast there's none)
   pthread_mutex_lock(&v->mx);
   int64_t t = sw_clock_us(v, now_us());
-  v->ring_n = 0;
-  v->ring_r = 0;
+  const int64_t at = t * v->per_s / 1000000;
+  // (there's some of it here for what's shown: it goes on with that, and none has to be read again)
+  const int here = v->speed == 200 && pct == 100 && v->ring_n && v->ring_end - v->ring_n <= at + 2400 && v->ring_end - at > 200 * 48;
+  if (pct == 400 || v->speed == 400) { aq_drop(v); v->ring_n = v->ring_r = 0; lv_stretch_new(&v->fast); }
   v->played = 0;
   v->played_at = 0;
   v->mute = v->dry = 0;
@@ -3300,7 +3391,8 @@ void lv_video_set_speed(LvVideo *v, int pct) {
   //  (sw_sound_from): while it was fast it ran ahead for the pictures, up to twenty seconds, and left the sound out. It
   //  sought to there, before: everything decoded was thrown away, and it stood still until it was back)
   if (pct == 100 && v->as >= 0 && v->seek_to < 0) {
-    if (v->pos_stale || v->vq_pos < 0) sw_ask(v, v->pos_stale ? v->seek_target : v->pos_ms > 0 ? v->pos_ms : 0, 0);
+    if (here && !v->pos_stale) v->snd_back = 2;
+    else if (v->pos_stale || v->vq_pos < 0) sw_ask(v, v->pos_stale ? v->seek_target : v->pos_ms > 0 ? v->pos_ms : 0, 0);
     else v->snd_back = 1;
   }
   pthread_cond_broadcast(&v->cv);

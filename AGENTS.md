@@ -33,7 +33,7 @@ so order matters there.
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
   (`tests/buffer_test.c`), videos that come in pieces (`tests/hls_test.c`, `tests/remux_test.c`), how a video's pictures are made
-  smaller (`tests/less_test.c`), moving WebPs (`tests/webpanim_test.c`), the video player on a made-up Vita
+  smaller (`tests/less_test.c`), sound at twice the speed (`tests/stretch_test.c`), moving WebPs (`tests/webpanim_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
   (`tests/fold_test.c`), the downloads, and the first bytes for the Browser's cards, against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the two

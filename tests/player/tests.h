@@ -514,6 +514,51 @@ static void t_speed(void) {
   }
 }
 
+// (twice as fast its sound's there too: hardly a block without, where the pictures are, and again and again; round and round;
+//  after a skip; and back at the usual speed it goes on from there)
+static void t_fast_sound(void) {
+  static const struct { const char *name; int round, usual; } m[] = {{"a.mov", 0, 1}, {"vp9.mkv", 0, 1}, {"longgop.mov", 0, 1}, {"clip.mov", 1, 1}, {"a.mov", 0, 0}, {"vp9.mkv", 1, 1}};
+  for (int k = 0; k < (int)(sizeof m / sizeof *m); k++) {
+    if (!open_it(m[k].name, 30, m[k].round)) return;
+    if (m[k].usual) play(0.7);
+    for (int part = 0; part < 2; part++) {
+      lv_video_set_speed(V, 200);
+      play(0.5);
+      const int a = nshot, h = nheard;
+      play(m[k].round ? 14 : 1.6); // (round and round, for longer than it's read ahead)
+      int none = 0, with = 0, near_ = 0; double worst = 0;
+      for (int q = h; q < nheard - 1; q++) none += heard[q].media == -1;
+      for (int q = a; q < nshot; q++) {
+        const double at = heard_ms(shot[q].at);
+        if (at < 0 || shot[q].num < 0) continue;
+        double off = pic_ms(shot[q].num) - at;
+        if (m[k].round) { const double len = strcmp(m[k].name, "clip.mov") ? 12000 : 2000; off = fmod(off + 10 * len + len / 2, len) - len / 2; }
+        with++; near_ += off > -40 && off < 100;
+        if (fabs(off - 30) > fabs(worst)) worst = off - 30;
+      }
+      if (getenv("LV_SHOW")) printf("%s, %d: %d of %d blocks silent; %d of %d pictures near their sound, %.0f ms at worst\n", m[k].name, part, none, nheard - h, near_, with, worst);
+      CHECK(none <= (nheard - h) / 25 + 1, "%s twice as fast: %d of %d blocks silent", m[k].name, none, nheard - h);
+      CHECK(with > (nshot - a) / 2 && near_ > with * 8 / 10, "%s twice as fast: %d of %d pictures near their sound", m[k].name, near_, with);
+      lv_video_set_speed(V, 100);
+      const int b = nheard;
+      play(1.2);
+      none = 0;
+      for (int q = b; q < nheard - 1; q++) none += heard[q].media == -1;
+      CHECK(none <= (m[k].round ? 4 : 2), "%s at its usual speed again: %d of %d blocks silent", m[k].name, none, nheard - b);
+      if (!m[k].round) { in_sync(nshot - 30, nshot, m[k].name); smooth(nshot - 24, nshot, 2, m[k].name); }
+      if (!part) { lv_video_seek(V, 1500); play(0.6); }
+    }
+    // (stopped while it's fast: silence; and faster still, there's none)
+    lv_video_set_speed(V, 200); play(0.4); lv_video_pause(V, 1); play(0.2);
+    int q = nheard; play(0.4);
+    for (; q < nheard; q++) CHECK(heard[q].media == -1, "%s: heard while it's stopped", m[k].name);
+    lv_video_pause(V, 0); lv_video_set_speed(V, 400); play(0.2);
+    for (q = nheard, play(0.3); q < nheard; q++) CHECK(heard[q].media == -1, "%s: heard at four times the speed", m[k].name);
+    lv_video_set_speed(V, 100); play(1.5);
+    if (!m[k].round && !lv_video_ended(V)) in_sync(nshot - 20, nshot, m[k].name);
+    close_it();
+  }
+}
 // ---- dragging the bar ----
 static void t_scrub(void) {
   static const char *const names[] = {"a.mov", "vp9.mkv"};
@@ -2039,7 +2084,7 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"film", t_film}, {"index_last", t_index_last}, {"offset", t_offset}, {"rates", t_rates}, {"rate60", t_rate60},
   {"strips", t_strips}, {"tall", t_tall}, {"sys_round", t_sys_round},
   {"vp9", t_vp9}, {"mpeg4", t_mpeg4}, {"vp8_big", t_vp8_big}, {"vp8_tall", t_vp8_tall}, {"beeps", t_beeps}, {"mute", t_mute}, {"quiet", t_quiet},
-  {"dual", t_dual}, {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
+  {"dual", t_dual}, {"loop", t_loop}, {"loop_off", t_loop_off}, {"woke", t_woke}, {"fast_coming", t_fast_coming}, {"fast_sound", t_fast_sound}, {"loop_uneven", t_loop_uneven}, {"loop_soft", t_loop_soft},
   {"short_sound", t_short_sound}, {"long_sound", t_long_sound}, {"hole", t_hole}, {"late_sound", t_late_sound},
   {"seek", t_seek}, {"seek_long", t_seek_long}, {"seek_no_times", t_seek_no_times}, {"seek_vp9", t_seek_vp9}, {"seek_mpeg4", t_seek_mpeg4},
   {"seek_paused", t_seek_paused}, {"seek_soon", t_seek_soon}, {"pause", t_pause}, {"speed", t_speed}, {"scrub", t_scrub},
