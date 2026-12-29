@@ -162,7 +162,7 @@ static void es_put(int id) { // (once, at the end, if there's such a source)
 //  whole series in chapters, then a few with galleries)
 typedef struct { const char *name; int on, has; } First; // (has: how much of the catalogue it has, of 100, in December 2026: the episodes of 211 of its shows; of 120 of its comics, those that are there from beginning to end, and the part that's there of the others; 0: not known)
 static const First SHOWS_FIRST[] = { // (what adds the most to those before it for its time first)
-  {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"Hentai.yoga", 1, 38}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
+  {"Hentai Moon", 1, 43}, {"HentaiSea", 1, 38}, {"Hentai.yoga", 1, 48}, {"MioHentai", 1, 49}, {"Hentaigasm", 1, 22}, {"HentaiWorld", 1, 15}, {"Hentai Uncensored", 1, 13}, {"HentaiOcean", 1, 12}, {"HentaiPlay", 1, 39}, {"HentaiMama", 1, 45},
   {"HentaiBros", 1, 28}, {"HStream", 1, 29}, {"Hentaverse", 1, 16},
   {"AnimeSex", 1, 0}, {"HentaiCity", 0, 19}, {"HentaiPRN", 0, 17}, {"HentaiCloud", 0, 8}, {"Hanimu", 0, 0}, {"Debrid", 0, 75}}, // (AnimeSex answered with a page that checks the browser half the time. Hentai.yoga's, HentaiBros', HStream's and Hentaverse's: of 71 shows. Hanimu lists 71, the most of any without a key; but of ten episodes tried on 2026-12-29 none came further than its first seconds)
   COMICS_FIRST[] = {{"MangaDistrict", 1, 57}, {"Manga18fx", 1, 60}, {"Manhwa18", 1, 60}, {"MangaDex", 1, 36}, {"Hentai18", 1, 46}, {"Hentai20", 1, 49}, {"TOONTOP", 1, 43}, {"RawDEX", 1, 31}, {"Omega Scans", 1, 19}, {"ManhwaDen", 1, 10}, {"HentaiZap", 1, 15}, {"E-Hentai", 1, 8}, {"Multporn", 1, 1},

@@ -129,7 +129,7 @@ Commits since `main`, oldest first:
   - **xidol.net and ivworld.net: never.** Junior idols are real children;
   - no source of its own: moeview.app, booruview.com, pixiv.pictures, gel.nadeko.net (fronts for sites that are in), wholesomelist.com, the two sleazyfork scripts, fapservice.com; hdoujin.com has no search and is in Thai;
   - no answer: dojindb.net; behind an age page: adultcomic.dbsearch.net; the Zoho sheet can't be read by a program.
-- **New on 2026-12-29:** Hentai.yoga, third among the episodes' sources (34 of 71 shows; H.264, 720p, their index first, 287 MB in 7.4 s from here), and Hanimu, off (53 of 71 shows, but none of ten episodes got further than its first
+- **New on 2026-12-29:** Hentai.yoga, third among the episodes' sources (46 of 71 shows; H.264, 720p, their index first, 287 MB in 7.4 s from here. It answers about 40 requests a minute, then 429 for the rest of it: another source takes over), and Hanimu, off (53 of 71 shows, but none of ten episodes got further than its first
   seconds from here: most pieces its server has to fetch first never came. Ask the owner how it does on a home's Wi-Fi; if it's well, give it its share in `SHOWS_FIRST`, 71, and a place further up).
 - **Wide pictures of comics:** hentai18.net and hentaiera.com have covers only (350 across).
 - **Banners over the page:** 3 of 10 popular shows have a proper one, 8 of 10 popular comics. A section without one shows others that have it. The newest comics have none anywhere.

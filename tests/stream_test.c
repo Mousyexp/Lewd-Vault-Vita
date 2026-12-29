@@ -4,6 +4,8 @@
 #define NET_ONLY_HELP
 #include "net_test.c"
 #define CLOSING 600 // (less than the app waits)
+#define SILENT 30
+#define SILENT_FIRST 3
 #include "../src/media/stream.c"
 #include "../src/media/ahead.h"
 
@@ -728,6 +730,13 @@ static int pieces_right(void) { // (all of it is here, and it's what hls_test ma
   return ok;
 }
 static const char *hls_at(int k, const char *who, const char *name) { static char u[4][300]; static int n; char *s = u[n++ % 4]; snprintf(s, sizeof *u, "%s/hls/%d/%s/%s", base, k, who, name); return s; }
+static void *away(void *u) { // (the Wi-Fi goes, and is back 40 s later)
+  (void)u;
+  usleep(1000000); online = 0; extra += 2000000;
+  usleep(60000); extra += 40000000; // (the waits go faster here: no more than that, or it's gone for good)
+  online = 1; extra += 2000000;
+  return NULL;
+}
 static void s_pieces(void) {
   size_t n;
   uint8_t *b = file_all("hls_out.ts", &n);
@@ -750,6 +759,18 @@ static void s_pieces(void) {
   CHECK(get(want("a", hls_at(3, "c", "locked.m3u8"))) == 200 && pieces_right(), "a silent one: %s", err);
   const double took = real_ms() - t0;
   CHECK(took > 8000 && took < 60000, "a silent one: %.0f ms", took);
+  lv_stream_wipe();
+  // (every one of them comes slowly, longer than a silent one's waited for: that's no reason to give it up. And nothing comes at all)
+  CHECK(get(want("a", hls_at(0, "slow", "open.m3u8"))) == 200 && pieces_right(), "slow ones: %s", err);
+  lv_stream_wipe();
+  const double t1 = real_ms();
+  CHECK(get(want("a", hls_at(0, "dead", "open.m3u8"))) == -1 && strstr(err, "sends nothing") && real_ms() - t1 < 8000, "silent from the start: %s, %.0f ms", err, real_ms() - t1);
+  lv_stream_wipe();
+  // (longer without Wi-Fi than a silent one's waited for, the next one on its way)
+  pthread_t gone;
+  pthread_create(&gone, NULL, away, NULL);
+  CHECK(get(want("a", hls_at(1, "g", "open.m3u8"))) == 200 && pieces_right(), "the Wi-Fi gone for a while: %s", err);
+  pthread_join(gone, NULL);
   lv_stream_wipe();
   // (its address runs out part way: read from its page again, and gone on with; let go of, and gone on with)
   char page[300], u[300];

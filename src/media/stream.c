@@ -879,13 +879,17 @@ static int get_run(Get *t, LvHttp *h, volatile float *progress) {
 // A few places of it at a time, the one that's played next first, their pieces over four lines. One that's long in coming
 // (some sites have to look for it first, half a minute or more) gives its line to the others, and is asked for again
 // every few seconds meanwhile.
-enum { PARTS = 28, KEYS = 8, NEXT = 7, MOST_PART = 24 << 20, ASKS = 9, SILENT = 60, SILENT_FIRST = 25 }; // (seconds the next one's waited for; before anything of it is shown: there are other sources)
+enum { PARTS = 28, KEYS = 8, NEXT = 7, MOST_PART = 24 << 20, ASKS = 9, QUIET = 14 }; // (QUIET: how often one's given up and begun again)
+#ifndef SILENT
+#define SILENT 60       // (seconds without a byte of the next one until that's the end of it; and at its very beginning, where another source may have it)
+#define SILENT_FIRST 25
+#endif
 typedef struct {
   Get *t;
   int st, sound, i;              // (0 nobody's, 1 to be asked for, 2 on its way, 3 here; its sound's or its pictures', which)
   int tries, quiet;              // (how often it went wrong, and how often nothing came at all)
   uint8_t *b; size_t n, cap;
-  uint64_t since, asked, heard, due; // (first asked for; and the last time)
+  uint64_t since, asked, heard, due; // (when it was first asked for, or last brought anything; when it was asked for this time, and what this time brought)
   double worth, said;            // (what a byte of it stands for of the file; how much of that has been counted)
   LvFlow f;
 } Part;
@@ -903,7 +907,7 @@ static int part_begins(void *u, int64_t at, int64_t all, int part, const char *u
 static int part_comes(void *u, const uint8_t *b, size_t n) {
   Part *p = u;
   Get *t = p->t;
-  p->heard = t->came_at = now_us();
+  p->since = p->heard = t->came_at = now_us(); // (slow isn't silent)
   if (p->n + n > MOST_PART) return 0;
   if (p->n + n > p->cap) {
     const size_t cap = (p->n + n) * 3 / 2 + 64 * 1024;
@@ -1028,8 +1032,10 @@ static int hls_run(Get *t, LvHttp *h, volatile float *progress) {
   if (!(a = calloc(1, sizeof *a)) || !(t->m = lv_many_new(4))) { free(a); snprintf(t->why, LV_WHY, "Not enough memory"); return -1; }
   for (int k = 0; k < PARTS; k++) a->p[k].t = t;
   lv_many_set_later(t->m, lv_http_later(h));
-  while (!t->st) {
-    const uint64_t now = now_us();
+  for (uint64_t now = now_us(), was = now; !t->st; was = now) {
+    now = now_us();
+    // (without Wi-Fi, or asleep in between, nobody was silent)
+    if (t->off || now - was > 3000000) for (int i = 0; i < PARTS; i++) if (a->p[i].since) a->p[i].since += now - was;
     if (t->cancel && *t->cancel) { snprintf(t->why, LV_WHY, "Cancelled"); t->st = -1; break; }
     if (all_here(q)) { t->st = 200; break; }
     if (t->full || t->none || t->big) { snprintf(t->why, LV_WHY, "%s", t->full ? "No room on the memory card" : t->big ? "Too big for the Vita" : "Not enough memory"); t->st = -1; break; }
@@ -1056,7 +1062,7 @@ static int hls_run(Get *t, LvHttp *h, volatile float *progress) {
         for (int c = 0; c < PARTS && !p; c++) if (!a->p[c].st) { p = &a->p[c]; p->st = 1; p->sound = sound; p->i = which; }
         // (silent for longer than it should be: the others' turn, then it's asked for again and waited for a little longer)
         if (p && p->st == 2 && now - (p->heard > p->asked ? p->heard : p->asked) > (p->heard ? 8000000u : 4000000u + (p->quiet < 6 ? p->quiet : 6) * 1000000u)) { lv_many_stop(t->m, p); p->st = 1; p->quiet++; p->due = now + 2000000; }
-        if (p && !j && p->st < 3 && p->since && now - p->since > (g->have ? SILENT : SILENT_FIRST) * 1000000ull) { snprintf(t->why, LV_WHY, "The site sends nothing"); t->st = -1; }
+        if (p && !j && p->st < 3 && p->since && (now - p->since > (k[0] > 2 ? SILENT : SILENT_FIRST) * 1000000ull || p->quiet > QUIET)) { snprintf(t->why, LV_WHY, "The site sends nothing"); t->st = -1; }
         if (!p || p->st != 1 || now < p->due || t->st || !lv_many_room(t->m)) continue;
         char url[2048];
         if (!lv_hls_url(q->hls, sound, which, url, sizeof url)) { snprintf(t->why, LV_WHY, "The site's list of the video's pieces can't be read"); t->st = -1; break; }

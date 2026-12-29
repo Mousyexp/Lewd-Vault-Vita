@@ -569,7 +569,7 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
 **Videos in pieces (HLS)**, an address ending in `.m3u8`, play like any other: `src/media/hls.c` reads the list, takes the biggest size up to 720p that the Vita's hardware decodes and the original
 sound, and gives every piece a place in one long file, wider than the piece can be; what's left over is filled with the format's own empty packets, made as they're read, so they take nothing on the card. So
 the length and every second's place are known from the start, and a jump asks for that piece next. Up to four come at once; one that falls silent gives its line to another and is asked for again, and a
-piece that never comes ends it with "The site sends nothing", after 25 seconds before anything was shown (there are other sources) and 60 later. A piece under a key the list itself names (AES-128) is opened
+piece that never comes ends it with "The site sends nothing", after 25 seconds without a byte at the video's beginning (there are other sources) and 60 later. A slow one isn't silent, and time without Wi-Fi or asleep doesn't count. A piece under a key the list itself names (AES-128) is opened
 with it; a list that wants a licence (DRM) isn't played. Saved, it becomes a proper MP4 with the same pictures and sound, made as it's written (`src/media/remux.c`), so nothing of an Untraceable vault is on the
 card in the clear. These have no moving preview on their cards.
 
