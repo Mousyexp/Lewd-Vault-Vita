@@ -4,6 +4,7 @@
 # the page's carrying on is tested. What arrived is written to <out>/done.json.
 # With the page that takes a Google Drive key (tools/drive_page.html): /drive/key, /drive/state, /drive/again. Google is
 # asked, gives a code, and says no the first time.
+# Services' keys sent to it (/key?svc=) are written to <out>/keys.json.
 # python3 stand_in.py <page.html> <port> <out dir>
 import http.server, json, os, struct, sys, time, urllib.parse, zlib
 
@@ -19,7 +20,7 @@ def png(r, g, b):  # a 2x2 PNG of one colour
 ITEMS = [{"id": f"item-{k:06d}", "name": f"pic{k}.png", "file": f"{k:06d}.png", "category": ["Beach", "Cute"][k % 2],
           "kind": "image", "tags": "", "collection": "", "here": 1} for k in range(1, 7)]
 FILES = {i["id"]: png(40 * k, 100, 200) for k, i in enumerate(ITEMS)}
-parts, done, cut = {}, [], set()
+parts, done, cut, said = {}, [], set(), []
 sign = {"key": "", "n": 0, "at": 0}  # (n: how often it was tried, at: since when)
 
 
@@ -66,6 +67,11 @@ class H(http.server.BaseHTTPRequestHandler):
         if u.path == '/bye':
             self.rfile.read(n)
             return self.send(200, 'text/plain', b'bye')
+        if u.path == '/key':  # (a service's key, as src/screens/wifi.c takes it: which one, and what's in the box)
+            said.append([q.get('svc'), self.rfile.read(n).decode()])
+            with open(os.path.join(OUT, 'keys.json'), 'w') as f:
+                json.dump(said, f)
+            return self.send(200, 'text/plain', b'Saved')
         if u.path in ('/drive/key', '/drive/again'):
             key = self.rfile.read(n).decode()
             if q.get('code') != '123456':
