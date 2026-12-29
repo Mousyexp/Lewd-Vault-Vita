@@ -93,8 +93,9 @@ Commits since `main`, oldest first:
 ### 3. The guide (`docs/GUIDE.md`): done
 
 ### 4. Builds
-- [x] `.github/workflows/vita.yml` (all tests, both VPKs) and `.github/workflows/screenshots.yml` (h264 and flv) pass on commit ac596bd;
-      only this list has changed since.
+- [x] `.github/workflows/vita.yml` (all tests, both VPKs) passes on commit 904390a; only the guide and this list have changed since.
+- [x] What `.github/workflows/screenshots.yml` does (h264, flv, the test kit) passes with that build when done by hand, step for step. The workflow itself
+      couldn't: Vita3K's "continuous" download answered 404 on 2026-12-29. Run it once that's back.
 - [x] The VPK must hold no Google key (`tests/run.sh` looks for one).
 
 ### 5. Hand over

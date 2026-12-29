@@ -385,9 +385,9 @@ vault, and nothing's written of what's watched in Untraceable (`src/screens/epis
 
 **Debrid** finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
 **TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
-link to the video. **It needs that account's API key, and without one it isn't used at all**: its row says **API KEY NEEDED**
-on amber, once, it can't be switched on, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
-`src/screens/episodes.c`). The **Debrid** button in the episode sources' window opens its own (`src/screens/debrid_ui.c`), and so does ✕ on its row (□ once there's a key). It finds episodes alone, so the comic sources' window has no such button: the key is typed there or sent from a phone
+link to the video. **It needs that account's API key, and without one it isn't used at all**: its row has one amber
+button, **Add key**, where the others have their switch, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
+`src/screens/episodes.c`). The **Debrid** button in the episode sources' window opens its own (`src/screens/debrid_ui.c`), and so does ✕ on its row (□ once there's a key); it has episodes only, so the comic sources' window has no such button. The key is typed there or sent from a phone
 (the Wi-Fi transfer page, its code leading to the right box), looked at by the service (TorBox's `/user/me`, Real-Debrid's `/user`), changed, checked again or
 removed. The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
 a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.
