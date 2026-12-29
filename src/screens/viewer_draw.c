@@ -404,6 +404,8 @@ static void draw_viewer(void) {
     else if (what != T_NONE) { sfx(SFX_TICK); view_go(what == T_NEXT ? vk + 1 : vk - 1, what == T_NEXT ? 1 : -1, vel); }
   }
   int64_t vseek = INT64_MIN;
+  int quiet = 0; // (a double tap's skip: the controls stay as they are)
+  if (vc_tap_due() && player) chrome_until = frame_no < chrome_until ? frame_no : frame_no + 240;
   // (the slideshow's own buttons, on the screen: each as its button on the pad)
   const unsigned slid = slideshow && (in.tap || in.dbl) && details_y < 0.5f && frame_no < chrome_until ? slide_tapped() : 0;
   if (slid == SCE_CTRL_TRIANGLE && ss.on) { if (level_skip()) slide_go(0); }
@@ -413,6 +415,7 @@ static void draw_viewer(void) {
     int s = vctl_dbl_side(in.tap_x);
     vseek = lv_video_bar(vid) + s * 10000;
     vflash(s);
+    quiet = frame_no >= chrome_until;
   }
   else if (in.dbl && cfg.dbltap && details_y < 0.5f) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; heart_at = frame_no ? frame_no : 1; }
   else if (in.dbl) { float ox, oy; view_tap_off(lv_por, lv_aw, lv_ah, &ox, &oy); if (zoom > 1.5f) zoom_go(&lmove, zoom, pan_x, pan_y, 1, 0, 0); else zoom_go(&lmove, zoom, pan_x, pan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
@@ -425,6 +428,7 @@ static void draw_viewer(void) {
     else if (frame_no < chrome_until && view_btn_hit(is_video(it), VH_VIEW_RX)) { view_options_open(is_video(it)); return; }
     else if (frame_no < chrome_until && hypotf(in.tap_x - VH_HEART_X, in.tap_y - VH_HEART_Y) < 32) { char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; sfx(SFX_DONE); }
     else if (frame_no < chrome_until && !slideshow && nshown > 1 && in.tap_y > H - 90 - (vid && !vid_clip ? 118 : 0) && in.tap_y < H - (vid && !vid_clip ? 118 : 0)) {} // (the filmstrip's)
+    else if (player && vctl_dbl_side(in.tap_x)) vc_tap_wait();
     else chrome_until = frame_no < chrome_until ? frame_no : frame_no + 240;
   }
 
@@ -503,7 +507,7 @@ static void draw_viewer(void) {
     }
   } else heart_at = 0;
 
-  if (vseek != INT64_MIN && vid && !vid_clip) { lv_video_seek(vid, vseek < 0 ? 0 : vseek); chrome_until = frame_no + 300; }
+  if (vseek != INT64_MIN && vid && !vid_clip) { lv_video_seek(vid, vseek < 0 ? 0 : vseek); if (!quiet) chrome_until = frame_no + 300; }
   // --- the controls on top: in from the screen's edges, and away to them again ---
   const int landing = lfly.phase == FLY_HELD || (lfly.phase == FLY_OUT && lfly.u.x < 0.8f);
   const int show = (frame_no < chrome_until || details || (player && lv_video_paused(vid))) && !landing;

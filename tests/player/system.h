@@ -7,6 +7,7 @@ static int sys_dumb;      // (it takes it, reads on, and never shows a thing)
 static int sys_takes;     // (it opens what it's given)
 static int sys_exact;     // (it says it's where it was sent, not at the key frame it starts from)
 static int sys_lazy;      // (it reads nothing while it's told to stand still)
+static int sys_stale;     // (sent elsewhere, it first hands over two more of those it had ready)
 static int sys_piece = 64 * 1024; // (it reads so much at a time)
 static struct {
   SceAvPlayerInitData i;
@@ -20,6 +21,7 @@ static struct {
   uint8_t *tex[SYS_FRAMES]; int cur;
   pthread_t t;
   pthread_mutex_t m; pthread_cond_t cv;
+  int stale; uint64_t ts; int w, h;
   int64_t from[64]; int nfrom; // (where its reads began since it was sent somewhere last)
 } sys;
 static int sys_io(void *u, uint8_t *b, int n) {
@@ -145,6 +147,7 @@ int sceAvPlayerIsActive(SceAvPlayerHandle h) { return sys.ready && !sys.ended; }
 int sceAvPlayerGetAudioData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) { return 0; }
 int sceAvPlayerGetVideoData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) {
   if (!sys.started || sys.paused) return 0;
+  if (sys.stale > 0 && sys.tex[sys.cur]) { sys.stale--; f->pData = sys.tex[sys.cur]; f->timeStamp = sys.ts; f->details.video.width = (unsigned)sys.w; f->details.video.height = (unsigned)sys.h; return 1; }
   int got = 0;
   pthread_mutex_lock(&sys.m);
   if (!sys.jump) for (;;) {
@@ -159,7 +162,8 @@ int sceAvPlayerGetVideoData(SceAvPlayerHandle h, SceAvPlayerFrameInfo *f) {
       if (!sys.tex[sys.cur]) { got = 0; break; }
       for (int y = 0; y < hh; y++) for (int x = 0; x < w; x++) sys.tex[sys.cur][y * w + x] = sys.fr->data[0][y * sys.fr->height / hh * sys.fr->linesize[0] + x * sys.fr->width / w];
       f->pData = sys.tex[sys.cur];
-      f->details.video.width = (unsigned)w; f->details.video.height = (unsigned)hh;
+      f->details.video.width = (unsigned)(sys.w = w); f->details.video.height = (unsigned)(sys.h = hh);
+      f->timeStamp = sys.ts = (uint64_t)sys.last;
       av_frame_unref(sys.fr);
       sys.last = -1;
       break;
@@ -183,6 +187,7 @@ int sceAvPlayerJumpToTime(SceAvPlayerHandle h, uint64_t ms) {
   sim_cond_broadcast(&sys.cv);
   while (sys.jump && !sys.quit) sim_cond_wait(&sys.cv, &sys.m);
   if (sys.fr) { av_frame_unref(sys.fr); sys.last = -1; }
+  if (sys_stale) sys.stale = 2;
   pthread_mutex_unlock(&sys.m);
   sys_in(t);
   return 0;

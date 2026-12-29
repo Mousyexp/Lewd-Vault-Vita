@@ -25,6 +25,8 @@ int sceKernelChangeThreadCpuAffinityMask(SceUID t, int mask);
 int sceKernelChangeThreadPriority(SceUID t, int prio);
 SceUID sceKernelCreateThread(const char *name, int (*f)(SceSize, void *), int prio, int stack, int attr, int mask, void *opt);
 int sceKernelStartThread(SceUID t, SceSize n, void *arg);
+typedef struct { SceSize size; int currentPriority; } SceKernelThreadInfo;
+int sceKernelGetThreadInfo(SceUID t, SceKernelThreadInfo *i);
 int sceKernelExitDeleteThread(int r);
 SceUID sceKernelCreateSema(const char *name, SceUInt attr, int val, int max, void *opt);
 int sceKernelDeleteSema(SceUID s);
@@ -134,7 +136,7 @@ typedef struct {
   int basePriority, numOutputVideoFrameBuffers, autoStart;
 } SceAvPlayerInitData;
 typedef struct { int type; uint64_t duration; } SceAvPlayerStreamInfo;
-typedef struct { uint8_t *pData; union { struct { unsigned width, height; } video; struct { unsigned sampleRate, channelCount, size; } audio; } details; } SceAvPlayerFrameInfo;
+typedef struct { uint8_t *pData; union { struct { unsigned width, height; } video; struct { unsigned sampleRate, channelCount, size; } audio; } details; uint64_t timeStamp; } SceAvPlayerFrameInfo;
 SceAvPlayerHandle sceAvPlayerInit(SceAvPlayerInitData *i);
 int sceAvPlayerAddSource(SceAvPlayerHandle h, const char *path);
 int sceAvPlayerSetLooping(SceAvPlayerHandle h, int on);

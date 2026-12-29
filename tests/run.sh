@@ -70,6 +70,8 @@ build buffer -std=gnu11 -I"$sdk" -lpthread
 d=$(mktemp -d); r=0; "$out-buffer" "$d" || r=$?; rm -rf "$d"; [ $r = 0 ]
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
+# (whose turn it is on the cores: no job holds a frame up for long)
+build threads -std=gnu11 -I"$sdk" -lpthread && "$out-threads"
 # (the list of open files: no file to two threads at once, on a list as unlocked as the C library's)
 build files -std=gnu11 src/core/files.c -lpthread && "$out-files"
 # (what everything on the screen moves by)

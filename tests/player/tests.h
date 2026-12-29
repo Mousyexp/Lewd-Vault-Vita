@@ -1398,6 +1398,41 @@ static void t_grow_webm(void) { // (nothing there yet when it's opened; an index
     grow_end();
   }
 }
+// (skipped ten seconds at a time while it's paused, some of it past what's here: each place is seen at once, without it being let go
+//  on, and it stands there)
+static void t_paused_skips(void) {
+  static const char *const names[] = {"beeps.mp4", "beeps.webm", "end.mov", "frag.mp4", "sidx.mp4", "beeps.mp4", "beeps.webm"};
+  for (int m = 0; m < 7; m++) for (int sys = 0; sys < 2; sys++) {
+    const int here = m > 4; // (all of it on the card)
+    const double len = m == 2 ? 12 : 20;
+    if (sys && (m == 1 || m == 3 || m == 6)) continue; // (not the system player's kind)
+    char what[60]; snprintf(what, sizeof what, "%s%s, %s", names[m], here ? " here" : "", sys ? "the system's" : "ours");
+    dl.asks = 0.2; by_system = sys; lv_video_sys_only = sys; sys_takes = sys; sys_stale = 1; sys_piece = 8 * 1024;
+    if (here ? !open_it(names[m], 30, 0) : !grow_it(names[m], 30, len, 1.2, 0, 0)) return;
+    play(3);
+    lv_video_pause(V, 1); play(0.4);
+    static const double by[] = {4, 4, -3, 4, 4, -9, 6};
+    double to = lv_video_bar(V) / 1000.0;
+    for (int r = 0; r < 7; r++) {
+      to += by[r]; if (to > len - 0.5) to = len - 0.5;
+      const int a = nshot;
+      lv_video_seek(V, (int64_t)(to * 1000));
+      int k = 0;
+      while (k < 400 && !(fabs(pic_ms(shot[nshot - 1].num) - to * 1000) < (here && !sys ? 90 : sys && m == 4 ? 4100 : 2100))) { play(1 / 59.94); k++; } // (the system's: to a piece it knows of)
+      if (getenv("LV_SHOW")) printf("%s: to %.1f s: there after %d screens (%.0f ms)\n", what, to, k, pic_ms(shot[nshot - 1].num));
+      CHECK(k < (here ? 60 : sys ? 260 : m < 3 ? 110 : 330), "%s, paused: %d screens after a skip to %.1f s it's at %.1f", what, nshot - a, to, pic_ms(shot[nshot - 1].num) / 1000);
+      play(0.5);
+      const int at = shot[nshot - 1].num, b = nshot;
+      play(0.4);
+      int went = 0; // (ours, while it comes: from the key frame up to the very place)
+      for (int q = b; q < nshot; q++) went += shot[q].num != shot[q - 1].num;
+      const double off = pic_ms(shot[nshot - 1].num) - to * 1000;
+      CHECK((!went || (!here && !sys && off < 700) || (sys && went < 8)) && lv_video_paused(V), "%s: it goes on by itself, from %d to %d", what, at, shot[nshot - 1].num);
+    }
+    if (here) close_it(); else grow_end();
+  }
+  by_system = lv_video_sys_only = sys_takes = sys_stale = 0; sys_piece = 64 * 1024;
+}
 static void t_grow_skips(void) { // (skipped far past what's here, and back between: whatever way the file is made)
   static const char *const names[] = {"beeps.mp4", "end.mov", "beeps.webm", "frag.mp4", "sidx.mp4"}; // (the last two in fragments: up to two of them are fetched first)
   for (int m = 0; m < 5; m++) {
@@ -1909,6 +1944,6 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"big", t_big}, {"big_room", t_big_room}, {"noted", t_noted}, {"level", t_level}, {"level_low", t_level_low}, {"sys_dumb", t_sys_dumb}, {"full_for_now", t_full_for_now}, {"sixty", t_sixty},
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
-  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
+  {"grow_seek", t_grow_seek}, {"grow_skips", t_grow_skips}, {"paused_skips", t_paused_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
   {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
 };

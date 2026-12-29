@@ -792,6 +792,7 @@ int main(void) {
     loops_run(); // (the videos that move on their cards: what's next for them)
     PT("the cards' videos");
     vita2d_common_dialog_update();
+    lv_draw_ends();
     // (sixty a second, always. Only with the battery saver on, and nothing pressed or touched for three quarters of a second,
     //  nothing playing and nothing in the picture moving but what floats or breathes for ever, is the same one drawn every
     //  other beat, half the work and half the power; the moment anything moves it's every beat again. It was so without the
@@ -804,6 +805,7 @@ int main(void) {
     }
     sceDisplayWaitVblankStartCB(); // (the frame's wait, letting callbacks run: vita2d's own is off)
     lv_video_vsync_us = (int64_t)sceKernelGetProcessTimeWide(); // (the video's frames timed by this beat)
+    lv_draw_begins(); // (from here to the next wait: core/threads.c sees to it that no job holds it up)
     vita2d_swap_buffers();
 
     // the vault opens on its own thread (start_load); its end is picked up here

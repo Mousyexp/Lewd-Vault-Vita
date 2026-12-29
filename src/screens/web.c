@@ -5454,12 +5454,15 @@ static void draw_webview(void) {
     if (to && wv_next_go(to)) return;
   }
   int64_t vseek = INT64_MIN;
+  int quiet = 0; // (a double tap's skip: the controls stay as they are)
+  if (vc_tap_due() && wv_vid) wchrome_until = frame_no < wchrome_until ? frame_no : frame_no + 240;
   const int shown_ = frame_no < wchrome_until, vchrome = shown_ || (wv_vid && lv_video_paused(wv_vid));
   if (in.tap && wv_save_pill_hit()) { if (!is_saved(p) && !is_saving(p)) sw_open(); else sfx(SFX_TICK); return; }
   else if (in.dbl && wv_vid && wdetails_y < 0.5f && vctl_dbl_side(in.tap_x)) {
     int sd = vctl_dbl_side(in.tap_x);
     vseek = lv_video_bar(wv_vid) + sd * 10000;
     vflash(sd);
+    quiet = !shown_;
   }
   else if (in.dbl) { float ox, oy; view_tap_off(wv_por, wv_aw, wv_ah, &ox, &oy); if (wzoom > 1.5f) zoom_go(&wmove, wzoom, wpan_x, wpan_y, 1, 0, 0); else zoom_go(&wmove, wzoom, wpan_x, wpan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
   else if (in.tap && wdetails_y < 0.5f) {
@@ -5474,6 +5477,7 @@ static void draw_webview(void) {
       wv_btns(&x1, &w1, &x2, &w2);
       if (w1 && in.tap_x >= x1 - 4) fav_toggle_video(p, wv_site());
     }
+    else if (wv_vid && vctl_dbl_side(in.tap_x)) vc_tap_wait();
     else wchrome_until = shown_ ? frame_no : frame_no + 240;
   }
 
@@ -5512,7 +5516,7 @@ static void draw_webview(void) {
     }
     if ((in.pressed & SCE_CTRL_DOWN) && !wdetails) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); wchrome_until = frame_no + 240; }
   }
-  if (vseek != INT64_MIN && wv_vid) { wv_seek(vseek < 0 ? 0 : vseek); wchrome_until = frame_no + 150; }
+  if (vseek != INT64_MIN && wv_vid) { wv_seek(vseek < 0 ? 0 : vseek); if (!quiet) wchrome_until = frame_no + 150; }
 
   // (paused by hand: the whole of the controls stays, the top row too, so they come and go together)
   if (wv_vid && lv_video_paused(wv_vid) && (int)(wchrome_until - frame_no) < 40) wchrome_until = frame_no + 40;

@@ -5,6 +5,10 @@
 // 1: the threads the calling thread makes from here on decode pictures (FFmpeg makes its own); 2: they do, but
 // after everything else there is; 0: no longer
 void lv_threads_decode(int on);
+// The drawing thread, each frame: it begins, and it has only the screen's next beat to wait for. While that takes longer
+// than it should, the jobs go first (threads.c)
+void lv_draw_begins(void);
+void lv_draw_ends(void);
 
 // A number or a pointer one thread sets and another looks at without a lock, and what it stands for: whatever was
 // written before flag_set is there for whoever sees it with flag_get. (A volatile promises only that it's looked at

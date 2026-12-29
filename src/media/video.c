@@ -260,7 +260,7 @@ struct LvVideo {
   const AvcAs *chip;           // (what it does)
   int avc_w16, avc_h16, avc_refs;
   int avc_lw, avc_lh; // (what the hardware's started for: that size, or one a tall one fits in (avc_open))
-  int64_t av_pic_at;  // (the system player's: when its last new picture came)
+  int64_t av_pic_at, av_ts, av_old; // (the system player's: when its last new picture came, its time, and that of the one up when it was sent elsewhere)
   int64_t av_idle;               // (the system player: since when it's had all it asked for, and shown nothing)
   uint8_t *avc_hdr; int avc_hdr_n, avc_level, avc_nal; // (avc_level: as it was, avc_fit; 0 it's as it was)
   // (SPS and PPS with start codes; the packets' length size: 0 start codes already)
@@ -619,6 +619,7 @@ static void av_send(LvVideo *v, int64_t t) {
   LvGrow *g = av_coming(v) ? v->grow : NULL;
   if (!v->av_stands) { v->av_stands = 1; sceAvPlayerPause(v->h_av); }
   v->av_was = v->av_to = v->seek_to;
+  if (!v->av_new) v->av_old = v->av_ts; // (the picture that's up)
   v->av_asked = t;
   v->seek_target = v->pos_ms; // (where it was: it may say so for a moment more)
   v->hold = HOLD_NONE;
@@ -658,7 +659,7 @@ static void av_step(LvVideo *v) {
     v->pos_stale = v->av_new = 1;
     v->av_asked = t;
   }
-  if (!v->av_job && v->av_stands) v->av_asked = t;
+  if (!v->av_job && (v->av_stands || (v->av_new && v->starved))) v->av_asked = t; // (what it needs isn't here yet: that's no time it had)
   if (coming && v->hold && t - v->ahead_at > 60000) av_look(v, t);
   if (v->av_job) {
     // (it doesn't come back, though what it's sent to is here: the read it's in the middle of waits for what doesn't
@@ -687,7 +688,7 @@ static void av_step(LvVideo *v) {
   v->buffering = v->hold != HOLD_NONE;
   // (its very first picture comes before it's ever told to stand still, and paused by hand it still shows the one it's
   //  been sent to: there's something to look at)
-  const int stand = (v->paused && !v->av_new) || (v->hold && v->av_shown);
+  const int stand = v->av_shown && ((v->paused && !v->av_new) || v->hold);
   if (stand != v->av_stands) { v->av_stands = stand; if (stand) sceAvPlayerPause(v->h_av); else sceAvPlayerResume(v->h_av); }
 }
 static vita2d_texture *av_frame(LvVideo *v) {
@@ -707,7 +708,9 @@ static vita2d_texture *av_frame(LvVideo *v) {
     sceGxmTextureSetMinFilter(&v->tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
     sceGxmTextureSetMagFilter(&v->tex.gxm_tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
     v->has_frame = 1;
-    v->av_new = 0;
+    // (one it had ready from before it was sent elsewhere isn't the new one: stopped, it would stay on that)
+    { const int64_t on = (int64_t)f.timeStamp - v->av_old; if (on < -100 || on > 500 || llabs(v->av_to - v->av_old) < 700 || now_us() - v->av_asked > 700000) v->av_new = 0; }
+    v->av_ts = (int64_t)f.timeStamp;
     v->av_pic_at = now_us();
   }
   // (told to go round and round, it stands still at its end all the same: sent to its start as that comes, or once it
@@ -1223,6 +1226,9 @@ static void *sw_sound_main(void *arg) {
 
 static void sw_ask(LvVideo *v, int64_t ms, int fast);
 static int seek_file(LvVideo *v, int64_t to) {
+  // (a read cut short for this looked like the file's end: gone on from there only a little, it was still taken for that, and
+  //  nothing more was read)
+  v->io->eof_reached = 0; v->io->error = 0;
   return av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, AVSEEK_FLAG_BACKWARD) >= 0 || av_seek_frame(v->fmt, -1, (to + v->t0) * 1000, 0) >= 0;
 }
 // (from the times in its index, when each picture's decoded, to when it's shown: a little later in one with B-frames)

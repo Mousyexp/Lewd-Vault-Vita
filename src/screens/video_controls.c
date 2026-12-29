@@ -747,5 +747,15 @@ static int vctl_tap(LvVideo *v, int x, int y, int64_t *seek_to) {
 }
 // A double tap on a video: at the left or right third, ten seconds back or on (1 / -1), else 0
 static int vctl_dbl_side(int x) { return x < W / 3 ? -1 : x > W * 2 / 3 ? 1 : 0; }
+// A tap at a side may be the first of two: the controls come, or go, only once no second one has followed it, so ten
+// seconds on or back leave them as they were. (Nor is one that comes right after a skip a call for them)
+static unsigned vc_tap_at, vc_tap_of;
+static void vc_tap_wait(void) { if (!vflash_at || frame_no - vflash_at > 44) { vc_tap_at = frame_no ? frame_no : 1; vc_tap_of = show_no; } }
+static int vc_tap_due(void) { // (1: it was one alone)
+  if (vc_tap_at && (in.dbl || vc_tap_of != show_no)) vc_tap_at = 0;
+  if (!vc_tap_at || frame_no - vc_tap_at < 18) return 0;
+  vc_tap_at = 0;
+  return 1;
+}
 
 // A picture drawn in a rectangle: contained (cover 0) to covering it, cropped (cover 1)
