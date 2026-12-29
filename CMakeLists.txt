@@ -95,6 +95,11 @@ if(LV_TESTKIT)
     target_compile_definitions(${PROJECT_NAME} PRIVATE LV_STRICT)
     # (for the compiler only: told to the linker too, it looks for a library the Vita's tools haven't got)
     target_compile_options(${PROJECT_NAME} PRIVATE -g1 -fsanitize=alignment,bounds,null,integer-divide-by-zero,vla-bound -fsanitize-recover=all)
+    foreach(call sceGxmMapMemory sceGxmUnmapMemory sceGxmSetFragmentTexture sceGxmSetVertexStream sceGxmFinish sceGxmDisplayQueueAddEntry
+            sceGxmTextureInitLinear sceGxmTextureInitLinearStrided sceGxmTextureInitSwizzled sceKernelAllocMemBlock sceKernelFreeMemBlock
+            malloc calloc realloc memalign)
+      target_link_options(${PROJECT_NAME} PRIVATE "LINKER:--wrap=${call}")
+    endforeach()
   endif()
   # (the test kit's sample videos: one of each kind the player reads, for its Video formats test)
   foreach(clip h264.mp4 h264.mkv h264.avi mpeg4.avi vp9.webm)

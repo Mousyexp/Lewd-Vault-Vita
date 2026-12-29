@@ -1672,13 +1672,27 @@ static void ep_card_words(int k, float x, float y, float w, float h, float L, in
   const float a = cv_part(L, 0.5f, 1);
   GROUP(-14 * (1 - a), 0, 1, 0, 0, a);
   const int score = cat_score(k);
-  const float px = x + 38, py = y + h - 126, bx = x + w - 34, b2 = y + h - 34, b1 = b2 - 52;
-  white_play(px, py, 22, sink(key_of(PK(28), 7, 1), touch_disc(px, py, 22)));
+  const float bx = x + w - 34, b2 = y + h - 34, b1 = b2 - 52;
   const char *title = cat_title(k);
   short e[2]; const int n = in_lines(TITLE, title, 20, (int)w - 90, 2, e); // (two lines if it needs them)
   char l[200], f[64];
-  if (n == 2) { snprintf(l, sizeof l, "%.*s", e[0], title); bold(x + 16, y + h - 78, TEXT, 20, l, (int)w - 84); bold(x + 16, y + h - 54, TEXT, 20, title + e[0] + 1, (int)w - 84); }
+  // (its own logo, or its name lettered in its style, as the banner and its page have it: asked for once the card's open, plain letters till it's here)
+  Named nm = {1, 0, 0, 0};
+  {
+    static Spring fit; static unsigned of; // (narrower where it would come under the buttons)
+    const float lx = x + 16, ly = y + h - 52;
+    const unsigned key = slug_key(s->slug);
+    if (of != key) { of = key; fit = (Spring){1, 0}; }
+    GROUP(0, 0, fit.x, lx, ly, 1);
+    nm = ep_name(k, lx, ly, EP_MARK, chosen && !page_behind && L > 0.9f ? 2 : 0);
+    if (nm.wide > 0) fit.x = fminf(1, ((int)w - 84) / nm.wide);
+  }
+  {
+  GROUP(0, 0, 1, 0, 0, nm.left);
+  if (nm.left <= 0) {}
+  else if (n == 2) { snprintf(l, sizeof l, "%.*s", e[0], title); bold(x + 16, y + h - 78, TEXT, 20, l, (int)w - 84); bold(x + 16, y + h - 54, TEXT, 20, title + e[0] + 1, (int)w - 84); }
   else bold(x + 16, y + h - 58, TEXT, 20, title, (int)w - 84);
+  }
   ep_facts(s, f, sizeof f);
   if (at >= 0) ew_words(at, l, sizeof l); else snprintf(l, sizeof l, "%s", f);
   text_fit(x + 16, y + h - 34, TEXT, 14, l, (int)w - 84);
@@ -1691,8 +1705,7 @@ static void ep_card_words(int k, float x, float y, float w, float h, float L, in
   { const float sc = sink(key_of(PK(28), 8, 1), touch_disc(bx, b1, 21)); ring_btn(bx, b1, 21, NULL, 0, sc); GROUP(0, 0, sc, bx, b1, 1); ep_heart(key_of(PK(34), slug_key(s->slug) & 4095, 4), bx, b1, 0.84f, fav); }
   ring_btn(bx, b2, 21, "save", TEXT, sink(key_of(PK(28), 9, 1), touch_disc(bx, b2, 21)));
   if (!chosen) return;
-  if (!cp->comics && ep_tap(px - 24, py - 24, 48, 48)) { in.tap = 0; ep_ask(DO_PLAY, k); }
-  else if (ep_tap(bx - 24, b1 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_FAV, k); }
+  if (ep_tap(bx - 24, b1 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_FAV, k); }
   else if (ep_tap(bx - 24, b2 - 24, 48, 48)) { in.tap = 0; ep_ask(DO_OFF, k); }
 }
 // ...and in a section, where there's no room to open: upright still, only larger, the few things that matter at its foot
@@ -1730,12 +1743,11 @@ static void ep_tall_words(int k, float x, float y, float w, float h, float a) {
     CLIP((int)x0, (int)(ty - 20), (int)x1, (int)(ty + 8));
     title(x + 11, ty, with_alpha(TEXT, 255 - 48 * i), 17, nm);
   }
-  const float by = y + h - 30, px = x + 29, fx = x + w - 66, sx = x + w - 26;
-  white_play(px, by, 18, sink(key_of(PK(28), 17, 1), touch_disc(px, by, 18)));
+  const float by = y + h - 30, fx = x + w - 66, sx = x + w - 26;
+  { const int score = cat_score(k); char l[16]; if (score > 0) { snprintf(l, sizeof l, "\u2605 %d%%", score); text(x + 11, by + 5, mix_col(ACC, TEXT, 0.45f), 14, l); } }
   { const float sc = sink(key_of(PK(28), 18, 1), touch_disc(fx, by, 16)); ring_btn(fx, by, 16, NULL, 0, sc); GROUP(0, 0, sc, fx, by, 1); ep_heart(key_of(PK(34), slug_key(s->slug) & 4095, 4), fx, by, 0.64f, ep_is_fav(s->slug)); }
   ring_btn(sx, by, 16, "save", TEXT, sink(key_of(PK(28), 19, 1), touch_disc(sx, by, 16)));
-  if (!cp->comics && ep_tap(px - 22, by - 22, 44, 44)) { in.tap = 0; ep_ask(DO_PLAY, k); }
-  else if (ep_tap(fx - 20, by - 22, 40, 44)) { in.tap = 0; ep_ask(DO_FAV, k); }
+  if (ep_tap(fx - 20, by - 22, 40, 44)) { in.tap = 0; ep_ask(DO_FAV, k); }
   else if (ep_tap(sx - 20, by - 22, 40, 44)) { in.tap = 0; ep_ask(DO_OFF, k); }
 }
 // (its frame: it opens and closes with the card, so the two never come apart)
@@ -1839,7 +1851,7 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
     text_fit(tx, y + ch - 39, TEXT, 14, l, (int)tw);
     bold(tx, y + ch - 16, TEXT, 19, ew_title(w), (int)tw);
   }
-  if (on) { ep_ring = (typeof(ep_ring)){x, y - 2 * L, cw, ch, 18, 1}; if (L > 0.3f && !touch_mode) white_play(x + cw - 34, y + 34, 18 * cv_01(L), 1); }
+  if (on) { ep_ring = (typeof(ep_ring)){x, y - 2 * L, cw, ch, 18, 1}; }
   ep_bar_to(key_of(PK(34), slug_key(slug) & 4095, 2), x + 18, y + ch + 14, cw - 36, ew_far(w));
   const int tapped = ep_tap(x, y, cw, ch);
   if (cp->comics && !page_behind && (on || tapped)) { ep_from = on_screen(x + 10, y + 10, CO_W, CO_H); ep_from_at = drawn_no; ep_from_soft = 0; } // (its cover sets off from there)

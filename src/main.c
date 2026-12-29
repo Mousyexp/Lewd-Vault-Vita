@@ -267,6 +267,9 @@ int main(void) {
 #endif
 #ifdef LV_TESTKIT
   tk_boot(); // (the last run's log kept, and a crash report if it ended without a goodbye)
+#ifdef LV_STRICT
+  { extern void lv_strict_begin(const char *path); lv_strict_begin(DATA "/strict.txt"); }
+#endif
 #endif
   sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
   SceAppUtilInitParam ip;
