@@ -88,7 +88,7 @@ Commits since `main`, oldest first:
     (`src/core/tmdb.c`). And 60 fps after 31: the memory of small pictures, banners and logos is taken once, before it's needed (`lots` in `src/app/base.c`, `src/media/pieces.h`), headings' letters are drawn beforehand, nothing's
     given back only to be taken again. Nothing looks different. The test kit's log now says what each part of a frame costs (`parts`), what the GPU is given (`gpu`) and which letters are drawn late.
     Sheets and banners go from page to page instead of back to the system, a helper makes and gives back the rest (`src/app/bigs.c`); the moving previews' memory, Settings' girl and every thread a page wants are a helper's too. Debrid
-    can be switched off in its window with its key kept. In the emulator, on one tour through the pages: 44 frames over 16 ms before, 15 after, nearly all of them the first time a page is opened, when the emulator also translates its code.
+    can be switched off in its window with its key kept. In the emulator, on one tour through the pages: 44 frames over 16 ms before, 9 after: 4 as the app starts, 5 the first time a page is opened, when the emulator also translates its code.
 
 ## To do, in this order
 
