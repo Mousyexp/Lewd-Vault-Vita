@@ -2095,7 +2095,7 @@ static struct {
   signed char still[EPL_MAX + 1], stix[EPL_MAX + 1], stay[EPL_MAX + 1]; // (the source with the best picture of it, + 1, and which of its posts; which of sp_still's it has been shown with, + 1)
   int seek, seeks, sought; // (better pictures may come; how many sources have been asked for those alone; that's over)
   signed char same[EPL_MAX + 1], shot[EPL_MAX + 1]; // (what it's shown with is another episode's picture too; one out of its video: 1 asked for, 2 there, 3 not to be had)
-  signed char dull[ES_MAX]; int nohad, shot_gen; // (sources that have the same picture for several; those of the last time are such ones; as of when it was asked for)
+  signed char dull[ES_MAX]; int nohad, nocat, shot_gen; // (sources that have the same picture for several; those of the last time, or hstream.moe's, are such ones; as of when it was asked for)
   struct { short at, from; unsigned key, from_key; } pic[EPL_MAX + 1]; // (what it's drawn with, as epics' place + 1, and what it was before: that stays under it till it's here)
 } sp;
 static char *sp_had; // (the stills it had the last time: its line of episode_stills.tsv)
@@ -2153,7 +2153,7 @@ static int sp_worth(int e) { return sp.still[e] ? sp.dull[sp.still[e] - 1] ? 0 :
 static const char *sp_still(int e, int which) {
   static char u[400], own[300];
   if (e < 1 || e > sp.n) return NULL;
-  if (which == 0) return cat_still(sp.k, e);
+  if (which == 0) return sp.nocat ? NULL : cat_still(sp.k, e);
   if (which == 3) { if (sp.shot[e] != 2) return NULL; shot_url(sp.slug, e, own, sizeof own); return own; }
   if (which == 1) return sp_had && !sp.nohad && lv_stills_get(sp_had, sp.slug, e, u, sizeof u) ? u : NULL;
   if (!sp.still[e] || (sp.seek && sp_worth(e) < 2 && !sp.same[e])) return NULL;
@@ -2183,20 +2183,22 @@ static void sp_twins(void) {
   int found = 0;
   if (sp.n < 2 || sp.jav || !every(15)) return;
   for (int e = 1; e <= sp.n; e++) {
-    const int which = sp.stay[e] ? sp.stay[e] - 1 : 2;
-    const char *u = which == 0 || which == 3 || sp.same[e] ? NULL : sp_still(e, which);
+    // (looked at again with each other place they come from: the next one may well have but one picture too)
+    const int which = sp.stay[e] ? sp.stay[e] - 1 : 2, known = which == 2 && sp.still[e] && sp.dull[sp.still[e] - 1];
+    const char *u = which == 3 || known ? NULL : sp_still(e, which);
     EPic *p = u && !is_own(u) ? epic(u, EP_STILL, 0, 0) : NULL;
     look[e] = p && epic_tex(p) ? p->look : 0; by[e] = (signed char)which;
   }
   for (int e = 1; e <= sp.n; e++) for (int g = 1; look[e] && g <= sp.n; g++) {
     if (g == e || !look[g] || lv_look_far(look[e], look[g]) > LV_LIKE) continue;
-    if (by[e] == 1) sp.nohad = 1; else if (sp.still[e]) sp.dull[sp.still[e] - 1] = 1;
+    if (by[e] == 0) sp.nocat = 1; else if (by[e] == 1) sp.nohad = 1; else if (sp.still[e]) sp.dull[sp.still[e] - 1] = 1;
     sp.same[e] = 1; sp.stay[e] = 0; found = 1;
     break;
   }
   if (found) { sp.news = -1; sp.sought = 0; }
 }
 static void shot_came(unsigned key, int ep, int ok) { if (sp.key == key && ep >= 1 && ep <= EPL_MAX && sp.shot[ep] == 1) sp.shot[ep] = ok ? 2 : 3; }
+static int sp_gone(int e) { const EPic *p = epic(sp_still(e, 2), EP_STILL, 0, 0); return p && p->st == 3; } // (the sources' picture of it can't be had)
 // One that has none of its own, once nothing better can come: taken out of its video, one after another, those in sight first
 static void sp_shots(Found *f) {
   if (sp.shot_gen != ef_gen) { sp.shot_gen = ef_gen; for (int e = 1; e <= sp.n; e++) if (sp.shot[e] == 1) sp.shot[e] = 0; } // (given up: something else was wanted)
@@ -2204,7 +2206,7 @@ static void sp_shots(Found *f) {
   for (int e = 1; e <= sp.n; e++) if (sp.shot[e] == 1) return;
   const int first = (int)(sp.y / SP_ROW) + 1;
   for (int e = first < 1 ? 1 : first; e <= sp.n && e < first + 4; e++) {
-    if (sp.shot[e] || (sp.stay[e] && !sp.same[e]) || sp_still(e, 0) || sp_still(e, 1) || (sp_worth(e) > 0 && !sp.same[e]) || !sp.src[e] || sp_late(e)) continue;
+    if (sp.shot[e] || sp.stay[e] || sp_still(e, 0) || sp_still(e, 1) || (sp_worth(e) > 0 && !sp_gone(e)) || !sp.src[e] || sp_late(e)) continue;
     const LvPost *p = sp_post(e);
     if (!p || lv_post_brief(p) || !ef_want_shot(f, sp.src[e] - 1, sp.ix[e], sp.slug, e)) { if (es_debrid(sp.src[e] - 1)) sp.shot[e] = 3; continue; }
     sp.shot[e] = 1;
