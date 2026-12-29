@@ -185,6 +185,18 @@ static void answers(void) {
   }
   lv_pool_free(&pool);
   // no answer, half of one, nonsense
+  { // (the page that has its logo: Manta's or Tappytoon's, with a banner of its own or not)
+    static const Made w[] = {
+      {.id = 311, .en = "Quiet Harbour", .banner = "\"https://img.example/b.jpg\"", .links = "{\"url\":\"https://elsewhere.example/1\"},{\"url\":\"https://manta.net/en/series/quiet-harbour?seriesId=7\"}"},
+      {.id = 312, .en = "Amber Sails", .links = "{\"url\":\"https://www.tappytoon.com/en/book/amber-sails\"}"},
+      {.id = 313, .en = "Copper Sky", .banner = "\"https://img.example/c.jpg\"", .links = "{\"url\":\"https://manta.net.elsewhere.example/x\"}"}};
+    const Made *r[1] = {w}; const int m[1] = {3}; const LvComicAsk aw = {LV_CQ_POP, NULL, 1, 20};
+    char *a = answer(r, m, 1, ""); LvComics k; int no = 0;
+    CHECK(lv_comics_split(lv_comics_pack(a, strlen(a), &aw, 1, &no), &k) == 3, "%d", no);
+    if (no == 3) CHECK(k.l[0].logo && !strcmp(k.l[0].logo, "https://manta.net/en/series/quiet-harbour?seriesId=7") && !strcmp(k.l[0].banner, "https://img.example/b.jpg") && k.l[1].logo && !strcmp(k.l[1].logo, "https://www.tappytoon.com/en/book/amber-sails") && !(k.l[2].logo && k.l[2].logo[0]),
+                       "\"%s\" \"%s\" \"%s\"", k.l[0].logo ? k.l[0].logo : "", k.l[1].logo ? k.l[1].logo : "", k.l[2].logo ? k.l[2].logo : "");
+    lv_comics_free(&k);
+  }
   { // (without a banner of its own: its publisher's page that names a wide picture)
     static const Made w[] = {
       {.id = 301, .en = "Quiet Harbour", .links = "{\"url\":\"https://daycomics.com/content/1\"},{\"url\":\"https://toomics.com/en/webtoon/episode/toon/8695\"},{\"url\":\"https://toptoon.com/comic/ep_list/quiet_harbour\"}"},

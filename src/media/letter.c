@@ -233,13 +233,24 @@ int lv_letter(const uint8_t *font, size_t fn, int style, const char *title, unsi
     if (!sh.fill || !sh.edge || !a || !tmp || !px) goto done;
     const float turn = st->tilt * 0.1f * -0.01745329f; // (climbing)
     sh.sn = sinf(turn); sh.cs = cosf(turn); sh.cx = RIM; sh.cy = h - RIM;
-    float y = h - RIM - subh, most = 0;
-    for (int i = lines - 1; i >= 0; i--) {
-      const int f = cut[i], t = cut[i + 1] - 1;
-      const float wide = ww[f][t] * size[i] / 1000;
-      most = fmaxf(most, wide);
-      if (!line_draw(&p, ft, &sh, word[f], (size_t)(word[t] + len[t] - word[f]), RIM + 1, y - down[f][t] * size[i] / 1000, size[i], st->track, fmaxf(1.6f, size[i] * st->edge / 1000))) goto done;
-      y -= size[i] * ((up[f][t] + down[f][t]) / 1000 + APART);
+    float most = 0;
+    for (int go = 0; ; go++) { // (a swash can reach out further than its letter's said to be wide: a little smaller then, till all of it is in)
+      float y = h - RIM - subh;
+      most = 0;
+      memset(sh.fill, 0, (size_t)w * h); memset(sh.edge, 0, (size_t)w * h);
+      for (int i = lines - 1; i >= 0; i--) {
+        const int f = cut[i], t = cut[i + 1] - 1;
+        const float wide = ww[f][t] * size[i] / 1000;
+        most = fmaxf(most, wide);
+        if (!line_draw(&p, ft, &sh, word[f], (size_t)(word[t] + len[t] - word[f]), RIM + 1, y - down[f][t] * size[i] / 1000, size[i], st->track, fmaxf(1.6f, size[i] * st->edge / 1000))) goto done;
+        y -= size[i] * ((up[f][t] + down[f][t]) / 1000 + APART);
+      }
+      const int clear = 2 + (int)(size[0] * st->deep / 1000 + 0.5f); // (its side goes on from there)
+      int out_ = 0;
+      for (int j = 0; j < h; j++) for (int i = w - clear; i < w; i++) out_ |= sh.edge[(size_t)j * w + i] > 24;
+      for (int i = 0; i < w; i++) out_ |= sh.edge[i] > 24 || sh.edge[(size_t)w + i] > 24;
+      if (!out_ || go == 6) break;
+      for (int i = 0; i < lines; i++) size[i] *= 0.955f;
     }
     // ---- and coloured: a glow of its colour, its side, its outline, itself ----
     const size_t all = (size_t)w * h;

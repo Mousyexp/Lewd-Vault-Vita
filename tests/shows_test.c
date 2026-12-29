@@ -272,6 +272,22 @@ int main(void) {
   lv_show_line(ln, sizeof ln, "dawn chorus", &s[0], 20812);
   CHECK(lv_show_unline(ln, kk, sizeof kk, &b, &day) && !strcmp(kk, "dawn chorus") && day == 20812 && !memcmp(&b, &s[0], sizeof b), "%s", ln);
   for (size_t c = 0; c + 2 < strlen(ln); c++) { char cut[1200]; snprintf(cut, sizeof cut, "%.*s", (int)c, ln); lv_show_unline(cut, kk, sizeof kk, &b, &day); }
+  { // (its own website, when that's of the kind that has its logo: kept; a line from before that was, read still)
+    static const struct { const char *links, *want; } L[] = {
+      {"{\"url\":\"https://x.example/a\"},{\"url\":\"https://fern-valley.af-original.com/en/\"},{\"url\":\"https://other.deregula.com/\"}", "https://fern-valley.af-original.com/en/"},
+      {"{\"url\":\"https://x.example/fern.af-original.com/\"},{\"url\":null},7", ""}, {"", ""}};
+    const char *const kf[1] = {"fern valley"}; char t[700]; LvShow o, c;
+    for (size_t i = 0; i < sizeof L / sizeof *L; i++) {
+      snprintf(t, sizeof t, "{\"data\":{\"a0\":{\"media\":[{\"id\":5,\"title\":{\"romaji\":\"Fern Valley\",\"english\":null},\"genres\":[],\"tags\":[],\"externalLinks\":[%s]}]}}}", L[i].links);
+      CHECK(!lv_anilist_read(t, strlen(t), kf, 1, &o) && o.id == 5 && !strcmp(o.site, L[i].want), "%zu: \"%s\"", i, o.site);
+      lv_show_line(ln, sizeof ln, kf[0], &o, 7);
+      CHECK(lv_show_unline(ln, kk, sizeof kk, &c, &day) && !strcmp(c.site, L[i].want), "%s", ln);
+    }
+    lv_show_line(ln, sizeof ln, kf[0], &o, 7);
+    char *last = strrchr(ln, '\t'); if (last) *last = 0;
+    CHECK(lv_show_unline(ln, kk, sizeof kk, &c, &day) && c.id == 5 && !c.site[0], "the line as it was before: %s", ln);
+    CHECK(lv_anilist_ask(q, sizeof q, k, 3) && strstr(q, "externalLinks{url}"), "asked for");
+  }
   // ----- pictures from elsewhere -----
   static const char MAPE[] = "<urlset><url><loc>https://hstream.moe</loc></url><url><loc>https://hstream.moe/hentai/dawn-chorus-2</loc></url><url><loc>https://hstream.moe/hentai/misty-pier-ii-1</loc></url>"
     "<url><loc>https://hstream.moe/hentai/dawn-chorus-1</loc></url><url><loc>https://hstream.moe/hentai/amber-lake-the-animation-10</loc></url><url><loc>https://hstream.moe/hentai/Odd..Name-1</loc></url>"

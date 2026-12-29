@@ -96,8 +96,8 @@ static int shown(const char *html, const char *page, char *out, size_t cap) {
   int best = 0;
   for (const char *p = html; (p = strcasestr(p, "logo")); p += 4) {
     const char *a = p, *e = p;
-    while (a > html && !strchr("\"'( \t\r\n>,=", a[-1])) a--;
-    while (*e && !strchr("\"') \t\r\n<,?&", *e)) e++;
+    while (a > html && !strchr("\"'( \t\r\n<>{},=", a[-1])) a--;
+    while (*e && !strchr("\"') \t\r\n<>{},?&", *e)) e++;
     size_t n = (size_t)(e - a);
     if (n < 6 || n > 160 || (strncasecmp(e - 4, ".png", 4) && strncasecmp(e - 5, ".webp", 5)) || memchr(a, '\\', n)) continue;
     const char *name = e;

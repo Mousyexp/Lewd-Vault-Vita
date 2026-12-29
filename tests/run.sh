@@ -30,6 +30,8 @@ build conv src/core/conv.c src/core/json.c && "$out-conv"
 # (a torrent by way of TorBox or Real-Debrid, both made up)
 build debrid -D_GNU_SOURCE src/core/booru.c src/core/shows.c src/core/logos.c src/core/json.c -lpthread && "$out-debrid"
 build shows -D_GNU_SOURCE src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c && "$out-shows"
+# (a show's own logo: where one's to be had, and what the pages that have one name)
+build logos -D_GNU_SOURCE src/core/logos.c && "$out-logos"
 build subs src/core/subs.c && "$out-subs"
 build jav -D_GNU_SOURCE src/core/jav.c src/core/shows.c src/core/logos.c src/core/booru.c src/core/json.c src/core/vault.c src/core/lvcrypt.c && "$out-jav"
 build comics -D_GNU_SOURCE src/core/comics.c src/core/shows.c src/core/logos.c src/core/manga.c src/core/booru.c src/core/json.c && "$out-comics"
@@ -52,8 +54,12 @@ if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include 
   build webpanim src/media/webpanim.c -lwebp && "$out-webpanim" tests/webp
   # (a comic's pages: which are fetched and made first, on a made-up site and card where everything goes wrong)
   build pages -std=gnu11 -Wno-clobbered -Wno-format-truncation src/media/image.c src/media/resize.c src/core/manga.c src/core/json.c -lpng -ljpeg -lwebp -lpthread && "$out-pages"
+  # (a show's logo made to fit a banner, and the names lettered for those that have none)
+  if command -v pkg-config >/dev/null && pkg-config --exists freetype2; then
+    build letter -D_GNU_SOURCE $(pkg-config --cflags freetype2) src/media/mark.c src/media/letter.c -lpng -lwebp $(pkg-config --libs freetype2) && "$out-letter" tools/fonts/letters 2>/dev/null
+  else echo "letter: skipped (no FreeType here)"; fi
 else
-  echo "image, webpanim, pages: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
+  echo "image, webpanim, pages, letter: skipped (no libpng, libjpeg-turbo or libwebp headers here)"
 fi
 # (which picture of a video is for which refresh of the screen)
 build pace && "$out-pace"

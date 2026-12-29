@@ -138,11 +138,17 @@ pixel while it moves and on whole pixels at rest.
 - **The full view:** the picture grows out of its card and flies back into it over the live page; pictures
   lie side by side under the finger; zoom and flings glide on; the sharp picture comes up over the quick
   one; the filmstrip and the header follow. The videos' page, Favourites and comics do the same.
+- **Episodes, Comics and JAV:** the page comes in one part after another; the banner is pushed on by the next one, or drawn on by a finger (below); a poster, or the banner itself,
+  flies to its place on the show's page and back (`ep_flight` in `src/screens/episodes.c`); a comic's cover comes up out of its card or the banner.
 - **The player:** play is drawn out into pause; skips add up in one sign; bar, volume and speed are on
   springs; buffering is a ring that fills; the seek preview goes dark, with a ring, where nothing's here yet.
 - **A page asked for anew** says so in a pill: three balls hop until it's here, then they're drawn into a check.
 - **Settings:** the chosen row's light glides, switches stretch, values roll, the storage ring is swept
   round, a row that asks twice turns red with a line running out. Theme and background glide between colours.
+- **What's switched on answers at once** (`src/app/spark.c`, all of it drawn, nothing longer than half a second): a heart is squeezed, jumps up and throws out small ones; a plus turns and is
+  drawn into a tick; a save's arrow falls into its tray, the ring round it shows how far it is, and it ends in a tick; a switch stretches as it goes over, a tick in its knob.
+- **Only under a finger:** a card touched lights up and sinks, and lets go when it's let go of (`touch_film`); the cards of a row hang on the finger, a little apart, and close up again; a row
+  or a page drawn past its end glows at its edge (`edge_light`), a banner drawn down grows. No ripples: nothing is waited for.
 - **And:** a heart bursts into small ones and its count rolls up; PIN digits fly into their dots, and those
   into the heart; a wrong one flashes red; the calculator's keys light up; messages have an icon in front
   (done, a problem, something going, a heart); a save's button turns into its check.
@@ -433,6 +439,15 @@ It's a thread of its own, so a banner waits for nobody's answer: the first sourc
 kept in `show_pics2.tsv`.
 **The banner over the page takes only pictures drawn to be banners** (`show_proper`, `cat_proper`): AniList's, or that of what the show goes on from or was made of (about 3 of 10 popular ones have one). No still, no
 poster: a section where nobody has one shows popular shows that do, and while AniList is being asked its place is held. Posters are left for when AniList can't be reached, or is off in Settings. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
+
+**The banner's title is the show's own logo**, clear round its letters, in place of its name in the app's font (`ep_name` in `src/screens/episodes.c`, `src/core/logos.c`, `src/media/mark.c`). There's no list of
+them that may be read without a key of its own, so they come from three places: 19 that were looked at one by one (`KNOWN`: from the shows' own websites; the comics they were made of have them too), a show's
+website where AniList names one of the kind AnimeFesta's shows have, and a comic's own page on Manta or Tappytoon (33 of 395 popular ones, December 2026). A logo is trimmed to its letters, fitted into 448x118, and given a light rim where
+it's too dark for the page; a poster or a photo is refused. One in Japanese letters has the name small beside it.
+**For all others the title is lettered** (`src/media/letter.c`): one of fourteen faces that goes with the show's genres, the same each time, its lines set to each other's width, in the strongest colour of its own banner
+(`lv_tint_of`), with an outline, some with a side or a slant. That's the app's own work, not the show's logo. A name in letters the faces haven't got, or too long to be read, stays plain text.
+**The banner goes on after six seconds** (`HERO_STAY`): the next picture comes in over the one before, which is left behind at a third of its speed and goes dark; the words are out first and in last. The pill of
+the one shown fills as its time goes by. A finger takes it along; let go of past 30 %, or flicked, it goes on, else back (`hero_pull`).
 
 **An episode's own still** (`sp_pic` in `src/screens/episodes.c`). What the sites have for their episodes differs (December 2026): stills 320 to 1280 across on Hentai Moon,
 HentaiMama, HentaiPlay, HentaiSea, HentaiCity and Hentai Uncensored, 192 on Hentaigasm, and only upright posters on MioHentai, HentaiWorld, HentaiPRN and HentaiOcean
@@ -1213,6 +1228,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/hls.c`, `media/remux.c` | A video that comes in pieces as one long file; the same as an MP4 for the vault |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
+| `media/mark.c`, `media/letter.c` | A show's own logo made to fit a banner; a name lettered for one that has none (FreeType) |
 | `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
 | `media/small.h`, `blocks.c`, `reel.c` | The moving previews: a video's picture made card-sized, compressed the way the GPU reads it, and how they're kept on the card |
@@ -1230,7 +1246,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
 | `app/netpics.c` | The pages' pictures from the network: two threads, up to six at once, their copies on the card |
 | `app/achievements.c` | Milestones and achievements |
-| `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, the anime girls |
+| `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/spark.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, what answers a touch or a switch (hearts, ticks, glows), the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
 | `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the full views and for the cards, and any GIF's first frame (gifdec: public domain) |
 | `app/loops.c`, `screens/web_loops.c` | The videos moving on their cards; what's fetched for the Browser's |
@@ -1255,6 +1271,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `src/third_party/qrcodegen.*` | Project Nayuki's QR code generator (MIT, its notice in the file) |
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
+| `tests/logos_test.c`, `tests/letter_test.c` | Where a show's logo is to be had, on made-up pages; made-up logos fitted, posters refused, every face lettering short, long and impossible names, broken files |
 | `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c`, `tests/heads_test.c` | The downloads, and the first bytes for the cards, against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |
@@ -1273,7 +1290,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tools/make-ui-icons.mjs`, `tools/make-site-icons.mjs` | The tab bar's and buttons' icons (`ui/`); the sites window's icons (`sites/`) |
 | `tools/make-livearea.py`, `tools/make-livearea.mjs` | The bubble, cover art and splash; the LiveArea page (Chromium via Playwright) |
 | `font.ttf` | DejaVu Sans; the Vita's own font is used for Japanese |
-| `tools/fonts/` | Nunito ExtraBold (`title.ttf`), what titles and headings are set in (`title()` in `src/app/text.c`; a letter it hasn't is DejaVu's), and Great Vibes (`script.ttf`), the logo's; both SIL OFL |
+| `tools/fonts/` | Nunito ExtraBold (`title.ttf`), what titles and headings are set in (`title()` in `src/app/text.c`; a letter it hasn't is DejaVu's), and Great Vibes (`script.ttf`), the logo's; both SIL OFL. `letters/`: the fourteen faces of the banners' names, cut down to Latin letters and renamed; who made each, and their licences (OFL 1.1, Apache 2.0), in `letters/LICENSES.txt` |
 | `cacert.pem`, `intermediates.pem`, `certs.bin` | Mozilla's roots and intermediates (MPL-2.0); `certs.bin` made from them by `tools/make-certs.py` |
 
 The Title ID `LWDV00001` is where the Vita keeps the app and its data: don't change it.
