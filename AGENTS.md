@@ -28,12 +28,12 @@ so order matters there.
 
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, fuzzing, the GIF
   and picture decoders and the loading of a comic's pages (both need libpng, libjpeg-turbo and libwebp's headers), what the
-  interface moves by, the fingers on the screen, what the Wi-Fi check goes by, the app's condition variables, the jobs and threads begun aside (`tests/aside_test.c`), the list of open files (`tests/files_test.c`), the memory card's upkeep, the Library's kept cards and those decoded ahead
+  interface moves by, the fingers on the screen, what the Wi-Fi check goes by, the app's condition variables, the jobs and threads begun aside (`tests/aside_test.c`) and those that mustn't hold up the drawing (`tests/threads_test.c`), the list of open files (`tests/files_test.c`), the memory card's upkeep, the Library's kept cards and those decoded ahead
   (`tests/shelf_test.c`, `tests/ahead_test.c`), the vault and the syncs with
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing
   (`tests/scarce_read_test.c`), when a streamed video starts and stops
-  (`tests/buffer_test.c`), what's made up between a video's pictures (`tests/tween_test.c`) and how they're made
-  smaller (`tests/less_test.c`), the video player on a made-up Vita
+  (`tests/buffer_test.c`), how a video's pictures are made
+  smaller (`tests/less_test.c`), moving WebPs (`tests/webpanim_test.c`), the video player on a made-up Vita
   (`tests/player_test.c`; needs FFmpeg and its libraries), two devices' lists put together
   (`tests/fold_test.c`), the downloads, and the first bytes for the Browser's cards, against
   `tests/net/stand_in.py` and the Drive sync against `tests/drive_mock.py` (need libcurl), and the two

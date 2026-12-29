@@ -43,8 +43,7 @@ Commits since `main`, oldest first:
     **Locks: six threads** tries it.
 18. A second one, also there before: more decoded pictures at once than their list had places for, as a vault opened (`done_put` and
     `done_back` in `src/app/ahead.c`; tried by `tests/ahead_test.c`). The Library's quicker cards had made it likelier.
-19. **Sixty pictures a second for every video** (Settings: Smooth motion). What's between two of a video's pictures is made up from how
-    everything in them moves (`src/media/tween.h`), also where the Vita has no time for all of them. What's bigger than the
+19. **Every kind of video at its own full rate.** What's bigger than the
     screen is made smaller as it leaves the decoder (`src/media/less.h`), older kinds aren't decoded at full size, and
     HEVC and ten-bit H.264 have NEON code of our own in FFmpeg (`tools/ffmpeg`). 35 more kinds of video and 32 of sound open.
 20. **An FLV, MPG or TS that starts at 0** held up the player, whatever was opened after it and the Library's previews for a minute or
@@ -68,11 +67,16 @@ Commits since `main`, oldest first:
     screen (`slabs_ready`, `cat_room`); Episodes' and Comics' threads begun, and what the card keeps for them read, while the Browser's idle (`pages_ready`; nobody goes online
     before the page is opened). In the emulator, on made-up sites: opened for the first time, Episodes misses one screen (39 ms) instead of five (60, 36, 34, 18 and 14 ms); after that every
     change between Pictures, Episodes, Comics and the Library is under 10 ms. The stars not given in a save's steps can be seen.
-28. After the owner's second round with it on a real Vita (`e7df18c` and after): made-up pictures were what smeared and stuttered, so Smooth motion starts at **Even** (the video's own
-    pictures) and Made-up 60 is a choice; episodes can't be swiped away from, a window near the end offers the next one with a countdown (`src/screens/next_up.c`); a streamed
+28. After the owner's second round with it on a real Vita (`e7df18c` and after): made-up pictures were what smeared and stuttered, so Smooth motion is **Even** (the video's own
+    pictures) or off; episodes can't be swiped away from, a window near the end offers the next one with a countdown (`src/screens/next_up.c`); a streamed
     episode goes on after a sleep (`web_woke`); clips forget their place. Dubs are never chosen by themselves (`LvMedia.lang`, `lv_dub_named`, `src/media/sound_of.h`). Names the network won't
     look up are asked for over HTTPS (Hentaigasm). Clip sources: Rule34.xyz, Redgifs, Eporner and seven GIF sites, in place of Rule34Video. A landscape picture for every comic
     (`src/media/cut.h`). A new window for the Library's categories; Settings' rows, the nav bar's icons, the card size's button.
+29. After the owner's third round with it on a real Vita (`366c3cf` and after). Player: Made-up 60 is gone; upright videos taller than the video chip's own player takes evenly play in ours
+    (720x1056); clips loop where they stopped before; a finger held for 2x as it was; a double tap leaves the controls alone; a skip while paused shows its place at once and stays; nothing begun for a skip can hold the
+    drawing up (`src/core/threads.c`); the frames over the bar are kept on the card (`src/app/strips.c`). Browser: the source button's one width with a fade, the kinds at one place on all pages and 13 % wider (the Library's
+    too), titles like Settings', the saved label a tick alone, a Debrid button, one key label, comics' covers less round. Rule34.xyz's list comes with its tags, so nothing in it is refused later. HentaiGif
+    and PornGifs, moving WebPs (`src/media/webpanim.c`). Banners: only real ones over the page, ten more publishers' for comics, stills of old shows from Hentai Moon and HentaiSea.
 
 ## To do, in this order
 
@@ -100,25 +104,26 @@ Commits since `main`, oldest first:
 
 ## What to tell the owner
 
-- **Smooth motion on Made-up 60: sixty a second is true of what reaches the screen, on a made-up Vita.** In `tests/player_test.c` all 48 kinds of file, and slow
-  decoders (19 to 40 ms a picture), show something new on every screen then; Even shows the video's own pictures, evenly. How long a real Vita's decoders take can't be known here:
-  Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
+- **How long a real Vita's decoders take can't be known here**: Settings › Video player says it of the last video, with how many a second were seen. Ask for that line if one isn't smooth.
+- **The app standing still after a ten-second skip** couldn't be made to happen here: what could have held the drawing up was taken out of its way. Ask whether it still does.
+- **Rule34.xyz's filter for minors stays**, as with every source: what it catches is left out of the list now instead of being refused when it's opened, and what it caught by mistake is let through.
+- **XGifsBR isn't in**: it says neither what a GIF shows nor how old anyone in it is, and its drawn ones have many of child characters.
+- **Banners over the page:** 3 of 10 popular shows have a proper one, 8 of 10 popular comics. A section without one shows others that have it. The newest comics have none anywhere.
 
 - **Hentai Moon isn't a dubbed source**: of 194 of its videos listened to, 2 were dubbed (Russian), and both say so in their files, which is looked at now before one plays.
   An English dub whose file and title don't say so can't be told; none was found.
 - **Hentaigasm's "host" error**: its site and certificates are fine from here; what was left is the name look-up, which some networks refuse for such sites. Asked for over HTTPS now. Not provable
   from here: ask the owner.
-- **Clip sites asked for that aren't in:** cartoonpornvideos.com and tiava.com (link to other sites, mostly Eporner, which is in); hentaigif.org, xgifsbr.com (moving WebP only); porngifs.com (nothing says what a GIF
-  shows, so the filter can't work); wetgif.com, tophentaigallery.com, npns.fr, gifyporn.com, hentaiporns.net (a handful of files each); truyen-hentai.com (shows Reddit's and Redgifs'); cartoonporn.to (comics);
+- **Clip sites asked for that aren't in:** cartoonpornvideos.com and tiava.com (link to other sites, mostly Eporner, which is in); xgifsbr.com (above); wetgif.com, tophentaigallery.com, npns.fr, gifyporn.com, hentaiporns.net (a handful of files each); truyen-hentai.com (shows Reddit's and Redgifs'); cartoonporn.to (comics);
   xxxhentaipics.com (404); r34.app (a front for the same boorus); anihen.pro (articles); luscious.net (its API refuses).
-- **Wide pictures:** of the newest 48 shows 37 have one instead of 22, of the popular 57 it's 56 instead of 50; of 157 comics 125 instead of 63. The others
+- **Wide pictures:** of all 833 shows about 9 of 10 have one now instead of 6 (measured on 60 of those without), of the 50 trending comics 43 instead of 36. The others
   have none on any source that could be read: their poster is shown.
 - **Opening Episodes for the first time: one screen is still missed in the emulator** (39 ms). Each part of it is slow that once and under 2 ms from then on, as code the emulator translates
   when it's first run; a real Vita needn't do that, but it couldn't be measured on one.
 - **Files saved or converted before stay as they were**: sharper only once they're saved again.
 - **A phone's upright video** (turned by a note in its file) has an upright preview, but lies on its side in the full player; upright files from the sites play upright.
 - **What's still made ready before it plays** (with how far it is): 4K where no picture can be left out, ProRes at 1080p, big lossless
-  files. Fast, tangled motion may look soft for a sixtieth of a second: what's made up between two pictures is a blend there.
+  files.
 - **Episodes' stills**: hstream.moe has them for about a quarter of all episodes, the sources for most others; about 5 % have only a poster (39 % before).
   An episode that's only there at 1080p may take up to ten seconds longer to start: a smaller one is looked for first.
 - **How large the sources' videos are** (December 2026, by the headers of 6 shows each): Hentai Moon and HentaiMama 480p, Hentaigasm and MioHentai 720p,

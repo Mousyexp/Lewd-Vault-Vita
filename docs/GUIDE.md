@@ -93,7 +93,7 @@ Library at the right shows it in those colours.
 Videos, in both full views: a play/pause button in the middle with ten seconds back and on either side,
 the bar at the foot (every part that's here lighter, the time left in a pill); a double
 tap at the left or right third skips ten seconds back or on, with a ripple there, and more of them add
-up. Swipe a picture or
+up; the controls stay as they were, shown or not. Paused, the picture of the new place comes at once, and it stays paused. A finger held on the screen plays at 2x until it's lifted. Swipe a picture or
 video down to close it: it follows the finger, smaller, and flies back into its card. An episode
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
@@ -105,7 +105,7 @@ Library with two fingers to make the cards a size bigger or smaller (the three s
 size, whose button stands beside the filters': its nine tiles go together into four and one, and the cards set out in a wave from it). On the Comics shelf each book has its spine, its pages' edges and a bar for how far it's been read.
 
 The tab bar: its capsule stretches from tab to tab, and each icon does what's its own when it's pressed (the Library's cards are
-shuffled, the compass' needle swings round, the Slideshow's play turns to a stop and back, the cog turns: `nav_act` in
+shuffled, the compass' needle swings round, the Slideshow's play turns to a stop and back, the cog turns; the cards and the play are done in 0.3 and 0.4 s: `nav_act` in
 `src/app/tabbar.c`); the Library shows how many came in from the
 Browser since it was looked at; the Browser has a ring while a save, an offline copy or a conversion
 is going; hold Library for the Comics shelf, hold Browser for Favourites. A new tab slides in from its
@@ -386,8 +386,8 @@ vault, and nothing's written of what's watched in Untraceable (`src/screens/epis
 **Debrid** finds episodes among sukebei.nyaa.si's anime torrents and plays them through your own
 **TorBox** or **Real-Debrid** account: the Vita sends the torrent's address to the service, which fetches it and gives a
 link to the video. **It needs that account's API key, and without one it isn't used at all**: its row says **API KEY NEEDED**
-on amber, it has a button for the key instead of a switch, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
-`src/screens/episodes.c`). ✕ on it opens its window (`src/screens/debrid_ui.c`), and □ does once there's a key: the key is typed there or sent from a phone
+on amber, once, it can't be switched on, it can't be the main source, and no search, not even one of all sources, asks it (`es_locked` in
+`src/screens/episodes.c`). The **Debrid** button in the episode sources' window opens its own (`src/screens/debrid_ui.c`), and so does ✕ on its row (□ once there's a key). It finds episodes alone, so the comic sources' window has no such button: the key is typed there or sent from a phone
 (the Wi-Fi transfer page, its code leading to the right box), looked at by the service (TorBox's `/user/me`, Real-Debrid's `/user`), changed, checked again or
 removed. The window and the row say whose account it is, its plan and how many days it has left; a key that isn't taken (**KEY REFUSED**) or an account without
 a paid plan (**NO PAID PLAN**) locks the source again, which is noticed the next time the app's open or as soon as the service refuses something.
@@ -404,19 +404,21 @@ larger). A show with a never-shown word among its tags or in its story is left o
 adult anime only, has the wide banners, scores and stories, and **HentaiMama**'s search is for shows it
 hasn't got: both are sent the show's name and nothing else, and a match counts only if the names are nearly
 the same (`LV_SHOW_SAME`; season numbers must agree). The
-answers are kept in `ux0:data/LWDV00001/shows.tsv` (not in Untraceable). Settings, **Banners and stories** turns
+answers are kept in `ux0:data/LWDV00001/shows2.tsv` (not in Untraceable). Settings, **Banners and stories** turns
 those two and the pictures below off (`src/core/shows.c`, `src/screens/shows.c`).
 
 **Pictures from elsewhere** (only pictures; names, scores, tags and stories stay the catalogue's and AniList's). AniList has a banner for a quarter of the
 popular shows and an eighth of the rest. The others get one, in this order: a 960x540 still of an episode from **hstream.moe**, one from **HentaiOcean** (up to 1920x1080, the newest episodes
 first), from **HentaiWorld** (1280x720) or **HentaiPlay** (704x400), one from the show's page on
-**HentaiMama** if it's wide enough, the catalogue's own picture where that's a wide one, and last one made of the poster. Of the 48 newest shows
-37 have a wide picture that way (22 without the three), of the 57 most popular 56 (December 2026). A poster that turns out to be a wide picture, or that
+**HentaiMama** if it's wide enough, a still of its first episode on **Hentai Moon** (up to 854x480) or **HentaiSea** (480x270), which have most of the old ones, the catalogue's own picture where that's a wide one, and last one made of the poster. Of the 48 newest shows
+37 have a wide picture that way (22 without the three), of the 57 most popular 56; of all 833 it was 490 before Hentai Moon and HentaiSea were asked, and of 60 of the rest those two had 47 (December 2026). A poster that turns out to be a wide picture, or that
 can't be had, is replaced by AniList's cover or hstream.moe's. No show's name is sent to hstream.moe to find out what it has: its list of all episodes (47 KB) and HentaiMama's of its shows (27 KB) are read
 once a week (`shows_hs.tsv`, `shows_hm.tsv`), HentaiOcean's each day (7 KB, `shows_ho.tsv`), HentaiWorld's and HentaiPlay's (`shows_hw.tsv`, 0.4 MB; `shows_hp.tsv`) once a week too, and looked through here;
-only the pictures themselves, and HentaiMama's page of a show nobody else has a picture of, are asked for. One that nobody had a picture of is looked for again after three days.
+only the pictures themselves, and, for a show nobody else has a picture of, HentaiMama's page and a search on the two video sites, are asked for. One that nobody had a picture of is looked for again after three days.
 It's a thread of its own, so a banner waits for nobody's answer: the first source that's known gives it, and one that can't be had makes room for the next. What was found is
-kept in `show_pics.tsv`. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
+kept in `show_pics.tsv`.
+**The banner over the page takes only pictures drawn to be banners** (`show_proper`, `cat_proper`): AniList's, or that of what the show goes on from or was made of (about 3 of 10 popular ones have one). No still, no
+poster: a section where nobody has one shows popular shows that do, and while AniList is being asked its place is held. Posters are left for when AniList can't be reached, or is off in Settings. The banner's next picture and the one before are made ahead, and the connections the first pictures come over are opened while the catalogue's still being read.
 
 **An episode's own still** (`sp_pic` in `src/screens/episodes.c`). What the sites have for their episodes differs (December 2026): stills 320 to 1280 across on Hentai Moon,
 HentaiMama, HentaiPlay, HentaiSea, HentaiCity and Hentai Uncensored, 192 on Hentaigasm, and only upright posters on MioHentai, HentaiWorld, HentaiPRN and HentaiOcean
@@ -432,9 +434,10 @@ real stills is asked right beside the main one, before AniList has said the show
 
 **Comics.** The same page for comics (`episodes.c` draws both; what's the comics' own is in `src/screens/comics.c`). Its
 catalogue is **AniList**'s adult manga and webtoons (`src/core/comics.c`), with their names, covers, banners, stories, scores and
-categories. One without a banner (four of ten of the page's first rows, nearly all of the new ones) has the wide picture its publisher's own page names
-(TOPTOON, Toomics, Bomtoon; 750x400): the page's address comes with AniList's answer, and it's read only as the comic is about to be shown (`LV_WIDE_OF`, `src/app/netpics.c`). Of 157 comics 63 had
-a wide picture, now 125. The rest, and any whose wide picture hasn't come within half a second, show a landscape piece of their own cover, cut where the faces are likely to be
+categories. One without a banner has the wide picture its publisher's own page names, 720x330 to 1200x600: TOPTOON's, Toomics', the French, German, Spanish and Thai editions of Lezhin, Delitoon, Bomtoon's Taiwanese one,
+Comic Days, Young Jump, Young Magazine, Gangan Online, GANMA! and WeComics (`lv_comic_page`; the Korean Bomtoon and Lezhin's own show theirs only to who's signed in). The page's address comes with AniList's answer, and it's read only as the comic is
+about to be shown (`LV_WIDE_OF`, `src/app/netpics.c`); a publisher's own sign isn't taken for a picture (`lv_wide_of`). Of the 50 trending ones 43 have a wide picture (28 a banner), of the 50 most popular 47, of the 50 from Korea 46; the newest have none anywhere (December 2026).
+The banner over the page shows only comics that have one, the trending first. The rest, and any whose wide picture hasn't come within half a second, show a landscape piece of their own cover, cut where the faces are likely to be
 (`src/media/cut.h`: skin tones, sooner near the top; 0.3 ms on a PC); the banner fades in over it. The catalogue isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
@@ -451,9 +454,9 @@ another by the chapter's number. Favourites are in `comic_favs.tsv`, a site's ow
 `comic_hidden.txt`. What's never shown is looked for in names, categories and stories here, and more strictly than in a site's own
 list: the page is the app's own choice of what to offer.
 
-**Clips** come from the boorus' videos and from sites of their own (`src/core/clip_sites.h`): **Rule34.xyz** (its hentai, longer ones, 2D and Genshin Impact; its JSON answers a POST),
+**Clips** come from the boorus' videos and from sites of their own (`src/core/clip_sites.h`): **Rule34.xyz** (its hentai, longer ones, 2D and Genshin Impact; its JSON answers a POST, tags and all, so what's never shown isn't in the list to begin with),
 **Redgifs** (a token for the session, as its own page gets one), **Eporner**, and seven GIF sites that have their GIFs as MP4 or WebM: PornoGifs, GifPornTube, ThatPervert, HardcoreGify, HentaiGifz, Whentai and
-Free-Hentai. (The Vita's decoder has no GIF or moving WebP in it: a site with only those isn't a clip source.) Rule34Video is gone: its certificate is broken for everybody (December 2026). What a list doesn't say, the video's own page does,
+Free-Hentai. **HentaiGif** has moving WebPs and **PornGifs** GIFs: neither is a video, so they play as GIFs do (`src/media/webpanim.c`, `app/gifplay.c`). XGifsBR isn't in: it says neither what a GIF shows nor how old anyone in it is. Rule34Video is gone: its certificate is broken for everybody (December 2026). What a list doesn't say, the video's own page does,
 whose tags are checked again. **Check sources** in the sites window asks every source of the tab, four at a time, and
 moves the ones that don't answer to the end, greyed; one that fails while it's shown offers the next of its own kind, clips after clips (`src_next_offer`) (the button sits centred between the tabs' pill
 and the ✕). Each site keeps its own order, time span and ratings (`site_prefs.txt` in the app's data):
@@ -528,10 +531,7 @@ in `ux0:data/LWDV00001/convert_keys.txt` only, and the service sees the video's 
 such a video stays a favourite.
 
 **Smooth motion** (Settings, Playback). **Even**, as it comes: only the video's own pictures, whole and sharp, each up for as evenly long as the screen's 59.94 a second allow; where one gives way to the next
-within a screen the two are drawn mixed, by how much of it is each one's. **Off**: as they were made. **Made-up 60**: something new on every screen, whatever the video was made with (24, 25, 30) and
-however many of its pictures the Vita had time for: where everything moves is looked for on small copies of two pictures, on the two cores that don't draw, and the graphics chip draws the one and the other
-moved along by as much as belongs to that moment, one fading into the other (`src/media/tween.h`, `film_mesh` in `src/screens/viewopt.c`). At a cut, or where nothing can be followed, the nearer picture is
-shown. It costs the decoder time and can smear drawings and letters, which is why it isn't what the app starts with; when the decoder falls behind, it steps aside by itself. With Even or Made-up 60 a video at a whole
+within a screen the two are drawn mixed, by how much of it is each one's. **Off**: as they were made. (Pictures made up between them smeared and stuttered on a real Vita: that choice is gone.) With Even a video at a whole
 rate is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60 one was left out every 17 seconds). Let go of 2x or 4x, a video slows down through the
 few pictures it had decoded for that, never standing still on one (`sw_slows` in `src/media/video.c`).
 
@@ -706,8 +706,7 @@ debug build talks to it when `ux0:data/LWDV00001/debug_drive.txt` holds its addr
 - **Made smaller as it's decoded.** What's bigger than the screen has any use for (1080p: half; 4K: a quarter each way) is
   brought to that size in one go as it leaves the decoder (`src/media/less.h`), ten bits and full colour too, and the older
   kinds (MPEG-1, -2 and -4, WMV1, FLV, H.263, Motion JPEG) aren't even decoded at full size.
-- **More than there's time for:** the pictures nothing else is decoded from are left out, evenly; with Smooth motion on Made-up 60
-  what's missing is made up.
+- **More than there's time for:** the pictures nothing else is decoded from are left out, evenly.
 - What's **too heavy** even so (4K, full HD of sixty a second in VP9) is made ready first: decoded
   once as fast as that goes, each picture made as big as the screen shows it, and put on the card as a light file, which
   plays from when the rest will be made in time ("Getting it ready for the Vita · 40%"). It's kept in
@@ -807,6 +806,7 @@ pictures a second, are taken once, as fast as they decode, and shown one and a h
 picture as big as its card shows it. `src/media/small.h` makes them small, `src/media/blocks.c` compresses them the way the GPU reads them, half a byte a
 pixel, and `src/media/reel.c` keeps them on the memory card (`loops7`, up to 384 MB, the Library's; `loops7w`, up to 128 MB, the Browser's, so that browsing never pushes the
 Library's out; encrypted for an Untraceable vault). A video that's saved has its own made right then, before anything else's.
+The seven frames over a video's bar are made along with it (`src/app/strips.c`), one small JPEG a video in `strips` (48 MB at most, with the vault's key), so they're there when the bar's touched; a streamed one's are kept as they come.
 A video that moves is then a picture drawn. It goes back to a picture that looks like the one after its last, with no
 crossfade. In memory they lie in leaves,
 textures of 1024 by 1024 with so many pictures each, 56 MB of them at most and only while there's plenty left: each video
@@ -1049,7 +1049,7 @@ makes each at exactly the size it draws.
   which the app makes room for (`lv_video_wants`).
 - **Too heavy to decode in time.** How long a picture takes is guessed from its kind and size, measured on its first ones, and
   weighed against how long it's up (`LvLoad` in `media/pace.h`): it's played as it is, or with every other picture where
-  leaving those out is enough (or fewer yet with Smooth motion on Made-up 60, which makes up the others), or made ready first (`media/ready.c`), which is a player's download like any other
+  leaving those out is enough, or made ready first (`media/ready.c`), which is a player's download like any other
   (`LvGrow`): what's made is played while the rest comes. The biggest pieces of a decoder's memory come from beside the
   app's heap (`media/bigmem.c`): a 4K picture is 12 MB, and eight of them are kept. Which pictures nothing else is
   decoded from is read from the file (`media/spare.h`).
@@ -1184,7 +1184,6 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | **`src/media/`** | **Pictures, videos, sounds** |
 | `media/image.c`, `media/resize.c` | WebP/JPEG/PNG to pixels at the size they're shown; making a picture smaller, sharp |
 | `media/video.c`, `media/pace.h`, `media/h264_sps.h` | FFmpeg with the H.264 hardware or its own decoders, else sceAvPlayer; when each picture is shown, and what's mixed; the H.264 header reader |
-| `media/tween.h` | The pictures between a video's own: where everything moves, and the two nets of points they're drawn on |
 | `media/ready.c`, `media/spare.h`, `media/less.h`, `media/bigmem.c` | A video too heavy for the Vita made into a light one; which pictures can be left out; a picture made a half or a quarter of its size; the decoders' big memory |
 | `media/vmem.c`, `media/avc_four.h`, `media/avc_big.h` | The memory videos play in; the pictures the H.264 hardware is tried with, tiny and of 1080p |
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
