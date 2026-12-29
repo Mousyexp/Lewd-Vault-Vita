@@ -806,6 +806,11 @@ static vita2d_texture *banner_tex(int w, int h) {
   return t;
 }
 static int banners_ready(void) { // (under the loading screen, or from the Browser, nothing going on there: one at a time. 1: they're there)
+  _Static_assert(EHP_H == 400, "BIG_OF's");
+  int all = 1;
+  for (int k = 0; k < EP_BANNERS; k++) all &= ep_big[k] != NULL;
+  if (all) return 1;
+  if (!big_there(W, EHP_H) && big_room(BIG_BANNER)) return 0; // (a helper's at it)
   vita2d_texture *t = banner_new();
   if (t) banner_let(t);
   return !t;

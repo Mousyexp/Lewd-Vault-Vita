@@ -426,20 +426,37 @@ static int slab_room(int *user, int *vram) {
   if (*vram < 0) *vram = 0;
   return *user + *vram;
 }
-static int slab_new(void) { // (one a frame at most: where it is, -1 none)
+// (a helper takes it: four megabytes, and the GPU told of them, was a screen missed)
+static struct { volatile int st; int may[2], vram; vita2d_texture *all, leaf[SLAB_N]; } slab_got; // (st: 0 not asked for, 1 on its way, 2 there. may: which memory it may be in, the better one first)
+static void *slab_main(void *arg) {
+  (void)arg;
+  slab_got.all = NULL;
+  for (int go = 0; go < 2 && !slab_got.all; go++) {
+    if (slab_got.may[go] < 0) continue;
+    slab_got.all = tex_blocks(slab_got.may[go] ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, LV_LEAF, SLAB_N, slab_got.leaf);
+    slab_got.vram = slab_got.may[go];
+  }
+  flag_set(slab_got.st, 2);
+  return NULL;
+}
+static int slab_comes(void) { return flag_get(slab_got.st) == 1; }
+static int slab_new(void) { // (one a frame at most: where it is, -1 none, or it's on its way: slab_comes)
   static unsigned last;
   int s = 0, user = 0, vram = 0;
   while (s < SLABS && slabs[s].all) s++;
-  if (s == SLABS || last == drawn_no || !slab_room(&user, &vram)) return -1;
-  last = drawn_no;
-  PN0();
-  for (int go = 0; go < 2 && !slabs[s].all; go++) {
-    const int in_vram = (user < vram) ^ go;
-    if (in_vram ? !vram : !user) continue;
-    slabs[s].all = tex_blocks(in_vram ? SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW : SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, LV_LEAF, SLAB_N, slabs[s].leaf);
-    slabs[s].vram = in_vram;
+  if (s == SLABS || last == drawn_no || slab_comes()) return -1;
+  if (flag_get(slab_got.st) != 2) {
+    if (!slab_room(&user, &vram)) return -1;
+    const int first = user < vram;
+    slab_got.may[0] = (first ? vram : user) ? first : -1; slab_got.may[1] = (first ? user : vram) ? !first : -1;
+    slab_got.st = 1;
+    if (aside(slab_main, NULL, 32)) return -1;
+    slab_main(NULL); // (nobody there for it: here)
   }
-  PN("previews' memory");
+  last = drawn_no;
+  slab_got.st = 0;
+  slabs[s].all = slab_got.all; slabs[s].vram = slab_got.vram;
+  memcpy(slabs[s].leaf, slab_got.leaf, sizeof slabs[s].leaf);
   if (!slabs[s].all) { slabs_more = 0; return -1; }
   slabs[s].mem = vita2d_texture_get_datap(&slabs[s].leaf[0]);
   slabs[s].idle = drawn_no;
@@ -458,7 +475,7 @@ static int leaf_for(Loop *l, int p) {
     if (drawn_no - leaves[k].since >= 3) at = k; else soon = 1;
   }
   if (at < 0 && soon) return LEAF_SOON;
-  if (at < 0) { const int s = slab_new(); if (s >= 0) at = s * SLAB_N; }
+  if (at < 0) { const int s = slab_new(); if (s >= 0) at = s * SLAB_N; else if (slab_comes()) return LEAF_SOON; }
   if (at >= 0) { leaves[at].whose = (short)(l - loops + 1); return l->leaf[p] = (short)at; }
   for (int least = 1; least >= 0; least--) {
     Loop *o = NULL;
@@ -492,6 +509,8 @@ static void slabs_look(void) {
     any = 1;
     if (slab_held(s)) slabs[s].idle = drawn_no; else if (drawn_no - slabs[s].idle > 240 && !slab_spare(s)) slab_free(s);
   }
+  static unsigned came; // (one that came, and nobody took: given back too)
+  if (flag_get(slab_got.st) != 2) came = drawn_no; else if (drawn_no - came > 240) { free_later(slab_got.all); slab_got.st = 0; }
   slabs_more = slab_room(&user, &vram);
   if (!any || mem_free(&u, &v) != 0) return;
   for (int in_vram = 0; in_vram < 2; in_vram++) {
@@ -516,12 +535,13 @@ static int slabs_ready(void) { // (1: they're there, or not wanted, or there's n
   int n = 0;
   if (eco_on || cfg.oneprev) return 1;
   for (int s = 0; s < SLABS; s++) n += slabs[s].all != NULL;
-  return n >= 2 || slab_new() < 0;
+  return n >= 2 || (slab_new() < 0 && !slab_comes());
 }
 // (all of a page's let go of, or everybody's: -1. What a thread's writing into goes when that's over)
 static void loops_let(int kind, int spare) {
   for (int k = 0; k < LOOPS_MOST; k++) if (loops[k].id && (kind < 0 || loops[k].kind == kind)) loop_drop(&loops[k]);
   for (int s = 0; s < SLABS; s++) if (slabs[s].all && !slab_held(s) && (!spare || !slab_spare(s))) slab_free(s);
+  if (!spare && flag_get(slab_got.st) == 2) { free_later(slab_got.all); slab_got.st = 0; } // (one that came, and nobody has yet)
 }
 static void loops_free(int kind) { loops_let(kind, 0); }
 

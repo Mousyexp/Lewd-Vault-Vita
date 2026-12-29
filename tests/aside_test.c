@@ -4,9 +4,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #define LOG(...) do { } while (0)
 static void pin_to_core(int core) { (void)core; }
+static int lock_now(pthread_mutex_t *m) { return pthread_mutex_trylock(m) == 0; }
 static int refuse; // (so many threads can't be made)
 static int made_up_create(pthread_t *t, const pthread_attr_t *a, void *(*f)(void *), void *arg) {
   if (refuse > 0) { refuse--; return 11; }
@@ -34,7 +36,7 @@ int main(void) {
   refuse = 1; helpers_ready();
   check(helpers.made == 0, "no helper to be had as the app starts: it goes on");
   helpers_ready(); helpers_ready();
-  check(helpers.made == HELPERS, "both helpers are there before they're wanted, and no more of them");
+  check(helpers.made == HELPERS, "the helpers are there before they're wanted, and no more of them");
   for (int r = 0; r < 3000; r++) {
     if (!aside(r < 300 && r % 9 == 0 ? slow : quick, (void *)1, r % 11 ? 32 : HELPER_KB + 32)) check(0, "a job wasn't taken");
     want++;
@@ -61,7 +63,11 @@ int main(void) {
   check(settled(&two) == -1 && threads_none(&two), "none to be had: it says so");
   threads_begin(&two);
   check(settled(&two) == 2 && !threads_none(&two) && comes(&seen[0], 1) && comes(&seen[1], 1), "asked for again, they're begun");
-  int was = now(&done);
+  int was = now(&done), took = 0;
+  for (int k = 0; k < 400; k++) { took += aside_idle(k % 40 ? quick : slow, (void *)1); if (k % 3 == 0) usleep(50); }
+  check(took > 0 && comes(&done, was + took), "what a helper that's free takes at once is done, once; the rest is refused");
+  check(helpers.made == HELPERS, "and no thread's made for it");
+  was = now(&done);
   aside_big(quick, (void *)1, 256, big_none);
   check(comes(&done, was + 1) && !now(&nones), "a job that wants more room is done, once");
   refuse = 1; // (the helper has none to hand)

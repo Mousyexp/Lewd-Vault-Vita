@@ -109,7 +109,7 @@ static void closer_start(void);
 static void video_open_async_ex(const char *path, const char *clip, int loop, int web, int post, int how, LvGrow *grow) {
   loops_yield(); // (one decoder: whoever makes the cards' moving previews lets go of it)
   flights_let_go();                    // (and one still on its way home with its picture)
-  { uint32_t need = lv_video_room(how == OPEN_SYS); if (need) { if (mem_short(need)) loops_free(-1); make_room(need); } } // (nothing, mostly: a player's memory is its own (media/vmem.h))
+  { uint32_t need = lv_video_room(how == OPEN_SYS); if (need) { if (mem_short(need)) bigs_shed(); if (mem_short(need)) loops_free(-1); make_room(need); } } // (nothing, mostly: a player's memory is its own (media/vmem.h))
   videos_close_now();  // (flush any video_close_later calls so closer_main drains them before opening)
   closer_start();
   pthread_mutex_lock(&cmx);

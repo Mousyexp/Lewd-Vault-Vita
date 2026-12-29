@@ -1,9 +1,9 @@
 // Jobs and threads that the drawing thread doesn't make itself.
 // (part of main.c's one translation unit: #included there, in order; see main.c. tests/aside_test.c)
 // Something short for another thread, on the other cores, that nobody waits for (kb: the stack it needs). 1: it's begun.
-// Two helpers stay for it once they've been there; a thread made for each cost the drawing thread its time, every second
-// and a half (whether there's Wi-Fi). Both busy, or a bigger stack wanted: a thread of its own, as before
-enum { HELPERS = 2, HELPER_KB = 128 };
+// Three helpers stay for it, there from the app's start; a thread made for each cost the drawing thread its time, every second
+// and a half (whether there's Wi-Fi). All busy, or a bigger stack wanted: a thread of its own, as before
+enum { HELPERS = 3, HELPER_KB = 128 };
 static struct { pthread_mutex_t mx; pthread_cond_t cv; struct { void *(*what)(void *); void *arg; } job[HELPERS]; int n, idle, made; } helpers = {.mx = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
 static void *helper_main(void *arg) {
   (void)arg;
@@ -12,7 +12,7 @@ static void *helper_main(void *arg) {
   for (;;) {
     while (!helpers.n) pthread_cond_wait(&helpers.cv, &helpers.mx);
     void *(*const what)(void *) = helpers.job[0].what; void *const with = helpers.job[0].arg;
-    helpers.job[0] = helpers.job[1]; helpers.n--; helpers.idle--;
+    helpers.n--; helpers.idle--; memmove(helpers.job, helpers.job + 1, (size_t)helpers.n * sizeof *helpers.job);
     pthread_mutex_unlock(&helpers.mx);
     what(with);
     pthread_mutex_lock(&helpers.mx);
@@ -26,10 +26,17 @@ static void helper_more(void) { // (one more of them; helpers.mx held)
   if (pthread_create(&t, &at, helper_main, NULL) == 0) { pthread_detach(t); helpers.made++; helpers.idle++; }
   pthread_attr_destroy(&at);
 }
-static void helpers_ready(void) { // (both, as the app starts: the first page that wanted one stood still while it was made)
+static void helpers_ready(void) { // (all of them, as the app starts: the first page that wanted one stood still while it was made)
   pthread_mutex_lock(&helpers.mx);
   while (helpers.made < HELPERS) { const int was = helpers.made; helper_more(); if (helpers.made == was) break; }
   pthread_mutex_unlock(&helpers.mx);
+}
+static int aside_idle(void *(*what)(void *), void *arg) { // (only if one of them is there for it at once. 0: they're busy)
+  int ok = 0;
+  if (!lock_now(&helpers.mx)) return 0;
+  if (helpers.idle > helpers.n) { helpers.job[helpers.n].what = what; helpers.job[helpers.n].arg = arg; helpers.n++; ok = 1; pthread_cond_signal(&helpers.cv); }
+  pthread_mutex_unlock(&helpers.mx);
+  return ok;
 }
 static int aside(void *(*what)(void *), void *arg, int kb) {
   pthread_t t; pthread_attr_t at;

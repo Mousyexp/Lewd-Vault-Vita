@@ -155,8 +155,9 @@ static void pn_note(const char *label, int scr, uint64_t from) {
   if (us < 2000) return;
   pt_note(label, scr, (uint32_t)us); LOG("pn   %s %.1fms\n", label, us / 1000.0);
 }
-#define PN0() uint64_t pn_at = sceKernelGetProcessTimeWide()
-#define PN(label) do { pn_note(label, (int)screen, pn_at); pn_at = sceKernelGetProcessTimeWide(); } while (0)
+static int marks_on = 1; // (every other half second nothing's marked nor counted: what a frame takes without all that, `plain`)
+#define PN0() uint64_t pn_at = marks_on ? sceKernelGetProcessTimeWide() : 0
+#define PN(label) do { if (marks_on) { pn_note(label, (int)screen, pn_at); pn_at = sceKernelGetProcessTimeWide(); } } while (0)
 #else
 #define PN(label) do { } while (0)
 #define PN0() do { } while (0)
@@ -266,6 +267,7 @@ static vita2d_texture *lot_tex(unsigned w, unsigned h, int clear) { // (NULL: it
   tex_over(t, p, w, h);
   return t;
 }
+static int in_lot(const vita2d_texture *t) { const uint8_t *p = vita2d_texture_get_datap(t); for (int k = 0; k < LOTS; k++) if (lots[k].mem && p >= lots[k].mem && p < lots[k].mem + LOT[k].size) return 1; return 0; }
 // A texture let go of for good, whichever memory it's in (the GPU's done with it)
 static void tex_gone(vita2d_texture *t) {
   if (!t) return;
@@ -277,12 +279,13 @@ static void tex_gone(vita2d_texture *t) {
   }
   vita2d_free_texture(t);
 }
+static int bigs_shed(void); static vita2d_texture *big_take(unsigned w, unsigned h); // (app/bigs.c)
 static int lots_shed(void) { // (memory's short: those nobody has anything in are given back. How many)
   int n = 0;
   pthread_mutex_lock(&lot_mx);
   for (int k = 0; k < LOTS; k++) if (lots[k].mem && !lots[k].p.held) { sceGxmUnmapMemory(lots[k].mem); sceKernelFreeMemBlock(lots[k].uid); lots[k].mem = NULL; lots[k].no = lot_now(); n++; }
   pthread_mutex_unlock(&lot_mx);
-  return n;
+  return n + bigs_shed();
 }
 // (n of `side` by `side` in the GPU's own compressed blocks, one after another in one piece of memory, for media/blocks.h
 //  to fill: that piece, to be let go of as any other texture is, and each of them in `one`)
@@ -319,7 +322,7 @@ static vita2d_texture *tex_get(unsigned w, unsigned h, int clear) {
 static vita2d_texture *tex_take(unsigned w, unsigned h, int clear) {
   // (video memory comes in 256 KiB granules: a small texture still takes a whole one)
   vita2d_texture *t = lot_tex(w, h, clear);
-  if (t) return t;
+  if (t || (!clear && (t = big_take(w, h)))) return t;
   long need = ((long)((w + 7) & ~7u) * h * 4 + 4096 + 0x3FFFF) & ~0x3FFFFL;
   int user = 0, cdram = 0, known = mem_free(&user, &cdram) == 0;
   if ((size_t)((w + 7) & ~7u) * h * 4 <= SMALL_TEX && (!known || user > (int)RESERVE_USER + (1 << 20)) && (t = tex_in(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, w, h, clear))) return t;

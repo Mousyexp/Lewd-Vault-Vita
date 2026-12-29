@@ -967,7 +967,7 @@ a pixel. The page before, a window's blurred page and what a full view leaves be
 on show, made by the DMA (`src/app/turns.c`). Nothing slow is done on the drawing thread: once the app is up
 it opens no file (what it needs from the card comes through `src/app/kept.c`, what it changes goes to the
 writer), starts no connection and waits for no job. The network's base starts on a thread of its own at launch (the online light
-shows offline until it's up), threads are made by a helper (`src/app/aside.c`: small jobs go to two that stay, there from the app's start; bigger ones get a thread a helper makes), sounds and the sites' icons are read
+shows offline until it's up), threads are made by a helper (`src/app/aside.c`: small jobs go to three that stay, there from the app's start; bigger ones get a thread a helper makes), the large textures that come and go with the pages are kept for the next one, made and given back by a helper (`src/app/bigs.c`), sounds and the sites' icons are read
 beside the screen, the font's letters at the sizes used most and the app's icons under the loading screen, and
 pictures that come in are put in a few at a time, none once a frame has spent 5 ms (`frame_busy`), the rest the
 next frame.

@@ -448,10 +448,13 @@ static void free_later(vita2d_texture *t) {
 //  four megabytes each, and all of them in one frame was a screen missed)
 static void free_due(int all) {
   const uint64_t from = sceKernelGetProcessTimeWide();
+  Gone *g = all ? NULL : malloc(sizeof *g); // (the large ones: a helper gives them back)
+  if (g) g->n = 0;
   pthread_mutex_lock(&fmx);
   int kept = 0;
   for (int k = 0; k < npending; k++) {
-    if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) {
+    if (g && g->n < COUNT(g->t) && drawn_no - pending_at[k] >= 3 && !in_lot(pending_free[k])) { if (!big_keep(pending_free[k])) g->t[g->n++] = pending_free[k]; }
+    else if (drawn_no - pending_at[k] >= 3 && (all || npending - k > 400 || sceKernelGetProcessTimeWide() - from < 1000)) {
 #ifdef LV_DEBUG
       const uint64_t was = sceKernelGetProcessTimeWide(); const unsigned tw = vita2d_texture_get_width(pending_free[k]), th = vita2d_texture_get_height(pending_free[k]);
 #endif
@@ -464,6 +467,7 @@ static void free_due(int all) {
   }
   npending = kept;
   pthread_mutex_unlock(&fmx);
+  if (g && (!g->n || !aside_idle(gone_main, g))) gone_main(g); // (nobody there for it: here, then)
 }
 static vita2d_texture *upload(const LvPixels *px) {
   vita2d_texture *t = tex_raw(px->w, px->h);

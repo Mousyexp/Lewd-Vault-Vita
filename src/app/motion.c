@@ -245,6 +245,7 @@ static inline unsigned grp_col(unsigned c) { return grp.a >= 1 ? c : (c & 0x00FF
 typedef struct { unsigned draws; double px; } Gpu;
 static Gpu gpu_now, gpu_sum, gpu_most;
 static void gpu_box(float x, float y, float w, float h) {
+  if (!marks_on) return;
   if (w < 0) { x += w; w = -w; }
   if (h < 0) { y += h; h = -h; }
   const float x0 = fmaxf(0, grp.x + grp.sc * x), y0 = fmaxf(0, grp.y + grp.sc * y), x1 = fminf(960, grp.x + grp.sc * (x + w)), y1 = fminf(544, grp.y + grp.sc * (y + h));
@@ -253,6 +254,7 @@ static void gpu_box(float x, float y, float w, float h) {
 }
 static void gpu_points(const void *v, size_t each, int strip, size_t n) { // (triangles, their first two numbers where each point is)
   double a = 0;
+  if (!marks_on) return;
   gpu_now.draws++;
   for (size_t k = 0; k + 2 < n; k += strip ? 1 : 3) {
     const float *p = (const float *)((const char *)v + k * each), *q = (const float *)((const char *)v + (k + 1) * each), *r = (const float *)((const char *)v + (k + 2) * each);

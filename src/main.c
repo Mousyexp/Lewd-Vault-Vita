@@ -99,6 +99,7 @@
 #include "app/ink.c"
 #include "app/light.c"
 #include "app/text.c"
+#include "app/bigs.c"
 #include "app/grid.c"
 #include "app/config.c"
 #include "app/speed.c"
@@ -355,6 +356,7 @@ int main(void) {
     theme_on();
 #ifdef LV_DEBUG
     uint64_t perf_t0 = sceKernelGetProcessTimeWide();
+    marks_on = !(frame_no >> 5 & 1);
 #endif
     PT0();
     read_input();
@@ -436,6 +438,7 @@ int main(void) {
     // textures let go three frames ago or more: the GPU is done with them (vita2d has two frames in
     // flight at most), so they're freed without waiting for it
     if (npending) { free_due(0); PT("textures freed"); }
+    bigs_look();
     gif_reap();
     ink_turn();
     ring_off = 0;
@@ -781,18 +784,19 @@ int main(void) {
 #ifdef LV_DEBUG
     // (debug builds: how long each frame's work took, per screen, written to the log every 5 s)
     {
-      static uint64_t sum, worst;
-      static unsigned n, slow, last_screen = 999, pool_min = 0xFFFFFFFFu;
+      static uint64_t sum, worst, plain;
+      static unsigned n, nplain, slow, last_screen = 999, pool_min = 0xFFFFFFFFu;
       unsigned pf = vita2d_pool_free_space();
       if (pf < pool_min) pool_min = pf;
       uint64_t dt = sceKernelGetProcessTimeWide() - perf_t0;
       if ((unsigned)screen != last_screen || n >= 300) {
         if (n && last_screen != 999) {
           struct mallinfo mi = mallinfo(); // (the heap: in use now, and the most it has grown to)
-          LOG("perf screen=%u frames=%u avg=%.2fms worst=%.2fms over16ms=%u heap=%.1fMB arena=%.1fMB pool_free_min=%uKB\n", last_screen, n, sum / 1000.0 / n, worst / 1000.0, slow,
-              mi.uordblks / 1048576.0, mi.arena / 1048576.0, pool_min / 1024);
-          LOG("gpu screen=%u draws=%.0f/%u covered=%.1f/%.1f screens (average/most a frame)\n", last_screen, (double)gpu_sum.draws / n, gpu_most.draws, gpu_sum.px / n / (W * H), gpu_most.px / (W * H));
-          pn_tell(n);
+          LOG("perf screen=%u frames=%u avg=%.2fms worst=%.2fms over16ms=%u heap=%.1fMB arena=%.1fMB pool_free_min=%uKB plain=%.2fms\n", last_screen, n, sum / 1000.0 / n, worst / 1000.0, slow,
+              mi.uordblks / 1048576.0, mi.arena / 1048576.0, pool_min / 1024, nplain ? plain / 1000.0 / nplain : 0);
+          const unsigned nm = n > nplain ? n - nplain : 1;
+          LOG("gpu screen=%u draws=%.0f/%u covered=%.1f/%.1f screens (average/most a frame)\n", last_screen, (double)gpu_sum.draws / nm, gpu_most.draws, gpu_sum.px / nm / (W * H), gpu_most.px / (W * H));
+          pn_tell(nm);
         }
         if ((unsigned)screen != last_screen) {
           // (what's held as each screen is left: the heap, and main and video memory outside it, so a
@@ -804,9 +808,10 @@ int main(void) {
               fu / 1048576.0, fc / 1048576.0, res_extra());
         }
         pool_min = 0xFFFFFFFFu; gpu_sum = gpu_most = (Gpu){0, 0}; pn_tell(0);
-        sum = worst = 0; n = slow = 0; last_screen = (unsigned)screen;
+        sum = worst = plain = 0; n = nplain = slow = 0; last_screen = (unsigned)screen;
       }
       sum += dt; n++;
+      if (!marks_on) { plain += dt; nplain++; }
       gpu_sum.draws += gpu_now.draws; gpu_sum.px += gpu_now.px;
       if (gpu_now.draws > gpu_most.draws) gpu_most.draws = gpu_now.draws;
       if (gpu_now.px > gpu_most.px) gpu_most.px = gpu_now.px;

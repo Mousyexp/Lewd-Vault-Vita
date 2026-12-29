@@ -68,6 +68,8 @@ build pace && "$out-pace"
 build pieces && "$out-pieces"
 # (small jobs and a page's threads, begun by helpers)
 build aside -D_GNU_SOURCE -lpthread && "$out-aside"
+# (the large textures kept from page to page: none is anyone's twice, none is lost, none kept when memory's short)
+build bigs -D_GNU_SOURCE -lpthread && "$out-bigs"
 # (a picture made as small as it's drawn, as it comes from the decoder)
 build less && "$out-less"
 # The video player (player_test.c), and the downloads it plays from (net_test.c, stream_test.c, heads_test.c, against a
