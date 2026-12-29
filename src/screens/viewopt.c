@@ -98,32 +98,11 @@ static void view_draw(vita2d_texture *t, int por, float tw, float th, float ox, 
   if (sx == 1 && sy == 1) { cx = on_px(cx, th); cy = on_px(cy, tw); }
   vita2d_draw_texture_part_tint_scale_rotate(t, cx, cy, 0, 0, tw, th, sx, sy, 1.5707963f, tint);
 }
-// A video's picture t, drawn as view_draw does (por), or with its corner at (x, y); and what else is on this screen: made up
-// between it and the next one (media/tween.h: each of the two, with every corner of a grid moved along its way), or the
-// other one, mixed into it
-static int film_mesh(vita2d_texture *t, const LvTween *w, float at, int second, int por, float tw, float th, float x, float y, float sx, float sy, float area_h, unsigned tint) {
-  static LvTweenPoint p[LV_TW_POINTS];
-  vita2d_texture_vertex *v = vita2d_pool_memalign((size_t)lv_tween_points(w) * sizeof *v, 16);
-  if (!v) return 0;
-  const int n = lv_tween_mesh(w, tw, th, at, second, p);
-  const float iw = 1.0f / vita2d_texture_get_width(t), ih = 1.0f / vita2d_texture_get_height(t);
-  float cx = W / 2.0f - y, cy = area_h / 2.0f + x; // (as view_draw's)
-  if (sx == 1 && sy == 1) { cx = on_px(cx, th); cy = on_px(cy, tw); }
-  for (int k = 0; k < n; k++) {
-    const float px = p[k].x * sx, py = p[k].y * sy;
-    v[k] = (vita2d_texture_vertex){por ? cx + th * sy / 2 - py : x + px, por ? cy - tw * sx / 2 + px : y + py, 0.5f, p[k].u * iw, p[k].v * ih};
-  }
-  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, v, (size_t)n, tint);
-  return 1;
-}
+// A video's picture t, drawn as view_draw does (por), or with its corner at (x, y); and the other one that's on this screen
+// with it, mixed into it
 static void view_film(LvVideo *v, vita2d_texture *t, int por, float tw, float th, float x, float y, float sx, float sy, float area_h) {
   double much;
   vita2d_texture *m;
-  const LvTween *w = lv_video_between(v, &much, &m);
-  if (w && film_mesh(t, w, (float)much, 0, por, tw, th, x, y, sx, sy, area_h, 0xFFFFFFFFu)) {
-    film_mesh(m, w, (float)much, 1, por, tw, th, x, y, sx, sy, area_h, RGBA(255, 255, 255, (int)(255 * much + 0.5)));
-    return;
-  }
   if (por) view_draw(t, 1, tw, th, x, y, sx, sy, area_h, 0xFFFFFFFFu);
   else vita2d_draw_texture_tint_part_scale(t, x, y, 0, 0, tw, th, sx, sy, 0xFFFFFFFFu);
   if (!(m = lv_video_mix(v, &much))) return;

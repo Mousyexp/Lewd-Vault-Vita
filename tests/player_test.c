@@ -287,7 +287,8 @@ static int hw_big = 3;   // (which of those two take 1080p: 1 and 2, added up)
 static int hw_way, hw_tried[3]; // (the one its library was started by; how often each was)
 static int hw_level;     // (the highest it takes, 0 any; below 0: only that one)
 static int hw_fulls;     // (every so many-th packet it has no room for yet, the first time it's sent; 0 none)
-static int hw_takes_size(int way, unsigned w, unsigned h) { return w * h <= 1280 * 736 ? w <= 1280 && h <= 1280 : w <= 1920 && h <= 1920 && w * h <= 1920 * 1088 && way && hw_big & way; }
+static int hw_rows;      // (how high a picture may be: 0 as said here; 1: 720 as games do it, 1088 the other two ways)
+static int hw_takes_size(int way, unsigned w, unsigned h) { return hw_rows && h > (way ? 1088u : 736u) ? 0 : w * h <= 1280 * 736 ? w <= 1280 && h <= 1280 : w <= 1920 && h <= 1920 && w * h <= 1920 * 1088 && way && hw_big & way; }
 static int hw_start(int way, const SceVideodecQueryInitInfoHwAvcdec *i) {
   CHECK(i->size == sizeof *i && i->numOfStreams == 1 && i->horizontal % 16 == 0 && i->vertical % 16 == 0, "the library started with %u, %u streams, %u x %u", i->size, i->numOfStreams, i->horizontal, i->vertical);
   hw_tried[way]++;
@@ -488,7 +489,7 @@ static double heard_ms(int64_t t) {
 
 // ======================= the app: a picture asked for on every screen =======================
 #define SCREEN 16683.35
-typedef struct { int64_t at; int num; int64_t pos; int buf, mix; double much, is; int cut; } Shot; // (when it shows; the picture's number, -1 none; the position said then; the one mixed into it, -1 none, and how much of it; the moment of the video that's seen, ms, made up or not; cut: the next one has nothing to do with it)
+typedef struct { int64_t at; int num; int64_t pos; int buf, mix; double much; } Shot; // (when it shows; the picture's number, -1 none; the position said then; the one mixed into it, -1 none, and how much of it)
 static Shot shot[60000]; static int nshot;
 static LvVideo *V;
 static unsigned rnd = 1;
@@ -518,20 +519,13 @@ static void screen_goes_by(void) {
   for (int q = 0; q < 4; q++) if (was[q].t.data) { int now = num_of(&was[q].t, was[q].w, was[q].h); CHECK(now == was[q].n, "picture %d written over by %d while it's shown", was[q].n, now); }
   double much = 0;
   vita2d_texture *m = lv_video_mix(V, &much);
-  // (or made up between it and the next one: tween.h)
-  double at = 0;
-  vita2d_texture *to = NULL;
-  const LvTween *w_ = lv_video_between(V, &at, &to);
-  if (w_) CHECK(!m && to != t && at > 0 && at < 1 && w_->gw * 8 * w_->by <= w && w_->gh * 8 * w_->by <= h && w_->gw >= 4, "made up: %.2f of the way, a grid of %d x %d", at, w_->gw, w_->gh);
-  const int next = w_ ? num_of(&to->gxm_tex, w, h) : -1;
-  if (w_) CHECK((next > n && next <= n + 24) || (V->loop && next < 24 && next < n), "made up between %d and %d", n, next);
   CHECK(!m || (t && m != t && much > 0.05 && much < 1), "mixed: %d%%, on %s", (int)(much * 100), t ? "it" : "nothing");
   int mix = m ? num_of(&m->gxm_tex, w, h) : -1;
   was[2] = was[0]; was[3] = was[1];
   memset(was, 0, 2 * sizeof *was);
   if (t) { was[0].t = t->gxm_tex; was[0].w = w; was[0].h = h; was[0].n = n; }
-  if (m || w_) { was[1].t = (m ? m : to)->gxm_tex; was[1].w = w; was[1].h = h; was[1].n = m ? mix : next; }
-  if (nshot < 60000) shot[nshot++] = (Shot){(int64_t)((double)(k + 1) * SCREEN), n, (int64_t)lv_video_pos(V), lv_video_buffering(V), mix, much, n < 0 ? -1 : (n + at * (w_ ? next - n : 0)) * 1000 / fps, V->tw && V->pic_qn && V->tw->to[V->pic_q[0]] == V->pic_no[V->pic_q[0]] && V->tw->t[V->pic_q[0]].how == LV_TW_CUT};
+  if (m) { was[1].t = m->gxm_tex; was[1].w = w; was[1].h = h; was[1].n = mix; }
+  if (nshot < 60000) shot[nshot++] = (Shot){(int64_t)((double)(k + 1) * SCREEN), n, (int64_t)lv_video_pos(V), lv_video_buffering(V), mix, much};
 }
 static void play(double secs) { for (int k = (int)(secs * 59.94 + 0.5); k > 0; k--) screen_goes_by(); }
 static double pic_ms(int num) { return num * 1000.0 / fps; }
@@ -597,24 +591,7 @@ static void smooth(int a, int b, int uneven, const char *what) {
   Look l = look(a, b);
   CHECK(!l.none && !l.back && !l.skipped && l.uneven <= uneven, "%s: %d uneven, %d skipped, %d backward, %d screens without one", what, l.uneven, l.skipped, l.back, l.none);
 }
-// (smooth motion: something new on every screen, and all of it a screen further on than what was there before. most: how many
-//  screens may have the same thing on them as the one before, or be further off than that)
-static int still_now, off_now;
-static void sixty_all(int a, int b, int most, const char *what) {
-  still_now = off_now = 0;
-  double worst = 0;
-  for (int k = a < 1 ? 1 : a; k < b; k++) {
-    if (shot[k].cut || shot[k - 1].cut) continue; // (too many of its bars turned at once: the one stays till the other's due, as at any cut)
-    const double d = shot[k].is - shot[k - 1].is;
-    if (getenv("LV_ODD") && (d < 1 || fabs(d - LV_SCREEN_MS) > 3.5)) printf("  screen %d: %.1f then %.1f (%d %d)\n", k, shot[k - 1].is, shot[k].is, shot[k - 1].num, shot[k].num);
-    CHECK(d > -0.01, "%s: from %.1f ms back to %.1f", what, shot[k - 1].is, shot[k].is);
-    still_now += d < 1; off_now += fabs(d - LV_SCREEN_MS) > 3.5;
-    if (fabs(d - LV_SCREEN_MS) > worst) worst = fabs(d - LV_SCREEN_MS);
-  }
-  if (getenv("LV_SHOW")) printf("%s: %d screens, %d with nothing new, %d uneven, %.1f ms at worst\n", what, b - a, still_now, off_now, worst);
-  CHECK(still_now <= most && off_now <= most, "%s: %d of %d screens with nothing new, %d uneven (%.1f ms at worst)", what, still_now, b - a, off_now, worst);
-}
-// (without the made-up ones: none stands there for longer than that many screens)
+// (none stands there for longer than that many screens)
 static void held_most(int a, int b, int most, const char *what) {
   int run = 1, longest = 1;
   while (b > a + 1 && shot[b - 1].num == shot[b - 2].num) b--; // (it may be over)
@@ -778,8 +755,6 @@ int main(int argc, char **argv) {
   if (argc < 2) return 2;
   snprintf(dir, sizeof dir, "%s", argv[1]);
   av_log_set_level(AV_LOG_ERROR);
-  lv_video_smooth = getenv("LV_PLAIN") == NULL; // (the app's own way is without the made-up pictures: tests/run.sh has it both ways)
-  tw_sure = 100;                                // (the bars turn all at once, as nothing in a film does)
   int n = (int)(sizeof tests / sizeof *tests), failed = 0, live = 0;
   if (argc > 2) {
     for (int k = 0; k < n; k++) if (!strcmp(tests[k].name, argv[2])) {

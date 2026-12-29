@@ -5284,9 +5284,9 @@ static void draw_webview(void) {
   // (one that can't go on, or shows nothing: on from there another way, while there is one. The system's player, stuck
   //  where the network left it: opened anew)
   const int blind = vc_blind(wv_vid, is_frame);
-  if (wv_vid && (blind || lv_video_failed(wv_vid))) {
+  if (wv_vid && (blind || lv_video_failed(wv_vid) || vc_ours_now(wv_vid))) {
     const int64_t at = wv_resume_to >= 0 ? wv_resume_to : (int64_t)lv_video_pos(wv_vid); // (it hadn't got there yet: there)
-    const int how = vc_other_way(wv_vid);
+    const int ours = vc_ours_now(wv_vid), how = ours ? OPEN_USUAL : vc_other_way(wv_vid);
     if (how >= 0) {
       vid_trail("the player stalled (pos %lld ms%s): way %d next", (long long)at, blind ? ", no picture" : "", how);
       wres_note(wres_key(p), at, lv_video_duration(wv_vid));
@@ -5294,7 +5294,7 @@ static void draw_webview(void) {
       video_close_later(wv_vid); wv_vid = NULL; t = NULL; is_frame = 0;
       wv_asked = 3; wv_how = how; wv_resume_to = -1;
       wv_on_from = at > 0 ? at : -1;
-      if (how) web_video_open_async(wv_path, wv_grow, wv_round(), wv, how); else wv_cant();
+      if (how || ours) web_video_open_async(wv_path, wv_grow, wv_round(), wv, how); else wv_cant();
     }
   }
   int buffering = wv_vid && lv_video_buffering(wv_vid); // (a spinner over it, drawn below)
@@ -5507,10 +5507,7 @@ static void draw_webview(void) {
   else if (wv_vid && lv_video_duration(wv_vid) > 0) {
     if (vctl_stick(wv_vid)) wchrome_until = frame_no + 120;
     if ((in.pressed & SCE_CTRL_UP) && !wdetails) {
-      const int sp = lv_video_speed(wv_vid) == 100 ? 200 : lv_video_speed(wv_vid) == 200 ? 400 : 100;
-      lv_video_set_speed(wv_vid, sp);
-      sfx(SFX_TOGGLE);
-      say(lv_video_speed(wv_vid) != sp ? "Faster only in the app's own player" : sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+      vc_faster(wv_vid);
       wchrome_until = frame_no + 150;
     }
     if ((in.pressed & SCE_CTRL_DOWN) && !wdetails) { vc_loop_flip(wv_vid, wv_short()); wv_rounds = wv_round(); wchrome_until = frame_no + 240; }

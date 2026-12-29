@@ -78,11 +78,6 @@ vita2d_texture *lv_video_frame(LvVideo *v);
 // of what's seen is that one's (0 to 1). Mostly NULL: only where the picture changes in the middle of it
 vita2d_texture *lv_video_mix(const LvVideo *v, double *much);
 extern int lv_video_even; // (1, as it starts: so, and a video of 24, 25, 30, 50 or 60 pictures a second played on the screen's own beat (pace.h))
-// Smooth motion: what's on this screen is made up, *at of the way (0 to 1) from that frame to the next one, *to: each drawn
-// with its corners moved as that says (lv_tween_mesh, tween.h). NULL: the frame as it is (and lv_video_mix)
-struct LvTween;
-extern int lv_video_smooth; // (1, as it starts: so)
-const struct LvTween *lv_video_between(const LvVideo *v, double *at, vita2d_texture **to);
 extern volatile int64_t lv_video_vsync_us; // (main(): when the last vertical blank was waited for; frames are timed by it, not by when drawing got to them)
 int lv_video_width(const LvVideo *v);
 int lv_video_height(const LvVideo *v);

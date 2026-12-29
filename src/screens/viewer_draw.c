@@ -148,17 +148,17 @@ static void draw_viewer(void) {
   else if (is_gif(it) && !vopen_ready && flag_get(vopen_fail_gen) == vopen_gen && !film.passing) { vgif_run(it); t = gif_play_frame(vgif); }
   const int gif_moves = t && !is_frame;
   const int blind = vc_blind(vid_clip ? NULL : vid, is_frame);
-  if (vid && !vid_clip && it->path && (blind || lv_video_failed(vid))) {
+  if (vid && !vid_clip && it->path && (blind || lv_video_failed(vid) || vc_ours_now(vid))) {
     // (no picture of it comes: the same file again, played another way, while there is one)
-    const int how = vc_other_way(vid);
+    const int ours = vc_ours_now(vid), how = ours ? OPEN_USUAL : vc_other_way(vid);
     if (how >= 0) {
-      if (lv_video_pos(vid) > 3000) { on_from = (int64_t)lv_video_pos(vid); on_still = lv_video_paused(vid); } // (on from here)
+      if (lv_video_pos(vid) > 3000 || (ours && lv_video_pos(vid))) { on_from = (int64_t)lv_video_pos(vid); on_still = lv_video_paused(vid); } // (on from here)
       video_close_later(vid);
       vid = NULL; t = NULL; is_frame = 0;
       char clip[800];
       const int has_clip = how != OPEN_SYS && lv_clip_name(&vault, it, clip, sizeof clip);
       vopen_how_next = how; // (opened on the closer's thread, as any video: never on this one)
-      if (how || has_clip) video_open_async(how ? it->path : NULL, has_clip ? clip : NULL, vc_loops(1));
+      if (how || ours || has_clip) video_open_async(how || ours ? it->path : NULL, has_clip ? clip : NULL, vc_loops(1));
       else { vopen_how_next = 0; video_open_cancel(); vopen_fail_gen = vopen_gen; }
     }
   }
@@ -474,10 +474,7 @@ static void draw_viewer(void) {
   if (vid && !vid_clip && !details) {
     // ↑ faster (2×, 4×, back); ↓ round and round, or not
     if (in.pressed & SCE_CTRL_UP) {
-      int sp = lv_video_speed(vid) == 100 ? 200 : lv_video_speed(vid) == 200 ? 400 : 100;
-      lv_video_set_speed(vid, sp);
-      sfx(SFX_TOGGLE);
-      say(lv_video_speed(vid) != sp ? "Faster only in the app's own player" : sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+      vc_faster(vid);
     }
     if ((in.pressed & SCE_CTRL_DOWN) && player) { vc_loop_flip(vid, 1); chrome_until = frame_no + 360; }
     if (vctl_stick(vid)) chrome_until = frame_no + 240; // (the right stick: along it)

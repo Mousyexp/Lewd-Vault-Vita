@@ -63,7 +63,6 @@
 #include "core/threads.h"
 #include "core/vault.h"
 #include "media/video.h"
-#include "media/tween.h"
 #include "core/json.h"
 #include "core/booru.h"
 #include "core/shows.h"
@@ -283,7 +282,7 @@ int main(void) {
   rnd_state ^= (unsigned)time(NULL);
   cfg_load();
   apply_power(cfg.eco); // (the clocks: the battery saver's, or the highest)
-  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; lv_video_even = cfg.motion != 1; lv_video_smooth = cfg.motion == 2; lv_video_notes = DATA "/video.txt"; lv_video_ready = &READY; lv_trash_first = lv_video_forget; }
+  { extern int lv_video_sys_only; lv_video_sys_only = cfg.vsys; lv_video_even = !cfg.motion; lv_video_notes = DATA "/video.txt"; lv_video_ready = &READY; lv_trash_first = lv_video_forget; }
   { // the days opened in a row (a day by the Vita's own clock)
     struct tm l; lv_local_tm(time(NULL), &l);
     int today = (l.tm_year + 1900) * 372 + l.tm_mon * 31 + l.tm_mday; // (a day's number: only "the same" and "the next" matter)

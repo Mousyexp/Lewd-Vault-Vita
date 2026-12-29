@@ -361,7 +361,7 @@ static int vc_blind(LvVideo *v, int pic) {
 static int vc_other_way(const LvVideo *v) {
   static unsigned of, at; static int how;
   const int went = lv_video_pos(v) > 0, first = of != show_no;
-  if (first) how = lv_video_sys(v) && !went ? OPEN_SOFT : OPEN_SYS;
+  if (first) how = lv_video_sys(v) ? went ? OPEN_SYS : OPEN_SOFT : lv_video_height(v) > 736 ? OPEN_SOFT : OPEN_SYS; // (tall ones stutter in the system's)
   else if (went && now_at() - at > 300) ;
   else if (how != OPEN_SOFT) how = OPEN_SOFT;
   else return went ? -1 : 0;
@@ -402,14 +402,38 @@ static void vc_waits_draw(LvVideo *v, int on, int shown_, float cy, const char *
   }
 }
 static int vc_locked, vctl_can_lock; static unsigned vc_lock_seen; // (the lock: the screen's touches do nothing)
+// Faster, by the app's own player: the system's has one speed. One it plays because ours didn't come up at first is opened
+// again in ours, and goes on from there that fast (vc_ours: the one that's to be; the screen that plays it sees to that)
+static unsigned vc_ours; static int vc_ours_sp; static unsigned vc_ours_at;
+static int vc_speed_to(LvVideo *v, int sp) { // (0: it's the system's by choice)
+  if (!lv_video_sys(v)) { lv_video_set_speed(v, sp); return 1; }
+  if (cfg.vsys) return 0;
+  if (sp > 100 && vc_ours != lv_video_id(v)) { vc_ours = lv_video_id(v); vc_ours_sp = sp; vc_ours_at = now_at(); }
+  return 1;
+}
+static int vc_ours_now(const LvVideo *v) { return v && vc_ours && vc_ours == lv_video_id(v); }
+static void vc_ours_due(LvVideo *v) { // (it's here: as fast as was asked for)
+  if (!vc_ours_sp || !v || lv_video_id(v) == vc_ours || lv_video_duration(v) <= 0 || !lv_video_pos(v)) return;
+  if (lv_video_sys(v)) say("This one only plays at its own speed"); else if (now_at() - vc_ours_at < 1200) lv_video_set_speed(v, vc_ours_sp);
+  vc_ours_sp = 0; vc_ours = 0;
+}
+static void vc_faster(LvVideo *v) { // (up)
+  const int sp = lv_video_speed(v) == 100 ? 200 : lv_video_speed(v) == 200 ? 400 : 100;
+  sfx(SFX_TOGGLE);
+  if (vc_speed_to(v, sp)) say(sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7 (no sound)" : "4\u00d7 (no sound)");
+  else say("The system player has one speed. Settings, Video player: Smooth");
+}
 // Held on the right half, its controls away: twice as fast for as long as the finger's there. (may: nothing else is going on
-// that a finger could be for.) 1 while it is. (A third of a second and all but still: the start of a slow swipe isn't meant)
+// that a finger could be for.) 1 while it is
 static int vc_fast_hold(LvVideo *v, int may) {
   static unsigned of, at, gone; static int was = 100;
   const int one = in.touching && in.tcount == 1;
   if (of && (!v || of != lv_video_id(v))) of = 0;
-  if (!of && v && may && one && !in.moved && hypotf(in.tx - in.down_x, in.ty - in.down_y) < 5 && in.down_x > W / 2 && frame_no - in.down_frame >= 20 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
-    was = lv_video_speed(v); lv_video_set_speed(v, 200); of = lv_video_id(v); at = now_at(); touch_used(); sfx(SFX_TICK);
+  vc_ours_due(v);
+  if (!of && v && may && one && !in.moved && in.down_x > W / 2 && frame_no - in.down_frame >= 13 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
+    was = lv_video_speed(v);
+    if (lv_video_sys(v)) { vc_faster(v); touch_used(); return 0; }
+    lv_video_set_speed(v, 200); of = lv_video_id(v); at = now_at(); touch_used(); sfx(SFX_TICK);
   }
   if (of && !in.touching) { lv_video_set_speed(v, was); of = 0; gone = now_at(); in.tap = in.dbl = in.flicked = 0; }
   static Spring up;

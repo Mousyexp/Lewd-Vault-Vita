@@ -15,8 +15,6 @@ typedef struct {
   int64_t on;   // the picture on the screen: its time (lv_pace_mix), and
   int uneven;   // for how many more it counts that they don't last a whole number of screens
   // the pictures between two (lv_pace_between):
-  double lead; int led; // (how far ahead of the clock they're made for; it has begun)
-  int64_t from; double from_ms; int evens; // (which one it's on the way from, the clock as that came up, and how many in a row went evenly into the screens)
 } LvPace;
 
 // The clock for the screen shown at `at`, the sound's being at `raw` ms then. It goes on by exactly the
@@ -119,26 +117,6 @@ static inline int lv_pace_mix(LvPace *p, int64_t prev, int64_t now, int64_t next
   if (ends <= 0 || ends > 1 - LEAST || lasts < 1.1 || lasts > 12) return 0;
   *much = 1 - ends;
   return 1;
-}
-
-// Something new on every screen. Where a picture stays for more than a screen, what's shown on those after its first is
-// made up, on the way from it to the next (tween.h): how far along that way this screen is, from 0 (it, as it is) to 1.
-//   now, next: the times (ms) of the picture picked for this screen, and of the one after it
-// The pictures of a video that go evenly into the screens (30 a second, 20, 15; sixty with every other one left out) are
-// shown themselves, each on its first screen, sharp as they are. The others' (24, 25, 50) fall anywhere between two
-// screens: so each of those shows the moment it is itself, all of them the same way off the clock.
-#define LV_BETWEEN_MOST 200.0 // (ms: further apart than that and it's one picture after another, not a movement)
-static inline double lv_pace_between(LvPace *p, int64_t now, int64_t next, double speed) {
-  const double screen = LV_SCREEN_MS * speed / 100.0, gap = (double)(next - now), n = gap / screen;
-  const int whole = (int)(n + 0.5);
-  const double off = n - whole, want = p->early > 0 ? p->early : LV_SCREEN_MS / 2, d = want - p->lead;
-  if (now != p->from) { p->evens = off < 0.1 && off > -0.1 ? p->evens + 1 : 0; p->from = now; p->from_ms = p->ms; }
-  // (the clock goes ahead of itself by as much as the line they're picked by, which moves a little at times: not all at once)
-  if (!p->led) { p->lead = want; p->led = 1; } else p->lead += d > 0.5 ? 0.5 : d < -0.5 ? -0.5 : d;
-  if (n < 1.1 || gap > LV_BETWEEN_MOST * (speed > 100 ? speed / 100.0 : 1)) return 0;
-  if (p->evens > 1) { const int k = (int)((p->ms - p->from_ms) / screen + 0.5); return (double)(k < whole ? k : whole - 1) / whole; }
-  const double t = (p->ms + p->lead * speed / 100.0 - (double)now) / gap;
-  return t * gap < 1.2 ? 0 : (1 - t) * gap < 1.2 ? 1 - 1.2 / gap : t; // (that near one of its own: that one)
 }
 
 // The screen shows 59.94 pictures a second, not 60, so a video of 60, or 30, slips by one against it every
@@ -259,7 +237,6 @@ typedef struct {
   double each, eased;   // (how long one takes to decode, all told, ms; and what's left of that without the smoothing of its blocks' edges, 0 to 1)
   double share;         // (how many of them none is decoded from, 0 to 1)
   double dur;           // (how long it is, ms)
-  int smooth;           // (what's missing between its pictures is made up: tween.h)
 } LvLoad;
 #define LV_SCREENFUL (960 * 544)
 // (what decoding takes of what it takes in full, with so many of all the pictures left out that none is decoded from:
@@ -273,16 +250,13 @@ static inline double lv_load_make(const LvLoad *l, int half) {
 }
 // (sixty a second and more: every other one is as smooth on a Vita as most videos are, where all of them would take
 //  long. Sooner so where the others needn't be decoded, which is half the work)
-static inline int lv_load_half(const LvLoad *l) { return l->step > 0 && l->step < 21 && (l->smooth || l->dur / l->step * lv_load_make(l, 0) > (l->share > 0.3 ? 30000 : 90000)); }
+static inline int lv_load_half(const LvLoad *l) { return l->step > 0 && l->step < 21 && l->dur / l->step * lv_load_make(l, 0) > (l->share > 0.3 ? 30000 : 90000); }
 static inline double lv_load_wait(const LvLoad *l) { const double w = l->dur / l->step * lv_load_make(l, lv_load_half(l)) - l->dur; return w > 0 ? w : 0; } // (before it plays, about; ms)
 // 1: it's made ready; 0: it's played as it is
 static inline int lv_load_ready(const LvLoad *l) {
   const double e = l->each * l->eased, wait = l->step > 0 && l->dur > 0 ? lv_load_wait(l) : 0;
   if (l->step <= 0 || l->dur <= 0 || e <= l->step * 0.9) return 0;
   if (l->step < 21 && l->share > 0.3 && e * lv_load_without(l, l->share < 0.5 ? l->share : 0.5) <= l->step * 0.9) return 0; // (thirty even ones a second: LvThin)
-  // (with what can be left out left out it's done in time, and what's missing is made up: it plays at once, then, and nobody
-  //  waits for it. Unless hardly anything would be left to make it up from)
-  if (l->smooth && l->share > 0.1 && l->step / (1.0001 - l->share) < 130 && e * lv_load_without(l, l->share) <= l->step * 0.92) return 0;
   // (a long one is played as it is, with fewer pictures, where there are some that can be left out and enough are left)
   return wait <= (l->share < 0.1 || e * lv_load_without(l, l->share) * 0.35 > l->step ? 360000 : 90000);
 }

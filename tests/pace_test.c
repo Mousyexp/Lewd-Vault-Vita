@@ -145,45 +145,6 @@ static void avc_all(void) {
   CHECK(lv_avc_does(in_order, own_o, 3, sent, 9) == AVC_UNSAID, "too few to say");
 }
 
-// ---- something new on every screen (lv_pace_between) ----
-// (a video on a screen of 59.94 a second, drawn now a little sooner, now a little later: the moment of it that's seen goes on by one
-//  screen every screen. even: its pictures go into the screens a whole number of times, and are shown themselves, on their own)
-static void between_all(void) {
-  static const struct { double fps, speed; int even; } V[] = {{24000 / 1001.0, 100, 0}, {24 / 1.001, 100, 0}, {25 / 1.001, 100, 0}, {30000 / 1001.0, 100, 1}, {30 / 1.001, 100, 1}, {15 / 1.001, 100, 1}, {20 / 1.001, 100, 1}, {12 / 1.001, 100, 1}, {48 / 1.001, 100, 0}, {50 / 1.001, 100, 0},
-    {60 / 1.001, 100, 1}, {30 / 1.001, 50, 1}, {24 / 1.001, 50, 0}, {60 / 1.001, 50, 1}, {30 / 1.001, 200, 1}, {24 / 1.001, 150, 0}, {8, 100, 0}, {10 / 1.001, 100, 1}};
-  for (unsigned k = 0; k < sizeof V / sizeof *V; k++) {
-    LvPace p = {0};
-    int64_t at[3000], on = -1;
-    for (int n = 0; n < 3000; n++) at[n] = (int64_t)(n * 1000.0 / V[k].fps + 0.5); // (whole milliseconds, as the player has them)
-    int next = 0, own = 0, still = 0, off = 0, made = 0, all = 0;
-    double last = -1, worst = 0;
-    const double screen = LV_SCREEN_MS * V[k].speed / 100;
-    for (int s = 0; s < 1200; s++) {
-      lv_pace_clock(&p, s * screen + (s % 7 == 3 ? 1.5 : 0), 1000000 + (int64_t)(s * LV_SCREEN_MS * 1000), V[k].speed, 0);
-      const int pick = lv_pace_pick(&p, at + next, 6, V[k].speed);
-      if (pick >= 0) { on = at[next + pick]; next += pick + 1; }
-      if (on < 0) continue;
-      const double t = lv_pace_between(&p, on, at[next], V[k].speed), is = (double)on + t * (double)(at[next] - on);
-      CHECK(t >= 0 && t < 1, "%.2f a second: %f of the way", V[k].fps, t);
-      if (s > 60) {
-        const double d = is - last;
-        all++; own += t == 0; made += t > 0; still += d < 0.5; off += fabs(d - screen) > 0.2 * screen;
-        if (fabs(d - screen) > worst) worst = fabs(d - screen);
-      }
-      last = is;
-    }
-    CHECK(!still && !off, "%.2f a second at %.0f%%: %d of %d screens with nothing new, %d uneven, by %.1f ms at worst", V[k].fps, V[k].speed, still, all, off, worst);
-    const double each = V[k].fps * V[k].speed / 100 / (1000 / LV_SCREEN_MS); // (pictures of its own a screen)
-    if (V[k].even) CHECK(own >= all * (each < 1 ? each : 1) - 2, "%.2f a second: only %d of %d screens have one of its own", V[k].fps, own, all);
-    CHECK(each < 0.95 ? made > 0 : !made, "%.2f a second at %.0f%%: %d made up", V[k].fps, V[k].speed, made);
-  }
-  // (too far apart to be a movement; a jump)
-  LvPace p = {0};
-  p.ms = 1100;
-  CHECK(lv_pace_between(&p, 1000, 1400, 100) == 0, "made up between two that are 400 ms apart");
-  CHECK(lv_pace_between(&p, 1093, 1110, 100) == 0, "between two a screen apart");
-}
-
 // ---- a decoder that can't keep up (LvThin) ----
 // A video on a made-up decoder that takes `cost` ms for a picture others are decoded from and nine tenths of that for the
 // rest, with room for ten decoded ahead. pats: what lies between two of its pictures, a stretch each, over and over:
@@ -294,10 +255,6 @@ static void load_all(void) {
     const int ready = lv_load_ready(&l);
     CHECK(ready == M[k].ready, "%s, %.0f s: %s", M[k].name, M[k].secs, ready ? "made ready first" : "played as it is");
     if (ready) CHECK(lv_load_wait(&l) < M[k].wait * 1000, "%s: %.0f s to wait", M[k].name, lv_load_wait(&l) / 1000);
-    // (what's between its pictures made up: at once wherever those that have to be decoded are done in time, and enough of them)
-    LvLoad s = l; s.smooth = 1;
-    const double kept = s.each * s.eased * lv_load_without(&s, s.share);
-    CHECK(lv_load_ready(&s) <= ready && (!lv_load_ready(&s) || s.share < 0.1 || kept > s.step * 0.9), "%s: waited for, with %.0f ms for a picture and %.0f there are", M[k].name, kept, s.step);
     // (one that's done in time never is, nor one that isn't said how long it is; and a longer one is never waited for less)
     LvLoad e = l; e.each = l.step * 0.8 / l.eased; CHECK(!lv_load_ready(&e), "%s: made ready where there's time for it", M[k].name);
     e = l; e.dur = 0; CHECK(!lv_load_ready(&e), "%s: made ready with no end in sight", M[k].name);
@@ -306,10 +263,8 @@ static void load_all(void) {
   }
   // (HEVC in full HD of thirty a second, two of three pictures none is decoded from: seconds of waiting, or none)
   LvLoad h = {.px = 1920 * 1080, .step = 1000 / 30.0, .each = 109 * 0.65, .eased = 0.7, .share = 0.6, .dur = 30000};
-  CHECK(lv_load_ready(&h), "1080p HEVC with nothing made up: not made ready");
-  h.smooth = 1;
-  CHECK(!lv_load_ready(&h), "1080p HEVC: made to wait for");
-  h.step = 1000 / 60.0; h.smooth = 1;
+  CHECK(lv_load_ready(&h), "1080p HEVC: not made ready");
+  h.step = 1000 / 60.0;
   CHECK(lv_load_half(&h), "sixty a second made ready: all of them");
 }
 
@@ -393,7 +348,6 @@ int main(void) {
     CHECK(p.early > 8 && p.early < 8.7, "a late picture moved the line: %f", p.early);
     CHECK(lv_pace_pick(&p, a, 0, 100) == -1, "none there");
   }
-  between_all();
   avc_all();
   thin_all();
   load_all();
