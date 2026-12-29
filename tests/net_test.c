@@ -392,7 +392,10 @@ static void t_elsewhere(void) { // (a host the network's name server doesn't kno
   outside[0] = dns[0];
   CHECK(from_host("https", "far.test", "c", &err) == 200, "over https: %s", err);
   // (a certificate that isn't its own: never taken, wherever its address is from)
-  CHECK(from_host("https", "wrong.test", "d", &err) == -1 && looked("wrong.test") == 1 && !strstr(err, "found"), "%s", err);
+  char said[200];
+  const int st = from_host("https", "wrong.test", "d", &err);
+  snprintf(said, sizeof said, "%s", err); // (err is this thread's: the next request clears it)
+  CHECK(st == -1 && looked("wrong.test") == 1 && !strstr(said, "found"), "%d, asked for %d times: %s", st, looked("wrong.test"), said);
   // (one that's nowhere: said so, and not asked for again for a while)
   CHECK(from_host("http", "gone.test", "e", &err) == -1 && !strcmp(err, "gone.test can't be found: it's gone, or this network blocks it"), "%s", err);
   const int k = looked("gone.test");

@@ -39,9 +39,10 @@ def named(q):  # (a question about a name over https, RFC 8484: every .test but 
         words.append(q[at + 1:at + 1 + q[at]].decode())
         at += 1 + q[at]
     name = ".".join(words)
-    with lock:
-        looked[name] = looked.get(name, 0) + 1
     is_a, there = q[at + 1:at + 3] == b"\0\1", name != "gone.test"
+    if is_a:  # (a curl with IPv6 asks for that address beside it: the same question)
+        with lock:
+            looked[name] = looked.get(name, 0) + 1
     out = q[:2] + (b"\x81\x80" if there else b"\x81\x83") + b"\0\1\0" + (b"\1" if there and is_a else b"\0") + b"\0\0\0\0" + q[12:at + 5]
     return out + (b"\xc0\x0c\0\1\0\1\0\0\0\x3c\0\4\x7f\0\0\1" if there and is_a else b"")
 

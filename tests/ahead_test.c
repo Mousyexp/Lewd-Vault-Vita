@@ -29,6 +29,7 @@ static int lv_video_any(void) { return video; }
 static uint64_t sceKernelGetProcessTimeWide(void) { struct timeval t; gettimeofday(&t, NULL); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_usec; }
 static int sceIoGetstat(const char *p, SceIoStat *s) { return stat(p, s); }
 static int sceIoMkdir(const char *p, int m) { return mkdir(p, (mode_t)m); }
+enum { HELPER_KB = 128 }; // (aside.c's)
 static int aside(void *(*f)(void *), void *arg, int kb) { (void)kb; pthread_t t; return pthread_create(&t, NULL, f, arg) == 0 && pthread_detach(t) == 0; }
 #define DATA "lwdata"
 #include "../src/app/ahead.c"

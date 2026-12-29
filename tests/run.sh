@@ -16,11 +16,11 @@ fi
 for f in sites/*.png ui/*.png decor/*.png; do
   [ ! -f "$f" ] || grep -q "FILE $f " CMakeLists.txt || { echo "Not in the package (CMakeLists.txt): $f"; exit 1; }
 done
-# build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME
+# build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME. (It ends the run itself when that fails: "build x && ..." wouldn't, set -e or not)
 build() {
   name=$1; shift
   ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-    -o "$out-$name" "tests/${name}_test.c" "$@" -lm
+    -o "$out-$name" "tests/${name}_test.c" "$@" -lm || { echo "tests/${name}_test.c couldn't be built"; exit 1; }
 }
 build core -D_GNU_SOURCE src/core/vault.c src/core/lvcrypt.c src/core/pcsync.c src/core/json.c && "$out-core" "$fixtures"
 build booru src/core/booru.c src/core/json.c && "$out-booru"
