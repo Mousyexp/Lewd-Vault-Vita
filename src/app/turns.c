@@ -283,7 +283,8 @@ enum { TURN_NONE, TURN_SIDE, TURN_IN, TURN_OUT, TURN_CIRCLE, TURN_CIRCLE_BACK, T
 #define TURN_LONG 20
 typedef struct { float x, y, w, h; } Pill;
 static Pill bar_now; // (the tab bar's pill, where it was drawn last: tabbar.c)
-static struct { int kind, dir, bar, bare; unsigned at, over, shut; vita2d_texture *old; Pill pill; } turn; // (over: the frame the old page was drawn in last; pill: the bar's in it; shut: when Your stats last closed into its button)
+static struct { int kind, dir, bar, bare, kinds; unsigned at, over, shut; vita2d_texture *old; Pill pill; } turn; // (over: the frame the old page was drawn in last; pill: the bar's in it; shut: when Your stats last closed into its button; kinds: from one
+// of the Browser's kinds to another: what's at the top of both stays where it is, the kinds' buttons above all)
 static int turn_own; // (set before a change of page: the next page has a way in of its own)
 static int page_private(int s) { return s == S_COVER || s == S_CALC || s == S_PIN || s == S_LOCKED; }
 static int page_depth(int s) {
@@ -299,7 +300,7 @@ static void turn_start(int from, int to) {
   turn_own = 0;
   if (from == to || from < 0 || page_private(to) || to == S_TEST || from == S_TEST) return;
   const int fd = page_depth(from), td = page_depth(to), ft_ = tab_of(from), tt = tab_of(to);
-  turn.dir = 1; turn.bar = 0;
+  turn.dir = 1; turn.bar = turn.kinds = 0;
   if (page_private(from) && from != S_COVER) { turn.kind = TURN_IN; turn.at = frame_no > 1 ? frame_no - 1 : 1; return; }
   if (from == S_COVER) turn.kind = TURN_LIFT;
   else if (from == S_UNLOCKING) turn.kind = TURN_THROUGH;
@@ -309,7 +310,7 @@ static void turn_start(int from, int to) {
   else if (!fd && !td && ft_ >= 0 && tt >= 0) {
     // (the Browser's kinds stand side by side too: pictures, videos, comics)
     const int a = ft_ * 4 + (from == S_VIDEOS ? 1 : from == S_COMICS ? 2 : from == S_MANGA ? 3 : 0), b = tt * 4 + (to == S_VIDEOS ? 1 : to == S_COMICS ? 2 : to == S_MANGA ? 3 : 0);
-    turn.kind = TURN_SIDE; turn.dir = b > a ? 1 : -1; turn.bar = 1; turn.pill = bar_now;
+    turn.kind = TURN_SIDE; turn.dir = b > a ? 1 : -1; turn.bar = 1; turn.pill = bar_now; turn.kinds = ft_ == tt && from != S_SHOW && to != S_SHOW;
   } else turn.kind = td < fd ? TURN_OUT : TURN_IN;
   turn.old = grab_rows(0, H);
   turn.at = frame_no > 1 ? frame_no - 1 : 1; // (on its way in its very first frame)
@@ -338,6 +339,8 @@ static Group turn_page(void) {
   }
   return grp;
 }
+// How far aside that has the page's top, where that's to stay in its place
+static float turn_aside(void) { const float u = turn_u(); return u < 1 && turn.kind == TURN_SIDE && turn.kinds ? turn.dir * 70 * (1 - cv_out5(u)) : 0; }
 // (the old page, d pixels aside by now, all but the tab bar's pill in it, which stays where it is: a hole of its shape,
 //  under the bar. What would show of the hole, its rim and where the page's moving brings it out from under the bar, is
 //  filled with the page beside it, mirrored)
@@ -403,7 +406,7 @@ static void turn_old(void) {
     vita2d_draw_texture(turn.old, 0, 0);
     grad(0, H, W, 36, RGBA(0, 0, 0, 255), 110, 0, 0);
   } else {
-    const float d = turn.kind == TURN_SIDE ? -turn.dir * 50 * e : 0;
+    const float d = turn.kind == TURN_SIDE && !turn.kinds ? -turn.dir * 50 * e : 0;
     GROUP(d, 0, turn.kind == TURN_IN ? 1 + 0.04f * e : turn.kind == TURN_THROUGH ? 1 + 0.16f * e : turn.kind == TURN_OUT ? 1 - 0.045f * e : 1, W / 2, H / 2, 1);
     turn_picture(1 - cv_out3(cv_part(u, 0, 0.8f)), d);
   }

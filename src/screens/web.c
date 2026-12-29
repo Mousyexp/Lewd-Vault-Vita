@@ -4410,7 +4410,7 @@ static void draw_web(void) {
 
   PT("web: under the cards");
   // --- the top: one row: the site (the tab button), the search, the filter, the sort, the light ---
-  { const float hu = wfly.phase == FLY_HOME ? cv_out2(run(wfly.at, 16)) : 1; grp_push(grp_with(0, -30 * (1 - hu), 1, 0, 0, hu)); } // (back from the full view: it comes in again)
+  { const float hu = wfly.phase == FLY_HOME ? cv_out2(run(wfly.at, 16)) : 1; grp_push(grp_with(-turn_aside(), -30 * (1 - hu), 1, 0, 0, hu)); } // (back from the full view: it comes in again)
   int hy = HDR_Y;
   vita2d_draw_rectangle(0, hy, W, TOP_FULL, with_alpha(BG, 250));
   char site[80];

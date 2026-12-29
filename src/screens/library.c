@@ -903,7 +903,7 @@ static void draw_library(void) {
   // (fixed sizes, so the row never moves: whatever the sort, the category's name or the filters, each
   //  button keeps its width and place, a long name cut short with an ellipsis; the small buttons share
   //  the gap between the two sides evenly)
-  enum { CAT_W = 148, SORT_W = 132, FILT_W = 112 };
+  enum { CAT_W = 174, SORT_W = 132, FILT_W = 112 };
   int nf = (cfg.kind != 0) + (lf.nsfw_max != 0) + (lf.stars_min != 0) + (lf.album != 0) + (lf.coll[0] != 0 && !book_inside);
   int hb;
   sx -= stats_corner() + 2; // (Your stats, in the corner)
@@ -944,17 +944,13 @@ static void draw_library(void) {
     if (hit(cat_at, hy + 4, cw, 61)) cats_open();
     title_end = cat_at + cw + 10;
   }
-  // (the count, small, just after the category; in a book, the book's name and its pages)
-  char info[200];
+  char info[200] = ""; // (a book's name and its pages)
   if (book_inside) snprintf(info, sizeof info, "%s · %d pages", lf.coll, nshown);
-  else snprintf(info, sizeof info, "%d", nshown);
-  int info_w = book_inside ? 0 : text_w(14, info);
-  if (!book_inside) snprintf(info, sizeof info, "%d", (int)roundf(follow(key_of(12, 1, 1), nshown))); // (it counts up or down to it)
   // (between the two sides: a search, the bin, the card size, the connection, and the clear-filters ✕,
   //  spread evenly over the gap, the same room between each and at both ends; in a book, kept to the
   //  right, the book's name using what's left)
   enum { MI_QUERY, MI_BIN, MI_GRID, MI_WIFI, MI_CLEAR, MI_N };
-  int gap_l = title_end + info_w, gap_r = sx + 8; // (from the count to Filters' edge)
+  int gap_l = title_end - 4, gap_r = sx + 8; // (from the category to Filters' edge)
   // (as large as there's room for: a little smaller with the ✕ beside them)
   const float dw = follow(key_of(12, 2, 1), fmaxf(34, fminf(INSET_D, (gap_r - gap_l - 5 * (nf ? 5 : 4)) / (nf ? 4.0f : 3))));
   const int d = (int)(dw + 0.5f);
@@ -988,7 +984,6 @@ static void draw_library(void) {
     if (hit(mx[MI_CLEAR], hy + 5, d, 59)) { sfx(SFX_CLOSE); cfg.kind = 0; lf.nsfw_max = 0; lf.stars_min = 0; lf.album = 0; if (!book_inside) lf.coll[0] = 0; refilter(); say("Filters cleared"); }
   }
   if (book_inside) title_fit(title_end, hy + 42, TEXT, 21, info, gap_r - title_end - 4);
-  else text(title_end, hy + 39.5f, FAINT, 14, info);
   { // (Clean up: a bin, the same pressed-in look; pressed, it pops before Clean up opens)
     static unsigned bin_go;
     if (inset_button(2, "trash", mx[MI_BIN] + dw / 2, dw, 29.5f, ACC) && !book_inside && !bin_go) { pop_hit(2); sfx(SFX_TICK); bin_go = frame_no + 9; }

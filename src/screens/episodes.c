@@ -3133,7 +3133,7 @@ static int ep_header(float at) { // (1: the page has changed)
   const float hy = -72 * chrome_hide, hu = wfly.phase == FLY_HOME && !sp.on ? cv_out2(run(wfly.at, 16)) : 1; // (back from the full view: it comes in again)
   if (chrome_hide >= 1) return 0;
   PN0();
-  GROUP(0, hy - 30 * (1 - hu), 1, 0, 0, hu);
+  GROUP(-turn_aside(), hy - 30 * (1 - hu), 1, 0, 0, hu);
   const float gk = cv_01((at - 20) / 80.0f);
   if (gk > 0) { vita2d_draw_rectangle(0, 0, W, 64, RGBA(16, 12, 18, (int)(228 * gk))); vita2d_draw_rectangle(0, 64, W, 1, with_alpha(TEXT, (int)(24 * gk))); }
   { // (its name, as Settings has its own, in the room a source's button has on the other pages)

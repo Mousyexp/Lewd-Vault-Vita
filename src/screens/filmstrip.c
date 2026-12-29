@@ -112,6 +112,12 @@ static void film_draw(float a, float off, int taps) {
     if (t) draw_cover_round(t, x, y, sz, sz, 9, RGBA(255, 255, 255, (int)(ta * in_)));
     if (in_ < 1) rrect(x, y, sz, sz, 9, with_alpha(SURF2, (int)(ta * (1 - in_))));
     if (is_locked(shown[k])) rrect(x, y, sz, sz, 9, RGBA(14, 10, 14, 220));
+    else if (is_video(&vault.items[shown[k]])) { // (a video: a faint play sign over it)
+      static int sign = -2; if (sign == -2) sign = icon_find("play_fill");
+      const float d = sz * 0.42f;
+      rrect_round(cx - d / 2, y + (sz - d) / 2, d, d, d / 2, RGBA(0, 0, 0, ta * 95 / 255));
+      icon_at(sign, 0, cx + d * 0.04f, y + sz / 2, d * 0.62f, RGBA(255, 255, 255, ta * 200 / 255));
+    }
     if (taps && k != vk && in.tap && in.tap_x >= x && in.tap_x < x + sz && in.tap_y >= y && in.tap_y < y + sz) { sfx(SFX_TICK); view_go(k, k > vk ? 1 : -1, 0); }
   }
 }

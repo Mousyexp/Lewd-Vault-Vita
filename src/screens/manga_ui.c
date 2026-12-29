@@ -1761,6 +1761,8 @@ static void draw_manga(void) {
   }
 
   // the top: the source (its tab of the sites window), the search, the order
+  {
+  GROUP(-turn_aside(), 0, 1, 0, 0, 1);
   vita2d_draw_rectangle(0, 0, W, TOP, with_alpha(BG, 250));
   // (no back button: this is the Browser while a comics source is chosen; the source chip switches)
   int sw = source_chip(10, 9, 46, 64 + mg.src, LV_MSRC[mg.src].icon, LV_MSRC[mg.src].name, ACC, RGBA(20, 12, 16, 255)); // (its logo, then its name)
@@ -1793,6 +1795,7 @@ static void draw_manga(void) {
       text_fit(qx + 38, 38, mg.query[0] ? TEXT : FAINT, 15, mg.query[0] ? mg.query : "Search titles", qw - 48);
       if (hit(qx, 8, qw, 48) && !ime_open) ime_start(15, "Search", mg.query, 0);
     }
+  }
   }
   book_fly_draw(); // (a cover on its way home from its book's page)
   // (one opened: its cover goes along, from its card to its place on the book's page)
