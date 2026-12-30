@@ -22,9 +22,10 @@ build() {
   ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
     -o "$out-$name" "tests/${name}_test.c" "$@" -lm || { echo "tests/${name}_test.c couldn't be built"; exit 1; }
 }
-# (the small sums everything drawn is made of, against the C library's; the pictures with round corners, against how they were first made)
+# (the small sums everything drawn is made of, against the C library's; the pictures with round corners, against how they were first made.
+#  -ffp-contract=off: a compiler may round a product and a sum in one go, in one of the two and not the other; the Vita's processor can't)
 build quick -std=gnu11 -fno-builtin && "$out-quick"
-build rounded -std=gnu11 && "$out-rounded"
+build rounded -std=gnu11 -ffp-contract=off && "$out-rounded"
 build core -D_GNU_SOURCE src/core/vault.c src/core/lvcrypt.c src/core/pcsync.c src/core/json.c && "$out-core" "$fixtures"
 build booru src/core/booru.c src/core/json.c && "$out-booru"
 build manga src/core/manga.c src/core/json.c && "$out-manga"
@@ -59,7 +60,7 @@ if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include 
   build image src/media/image.c src/media/resize.c $avif -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
   # (a show's wide picture made of its poster, blurred and shaded: to the bit what it was when each pixel was worked out by itself;
   #  and as the Vita works it out, eight at a time, where there's a compiler and an emulator for that)
-  build wide -std=gnu11 -D_GNU_SOURCE -lpng -lwebp && "$out-wide"
+  build wide -std=gnu11 -ffp-contract=off -D_GNU_SOURCE -lpng -lwebp && "$out-wide"
   if command -v arm-linux-gnueabihf-gcc >/dev/null && command -v qemu-arm-static >/dev/null; then
     arm-linux-gnueabihf-gcc -std=gnu11 -D_GNU_SOURCE -O3 -mcpu=cortex-a9 -mfpu=neon -idirafter /usr/include -idirafter "/usr/include/$(${CC:-cc} -print-multiarch)" -static -o "$out-wide-arm" tests/wide_test.c -Wl,--unresolved-symbols=ignore-all -lm && qemu-arm-static "$out-wide-arm"
   else echo "wide: as the Vita does it skipped (no ARM compiler or emulator here)"; fi
