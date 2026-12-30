@@ -38,7 +38,7 @@ static void cl_draw(void) {
     text_fit(x + 40, ly, TEXT, 15, from ? from + 1 : "", CL_W - 80); ly += 25;
   } else { text_fit(x + 40, ly, DIM, 15, "The Vita has left no report of it. What was going on:", CL_W - 80); ly += 25; }
   for (int k = 0; k < n; k++, ly += 25) { const float e = win_item(k); GROUP(0, 6 * (1 - e), 1, 0, 0, e); text_fit(x + 40, ly, k < 2 ? TEXT : DIM, 15, closed_did[k], CL_W - 80); }
-  if (less) text_fit(x + 36, by + bh + 24, DIM, 14, less == 1 ? "Till then Comics opens without its banner and logos." : less == 2 ? "Till then Comics shows AniList's rows alone, without its banner and logos." : "Till then Comics is the main source's own list.", CL_W - 72);
+  if (less) text_fit(x + 36, by + bh + 24, DIM, 14, less == 1 ? "For now Comics opens without its banner and logos." : less == 2 ? "For now Comics shows AniList's rows alone, without its banner and logos." : "For now Comics is the main source's own list.", CL_W - 72);
   const float cx = x + CL_W / 2.0f, py = y + h - 58;
   const int all = less && nr_button(&cl.whole, cx + 10, py, 250, "\u25a1  All of Comics again", 0, SCE_CTRL_SQUARE);
   if (nr_button(&cl.ok, less ? cx - 260 : cx - 125, py, 250, "\u2715  Done", 1, SCE_CTRL_CROSS) || (in.pressed & SCE_CTRL_CIRCLE)) { cl.up = 0; sfx(SFX_CLOSE); }
