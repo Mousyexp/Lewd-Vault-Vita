@@ -270,6 +270,7 @@ int main(void) {
 #endif
 #ifdef LV_TESTKIT
   tk_boot(); // (the last run's log kept, and a crash report if it ended without a goodbye)
+  { extern void lv_objects_begin(const char *path); lv_objects_begin(DATA "/objects.txt"); }
 #ifdef LV_STRICT
   { extern void lv_strict_begin(const char *path); lv_strict_begin(DATA "/strict.txt"); }
 #endif
