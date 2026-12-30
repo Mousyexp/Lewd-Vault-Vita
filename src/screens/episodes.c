@@ -74,8 +74,9 @@ static CatPage cat_pages[2] = {
 }, *cp = cat_pages;
 // (how far Comics got as it was opened; cm_plain: it's opened the plain way: comics.c, cm_net)
 enum { CN_OPEN, CN_KEPT, CN_ROWS, CN_WIDE, CN_NAME, CNS };
-static void cm_step(int got);
+static void cm_step(int got); static int cm_least(void);
 #define cm_plain (cp->comics && plain_way)
+#define cm_untitled (cp->comics && cm_least() > 0) // (and with plain names: that's the last it gets back)
 #define es_tab cp->es_tab
 #define nes_tab cp->nes_tab
 #define es_ord cp->es_ord
@@ -3095,7 +3096,7 @@ static int ep_passing(void) { return ep_on_card.at - ep_on_card.before < 14 && n
 static Named ep_name(int k, float x, float y, int size, int ask) { // (ask: 1 on a card, whose plain name stays till one of them is here, 2 where it's the page's heading)
   const unsigned WAIT = size != EP_MARK ? 50 : ask == 1 ? 40 : 24;
   Named o = {1, 0, 0, 0};
-  if (k < 0 || k >= cat_.n || lean() || cm_plain) return o;
+  if (k < 0 || k >= cat_.n || lean() || cm_untitled) return o;
   const unsigned key = show_key(k) & 4095;
   const int h = EP_SIZE[size].h;
   const NameAt *at = ep_name_at(k, 0);

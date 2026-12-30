@@ -97,7 +97,8 @@ Commits since `main`, oldest first:
     and peace sign. **From Vita to Vita** (`src/screens/near.c`, `src/core/near.c`).
 34. **Comics crashes on the owner's Vita as its tab is opened** (build of 965b78a; not in the emulator, whatever was tried). The strict test kit (`LV_STRICT`, `strict` in `vita.yml`) finds what the emulator lets pass: addresses that
     aren't aligned, arrays' ends, memory used after it's given back or not filled in, what the GPU's given, the threads' stacks. Ask the owner for the newest `ux0:data/psp2core-*` if it still does; `LewdVault-symbols` of the same
-    build says which line it is. Tried without finding it: a Vita's old files of Comics' (every version's `comics_*.tsv`, favourites, sixty begun ones), broken ones, locks refused and threads held up at random,
+    build says which line it is. Tried without finding it: a Vita's old files of Comics' (every version's `comics_*.tsv`, favourites, sixty begun ones), broken ones, locks refused and threads held up at random, AniList's own answers with all their covers and the publishers' own pages and logos,
+    the lettering of 469 real names (memory checked; 31 KB of its 512 KB stack),
     the vector loads that want 16 or 32 bytes' alignment (all their fixed addresses have it). (The emulator lacks the JPEG library's `vsubhn`: covers look dotted there, and its log is full of "PC:"; not the app's doing.) Till then there's a net
     under it (`cm_net` in `src/screens/comics.c`): after two openings in a row that closed the app it's opened the plain way, and says how far it got. When the cause is found and put right, `CM_NET` goes up by one.
 35. **Its cause, as far as it can be told without a Vita: the system's semaphores used up** (it goes up to 2). VitaSDK's locks take one each, a read-write lock three, OpenSSL has dozens for every connection. Counted by the test
@@ -110,7 +111,8 @@ Commits since `main`, oldest first:
     a real Vita isn't known: the emulator doesn't go by its processor's speed. What's left is spread thinly: letters, the page itself, the GPU's calls.
 38. **JAV full at once and in a steady order; titles there before the ring is; Comics watched over** (the owner, after 4e89d52). JAV comes with 569 films ready to show, its posters are fetched beforehand, and nothing changes its place while it's looked at. A card's
     logo or lettering is asked for as the button is pressed, and those right, left, below and above. **Comics still closes the app on the owner's Vita**, now after its title is there: with real answers, real covers and the strict test kit it doesn't here, nor
-    with names found over HTTPS. So the app writes down what it's at, shows that in a window at its next start, and opens Comics with less each time. **Ask for a photo of that window**, and look up its `app+...` in that build's `LewdVault-symbols`.
+    with names found over HTTPS. So the app writes down what it's at, shows that in a window at its next start, and opens Comics with less each time; the owner thinks it's the custom titles (it was fine till those came),
+    so they're the last of four steps, a step more each time the tab's come back to: which one closes it says what it is. **Ask for that step and a photo of that window**, and look up its `app+...` in that build's `LewdVault-symbols`.
 
 ## To do, in this order
 

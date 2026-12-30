@@ -495,8 +495,8 @@ card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section
 AniList's own; at most 24 questions a minute.
 **The first opening of each session is watched over** for half a minute (`cm_net`), as Comics has closed the app on a real Vita and never did here. What every thread is at, where the page has got to and how much memory is left are written
 on the card as they change (`src/core/trail.c`, `comics_trail.txt`; of an address only the site), and taken away again if nothing happens. Should it close the app, the next start says so in a window with those lines and the Vita's own (`src/screens/closed_ui.c`),
-and Comics opens with a step less: without its banner and logos (1); without the sites too, AniList's rows alone (2); as the main source's own list (3). A step more is tried a week later, or all of it with □ in that window.
-Where an app before this one was closed by it, it begins with step 2 and has one more at each start after a good one.
+and Comics opens with a step less: with plain names, no logos or lettering (1); without its banner too (2); without the sites, AniList's rows alone (3); as the main source's own list (4). A step more is tried a week later, or all of it with □ in that window.
+Where an app before this one was closed by it, it begins with step 3 and has one more each time it's come back to after a good look (four seconds at least), or at the next start. The titles come last: Comics had been fine till those came.
 **Featured**, after the trending ones, are the comics Omega Scans and MangaDistrict show on their front pages, with the wide pictures made for that (1080x400 to 3000x1600; `lv_comics_front`): asked twice a day,
 kept in `comics_3.tsv`; at home the banner over the page shows one of them after each trending one. Each opens on its own site.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
