@@ -942,7 +942,7 @@ static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24))
 static struct { Stage s; int at; unsigned key, tint; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static unsigned hero_drawn[2]; // (Episodes' banner, Comics': the frame it was last drawn in)
 static void epics_rest(int all) { // (banners not drawn for a while: a megabyte and a half each. Not what a banner showed as its page was left: there at once on the way back. all: the pictures' memory given back)
-  for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || (drawn_no - epics[k].used > 240 && !is_logo(&epics[k]) && epics[k].used != hero_drawn[0] && epics[k].used != hero_drawn[1]))) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
+  if (all || every(8)) for (int k = 0; k < EPICS; k++) if (epics[k].t && (all || (drawn_no - epics[k].used > 240 && !is_logo(&epics[k]) && epics[k].used != hero_drawn[0] && epics[k].used != hero_drawn[1]))) { banner_let(epics[k].t); epics[k].t = NULL; epics[k].st = 0; }
   if (all && ep_in.s.t) { if (epics[ep_in.at].key == ep_in.key) epics[ep_in.at].st = 0; stage_drop(&ep_in.s); }
   if (all) { tray_release(&ep_tray); for (int k = 0; k < COUNT(ep_spare); k++) { release_tex(ep_spare[k].t); ep_spare[k].t = NULL; } memset(ep_big, 0, sizeof ep_big); }
 }

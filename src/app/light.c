@@ -224,6 +224,15 @@ static int rib_cap(Rib *p, int n, Rib at, float tx, float ty, int first) {
   }
   return n;
 }
+// The way round in n places, sine and cosine: a few kept, for the same few rings (round buttons, dots) are drawn in every frame
+static const float (*way_round(int n))[2] {
+  static struct { int n; unsigned used; float at[RIB_MOST][2]; } kept[8];
+  int k = 0;
+  for (int i = 0; i < COUNT(kept); i++) { if (kept[i].n == n) { k = i; break; } if (kept[i].used < kept[k].used) k = i; }
+  kept[k].used = drawn_no;
+  if (kept[k].n != n) { kept[k].n = n; for (int j = 0; j < n; j++) { const float an = (float)j / (n - 1) * 6.2831853f; kept[k].at[j][0] = sinf(an); kept[k].at[j][1] = cosf(an); } }
+  return (const float (*)[2])kept[k].at;
+}
 // Part of a ring, clockwise from its top: from f0 to f1 of the way round; th: half its thickness. The whole way: a ring.
 static void arc(float cx, float cy, float r, float th, float f0, float f1, unsigned c) {
   DRAW_GUARD(cx, cy, r, th, f0, f1);
@@ -234,8 +243,9 @@ static void arc(float cx, float cy, float r, float th, float f0, float f1, unsig
   if (n > RIB_MOST - 2 * RIB_CAP) n = RIB_MOST - 2 * RIB_CAP;
   if (n < 2) n = 2;
   static Rib p[RIB_MOST];
+  const float (*all)[2] = whole && f0 == 0 ? way_round(n) : NULL;
   for (int j = 0; j < n; j++) {
-    const float an = (f0 + (f1 - f0) * j / (n - 1)) * 6.2831853f, s = sinf(an), co = cosf(an);
+    const float an = all ? 0 : (f0 + (f1 - f0) * j / (n - 1)) * 6.2831853f, s = all ? all[j][0] : sinf(an), co = all ? all[j][1] : cosf(an);
     const Rib at = {cx + s * r, cy - co * r, s, -co, th};
     if (!j && !whole) k = rib_cap(p, k, at, -co, -s, 1);
     p[k++] = at;
