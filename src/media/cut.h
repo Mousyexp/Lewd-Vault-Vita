@@ -3,7 +3,7 @@
 // Faces are what it's for. They're near the top of a cover, and skin's the colour to go by: of the places from a twentieth to a third
 // of the way down, the one with the most of it, one about a sixth of the way down better than the others. (One in black and white,
 // or of nothing like skin: that sixth.)
-#include <math.h>
+#include "../core/quick.h"
 #include <stdint.h>
 #define LV_CUT_AT 0.17f
 static int lv_cut_from(const uint8_t *rgba, int w, int h, int band) {

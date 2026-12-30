@@ -1,5 +1,5 @@
 #include "resize.h"
-#include <math.h>
+#include "../core/quick.h"
 #include <stdlib.h>
 #include <string.h>
 #ifdef __ARM_NEON

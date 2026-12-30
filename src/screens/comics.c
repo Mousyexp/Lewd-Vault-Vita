@@ -559,6 +559,7 @@ static int cm_reading(const char *slug) {
   return -1;
 }
 static const char *cm_read_title(int w) { static char o[200]; lv_comic_short(prog[w].title, o, sizeof o); return o; } // (for its tile: good till the next one's asked for)
+static unsigned cm_read_ver(void) { prog_load(); return prog_ver; }
 static const char *cm_read_poster(int w) { return prog[w].cover; }
 static float cm_read_far(int w) { return prog[w].total > 0 ? fminf(1, (prog[w].page + 1) / (float)prog[w].total) : 0.02f; }
 static void cm_read_words(int w, char *o, size_t cap) { // "Chapter 12 · page 5 of 30"
@@ -645,7 +646,7 @@ static void cm_afresh(void) { // (thousands looked through: let go of, and begun
   lv_pool_free(&cpool);
   for (int k = 0; k < SEC_END; k++) free(cfeed[k].l);
   memset(cfeed, 0, sizeof cfeed); memset(chome, 0, sizeof chome);
-  cat_.l = NULL; cat_.n = 0; memset(&cat_.tags, 0, sizeof cat_.tags);
+  cat_.l = NULL; cat_.n = 0; memset(&cat_.tags, 0, sizeof cat_.tags); cat_ver++; // (what's been kept by where their texts lay)
   for (int k = 0; k < LV_SECTIONS; k++) cat_.sec[k] = -1;
   nep_rows = nep_grid = nep_feat = 0; ep_was_hero = -1; ep_stale = 1;
 }

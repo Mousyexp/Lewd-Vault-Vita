@@ -1,7 +1,7 @@
 #include "letter.h"
 #include "mark.h"
 #include <ctype.h>
-#include <math.h>
+#include "../core/quick.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

@@ -1,7 +1,7 @@
 #pragma once
 // The curves things move along, and a spring's sums: kept apart from the app, so they're tested on a PC
 // (tests/motion_test.c).
-#include <math.h>
+#include "../core/quick.h"
 
 static inline float cv_01(float u) { return u > 0 ? u < 1 ? u : 1 : 0; } // (not a number: 0)
 // The part of u from a to b, as 0 to 1

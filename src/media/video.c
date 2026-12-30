@@ -52,7 +52,7 @@
 #include <libswscale/swscale.h>
 #include "sound_of.h"
 #include <malloc.h>
-#include <math.h>
+#include "../core/quick.h"
 #include <psp2/audioout.h>
 #include <psp2/avplayer.h>
 #include <psp2/gxm.h>

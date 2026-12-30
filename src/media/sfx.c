@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
+#include "../core/quick.h"
 
 #define GRAIN 256 // (5 ms at 48 kHz: a tap is heard at once)
 #define VOICES 10

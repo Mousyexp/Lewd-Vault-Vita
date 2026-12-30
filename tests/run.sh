@@ -22,6 +22,9 @@ build() {
   ${CC:-cc} -std=c11 -D_DEFAULT_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
     -o "$out-$name" "tests/${name}_test.c" "$@" -lm || { echo "tests/${name}_test.c couldn't be built"; exit 1; }
 }
+# (the small sums everything drawn is made of, against the C library's; the pictures with round corners, against how they were first made)
+build quick -std=gnu11 -fno-builtin && "$out-quick"
+build rounded -std=gnu11 && "$out-rounded"
 build core -D_GNU_SOURCE src/core/vault.c src/core/lvcrypt.c src/core/pcsync.c src/core/json.c && "$out-core" "$fixtures"
 build booru src/core/booru.c src/core/json.c && "$out-booru"
 build manga src/core/manga.c src/core/json.c && "$out-manga"
@@ -54,6 +57,12 @@ if printf '#include <png.h>\n#include <stdio.h>\n#include <jpeglib.h>\n#include 
   # (an AVIF's read by FFmpeg: its pictures' part is skipped, and said, without that)
   if printf '#include <libavcodec/avcodec.h>\n' | ${CC:-cc} -E - >/dev/null 2>&1; then avif="-DAVIF src/media/avif.c -lavcodec -lavutil"; else avif=; echo "image: AVIF skipped (no FFmpeg headers here)"; fi
   build image src/media/image.c src/media/resize.c $avif -lpng -ljpeg -lwebp && "$out-image" tests/image 2>/dev/null
+  # (a show's wide picture made of its poster, blurred and shaded: to the bit what it was when each pixel was worked out by itself;
+  #  and as the Vita works it out, eight at a time, where there's a compiler and an emulator for that)
+  build wide -std=gnu11 -D_GNU_SOURCE -lpng -lwebp && "$out-wide"
+  if command -v arm-linux-gnueabihf-gcc >/dev/null && command -v qemu-arm-static >/dev/null; then
+    arm-linux-gnueabihf-gcc -std=gnu11 -D_GNU_SOURCE -O3 -mcpu=cortex-a9 -mfpu=neon -idirafter /usr/include -idirafter "/usr/include/$(${CC:-cc} -print-multiarch)" -static -o "$out-wide-arm" tests/wide_test.c -Wl,--unresolved-symbols=ignore-all -lm && qemu-arm-static "$out-wide-arm"
+  else echo "wide: as the Vita does it skipped (no ARM compiler or emulator here)"; fi
   build webpanim src/media/webpanim.c -lwebp && "$out-webpanim" tests/webp
   # (a comic's pages: which are fetched and made first, on a made-up site and card where everything goes wrong)
   build pages -std=gnu11 -Wno-clobbered -Wno-format-truncation src/media/image.c src/media/resize.c src/core/manga.c src/core/json.c -lpng -ljpeg -lwebp -lpthread && "$out-pages"

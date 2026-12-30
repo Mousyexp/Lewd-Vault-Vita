@@ -9,7 +9,7 @@
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 #include "sound_of.h"
-#include <math.h>
+#include "../core/quick.h"
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>

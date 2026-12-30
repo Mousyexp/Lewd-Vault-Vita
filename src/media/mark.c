@@ -1,38 +1,57 @@
 #include "mark.h"
-#include <math.h>
+#include "four.h"
+#include "../core/quick.h"
 #include <png.h>
 #include <stdlib.h>
 #include <string.h>
 #include <webp/decode.h>
 
 // ---------- planes and colours ----------
-static void blur_line(const uint8_t *s, uint8_t *d, int n, int step, int r) {
-  const int all = 2 * r + 1;
-  int sum = 0;
-  for (int k = 0; k <= r && k < n; k++) sum += s[k * step];
+// (a sum of `all` of them divided, by a multiplication: to the last bit as long as `all` is below 256)
+#define OVER(all) ((1u << 24) / (unsigned)(all) + 1)
+static void blur_across(const uint8_t *restrict s, uint8_t *restrict d, int n, int r, unsigned over) {
+  unsigned sum = 0;
+  for (int k = 0; k <= r && k < n; k++) sum += s[k];
   for (int k = 0; k < n; k++) {
-    d[k * step] = (uint8_t)(sum / all);
-    if (k + r + 1 < n) sum += s[(k + r + 1) * step];
-    if (k - r >= 0) sum -= s[(k - r) * step];
+    d[k] = (uint8_t)(sum * over >> 24);
+    if (k + r + 1 < n) sum += s[k + r + 1];
+    if (k >= r) sum -= s[k - r];
+  }
+}
+// (down: every column's sum kept, and gone through a row at a time, as they lie in memory)
+static void blur_down(const uint8_t *restrict s, uint8_t *restrict d, int w, int h, int r, unsigned over, uint16_t *restrict sum) {
+  memset(sum, 0, (size_t)w * sizeof *sum);
+  for (int y = 0; y <= r && y < h; y++) for (int x = 0; x < w; x++) sum[x] = (uint16_t)(sum[x] + s[(size_t)y * w + x]);
+  for (int y = 0; y < h; y++) {
+    uint8_t *restrict to = d + (size_t)y * w;
+    for (int x = 0; x < w; x++) to[x] = (uint8_t)(sum[x] * over >> 24);
+    if (y + r + 1 < h) { const uint8_t *restrict in = s + (size_t)(y + r + 1) * w; for (int x = 0; x < w; x++) sum[x] = (uint16_t)(sum[x] + in[x]); }
+    if (y >= r) { const uint8_t *restrict out = s + (size_t)(y - r) * w; for (int x = 0; x < w; x++) sum[x] = (uint16_t)(sum[x] - out[x]); }
   }
 }
 void lv_blur(uint8_t *a, int w, int h, int r, uint8_t *tmp) {
-  if (r < 1) return;
+  enum { WIDEST = 1024 };
+  uint16_t sum[WIDEST];
+  if (r < 1 || r > 127 || w > WIDEST) return; // (a name's 448 wide, and blurred by three at most)
+  const unsigned over = OVER(2 * r + 1);
   for (int pass = 0; pass < 3; pass++) {
-    for (int y = 0; y < h; y++) blur_line(a + (size_t)y * w, tmp + (size_t)y * w, w, 1, r);
-    for (int x = 0; x < w; x++) blur_line(tmp + x, a + x, h, w, r);
+    for (int y = 0; y < h; y++) blur_across(a + (size_t)y * w, tmp + (size_t)y * w, w, r, over);
+    blur_down(tmp, a, w, h, r, over, sum);
   }
 }
 void lv_lay(uint8_t *px, const uint8_t *a, int w, int h, int dx, int dy, unsigned rgb, int much, int under) {
-  const int c[3] = {(int)(rgb >> 16 & 255), (int)(rgb >> 8 & 255), (int)(rgb & 255)};
+  const int c[3] = {(int)(rgb >> 16 & 255), (int)(rgb >> 8 & 255), (int)(rgb & 255)}, from = dx > 0 ? dx : 0, to = dx < 0 ? w + dx : w;
   for (int y = 0; y < h; y++) {
     const int sy = y - dy;
     if (sy < 0 || sy >= h) continue;
-    uint8_t *d = px + (size_t)y * w * 4;
-    for (int x = 0; x < w; x++, d += 4) {
-      const int sx = x - dx, on = sx < 0 || sx >= w ? 0 : a[(size_t)sy * w + sx] * much / 255;
+    const uint8_t *s = a + (size_t)sy * w - dx;
+    uint8_t *d = px + ((size_t)y * w + from) * 4;
+    for (int x = from; x < to; x++, d += 4) {
+      if (!s[x]) continue; // (most of it)
+      const int on = s[x] * much / 255;
       if (!on) continue;
-      if (under) { const int room = 255 - d[3], add = on * room / 255; for (int k = 0; k < 3; k++) d[k] = (uint8_t)(d[k] + c[k] * add / 255); d[3] = (uint8_t)(d[3] + add); }
+      if (under) { const int room = 255 - d[3], add = on * room / 255; if (!add) continue; for (int k = 0; k < 3; k++) d[k] = (uint8_t)(d[k] + c[k] * add / 255); d[3] = (uint8_t)(d[3] + add); }
+      else if (on == 255) { for (int k = 0; k < 3; k++) d[k] = (uint8_t)c[k]; d[3] = 255; }
       else { for (int k = 0; k < 3; k++) d[k] = (uint8_t)((c[k] * on + d[k] * (255 - on)) / 255); d[3] = (uint8_t)(on + d[3] * (255 - on) / 255); }
     }
   }
@@ -163,29 +182,42 @@ void lv_mark_box(const LvPixels *px, int *x, int *y, int *w, int *h) {
   *x = x1 ? x0 : 0; *y = x1 ? y0 : 0; *w = x1 ? x1 - x0 : 0; *h = x1 ? y1 - y0 : 0;
 }
 // (a box of the picture, x0 y0 bw x bh, into tw x th of `out` at x, y: averaged where it's made smaller, between its neighbours where it isn't)
-static void place(const Down *s, int x0, int y0, int bw, int bh, uint8_t *out, int w, int x, int y, int tw, int th) {
+static int place(const Down *s, int x0, int y0, int bw, int bh, uint8_t *out, int w, int x, int y, int tw, int th) {
   const float rx = bw / (float)tw, ry = bh / (float)th, wx = fmaxf(1, rx), wy = fmaxf(1, ry);
+  // (how much each old column counts for a new one: the same in every row)
+  const int most = (int)(2 * wx) + 2;
+  typedef struct { int from, n; } Span;
+  Span *col = malloc((size_t)tw * sizeof *col);
+  float *share = malloc((size_t)tw * most * sizeof *share);
+  if (!col || !share) { free(col); free(share); return 0; }
+  for (int i = 0; i < tw; i++) {
+    const float cx = (i + 0.5f) * rx - 0.5f;
+    col[i] = (Span){(int)ceilf(cx - wx), 0};
+    for (int a = col[i].from; a < cx + wx && col[i].n < most; a++) share[(size_t)i * most + col[i].n++] = 1 - fabsf(a - cx) / wx;
+  }
   for (int j = 0; j < th; j++) {
     const float cy = (j + 0.5f) * ry - 0.5f;
-    for (int i = 0; i < tw; i++) {
-      const float cx = (i + 0.5f) * rx - 0.5f;
-      float v[4] = {0}, all = 0;
+    uint8_t *d = out + ((size_t)(y + j) * w + x) * 4;
+    for (int i = 0; i < tw; i++, d += 4) {
+      const float *mx = share + (size_t)i * most;
+      Four v = four_all(0);
+      float all = 0;
       for (int b = (int)ceilf(cy - wy); b < cy + wy; b++) {
         const float my = 1 - fabsf(b - cy) / wy;
         if (my <= 0) continue;
-        for (int a = (int)ceilf(cx - wx); a < cx + wx; a++) {
-          const float m = my * (1 - fabsf(a - cx) / wx);
+        const uint8_t *q = s->out + ((int64_t)(y0 + b) * s->ow + x0 + col[i].from) * 4;
+        for (int k = 0, a = col[i].from; k < col[i].n; k++, a++, q += 4) {
+          const float m = my * mx[k];
           if (m <= 0) continue;
           all += m;
-          if (a < 0 || b < 0 || a >= bw || b >= bh) continue;
-          const uint8_t *q = s->out + ((size_t)(y0 + b) * s->ow + x0 + a) * 4;
-          for (int c = 0; c < 4; c++) v[c] += q[c] * m;
+          if (a >= 0 && b >= 0 && a < bw && b < bh) v = four_on(v, four_px(q), m);
         }
       }
-      uint8_t *d = out + ((size_t)(y + j) * w + x + i) * 4;
-      for (int c = 0; c < 4 && all > 0; c++) d[c] = (uint8_t)fminf(255, v[c] / all + 0.5f);
+      if (all > 0) four_share(d, v, all);
     }
   }
+  free(col); free(share);
+  return 1;
 }
 int lv_mark(const uint8_t *file, size_t n, int w, int h, LvPixels *out) {
   enum { RIM = 7 }; // (room round the letters, for a rim and a shadow)
@@ -207,8 +239,9 @@ int lv_mark(const uint8_t *file, size_t n, int w, int h, LvPixels *out) {
   // as large as fits; a small one only a little larger than it is
   const float k = fminf(1.35f, fminf((w - 2 * RIM) / (float)bw, (h - 2 * RIM) / (float)bh));
   const int tw = (int)fmaxf(1, bw * k), th = (int)fmaxf(1, bh * k);
-  place(&s, x0, y0, bw, bh, o, w, RIM, h - RIM - th, tw, th);
+  const int laid = place(&s, x0, y0, bw, bh, o, w, RIM, h - RIM - th, tw, th);
   free(s.out);
+  if (!laid) { free(o); free(a); free(tmp); free(d); free(l); return -1; }
   // dark letters on a dark page: a light rim close round them, where they're dark, and only there
   size_t dark = 0;
   for (size_t k2 = 0; k2 < all_; k2++) {

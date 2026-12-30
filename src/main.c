@@ -37,7 +37,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
-#include <math.h>
+#include "core/quick.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,11 +52,13 @@
 
 #include "core/dump.h"
 #include "media/image.h"
+#include "media/wide.h"
 #include "media/mark.h"
 #include "media/letter.h"
 #include "media/webpanim.h"
 #include "media/resize.h"
 #include "media/cut.h"
+#include "media/rounded.h"
 #include "media/blocks.h"
 #include "media/reel.h"
 #include "media/small.h"

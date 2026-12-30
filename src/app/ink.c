@@ -96,7 +96,7 @@ static Ink *ink_add(uint32_t key, int w, int h, uint8_t **to) {
 static vita2d_texture_vertex *ink_quad(vita2d_texture_vertex *v, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
   u0 /= INK_PX; v0 /= INK_PX; u1 /= INK_PX; v1 /= INK_PX;
   v[0] = (vita2d_texture_vertex){x0, y0, 0.5f, u0, v0}; v[1] = (vita2d_texture_vertex){x1, y0, 0.5f, u1, v0}; v[2] = (vita2d_texture_vertex){x0, y1, 0.5f, u0, v1};
-  v[3] = v[2]; v[4] = v[1]; v[5] = (vita2d_texture_vertex){x1, y1, 0.5f, u1, v1};
+  v[3] = (vita2d_texture_vertex){x0, y1, 0.5f, u0, v1}; v[4] = (vita2d_texture_vertex){x1, y0, 0.5f, u1, v0}; v[5] = (vita2d_texture_vertex){x1, y1, 0.5f, u1, v1};
   return v + 6;
 }
 
@@ -139,24 +139,25 @@ static Ink ink_letter_new(int f, int size, unsigned code, uint32_t key);
 static uint64_t ink_us; static int ink_fresh; static char ink_new[120]; // (letters drawn into the sheet in this frame, how long they took, and which: each size, with its letters)
 static void ink_name(int f, int size, unsigned code) { static int of; const size_t n = strlen(ink_new); if (n > 100) return; if (!n || of != f * 1000 + size) snprintf(ink_new + n, sizeof ink_new - n, " %d:%d ", f, size); of = f * 1000 + size; const size_t m = strlen(ink_new); snprintf(ink_new + m, sizeof ink_new - m, "%c", code > 32 && code < 127 ? (int)code : '?'); }
 #endif
-static Ink ink_letter(int f, int size, unsigned code) {
+static const Ink *ink_letter(int f, int size, unsigned code) { // (good till the next one's asked for)
+  static Ink got;
   const uint32_t key = ink_key(INK_FACE[f], size, code);
   const Ink *i = ink_find(key);
-  if (i->key) return *i;
+  if (i->key) return i;
 #ifdef LV_DEBUG
   const uint64_t from = sceKernelGetProcessTimeWide();
-  const Ink got = ink_letter_new(f, size, code, key);
+  got = ink_letter_new(f, size, code, key);
   ink_us += sceKernelGetProcessTimeWide() - from; ink_fresh++; ink_name(f, size, code);
-  return got;
 #else
-  return ink_letter_new(f, size, code, key);
+  got = ink_letter_new(f, size, code, key);
 #endif
+  return &got;
 }
 static Ink ink_letter_new(int f, int size, unsigned code, uint32_t key) {
   Ink *i;
   FT_Face face = ink_face(f, size);
   if (f == 2 && (!face || !FT_Get_Char_Index(face, code))) { // (one the titles' face hasn't: the text's, known as its own from then on)
-    Ink o = ink_letter(0, size, code);
+    Ink o = *ink_letter(0, size, code);
     if (o.key && ink_n <= INK_KINDS * 3 / 4) { o.key = key; *ink_find(key) = o; ink_n++; }
     return o;
   }
@@ -294,7 +295,7 @@ static int ink_text_w(int f, int size, const char *s) {
     unsigned c = utf8_next(&s);
     if (c == '\n') { x = 0; continue; }
     const int p = pad_of(c);
-    x += p ? pad_adv(p, size) : ink_letter(f, size, c).adv;
+    x += p ? pad_adv(p, size) : ink_letter(f, size, c)->adv;
     if (x > most) most = x;
   }
   return most;
@@ -312,16 +313,16 @@ static void ink_text(int f, float x, float y, unsigned col, int size, const char
     if (c == '\n') { pen = x; y += size; continue; }
     const int p = pad_of(c);
     if (p) { pad_draw(p, pen, y, col, size); pen += pad_adv(p, size); continue; }
-    const Ink i = ink_letter(f, size, c);
-    if (i.w && i.h) {
-      if (t != ink_page[i.page].t) { // (one draw for each page they're on: nearly always one)
+    const Ink *const i = ink_letter(f, size, c);
+    if (i->w && i->h) {
+      if (t != ink_page[i->page].t) { // (one draw for each page they're on: nearly always one)
         if (v > from) vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLES, from, v - from, col);
-        t = ink_page[i.page].t; from = v;
+        t = ink_page[i->page].t; from = v;
       }
-      float x0 = pen + i.left, y0 = y - i.top;
-      v = ink_quad(v, x0 - m, y0 - m, x0 + i.w + m, y0 + i.h + m, i.x - m, i.y - m, i.x + i.w + m, i.y + i.h + m);
+      float x0 = pen + i->left, y0 = y - i->top;
+      v = ink_quad(v, x0 - m, y0 - m, x0 + i->w + m, y0 + i->h + m, i->x - m, i->y - m, i->x + i->w + m, i->y + i->h + m);
     }
-    pen += i.adv;
+    pen += i->adv;
   }
   if (v > from) vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLES, from, v - from, col);
 }
@@ -481,11 +482,14 @@ static void icons_load(void) {
   if (icon_art && (w != ICON_COLS * ICON_CELL || h < (ICON_CELLS + ICON_COLS - 1) / ICON_COLS * ICON_CELL)) { free(icon_art); icon_art = NULL; }
   if (!icon_art) LOG("no icons\n");
 }
-static int icon_find(const char *name) { // (its number in ICONS, or -1)
+static int icon_find(const char *name) { // (its number in ICONS, or -1. Where the name lies says which it was the last time: that one's looked at first)
+  static struct { const char *of; short k; } was[64];
+  typeof(was[0]) *p = &was[(unsigned)(uintptr_t)name * 2654435769u >> 26];
+  if (p->of == name && !strcmp(name, ICONS[p->k].name)) return p->k;
   int lo = 0, hi = NICONS - 1;
   while (lo <= hi) {
     int k = (lo + hi) / 2, c = strcmp(name, ICONS[k].name);
-    if (!c) return k;
+    if (!c) { p->of = name; p->k = (short)k; return k; }
     if (c < 0) hi = k - 1; else lo = k + 1;
   }
   LOG("no icon called %s\n", name);

@@ -515,38 +515,66 @@ static void draw_cover(vita2d_texture *t, float x, float y, float w, float h, un
   vita2d_draw_texture_tint_part_scale(t, c.x, c.y, c.sx, c.sy, c.w / c.s, c.h / c.s, c.s, c.s, tint);
 }
 
-// The curve of a round corner, r whole pixels, cut into the pixels it covers: for each row from the top,
-// where the full ones begin, and the ones the curve only passes through, as runs of a quarter, a half and
-// three quarters. (Kept: the same few corners are drawn all the time.)
-#define CORNER_R 40
-typedef struct { signed char row, from, to; } CornerRun;
-typedef struct { int r; float e; unsigned char full[CORNER_R]; CornerRun run[3][CORNER_R * 2]; int n[3]; } Corner;
-static const Corner *corner_of(int r, float e) {
-  static Corner kept[12];
+// The curve of a round corner, r whole pixels (kept: the same few corners are drawn all the time)
+static const LvCorner *corner_of(int r, float e) {
+  static LvCorner kept[12];
   static int next;
-  if (r > CORNER_R) r = CORNER_R;
+  if (r > LV_CORNER_R) r = LV_CORNER_R;
   for (int k = 0; k < 12; k++) if (kept[k].r == r && kept[k].e == e) return &kept[k];
-  Corner *c = &kept[next];
+  LvCorner *c = &kept[next];
   next = (next + 1) % 12;
-  memset(c, 0, sizeof *c);
-  c->r = r; c->e = e;
-  float p[CORNER_R * 8]; // (how far along the curve's sum each eighth of a pixel is)
-  for (int k = 0; k < r * 8; k++) { float d = 1 - (k + 0.5f) / (r * 8); p[k] = e == 2 ? d * d : powf(d, e); }
-  for (int y = 0; y < r; y++) {
-    int last = -1;
-    c->full[y] = (unsigned char)r;
-    for (int x = 0; x < r; x++) {
-      int in = 0; // (of 64 points in the pixel, how many are inside the curve)
-      for (int k = 0; k < 64; k++) in += p[x * 8 + k % 8] + p[y * 8 + k / 8] <= 1;
-      if (in >= 56) { c->full[y] = (unsigned char)x; break; }
-      int lv = (in + 8) / 16 - 1; // (0 a quarter, 1 a half, 2 three quarters)
-      if (lv > 2) lv = 2;
-      if (lv >= 0 && last == lv) c->run[lv][c->n[lv] - 1].to = (signed char)(x + 1);
-      else if (lv >= 0 && c->n[lv] < CORNER_R * 2) c->run[lv][c->n[lv]++] = (CornerRun){(signed char)y, (signed char)x, (signed char)(x + 1)};
-      last = lv;
-    }
-  }
+  lv_corner_make(c, r, e);
   return c;
+}
+// Memory the GPU reads such pictures' points from (media/rounded.h): a few pieces, each for some of them, as they're
+// needed; and the list of which points make a triangle, one for them all
+_Static_assert(sizeof(LvPoint) == sizeof(vita2d_texture_vertex), "vita2d's points");
+#define ROUND_MOST 276  // (points: a poster's corner has as many. Those with more, a few large ones, are made as they're drawn)
+#define ROUND_LOT 23    // (in a piece of 128 KB)
+#define ROUND_QUADS 256 // (fours of points, the most there can be)
+_Static_assert(LV_ROUNDS % ROUND_LOT == 0, "whole pieces");
+static LvRounds rounds;
+static vita2d_texture *round_mem[LV_ROUNDS / ROUND_LOT];
+static LvPoint *round_place(int at) { // (NULL: no memory for it)
+  vita2d_texture **m = &round_mem[at / ROUND_LOT];
+  static unsigned no;
+  if (!*m) { if (no && frame_no - no < 120) return NULL; if (!(*m = tex_raw(256, (ROUND_LOT * ROUND_MOST * sizeof(LvPoint) + 1023) / 1024))) { no = frame_no | 1; return NULL; } }
+  return (LvPoint *)vita2d_texture_get_datap(*m) + (size_t)(at % ROUND_LOT) * ROUND_MOST;
+}
+static const uint16_t *round_quads(void) {
+  static vita2d_texture *kept;
+  static uint16_t *q; static unsigned of, no;
+  if (kept) return q;
+  if (!no || frame_no - no > 120) {
+    if ((kept = tex_raw(64, ROUND_QUADS * 12 / 256))) { q = vita2d_texture_get_datap(kept); lv_quads(q, ROUND_QUADS); return q; }
+    no = frame_no | 1;
+  }
+  if (of != drawn_no) { q = vita2d_pool_memalign(ROUND_QUADS * 12, 16); of = drawn_no; if (q) lv_quads(q, ROUND_QUADS); } // (for this frame alone)
+  return q;
+}
+// Its points drawn: the picture as vita2d draws any; what the curve passes through from the same points, texture and place, so of
+// all vita2d says to the GPU for a draw only what's another each time is said again: how see-through they are
+extern SceGxmContext *_vita2d_context; // (vita2d's own)
+extern const SceGxmProgramParameter *_vita2d_textureTintColorParam, *_vita2d_textureWvpParam;
+static void round_draw(vita2d_texture *t, const LvPoint *p, const LvRound *m, const uint16_t *quads, unsigned tint) {
+  if (!(grp_col(tint) >> 24)) return;
+  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, (const vita2d_texture_vertex *)p, (size_t)m->strip, tint);
+  for (int lv = 0, from = m->strip; lv < 3; from += m->quads[lv++]) {
+    const unsigned c = grp_col(with_alpha(tint, (int)((tint >> 24) * (unsigned)(lv + 1) / 4)));
+    if (!m->quads[lv] || !(c >> 24)) continue;
+    const float col[4] = {(c & 255) / 255.0f, (c >> 8 & 255) / 255.0f, (c >> 16 & 255) / 255.0f, (c >> 24) / 255.0f};
+    void *u = NULL;
+    sceGxmReserveVertexDefaultUniformBuffer(_vita2d_context, &u);
+    if (u) sceGxmSetUniformDataF(u, _vita2d_textureWvpParam, 0, 16, _vita2d_ortho_matrix);
+    void *f = NULL;
+    sceGxmReserveFragmentDefaultUniformBuffer(_vita2d_context, &f);
+    if (!u || !f) return;
+    sceGxmSetUniformDataF(f, _vita2d_textureTintColorParam, 0, 4, col);
+    sceGxmDraw(_vita2d_context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, quads + from / 4 * 6, (unsigned)m->quads[lv] / 4 * 6);
+#ifdef LV_DEBUG
+    gpu_now.draws += marks_on != 0;
+#endif
+  }
 }
 
 // draw_cover with rounded (squircle) corners, their edge smooth: the picture as one mesh, each row of the
@@ -555,38 +583,22 @@ static const Corner *corner_of(int r, float e) {
 static float round_exp = 3.5f; // (the corners' curve: 3.5 a squircle; 2 a circle, as the focus ring's)
 static void draw_cover_round(vita2d_texture *t, float x, float y, float w, float h, float r, unsigned tint) {
   DRAW_GUARD(x, y, w, h);
-  Cover c = cover_fit(t, x, y, w, h);
+  const Cover c = cover_fit(t, x, y, w, h);
   r = floorf(fminf(r * 1.25f, fminf(c.w, c.h) / 2) + 0.01f);
   if (r < 2) { draw_cover(t, x, y, w, h, tint); return; }
-  const Corner *q = corner_of((int)r, round_exp);
-  const float iu = 1.0f / vita2d_texture_get_width(t), iv = 1.0f / vita2d_texture_get_height(t), k = 1 / c.s;
-  #define CV_AT(px, py) (vita2d_texture_vertex){c.x + (px), c.y + (py), 0.5f, (c.sx + (px) * k) * iu, (c.sy + (py) * k) * iv}
-  vita2d_texture_vertex *m = vita2d_pool_memalign((unsigned)(q->r * 2 + 1) * 4 * sizeof *m, 16);
-  if (!m) return;
-  int n = 0;
-  for (int j = 0; j < q->r * 2 + 1; j++) { // (the rows down the top corners, the middle, those of the bottom ones; rows alike as one)
-    int up = j < q->r, mid = j == q->r;
-    float in_ = mid ? 0 : q->full[up ? j : q->r * 2 - j], y0 = up ? j : mid ? q->r : c.h - (q->r * 2 + 1 - j), y1 = mid ? c.h - q->r : y0 + 1;
-    if (y1 <= y0) continue;
-    if (n && m[n - 2].x == c.x + in_) { m[n - 2] = CV_AT(in_, y1); m[n - 1] = CV_AT(c.w - in_, y1); continue; }
-    m[n++] = CV_AT(in_, y0); m[n++] = CV_AT(c.w - in_, y0);
-    m[n++] = CV_AT(in_, y1); m[n++] = CV_AT(c.w - in_, y1);
-  }
-  vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, m, (size_t)n, tint);
-  for (int lv = 0; lv < 3; lv++) {
-    if (!q->n[lv]) continue;
-    vita2d_texture_vertex *p = vita2d_pool_memalign((unsigned)q->n[lv] * 24 * sizeof *p, 16);
-    if (!p) return;
-    int at = 0;
-    for (int j = 0; j < q->n[lv]; j++) for (int side = 0; side < 4; side++) {
-      const CornerRun *u = &q->run[lv][j];
-      float y0 = side & 2 ? c.h - 1 - u->row : u->row, x0 = side & 1 ? c.w - u->to : u->from, x1 = side & 1 ? c.w - u->from : u->to;
-      p[at] = CV_AT(x0, y0); p[at + 1] = p[at + 3] = CV_AT(x1, y0); p[at + 2] = p[at + 4] = CV_AT(x0, y0 + 1); p[at + 5] = CV_AT(x1, y0 + 1);
-      at += 6;
-    }
-    vita2d_draw_array_textured(t, SCE_GXM_PRIMITIVE_TRIANGLES, p, (size_t)at, with_alpha(tint, (int)((tint >> 24) * (lv + 1) / 4)));
-  }
-  #undef CV_AT
+  const LvCorner *q = corner_of((int)r, round_exp);
+  const uint16_t *quads = round_quads();
+  if (!quads || q->points > ROUND_QUADS * 4) return;
+  const LvRoundOf of = {c.w, c.h, c.sx, c.sy, 1 / c.s, 1.0f / vita2d_texture_get_width(t), 1.0f / vita2d_texture_get_height(t)};
+  GROUP_TO(((Group){grp.sc, grp.x + grp.sc * c.x, grp.y + grp.sc * c.y, grp.a})); // (the points begin at its corner)
+  int fresh = 0, at = -1;
+  if (q->points <= ROUND_MOST) at = lv_rounds_at(&rounds, &(LvRoundKey){of.w, of.h, of.sx, of.sy, of.k, of.iu, of.iv, q->e, q->r}, LV_ROUNDS, drawn_no + 8, &fresh);
+  LvPoint *p = at >= 0 ? round_place(at) : NULL;
+  if (at >= 0 && !p) rounds.tag[at] = 0;
+  if (p) { if (fresh) rounds.is[at] = lv_round_points(q, &of, p); round_draw(t, p, &rounds.is[at], quads, tint); return; }
+  if (!(p = vita2d_pool_memalign((unsigned)q->points * sizeof *p, 16))) return;
+  const LvRound m = lv_round_points(q, &of, p);
+  round_draw(t, p, &m, quads, tint);
 }
 // A card's picture: square at rest; lifted (u, 0 to 1), its corners go round as the focus ring's, so nothing of it
 // shows outside that. under: its edge a pixel under the ring's (one drawn at its own size would blur: there its corners
