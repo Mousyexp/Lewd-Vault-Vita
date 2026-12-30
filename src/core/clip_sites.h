@@ -595,7 +595,12 @@ static LvPost *eporn_read(const char *text, size_t len, int *n, int films) { // 
 static LvPost *eporn_parse(const char *text, size_t len, int *n) { return eporn_read(text, len, n, 0); }
 LvPost *lv_eporner_films(const char *text, size_t len, int *n) { *n = 0; return eporn_read(text, len, n, 1); }
 static int eporn_video(const char *html, char *out, size_t cap, int *nev, int small) {
-  static const char *const SHARP[2][6] = {{"/720/", "/480/", "/360/", "/1080/", "/240/", NULL}, {"/360/", "/240/", "/480/", "/720/", "/1080/", NULL}};
+  static const char *const SHARP[3][6] = {{"/720/", "/480/", "/360/", "/1080/", "/240/", NULL}, {"/360/", "/240/", "/480/", "/720/", "/1080/", NULL}, {"/480/", "/360/", "/720/", "/240/", "/1080/", NULL}};
+  // (a whole film: at 720p that's 2 to 4.5 GB, more than the Vita's Wi-Fi brings in the time it takes to watch. At 480p it's 1 to 1.5)
+  const char *const lasts = strstr(html, "\"duration\":");
+  int mins = 0;
+  if (lasts) { const char *t = lasts + 11 + strcspn(lasts + 11, "PT"); while (*t == 'P' || *t == 'T') t++; for (int k = 0; k < 2 && isdigit((unsigned char)*t); k++) { char *z; const long v = strtol(t, &z, 10); if (*z == 'H' && v < 100) mins += (int)v * 60; else if (*z == 'M' && v < 6000) mins += (int)v; t = *z ? z + 1 : z; } }
+  const int which = small ? 1 : mins >= 45 ? 2 : 0;
   out[0] = 0; *nev = 0;
   // (its own tags: what its data says, "keywords")
   const char *k = strstr(html, "\"keywords\":");
@@ -605,10 +610,10 @@ static int eporn_video(const char *html, char *out, size_t cap, int *nev, int sm
     words_of(raw, words, sizeof words);
     if (clip_never(words, 1)) { *nev = 1; return -1; }
   }
-  for (int x = 0; SHARP[small != 0][x]; x++)
+  for (int x = 0; SHARP[which][x]; x++)
     for (const char *d = strstr(html, "href=\"/dload/"); d; d = strstr(d + 6, "href=\"/dload/")) {
       const size_t l = strcspn(d + 6, "\"");
-      const char *at = strstr(d, SHARP[small != 0][x]), *av1 = strstr(d, "av1");
+      const char *at = strstr(d, SHARP[which][x]), *av1 = strstr(d, "av1");
       if (!at || at > d + 6 + l || l + 30 > cap || (av1 && av1 < d + 6 + l) || strncmp(d + 6 + l - 4, ".mp4", 4)) continue;
       snprintf(out, cap, "https://www.eporner.com%.*s", (int)l, d + 6);
       return 0;

@@ -87,9 +87,10 @@ LvSite LV_SITES[LV_MAX_SITES] = {
   {"Pixiv", BK_PIXIV, "https://www.pixiv.net", NULL, 1, 0, "pixiv", "Artists' own art, all ages"},
   {"Hanimu", BK_HANIMU, "https://hanimu.tv", NULL, 0, 0, "hanimu", "Hentai episodes, many, a slow server", NULL, 1},
   {"Hentai.yoga", BK_HYOGA, "https://hentai.yoga", NULL, 0, 0, "hentaiyoga", "Hentai episodes, 720p", NULL, 1},
+  {"JAVGG", BK_JAVGG, "https://javgg.net", NULL, 0, 0, "javgg", "Whole JAV films, 720p", NULL, 1}, // (jav.c: asked for a film by its code, no more)
 };
-const int LV_NBUILTIN = 60; // (the entries above: counted by booru_test, so one added can't be left out again)
-int LV_NSITES = 60;
+const int LV_NBUILTIN = 61; // (the entries above: counted by booru_test, so one added can't be left out again)
+int LV_NSITES = 61;
 // Each of them: what its videos' addresses hold, its lists (newest, the next pages), its search. %d: the page, %s: the words
 typedef struct { const char *base, *mark, *list, *more, *find, *found; int clips, before, slug; } CardSite; // (before: the picture's ahead of the link; slug: a
 //  show is asked for by its name in its own page's address, "/hentai/some-show": the site's search isn't for programs, or isn't in its page)
@@ -126,9 +127,9 @@ static const CardSite *card_site(const LvSite *s) {
 }
 int lv_site_episodes(const LvSite *s) {
   if (s->kind == BK_CARDS) { const CardSite *c = card_site(s); return c && !c->clips; }
-  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA;
+  return s->kind == BK_XV || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HMOON || s->kind == BK_HGASM || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA || s->kind == BK_JAVGG;
 }
-int lv_site_shows_only(const LvSite *s) { return s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA; }
+int lv_site_shows_only(const LvSite *s) { return s->kind == BK_DEBRID || s->kind == BK_HANIMU || s->kind == BK_HYOGA || s->kind == BK_JAVGG; }
 static int clip_checks(const LvSite *s);
 int lv_site_checks_items(const LvSite *s) { return clip_checks(s) || s->kind == BK_HWORLD || s->kind == BK_HCLOUD || s->kind == BK_HCITY || s->kind == BK_HOCEAN || s->kind == BK_HGASM || s->kind == BK_BOORUORG || s->kind == BK_MIO || s->kind == BK_HMAMA || s->kind == BK_CARDS || s->kind == BK_NOZOMI || s->kind == BK_KUSO; }
 int lv_is_long(const LvSite *s, const LvPost *p) { return lv_post_is_video(p) && (p->duration >= LV_LONG_VIDEO || (s && lv_site_episodes(s))); }
@@ -390,6 +391,7 @@ void lv_booru_url_ex(const LvSite *s, const char *tags, int ratings, int sort, i
     else snprintf(out, cap, "%s/", s->base);
     return;
   }
+  if (s->kind == BK_JAVGG) { out[0] = 0; return; } // (jav.c)
   if (s->kind == BK_HANIMU || s->kind == BK_HYOGA) { // (only ever asked for a show by its name)
     char w[300], e[900] = "";
     snprintf(w, sizeof w, "%s", clean);
@@ -2364,6 +2366,7 @@ LvPost *lv_booru_parse(const LvSite *s, const char *text, size_t len, int rating
   if (s->kind == BK_DEBRID) return torrents_parse(s, text, n);
   if (s->kind == BK_HANIMU) return hanimu_parse(s, text, len, n);
   if (s->kind == BK_HYOGA) return hyoga_parse(s, text, n);
+  if (s->kind == BK_JAVGG) return NULL; // (jav.c)
   if (s->kind == BK_BOORUORG) return booruorg_parse(s, text, ratings, n);
   if (s->kind == BK_NOZOMI) return nozomi_parse(text, len, n);
   if (s->kind == BK_KUSO) return kuso_parse(s, text, n);

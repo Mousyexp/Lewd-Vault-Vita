@@ -50,6 +50,47 @@ static void lists(void) {
   p = lv_jav_ask_read(&ep, FILMS, strlen(FILMS), "SSIS-999", &n); CHECK(!p && !n);
   p = lv_jav_ask_read(&no, FILMS, strlen(FILMS), "SSIS-100", &n); CHECK(!p && !n);
 }
+// JAVGG: a film's page there, what its player's asked and says, and its lists
+#define GGTAG(k, w) "<a href=\"https://javgg.net/" k "/x/\" rel=\"tag\">" w "</a>"
+static const char GG[] = "<link rel=\"canonical\" href=\"https://javgg.net/jav/ssis-100-aaa7/\" /><iframe class='metaframe rptss' src='https://f4jav.xyz/e/abc'></iframe><iframe src='https://abjav.xyz/e/GGIu6QHgKNNEV' allowfullscreen></iframe>"
+  "<h1 class=\"h1titlesingle\">SSIS-100 A Film &amp; More</h1><span itemprop='duration' class='runtime'>117 Min.</span><div class=\"taglist\">" GGTAG("star", "Ann One") GGTAG("genre", "Drama") GGTAG("genre", "Nurse") GGTAG("maker", "Studio One") "</div>"
+  "<a href=\"https://javgg.net/genre/other/\">School</a>";
+static char *with(const char *t, const char *from, const char *to);
+static void javgg(void) {
+  char u[900];
+  int n = 0;
+  LvSite gg = {0};
+  for (int k = 0; k < LV_NSITES; k++) if (LV_SITES[k].kind == BK_JAVGG) gg = LV_SITES[k];
+  CHECK(lv_site_shows_only(&gg) && lv_site_episodes(&gg));
+  CHECK(lv_jav_ask_url(&gg, "SSIS-100", u, sizeof u)); SAME(u, "https://javgg.net/jav/ssis-100/");
+  LvPost *p = lv_jav_ask_read(&gg, GG, strlen(GG), "SSIS-100", &n);
+  CHECK(p && n == 1 && p->duration == 7020 && !strcmp(p->ext, "mp4"));
+  if (p) { SAME(p->page, "https://javgg.net/jav/ssis-100-aaa7/#GGIu6QHgKNNEV"); SAME(p->tags, "SSIS-100 A Film & More"); }
+  CHECK(p && lv_javgg_body(p->page, u, sizeof u)); SAME(u, "{\"filecode\":\"GGIu6QHgKNNEV\",\"device\":\"web\"}");
+  lv_posts_free(p, n);
+  // (another film; one that isn't for showing, by its name, a kind, who's in it; nothing said of its kind; a trailer; no player that can be asked; no page at all)
+  static const char *const SWAP[][2] = {{"SSIS-100 A", "SSIS-1000 A"}, {"A Film", "A Barely Legal Film"}, {">Nurse<", ">School Uniform<"}, {">Ann One<", ">Loli Ann<"}, {"/genre/x/\" rel", "/label/x/\" rel"}, {"117 Min", "3 Min"},
+    {"abjav.xyz/e/", "other.xyz/e/"}, {"GGIu6QHgKNNEV", "x"}, {"GGIu6QHgKNNEV", "a b"}, {"h1titlesingle", "h2"}, {"rel=\"canonical\"", "rel=\"x\""}};
+  for (int k = 0; k < 11; k++) {
+    char *t = with(GG, SWAP[k][0], SWAP[k][1]);
+    if (k == 4) { char *t2 = with(t, SWAP[k][0], SWAP[k][1]); free(t); t = t2; } // (both of them)
+    p = lv_jav_ask_read(&gg, t, strlen(t), "SSIS-100", &n);
+    if (p || n) fprintf(stderr, "javgg: %d let through\n", k);
+    CHECK(!p && !n);
+    lv_posts_free(p, n); free(t);
+  }
+  CHECK(!lv_javgg_body("https://javgg.net/jav/ssis-100/", u, sizeof u)); CHECK(!lv_javgg_body("https://javgg.net/jav/x/#a\"b", u, sizeof u)); CHECK(!lv_javgg_body("https://javgg.net/jav/x/#", u, sizeof u));
+  static const char SAYS[] = "{\"title\":\"x\",\"streaming_url\":\"https:\\/\\/s5.example\\/hls\\/a\\/master.m3u8?t=1&e=2\",\"subtitles\":null}";
+  CHECK(lv_javgg_file(SAYS, strlen(SAYS), u, sizeof u)); SAME(u, "https://s5.example/hls/a/master.m3u8?t=1&e=2");
+  CHECK(!lv_javgg_file("{\"streaming_url\":\"\"}", 20, u, sizeof u)); CHECK(!lv_javgg_file("{\"error\":1}", 11, u, sizeof u)); CHECK(!lv_javgg_file("<html>", 6, u, sizeof u)); CHECK(!lv_javgg_file(SAYS, strlen(SAYS), u, 20));
+  static const char LIST[] = "<h3><a href=\"https://javgg.net/jav/ftht-378/\">FTHT-378</a></h3><h3><a href=\"https://javgg.net/jav/mida-880-reduce-mosaic/\">MIDA-880 (Reduce Mosaic)</a></h3><h3><a href=\"https://javgg.net/jav/mida-880/\">MIDA-880</a></h3>"
+    "<h3><a href=\"https://javgg.net/jav/x/\">Something</a></h3><h3><a href=\"https://javgg.net/jav/lol-100/\">LOL-100 Loli</a></h3><h3><a href=\"https://javgg.net/jav/roe-227/\">ROE-227</a></h3>";
+  LvJavSeen s[8];
+  CHECK(lv_javgg_list_read(LIST, s, 8) == 3); SAME(s[0].code, "FTHT-378"); SAME(s[1].code, "MIDA-880"); SAME(s[2].code, "ROE-227"); CHECK(lv_javgg_list_read(LIST, s, 2) == 2); CHECK(!lv_javgg_list_read("", s, 8));
+  lv_javgg_list_url(0, u, sizeof u); SAME(u, "https://javgg.net/trending/?sort=weekly"); lv_javgg_list_url(2, u, sizeof u); SAME(u, "https://javgg.net/new-post/page/1/");
+  // (cut short anywhere: read or not, never past its end)
+  for (size_t k = 0; k < sizeof GG; k++) { char *t = malloc(k + 1); memcpy(t, GG, k); t[k] = 0; p = lv_jav_ask_read(&gg, t, k, "SSIS-100", &n); lv_posts_free(p, n); free(t); }
+}
 static const char PAGE[] = "<html><img src=\"https://www.javdatabase.com/covers/thumb/ss/ssis00100ps.webp\"><p class=\"mb-1\"><b>Title: </b>SSIS-100 A Film &amp; More\t&#8217;</p>\n<p><b>DVD ID: </b>SSIS-100</p>\n<p><b>Release Date: </b>2021-06-16</p>\n<p><b>Runtime: </b>120 (HD: 120) min.</p>\n"
   "<p><b>Studio: </b><span><a href=\"https://www.javdatabase.com/studios/one/\" rel=\"tag\">Studio One</a></span></p>\n<p><b>Genre(s): </b><a href=\"https://www.javdatabase.com/genres/drama/\">Drama</a> <a href=\"https://www.javdatabase.com/genres/nurse/\">Nurse</a> <a href=\"https://www.javdatabase.com/genres/hi-def/\">Hi-Def</a></p>\n"
   "<p><b>Idol(s)/Actress(es): </b> <a href=\"https://www.javdatabase.com/idols/a/\">Ann One</a> <a href=\"https://www.javdatabase.com/idols/b/\">Bea Two</a> <a href=\"https://www.javdatabase.com/idols/c/\">Cee Three</a></p></html>";
@@ -144,7 +185,7 @@ static void start(const char *path) {
   CHECK(full >= LV_JSECTS - 3); // (of some kinds there are few)
 }
 int main(int argc, char **argv) {
-  codes(); never(); lists(); pages(); join(); place(); start(argc > 1 ? argv[1] : "decor/jav_start.tsv");
+  codes(); never(); lists(); pages(); javgg(); join(); place(); start(argc > 1 ? argv[1] : "decor/jav_start.tsv");
   if (!bad) printf("jav: all passed\n");
   return bad;
 }

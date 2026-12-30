@@ -381,9 +381,101 @@ char *lv_jav_join(const char *pack, const LvJav *j, int n, int today) {
   return o.b;
 }
 
+// ---------- JAVGG ----------
+static int javgg_word(const char *p, size_t n) { for (size_t k = 0; k < n; k++) if (!isalnum((unsigned char)p[k]) && p[k] != '-' && p[k] != '_') return 0; return n >= 4 && n < LV_JAVGG_ID; }
+int lv_javgg_id(const char *html, char *out, size_t cap) {
+  static const char AT[] = "https://abjav.xyz/e/";
+  out[0] = 0;
+  const char *p = strstr(html, AT);
+  const size_t n = p ? strcspn(p + sizeof AT - 1, "\"'?/#&<> \r\n\t") : 0;
+  if (!n || n >= cap || !javgg_word(p + sizeof AT - 1, n)) return 0;
+  memcpy(out, p + sizeof AT - 1, n); out[n] = 0;
+  return 1;
+}
+int lv_javgg_body(const char *page, char *out, size_t cap) {
+  const char *id = strchr(page, '#');
+  out[0] = 0;
+  if (!id || !javgg_word(id + 1, strlen(id + 1))) return 0;
+  snprintf(out, cap, "{\"filecode\":\"%s\",\"device\":\"web\"}", id + 1);
+  return 1;
+}
+int lv_javgg_file(const char *json, size_t len, char *out, size_t cap) {
+  Json j;
+  out[0] = 0;
+  if (json_parse(&j, json, len) != 0) return 0;
+  json_gs(&j, 0, "streaming_url", out, cap);
+  json_free(&j);
+  if (strncmp(out, "https://", 8) || strlen(out) + 1 >= cap) out[0] = 0;
+  return out[0] != 0;
+}
+void lv_javgg_list_url(int k, char *out, size_t cap) {
+  if (k < 2) snprintf(out, cap, "https://javgg.net/trending/?sort=%s", k ? "monthly" : "weekly");
+  else snprintf(out, cap, "https://javgg.net/new-post/page/%d/", k - 1);
+}
+int lv_javgg_list_read(const char *html, LvJavSeen *out, int most) { // (each card: "<h3><a href=".../jav/ssis-100/">SSIS-100</a></h3>". One that's there twice, sharper the second time, is one)
+  int n = 0;
+  for (const char *p = html; (p = strstr(p, "<h3><a href=\"https://javgg.net/jav/")) && n < most; ) {
+    const char *a = strchr(p + 13, '>'), *z = a ? strstr(a, "</a>") : NULL;
+    char w[120], c[LV_JAV_CODE];
+    if (!z) break;
+    plain(a + 1, z, w, sizeof w);
+    p = z;
+    if (!lv_jav_code(w, c) || lv_jav_never(w)) continue;
+    int is = 0;
+    while (is < n && strcmp(out[is].code, c)) is++;
+    if (is == n) { snprintf(out[n].code, sizeof out[n].code, "%s", c); out[n++].views = 0; }
+  }
+  return n;
+}
+// (a film's page, as the one there is of it. NULL: it's another's, or not to be shown, or that player hasn't got it)
+static LvPost *javgg_film(const char *html, const char *code, int *n) {
+  const char *t = strstr(html, "<h1 class=\"h1titlesingle\""), *e = t ? strstr(t, "</h1>") : NULL, *at = t ? strchr(t, '>') : NULL;
+  char w[600], id[LV_JAVGG_ID], page[300];
+  int kinds = 0, mins = 0;
+  *n = 0;
+  if (!e || !at || at > e) return NULL;
+  plain(at + 1, e, w, sizeof w);
+  if (!lv_jav_same(w, code) || lv_jav_never(w) || !lv_javgg_id(html, id, sizeof id)) return NULL;
+  char name[600];
+  snprintf(name, sizeof name, "%s", w);
+  // (what it says of it: who's in it, what kind it is, who made it. All of it looked at, and none of it: nothing to go by)
+  for (const char *p = e; (p = strstr(p, "rel=\"tag\"")); ) {
+    const char *a = strchr(p, '>'), *z = a ? strstr(a, "</a>") : NULL, *k = p;
+    if (!z) break;
+    plain(a + 1, z, w, sizeof w);
+    if (lv_jav_never(w)) return NULL;
+    while (k > e && *k != '<') k--;
+    const char *g = strstr(k, "/genre/");
+    kinds += g && g < p;
+    p = z;
+  }
+  if (!kinds) return NULL;
+  const char *r = strstr(e, "class='runtime'>");
+  if (r && (mins = atoi(r + 16)) && mins * 60 < LV_JAV_SHORT) return NULL;
+  const char *c = strstr(html, "rel=\"canonical\" href=\"https://javgg.net/jav/");
+  const size_t l = c ? strcspn(c + 22, "\"") : 0;
+  if (!l || l > 200) return NULL;
+  snprintf(page, sizeof page, "%.*s#%s", (int)l, c + 22, id);
+  LvPost *q = calloc(1, sizeof *q);
+  if (!q) return NULL;
+  q->id = 0;
+  for (const char *x = code; *x; x++) q->id = q->id * 131 + (unsigned char)*x;
+  q->rating = LV_R_EXPLICIT; q->width = 854; q->height = 480; q->guess = 1; q->duration = mins * 60;
+  snprintf(q->ext, sizeof q->ext, "mp4");
+  q->preview = strdup(""); q->sample = strdup(""); q->file = strdup(page); q->page = strdup(page); q->source = strdup(page); q->tags = strdup(name);
+  if (!q->preview || !q->sample || !q->file || !q->page || !q->source || !q->tags) { lv_post_let(q); free(q); return NULL; }
+  *n = 1;
+  return q;
+}
+
 // ---------- where it can be watched ----------
 int lv_jav_ask_url(const LvSite *s, const char *code, char *out, size_t cap) {
   if (s->kind == BK_EPORN) lv_jav_films_url(code, 0, out, cap);
+  else if (s->kind == BK_JAVGG) { // ("/jav/ssis-100/": where the film has another address there, the site goes on to that)
+    size_t n = (size_t)snprintf(out, cap, "%s/jav/", s->base);
+    for (const char *p = code; *p && n + 3 < cap; p++) out[n++] = (char)tolower((unsigned char)*p);
+    snprintf(out + n, cap - n, "/");
+  }
   else if (s->kind == BK_DEBRID) snprintf(out, cap, "%s/?page=rss&c=2_0&f=0&q=%s&s=seeders&o=desc", s->base, code);
   else { if (cap) out[0] = 0; return 0; }
   return 1;
@@ -391,6 +483,7 @@ int lv_jav_ask_url(const LvSite *s, const char *code, char *out, size_t cap) {
 LvPost *lv_jav_ask_read(const LvSite *s, const char *text, size_t len, const char *code, int *n) {
   int m = 0, had = 0;
   *n = 0;
+  if (s->kind == BK_JAVGG) return javgg_film(text, code, n);
   LvPost *p = s->kind == BK_EPORN ? lv_eporner_films(text, len, &m) : s->kind == BK_DEBRID ? lv_torrents_films(s, text, &m) : NULL;
   for (int k = 0; k < m; k++) {
     // (its name: of a video its words; of a torrent what its address ends with)

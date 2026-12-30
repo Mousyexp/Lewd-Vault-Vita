@@ -351,6 +351,12 @@ static void clip_sites_test(void) {
   const char *ep = "\"keywords\": \"hentai, hat\"}<a href=\"/dload/q1/240/9-240p.mp4\">a</a><a href=\"/dload/q1/480/9-480p.mp4\">a</a><a href=\"/dload/q1/720/9-720p-av1.mp4\">a</a><a href=\"/dload/q1/720/9-720p.mp4\">a</a><a href=\"/dload/q1/1080/9-1080p.mp4\">a</a>";
   CHECK(!lv_page_video(BK_EPORN, ep, u, sizeof u, &nev, 0) && !strcmp(u, "https://www.eporner.com/dload/q1/720/9-720p.mp4"), "its video: %s", u);
   CHECK(!lv_page_video(BK_EPORN, ep, u, sizeof u, &nev, 1) && strstr(u, "/240/"), "a small one: %s", u);
+  static const char *const LASTS[][2] = {{"PT2H57M45S", "/480/"}, {"PT1H", "/480/"}, {"PT45M10S", "/480/"}, {"PT0H20M3S", "/720/"}, {"PT58S", "/720/"}, {"", "/720/"}}; // (a whole film: not the sharpest)
+  for (int k = 0; k < 6; k++) {
+    char pg[600];
+    snprintf(pg, sizeof pg, "\"duration\": \"%s\",\"keywords\":\"one\"}<a href=\"/dload/q/720/1-720p.mp4\"><a href=\"/dload/q/480/1-480p-av1.mp4\"><a href=\"/dload/q/480/1-480p.mp4\"><a href=\"/dload/q/360/1-360p.mp4\">", LASTS[k][0]);
+    CHECK(!lv_page_video(BK_EPORN, pg, u, sizeof u, &nev, 0) && strstr(u, LASTS[k][1]) && !strstr(u, "av1"), "%s long: %s", LASTS[k][0], u);
+  }
   CHECK(lv_page_video(BK_EPORN, "\"keywords\":\"hentai, schoolgirl\"}<a href=\"/dload/q1/480/9-480p.mp4\">", u, sizeof u, &nev, 0) && nev == 1, "never: %d", nev);
   // ThatPervert counts from its oldest page
   int n = 0;

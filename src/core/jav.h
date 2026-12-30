@@ -65,4 +65,14 @@ void lv_jav_cover(const char *path, int width, char *out, size_t cap);
 // What a site's asked for it (0: this isn't one that has them), and of its answer those that are it, whole, moved to the front (the
 // others freed)
 int lv_jav_ask_url(const LvSite *s, const char *code, char *out, size_t cap);
+// JAVGG (javgg.net): a page for each film, that names several players. The one the app goes by, abjav.xyz, says where the film is when
+// it's asked, with no lock and no key: "<the film's page>#<its number there>" is what a post of it has for its page.
+#define LV_JAVGG_API "https://abjav.xyz/api/stream"
+#define LV_JAVGG_ID 40
+int lv_javgg_id(const char *html, char *out, size_t cap);                        // (that number, from the film's page. 0: that player hasn't got it)
+int lv_javgg_body(const char *page, char *out, size_t cap);                      // (what the player's asked with; page: as above. 0: there's no number)
+int lv_javgg_file(const char *json, size_t len, char *out, size_t cap);          // (and where it says the film is. 0: nowhere)
+#define LV_JAVGG_LISTS 4
+void lv_javgg_list_url(int k, char *out, size_t cap);                            // (the most watched there this week and this month, and the newest)
+int lv_javgg_list_read(const char *html, LvJavSeen *out, int most);
 LvPost *lv_jav_ask_read(const LvSite *s, const char *text, size_t len, const char *code, int *n);
