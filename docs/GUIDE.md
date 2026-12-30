@@ -999,6 +999,16 @@ beside the screen, the font's letters at the sizes used most and the app's icons
 pictures that come in are put in a few at a time, none once a frame has spent 5 ms (`frame_busy`), the rest the
 next frame.
 
+**What every frame asks, it asks cheaply.** Each frame is drawn anew, so whatever's the same as in the last one is kept, not
+worked out again. A poster with round corners is a strip and four see-through rows of points: made once for its size and
+its crop, they're drawn wherever the card is (`src/media/rounded.h`, `draw_cover_round` in `src/app/pools.c`). What a card asks of its show
+(its poster, its key, how far it's been watched, its lettered name) is found by where the show's text lies in the
+catalogue, for as long as that catalogue is loaded, instead of its address being written out and hashed (`ep_pic`, `show_key`, `ew_at`
+in `src/screens/episodes.c`), as a source is by its number (`es_vsrc`). A genre's row is looked for only till it's full. `fmaxf`, `floorf`
+and the like are a few instructions where they're used (`src/core/quick.h`): the C library's are calls. A show's wide
+picture, its blur and shade go four values at a time (`src/media/wide.c`, `src/media/four.h`). All of it to the bit what it was:
+`tests/quick_test.c`, `tests/rounded_test.c` and `tests/wide_test.c` hold it against the way it was first written.
+
 **Webtoon strips in a small budget.** A strip (700 x 23,000 pixels) is cut into page-sized bands
 without ever being decoded whole: a JPEG a row at a time (a progressive one's coefficients, which
 libjpeg keeps for the whole picture, are held compressed in RAM by our own backing store, ~7 MB
@@ -1254,6 +1264,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/vault.c` | `index.csv` / `views.csv`, finding files, thumbnails (packs too), the sync logs and the fold of a Drive sync's copies |
 | `core/lvcrypt.c` | The Untraceable format: SHA-256, PBKDF2, ChaCha20, "LVX1" files |
 | `core/booru.c`, `core/json.c` | The sites' searches and answers; a small JSON reader |
+| `core/quick.h` | `fmaxf`, `fminf`, `floorf`, `ceilf` and `roundf` as a few instructions each |
 | `core/manga.c` | Comics: MangaDex, E-Hentai and the other sources (`LV_MSRC`) |
 | `core/discover.c` | The source finder's readers of the booru lists |
 | `core/conv.c` | Conversions (Settings › Convert) |
@@ -1284,6 +1295,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `media/stream.c`, `media/ahead.h` | The Browser's videos as they download: the four files kept, what's fetched next, a little of those whose cards move; whether what's here is enough to play on |
 | `media/shot.c` | One picture out of a far video, and which pictures are the same |
 | `media/mark.c`, `media/letter.c` | A show's own logo made to fit a banner; a name lettered for one that has none (FreeType) |
+| `media/wide.c`, `media/four.h`, `media/rounded.h` | A show's wide picture made of its poster, and its shade; a pixel's four values at once; the points of a picture with round corners, and those kept |
 | `media/heads.c` | The first bytes of the videos on the Browser's cards, in memory: which come first, on which connection, and when they're let go of |
 | `media/sfx.c`, `media/quiet.c` | The sound engine and its packs; whether the Vita's volume is all the way down: then silence is sent, not sound turned down to a crackle (a Bluetooth headset has a volume of its own) |
 | `media/small.h`, `blocks.c`, `reel.c` | The moving previews: a video's picture made card-sized, compressed the way the GPU reads it, and how they're kept on the card |
@@ -1328,6 +1340,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/` | `run.sh`: the core against the golden vaults, the site readers against saved answers (`tests/booru/`, `tests/manga/`, `tests/discover/`, `tests/conv/`), the GIF and picture decoders against saved files (`tests/gif/`, `tests/image/`), and broken copies of all of them |
 | `tests/player_test.c`, `tests/pace_test.c` | The video player on a made-up Vita (`tests/player/`), its picture checked against its sound with videos made for it (`player_media.sh`); its pacing |
 | `tests/logos_test.c`, `tests/tmdb_test.c`, `tests/letter_test.c` | Where a show's logo is to be had, on made-up pages and answers; made-up logos fitted, posters refused, every face lettering short, long and impossible names, broken files |
+| `tests/quick_test.c`, `tests/rounded_test.c`, `tests/wide_test.c` | The small sums against the C library's; round corners and shows' wide pictures against how they were first made, to the bit |
 | `tests/debrid_test.c` | The torrents' list, and both services on made-up answers |
 | `tests/pages_test.c` | A comic's pages: which come first, on a made-up site and card where everything goes wrong |
 | `tests/net_test.c`, `tests/stream_test.c`, `tests/heads_test.c` | The downloads, and the first bytes for the cards, against a site that breaks off, is busy or expires (`tests/net/stand_in.py`) |

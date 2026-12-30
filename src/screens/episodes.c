@@ -45,7 +45,7 @@ typedef struct {
   const int comics; const char *const f_src, *const f_hid, *const f_fav, *const kind; // (its files on the card, all in DATA; what the key of one that's hidden begins with)
   struct { char name[48]; signed char on, dead, quiet; } es_tab[ES_MAX]; // (one keeps its place here for as long as the app runs: what was found on it is known by that)
   int nes_tab, es_ord[ES_MAX], nes; // (nes: those there are now)
-  int es_seen, es_sites, es_again, es_read, es_auto; // (es_auto: the best first, by what each has and how fast it is; 0: in your own order)
+  int es_seen, es_sites, es_again, es_read, es_auto; unsigned es_ver; // (es_auto: the best first, by what each has and how fast it is; 0: in your own order)
   struct { char *pack; LvCatShow *l; int n; int *show; char *out; LvCatTags tags; char *hid; int sec[SECTS], own; unsigned *in, vbh, *key; int tagged; } cat_; // (show: its place in shows[] and 2 more; 0 not looked for, 1 not to be. out: 1 hidden itself, 2 of a hidden category. hid: which categories are. sec: where LV_SECTION's are among them, or -1; in: a bit for each of those a show's in. vbh, tagged: what out was last made of)
   int *cat_pop, *cat_new; // (their order: the most popular first, the newest first)
   int ep_stale;           // (what's on the page is to be put together again)
@@ -131,7 +131,18 @@ static void cm_step(int got);
 //            a line, the main one first) ----------
 #define ES_JAV "Eporner" // (a site of clips, that has whole JAV films too: asked for those alone, and not among the sources there are to choose from)
 static int es_jav(int id) { return id >= 0 && !strcmp(es_tab[id].name, ES_JAV); }
-static int es_vsrc(int id) { for (int k = 0; k < nvsources(); k++) if ((!vsource_short(k) || es_jav(id)) && !strcmp(vsource_name(k), es_tab[id].name)) return k; return -1; }
+static int es_vsrc(int id) { // (looked for by its name once, until the list or the sites are others: it's asked for many times in a frame)
+  static struct { unsigned ver; int at; } was[2][ES_MAX];
+  if (id < 0 || id >= ES_MAX) return -1;
+  const int n = nvsources();
+  const unsigned ver = vsrc_ver * 4096 + (unsigned)LV_NSITES + 1;
+  typeof(was[0][0]) *p = &was[cp->comics][id];
+  if (p->ver == ver) return p->at;
+  int at = -1;
+  for (int k = 0; k < n && at < 0; k++) if ((!vsource_short(k) || es_jav(id)) && !strcmp(vsource_name(k), es_tab[id].name)) at = k;
+  p->at = at; p->ver = ver;
+  return at;
+}
 static int es_site(int id) { return vsource_site(es_vsrc(id)); }
 // (it takes a key of yours, and there's none, or Debrid's service turns it down: it's never asked, whatever its switch says)
 static int es_locked(int id) { const int s = es_site(id); return s >= 0 && LV_SITES[s].needs_key == 1 && (LV_SITES[s].kind == BK_DEBRID ? !debrid_usable() : !wkeys[s][0]); }
@@ -194,8 +205,10 @@ static int srcs_at(int jav, int k) {
 static int srcs_on(int jav, int id) { return es_tab[id].on || (jav && es_debrid(id)); } // (asked by itself. A film has two places only: Debrid's asked for it wherever it stands among the episodes' sources, once it has a key)
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
+  if (!cp->comics && cp->es_read && cp->es_ver == vsrc_ver && cp->es_sites == LV_NSITES) return;
   int sum = 0;
   for (int k = 0; k < n && (!cp->comics || !cp->es_read); k++) sum = sum * 31 + (int)addr_key(es_nth(k));
+  cp->es_ver = vsrc_ver;
   if (cp->comics && cp->es_read) return; // (always the same ones)
   if (cp->es_read && cp->es_seen == sum && cp->es_sites == LV_NSITES) return;
   cp->es_seen = sum; cp->es_sites = LV_NSITES;

@@ -27,7 +27,8 @@ so order matters there.
 ## Checking your work
 
 - `sh tests/run.sh`: the vault core against the golden vaults, the site readers, the JAV films' (`tests/jav_test.c`: a new source must pass its word filter too), subtitles (`tests/subs_test.c`), where shows' logos are (`tests/logos_test.c`, `tests/tmdb_test.c`), the Debrid services (`tests/debrid_test.c`), from one Vita to another (`tests/near_test.c`), fuzzing, the GIF
-  and picture decoders and the loading of a comic's pages (both need libpng, libjpeg-turbo and libwebp's headers), logos and lettered names (`tests/letter_test.c`; FreeType too), what the
+  and picture decoders and the loading of a comic's pages (both need libpng, libjpeg-turbo and libwebp's headers), logos and lettered names (`tests/letter_test.c`; FreeType too), shows' wide pictures, round corners and the small sums
+  (`tests/wide_test.c`, `tests/rounded_test.c`, `tests/quick_test.c`: to the bit what they were first written as), what the
   interface moves by, the fingers on the screen, what the Wi-Fi check goes by, the app's condition variables and locks (`tests/locks_test.c`), the Vita's report of an app that closed (`tests/dump_test.c`), the jobs and threads begun aside (`tests/aside_test.c`) and those that mustn't hold up the drawing (`tests/threads_test.c`), the list of open files (`tests/files_test.c`), the memory card's upkeep, the Library's kept cards and those decoded ahead
   (`tests/shelf_test.c`, `tests/ahead_test.c`), the memory small pictures are cut from (`tests/pieces_test.c`), the large textures kept from page to page (`tests/bigs_test.c`), the vault and the syncs with
   memory and card failing at every place (`tests/scarce_test.c`), the site readers with memory failing

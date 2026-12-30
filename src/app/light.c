@@ -20,10 +20,15 @@ static void shade_box(float x, float y, float w, float h, float r, int squircle,
   enum { K = 9 }; // (rows down a corner, closer together where it curves most)
   float at[K * 2 + 2][2]; // (each row: how far down, how far in from the sides)
   int n = 0;
-  if (r >= 1) for (int k = 0; k < K; k++) {
-    const float an = k * 1.5707963f / K, e = squircle ? 2 / 3.5f : 1;
-    at[n][0] = r * (1 - powf(cosf(an), e)); at[n++][1] = r * (1 - powf(sinf(an), e));
+  static float round_[2][K][2]; static int made; // (the two curves, worked out once: there are dozens of these in a frame)
+  if (!made) {
+    made = 1;
+    for (int s = 0; s < 2; s++) for (int k = 0; k < K; k++) {
+      const float an = k * 1.5707963f / K, e = s ? 2 / 3.5f : 1;
+      round_[s][k][0] = 1 - powf(cosf(an), e); round_[s][k][1] = 1 - powf(sinf(an), e);
+    }
   }
+  if (r >= 1) for (int k = 0; k < K; k++) { at[n][0] = r * round_[squircle != 0][k][0]; at[n++][1] = r * round_[squircle != 0][k][1]; }
   at[n][0] = r >= 1 ? r : 0; at[n++][1] = 0;
   if (r >= 1 && depth > h - r) for (int k = K; k >= 0; k--) { at[n][0] = h - at[k][0]; at[n][1] = at[k][1]; n++; }
   else { at[n][0] = h; at[n++][1] = 0; }

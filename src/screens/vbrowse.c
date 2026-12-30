@@ -58,11 +58,13 @@ static const VSource VSRC_BUILTIN[] = {
 // (VSRC_MAX: the built-in ones and as many added as there's room for. web.c, with their icons' slots)
 static VSource VSRC[VSRC_MAX];
 static int NVSRC, vsrc_built, nvs_added;
+static unsigned vsrc_ver; // (one more each time the list's put together: what's been worked out of it holds till then)
 static char vs_name[VSRC_MAX][48], vs_tags[VSRC_MAX][64], vs_title[VSRC_MAX][48]; // (vs_title: your own source's name; "" an added site's)
 static void vsrc_build(void) {
   // (the video browser's thread reads the list, under its lock: rebuilt under it too)
   pthread_mutex_lock(&vbmx);
   vsrc_built = 2; // (2: rebuilt, vsource_site's answers forgotten)
+  vsrc_ver++;
   // (the switcher's icons are kept by place: the places may have moved)
   for (int k = 0; k < VSRC_MAX; k++) site_logo_forget(VS_SLOT(k));
   NVSRC = 0;
