@@ -396,7 +396,8 @@ vault, and nothing's written of what's watched in Untraceable (`src/screens/epis
 **JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
 They have a section of their own, **JAV**, beside Home on the Episodes page as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
 search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
-Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
+They're read only while nothing else is on its way (`jav_waits`: no picture for a second, nobody going about the page), one at a time, 240 that can be shown at most; with the JAV tab open up to three at a time and all of them (1200).
+What's kept of them (`jav_db.tsv`) joins the catalogue as that's read, so the page has all of it at once. Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
 what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
 wherever it stands among the episodes' sources. What was read is kept in `jav_db.tsv`, not in Untraceable.
 
@@ -461,7 +462,7 @@ Written from what's publicly known of TMDB's API (their site asks not to be read
 
 **The banner's title is the show's own logo**, clear round its letters, in place of its name in the app's font (`ep_name` in `src/screens/episodes.c`, `src/core/logos.c`, `src/media/mark.c`). There's no list of
 them that may be read without a key of its own, so they come from three places: 19 that were looked at one by one (`KNOWN`: from the shows' own websites; the comics they were made of have them too), a show's
-website where AniList names one of the kind AnimeFesta's shows have, and a comic's own page on Manta or Tappytoon (33 of 395 popular ones, December 2026). A logo is trimmed to its letters, fitted into 448x118, and given a light rim where
+website where AniList names one of the kind AnimeFesta's shows have, and a comic's own page on Manta or Tappytoon (33 of 395 popular ones, December 2026). A name, its logo or its lettering, is asked for after every picture in sight has been, two at a time at most, and a card's only once it has been rested on for a moment (its plain name stays till then). A logo is trimmed to its letters, fitted into 448x118, and given a light rim where
 it's too dark for the page; a poster or a photo is refused. One in Japanese letters has the name small beside it.
 **For all others the title is lettered** (`src/media/letter.c`): one of fourteen faces that goes with the show's genres, the same each time, its lines set to each other's width, in the strongest colour of its own banner
 (`lv_tint_of`), with an outline, some with a side or a slant. That's the app's own work, not the show's logo. A name in letters the faces haven't got, or too long to be read, stays plain text.

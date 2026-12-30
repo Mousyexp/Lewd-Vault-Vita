@@ -3,7 +3,7 @@
 For whoever goes on with this branch (`claude/zen-volta-ok8ova`, which has all of `claude/trusting-heisenberg-5s4jvx`)
 without having seen the work so far.
 Delete this file when the branch is merged. `AGENTS.md` has the rules, `docs/GUIDE.md` how the app works; read both
-first. State of 2026-12-29.
+first. State of 2026-12-30.
 
 ## Where things stand
 
@@ -100,6 +100,11 @@ Commits since `main`, oldest first:
     build says which line it is. Tried without finding it: a Vita's old files of Comics' (every version's `comics_*.tsv`, favourites, sixty begun ones), broken ones, locks refused and threads held up at random,
     the vector loads that want 16 or 32 bytes' alignment (all their fixed addresses have it). (The emulator lacks the JPEG library's `vsubhn`: covers look dotted there, and its log is full of "PC:"; not the app's doing.) Till then there's a net
     under it (`cm_net` in `src/screens/comics.c`): after two openings in a row that closed the app it's opened the plain way, and says how far it got. When the cause is found and put right, `CM_NET` goes up by one.
+35. **Its cause, as far as it can be told without a Vita: the system's semaphores used up** (it goes up to 2). VitaSDK's locks take one each, a read-write lock three, OpenSSL has dozens for every connection. Counted by the test
+    kit (`src/core/objects.c`) on made-up sites: 160 of the system's objects in the Library, 1184 on Comics, up to 1856 on Episodes with JAV on. The app has its own locks now (`src/core/locks.c`). Not tried on a real Vita; should it still close,
+    Settings, App data, **Closed by itself** says where (`src/core/dump.c`).
+36. **Episodes slow, posters that never came** (the owner, build of 5c03eca): JAV's lists and films, up to 1250 of them, were read three at a time beside the posters. Now only while nothing else is on its way, and 240 till its tab is opened;
+    logos and lettering after every picture in sight; a picture nothing has come of for 6 s is asked for again.
 
 ## To do, in this order
 
