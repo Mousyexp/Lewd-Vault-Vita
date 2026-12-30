@@ -9,11 +9,11 @@
 #include <unistd.h>
 #ifdef __vita__
 #include <psp2/io/fcntl.h>
-static int file_open(const char *p) { return sceIoOpen(p, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666); }
+static int file_open(const char *p, int anew) { return sceIoOpen(p, anew ? SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC : SCE_O_WRONLY, 0666); }
 static int file_put(int f, const void *b, unsigned n, unsigned at) { return sceIoPwrite(f, b, n, at); }
 static void file_close(int f) { sceIoClose(f); }
 #else
-static int file_open(const char *p) { return open(p, O_WRONLY | O_CREAT | O_TRUNC, 0666); }
+static int file_open(const char *p, int anew) { return open(p, anew ? O_WRONLY | O_CREAT | O_TRUNC : O_WRONLY, 0666); }
 static int file_put(int f, const void *b, unsigned n, unsigned at) { return (int)pwrite(f, b, n, at); }
 static void file_close(int f) { close(f); }
 #endif
@@ -36,8 +36,9 @@ static void put(int line, const char *text) { // (mx held)
 int lv_trail_begin(const char *path) {
   pthread_mutex_lock(&mx);
   if (file < 0) {
-    file = file_open(path); nwho = 0;
+    file = file_open(path, 1); nwho = 0;
     for (int k = 0; k < LINES; k++) put(k, "");
+    if (file >= 0) { file_close(file); file = file_open(path, 0); } // (closed once: its size is on the card too)
   }
   const int is = file >= 0;
   pthread_mutex_unlock(&mx);
