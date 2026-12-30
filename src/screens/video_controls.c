@@ -459,7 +459,11 @@ static int vc_speed_to(LvVideo *v, int sp) { // (0: it's the system's by choice)
 static int vc_ours_now(const LvVideo *v) { return v && vc_ours && vc_ours == lv_video_id(v); }
 static void vc_ours_due(LvVideo *v) { // (it's here: as fast as was asked for)
   if (!vc_ours_sp || !v || lv_video_id(v) == vc_ours || lv_video_duration(v) <= 0 || !lv_video_pos(v)) return;
-  if (lv_video_sys(v)) say("This one only plays at its own speed"); else if (now_at() - vc_ours_at < 1200) lv_video_set_speed(v, vc_ours_sp);
+  if (lv_video_sys(v)) { // (and why: what to send along)
+    char s[128];
+    snprintf(s, sizeof s, "This one only plays at its own speed%s%s%s", *lv_video_chip() ? " (" : "", lv_video_chip(), *lv_video_chip() ? ")" : "");
+    say(s);
+  } else if (now_at() - vc_ours_at < 1200) lv_video_set_speed(v, vc_ours_sp);
   vc_ours_sp = 0; vc_ours = 0;
 }
 static void vc_faster(LvVideo *v) { // (up)

@@ -1040,16 +1040,28 @@ static void t_many_refs(void) { // (its pictures look back at up to nine: the ha
   in_sync(s + 2, nshot, "nine to look back at"); smooth(s + 6, nshot, 3, "nine to look back at");
   close_it();
 }
-// (the real one keeps five pictures of 1280 x 720 at most, by what others found. One that needs more is
-//  the system player's, at once and with nothing of ours left behind; and the next video's ours again)
+// (the real one keeps five pictures of 1280 x 720 at most, by what others found. One that needs more is the processor's
+//  where that's quick enough, and goes twice as fast there; a bigger one's the system player's, at once and with nothing of
+//  ours left behind; and the next video's ours again)
 static void t_too_many_refs(void) {
   hw_most_refs = 5; sys_takes = 1;
   int64_t t = vtime;
-  room_was = room[1];
-  V = lv_video_open(media("refs9.mov"), NULL, 0);
-  CHECK(V && !V->sw && vtime - t < 450000, "nine to look back at, more than it keeps: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
+  if (!open_it("refs9.mov", 30, 0)) return;
+  CHECK(V->sw && !V->hw && vtime - t < 450000, "nine to look back at, more than it keeps: %s, after %d ms", !V->sw ? "the system's" : V->hw ? "in the hardware" : "ours", (int)((vtime - t) / 1000));
+  CHECK(!hw.lib && !hw.c, "the H.264 hardware kept");
+  play(2);
+  in_sync(first_shot(0) + 2, nshot, "in software");
+  lv_video_set_speed(V, 200);
+  CHECK(lv_video_speed(V) == 200, "doesn't go twice as fast");
+  play(1);
+  close_it();
+  hw_most_refs = 4;
+  t = vtime; room_was = room[1];
+  V = lv_video_open(media("low.mov"), NULL, 0);
+  CHECK(V && !V->sw && vtime - t < 450000, "720p, and more to look back at than it keeps: %s, after %d ms", V ? "ours" : "not opened", (int)((vtime - t) / 1000));
   CHECK(!hw.lib && !hw.c && room[1] == room_was, "the H.264 hardware, or its memory, kept from the system player");
   if (V) close_it();
+  hw_most_refs = 5;
   sys_takes = 0;
   if (!open_it("a.mov", 30, 0)) return;
   play(2);
@@ -1057,6 +1069,50 @@ static void t_too_many_refs(void) {
   in_sync(first_shot(0) + 2, nshot, "after one it turned down");
   close_it();
   hw_most_refs = 16;
+}
+// (the one before takes its time to stop, its decoder at a picture for more than a second: whoever closed it has gone on by then,
+//  and the next one, opened at once, is ours all the same, in the hardware, and goes twice as fast. It was the system's,
+//  beside one that still had the hardware)
+static void t_still_closing(void) {
+  sys_takes = 1;
+  for (int k = 0; k < 3; k++) {
+    if (!open_it("a.mov", 30, 0)) return;
+    play(1.2);
+    dec_us = k == 1 ? 4500000 : 1300000;
+    play(0.3);
+    lv_video_close(V); V = NULL;
+    CHECK(nlate == 1, "closed within 0.4 s, its decoder at a picture");
+    dec_us = 7000;
+    if (!open_it(k ? "low.mov" : "end.mov", k ? 24 : 30, 0)) return;
+    CHECK(V->sw && V->hw && !nlate, "opened as the one before was closing: %s", !V->sw ? "in the system's player" : "not in the hardware");
+    play(1);
+    lv_video_set_speed(V, 200);
+    play(1.5);
+    CHECK(lv_video_speed(V) == 200 && lv_video_pos(V) > 3000, "not twice as fast: at %d ms", (int)lv_video_pos(V));
+    close_it();
+  }
+  sys_takes = 0;
+}
+// (no memory for the first one of a run, or the hardware in some state that passes: what it can do hasn't been found out then, and
+//  isn't taken to be. The next one's as ever)
+static void t_unlucky_first(void) {
+  sys_takes = 0;
+  for (int k = 0; k < 2; k++) {
+    int was[4];
+    memcpy(was, room, sizeof was);
+    hw_unknown(); lv_video_pool_trim();
+    if (k) hw_most_refs = 2; else room[1] = room[2] = 0;
+    V = lv_video_open(media("low.mov"), NULL, 0);
+    if (V) { CHECK(!V->hw, "in hardware that isn't there"); play(0.5); close_it(); }
+    hw_most_refs = 16;
+    sleep_us(200000); lv_video_pool_trim();
+    memcpy(room, was, sizeof was);
+    if (!open_it("a.mov", 30, 0)) return;
+    CHECK(V->hw && V->chip->nv12 && V->chip->known, "after one there was %s for: %s", k ? "no decoder" : "no memory", !V->hw ? "not in the hardware" : "RGBA");
+    play(2);
+    in_sync(first_shot(0) + 2, nshot, "after an unlucky one"); smooth(first_shot(0) + 6, nshot, 3, "after an unlucky one");
+    close_it();
+  }
 }
 static void t_not_for_the_hardware(void) { // (ten bits a colour: known at once, not found out after ten seconds of nothing, and played in software)
   int64_t t = vtime;
@@ -1719,12 +1775,80 @@ static void t_any(void) {
     // (whatever went on: left alone, it plays)
     lv_video_set_speed(V, 100); lv_video_pause(V, 0); lv_video_seek(V, 300);
     int stood = 1;
-    for (int k = 0; k < 40 && stood; k++) { play(0.5); stood = shot[nshot - 1].num < 25 && !lv_video_ended(V); }
+    for (int k = 0; k < 40 && stood; k++) {
+      const int a = nshot;
+      int new = 0;
+      play(0.5);
+      for (int q = a + 1; q < nshot; q++) new += shot[q].num != shot[q - 1].num;
+      stood = shot[nshot - 1].num < 25 && new < 10 && !lv_video_ended(V); // (a download broken off at once: what there is of it, round and round, never comes so far)
+    }
     CHECK(!stood, "run %d: %s%s stands on picture %d", n, names[m], grow ? ", growing" : "", shot[nshot - 1].num);
     if (grow) grow_end(); else close_it();
   }
 }
 
+// (one that's streamed, as it's watched: faster and back, held for faster, ten seconds on and back, round and round or not, left in
+//  the middle of any of that and come back to, by one player and then the other, while it still comes. Whatever went on, and
+//  however often it's opened again, it plays, and twice as fast when it's told to)
+static int again_on(const char *name, int loop, int sys) { // (the same download, opened once more)
+  nshot = nheard = 0;
+  room_was = room[1];
+  sys_takes = by_system = sys;
+  V = lv_video_open_growing(dl.from, &dl.g, loop, sys);
+  CHECK(V != NULL, "%s: not opened again%s", name, sys ? " by the system's player" : "");
+  step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
+  return V != NULL;
+}
+static int goes_on(int least, double secs, const char *name, const char *what, int n) { // (within so long, half a second with at least so many new pictures)
+  int new = 0;
+  for (double t = 0; t < secs && new < least; t += 0.5) {
+    const int a = nshot;
+    new = 0;
+    play(0.5);
+    for (int k = a + 1; k < nshot; k++) new += shot[k].num != shot[k - 1].num;
+  }
+  CHECK(new >= least, "run %d: %s: %s: %d new pictures in half a second, on %d; speed %d, hold %d, %d waiting, %d ready, sound %d and %d, back %d, cut %d, end %d%d, round %d at %d of %d", n, name, what, new, shot[nshot - 1].num, V->speed, V->hold, V->vq_n, V->pic_qn, V->ring_n, V->aq_n, V->snd_back, V->cut, V->eof, V->ended, V->loop, (int)V->loop_at, (int)V->loop_len);
+  return new >= least;
+}
+static void t_streams(void) {
+  static const char *const names[] = {"a.mov", "longgop.mov", "end.mov", "clip.mov", "sixty.mov", "shortsnd.mov", "vp9.mkv", "a.mov"};
+  const int runs = getenv("LV_RUNS") ? atoi(getenv("LV_RUNS")) : 24;
+  for (int n = 0; n < runs; n++) {
+    const int m = rand_to(8), loop = m == 3 || rand_to(3) == 0, first = m != 6 && rand_to(4) == 0;
+    dec_us = 3000 + rand_to(9000); soft_us = 3000 + rand_to(12000); card_us = 200 + rand_to(2000);
+    const double sp = 1.1 + rand_to(60) / 10.0; const int64_t head = rand_to(200000);
+    grow_begin(names[m], 30, m == 3 ? 2 : m == 4 ? 16 : 12, sp, head);
+    for (int part = 0; part < 3 && !bad; part++) {
+      if (!again_on(names[m], loop, part ? m != 6 && rand_to(5) == 0 : first)) break;
+      if (part) lv_video_seek(V, rand_to(6000));
+      for (int k = rand_to(24); k > 0; k--) {
+        switch (rand_to(8)) {
+          case 0: case 1: lv_video_set_speed(V, V->speed == 100 ? 200 : V->speed == 200 ? 400 : 100); break;
+          case 2: { const int was = V->speed; lv_video_set_speed(V, 200); play(rand_to(90) / 60.0); lv_video_set_speed(V, was); break; }
+          case 3: lv_video_seek(V, (int64_t)lv_video_pos(V) + 10000); break;
+          case 4: lv_video_seek(V, (int64_t)lv_video_pos(V) - 10000); break;
+          case 5: lv_video_set_loop(V, rand_to(2)); break;
+          case 6: lv_video_pause(V, !lv_video_paused(V)); break;
+          default: break;
+        }
+        play(rand_to(90) / 60.0);
+      }
+      if (rand_to(3)) { // (else it's left like that)
+        lv_video_set_loop(V, 1); lv_video_pause(V, 0); lv_video_set_speed(V, 100);
+        if (rand_to(2) || lv_video_ended(V)) lv_video_seek(V, 200);
+        if (goes_on(12, 14, names[m], "at its usual speed", n) && V->sw && strcmp(names[m], "clip.mov")) {
+          lv_video_set_speed(V, 200);
+          goes_on(14, 12, names[m], "twice as fast", n);
+          CHECK(V->speed == 200, "run %d: %s: not twice as fast", n, names[m]);
+        }
+      }
+      close_it();
+      sys_takes = by_system = 0;
+    }
+    grow_end();
+    if (bad) return;
+  }
+}
 
 // ---- the system's player, on a file that's still coming ----
 // (skipped to ms: the screens until it plays from there, no further off than `near` ms; -1: it doesn't)
@@ -2094,5 +2218,5 @@ const struct { const char *name; void (*f)(void); } tests[] = { // (the longest 
   {"stuck_reader", t_stuck_reader}, {"sound_port_busy", t_sound_port_busy}, {"nearly_too_slow", t_nearly_too_slow},
   {"grow_fast", t_grow_fast}, {"grow_slow", t_grow_slow}, {"grow_stops", t_grow_stops}, {"grow_fails", t_grow_fails}, {"grow_again", t_grow_again},
   {"grow_seek", t_grow_seek}, {"grow_pieces", t_grow_pieces}, {"grow_skips", t_grow_skips}, {"paused_skips", t_paused_skips}, {"grow_scrub", t_grow_scrub}, {"grow_index_last", t_grow_index_last}, {"grow_loop", t_grow_loop}, {"grow_round", t_grow_round},
-  {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids},
+  {"grow_webm", t_grow_webm}, {"grow_eases", t_grow_eases}, {"grow_here", t_grow_here}, {"grow_unwanted", t_grow_unwanted}, {"ids", t_ids}, {"streams", t_streams}, {"still_closing", t_still_closing}, {"unlucky_first", t_unlucky_first},
 };

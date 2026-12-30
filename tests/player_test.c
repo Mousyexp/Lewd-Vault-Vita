@@ -544,7 +544,9 @@ static int open_it(const char *name, double f, int loop) {
   step = V ? GRAIN * 48000.0 / V->per_s : GRAIN;
   return V != NULL;
 }
+static int may_stand; // (what this one does has it stand still: sw_watch may see to it)
 static void close_it(void) {
+  CHECK(!V || !V->n_stood || may_stand, "it stood still for four seconds, %u times", V->n_stood);
   lv_video_close(V);
   V = NULL;
   memset(was, 0, sizeof was);

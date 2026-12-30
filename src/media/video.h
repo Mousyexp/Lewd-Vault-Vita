@@ -132,6 +132,7 @@ uint32_t lv_video_room(int sys); // (how much video memory should be free before
 const char *lv_video_order(void);
 // The last video our own player played, in words: its kind and size, what decoded it, how long a picture took ("" none yet)
 const char *lv_video_told(void);
+const char *lv_video_chip(void); // (why the last one wasn't played with the H.264 hardware, "": it was, or it isn't known)
 // A big picture's decoder (1080p) takes more of the video memory than there may be: how much should be free, asked by the
 // thread that opens it. The drawing thread sees to it, then says so: it's waited for, 400 ms at most. 0: nothing's asked
 uint32_t lv_video_wants(void);

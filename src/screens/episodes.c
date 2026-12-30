@@ -1448,7 +1448,7 @@ static int sec_list(int code, int *o, int most, const unsigned char *used) { // 
 }
 static int sec_off(int k) { return cat_.n && cat_.sec[k] >= 0 && cat_.hid[cat_.sec[k]]; } // (hidden)
 static void feat_put(int s, int wide) { // (one more for the banner. wide: only if it has one that was drawn to be that)
-  if (nep_feat >= FEATS || !cat_.l[s].poster[0] || cat_out(s) || (wide && !cat_proper(s))) return;
+  if (nep_feat >= FEATS || s < 0 || s >= cat_.n || !cat_.l[s].poster[0] || cat_out(s) || (wide && !cat_proper(s))) return;
   for (int k = 0; k < nep_feat; k++) if (ep_feat[k] == s) return;
   ep_feat[nep_feat++] = s;
 }
@@ -1584,7 +1584,7 @@ static void ep_build_feats(void) {
     for (int k = 0; k < cat_.n && nep_feat < 2; k++) feat_put(k, 1); // (any there is)
   }
   if (cp->comics) for (int k = 0; k < nep_grid && !nep_feat; k++) feat_put(ep_grid[k], 0);
-  for (int r = 0; r < nep_rows && cp->comics && !nep_feat; r++) for (int i = 0; i < ep_rows[r].n && nep_feat < FEATS; i++) feat_put(ep_rows[r].l[i], 0); // (nobody has one, the sites' newest alone being here: their covers)
+  for (int r = 0; r < nep_rows && cp->comics && !nep_feat; r++) for (int i = 0; ep_rows[r].code != SEC_HOME && i < ep_rows[r].n && nep_feat < FEATS; i++) feat_put(ep_rows[r].l[i], 0); // (nobody has one, the sites' newest alone being here: their covers. Continue reading's numbers are places in that list, not here: with few comics here yet they were past the last of them, and the app closed)
   if (!nep_feat && !cp->comics && !ep_feat_more) { // (nothing to be had of any of them just now: posters)
     for (int k = 0; k < cat_.n && !nep_feat; k++) if (cat_.l[cat_pop[k]].poster[0] && !cat_out(cat_pop[k])) ep_feat[nep_feat++] = cat_pop[k];
     unsigned seed = (unsigned)show_today() * 2654435761u;
