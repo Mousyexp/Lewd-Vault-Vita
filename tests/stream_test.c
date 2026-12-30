@@ -6,6 +6,8 @@
 #define CLOSING 600 // (less than the app waits)
 #define SILENT 30
 #define SILENT_FIRST 3
+#define ROLL_LEAST 2 // (a small room will do here)
+#define ROOM_LEAST 2
 #include "../src/media/stream.c"
 #include "../src/media/ahead.h"
 
@@ -289,6 +291,7 @@ static void ends(pthread_t t, int64_t n, const char *what) { // (all of it's her
   slot = beside.slot;
   CHECK(beside.st == 200 && slot_right(n), "%s: %d, %lld of it, %s", what, beside.st, (long long)beside.have, beside.why);
 }
+static int spans_now(LvGrow *g, int64_t (*ab)[2]) { int n; while ((n = g->here(g, ab, LV_PIECES)) < 0) usleep(1000); return n; } // (below 0: it can't be said just then)
 static void s_jumps(void) { // (gone to where nothing's here: that comes first, what was left out after it)
   enum { M = 13000000 }; // (four seconds of it)
   for (int k = 0; k < 2; k++) { // (and once at a site whose addresses are good one time only)
@@ -303,7 +306,7 @@ static void s_jumps(void) { // (gone to where nothing's here: that comes first, 
     double c = reads(g, fd_of, 5000000, 500000);
     CHECK(a < 400 && b < 700 && c < 700, "%d: %.0f ms to its start, %.0f to a place far on, %.0f back to one", k, a, b, c);
     int64_t ab[LV_PIECES][2];
-    int n = g->here(g, ab, LV_PIECES);
+    int n = spans_now(g, ab);
     CHECK(n == 3 && ab[0][0] == 0 && ab[1][0] == 5000000 && ab[2][0] == 10000000, "%d pieces here", n);
     player_off(g);
     ends(t, M, "jumps");
@@ -501,7 +504,7 @@ static void s_few(void) {
   a = reads(g, fd_of, 9000000, 1200000);
   usleep(200000);
   int64_t ab[LV_PIECES][2];
-  int n = g->here(g, ab, LV_PIECES);
+  int n = spans_now(g, ab);
   CHECK(a < 700 && n == 2 && ab[1][0] == 9000000 && ab[1][1] <= 9000000 + 2 * MB + 1000, "%.0f ms to a place far on, %d pieces here, the last up to %lld", a, n, (long long)ab[n - 1][1]);
   few_over(0, t);
   g->held = 0; close(fd_of);
@@ -737,6 +740,110 @@ static void *away(void *u) { // (the Wi-Fi goes, and is back 40 s later)
   online = 1; extra += 2000000;
   return NULL;
 }
+static void long_one(int k) { // (bigger than there's room for: what's round where it's played is kept, all of it is right, and it plays to its end)
+  enum { M = 48000000, W = 16 * 1048576 };
+  lv_stream_room = room_now;
+  { // (k 0: as it is; 1: its index after everything else; 2: a site whose addresses are good one time only)
+    room = SPARE + W;
+    char u[300];
+    snprintf(u, sizeof u, "%s", at(k == 1 ? "mp4" : k ? "moves" : "plain", M));
+    pthread_t t = beside_start("a", u);
+    LvGrow *g = player("a");
+    char p[200];
+    lv_stream_of("a", p, sizeof p);
+    struct stat st;
+    int64_t most = 0, longest = 0;
+    #define LOOK() do { if (g->have > most) most = g->have; if (stat(p, &st) == 0 && st.st_size > longest) longest = st.st_size; } while (0)
+    const int64_t first = k == 1 ? 24 : 0, end = k == 1 ? M - 100000 : M;
+    if (k == 1) reads(g, fd_of, end, M - end);
+    // (a third of it, waited for where there's enough ahead; back a little, far on, back to its start, and from there to its end)
+    for (int64_t at = first; at < M / 3; at += 1000000) { reads(g, fd_of, at, 1000000); LOOK(); }
+    for (int j = 0; j < 150 && g->reach(g, M / 3) < M / 3 + 7000000; j++) usleep(20000);
+    CHECK(g->have <= W + 6 * CHUNK && g->reach(g, M / 3) < M - 8000000, "%lld here, up to %lld: more than there's room for", (long long)g->have, (long long)g->reach(g, M / 3));
+    CHECK(g->reach(g, M / 3) > M / 3 + 6000000, "%lld ahead of it", (long long)g->reach(g, M / 3) - M / 3);
+    static const int TO[] = {M / 3 - 3000000, 38000000, 200000, 30000000, 31000000, 5000000};
+    for (unsigned j = 0; j < sizeof TO / sizeof *TO; j++) {
+      g->jump(g, TO[j]);
+      const double ms = reads(g, fd_of, TO[j], 2500000);
+      CHECK(ms < 900, "%d: %.0f ms to %d", k, ms, TO[j]);
+      LOOK();
+    }
+    g->jump(g, -1);
+    for (int64_t at = first; at < end; at += 1000000) { reads(g, fd_of, at, end - at < 1000000 ? end - at : 1000000); LOOK(); }
+    if (k == 1) CHECK(reads(g, fd_of, end, M - end) < 20, "its index was let go of");
+    CHECK(longest <= W && most <= W + 6 * CHUNK, "%d: its file was %lld bytes long, %lld of it here", k, (long long)longest, (long long)most);
+    CHECK(!g->failed && !g->done && !beside.st, "%d: failed %d, done %d, %d", k, g->failed, g->done, beside.st);
+    // (sound and pictures read at two places in turn, a little apart: neither's thrown out for the other)
+    g->jump(g, 20000000);
+    long before = sent(u);
+    for (int64_t at = 20000000; at < 30000000; at += 500000) { reads(g, fd_of, at, 500000); reads(g, fd_of, at + 1500000, 200000); }
+    CHECK(sent(u) - before < 10000000 + 14000000, "%d: %ld bytes sent for ten million", k, sent(u) - before);
+    beside.cancel = 1;
+    pthread_join(t, NULL);
+    player_off(g);
+    CHECK(beside.st == -1, "%d", beside.st);
+    // (opened again: on from what's here, and still no more than there's room for)
+    t = beside_start("a", u);
+    g = player("a");
+    reads(g, fd_of, 12000000, 6000000);
+    reads(g, fd_of, first, 3000000);
+    LOOK();
+    CHECK(longest <= W, "%d: opened again: its file was %lld bytes long", k, (long long)longest);
+    beside.cancel = 1;
+    pthread_join(t, NULL);
+    player_off(g);
+    lv_stream_wipe();
+    #undef LOOK
+  }
+  room = -1;
+}
+static void s_long(void) {
+  enum { M = 48000000 };
+  long_one(0);
+  lv_stream_room = room_now;
+  // (a site that only ever sends all of it, from its start: played as far as it goes, and then said so)
+  room = SPARE + 16 * MB;
+  pthread_t t = beside_start("a", at("whole", M));
+  LvGrow *g = player("a");
+  uint8_t *b = malloc(65536);
+  int64_t p = 0;
+  for (const double t0 = real_ms(); !g->failed && real_ms() - t0 < 30000;) {
+    const int k = g->read(g, fd_of, p, b, 65536);
+    if (k > 0) { if (!right(b, p, k)) bad++; p += k; } else g->wait(g, p, 200);
+  }
+  free(b);
+  pthread_join(t, NULL);
+  CHECK(g->failed && beside.st == -1 && p > M / 3 && strstr(beside.why, "Too little room"), "%d, up to %lld: %s", beside.st, (long long)p, beside.why);
+  player_off(g);
+  lv_stream_wipe();
+  // (saved while it's played that way: there's no room for all of it, and that's said at once. Afterwards, with room enough: all of it)
+  char u[300];
+  snprintf(u, sizeof u, "%s", at("plain", M));
+  t = beside_start("a", u);
+  g = player("a");
+  reads(g, fd_of, 20000000, 1000000);
+  const char *why = NULL;
+  LvHttp *hs = lv_http_new();
+  lv_http_set_later(hs, 1);
+  cancel = 0;
+  const LvWant w = want("a", u);
+  double t0 = real_ms();
+  int st = lv_stream_get(hs, &w, &cancel, NULL, &slot, &why);
+  CHECK(st == -1 && slot == -1 && why && strstr(why, "Too little room") && real_ms() - t0 < 200, "saved beside it: %d, %s", st, why ? why : "");
+  reads(g, fd_of, 21000000, 1000000);
+  beside.cancel = 1;
+  pthread_join(t, NULL);
+  player_off(g);
+  room = 2000 * MB;
+  st = lv_stream_get(hs, &w, &cancel, NULL, &slot, &why);
+  CHECK(st == 200 && slot_right(M), "saved after it: %d, %s", st, why ? why : "");
+  lv_stream_checked(slot, 1);
+  lv_http_free(hs);
+  lv_stream_wipe();
+  room = -1;
+}
+static void s_long_index(void) { long_one(1); }
+static void s_long_moves(void) { long_one(2); }
 static void s_pieces(void) {
   size_t n;
   uint8_t *b = file_all("hls_out.ts", &n);
@@ -794,9 +901,54 @@ static void s_pieces(void) {
   lv_stream_wipe();
 }
 // (as net_test's)
+static void s_long_pieces(void) { // (one in pieces, bigger than there's room for: as the same one with room enough)
+  size_t n;
+  uint8_t *b = file_all("hls_l.m3u8", &n);
+  free(b);
+  if (!b) { printf("stream: a long video in pieces: skipped (no FFmpeg here)\n"); return; }
+  const char *const u = hls_at(0, "l", "hls_l.m3u8");
+  CHECK(get(want("w", u)) == 200, "%s", err);
+  const int64_t size = lv_stream_size(slot);
+  uint8_t *all = malloc((size_t)size);
+  const int fd = open(lv_stream_path(slot), O_RDONLY);
+  int64_t at = 0;
+  for (int k; at < size && (k = lv_stream_read(slot, fd, at, all + at, size - at < MB ? (int)(size - at) : MB)) > 0;) at += k;
+  close(fd);
+  CHECK(at == size && size > 9 * MB, "%lld of %lld", (long long)at, (long long)size);
+  lv_stream_wipe();
+  lv_stream_room = room_now;
+  room = SPARE + 4 * MB;
+  pthread_t t = beside_start("a", u);
+  LvGrow *g = player("a");
+  char p[200];
+  lv_stream_of("a", p, sizeof p);
+  static const float FROM[] = {0, .5f, .45f, .9f, .1f, 0};
+  b = malloc(MB);
+  for (unsigned j = 0; j < sizeof FROM / sizeof *FROM; j++) {
+    int64_t pos = (int64_t)((double)size * FROM[j]) / 188 * 188;
+    const int64_t to = j + 1 == sizeof FROM / sizeof *FROM ? size : pos + size / 10 < size ? pos + size / 10 : size;
+    if (j) g->jump(g, pos);
+    for (double t0 = real_ms(); pos < to;) {
+      if (real_ms() - t0 > 15000) { CHECK(0, "nothing at %lld for 15 s", (long long)pos); break; }
+      const int k = g->read(g, fd_of, pos, b, to - pos < 65536 ? (int)(to - pos) : 65536);
+      if (k <= 0) { g->wait(g, pos, 300); continue; }
+      CHECK(!memcmp(b, all + pos, (size_t)k), "part %u: not what it was at %lld", j, (long long)pos);
+      pos += k; t0 = real_ms();
+    }
+    struct stat st;
+    CHECK(stat(p, &st) == 0 && st.st_size <= 4 * MB, "its file is %lld bytes long", (long long)st.st_size);
+  }
+  CHECK(!g->failed && !g->done && !beside.st, "failed %d, done %d", g->failed, g->done);
+  beside.cancel = 1;
+  pthread_join(t, NULL);
+  player_off(g);
+  lv_stream_wipe();
+  room = -1;
+  free(all); free(b);
+}
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {{"turns", s_turns}, {"two", s_two}, {"later", s_later}, {"stopped", s_stopped}, {"address", s_address}, {"other", s_other}, {"room", s_room},
-    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}, {"few", s_few}, {"places", s_places}, {"pieces", s_pieces}};
+    {"jumps", s_jumps}, {"index", s_index}, {"mute", s_mute}, {"alone", s_alone}, {"whole", s_whole}, {"breaks", s_breaks}, {"about", s_about}, {"few", s_few}, {"places", s_places}, {"long", s_long}, {"long_index", s_long_index}, {"long_moves", s_long_moves}, {"long_pieces", s_long_pieces}, {"pieces", s_pieces}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

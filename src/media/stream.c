@@ -28,6 +28,13 @@ void lv_log_line(const char *b, int n);
 #endif
 #define CHUNK (256 * 1024)      // (written to the card at a time: it's slow at many small writes)
 #define EVER INT64_MAX
+#ifndef ROOM_LEAST
+#define ROOM_LEAST 16           // (MB: that much is always tried)
+#endif
+#ifndef ROLL_LEAST
+#define ROLL_LEAST 64           // (MB: with less room than that a long one isn't begun)
+#endif
+#define BIG "Too little room on the memory card for it"
 #define PIECE (512 * 1024)        // (of one that only a little is wanted of: asked for at a time, its connection staying open)
 #define FILL (-2)                 // (a run that's in no file: what a piece of a video left over of its place, hls.h)
 #define AHEAD (256 * 1024)      // (and how near its end whoever reads it is when the next one's asked for)
@@ -57,6 +64,11 @@ typedef struct {
   int woken;
   LvHls *hls; uint64_t hls_at;      // (it comes in pieces: where each of them goes, and from which reading of its address (url_at))
   int64_t index;                    // (an MP4's index comes after everything else: from there on; 0: it doesn't, or that isn't known)
+  // ---- one there's no room for whole: only what's round where it's played is kept (roll_) ----
+  int roll, made;                   // (0: all of it is; its file is `roll` places of CHUNK bytes, `made` of them there so far)
+  int64_t base, front;              // (where the first of those is in the file; the video's bytes up to there stay: its index)
+  int64_t *spare; int nspare;       // (places let go of, where the next ones go)
+  int64_t took; int ntook;          // (one in pieces: what those that came take on the card)
 } Slot;
 static Slot sl[SLOTS];
 static unsigned turn;
@@ -120,7 +132,7 @@ static const Run *run_of(const Slot *q, int64_t p) {
 static int run_add(Slot *q, int64_t at, int64_t n, int64_t in) {
   int k = q->nruns;
   while (k > 0 && q->run[k - 1].at > at) k--;
-  if (k > 0 && q->run[k - 1].at + q->run[k - 1].n == at && q->run[k - 1].in + q->run[k - 1].n == in) { q->run[k - 1].n += n; return 1; }
+  if (!q->roll && k > 0 && q->run[k - 1].at + q->run[k - 1].n == at && q->run[k - 1].in + q->run[k - 1].n == in) { q->run[k - 1].n += n; return 1; }
   if (q->nruns == q->cruns) {
     Run *r = realloc(q->run, (size_t)(q->cruns + 32) * sizeof *r);
     if (!r) return 0;
@@ -131,6 +143,63 @@ static int run_add(Slot *q, int64_t at, int64_t n, int64_t in) {
   q->nruns++;
   return 1;
 }
+// ---- bigger than there's room for ----
+// A film of three hours is one gigabyte, or four: more than many a card has free, and those were turned down ("Too big for
+// the Vita"). It plays all the same: its file is as big as there's room for, what comes next is written over what's
+// furthest from where it's read, and no more is fetched ahead than fits.
+static int64_t roll_room(const Slot *q) { // (so far ahead)
+  if (q->hls && q->ntook && lv_hls_places(q->hls) > 0) { // (in pieces: as many of them as fit. Where they are in the video is a lot wider than what they take)
+    const int each = (int)((q->took / q->ntook + CHUNK - 1) / CHUNK); // (a piece fills whole places, and its last one isn't full)
+    return q->g.total / lv_hls_places(q->hls) * (q->roll / (each > 0 ? each : 1)) * 6 / 10;
+  }
+  return ((int64_t)q->roll * CHUNK - q->front - (q->index > 0 && q->g.total > q->index ? q->g.total - q->index : 0)) * 6 / 10;
+}
+static int roll_start(Slot *q, int64_t most) {
+  const int n = (int)((most - q->flen) / CHUNK);
+  if (n < (int)(MB * ROLL_LEAST / CHUNK) || !(q->spare = malloc((size_t)n * sizeof *q->spare))) return 0;
+  q->roll = n; q->made = q->nspare = 0; q->base = q->flen;
+  LOG("stream: more than there's room for, %d MB: what's round where it plays\n", (int)((int64_t)n * CHUNK / MB));
+  return 1;
+}
+static int64_t roll_far(const Slot *q, int64_t a, int64_t b) { // (how far those bytes are from where any is read: behind counts double, that's been seen)
+  const uint64_t t = now_us();
+  int64_t least = EVER;
+  for (int k = 0; k < 3; k++) {
+    if (k == 2 ? q->want < 0 : !q->rd[k].t || (k && t - q->rd[k].t > 10000000)) continue;
+    const int64_t p = k == 2 ? q->want : q->rd[k].pos, d = b <= p ? (p - b) * 2 : a > p ? a - p : 0;
+    if (d < least) least = d;
+  }
+  return least == EVER ? a : least; // (not played yet: from its start)
+}
+static void run_drop(Slot *q, int64_t a, int64_t b) { // (the runs that start there: gone, their places free)
+  int n = 0;
+  for (int k = 0; k < q->nruns; k++) {
+    const Run r = q->run[k];
+    if (r.at < a || r.at >= b) { q->run[n++] = r; continue; }
+    if (r.in >= q->base && q->nspare < q->roll) q->spare[q->nspare++] = r.in;
+    q->g.have -= r.n;
+    span_cut(q, r.at, r.at + r.n);
+  }
+  q->nruns = n;
+}
+// (a place in its file for CHUNK bytes more; -1: there's none)
+static int64_t roll_place(Slot *q) {
+  if (q->nspare) return q->spare[--q->nspare];
+  if (q->made < q->roll) return q->base + (int64_t)q->made++ * CHUNK;
+  int64_t most = 0, a = 0, b = 0;
+  for (int k = 0; k < q->nruns; k++) {
+    const Run *r = &q->run[k];
+    if (r->in < q->base || r->at < q->front || (q->index > 0 && r->at >= q->index) || (q->hls && span_of(q, r->at) < 0)) continue; // (one that's just being put together: not this one)
+    const int64_t d = roll_far(q, r->at, r->at + r->n);
+    if (d > most) { most = d; a = r->at; b = a + r->n; }
+  }
+  if (most < 2 * CHUNK) return -1;
+  if (q->hls) { const int k = lv_hls_of(q->hls, a); a = lv_hls_from(q->hls, k); b = lv_hls_from(q->hls, k + 1); } // (all of a piece, or none of it)
+  run_drop(q, a, b);
+  return q->nspare ? q->spare[--q->nspare] : -1;
+}
+static void roll_end(Slot *q) { free(q->spare); q->spare = NULL; q->roll = q->made = q->nspare = q->ntook = 0; q->base = q->front = q->took = 0; }
+
 // (read at p: the same place as before, or the other of the two it's read at in turn, or a new one)
 static void read_at(Slot *q, int64_t p) {
   if (q->g.look) return;
@@ -165,6 +234,13 @@ static int grow_read(LvGrow *g, int fd, int64_t pos, uint8_t *b, int n) {
     pthread_mutex_unlock(&bx);
     if (!k) break;
     if (in >= 0 && (k = sceIoPread(fd, b + got, (SceSize)k, (SceOff)in)) <= 0) return got ? got : -1;
+    if (in >= 0 && q->roll) { // (written over meanwhile? Then it's not here)
+      pthread_mutex_lock(&bx);
+      const Run *const is = run_of(q, pos);
+      const int same = is && is->in + (pos - is->at) == in;
+      pthread_mutex_unlock(&bx);
+      if (!same) break;
+    }
     if (in == FILL) lv_hls_empty(b + got, pos, k);
     got += k; pos += k;
   }
@@ -233,6 +309,7 @@ static void slot_empty(Slot *q) {
   q->run = NULL;
   q->nruns = q->cruns = q->nspans = 0;
   q->flen = q->index = 0;
+  roll_end(q);
   memset(q->rd, 0, sizeof q->rd);
   q->want = -1;
   q->woken = 0;
@@ -339,13 +416,18 @@ static int slot_oldest(int few) {
 }
 // The place for that video: its own (the other thread at it is waited for), else the one longest not
 // wanted, emptied. A player still closing there is waited for a little (it doesn't say when it's done:
-// looked at every 50 ms).
-static int slot_take(const LvWant *w, volatile int *cancel) {
+// looked at every 50 ms). (all: a save, that has to have all of it. -2: it can't, only what's round where it plays is kept)
+static int slot_take(const LvWant *w, int all, volatile int *cancel) {
   char was[sizeof sl[0].path] = "";
   for (int t = 0; t < CLOSING / 50 && !(cancel && *cancel); t++) {
     pthread_mutex_lock(&mx);
     int s = slot_of(w->key);
     if (s >= 0 && sl[s].busy && w->little) { pthread_mutex_unlock(&mx); return -1; } // (it's being fetched whole: later, then)
+    if (s >= 0 && all && sl[s].roll) {
+      if (!slot_free(&sl[s])) { pthread_mutex_unlock(&mx); return -2; }
+      slot_empty(&sl[s]); // (nobody's at it any more: from its start, and all of it)
+      s = -1;
+    }
     if (s >= 0 && sl[s].busy) s = t = -1;
     else if (s < 0) {
       s = slot_oldest(w->little != 0);
@@ -384,9 +466,9 @@ static int64_t room_for(const Slot *q) {
       if (old >= 0) slot_delete(&sl[old]);
       pthread_mutex_unlock(&mx);
     }
-    if (old < 0) return room - SPARE < 16 * MB ? 16 * MB : room - SPARE > MOST ? MOST : room - SPARE;
+    if (old < 0) return room - SPARE < ROOM_LEAST * MB ? ROOM_LEAST * MB : room - SPARE > MOST ? MOST : room - SPARE;
   }
-  return 16 * MB;
+  return ROOM_LEAST * MB;
 }
 
 // ---------- one download ----------
@@ -451,10 +533,11 @@ static int write_one(Get *t) {
   for (int k = 0; k < CHUNKS; k++) if (q->chunk[k].state == 2 && (!c || q->chunk[k].turn < c->turn)) c = &q->chunk[k];
   if (!c) return 0;
   if (!t->full) {
+    const int64_t in = q->roll ? roll_place(q) : q->flen;
     pthread_mutex_unlock(&bx);
-    const int ok = fwrite(c->b, 1, (size_t)c->n, t->f) == (size_t)c->n;
+    const int ok = in >= 0 && (!t->q->roll || fseeko(t->f, (off_t)in, SEEK_SET) == 0) && fwrite(c->b, 1, (size_t)c->n, t->f) == (size_t)c->n;
     pthread_mutex_lock(&bx);
-    if (ok && run_add(q, c->at, c->n, q->flen)) q->flen += c->n;
+    if (ok && run_add(q, c->at, c->n, in)) { if (in + c->n > q->flen) q->flen = in + c->n; }
     else t->full = 1;
   }
   if (t->full) { span_cut(q, c->at, c->at + c->n); q->g.have -= c->n; } // (it's nowhere now)
@@ -516,7 +599,8 @@ static void index_look(Slot *q, const uint8_t *b, size_t n) {
     const uint8_t *p = b + at;
     uint64_t size = (uint64_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3];
     if (size == 1) for (int k = size = 0; k < 8; k++) size = size << 8 | p[8 + k];
-    if (size < 8 || size > (uint64_t)MOST || memcmp(p + 4, "moov", 4) == 0) return;
+    if (size >= 8 && size < 64 * MB && memcmp(p + 4, "moov", 4) == 0) q->front = (int64_t)(at + size);
+    if (size < 8 || size > (1ull << 40) || memcmp(p + 4, "moov", 4) == 0) return;
     at += size;
     if (memcmp(p + 4, "mdat", 4) == 0) { if (q->g.total > (int64_t)at) q->index = (int64_t)at; return; }
   }
@@ -546,6 +630,13 @@ static int begins(void *u, int64_t at, int64_t all, int part, const char *url) {
     l->stop = l->to = EVER;
   }
   if (url && !t->went && strcmp(url, t->url)) t->went = copy(url);
+  if (all > t->most && t->watched && !t->few && !g->whole && !t->q->roll) {
+    pthread_mutex_lock(&bx);
+    drain(t);
+    const int ok = roll_start(t->q, t->most);
+    pthread_mutex_unlock(&bx);
+    if (!ok) { t->big = 1; return 0; }
+  }
   return 1;
 }
 static int comes(void *u, const uint8_t *b, size_t n) {
@@ -569,7 +660,7 @@ static int comes(void *u, const uint8_t *b, size_t n) {
       continue;
     }
     if (l->pos >= l->stop) { l->over = 1; return 0; }
-    if (q->g.have >= t->most) { t->big = 1; return 0; }
+    if (q->g.have >= t->most && (!q->roll || q->g.whole)) { t->big = 1; return 0; }
     if (!l->c && !(l->c = chunk_for(t, l->pos))) return 0;
     int64_t k = CHUNK - l->c->n;
     if (k > (int64_t)n) k = (int64_t)n;
@@ -627,7 +718,7 @@ static void line_over(Get *t, const LvGot *o, char *why, size_t cap) {
   if (t->other || o->other || (o->st == 416 && g->total > 0)) { t->st = -2; snprintf(why, cap, "The site has another file there now"); return; }
   if (t->full) { t->st = -1; snprintf(why, cap, "No room on the memory card"); return; }
   if (t->big && t->few) { t->st = 206; return; } // (as much as was wanted)
-  if (t->big || t->none) { t->st = -1; snprintf(why, cap, t->big ? "Too big for the Vita" : "Not enough memory"); return; }
+  if (t->big || t->none) { t->st = -1; snprintf(why, cap, t->big ? BIG : "Not enough memory"); return; }
   if (t->passing) { t->passing = 0; set(&t->went, NULL); t->due = now_us() + 150000u * (unsigned)t->refused; return; }
   if ((o->st == 200 || o->st == 206 || o->st == 416) && g->total <= 0 && l->to == EVER) { g->total = o->st == 416 ? g->have : l->pos; return; } // (its length was never said: that was all)
   if (l->over) return;
@@ -672,6 +763,7 @@ static void plan(Get *t) {
   }
   const int two = !g->whole && g->total > 0 && !t->alone;
   int64_t need[4], gap = 0, far = EVER;
+  const int64_t ahead = q->roll ? roll_room(q) : t->few ? AHEAD : EVER; // (no more than that beyond where it's read)
   int n = 0, urgent = 0, on = 0, first = -1, used[LINES] = {0};
   for (int k = 0; k < LINES; k++) on += t->line[k].on;
   pthread_mutex_lock(&bx);
@@ -685,12 +777,16 @@ static void plan(Get *t) {
     for (int i = 0; i < 2 && few; i++) {
       if (!g->held || !q->rd[i].t || (i && now - q->rd[i].t > 3000000)) continue;
       const int64_t p = reach_of(q, q->rd[i].pos);
-      if (t->few && p - q->rd[i].pos > AHEAD) continue;
+      if (p - q->rd[i].pos > (q->roll && t->line[0].on + t->line[1].on == 0 ? ahead * 7 / 8 : ahead)) continue; // (a new line only once there's some room again)
       if (p < all && (!n || need[n - 1] != p)) need[n++] = p;
     }
-    if (!n && !on) { while (span_of(q, gap) >= 0) gap = reach_of(q, gap); if (gap < all && (!t->few || (!g->held && gap < PIECE))) need[n++] = gap; }
+    if (!n && !on) { while (span_of(q, gap) >= 0) gap = reach_of(q, gap); if (gap < all && (t->few ? !g->held && gap < PIECE : !q->roll || (!g->held && gap < q->front + ahead / 2))) need[n++] = gap; }
   }
   if (t->few) far = g->held && q->rd[0].t ? q->rd[0].pos + PIECE + AHEAD : PIECE; // (no line goes on beyond that)
+  else if (q->roll) {
+    far = q->front + ahead / 2;
+    for (int i = 0; i < 2; i++) if (q->rd[i].t && (!i || now - q->rd[i].t < 3000000) && q->rd[i].pos + ahead > far) far = q->rd[i].pos + ahead;
+  }
   pthread_mutex_unlock(&bx);
   int64_t near = g->speed * 6ll / 10;
   if (near < CHUNK / 2) near = CHUNK / 2;
@@ -747,14 +843,14 @@ static void plan(Get *t) {
     // (its sound far from its pictures: the one there's more of waits for the other, too)
     const int64_t later = g->later;
     const int after = low && later >= 0 && t->line[!j].on && t->line[!j].heard && l->pos >= later && !(t->line[!j].pos >= later && t->line[!j].pos < l->pos);
-    const int hold = (after && !urgent) || (first >= 0 && j != first && l->heard && l->pos - l->from > CHUNK && (urgent || (low && !used[j] && !l->beside))) || (l->pos > far && !(urgent && j == first));
+    const int hold = (after && !urgent) || (first >= 0 && j != first && l->heard && l->pos - l->from > CHUNK && (urgent || (low && !used[j] && !l->beside))) || (l->pos > (l->held && q->roll ? far - 2 * MB : far) && !(urgent && j == first));
     if (hold != l->held) { l->held = hold; if (!hold) l->heard = now; lv_many_hold(t->m, l, hold); } // (it wasn't silent, it was told to wait)
   }
   // two for more: a piece each in turn
   on = 0;
   for (int k = 0; k < LINES; k++) on += t->line[k].on;
   if (urgent) return;
-  if (!two || n > 1 || t->few) { t->pair = 0; return; }
+  if (!two || n > 1 || t->few || q->roll) { t->pair = 0; return; }
   // (slow: at its speed the rest won't be here in time, or only just. Or it's a save nobody waits behind)
   const int slow = !g->ease && g->speed > 0 && now >= t->due && (g->held && g->need > 0 ? g->spare < -1500 || (g->lead > 4000 && g->spare < 20000 && (g->speed < g->need * 115ll / 100 || (g->spare < 4000 && g->spare + 1500 < g->lead))) : !g->held && !t->watched && !lv_net_watching);
   Line *a = NULL;
@@ -954,14 +1050,31 @@ static int place_done(Get *t, Parts *a, int k) {
   const int r = lv_hls_make(q->hls, k, p->b, p->n, snd, sn, &b, &len);
   const int64_t from = lv_hls_from(q->hls, k), wide = lv_hls_from(q->hls, k + 1) - from;
   if (r) { if (r == -1) t->none = 1; else { snprintf(t->why, LV_WHY, "The site sent something that isn't its video"); t->st = -1; } return -1; }
-  if (q->flen + (int64_t)len > t->most) { free(b); t->big = 1; return -1; }
-  int ok = fwrite(b, 1, len, t->f) == len;
+  pthread_mutex_lock(&bx);
+  q->took += (int64_t)len; q->ntook++;
+  // (as many bytes as these take, all of them would take: more than there's room for?)
+  if (!q->roll && t->watched && (q->ntook >= 3 || q->flen + (int64_t)len > t->most) && (double)q->took / q->ntook * lv_hls_places(q->hls) * 1.1 > (double)t->most && !roll_start(q, t->most)) t->big = 1;
+  pthread_mutex_unlock(&bx);
+  if (t->big || (!q->roll && q->flen + (int64_t)len > t->most)) { free(b); t->big = 1; return -1; }
+  int ok = 1;
+  if (q->roll) { // (in places of CHUNK bytes, wherever there's one)
+    for (size_t o = 0; o < len && ok; o += CHUNK) {
+      const size_t l = len - o < CHUNK ? len - o : CHUNK;
+      pthread_mutex_lock(&bx);
+      const int64_t in = roll_place(q);
+      pthread_mutex_unlock(&bx);
+      ok = in >= 0 && fseeko(t->f, (off_t)in, SEEK_SET) == 0 && fwrite(b + o, 1, l, t->f) == l;
+      pthread_mutex_lock(&bx);
+      ok = ok && run_add(q, from + (int64_t)o, (int64_t)l, in);
+      if (ok && in + (int64_t)l > q->flen) q->flen = in + (int64_t)l;
+      pthread_mutex_unlock(&bx);
+    }
+  } else ok = fwrite(b, 1, len, t->f) == len;
   free(b);
   t->came += (uint64_t)((double)wide > p->said ? (double)wide - p->said : 0);
   part_off(t, p);
   pthread_mutex_lock(&bx);
-  ok = ok && run_add(q, from, (int64_t)len, q->flen);
-  if (ok) q->flen += (int64_t)len;
+  if (!q->roll) { ok = ok && run_add(q, from, (int64_t)len, q->flen); if (ok) q->flen += (int64_t)len; }
   if (ok && wide > (int64_t)len) ok = run_add(q, from + (int64_t)len, wide - (int64_t)len, FILL);
   ok = ok && span_add(q, from, from + wide);
   if (ok) q->g.have += wide; else t->full = 1;
@@ -978,7 +1091,12 @@ static int places_next(Slot *q, int *k, int most) {
   const int from = lv_hls_of(q->hls, p > 0 ? p : 0);
   // (in as many parts as there may be: those joined first)
   const int few = q->nspans < SPANS - 4;
-  for (int i = 0; i < all && n < most; i++) { const int c = few ? (from + i) % all : i; if (span_of(q, lv_hls_from(q->hls, c)) < 0) k[n++] = c; }
+  const int64_t ahead = q->roll ? roll_room(q) : 0;
+  for (int i = 0; i < all && n < most; i++) {
+    const int c = few && !q->roll ? (from + i) % all : few ? from + i : i;
+    if (q->roll && (c >= all || lv_hls_from(q->hls, c + 1) - (p > 0 ? p : 0) > ahead)) break; // (what it's read from on, and no more than there's room for)
+    if (span_of(q, lv_hls_from(q->hls, c)) < 0) k[n++] = c;
+  }
   pthread_mutex_unlock(&bx);
   return n;
 }
@@ -1038,7 +1156,7 @@ static int hls_run(Get *t, LvHttp *h, volatile float *progress) {
     if (t->off || now - was > 3000000) for (int i = 0; i < PARTS; i++) if (a->p[i].since) a->p[i].since += now - was;
     if (t->cancel && *t->cancel) { snprintf(t->why, LV_WHY, "Cancelled"); t->st = -1; break; }
     if (all_here(q)) { t->st = 200; break; }
-    if (t->full || t->none || t->big) { snprintf(t->why, LV_WHY, "%s", t->full ? "No room on the memory card" : t->big ? "Too big for the Vita" : "Not enough memory"); t->st = -1; break; }
+    if (t->full || t->none || t->big) { snprintf(t->why, LV_WHY, "%s", t->full ? "No room on the memory card" : t->big ? BIG : "Not enough memory"); t->st = -1; break; }
     int k[NEXT], on = 0;
     const int nk = places_next(q, k, NEXT);
     if (!lv_net_online()) { // (as get_run)
@@ -1120,6 +1238,7 @@ static int get_begin(Get *t) {
     if (q->g.held) return 0;
     pthread_mutex_lock(&bx);
     q->nruns = q->nspans = 0; q->flen = q->g.have = 0;
+    roll_end(q);
     pthread_mutex_unlock(&bx);
   }
   if (!t->f) t->f = fopen(q->path, "wb");
@@ -1156,8 +1275,8 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
   char url[2048], alt[2048];
   const long long room = w->little && lv_stream_room ? lv_stream_room() : -1;
   if (room >= 0 && room < SPARE) { *slot = -1; if (err) *err = "No room on the memory card"; return -1; } // (nothing makes room for a card's picture)
-  int s = *slot = slot_take(w, cancel), st = -1, now = 0, gave = 0; // (now: its address was read just now; gave: its other copy is asked for)
-  if (s < 0) { if (err) *err = "The video before is still closing"; return -1; }
+  int s = *slot = slot_take(w, !w->little && lv_http_later(h), cancel), st = -1, now = 0, gave = 0; // (now: its address was read just now; gave: its other copy is asked for)
+  if (s < 0) { *slot = -1; if (err) *err = s == -2 ? BIG : "The video before is still closing"; return -1; }
   Slot *q = &sl[s];
   LvGrow *g = &q->g;
   if (g->done) return 200;
@@ -1212,6 +1331,7 @@ int lv_stream_get(LvHttp *h, const LvWant *w, volatile int *cancel, volatile flo
     pthread_mutex_lock(&bx);
     drain(&t);
     q->nruns = q->nspans = 0; q->flen = q->index = 0;
+    roll_end(q);
     g->have = g->total = 0;
     lv_hls_free(q->hls);
     q->hls = NULL;
