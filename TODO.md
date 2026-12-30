@@ -105,6 +105,9 @@ Commits since `main`, oldest first:
     Settings, App data, **Closed by itself** says where (`src/core/dump.c`).
 36. **Episodes slow, posters that never came** (the owner, build of 5c03eca): JAV's lists and films, up to 1250 of them, were read three at a time beside the posters. Now only while nothing else is on its way, and 240 till its tab is opened;
     logos and lettering after every picture in sight; a picture nothing has come of for 6 s is asked for again.
+37. **Episodes as quick as it gets, nothing looking different** (the owner, after aaa5d55; `docs/GUIDE.md`, "What every frame asks, it asks cheaply"). In the emulator's test kit, one after the other on the same made-up shows: 2.7 ms a
+    frame before, 1.8 after; the threads that make its pictures have 27 % less to do. Pictures of the pages before and after are the same but for what moves by itself (the ring's breathing, the heart, the banner's dot). How much it is on
+    a real Vita isn't known: the emulator doesn't go by its processor's speed. What's left is spread thinly: letters, the page itself, the GPU's calls.
 
 ## To do, in this order
 
