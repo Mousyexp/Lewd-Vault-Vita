@@ -108,8 +108,43 @@ static void join(void) {
   }
   for (int k = 0; k < LV_JSECTS; k++) CHECK(!lv_never_name(LV_JSECT[k].tag)); // (else the row would never have anybody in it)
 }
-int main(void) {
-  codes(); never(); lists(); pages(); join();
+// Where a film that has just come goes, among those that keep their places
+static void place(void) {
+  static const LvJavSeen L[] = {{"ABP-001", 90}, {"ABP-002", 80}, {"ABP-003", 70}, {"ABP-004", 60}, {"ABP-005", 50}};
+  LvJav k[4] = {{.code = "ABP-001", .next = 16}, {.code = "ABP-003", .next = 32, .no = 1}, {.code = "ABP-005", .next = 48}};
+  CHECK(lv_jav_place(L, 0, k, 3) == 0); CHECK(lv_jav_place(L, 1, k, 3) == 17);
+  CHECK(lv_jav_place(L, 3, k, 3) == 17); // (one that isn't shown is no neighbour)
+  k[3] = (LvJav){.code = "ABP-002", .next = 17}; CHECK(lv_jav_place(L, 3, k, 4) == 18); CHECK(lv_jav_place(L, 4, k, 0) == 0);
+}
+// What comes with the app (decor/jav_start.tsv): each line as the app would have kept it, nobody in it who's never to be shown, not
+// even the names of those, and every row of the page full
+static void start(const char *path) {
+  FILE *f = fopen(path, "rb");
+  char l[1200], again[1200];
+  int day = 0, form = 0, all = -1, n = 0, shown = 0, row[LV_JSECTS] = {0}, last = 0;
+  CHECK(f && fgets(l, sizeof l, f) && sscanf(l, "%d %d %d", &day, &form, &all) == 3 && day > 20000 && form == 2 && all == 0);
+  static LvJav was[1800];
+  while (f && fgets(l, sizeof l, f) && n < 1800) {
+    LvJav *const j = &was[n];
+    l[strcspn(l, "\n")] = 0;
+    if (!lv_jav_unline(l, j)) { printf("FAIL: not a line of it: %.60s\n", l); bad = 1; break; }
+    lv_jav_line(j, again, sizeof again);
+    if (strcmp(l, again)) { printf("FAIL: line %d would be kept another way (the filter's words are more by now? sh tools/jav-start.sh)\n", n + 2); bad = 1; }
+    CHECK(j->rank == ++n * LV_JAV_STEP && j->rank > last && j->rank < LV_JAV_LATE); last = j->rank;
+    for (int k = 0; k < n - 1; k++) if (!strcmp(was[k].code, j->code)) { printf("FAIL: %s twice\n", j->code); bad = 1; }
+    if (j->no) { CHECK(!j->title[0] && !j->who[0] && !j->genres[0] && !j->cover[0]); continue; }
+    shown++;
+    CHECK(j->cover[0] && j->date > 0 && j->title[0]);
+    for (int k = 0; k < LV_JSECTS; k++) { char g[200]; snprintf(g, sizeof g, "|%s|", j->genres); char w[60]; snprintf(w, sizeof w, "|%s|", LV_JSECT[k].tag + sizeof LV_JAV_ALL + 1); row[k] += strstr(g, w) != NULL; }
+  }
+  if (f) fclose(f);
+  CHECK(shown >= 400);
+  int full = 0;
+  for (int k = 0; k < LV_JSECTS; k++) full += row[k] >= 14;
+  CHECK(full >= LV_JSECTS - 3); // (of some kinds there are few)
+}
+int main(int argc, char **argv) {
+  codes(); never(); lists(); pages(); join(); place(); start(argc > 1 ? argv[1] : "decor/jav_start.tsv");
   if (!bad) printf("jav: all passed\n");
   return bad;
 }

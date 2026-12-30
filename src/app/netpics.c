@@ -265,6 +265,7 @@ static int front_of(const uint8_t *b, size_t n, int w, int h, LvPixels *px) {
 // (its bytes: made into a picture and handed over. The copy on the card after that, nobody waits for it)
 static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   LvPixels px = {0};
+  lv_trail(fetched ? "reads a picture that came from" : "reads a kept picture of", p->url);
   p->iw = p->ih = 0;
   if (b) own_shape(p, b, n);
   const int front = strstr(p->url, LV_JAV_FRONT) != NULL;
@@ -280,6 +281,7 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   np_over(p, &px);
   if (ok && fetched) pv_cache_put(url, b, n); // (only a picture that reads: an error page kept would never load again)
   else if (!ok && !fetched) { char cp[200]; pv_path(url, cp, sizeof cp); sceIoRemove(cp); } // (a kept one that no longer reads: gone)
+  lv_trail(NULL, NULL);
   free(url);
 }
 // (it didn't come. The network's fault: asked for again in a second, in 3 and in 8; the site's: in 2, in 5 and in 12.
@@ -352,8 +354,9 @@ static void *np_main(void *arg) {
       if (!p.url || !p.url[0]) { np_failed(&p, 404); continue; }
       if (is_own(p.url)) { if (own_get(p.url, &b, &n)) np_came(&p, b, n, 0); else np_failed(&p, 404); free(b); if (lv_many_running(m)) break; continue; }
       if (p.of->make) { LvPixels px = {0}; if (p.of->make(&p, &px)) { np_over(&p, &px); if (lv_many_running(m)) break; continue; } }
-      if (by_tmdb(p.url) && tmdb_known_none(p.url)) { np_failed(&p, 404); continue; }
-      if (by_tmdb(p.url) && pv_cache_get(p.url, &b, &n)) {
+      const int sure = by_tmdb(p.url) || strstr(p.url, LV_LOGO_OF) != NULL; // (that there's none is kept too: a card's waited for that long otherwise, each time)
+      if (sure && tmdb_known_none(p.url)) { np_failed(&p, 404); continue; }
+      if (sure && pv_cache_get(p.url, &b, &n)) {
         const int none = tmdb_was_none(b, n), old = !none && n == 64; // (asked again a month on)
         if (none) { free(b); np_failed(&p, 404); continue; }
         if (!old) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; }
@@ -368,7 +371,7 @@ static void *np_main(void *arg) {
         char path[600];
         on[k].page = TMDB_1;
         if (!lv_tmdb_search(on[k].url, 0, path, sizeof path) || !tmdb_ask(m, &on[k], path)) np_failed(&on[k], 404);
-      } else if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1);
+      } else { lv_trail("asks for a picture of", on[k].url); if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1); }
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
       char url[600];
@@ -388,7 +391,7 @@ static void *np_main(void *arg) {
         } else if (q && q->page == 1 && g.st == 200 && g.b && g.n && (strstr(q->url, LV_LOGO_OF) ? lv_logo_of((const char *)g.b, q->url, pic, sizeof pic) : lv_wide_of((const char *)g.b, pic, sizeof pic))) { // (the picture itself, then)
           q->page = 2; q->at = sceKernelGetProcessTimeWide();
           if (!lv_many_req(m, pic, NULL, q->of->rq, NULL, q->cap ? q->cap : 4u << 20, &q->cancel, q)) np_failed(q, -1);
-        } else if (q && q->page == 1) np_failed(q, g.st == 200 ? 404 : g.st);
+        } else if (q && q->page == 1) { if (g.st == 200 && strstr(q->url, LV_LOGO_OF)) tmdb_none(q->url); np_failed(q, g.st == 200 ? 404 : g.st); }
         else if (q && g.st == 200 && g.b && g.n) { const uint64_t since = q->at; np_came(q, g.b, g.n, 1); load_took(LD_PREVIEW, since); }
         else if (q) np_failed(q, g.st == 200 ? 404 : g.big ? 413 : g.st);
         free(g.b);

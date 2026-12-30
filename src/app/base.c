@@ -20,7 +20,7 @@ static void pt_note(const char *label, int scr, uint32_t us) {
 }
 #define PT(label) do { uint64_t n_ = sceKernelGetProcessTimeWide(); pt_where = (label); if (pt_last && n_ - pt_last > 4000) { pt_note(label, (int)screen, (uint32_t)(n_ - pt_last)); LOG("pt %s %.1fms\n", label, (n_ - pt_last) / 1000.0); n_ = sceKernelGetProcessTimeWide(); } pt_last = n_; } while (0)
 #else
-#define PT(label) do { } while (0)
+#define PT(label) do { lv_trail_step = (label); } while (0)
 #define PT0() do { } while (0)
 #endif
 #ifdef LV_DEBUG
@@ -162,9 +162,9 @@ static void pn_note(const char *label, int scr, uint64_t from) {
 }
 static int marks_on = 1; // (every other half second nothing's marked nor counted: what a frame takes without all that, `plain`)
 #define PN0() uint64_t pn_at = marks_on ? sceKernelGetProcessTimeWide() : 0
-#define PN(label) do { if (marks_on) { pn_note(label, (int)screen, pn_at); pn_at = sceKernelGetProcessTimeWide(); } } while (0)
+#define PN(label) do { lv_trail_step = (label); if (marks_on) { pn_note(label, (int)screen, pn_at); pn_at = sceKernelGetProcessTimeWide(); } } while (0)
 #else
-#define PN(label) do { } while (0)
+#define PN(label) do { lv_trail_step = (label); } while (0)
 #define PN0() do { } while (0)
 #endif
 #ifdef LV_DEBUG
@@ -239,7 +239,7 @@ static vita2d_texture *tex_in(SceKernelMemBlockType type, unsigned w, unsigned h
 // video memory are taken once, before the first frame, and they're cut from those (media/pieces.h)
 enum { LOT_MAIN, LOT_VIDEO, LOTS };
 #define LOT_TEX (512u << 10) // (the largest that's cut from the video memory's)
-static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 5u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6u << 20}}; // (every site's icon and fourteen names on a page; fourteen names on a banner, and what else is that large)
+static const struct { SceKernelMemBlockType type; unsigned size; } LOT[LOTS] = {{SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, 7u << 20}, {SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 6u << 20}}; // (every site's icon and twenty-six names on cards; fourteen names on a banner, and what else is that large)
 static int plain_way; // (1: nothing's cut from those nor kept for the next page, each picture has memory of its own from the system: screens/comics.c, cm_net)
 static struct { Pieces p; uint8_t *mem; SceUID uid; unsigned no; } lots[LOTS]; // (no: when there was no room for it)
 static pthread_mutex_t lot_mx = PTHREAD_MUTEX_INITIALIZER;

@@ -1148,6 +1148,8 @@ static char *why_mine(void) {
   if (!w && (w = calloc(1, CURL_ERROR_SIZE)) && pthread_setspecific(why_key, w) != 0) { free(w); w = NULL; }
   return w ? w : last;
 }
+void (*volatile lv_net_tell)(const char *what, const char *of);
+#define TELL(what, of) do { void (*const tell_)(const char *, const char *) = lv_net_tell; if (tell_) tell_(what, of); } while (0)
 static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const LvReq *rq) {
   char *const why = why_mine();
   s->code = -1; // (until curl has tried: no network, offline)
@@ -1159,6 +1161,7 @@ static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const 
   if (lv_net_init() < 0 || !h) { snprintf(why, CURL_ERROR_SIZE, "No network"); return -1; }
   // (no Wi-Fi: said at once, rather than each request waiting out its connect timeout)
   if (!lv_net_online()) { snprintf(why, CURL_ERROR_SIZE, "Offline: turn on Wi-Fi in the Vita's settings"); return -1; }
+  TELL("asks", url);
   Lane *l = lane_take(url);
   Ask a;
   if (ask_begin(&a, l, 0, h, url, s, rq) == 0)
@@ -1167,6 +1170,7 @@ static int perform(LvHttp *h, const char *url, Sink *s, const char **err, const 
   if (l) lane_give(l);
   snprintf(why, CURL_ERROR_SIZE, "%s", a.why);
   h->passing = busy(st) || (st < 0 && !s->too_big && resumable(s->code));
+  TELL("reads the answer of", url);
   return st;
 }
 

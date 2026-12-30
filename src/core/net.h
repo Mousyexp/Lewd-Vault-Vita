@@ -34,6 +34,7 @@ int lv_http_passing(const LvHttp *h); // (what went wrong with its last one may 
 void lv_http_set_later(LvHttp *h, int on);
 int lv_http_later(const LvHttp *h);
 extern volatile int lv_net_watching; // (how many such videos are coming now: media/stream.c says)
+extern void (*volatile lv_net_tell)(const char *what, const char *of); // (each thread's requests as they begin and end, told to whoever keeps a trail: core/trail.h)
 void lv_http_free(LvHttp *h);
 // (A connection nobody has used for a minute is closed: each is a socket, its TLS state and its buffers.)
 void lv_net_close(void); // every one that's idle, now

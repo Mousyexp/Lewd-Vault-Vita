@@ -396,8 +396,10 @@ vault, and nothing's written of what's watched in Untraceable (`src/screens/epis
 **JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
 They have a section of their own, **JAV**, beside Home on the Episodes page as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
 search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
-They're read only while nothing else is on its way (`jav_waits`: no picture for a second, nobody going about the page), one at a time, 240 that can be shown at most; with the JAV tab open up to three at a time and all of them (1200).
-What's kept of them (`jav_db.tsv`) joins the catalogue as that's read, so the page has all of it at once. Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
+Over five hundred of them come with the app (`decor/jav_start.tsv`: the 930 most watched, read and filtered beforehand by the same code, `tools/jav-start.sh`; of those that are never shown it holds the code only), so every row is full the first time the page is opened,
+a kind with fewer than six has no row, and the posters each row begins with are fetched onto the card beforehand, once nothing else is on its way (`jav_covers`). The rest are read only while nothing else is (`jav_waits`: no picture for a second, nobody going about the page), one at a time, 40 new ones a time; with the JAV tab open all of them (1800 known at most).
+**Nothing on the page changes its place while it's looked at:** what's new joins the catalogue only once the tab is left, behind what's there, also in the row of new ones (`LV_JAV_LATE`), and has the place it's due from the app's next start on (`lv_jav_place`: right behind the nearest that's watched more).
+What was read here is kept in `jav_db.tsv` and joins the catalogue as that's read. Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
 what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
 wherever it stands among the episodes' sources. What was read is kept in `jav_db.tsv`, not in Untraceable.
 
@@ -462,7 +464,8 @@ Written from what's publicly known of TMDB's API (their site asks not to be read
 
 **The banner's title is the show's own logo**, clear round its letters, in place of its name in the app's font (`ep_name` in `src/screens/episodes.c`, `src/core/logos.c`, `src/media/mark.c`). There's no list of
 them that may be read without a key of its own, so they come from three places: 19 that were looked at one by one (`KNOWN`: from the shows' own websites; the comics they were made of have them too), a show's
-website where AniList names one of the kind AnimeFesta's shows have, and a comic's own page on Manta or Tappytoon (33 of 395 popular ones, December 2026). A name, its logo or its lettering, is asked for after every picture in sight has been, two at a time at most, and a card's only once it has been rested on for a moment (its plain name stays till then). A logo is trimmed to its letters, fitted into 448x118, and given a light rim where
+website where AniList names one of the kind AnimeFesta's shows have, and a comic's own page on Manta or Tappytoon (33 of 395 popular ones, December 2026). A name, its logo or its lettering, is asked for after every picture in sight has been, two logos at a time at most. **A card's is asked for in the very frame a button is pressed**, before the ring has got there, one more at a time if need be; and those of the
+cards round it at the same time, crosshair-wise: right, left, below and above, the way it's going first (`ep_names_near`). With the D-pad held no logo is looked up on the way, and one not here after 40 frames makes room for the lettering, which is made meanwhile. A logo is trimmed to its letters, fitted into 448x118, and given a light rim where
 it's too dark for the page; a poster or a photo is refused. One in Japanese letters has the name small beside it.
 **For all others the title is lettered** (`src/media/letter.c`): one of fourteen faces that goes with the show's genres, the same each time, its lines set to each other's width, in the strongest colour of its own banner
 (`lv_tint_of`), with an outline, some with a side or a slant. That's the app's own work, not the show's logo. A name in letters the faces haven't got, or too long to be read, stays plain text.
@@ -490,8 +493,9 @@ The banner over the page shows only comics that have one, the trending first. Th
 (`src/media/cut.h`: skin tones, sooner near the top; 0.3 ms on a PC); the banner fades in over it. The catalogue isn't fetched whole: the home page's rows are three questions, asked again after twelve hours (they're on the
 card meanwhile, `comics_0.tsv` to `comics_2.tsv`, not in Untraceable), a section brings fifty more as it's scrolled, a search is
 AniList's own; at most 24 questions a minute.
-Should Comics close the app twice in a row as it's opened (within a quarter of a minute), it's opened **plain** the next time: no banner, no logos, nothing read of the last time's rows, no large
-textures kept from page to page; it says so, and how far it got (`cm_net`; `comics_open.txt`). A week later it's opened whole again, once.
+**The first opening of each session is watched over** for half a minute (`cm_net`), as Comics has closed the app on a real Vita and never did here. What every thread is at, where the page has got to and how much memory is left are written
+on the card as they change (`src/core/trail.c`, `comics_trail.txt`; of an address only the site), and taken away again if nothing happens. Should it close the app, the next start says so in a window with those lines and the Vita's own (`src/screens/closed_ui.c`),
+and Comics opens with less each time it does: without its banner and logos; then without the sites, AniList's rows alone; then as the main source's own list. A step more comes back a week later, or all of it with □ in that window.
 **Featured**, after the trending ones, are the comics Omega Scans and MangaDistrict show on their front pages, with the wide pictures made for that (1080x400 to 3000x1600; `lv_comics_front`): asked twice a day,
 kept in `comics_3.tsv`; at home the banner over the page shows one of them after each trending one. Each opens on its own site.
 **What it hasn't got**, doujinshi above all, has rows of its own: **New on …** between the home page's rows, for the sources that
@@ -1188,9 +1192,9 @@ makes each at exactly the size it draws.
 
 ## When it crashes
 
-At its next start the app reads what the Vita wrote down of it and says so once; Settings, App data, **Closed by itself** then has the
-line: which thread, why, and where in the code (`app+1A2B3C`, counted from the start of the program: `src/core/dump.c`,
-`src/app/closed.c`). With the ELF of the same build (`LewdVault-symbols`): `arm-vita-eabi-addr2line -f -e LewdVault 0x81000000+...`.
+At its next start the app reads what the Vita wrote down of it and shows it once, in a window over the first page; Settings, App data, **Closed by itself** opens it again. It
+has the line of the report: which thread, why, and where in the code (`app+1A2B3C`, counted from the start of the program: `src/core/dump.c`,
+`src/app/closed.c`), and, if it was in Comics' first half minute, what each thread was at (`src/core/trail.c`). With the ELF of the same build (`LewdVault-symbols`): `arm-vita-eabi-addr2line -f -e LewdVault 0x81000000+...`.
 
 The Vita writes a dump to `ux0:data/psp2core-*.psp2dmp`. The address it crashed at (its PC, shown by
 the system's crash dialog or a dump parser such as vita-parse-core) turns into a line of the source
@@ -1279,7 +1283,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
 | `core/locks.c` | Mutexes and read-write locks that take none of the system's few semaphores, in place of the pthread library's |
-| `core/dump.c`, `app/closed.c` | What the Vita writes down when the app closes by itself, read at the next start: one line in Settings |
+| `core/dump.c`, `app/closed.c`, `screens/closed_ui.c` | What the Vita writes down when the app closes by itself, read at the next start: its window, and one line in Settings |
+| `core/trail.c` | What each thread was at last, on the card as it goes |
 | `core/objects.c` | The test kit's: the system's objects counted, and no more given out than a real Vita has |
 | `core/files.c` | The C library's list of open files, locked: without it two threads opening files at the same moment could get the same one |
 | `core/drive.c`, `core/drive_files.c`, `core/drive_sync.c`, `core/md5.c` | Google Drive: the sign-in; its files and folders, transfers checked and gone on with; the sync |
@@ -1355,6 +1360,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
 | `tests/locks_test.c` | The locks, with the system's semaphores and with none left: never two threads in at once, nobody left waiting |
 | `tests/dump_test.c` | The Vita's report of an app that closed: a made-up one, another app's, damaged ones |
+| `tests/trail_test.c` | What each thread was at: written by many at once, read back, never more of an address than its site |
+| `tools/jav-start.sh`, `tools/jav-start.c` | The JAV films that come with the app (`decor/jav_start.tsv`) |
 | `tests/files_test.c` | The list of open files: no file to two threads at once |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
 | `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, each handed over once and none past the end of their list, and vaults opened and closed meanwhile |

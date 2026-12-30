@@ -140,6 +140,7 @@ static void draw_wheel(void) {
 static int rw_open;
 static void draw_rear_window(void);
 static void rear_window_open(void);
+static int closed_any(void); static void closed_open(void); // (closed_ui.c)
 static int rear_of(int right);
 static const char *const REAR_SHORT[] = {"", "Both", "Scroll", "Swipe", "Volume", "Zoom", "Off"};
 // Clearing the thumbnail cache: thousands of files, off the screen's thread (it was a freeze of seconds)
@@ -351,7 +352,7 @@ static void draw_settings(void) {
     {"Subtitles", cfg.nosubs ? "Off" : "On", "An episode's own, where its source has them in a file: HStream, Hentaverse (while it plays: CC over the bar)"},
     {"Debrid", debrid_row(), "Torrents through your own account: the service, its key, quality, size, language and more"},
     {"TMDB key", tmdb_row(), "Shows' real logos from The Movie Database, with your own free key"},
-    {"Closed by itself", flag_get(closed_st) && closed_line[0] ? closed_when : "Not noted", flag_get(closed_st) && closed_line[0] ? closed_line : "Should the app ever close by itself, where it happened is said here: that helps to put it right"},
+    {"Closed by itself", closed_any() ? closed_when : "Not noted", closed_any() ? closed_line[0] ? closed_line : closed_did[0] : "Should the app ever close by itself, where it happened is said here: that helps to put it right"},
   };
   PN("settings: what's set");
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
@@ -708,6 +709,7 @@ static void draw_settings(void) {
         }
         break;
       case ST_STATS: if (cross) { sfx(SFX_OPEN); stats_back = S_SETTINGS; screen = S_STATS; return; } break;
+      case ST_CLOSED: if (cross) { if (closed_any()) closed_open(); else sfx_nope(); return; } break;
       case ST_DEBRID: if (cross || d) { debrid_open(); return; } break;
       case ST_TMDB: if (cross || d) { tmdb_open(); return; } break;
       case ST_WIFI: if (cross) { sfx(SFX_OPEN); wf_return = S_SETTINGS; wf_last[0] = 0; wf_debrid = 0; screen = S_WIFI; return; } break;

@@ -51,6 +51,7 @@
 #include FT_MODULE_H
 
 #include "core/dump.h"
+#include "core/trail.h"
 #include "media/image.h"
 #include "media/wide.h"
 #include "media/mark.h"
@@ -182,6 +183,7 @@
 #include "screens/carry_on.c"
 #include "screens/wifi_sync.c"
 #include "screens/near.c"
+#include "screens/closed_ui.c"
 #include "app/synced.c"
 #include "screens/drive_ui.c"
 #include "screens/browser_setup.c"
@@ -214,7 +216,6 @@ static void going_mark(float cx, float cy, unsigned over) {
 static void message_draw(void) {
   static Spring up_sp; static unsigned was_at;
   going_look();
-  closed_look();
   const int on = frame_no + 8 < message_until && screen != S_COVER && screen != S_CALC;
   if (screen == S_COVER || screen == S_CALC || undo_t > 0.01f) up_sp = (Spring){0}; // (a delete's pill, in the same place: only that)
   const float up = undo_t > 0.01f ? 0 : spring(&up_sp, on, on ? 0.27f : 0.3f, on ? 0.7f : 1, 0.004f);
@@ -339,6 +340,7 @@ int main(void) {
   drive_before = saver_through;
   kept_start();
   closer_start();
+  lv_net_tell = lv_trail;
   closed_start();
   fz_start();
   // (no network at start: libcurl and OpenSSL are started by the first thread that fetches, when the
@@ -474,6 +476,7 @@ int main(void) {
     if (going_away) {
       // (the PS button: nothing keeps playing behind the LiveArea, and nothing is left unsaved)
       going_away = 0;
+      cm_net_away();
 #ifdef LV_TESTKIT
       tk_put_away();
 #endif
@@ -707,6 +710,7 @@ int main(void) {
     wm_input(); // (the Wi-Fi button's bubble, if it's up: it takes the input first)
     wc_input(); // (and the window it opens)
     nr_input(); // (and the other: from Vita to Vita)
+    cl_input(); // (and what closed the app, if anything did)
     const int drawing = screen; // (the screen this frame draws)
     { GROUP_TO(turn_page()); // (a new page, on its way to its place: turns.c)
     switch (screen) {
@@ -747,6 +751,7 @@ int main(void) {
     srs_step();
     wc_draw(); // (and the Wi-Fi check's window, over both)
     nr_draw();
+    cl_draw();
     if (screen != drawing) { turn_start(drawing, screen); turn_hold(); }
     else turn_old();
     win_end(screen != drawing || page_was != drawing);

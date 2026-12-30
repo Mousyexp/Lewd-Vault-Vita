@@ -740,18 +740,21 @@ static Tray ep_tray;
 static pthread_mutex_t epmx = PTHREAD_MUTEX_INITIALIZER;
 static short ep_asked[72], ep_want[72]; // (this frame's, the first the most wanted; what the picture threads were told)
 static int nep_asked, nep_want;
-static short ep_names[8]; static int nep_names; // (and its names' logos and letters: after all that's in sight, ep_names_ask)
+static short ep_names[16]; static int nep_names; // (and its names' logos and letters: after all that's in sight, ep_names_ask)
+static volatile int ep_named; static int ep_naming; // (1 + the chosen one's logo; whose name is being asked for: 0 one that's drawn, 1 the chosen one's, 2 one's beside it, ep_names_near)
 static struct { int at, flat; unsigned key, tint; short top, wide; uint64_t look; LvPixels px; } ep_got[8]; // (look: of an episode's still, media/shot.h)
 static volatile int nep_got;
-#define EP_NAMES 2 // (so many names on their way at once, no more: a logo is looked up on a page or two first, slowly at times, and the posters would wait behind it)
+#define EP_NAMES 2 // (so many logos on their way at once, no more, and one besides if it's the chosen one's: each is looked up on a page or two first, slowly at times, and the posters would wait behind it. What's lettered here waits for nobody)
+#define EP_TITLE "title:" // (a name that's lettered: ep_letter)
 static int is_logo(const EPic *e) { return e->size == EP_LOGO || e->size == EP_MARK; }
+static int is_lettered(const EPic *e) { return !strncmp(e->url, EP_TITLE, sizeof EP_TITLE - 1); }
 static int ep_next(PicAsk *a) {
   int got = 0, names = 0;
   pthread_mutex_lock(&epmx);
-  for (int k = 0; k < EPICS; k++) names += epics[k].st == 4 && epics[k].url && is_logo(&epics[k]);
+  for (int k = 0; k < EPICS; k++) names += epics[k].st == 4 && epics[k].url && is_logo(&epics[k]) && !is_lettered(&epics[k]);
   for (int k = 0; k < nep_want && nep_got < 6 && !got; k++) {
     EPic *e = &epics[ep_want[k]];
-    if (e->st != 1 || !e->url || (is_logo(e) && names >= EP_NAMES) || !(a->url = strdup(e->url))) continue;
+    if (e->st != 1 || !e->url || (is_logo(e) && !is_lettered(e) && names >= EP_NAMES + (ep_want[k] == ep_named - 1)) || !(a->url = strdup(e->url))) continue;
     const int s = e->size;
     e->st = 4;
     a->a = ep_want[k]; a->c = (int)e->key; a->kind = e->made;
@@ -779,7 +782,6 @@ static void ep_shade(LvPixels *px, int size, int own) { // (darker where words a
   if (size == EP_CARD || size == EP_CONT || size == EP_HERO || size == EP_TALL) lv_wide_shade(px, size == EP_CARD ? LV_SHADE_CARD : size == EP_CONT ? LV_SHADE_WATCHED : size == EP_HERO ? LV_SHADE_BANNER : LV_SHADE_TALL, own);
 }
 // A name that's lettered here, not fetched (media/letter.c), asked for by an address like any picture: "title:STYLE:COLOUR|The name"
-#define EP_TITLE "title:"
 static int ep_letter(PicAsk *a, LvPixels *px) {
   int style; unsigned tint; char f[64];
   const char *name = strncmp(a->url, EP_TITLE, sizeof EP_TITLE - 1) ? NULL : strchr(a->url, '|');
@@ -815,7 +817,7 @@ static void ep_here(PicAsk *a, LvPixels *px) {
 static int ep_wanted(const PicAsk *a) {
   pthread_mutex_lock(&epmx);
   const EPic *e = &epics[a->a];
-  const int yes = e->key == (unsigned)a->c && e->st == 4 && (screen == S_VIDEOS || screen == S_LIBRARY || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && (int)(drawn_no - e->used) < 240; // (just drawn anew, it may be a frame ahead)
+  const int yes = e->key == (unsigned)a->c && e->st == 4 && (!is_logo(e) || (int)(drawn_no - e->used) < 40) && (screen == S_VIDEOS || screen == S_LIBRARY || screen == S_WEBVIEW || screen == S_COMICS || screen == S_BOOK || screen == S_READER) && (int)(drawn_no - e->used) < 240; // (just drawn anew, it may be a frame ahead)
   pthread_mutex_unlock(&epmx);
   return yes;
 }
@@ -828,7 +830,7 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
 }
 static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
 // (a banner's memory, kept for the next one, whatever size that comes in: taking a megabyte and a half anew each time was a frame missed)
-enum { EP_BANNERS = 8, EP_LOGOS = 14 }; // (three a page, Episodes' and Comics', and a show's own as it's opened and closed. And how many logos are kept)
+enum { EP_BANNERS = 8, EP_LOGOS = 26 }; // (three a page, Episodes' and Comics', and a show's own as it's opened and closed. And how many logos are kept)
 static vita2d_texture *ep_big[EP_BANNERS]; // (those pieces, each as large as the widest banner)
 static struct { vita2d_texture *t; unsigned at; } ep_spare[EP_BANNERS]; // (and the ones nothing's in)
 static int is_banner(const vita2d_texture *t) { for (int k = 0; t && k < EP_BANNERS; k++) if (ep_big[k] == t) return 1; return 0; }
@@ -926,6 +928,7 @@ static EPic *epic_by(unsigned addr, const char *url, int size, int made, int ask
     const short at = (short)(e - epics);
     int in_ = 0;
     if (is_logo(e)) { // (never before a picture)
+      if (ep_naming == 1 && !is_lettered(e)) ep_named = at + 1;
       for (int k = 0; k < nep_names; k++) in_ |= ep_names[k] == at;
       if (!in_ && nep_names < COUNT(ep_names)) ep_names[nep_names++] = at;
       return e;
@@ -1516,6 +1519,7 @@ static void ep_build(void) {
         const int most = sec_genre(r->code) ? (ER_MAX + 2) * ER_SHOW : ER_SHOW + 1, m = sec_list(r->code, ep_grid, most < cat_.n ? most : cat_.n, sec_genre(r->code) ? used : NULL); // (as many as a row takes, not all thousands)
         // (a genre's row: those no row above has first, so the page isn't the same few over and over)
         for (int pass = 0; pass < 2; pass++) for (int k = 0; k < m && r->n < ER_SHOW; k++) { const int s = ep_grid[k]; if (!sec_genre(r->code) ? !pass : (used[s] != 0) == pass) { if (r->n && pass && sec_genre(r->code) && r->n >= 8) break; r->l[r->n++] = s; } }
+        if (jav && sec_genre(r->code) && r->n < 6) continue; // (a kind there are only a few of: that's no row)
         for (int k = 0; k < r->n; k++) if (r->code != SEC_FAVS) used[r->l[k]] = 1;
         r->more = m > r->n || (r->n && cp->comics && cm_more(r->code));
         r->wait = !r->n && cp->comics && cm_state(r->code) == 1;
@@ -1795,17 +1799,15 @@ static void ep_card_words(int k, float x, float y, float w, float h, float L, in
   const char *title = cat_title(k);
   short e[2]; const int n = in_lines(TITLE, title, 20, (int)w - 90, 2, e); // (two lines if it needs them)
   char l[200], f[64];
-  // (its own logo, or its name lettered in its style, as the banner and its page have it: asked for once the card's open, plain letters till it's here)
+  // (its own logo, or its name lettered in its style, as the banner and its page have it: asked for before the card's open, ep_names_near; plain letters till it's here)
   Named nm = {1, 0, 0, 0};
   {
-    static Spring fit; static unsigned of, rest_of, rest_at; // (narrower where it would come under the buttons)
+    static Spring fit; static unsigned of; // (narrower where it would come under the buttons)
     const float lx = x + 16, ly = y + h - 52;
     const unsigned key = show_key(k);
     if (of != key) { of = key; fit = (Spring){1, 0}; }
-    if (chosen && rest_of != key) { rest_of = key; rest_at = now_at(); }
-    const int rests = chosen && !page_behind && L > 0.9f && now_at() - rest_at > 24; // (not of every card that's only passed on the way to another)
     GROUP(0, 0, fit.x, lx, ly, 1);
-    nm = ep_name(k, lx, ly, EP_MARK, rests ? 1 : 0);
+    nm = ep_name(k, lx, ly, EP_MARK, chosen && !page_behind ? 1 : 0);
     if (nm.wide > 0) fit.x = fminf(1, ((int)w - 84) / nm.wide);
   }
   {
@@ -3067,7 +3069,7 @@ static void ep_title_at(int k, unsigned tint, char *u, size_t cap) { // (the add
 //  what's known of the shows, and the page's list, are what they were)
 typedef struct { unsigned of, cat, shows, built, tint, used, tmdb, logo_key, white_key, own_key; int comics, foreign; char logo[300], white[420], own[420]; } NameAt; // (logo: "" where none's to be had. white, own: lettered in white, in that tint)
 static const NameAt *ep_name_at(int k, unsigned tint) {
-  static NameAt kept[8];
+  static NameAt kept[24]; // (the banner's three, the chosen one and those round it, on two pages)
   const unsigned of = show_key(k), shows = (unsigned)flag_get(shows_ver), built = ep_built;
   NameAt *n = &kept[0];
   for (int i = 0; i < COUNT(kept); i++) {
@@ -3085,10 +3087,13 @@ static const NameAt *ep_name_at(int k, unsigned tint) {
   n->used = drawn_no | 1;
   return n;
 }
+// Which card is chosen, and whether it's one of many on the way to another: the D-pad held, a card every few frames
+static struct { unsigned key, at, before; int dx, dy, row, col; } ep_on_card;
+static int ep_passing(void) { return ep_on_card.at - ep_on_card.before < 14 && now_at() - ep_on_card.at < 9; }
 // That logo; or, with none to be had, one lettered in its banner's own colour, in white till that's here: drawn with its left foot at
 // x, y. What's there first is shown first, and gives way softly to what's better. How much is left for its plain name to show
 static Named ep_name(int k, float x, float y, int size, int ask) { // (ask: 1 on a card, whose plain name stays till one of them is here, 2 where it's the page's heading)
-  const unsigned WAIT = size != EP_MARK ? 50 : ask == 1 ? 150 : 24;
+  const unsigned WAIT = size != EP_MARK ? 50 : ask == 1 ? 40 : 24;
   Named o = {1, 0, 0, 0};
   if (k < 0 || k >= cat_.n || lean() || cm_plain) return o;
   const unsigned key = show_key(k) & 4095;
@@ -3096,14 +3101,18 @@ static Named ep_name(int k, float x, float y, int size, int ask) { // (ask: 1 on
   const NameAt *at = ep_name_at(k, 0);
   const int foreign = at->foreign;
   EPic *is[3] = {0};
-  if (at->logo[0]) is[0] = epic_by(at->logo_key, at->logo, size, 0, ask);
-  const int waits = is[0] && is[0]->st != 2 && is[0]->st != 3 && (!is[0]->since || now_at() - is[0]->since < WAIT);
+  const int passed = ask == 1 && size == EP_MARK && at->logo[0] && ep_passing(); // (on the way to another: no logo's looked up for that)
+  if (at->logo[0]) is[0] = epic_by(at->logo_key, at->logo, size, 0, passed ? 0 : ask);
+  const int waits = is[0] ? is[0]->st != 2 && is[0]->st != 3 && (!is[0]->since || now_at() - is[0]->since < WAIT) : passed;
+  const int soon = ask && (!waits || (is[0] && is[0]->since && now_at() - is[0]->since > 12)); // (lettered meanwhile: there as soon as the wait's over)
   if (!is[0] || is[0]->st != 2 || epic_in(is[0]) < 1) {
     const EPic *pic = ep_wide(k, NULL, EP_HERO, 0);
     if (size == EP_MARK && !(pic && pic->st == 2 && pic->tint)) pic = ep_wide(k, NULL, EP_CARD, 0);
     const unsigned tint = pic && pic->st == 2 ? pic->tint : 0;
-    if (tint) { const NameAt *own = ep_name_at(k, tint); is[1] = epic_by(own->own_key, own->own, size, 0, ask && !waits); }
-    if (!is[1] || is[1]->st != 2 || epic_in(is[1]) < 1) is[2] = epic_by(at->white_key, at->white, size, 0, ask && !waits && !tint);
+    if (tint) { const NameAt *own = ep_name_at(k, tint); is[1] = epic_by(own->own_key, own->own, size, 0, soon); }
+    // (one beside the chosen one has time: its colour first, if its picture's on the way)
+    const int colour = ep_naming == 2 && pic && pic->st != 3 && (!pic->since || now_at() - pic->since < 90);
+    if (!is[1] || is[1]->st != 2 || epic_in(is[1]) < 1) is[2] = epic_by(at->white_key, at->white, size, 0, soon && !tint && !colour);
   }
   const float show = on_off(key_of(PK(35), key, size), !waits && !(is[0] && is[0]->st == 2));
   for (int i = 0; i < 3 && o.left > 0; i++) {
@@ -3541,10 +3550,40 @@ static void ep_stills_ahead(int k, int look) { // (the stills the chosen show's 
   static int was = -1; static unsigned ver, since; static char had[4][400]; // (looked up once for each)
   if (was != k || ver != cat_ver + 1) { was = k; ver = cat_ver + 1; since = now_at(); char *l = lv_stills_show(stills_kept(), s->slug); for (int i = 0; i < 4; i++) lv_stills_get(l, s->slug, first + i, had[i], sizeof had[i]); free(l); }
   if (now_at() - since < 15) return; // (only passed by)
-  { GROUP(0, 0, 1, 0, 0, 0); ep_name(k, 0, 0, EP_MARK, 1); } // (and its name, as that page has it)
+  if (!ep_has_rows() || ep_zone != EZ_ROWS) { GROUP(0, 0, 1, 0, 0, 0); ep_name(k, 0, 0, EP_MARK, 1); } // (and its name, as that page has it. Of a card in a row it's there already)
   const int known = cat_told(k) || now_at() - since > 60;
   const Found *f = look && now_at() - since > 30 && known ? ep_look_ahead(k, cat_still(k, first) || had[0][0]) : NULL;
   for (int i = 0; i < 4 && (i == 0 || first + i <= s->episodes || f); i++) { const char *u = cat_still(k, first + i); if (!u && had[i][0]) u = had[i]; if (!u && f) u = ef_still_of(f, first + i); if (u) epic(u, EP_STILL, 0, 1); }
+}
+// The chosen card's own title, asked for in the very frame a button sends the choice there, before the card has begun to open; then the
+// titles of those it can go to from there, the way it's going first: right, left, below, above (the card each of those rows has chosen).
+// A section's cards have theirs in plain letters
+static void ep_names_near(void) {
+  ep_named = 0;
+  if (!ep_has_rows() || !nep_rows || ep_free || !ep_open || lean() || cm_plain) return;
+  const int row = ep_zone == EZ_ROWS ? ep_row : 0;
+  if (row >= nep_rows) return;
+  const ERow *r = &ep_rows[row];
+  const int here = r->code != SEC_HOME && r->col < r->n ? r->l[r->col] : -1;
+  const unsigned key = (here < 0 ? 1 : show_key(here)) + (unsigned)(row * 97 + r->col) * 0x9E3779B1u;
+  if (ep_on_card.key != key) {
+    ep_on_card.dy = (row > ep_on_card.row) - (row < ep_on_card.row); ep_on_card.dx = ep_on_card.dy ? 0 : r->col < ep_on_card.col ? -1 : 1;
+    ep_on_card.key = key; ep_on_card.row = row; ep_on_card.col = r->col;
+    ep_on_card.before = ep_on_card.at; ep_on_card.at = now_at();
+  }
+  GROUP(0, 0, 1, 0, 0, 0); // (asked for, not shown: that's its card's)
+  if (here >= 0) { ep_naming = 1; ep_name(here, 0, 0, EP_MARK, 1); }
+  ep_naming = 2;
+  if (!ep_passing() && !eco_on) for (int i = 0; i < 4; i++) {
+    static const signed char ACROSS[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}, DOWN[4][2] = {{0, 1}, {0, -1}, {1, 0}, {-1, 0}};
+    const signed char *d = ep_on_card.dy ? DOWN[i] : ACROSS[i];
+    const int back = ep_on_card.dy ? ep_on_card.dy : ep_on_card.dx < 0 ? -1 : 1, to = row + d[1] * (ep_on_card.dy ? back : 1);
+    if (to < 0 || to >= nep_rows) continue;
+    const ERow *q = &ep_rows[to];
+    const int c = q->col + d[0] * (ep_on_card.dy ? 1 : back);
+    if (q->code != SEC_HOME && c >= 0 && c < q->n) ep_name(q->l[c], 0, 0, EP_MARK, 1);
+  }
+  ep_naming = 0;
 }
 static void ep_ahead(int from, int to) {
   static const signed char NEAR[] = {0, 1, -1, 2, 3, -2, 4, 5, 6};
@@ -3684,7 +3723,7 @@ static void draw_cat_page(void) {
   // the pictures wanted: those in sight have asked; then those just out of it
   const int ahead = !page_behind && !under && !alone && cat_.n;
   ep_names_ask();
-  if (ahead) ep_ahead(0, 3);
+  if (ahead) { ep_names_near(); ep_names_ask(); ep_ahead(0, 3); }
   for (int k = 0; k < nep_later && !page_behind; k++) if (ep_later[k] < cat_.n) ep_pic(ep_later[k], EP_POSTER, EP_POSTER, 0, 1);
   if (ahead) ep_ahead(3, 9);
   epics_ask();

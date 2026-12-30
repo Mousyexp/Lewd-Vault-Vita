@@ -34,13 +34,18 @@ typedef struct {
   char code[LV_JAV_CODE];
   char title[180], who[100], maker[48], genres[160]; // (who: "One, Another"; genres: "|" between)
   char cover[100];                                   // (its path there: the whole jacket, 800 x 538, the front at its right)
-  int date, mins, rank;                              // (date: in days since 1970, 0 not known; rank: how much it's watched, 0 the most)
-  signed char no;                                    // (1: never to be shown; 2: JAV Database hasn't got it)
+  int date, mins, rank, next;                        // (date: in days since 1970, 0 not known; rank: how much it's watched, 0 the most. next: its rank from the app's next start on, which is the one that's kept: nothing changes its place on a page that's been seen)
+  signed char no;                                    // (1: never to be shown; 2: JAV Database hasn't got it, or no picture of it)
 } LvJav;
 void lv_jav_page_url(const char *code, char *out, size_t cap);
 int lv_jav_page_read(const char *html, const char *code, LvJav *o); // (1: it's there, no says whether it's shown; 0: that isn't a film's page)
 void lv_jav_line(const LvJav *j, char *out, size_t cap); // (as it's kept, a line)
 int lv_jav_unline(const char *line, LvJav *j);
+// Where one that has just come belongs: right behind the nearest that's watched more and has its place already. (list: which
+// there are, the most watched first; at: this one's place in it. LV_JAV_STEP: how far apart they are, so there's room between)
+#define LV_JAV_STEP 16
+#define LV_JAV_LATE 26000 // (a rank of this and up, to 30000: behind all that were there, in whatever order they're put)
+int lv_jav_place(const LvJavSeen *list, int at, const LvJav *known, int n);
 
 // ----- among the catalogue's shows -----
 // Their slug there is "jav/ssis-100". What lv_cat_split takes apart: the catalogue as it is (pack, or NULL), and these after it,

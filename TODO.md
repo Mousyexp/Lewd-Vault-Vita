@@ -108,6 +108,9 @@ Commits since `main`, oldest first:
 37. **Episodes as quick as it gets, nothing looking different** (the owner, after aaa5d55; `docs/GUIDE.md`, "What every frame asks, it asks cheaply"). In the emulator's test kit, one after the other on the same made-up shows: 2.7 ms a
     frame before, 1.8 after; the threads that make its pictures have 27 % less to do. Pictures of the pages before and after are the same but for what moves by itself (the ring's breathing, the heart, the banner's dot). How much it is on
     a real Vita isn't known: the emulator doesn't go by its processor's speed. What's left is spread thinly: letters, the page itself, the GPU's calls.
+38. **JAV full at once and in a steady order; titles there before the ring is; Comics watched over** (the owner, after 4e89d52). JAV comes with 569 films ready to show, its posters are fetched beforehand, and nothing changes its place while it's looked at. A card's
+    logo or lettering is asked for as the button is pressed, and those right, left, below and above. **Comics still closes the app on the owner's Vita**, now after its title is there: with real answers, real covers and the strict test kit it doesn't here, nor
+    with names found over HTTPS. So the app writes down what it's at, shows that in a window at its next start, and opens Comics with less each time. **Ask for a photo of that window**, and look up its `app+...` in that build's `LewdVault-symbols`.
 
 ## To do, in this order
 

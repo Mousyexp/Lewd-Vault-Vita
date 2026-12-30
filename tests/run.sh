@@ -13,7 +13,7 @@ if grep -rlE '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com|GOCSPX-[A-Za
   echo "A Google key, or a way for one to get into a build: see the files above"; exit 1
 fi
 # Every site's icon is in the package (they're listed there one by one)
-for f in sites/*.png ui/*.png decor/*.png tools/fonts/letters/*; do
+for f in sites/*.png ui/*.png decor/*.png decor/*.tsv tools/fonts/letters/*; do
   [ ! -f "$f" ] || grep -q "FILE $f " CMakeLists.txt || { echo "Not in the package (CMakeLists.txt): $f"; exit 1; }
 done
 # build NAME SOURCES...: tests/NAME_test.c with the sources named, into $out-NAME. (It ends the run itself when that fails: "build x && ..." wouldn't, set -e or not)
@@ -114,6 +114,8 @@ build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
 build locks -std=gnu11 -I"$sdk" -lpthread && "$out-locks"
 # (what the Vita writes down of an app that closed by itself, read at the next start)
 if has zlib.h; then build dump -std=gnu11 -lz && "$out-dump"; else echo "dump: skipped (no zlib headers here)"; fi
+# (what each thread was at, left on the card as it goes)
+build trail -std=gnu11 src/core/trail.c -lpthread && "$out-trail"
 # (whose turn it is on the cores: no job holds a frame up for long)
 build threads -std=gnu11 -I"$sdk" -lpthread && "$out-threads"
 # (the list of open files: no file to two threads at once, on a list as unlocked as the C library's)

@@ -227,7 +227,7 @@ int lv_jav_page_read(const char *html, const char *code, LvJav *o) {
   const char *e, *p = field(html, "DVD ID", &e);
   char w[1200], c[LV_JAV_CODE];
   memset(o, 0, sizeof *o);
-  snprintf(o->code, sizeof o->code, "%s", code); o->rank = rank;
+  snprintf(o->code, sizeof o->code, "%s", code); o->rank = o->next = rank;
   if (!p) return 0;
   plain(p, e, w, sizeof w);
   if (!lv_jav_code(w, c) || strcmp(c, code)) return 0;
@@ -264,7 +264,7 @@ int lv_jav_page_read(const char *html, const char *code, LvJav *o) {
     if (l > 5 && l - 3 < sizeof o->cover && !strncmp(p + l - 5, ".webp", 5)) { o->cover[0] = '='; memcpy(o->cover + 1, p, l - 5); o->cover[l - 4] = 0; }
   }
   for (const char *x = o->cover; *x; x++) if (!isalnum((unsigned char)*x) && !strchr("/_-.=", *x)) { o->cover[0] = 0; break; }
-  o->no = no != 0;
+  o->no = no ? 1 : o->cover[0] ? 0 : 2; // (no picture of it: a card that would stay empty)
   return 1;
 }
 
@@ -274,7 +274,7 @@ void lv_jav_line(const LvJav *j, char *out, size_t cap) {
   LvJav v = *j;
   if (v.no) v.title[0] = v.who[0] = v.maker[0] = v.genres[0] = v.cover[0] = 0; // (nothing of what isn't shown)
   tidy(v.title); tidy(v.who); tidy(v.maker); tidy(v.genres); tidy(v.cover);
-  snprintf(out, cap, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s", v.code, v.no, v.date, v.mins, v.rank, v.title, v.who, v.maker, v.genres, v.cover);
+  snprintf(out, cap, "%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s", v.code, v.no, v.date, v.mins, v.next, v.title, v.who, v.maker, v.genres, v.cover);
 }
 int lv_jav_unline(const char *line, LvJav *j) {
   const char *f[10];
@@ -286,10 +286,15 @@ int lv_jav_unline(const char *line, LvJav *j) {
   memcpy(j->code, f[0], l[0]);
   char c[LV_JAV_CODE];
   if (!lv_jav_code(j->code, c) || strcmp(c, j->code)) return 0;
-  j->no = (signed char)atoi(f[1]); j->date = atoi(f[2]); j->mins = atoi(f[3]); j->rank = atoi(f[4]);
+  j->no = (signed char)atoi(f[1]); j->date = atoi(f[2]); j->mins = atoi(f[3]); j->rank = j->next = atoi(f[4]);
   memcpy(j->title, f[5], l[5]); memcpy(j->who, f[6], l[6]); memcpy(j->maker, f[7], l[7]); memcpy(j->genres, f[8], l[8]); memcpy(j->cover, f[9], l[9]);
   if (!j->no && (!j->genres[0] || lv_jav_never(j->title) || lv_jav_never(j->genres))) j->no = 1; // (looked through again: the words may be more by now)
   return 1;
+}
+
+int lv_jav_place(const LvJavSeen *list, int at, const LvJav *known, int n) {
+  for (int k = at - 1; k >= 0; k--) for (int i = 0; i < n; i++) if (!known[i].no && !strcmp(known[i].code, list[k].code)) return known[i].next + 1;
+  return 0;
 }
 
 // ---------- among the catalogue's shows ----------

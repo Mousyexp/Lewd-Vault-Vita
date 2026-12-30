@@ -60,12 +60,14 @@ static void cm_keep(int p, const char *pack) { // (a question's rows, onto the c
   for (const char *c = pack; *c; ) { const char *e = strchr(c, '\n'); const int l = e ? (int)(e + 1 - c) : (int)strlen(c); mf_printf(&m, "%.*s", l, c); c += l; }
   file_save(f, &m);
 }
+static int cm_least(void); // (how much less it opens with: cm_net, below)
 static void *cm_ani_main(void *arg) {
   (void)arg;
   pin_to_core(2);
-  for (int p = 0; p <= CM_FRONT && !no_traces && !plain_way; p++) { // (as they were the last time: there at once)
+  for (int p = 0; p <= CM_FRONT && !no_traces && !cm_least(); p++) { // (as they were the last time: there at once)
     char f[64]; int hour = 0, form = 0;
     snprintf(f, sizeof f, DATA "/comics_%d.tsv", p);
+    lv_trail("reads the rows kept of the last time", NULL);
     char *t = file_text(f), *e = t ? strchr(t, '\n') : NULL;
     CGot *g = e && sscanf(t, "%d %d", &hour, &form) == 2 && form == CM_FORM ? calloc(1, sizeof *g) : NULL;
     if (!g) { free(t); continue; }
@@ -75,6 +77,7 @@ static void *cm_ani_main(void *arg) {
     if (g->ok) cg_give(0, g); else free(g);
   }
   flag_set(cm_kept, 1);
+  lv_trail(NULL, NULL);
   enum { BODY = 32768, A_MINUTE = 24 }; // (it answers thirty a minute)
   LvHttp *h = lv_http_new();
   char *body = malloc(BODY);
@@ -99,15 +102,18 @@ static void *cm_ani_main(void *arg) {
     static const char *const HEAD[] = {"Content-Type: application/json", "Accept: application/json", NULL};
     const LvReq rq = {.method = "POST", .headers = HEAD, .body = body, .body_len = len};
     uint8_t *b = NULL; size_t bn = 0; const char *err = NULL;
+    lv_trail("asks AniList for comics", NULL);
     if (len && cm_on(0)) { asked[ai] = now; ai = (ai + 1) % A_MINUTE; st = list_ask_n(0, h, LV_ANILIST, &rq, &b, &bn, 2u << 20, &cm_cancel, cm_on, 0, &cm_again, &err); }
     char *p = st == 200 && b ? lv_comics_pack((const char *)b, bn, q, n, &count) : NULL;
     free(b);
     LOG("comics: %s %d, page %d, asked of AniList -> %d, %d comics\n", j.kind == CJ_HOME ? "home" : j.kind == CJ_IDS ? "details" : "section", j.code, j.page, st, count);
     if (st == 429) after = sceKernelGetProcessTimeWide() + 60000000;
+    lv_trail("puts AniList's comics in order", NULL);
     if (p && j.kind == CJ_HOME && !no_traces) cm_keep(j.code, p);
     g->ok = p && (lv_comics_split(p, &g->c) > 0 || j.kind == CJ_IDS); // (none of those asked for by their number: said, too)
     if (!g->ok && cm_on(0)) snprintf(g->err, sizeof g->err, "%s", st == 200 ? "AniList's answer couldn't be read" : err && err[0] ? err : "AniList didn't answer");
     cg_give(0, g);
+    lv_trail(NULL, NULL);
   }
   free(body);
   if (h) lv_http_free(h);
@@ -221,23 +227,28 @@ static void *cm_site_main(void *arg) {
     }
     if (!g->ok && cs_on(j.gen)) snprintf(g->err, sizeof g->err, "%s", err && err[0] ? err : "No answer"); // (nothing said: it was given up, not asked for in vain)
     cg_give(j.kind == SJ_FIND, g);
+    lv_trail(NULL, NULL);
   }
   if (h) lv_http_free(h);
   return NULL;
 }
 // ----- a net under the page -----
 // Comics closed the whole app on a real Vita as it was opened (December 2026), and nothing tried here made it do that. So the
-// first opening of each session is written down on the card, with how far it got, and that's taken back once the page has stood
-// for a quarter of a minute or been left. Two in a row that weren't taken back: it's opened the plain way (plain_way), without what had
-// come in with that: no banner, no logos, no large textures kept from page to page, nothing read of the last time's rows. A week
-// later it's opened whole again, once.
-// (2: it was the system's semaphores, used up by the locks of twenty sites' connections: core/locks.c)
-#define CM_NET 2 // (one more when what closed it is put right: those written down till then don't count any more)
-static struct { int read, on, fell, got; unsigned at; } cm_net; // (fell: how many before this one; on: 1, this one's being looked at, 2, it's over; got: how far it, or the last that fell, came)
-static void cm_net_note(int fell, int got) {
+// first opening of each session is watched over. While it goes on, what each thread's at, where the page has got to and how much
+// memory is left are written down on the card (core/trail.h), and so is that it was opened, with how far it came; both are taken
+// back once the page has stood for half a minute, or been left. Not taken back, it closed the app: the next start says what
+// was going on (closed_ui.c), and Comics opens with less each time that happens (cm_least), for a week, then with a step more:
+//   1: the plain way (plain_way): no banner, no logos, no large textures kept from page to page, nothing read of the last time's rows
+//   2: and nothing of the sites: AniList's rows alone
+//   3: not that page at all: the main source's own list of books
+// (2: it was the system's semaphores, used up by the locks of twenty sites' connections: core/locks.c. 3: it still did, now a moment later)
+#define CM_NET 3 // (one more when what closed it is put right: those written down till then don't count any more)
+static struct { int read, on, fell, got, day; unsigned at; } cm_net; // (fell: how many before this one; on: 1, this one's being looked at, 2, it's over; got: how far it, or the last that fell, came; day: of the last that fell)
+static int cm_least(void) { return cm_net.fell; }
+static void cm_net_note(int fell, int got, int day) {
   if (no_traces) return;
   MemF m = {0};
-  mf_printf(&m, "%d %d %d %d\n", CM_NET, fell, got, cm_hour() / 24);
+  mf_printf(&m, "%d %d %d %d\n", CM_NET, fell, got, day);
   file_save(DATA "/comics_open.txt", &m);
 }
 static void cm_net_read(void) { // (before anything of the page's is begun)
@@ -246,31 +257,59 @@ static void cm_net_read(void) { // (before anything of the page's is begun)
   char *t = kept_text(DATA "/comics_open.txt");
   int form = 0, fell = 0, got = 0, day = 0;
   if (t && sscanf(t, "%d %d %d %d", &form, &fell, &got, &day) == 4 && form == CM_NET && fell > 0) {
-    cm_net.fell = fell > 1 && abs(cm_hour() / 24 - day) < 7 ? 2 : 1;
+    cm_net.fell = fell < 3 ? fell : 3; cm_net.day = day;
+    if (abs(cm_hour() / 24 - day) >= 7) { cm_net.fell--; cm_net.day = cm_hour() / 24; }
     cm_net.got = got >= 0 && got < CNS ? got : 0;
   }
   free(t);
-  plain_way = cm_net.fell > 1;
 }
+static void cm_net_whole(void) { cm_net.fell = 0; cm_net_note(0, 0, 0); } // (Settings: everything again, whatever happened)
 static void cm_step(int got) { // (this session's first opening has come that far)
-  if (cm_net.on != 1 || plain_way || got <= cm_net.got) return;
+  if (cm_net.on != 1 || got <= cm_net.got) return;
   cm_net.got = got;
-  cm_net_note(cm_net.fell + 1, got);
+  cm_net_note(cm_net.fell + 1, got, cm_hour() / 24);
+}
+static void *cm_trail_main(void *arg) { // (where the page is, and the memory, as long as it's watched over; the threads say theirs themselves)
+  (void)arg;
+  const char *said = NULL; char l[LV_TRAIL_LINE];
+  for (int k = 0; k < 200 && !flag_get(closed_read); k++) sceKernelDelayThread(10000); // (the last time's is still to be read)
+  if (!lv_trail_begin(CLOSED_TRAIL)) return NULL;
+  for (int k = 0; worker_run && *(volatile int *)&cm_net.on == 1; k++) {
+    const char *const now = lv_trail_step;
+    const unsigned in_ = frame_no - cm_net.at;
+    if (now != said) { said = now; snprintf(l, sizeof l, "Comics, picture %u, past: %.60s", in_, now ? now : "nothing yet"); lv_trail_at(0, l); }
+    if (k % 24 == 0) {
+      int user = 0, cdram = 0;
+      mem_free(&user, &cdram);
+      snprintf(l, sizeof l, "Picture %u: %d of %d MB, %d + %d MB free", in_, heap_start ? (int)(((char *)sbrk(0) - heap_start) >> 20) : 0, (int)(_newlib_heap_size_user >> 20), user >> 20, cdram >> 20);
+      lv_trail_at(1, l);
+    }
+    sceKernelDelayThread(in_ < 240 ? 10000 : 60000);
+  }
+  if (!worker_run) return NULL;
+  lv_trail_end();
+  sceIoRemove(CLOSED_TRAIL); // (nothing happened)
+  return NULL;
 }
 static void cm_net_open(void) {
-  static const char *const GOT[CNS] = {"just opened", "the rows from last time", "new rows from AniList", "a wide picture", "a title's logo"};
+  static const char *const LESS[4] = {"", "Comics closed the app, so it opens without its banner and logos now", "Comics closed the app twice, so it shows AniList's rows alone now", ""};
   if (cm_net.on) return;
   cm_net.on = 1; cm_net.at = frame_no;
-  if (plain_way) { char m[160]; snprintf(m, sizeof m, "Comics closed the app twice, so it's plain now: no banner or logos (last seen: %s)", GOT[cm_net.got]); say(m); message_until = frame_no + 420; return; }
+  if (cm_net.fell) { say(LESS[cm_net.fell < 3 ? cm_net.fell : 2]); message_until = frame_no + 420; }
   cm_net.got = 0;
-  cm_net_note(cm_net.fell + 1, 0);
+  cm_net_note(cm_net.fell + 1, 0, cm_hour() / 24);
+  if (!no_traces) aside(cm_trail_main, NULL, 64);
 }
-static int cm_net_wait(void) { return cm_net.on == 1 && !plain_way && frame_no - cm_net.at < 12 && !saver_idle(); } // (nothing's taken in before that's on the card: a few frames, once a session)
+static int cm_net_wait(void) { // (nothing's asked for nor taken in before that's on the card: a few frames, once a session)
+  const unsigned in_ = frame_no - cm_net.at;
+  return cm_net.on == 1 && ((in_ < 12 && !saver_idle()) || (in_ < 40 && !no_traces && !lv_trail_is));
+}
+static void cm_net_over(void) { cm_net.on = 2; cm_net_note(cm_net.fell, 0, cm_net.day); }
 static void cm_net_tick(void) { // (every frame, whatever's shown)
-  if (cm_net.on != 1 || (screen == S_COMICS && frame_no - cm_net.at < 900)) return;
-  cm_net.on = 2;
-  if (!plain_way) cm_net_note(0, 0);
+  plain_way = cm_net.fell > 0 && cm_on(0); // (Episodes and the rest keep theirs)
+  if (cm_net.on == 1 && (screen != S_COMICS || frame_no - cm_net.at >= 1800)) cm_net_over();
 }
+static void cm_net_away(void) { if (cm_net.on == 1) cm_net_over(); } // (the PS button: closed from there, it hasn't closed itself)
 static int cm_threads; // (1: the database's, and how many of the sites')
 static Threads cm_ani = {.what = cm_ani_main, .kb = 256, .many = 1}, cm_sites = {.what = cm_site_main, .kb = 256, .many = 2};
 static void cm_start(void) {
@@ -380,6 +419,7 @@ static void cm_put(CGot *g) {
   ep_stale = 1;
 }
 static void cm_ask_site(int code, CFeed *f) {
+  if (cm_least() > 1) { f->st = 3; f->at = frame_no; f->fails = 5; snprintf(cm_err, sizeof cm_err, "The sites aren't asked: see Settings, Closed by itself"); return; }
   if (cm_threads < 2 || !lock_now(&cgmx)) return;
   if (ncsjobs < COUNT(csjobs)) {
     SJob *j = &csjobs[ncsjobs++];
@@ -395,7 +435,7 @@ static void cm_ask_names(void);
 static unsigned cm_sec_at; static int cm_sec_was; // (the section that's open, since when)
 static void cm_want(int code, int grid) {
   if (code == SEC_FAVS) { cm_ask_names(); return; }
-  if (code == SEC_HOME || code == SEC_SRCS || code == SEC_FOUND || !flag_get(cm_kept)) return;
+  if (code == SEC_HOME || code == SEC_SRCS || code == SEC_FOUND || !flag_get(cm_kept) || cm_net_wait()) return;
   CFeed *f = cm_feed(code);
   if (f->st == 1 || (f->st == 3 && !cm_due(f->fails, f->at))) return;
   if (code >= SEC_SRC || code == SEC_FEAT) { if (f->st != 2 || f->old) cm_ask_site(code, f); return; }
@@ -653,6 +693,14 @@ static void cm_afresh(void) { // (thousands looked through: let go of, and begun
 static void cm_open_page(void) {
   cp = &cat_pages[1];
   es_look();
+  cm_net_read();
+  plain_way = cm_least() > 0;
+  if (cm_least() > 2) { // (whichever source is the main one, else the first there is)
+    const int src = nes ? es_msrc(es_ord[0]) : -1;
+    manga_open(src >= 0 ? src : MS_MANGADEX);
+    say("Comics closed the app three times: this is the source's own list. Settings, Closed by itself, has all of it again"); message_until = frame_no + 420;
+    return;
+  }
   if (cpool.n > 3000) cm_afresh();
   lv_net_warm();
   screen = S_COMICS;

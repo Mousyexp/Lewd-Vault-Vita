@@ -363,6 +363,7 @@ static int by_rank(const void *a, const void *b) { JAV_LAST(a, b); const LvCatSh
 static int by_day(const void *a, const void *b) {
   JAV_LAST(a, b);
   const LvCatShow *p = &cat_by[*(const int *)a], *q = &cat_by[*(const int *)b];
+  if (*(const int *)a >= cat_owns && (p->rank >= LV_JAV_LATE) != (q->rank >= LV_JAV_LATE)) return p->rank >= LV_JAV_LATE ? 1 : -1; // (come since the app was started: behind)
   const int x = p->days > 0 ? p->days : 30000, y = q->days > 0 ? q->days : 30000;
   return x != y ? (x > y) - (x < y) : p->year != q->year ? (p->year < q->year) - (p->year > q->year) : p->rank != q->rank ? (p->rank > q->rank) - (p->rank < q->rank) : *(const int *)a - *(const int *)b;
 }
