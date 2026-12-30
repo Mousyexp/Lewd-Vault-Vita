@@ -112,7 +112,8 @@ Commits since `main`, oldest first:
 38. **JAV full at once and in a steady order; titles there before the ring is; Comics watched over** (the owner, after 4e89d52). JAV comes with 569 films ready to show, its posters are fetched beforehand, and nothing changes its place while it's looked at. A card's
     logo or lettering is asked for as the button is pressed, and those right, left, below and above. **Comics still closes the app on the owner's Vita**, now after its title is there: with real answers, real covers and the strict test kit it doesn't here, nor
     with names found over HTTPS. So the app writes down what it's at, shows that in a window at its next start, and opens Comics with less each time; the owner thinks it's the custom titles (it was fine till those came),
-    so they're the last of four steps, a step more each time the tab's come back to: which one closes it says what it is. **Ask for that step and a photo of that window**, and look up its `app+...` in that build's `LewdVault-symbols`.
+    so they're the last of four steps, a step more each time the tab's come back to: which one closes it says what it is. The VPK handed over (30 Dec) is 142c87c, built with the workflow's own commands in Docker as GitHub gave no machine
+    (image `vitasdk/vitasdk@sha256:c09e4feba9e4`): build that commit with that image for its symbols. **Ask for that step and a photo of that window**, and look up its `app+...` in that build's `LewdVault-symbols`.
 
 ## To do, in this order
 
