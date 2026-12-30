@@ -541,8 +541,8 @@ twice. The items are ordinary vault items (the PC opens them too), just Vita-siz
 HTTPS is checked against Mozilla's roots (`cacert.pem`, from curl.se) and, for sites that don't send
 their whole chain, Mozilla's intermediates (`intermediates.pem`, from CCADB, as Firefox ships them):
 both made by `tools/make-certs.py` into `certs.bin`, each certificate's bytes and its subject's hash.
-A real Vita gives a process only so many locks, and OpenSSL takes one per certificate it holds, so
-the list is never loaded whole: each connection's store asks for an issuer by name and gets just that
+A real Vita gives a process only so many of the system's own locks, and OpenSSL takes one per certificate it holds (they cost the
+system nothing any more: "On a real Vita"), so the list is never loaded whole: each connection's store asks for an issuer by name and gets just that
 one, made then (`src/core/net.c`). The test kit's Diagnostics say how it went. The app has its
 own `inet_pton` (`src/core/net.c`): the Vita C library's answers -1 for a host name, which libcurl takes
 for "an IP address" and then sends no server name (SNI) in its TLS hello, which most sites refuse.
@@ -1081,6 +1081,12 @@ makes each at exactly the size it draws.
 - **Threads waiting for each other:** the app has its own condition variables (`core/cond.c`). VitaSDK's
   lose a wake-up now and then (a save hung until something else woke its thread), and wake every
   waiting thread 2,000 times a second, about ten of them all the while a video plays.
+- **Locks:** the app has its own mutexes and read-write locks too (`core/locks.c`), for all its libraries as well. VitaSDK's take a
+  semaphore of the system's each, a read-write lock three, and OpenSSL has dozens of those for every connection it holds open. A
+  process gets only so many (Vita3K gives any number), and with none left VitaSDK's lock says nothing and lets two threads in at
+  once: that closed the app as Comics connected to its twenty sites. The app's are a number in memory; a mutex takes a
+  semaphore only once a thread has had to wait at it, and does without if there's none. The test kit counts the system's objects
+  (`core/objects.c`, "objects:" in its log), and gives out no more than the number in `ux0:data/LWDV00001/objects.txt`.
 - **Threads, and which goes first:** every thread is made through `core/threads.c`, the libraries' own
   too. The app's jobs run on the second and third cores, after everything else; FFmpeg's decoders on all
   three, after the drawing; a video's sound first of all, then its pictures. VitaSDK's pthreads start each
@@ -1171,6 +1177,10 @@ makes each at exactly the size it draws.
 
 ## When it crashes
 
+At its next start the app reads what the Vita wrote down of it and says so once; Settings, App data, **Closed by itself** then has the
+line: which thread, why, and where in the code (`app+1A2B3C`, counted from the start of the program: `src/core/dump.c`,
+`src/app/closed.c`). With the ELF of the same build (`LewdVault-symbols`): `arm-vita-eabi-addr2line -f -e LewdVault 0x81000000+...`.
+
 The Vita writes a dump to `ux0:data/psp2core-*.psp2dmp`. The address it crashed at (its PC, shown by
 the system's crash dialog or a dump parser such as vita-parse-core) turns into a line of the source
 with the build's ELF, from the same build as the VPK:
@@ -1256,6 +1266,9 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `core/shelf.c` | The Library's kept cards, many in a file, read a screenful at a time |
 | `core/card.c` | The memory card gone easy on: the copies kept on it, their upkeep, files' sizes |
 | `core/cond.c`, `core/threads.c`, `core/threads.h` | Condition variables, in place of the pthread library's; where each thread runs, and which goes first; flags between threads |
+| `core/locks.c` | Mutexes and read-write locks that take none of the system's few semaphores, in place of the pthread library's |
+| `core/dump.c`, `app/closed.c` | What the Vita writes down when the app closes by itself, read at the next start: one line in Settings |
+| `core/objects.c` | The test kit's: the system's objects counted, and no more given out than a real Vita has |
 | `core/files.c` | The C library's list of open files, locked: without it two threads opening files at the same moment could get the same one |
 | `core/drive.c`, `core/drive_files.c`, `core/drive_sync.c`, `core/md5.c` | Google Drive: the sign-in; its files and folders, transfers checked and gone on with; the sync |
 | `core/fold.c`, `core/lists.c`, `core/lists_card.c`, `core/smap.h` | Two devices' lists made one, against what both had last; that with a Drive that others write to as well; its outcome put on the card in steps, whatever happens |
@@ -1326,6 +1339,8 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `tests/mediainfo_test.c` | Videos' lengths and sizes from their headers |
 | `tests/motion_test.c` | The curves and springs: the same path however many frames are drawn |
 | `tests/cond_test.c` | The condition variables, with threads held up where it hurts: no wake-up lost |
+| `tests/locks_test.c` | The locks, with the system's semaphores and with none left: never two threads in at once, nobody left waiting |
+| `tests/dump_test.c` | The Vita's report of an app that closed: a made-up one, another app's, damaged ones |
 | `tests/files_test.c` | The list of open files: no file to two threads at once |
 | `tests/card_test.c` | The memory card's upkeep, on a made-up card that counts what it's asked to do |
 | `tests/shelf_test.c`, `tests/ahead_test.c` | The shelf (several threads at it, memory and card failing, damaged files, a key); the cards decoded ahead: the nearest first, within their memory, each handed over once and none past the end of their list, and vaults opened and closed meanwhile |

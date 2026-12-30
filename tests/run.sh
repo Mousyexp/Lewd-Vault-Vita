@@ -100,6 +100,10 @@ else
 fi
 # (the threads' waiting for each other)
 build cond -std=gnu11 -I"$sdk" -lpthread && "$out-cond"
+# (and their locks, with the system's semaphores used up as well)
+build locks -std=gnu11 -I"$sdk" -lpthread && "$out-locks"
+# (what the Vita writes down of an app that closed by itself, read at the next start)
+if has zlib.h; then build dump -std=gnu11 -lz && "$out-dump"; else echo "dump: skipped (no zlib headers here)"; fi
 # (whose turn it is on the cores: no job holds a frame up for long)
 build threads -std=gnu11 -I"$sdk" -lpthread && "$out-threads"
 # (the list of open files: no file to two threads at once, on a list as unlocked as the C library's)

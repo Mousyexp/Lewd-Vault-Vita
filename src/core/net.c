@@ -1193,8 +1193,10 @@ int lv_many_room(const LvMany *m) {
   int most = !m->apart && m->few > sceKernelGetProcessTimeWide() ? 1 : m->most;
   // (the first one to a place it isn't connected to goes ahead by itself until it's through: the others
   //  say a short hello then, and meanwhile the Vita has one to work out, not three)
+  // (but no longer than 1.2 seconds: a site that's slow to answer the door doesn't hold up what's for others)
   int going = !m->run || m->apart;
-  for (int k = 0; k < AT_ONCE; k++) if (m->q[k].on) going |= m->q[k].on != 1 || m->q[k].a.done || (m->q[k].a.idle && !m->q[k].a.fresh) || ask_through(&m->q[k].a);
+  const uint64_t late = sceKernelGetProcessTimeWide() - 1200000;
+  for (int k = 0; k < AT_ONCE; k++) if (m->q[k].on) going |= m->q[k].on != 1 || m->q[k].a.done || (m->q[k].a.idle && !m->q[k].a.fresh) || m->q[k].a.begun < late || ask_through(&m->q[k].a);
   if (!going) return 0;
   return most > m->run ? most - m->run : 0;
 }
@@ -1233,6 +1235,7 @@ static int many_put(LvMany *m, const char *url, const char *referer, const LvReq
   }
   return 0;
 }
+size_t lv_many_had(const LvMany *m, const void *tag) { for (int k = 0; m && k < AT_ONCE; k++) if (m->q[k].on && m->q[k].tag == tag) return m->q[k].s.n; return 0; }
 int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag) { return many_put(m, url, referer, rq, path, &(Sink){.max = max, .cancel = cancel}, tag); }
 int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag) { return lv_many_req(m, url, referer, NULL, NULL, max, cancel, tag); }
 int lv_many_flow(LvMany *m, const char *url, const char *referer, int64_t from, int64_t to, const LvFlow *f, volatile int *cancel, void *tag) {

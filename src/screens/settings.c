@@ -304,7 +304,7 @@ static void draw_settings(void) {
   if (cfg.sounds) snprintf(v4, sizeof v4, "%d%%", cfg.sounds); else snprintf(v4, sizeof v4, "Off");
   char vd[96] = "Off";
   if (pin.decoy_hash[0] && !decoy_session) { const char *nm = strrchr(pin.decoy_vault, '/'); snprintf(vd, sizeof vd, "→ %s", pin.decoy_vault[0] ? (nm ? nm + 1 : pin.decoy_vault) : "the vault list"); }
-  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_SUBS, ST_DEBRID, ST_TMDB, ST_N };
+  enum { ST_SEARCH, ST_VOL, ST_SOUNDS, ST_DBL, ST_GLOW, ST_DRIVE, ST_WIFI, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK, ST_STATS, ST_CLEAN, ST_HEALTH, ST_THEME, ST_BGS, ST_SNDPACK, ST_CONV, ST_VAULT, ST_CACHE, ST_COMICS, ST_VIEW, ST_TEXT, ST_ACCPIC, ST_DUPES, ST_REAR, ST_ORIENT, ST_DECOR, ST_OTAGS, ST_STORAGE, ST_SAVEQ, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET, ST_DATEDIV, ST_VPLAYER, ST_ECO, ST_EVEN, ST_LOOPS, ST_SHOWS, ST_SUBS, ST_DEBRID, ST_TMDB, ST_CLOSED, ST_N };
   struct { const char *name, *value, *hint; } rows[ST_N] = {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "↔ to change; past 100% it's made louder than the video itself"},
@@ -351,6 +351,7 @@ static void draw_settings(void) {
     {"Subtitles", cfg.nosubs ? "Off" : "On", "An episode's own, where its source has them in a file: HStream, Hentaverse (while it plays: CC over the bar)"},
     {"Debrid", debrid_row(), "Torrents through your own account: the service, its key, quality, size, language and more"},
     {"TMDB key", tmdb_row(), "Shows' real logos from The Movie Database, with your own free key"},
+    {"Closed by itself", flag_get(closed_st) && closed_line[0] ? closed_when : "Not noted", flag_get(closed_st) && closed_line[0] ? closed_line : "Should the app ever close by itself, where it happened is said here: that helps to put it right"},
   };
   PN("settings: what's set");
   // (which rows have been changed from how the app starts: their value in the accent, a touch bolder;
@@ -373,7 +374,7 @@ static void draw_settings(void) {
     -3, ST_PIN, ST_DECOY, ST_COVER, ST_TLOCK,
     -4, ST_DEBRID, ST_TMDB, ST_SHOWS, ST_DRIVE, ST_WIFI, ST_CONV,
     -5, ST_SEARCH, ST_DATEDIV, ST_OTAGS, ST_SAVEQ, ST_STORAGE, ST_STATS, ST_CLEAN, ST_DUPES, ST_HEALTH, ST_VAULT, ST_CACHE,
-    -7, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET,
+    -7, ST_CLOSED, ST_DELPICS, ST_DELVIDS, ST_DELCOMICS, ST_DELALL, ST_RESET,
   };
   static int set_init;
   if (!set_init) { set_init = 1; set_sel = ST_ECO; } // (the first row shown)
@@ -541,7 +542,7 @@ static void draw_settings(void) {
         [ST_COMICS] = "book", [ST_VIEW] = "vf_fit", [ST_TEXT] = "textsize", [ST_ACCPIC] = "drop", [ST_DUPES] = "stack",
         [ST_REAR] = "touchpad", [ST_ORIENT] = "rotate", [ST_DECOR] = "star", [ST_OTAGS] = "tag", [ST_STORAGE] = "sdcard",
         [ST_SAVEQ] = "save", [ST_DELPICS] = "image", [ST_DELVIDS] = "film", [ST_DELCOMICS] = "book", [ST_DELALL] = "trash",
-        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize", [ST_DEBRID] = "key", [ST_TMDB] = "star",
+        [ST_RESET] = "refresh", [ST_DATEDIV] = "calendar", [ST_VPLAYER] = "clip", [ST_ECO] = "eco", [ST_EVEN] = "film", [ST_LOOPS] = "clip", [ST_SHOWS] = "film", [ST_SUBS] = "textsize", [ST_DEBRID] = "key", [ST_TMDB] = "star", [ST_CLOSED] = "pulse",
       };
       // (each has two tones of its own, light above, deep below, as if lit from over it: on, its solid shape in them on a
       //  small tile of its deep one, its lines deeper still; off, its lines alone, grey with a breath of the light one)

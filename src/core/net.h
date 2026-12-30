@@ -93,6 +93,7 @@ typedef struct {
   int big;              // (more than it may be: no less the next time)
 } LvGot;
 LvMany *lv_many_new(int most); // (four at most)
+size_t lv_many_had(const LvMany *m, const void *tag); // (how much of that one has come so far, kept in memory)
 void lv_many_free(LvMany *m);  // (what's under way is let go of)
 void lv_many_set_later(LvMany *m, int on);
 void lv_many_set_apart(LvMany *m, int on); // (each of them to another site: none waits for the first to be connected, nor for what another site said)

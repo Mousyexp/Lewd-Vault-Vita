@@ -231,7 +231,8 @@ static void *cm_site_main(void *arg) {
 // for a quarter of a minute or been left. Two in a row that weren't taken back: it's opened the plain way (plain_way), without what had
 // come in with that: no banner, no logos, no large textures kept from page to page, nothing read of the last time's rows. A week
 // later it's opened whole again, once.
-#define CM_NET 1 // (one more when what closed it is put right: those written down till then don't count any more)
+// (2: it was the system's semaphores, used up by the locks of twenty sites' connections: core/locks.c)
+#define CM_NET 2 // (one more when what closed it is put right: those written down till then don't count any more)
 static struct { int read, on, fell, got; unsigned at; } cm_net; // (fell: how many before this one; on: 1, this one's being looked at, 2, it's over; got: how far it, or the last that fell, came)
 static void cm_net_note(int fell, int got) {
   if (no_traces) return;

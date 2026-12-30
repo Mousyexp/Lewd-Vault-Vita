@@ -50,6 +50,7 @@
 #include FT_FREETYPE_H
 #include FT_MODULE_H
 
+#include "core/dump.h"
 #include "media/image.h"
 #include "media/mark.h"
 #include "media/letter.h"
@@ -118,6 +119,7 @@
 #include "app/flight.c"
 #include "app/writer.c"
 #include "app/kept.c"
+#include "app/closed.c"
 #include "app/undo.c"
 #include "app/achievements.c"
 #include "app/thumb_cache.c"
@@ -210,6 +212,7 @@ static void going_mark(float cx, float cy, unsigned over) {
 static void message_draw(void) {
   static Spring up_sp; static unsigned was_at;
   going_look();
+  closed_look();
   const int on = frame_no + 8 < message_until && screen != S_COVER && screen != S_CALC;
   if (screen == S_COVER || screen == S_CALC || undo_t > 0.01f) up_sp = (Spring){0}; // (a delete's pill, in the same place: only that)
   const float up = undo_t > 0.01f ? 0 : spring(&up_sp, on, on ? 0.27f : 0.3f, on ? 0.7f : 1, 0.004f);
@@ -334,6 +337,7 @@ int main(void) {
   drive_before = saver_through;
   kept_start();
   closer_start();
+  closed_start();
   fz_start();
   // (no network at start: libcurl and OpenSSL are started by the first thread that fetches, when the
   //  Browser, Drive or the rest is first used; a Library-only session never starts them)

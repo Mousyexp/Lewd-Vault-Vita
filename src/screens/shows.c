@@ -399,6 +399,7 @@ static int cat_day;
 static pthread_mutex_t catmx = PTHREAD_MUTEX_INITIALIZER; // (held while one's made: by the shows' thread, or the JAV ones')
 static char *cat_raw; // (hentaidb's, as lv_hdb_pack made it: what the JAV ones are added to)
 static char *jav_joined(const char *pack); // (jav.c: with them; NULL: there are none)
+static void jav_load(void);                // (and what's kept of them)
 static void cat_put(void) { // (what's known, for the page to take. Of JAV alone only when there's no catalogue to be had)
   if (!cat_raw && !cat_state) return;
   pthread_mutex_lock(&catmx);
@@ -442,7 +443,8 @@ static void cat_look(LvHttp *h) {
     char *t = file_text(DATA "/shows_db.tsv");
     int day = 0, form = 0;
     char *e = t ? strchr(t, '\n') : NULL;
-    if (e && sscanf(t, "%d %d", &day, &form) == 2 && form == CAT_FORM) { memmove(t, e + 1, strlen(e + 1) + 1); if (cat_give(t)) cat_day = day; } // (another form: an older app's)
+    // (an older app's is on the page at once too, till the new one's here: it only lacks how long the episodes are)
+    if (e && sscanf(t, "%d %d", &day, &form) == 2 && (form == CAT_FORM || form == 3)) { memmove(t, e + 1, strlen(e + 1) + 1); if (cat_give(t)) cat_day = form == CAT_FORM ? day : 0; }
     else free(t);
   }
   read = 1;
@@ -483,6 +485,7 @@ static void *shows_main(void *arg) {
   (void)arg;
   pin_to_core(2);
   shows_load();
+  if (cfg.jav) jav_load();
   LvHttp *h = lv_http_new();
   if (h) { cat_due = 0; cat_look(h); }
   static const char *const HEAD[] = {"Content-Type: application/json", "Accept: application/json", NULL};
