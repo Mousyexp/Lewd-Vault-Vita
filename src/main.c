@@ -134,6 +134,7 @@
 #include "app/tabbar.c"
 #include "app/widgets.c"
 #include "app/spark.c"
+#include "app/milk.c"
 #include "app/hold.c"
 #include "app/decor.c"
 #include "screens/library_tools.c"
@@ -788,11 +789,10 @@ int main(void) {
     cel_draw();
     message_draw();
     ev_watch();
-    if (beat_at && run(beat_at, 64) < 1) { // (a heart given: the screen beats pink twice, lub-dub)
-      const float u = run(beat_at, 64), b = fmaxf(cv_bump(cv_part(u, 0, 0.2f)), 0.8f * cv_bump(cv_part(u, 0.27f, 0.5f))) * (1 - u * 0.5f);
+    if (beat_at && run(beat_at, 64) < 1) { // (milked: the screen flushes pink as it runs over)
+      const float u = run(beat_at, 64), b = cv_bump(cv_part(u, 0.12f, 0.75f));
       SOFT(1);
-      vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(95 * b)));
-      heart(W / 2, H / 2, 40 + 30 * b, RGBA(255, 120, 170, (int)(170 * b)));
+      vita2d_draw_rectangle(0, 0, W, H, RGBA(255, 70, 140, (int)(58 * b)));
     } else beat_at = 0;
     rear_sign_draw();
     ev_sign_draw();

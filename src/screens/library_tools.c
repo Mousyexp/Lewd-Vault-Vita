@@ -233,7 +233,7 @@ static int lib_pass(int i) {
   }
   return !lsearch.n || found_of(i);
 }
-static long long smart_since; // (hearted this month, new this week: since then)
+static long long smart_since; // (milked this month, new this week: since then)
 static long long days_ago(int days) { // (yyyymmddhhmmss of that many days ago, as hot.added has it)
   time_t t = time(NULL) - (time_t)days * 86400;
   struct tm g;
@@ -579,30 +579,44 @@ static int draw_modes(int x, int y) {
   rrect(x, y, tot + 8, LB_H, LB_H / 2.0f, SURF2);
   x += 4;
   const int down = in.touching && !in.moved && in.down_y >= y && in.down_y < y + LB_H && in.down_x >= x && in.down_x < x + tot ? (in.down_x - x) / MODE_SEG : -1;
-  { // (the glass under the chosen mode slides over to a new one)
-    // (on two springs, the edge in front quicker: it stretches on the way, as much lower as it's longer, and draws itself
-    //  in again a little too far, as jelly does)
-    static Spring edge[2]; static int was = -1;
-    const float tx = x + to * MODE_SEG;
-    if (was < 0) { edge[0].x = tx; edge[1].x = tx + MODE_SEG; }
-    was = cfg.lmode;
-    const int right = tx + MODE_SEG > edge[1].x;
-    const float l = spring(&edge[0], tx, right ? 0.27f : 0.46f, 0.72f, 0.1f), r = spring(&edge[1], tx + MODE_SEG, right ? 0.46f : 0.27f, 0.72f, 0.1f);
-    SOFT(l != tx || r != tx + MODE_SEG);
-    const float w = fmaxf(20, r - l), h = fminf(LB_H - 3, (LB_H - 8) / (1 + 0.42f * (w / MODE_SEG - 1)));
-    const float press = sink(key_of(15, 90, 1), down == to);
-    GROUP(0, 0, press, l + w / 2, cy, 1);
-    glass(l, cy - h / 2, w, h, 0);
+  // (the lens over the chosen one: larger than its place, over the switch's own edge. Gone to another it's a drop: its front edge is off at
+  //  once and its back one after it, it's drawn out thin, a bead of it stays behind on a neck that thins and is drawn in; there it runs
+  //  together, too far, and wobbles. What it passes over is larger through it)
+  enum { OVER = 6, TALL = LB_H + 6 };
+  static Spring edge[2], high; static int was = -1; static float bead = 1, bead_x;
+  const float tx = x + to * MODE_SEG - OVER, tr = tx + MODE_SEG + 2 * OVER;
+  if (was < 0) { edge[0] = (Spring){tx, 0}; edge[1] = (Spring){tr, 0}; high = (Spring){TALL, 0}; }
+  else if (was != cfg.lmode) { bead = 0; bead_x = (edge[0].x + edge[1].x) / 2; }
+  was = cfg.lmode;
+  const int right = tr > edge[1].x;
+  const float l = spring(&edge[0], tx, right ? 0.24f : 0.44f, 0.58f, 0.1f), r = spring(&edge[1], tr, right ? 0.44f : 0.24f, 0.58f, 0.1f);
+  const float w = fmaxf(30, r - l), wide = w / (tr - tx), mid = l + w / 2;
+  spring(&high, TALL / (1 + 0.5f * (wide - 1)), 0.5f, 0.4f, 0.1f); // (as much lower as it's longer; and that swings too)
+  const float h = fminf(TALL + 7, fmaxf(24, high.x));
+  {
+    SOFT(l != tx || r != tr || h != TALL || bead < 1);
+    const unsigned body = with_alpha(mix_col(SURF2, ACC, 0.32f), 235);
+    glide(&bead, 1, 0.13f, 0.01f);
+    if (bead < 1) {
+      const float bx = cv_mix(bead_x, mid, cv_in2(bead)), br = 15 * (1 - bead * bead), nh = 20 * (1 - cv_part(bead, 0, 0.6f)), bl = fminf(bx, mid), bw = fabsf(mid - bx);
+      if (nh > 1 && bw > 1) rrect_round(bl, cy - nh / 2, bw, nh, nh / 2, body); // (the neck between them)
+      if (br > 1) circle(bx, cy, br, body);
+    }
+    GROUP(0, 0, sink(key_of(15, 90, 1), down == to), mid, cy, 1);
+    glow_box(l, cy - h / 2 + 2, w, h, fminf(h, w) * 0.42f, 9, RGBA(0, 0, 0, 80));
+    glass_ex(l, cy - h / 2, w, h, 0, fminf(h, w) * 0.42f);
+    glow(mid, cy + h * 0.32f, w * 0.42f, with_alpha(ACC, 46)); // (the light that gathers at its foot)
   }
-  pop_ring_at(mode_said_at, x + (to + 0.5f) * MODE_SEG, cy, 15, ACC);
+  pop_ring_at(mode_said_at, x + (to + 0.5f) * MODE_SEG, cy, 21, ACC);
   for (int p = 0; p < LMODE_N; p++) {
     const int k = MODE_ORDER[p], on = k == cfg.lmode, far_ = p - to;
-    const float lit = follow(key_of(14, p, y), on), cx = x + p * MODE_SEG + MODE_SEG / 2.0f, held = on_off(key_of(15, 40 + p, y), down == p && !on);
+    const float cx = x + p * MODE_SEG + MODE_SEG / 2.0f, held = on_off(key_of(15, 40 + p, y), down == p && !on);
+    const float lit = cv_01((fminf(r, cx + 16) - fmaxf(l, cx - 16)) / 32); // (how much of it is under the lens)
     if (held > 0) rrect(cx - MODE_SEG / 2.0f + 2, y + 5, MODE_SEG - 4, LB_H - 10, 15, with_alpha(TEXT, (int)(22 * held)));
     // (the chosen one pops; the others make room for it, one after another, and come back)
-    const float shove = far_ && mode_said_at ? 4.5f * cv_bump(run(mode_said_at + 3 * (unsigned)abs(far_), 18)) * (far_ > 0 ? 1.0f : -1) / abs(far_) : 0;
+    const float shove = far_ && mode_said_at ? 5.5f * cv_bump(run(mode_said_at + 3 * (unsigned)abs(far_), 20)) * (far_ > 0 ? 1.0f : -1) / abs(far_) : 0;
     const float sc = (on ? pop_sc_at(mode_said_at) : 1) * sink(key_of(15, p, y), down == p);
-    icon_sc(LMODE_ICONS[k], cx + shove, cy, (1.2f + 0.14f * lit) * sc, mix_col(DIM, TEXT, lit));
+    icon_sc(LMODE_ICONS[k], cx + shove, cy, (1.2f + 0.24f * lit) * sc, mix_col(DIM, TEXT, lit));
     if (hit(x + p * MODE_SEG, y, MODE_SEG, LB_H)) set_mode(k);
   }
   return x + tot + 4 - x0;
@@ -696,7 +710,7 @@ static int lsheet, lsheet_sel, quick_item = -1, delete_armed;
 static unsigned delete_armed_at;
 static int shown_custom; // (the list is a chosen few, for a slideshow: refiltered once it's done)
 // Smart collections: lists that keep themselves up to date, first in the categories' list
-static const char *const SMART[] = {"Unseen", "Hearted this month", "Most viewed", "Short clips", "New this week"};
+static const char *const SMART[] = {"Unseen", "Milked this month", "Most viewed", "Short clips", "New this week"};
 #define NSMART 5
 static int smart_is(int i, int which, long long since) { // (which: 1.., as smart)
   const LvHot *h = &vault.hot[i];
@@ -763,7 +777,7 @@ static const char *cat_count_says(int n, char *o, size_t cap) {
 static void cat_tick(float x, float y, float e) { GROUP(0, 0, cv_back(e), x, y, cv_01(e * 2)); circle(x, y, 10, ACC); icon_sc("check", x, y, 0.62f, TEXT); }
 static int size_for(const char *s, int size, int least, int max_w) { while (size > least && text_w(size, s) > max_w) size--; return size; } // (a name that's a little too long: a little smaller, rather than cut)
 static void draw_cats_sheet(void) {
-  static const char *const TOP_ICON[1 + NSMART] = {"all", "eye_off", "heart_fill", "flame", "clip", "newest"};
+  static const char *const TOP_ICON[1 + NSMART] = {"all", "eye_off", "milked", "flame", "clip", "newest"};
   static const unsigned TOP_COL[1 + NSMART] = {0, RGBA(124, 132, 248, 255), RGBA(240, 88, 140, 255), RGBA(246, 146, 60, 255), RGBA(62, 188, 200, 255), RGBA(88, 196, 116, 255)};
   if (cs_at != vault.n || cs_reads != vault_reads) cats_list();
   const int tops = cats_tops(), n = tops + cs_n, rows = (cs_n + 2) / 3, y0 = TOP_FULL + 2, x0 = (W - CS_W) / 2, list = CS_PAD + CS_TOP + 12;
@@ -902,7 +916,7 @@ static void strip_frame(int x, int y, int w, int h) {
   rrect_round(x, y, w, h, 34, SURF);
 }
 static void draw_sort_sheet(void) {
-  static const char *const SORT_ICONS[NSORTS] = {"newest", "oldest", "eye", "star", "heart", "shuffle", "sparkle", "eye_off", "history", "hourglass", "stack"}; // (one per order: a missing one was a crash)
+  static const char *const SORT_ICONS[NSORTS] = {"newest", "oldest", "eye", "star", "milked", "shuffle", "sparkle", "eye_off", "history", "hourglass", "stack"}; // (one per order: a missing one was a crash)
   static const unsigned SORT_COL[NSORTS] = {RGBA(240, 84, 84, 255), RGBA(150, 96, 240, 255), RGBA(80, 196, 110, 255), RGBA(244, 170, 60, 255), RGBA(240, 100, 170, 255),
                                             RGBA(70, 150, 232, 255), RGBA(60, 196, 196, 255), RGBA(150, 150, 160, 255), RGBA(206, 150, 96, 255), RGBA(120, 128, 240, 255), RGBA(232, 120, 90, 255)};
   const int cols = 2, cw = 116, ch = 82, pad = 12, rows = (NSORTS + cols - 1) / cols;
@@ -1576,7 +1590,7 @@ static void draw_batch_sheet(void) {
       case B_LEVEL: snprintf(v, sizeof v, "‹ %d ›  ✕ set", level_v); sheet_row(k, x, ry, w, rh, "NSFW level", v); break;
       case B_CAT: snprintf(v, sizeof v, "‹ %s ›  ✕ move", vault.ncats ? vault.cats[cat_v % vault.ncats] : "-"); sheet_row(k, x, ry, w, rh, "Category", v); break;
       case B_TAG: sheet_row(k, x, ry, w, rh, "Add a tag…", ""); break;
-      case B_HEART: sheet_row(k, x, ry, w, rh, "Give them a heart", ""); break;
+      case B_HEART: sheet_row(k, x, ry, w, rh, "Mark them as milked", ""); break;
       case B_COLL: sheet_row(k, x, ry, w, rh, "Put them in a collection…", ""); break;
       case B_SHOW: sheet_row(k, x, ry, w, rh, "A slideshow of them", ""); break;
       case B_SEND: sheet_row(k, x, ry, w, rh, "Send them to another Vita\u2026", ""); break;
@@ -1604,8 +1618,8 @@ static void draw_batch_sheet(void) {
       int n = 0;
       for (int i = 0; i < vault.n; i++) if (picked && picked[i]) { lv_liked(&vault, &vault.items[i], now); n++; }
       views_save_async();
-      sfx(SFX_DONE);
-      char m[48]; snprintf(m, sizeof m, "%d hearts given", n); say(m);
+      sfx_milk();
+      char m[48]; snprintf(m, sizeof m, "%d milked", n); say(m);
     }
     else if (lsheet_sel == B_SEND) { if (npicked) { lsheet = LS_NONE; nr_open(0); in.pressed = 0; return; } else sfx_nope(); }
     else if (lsheet_sel == B_ALL) {

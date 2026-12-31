@@ -105,7 +105,7 @@ static int slide_hints(Hint *h) {
   const int lv = ss.on && ss.nst > 0, more = level_next() > 0;
   int n = 0;
   h[n++] = (Hint){PB_CROSS, slide_stop ? "Go on" : "Pause", {0}};
-  h[n++] = (Hint){PB_SQUARE, "Heart", {0}};
+  h[n++] = (Hint){PB_SQUARE, "Milked", {0}};
   if (!lv) h[n++] = (Hint){PB_TRI, "Details", {0}};
   else if (more) h[n++] = (Hint){PB_TRI, "Hold: next level", {0}};
   h[n++] = (Hint){PB_CIRCLE, "Leave", {0}};

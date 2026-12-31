@@ -198,7 +198,7 @@ static int cl_pill(int b, float x, float w, const char *pad, const char *ic, con
   const float x0 = x + (w - lw - iw - pw - 10) / 2;
   const unsigned fg = mix_col(b < CL_UNDO ? mix_col(c, TEXT, 0.35f) : TEXT, TEXT, near_);
   text((int)x0, (int)y + 30, TEXT, 17, pad);
-  if (ic) { if (b == CL_HEART) heart(x0 + pw + 20, y + h / 2, 9, fg); else icon_sc(ic, x0 + pw + 20, y + h / 2, 0.85f, fg); }
+  if (ic) icon_sc(ic, x0 + pw + 20, y + h / 2, b == CL_HEART ? 1.05f : 0.85f, fg);
   text((int)(x0 + pw + 10 + iw), (int)y + 30, fg, 17, label);
   return hit((int)x, (int)y - 6, (int)w, (int)h + 14);
 }
@@ -333,8 +333,8 @@ static void draw_clean(void) {
         SOFT(1);
         GROUP(0, 0, 0.6f + 0.4f * cv_back(m), cx, cy, m);
         circle(cx, cy, 52, RGBA(0, 0, 0, 90)); circle(cx, cy, 48, with_alpha(c, 240));
-        if (l > 0) icon_sc("trash", cx, cy, 1.7f, TEXT); else if (r > 0) icon_sc("check", cx, cy, 1.7f, TEXT); else heart(cx, cy, 19, TEXT);
-        text_center((int)cx, (int)cy + 82, TEXT, 20, l > 0 ? "Let go" : r > 0 ? "Keep" : "Heart");
+        if (l > 0) icon_sc("trash", cx, cy, 1.7f, TEXT); else if (r > 0) icon_sc("check", cx, cy, 1.7f, TEXT); else icon_sc("milked", cx + 2, cy, 2, TEXT);
+        text_center((int)cx, (int)cy + 82, TEXT, 20, l > 0 ? "Let go" : r > 0 ? "Keep" : "Milked");
       }
     }
     // --- the head: how far, what it is, how many went which way ---
@@ -355,7 +355,7 @@ static void draw_clean(void) {
     text_fit(24 + nw, 42, DIM, 15, m, (int)xr - 24 - nw - 8);
     // --- the foot: for a tap instead of a swipe, each growing as the card goes its way ---
     if (cl_pill(CL_LET, 236, 156, "\u21e6", "trash", "Let go", bad, l)) decided = 1;
-    if (cl_pill(CL_HEART, 406, 148, "\u21e7", "heart", "Heart", ACC, h)) decided = 2;
+    if (cl_pill(CL_HEART, 406, 148, "\u21e7", "milked", "Milked", ACC, h)) decided = 2;
     if (cl_pill(CL_KEEP, 568, 156, "\u21e8", "check", "Keep", good, r)) decided = 0;
     { GROUP(0, 0, 1, 0, 0, 0.35f + 0.65f * on_off(key_of(47, 4, 7), cl_nhist > 0)); undo = cl_pill(CL_UNDO, 24, 122, "\u25b3", NULL, "Undo", TEXT, 0) && cl_nhist; }
     back = cl_pill(CL_DONE, W - 24 - 122, 122, "\u25cb", NULL, "Finish", TEXT, 0);

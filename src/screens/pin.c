@@ -594,7 +594,7 @@ static void draw_stats(void) {
   // the totals, small, across the top
   {
     char v[4][48];
-    const char *nm[4] = {"items", "times opened", "hearts", "spent looking"};
+    const char *nm[4] = {"items", "times opened", "times milked", "spent looking"};
     unsigned at[4];
     double up[4];
     for (int k = 0; k < 4; k++) { at[k] = st_at(k, 138 + k * 228, 91); up[k] = st_grow(at[k] + 5, 72); }

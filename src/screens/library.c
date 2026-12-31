@@ -45,7 +45,7 @@ static float frow_cw(int k) { return k < 0 ? (FROW_BIG ? 107 : 84) : frow_is_vid
 // (and in Episodes and Comics, after the vault's own, those being watched or read in the Browser: carry_on.c)
 static int away_list(int comic, int *out, int max), away_flies(int comic, int k), away_state(int comic, int k);
 static void away_words(int comic, int k, char *name, size_t nc, char *at, size_t ac, float *far_), away_open(int comic, int k), away_ask(void);
-static vita2d_texture *away_tex(int comic, int k, float *in_);
+static vita2d_texture *away_tex(int comic, int k, float *in_, vita2d_texture **under);
 static unsigned away_ver(void); // (another whenever a place in any of them is)
 static unsigned away_seen;
 static double resume_at(const LvItem *it); // (slideshow.c)
@@ -266,11 +266,13 @@ static int lhero_input(void) {
 // One of the row's, w x h at x, y (t: its picture, if it's here; on: chosen): a book's cover, with its spine and the pages
 // read along its foot; or a video's, a play button in round glass on it, how far it got along its foot, its show and its
 // episode under it
-static void lhero_card(int k, float x, float y, float w, float h, vita2d_texture *t, int on) {
+static void lhero_card(int k, float x, float y, float w, float h, vita2d_texture *t, float in_, vita2d_texture *under, int on) { // (in_: how far that has come up, over the one there before it)
   const int i = lhero[k], book = lhero_kind[k] >= LH_BOOK, away_ = LH_AWAY(k);
   if (book) rrect_round(x + 2, y + 4, w, h, LHERO_R, RGBA(0, 0, 0, 90));
-  if (t) draw_cover_round(t, x, y, w, h, LHERO_R, RGBA(255, 255, 255, 255));
-  else if ((away_ ? away_state(book, i) : tstate[i]) == 3) blank_card(x, y, w, h, LHERO_R, away_ ? NULL : "No picture");
+  if (t) {
+    if (under) draw_cover_round(under, x, y, w, h, LHERO_R, RGBA(255, 255, 255, 255)); else if (in_ < 1) skeleton(x, y, w, h, LHERO_R);
+    draw_cover_round(t, x, y, w, h, LHERO_R, RGBA(255, 255, 255, (int)(255 * in_ + 0.5f)));
+  } else if ((away_ ? away_state(book, i) : tstate[i]) == 3) blank_card(x, y, w, h, LHERO_R, away_ ? NULL : "No picture");
   else skeleton(x, y, w, h, LHERO_R);
   if (away_) { // (it isn't in the vault: a save's icon, struck through)
     SOFT(0);
@@ -324,8 +326,8 @@ static int lhero_draw(float y, int *want, int nwant_max) {
       const int rd = lhero_kind[k] == LH_READ;
       if (away_flies(rd, i) && fly_card(&wfly, wfly.id, x, cy, w, h)) continue;
       float in_ = 1;
-      vita2d_texture *t = away_tex(rd, i, &in_);
-      lhero_card(k, x, cy, w, h, t, lhero_on && k == lhero_sel);
+      vita2d_texture *was = NULL, *t = away_tex(rd, i, &in_, &was);
+      lhero_card(k, x, cy, w, h, t, in_, was, lhero_on && k == lhero_sel);
       if (lhero_on && k == lhero_sel) { ring_x = x; ring_w = w; }
       if (lsheet == LS_NONE && hit((int)x, (int)cy, (int)w, (int)(y + LHERO_H - 4 - cy)) && in.tap_y > TOP && in.tap_y < H - BAR) { in.tap = 0; away_open(rd, i); return -1; }
       continue;
@@ -334,7 +336,7 @@ static int lhero_draw(float y, int *want, int nwant_max) {
     lhero_at[k] = on_screen(x, cy, w, h);
     const int away = fly_card(&lfly, item_key(i) + 1, x, cy, w, h); // (its picture's in the full view)
     thumb_ask_in(i, w, h, want, &nw, nwant_max, 1); // (one decoded ahead is there at once)
-    if (!away) lhero_card(k, x, cy, w, h, thumb_of(i), lhero_on && k == lhero_sel);
+    if (!away) lhero_card(k, x, cy, w, h, thumb_of(i), 1, NULL, lhero_on && k == lhero_sel);
     if (away) continue;
     if (lhero_on && k == lhero_sel) { ring_x = x; ring_w = w; }
     if (hit((int)x, (int)cy, (int)w, (int)(y + LHERO_H - 4 - cy)) && in.tap_y > TOP && in.tap_y < H - BAR) {
@@ -761,12 +763,12 @@ static void draw_library(void) {
       icon("book", x + 21, y + 19, ACC);
       text(x + 32, y + 23, TEXT, 11, bl);
     }
-    if (lv_likes_of(&vault, it) > 0) { // (its hearts: how many times it's been appreciated)
+    if (lv_likes_of(&vault, it) > 0) { // (milked: how many times)
       int nl = lv_likes_of(&vault, it);
       char nb[12]; snprintf(nb, sizeof nb, "%d", nl);
-      rrect(x + 6, y + ch - 26, 24 + (nl > 1 ? text_w(11, nb) + 4 : 0), 20, 10, RGBA(0, 0, 0, 140));
-      heart(x + 16, y + ch - 16, 6, ACC);
-      if (nl > 1) text(x + 25, y + ch - 11, TEXT, 11, nb);
+      rrect(x + 6, y + ch - 28, 27 + (nl > 1 ? text_w(11, nb) + 5 : 0), 22, 11, RGBA(0, 0, 0, 150));
+      icon_sc("milked", x + 19.5f, y + ch - 17, 0.75f, mix_col(ACC, MILK, 0.35f));
+      if (nl > 1) text(x + 32, y + ch - 13, TEXT, 11, nb);
     }
     if (is_locked(i)) { // (above the level the slideshow session has reached)
       vita2d_draw_rectangle(x, y, cw, ch, RGBA(14, 10, 14, 225));

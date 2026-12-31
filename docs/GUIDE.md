@@ -69,15 +69,15 @@ page's four, `gym`, `wink`, `devil` and `shorts`, from hand-made cutouts of art 
 devil, shorts) and fusuke (wink), turned rose by `tools/make-decor-cutouts.py`) wait by empty
 screens and peek from Settings' corner, in the accent's colour; tap one and she hops (Settings ›
 Decorations). The one in Settings swings her arm up to her eye and back: `tools/make-girl.py` made a picture for each of
-the screen's, by moving the arm at its joints between her ten drawings, at the very size she's shown. She stops at the peace sign only; with her arm down she turns at once. The sign at the top left also says when a save starts, ends or fails, and Google Drive
+the screen's, from her drawings, at the very size she's shown; how fast she goes at each moment is in the sheet itself (`tools/make-girl.py paced`), a way there takes 78 pictures of the screen. She stops at the peace sign only; with her arm down she turns at once. The sign at the top left also says when a save starts, ends or fails, and Google Drive
 syncs. Corners are rounder; the header buttons, messages, Settings'
 chosen row and the edge tabs are glass, and Settings' rows slide in.
 
 | | Touch | Buttons |
 |---|---|---|
 | Library | tap a mode (All, Pictures, Videos, Comics) or a category chip; tap a card; drag to scroll; hold a card for its quick actions; drag the right edge to fly through the months | D-pad/stick; ✕ open (hold: quick actions); L/R the mode; △ sort; □ filters; START slideshow; ○ next tab (in a book: back to the shelf) |
-| Full view | swipe for the next; pinch to zoom; double-tap zoom (or heart: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ heart; START slideshow; ○ back |
-| A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ heart; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
+| Full view | swipe for the next; pinch to zoom; double-tap zoom (or Milked: Settings); the filmstrip at the bottom: swipe over it to run through them, as far as the finger goes and on after a flick, or tap one; pull up for details | ←/→, L/R or the left stick next; ✕ zoom; △ details (↑↓ choose, ←→ change: stars, level, category, tags, delete); □ Milked; START slideshow; ○ back |
+| A slideshow | tap for its controls, and tap those; swipe for the next or the one before | ✕ stop, go on; □ Milked; △ held the next level (no session: details); ←/→ the one before, the next; ○ leave |
 | A video | tap the bar to jump; drag it, the picture following, over a strip of seven frames along the video | ✕ play/pause; the right stick moves along it, the picture following; ←/→ 10 s back or on; ↑ 2× (its sound at twice the speed, as high as it was: `src/media/stretch.h`) / 4× (no sound); ↓ loop on or off, the pill under the bar (off: it stops at its end); L/R the next or the one before (an episode: they only ask, and no swipe leaves it) |
 | Browser | tap the site button (the tabs), Filter, the sort, the search box; tap a card | L/R previous/next site; △ sort; □ filter; START the site list; ✕ open; ○ next tab |
 | Browser's full view | swipe; pinch; tap Save; pull up for details, tap a tag to search it | ←/→ or the left stick next; □ save; △ details; ✕ zoom or play/pause; ○ back |
@@ -92,8 +92,9 @@ Library at the right shows it in those colours.
 
 Videos, in both full views: a play/pause button in the middle with ten seconds back and on either side,
 the bar at the foot (every part that's here lighter, the time left in a pill); a double
-tap at the left or right third skips ten seconds back or on, with a ripple there, and more of them add
-up; the controls stay as they were, shown or not. Paused, the picture of the new place comes at once, and it stays paused. A finger held on the screen plays at 2x until it's lifted. Swipe a picture or
+tap at the left or right third skips ten seconds back or on, that side swelling with light, the arrow going round, three
+marks running out ahead and what's been skipped lit on the bar, two notes with it; more of them add
+up, the seconds rolling, each a step higher; the controls stay as they were, shown or not. Paused, the picture of the new place comes at once, and it stays paused. A finger held on the right half, in the Library's videos and the Browser's, plays at 2x until it's lifted; the controls may be there (they go), and it needn't be quite still (up to 30 px). Swipe a picture or
 video down to close it: it follows the finger, smaller, and flies back into its card. An episode
 (a long video) shows its card while it loads or is paused: its name, length and site, and ♥ Favorite
 / ↓ Offline as big buttons.
@@ -145,11 +146,14 @@ pixel while it moves and on whole pixels at rest.
 - **A page asked for anew** says so in a pill: three balls hop until it's here, then they're drawn into a check.
 - **Settings:** the chosen row's light glides, switches stretch, values roll, the storage ring is swept
   round, a row that asks twice turns red with a line running out. Theme and background glide between colours.
-- **What's switched on answers at once** (`src/app/spark.c`, all of it drawn, nothing longer than half a second): a heart is squeezed, jumps up and throws out small ones; a plus turns and is
+- **What's switched on answers at once** (`src/app/spark.c`, all of it drawn, nothing longer than half a second): a favourite's heart is squeezed, jumps up and throws out small ones; a plus turns and is
   drawn into a tick; a save's arrow falls into its tray, the ring round it shows how far it is, and it ends in a tick; a switch stretches as it goes over, a tick in its knob.
 - **Only under a finger:** a card touched lights up and sinks, and lets go when it's let go of (`touch_film`); the cards of a row hang on the finger, a little apart, and close up again; a row
   or a page drawn past its end glows at its edge (`edge_light`), a banner drawn down grows. No ripples: nothing is waited for.
-- **And:** a heart bursts into small ones and its count rolls up; PIN digits fly into their dots, and those
+- **Milked** (`src/app/milk.c`; the lists' `appreciations`, as the PC's app has them): a heart of glass in the full view's top row, fuller the more often; given one more it fills to the brim, runs over and drips, its
+  count rolling. By □, a double tap or a held card's window a large one does so over the picture. Put together of four icons (`milk_glass`, `milk_in`, `milk_run`, `milk_drop`), what's in it a strip with a wave for its top.
+- **The Library's kinds:** the chosen one's lens is larger than its place and flows to the next: drawn out thin, a drop left behind on a neck that's drawn in, too far, and back.
+- **And:** a favourite's heart bursts into small ones; PIN digits fly into their dots, and those
   into the heart; a wrong one flashes red; the calculator's keys light up; messages have an icon in front
   (done, a problem, something going, a heart); a save's button turns into its check.
 
@@ -177,7 +181,7 @@ the files moved, and the PC and Drive told; if the app stops in between, nothing
 moment after the last one, after the day's backup in `_app/backups`.
 
 **Milestones.** The first thing saved, the 10th and the 50th, and every achievement Your stats keeps
-(fifteen: Collector, Hoarder, a week and a month in a row, Regular, Big heart, Ten hours, Organised,
+(fifteen: Collector, Hoarder, a week and a month in a row, Regular, Well milked, Ten hours, Organised,
 Seen it all, Night owl, Curator (50 tags), Bookworm (10 comics), Explorer (saved from 5 sites) and
 Film buff (50 videos)) each get a glass card the first time they're reached, each with its own
 entrance: hearts rising from a beating badge, confetti, a drop with ripples, a hand of cards fanned,
@@ -210,7 +214,7 @@ levels as a bar, Start), the settings as tiles on the right, two across, each va
 As it runs (`src/screens/slide_bar.c`) the picture has the screen: a thin line at its foot is the slide's time, and in
 a session a small disc in the corner says the level, its ring the level's time. A tap or a button brings up the rest
 for a few seconds: all the levels as one bar with a heart where the time is, when the next one comes, and what the
-buttons do, as they look on the pad (they can be tapped): **✕** stops all of its time and lets it go on, **□** a heart,
+buttons do, as they look on the pad (they can be tapped): **✕** stops all of its time and lets it go on, **□** Milked,
 **△** held for half a second goes on to the next level (with no session: the details, else under the i), **○** leaves,
 ← brings back the slides seen before. A new level comes to the middle and goes back to its corner. The time waits as
 well while the picture is zoomed in or its details are open; a clip stays for whole rounds of itself. A moving slide's
@@ -253,7 +257,7 @@ is moved with a drag or the stick, and a swipe past its edge goes on to the next
 The Filters and Order lists have an icon for each row.
 
 **Order** (△ or its button: a list): newest, oldest, most viewed, least viewed, recently viewed, most
-time spent, top rated (the stars), most appreciated (♥), shuffle, for you, largest files. Shuffle and
+time spent, top rated (the stars), most milked, shuffle, for you, largest files. Shuffle and
 For you keep the order they made until they're chosen again.
 
 **PIN lock** (Settings, `src/screens/pin.c`): a PIN pad when the app starts, and, if chosen, when the Vita
@@ -268,7 +272,7 @@ the PIN and = gets back in, or with no PIN, holding the display for a second. **
 and R for a second and touch and buttons do nothing (for the time chosen, or until L and R are held
 again) while a picture, video or slideshow carries on (`src/screens/privacy.c`). **Clean up** (Settings) shows
 the Library one at a time, the least looked-at first: a card that turns as it's dragged, a video playing on it (without its
-sound), the side it's going to glowing. Swipe left (or ←) to let go, right (or →) to keep, up (or ↑) for a heart, △ takes the last one back;
+sound), the side it's going to glowing. Swipe left (or ←) to let go, right (or →) to keep, up (or ↑) for Milked, △ takes the last one back;
 the next ones' pictures and moving previews are ready before they're there. The ones let go go into the vault's `_trash` at the end, after asking. **Health check** finds
 items whose file is missing and counts for items that are gone, and puts them right; it looks beside the
 screen, a few seconds for a big vault, and offers nothing for a folder it couldn't read (`src/screens/clean.c`).
@@ -681,7 +685,7 @@ also on its own screen; choosing one asks there, and nothing goes before somebod
 
 - **Over the Wi-Fi both are on**, the first choice: the one that takes has the transfer's server on, for this alone. **Vita to Vita, without Wi-Fi** is chosen by itself when there's none: the Vita's own window joins the two
   (ad hoc). Bluetooth isn't used: a Vita has it for pads and headsets only, and it would take ten times as long.
-- **What goes along:** tags, levels, stars, categories, collections, where it's from, when it was added, and its small picture. Not hearts and views: they're each Vita's own.
+- **What goes along:** tags, levels, stars, categories, collections, where it's from, when it was added, and its small picture. Not how often milked or viewed: that's each Vita's own.
 - **What's there already isn't sent** (the same name, added at the same moment). A file goes in pieces of 4 MB: when the connection breaks it's tried for a minute and a half and carried on where it was, also on another day.
 - Files go over the network as they are, as with the page: into an Untraceable vault they're encrypted there. An unfinished one is `incoming-*.part` in the app's folder until it's carried on, a week at most.
 
@@ -919,7 +923,7 @@ move, and its still goes as well.
 **A card held** in the Library (`src/screens/held.c`) lifts out of the grid, larger, over a panel with its stars, level,
 category and what else there is to do; a video plays there from its start.
 
-**A finger held on the right half** of a playing video, its controls hidden, plays it twice as fast until it's lifted.
+**A finger held on the right half** of a playing video (not on its bar or a button) plays it twice as fast until it's lifted; it may drift up to 30 px, and the controls, if they're there, go.
 
 **The rows above the Library's grid**: Continue watching and Continue reading also have what was left part way in the
 Browser (`src/screens/carry_on.c`), with a crossed-out save sign, as it isn't in the vault. The favourites' row ends in
@@ -940,12 +944,12 @@ version of has no turtle for the large one.
 **Categories** (the button beside the modes): a window with everything and the smart collections as tiles along its top, and under them your categories, three across, the ones with
 the most in them first, each with a picture (one that's liked and looked at) and how many it has, counted with the mode and the filters as they are (`draw_cats_sheet` in `src/screens/library_tools.c`).
 
-**Smart collections** (first in the categories' window): Unseen, Hearted this month, Most viewed (in
+**Smart collections** (first in the categories' window): Unseen, Milked this month, Most viewed (in
 that order), Short clips (GIFs and videos of 30 s or less) and New this week, kept up to date as the
 vault changes. **Find duplicates** (Settings, Library): each thumbnail made into a fingerprint (a
 difference hash), the ones that all but match grouped; the sharpest is kept, ✕ sends the rest to the
 vault's trash (`src/screens/dupes.c`). **Choosing many** (hold a card): a sideways drag paints the choice over
-the cards it crosses; △ gives stars, the level, a category, a tag, a heart, a collection, a slideshow
+the cards it crosses; △ gives stars, the level, a category, a tag, Milked, a collection, a slideshow
 of just them, all or none, or the trash. The Slideshow page keeps **your own** settings under a name
 (+ Save or R; a tap or L to use one, held to let it go).
 
@@ -1183,7 +1187,7 @@ makes each at exactly the size it draws.
   nobody: a request takes one that's open to its site already, whichever thread made it, up to eight are kept
   for a minute, and a site's address for a quarter of an hour. Previews come up to six at a time, a list's
   connection is made while the list is still being read, and what's no longer wanted is let go of at once.
-  Connect times out at 12 s. A connection from before that stays silent is given up after 4 to 10 s, or when it
+  Connect times out at 12 s. A picture's asked for 6 s at first; a place that took longer is asked again with 40 (`lv_many_wait`), one such at a time, and what else there is of it stands in till it's there. A connection from before that stays silent is given up after 4 to 10 s, or when it
   breaks before anything arrives, and the request, if it only reads, made once more on a new one. Downloads go
   to `.part` files, which are removed on failure; one that breaks off part way is gone on with from where it
   was, up to five times in a row that bring nothing.
@@ -1326,7 +1330,7 @@ uses what comes before it; the few things used earlier are declared ahead) and e
 | `app/writer.c`, `app/kept.c`, `app/undo.c` | Files written off the drawing thread, a new item's way into the vault; the app's small files read beside it; a delete held back for Undo |
 | `app/netpics.c` | The pages' pictures from the network: two threads, up to six at once, their copies on the card |
 | `app/achievements.c` | Milestones and achievements |
-| `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/spark.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, what answers a touch or a switch (hearts, ticks, glows), the anime girls |
+| `app/icons.c`, `app/qr.c`, `app/tabbar.c`, `app/widgets.c`, `app/spark.c`, `app/milk.c`, `app/decor.c` | Icons, QR codes, the tab bar, shared widgets, what answers a touch or a switch (hearts, ticks, glows), the anime girls |
 | `app/lifecycle.c`, `app/accent.c`, `app/memory.c` | Suspend and resume; the accent from a picture; memory given back by parts left |
 | `app/gifplay.c`, `src/third_party/gifdec.c` | Animated GIFs in the full views and for the cards, and any GIF's first frame (gifdec: public domain) |
 | `app/loops.c`, `screens/web_loops.c` | The videos moving on their cards; what's fetched for the Browser's |

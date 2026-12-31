@@ -9,6 +9,7 @@ static inline float cv_part(float u, float a, float b) { return cv_01((u - a) / 
 // Fast at first, then softer and softer into its place (the higher, the longer it glides)
 static inline float cv_out2(float u) { u = 1 - cv_01(u); return 1 - u * u; }
 static inline float cv_out3(float u) { u = 1 - cv_01(u); return 1 - u * u * u; }
+static inline float cv_in3(float u) { u = cv_01(u); return u * u * u; }
 static inline float cv_out5(float u) { u = 1 - cv_01(u); return 1 - u * u * u * u * u; }
 // Slow, then fast: what goes away
 static inline float cv_in2(float u) { u = cv_01(u); return u * u; }

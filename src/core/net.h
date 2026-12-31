@@ -103,6 +103,7 @@ int lv_many_running(const LvMany *m); // how many haven't been taken yet
 int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag); // 1 when it's added
 // (as lv_http_req; with a path, a 2xx answer goes into that file, not into b. rq is the caller's, there until it's over)
 int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag);
+int lv_many_wait(LvMany *m, const char *url, const LvReq *rq, size_t max, volatile int *cancel, void *tag); // (the same, from a place known to be slow to answer: up to 40 seconds without a word)
 // 1 and one of them, over; 0: none yet, after ms at most (sooner when there's room for another).
 int lv_many_next(LvMany *m, int ms, LvGot *g);
 void lv_many_stop(LvMany *m, const void *tag); // (that one's let go of: lv_many_next won't tell of it)

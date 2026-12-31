@@ -5559,7 +5559,8 @@ static void draw_webview(void) {
 
   if (vo_open) { draw_view_options(); return; } // (Viewing: its panel over it)
   const int epi = wv_is_long() || (wv_vid && is_episode_len(lv_video_duration(wv_vid) / 1000.0)); // (an episode isn't swiped past, next_up.c)
-  const int fast = vc_fast_hold(wv_vid, !nu.on && frame_no >= wchrome_until && wdetails_y < 0.05f && wzoom < 1.01f && go == 0 && !wfly.phase);
+  const int fast = vc_fast_hold(wv_vid, !nu.on && wdetails_y < 0.05f && wzoom < 1.01f && !wfly.phase, frame_no < wchrome_until, go);
+  if (fast && frame_no < wchrome_until) wchrome_until = frame_no;
   // --- touch: swipe, pinch, drag when zoomed, tap for the controls ---
   if (fast || nu_held()) wtouch.paging = 0;
   else if (wv_vid && vctl_owns_touch(frame_no < wchrome_until || lv_video_paused(wv_vid))) { wtouch.paging = 0; wchrome_until = frame_no + 180; } // (the bar or the volume: theirs alone, and the controls stay while it's held)

@@ -310,7 +310,7 @@ static void draw_settings(void) {
     {"Search", query[0] ? query : "", "Tags, names, categories and collections"},
     {"Video volume", v3, "↔ to change; past 100% it's made louder than the video itself"},
     {"Interface sounds", v4, "The Vita's own clicks and chimes"},
-    {"Double tap in the full view", cfg.dbltap ? "Heart" : "Zoom", "Zooms in, or gives it a heart"},
+    {"Double tap in the full view", cfg.dbltap ? "Milked" : "Zoom", "Zooms in, or counts it as milked"},
     {"Behind pictures", cfg.glow == 1 ? "Glow" : cfg.glow == 2 ? "Its colour" : cfg.glow == 3 ? "Its colour, fading" : "Black", "In the full view: black, the picture's colours glowing, or its main colour (\u2194)"},
     {"Google Drive", !drive_here() ? "" : cfg.dauto ? "Syncs by itself" : "Signed in", "Keep this vault in step with your PC's, both ways"},
     {"Wi-Fi transfer", "", "Send pictures and videos from a phone or PC on the same Wi-Fi"},
@@ -493,10 +493,10 @@ static void draw_settings(void) {
   if (sel_y > top - 60 && sel_y < H - BAR) { // (its light: the row's own shape, the accent in it breathing, and a glow of it round it)
     SOFT(sel_y != floorf(sel_y));
     const float br = 0.5f + 0.5f * wave(0.055f, 0);
-    glow_box(30, sel_y, RW, 54, 18, 12, with_alpha(ACC, (int)(16 + 74 * br)));
+    glow_box(30, sel_y, RW, 54, 18, 12, with_alpha(ACC, (int)(26 + 48 * br)));
     glass_ex(30, sel_y, RW, 54, 0, 14);
-    rrect(31, sel_y + 1, RW - 2, 52, 13, RGBA(12, 6, 12, (int)(112 * (1 - br)))); // (at its lowest it goes well down into the dark)
-    rrect(31, sel_y + 1, RW - 2, 52, 13, with_alpha(ACC, (int)(4 + 66 * br)));
+    rrect(31, sel_y + 1, RW - 2, 52, 13, RGBA(12, 6, 12, (int)(78 * (1 - br)))); // (at its lowest it goes down into the dark)
+    rrect(31, sel_y + 1, RW - 2, 52, 13, with_alpha(ACC, (int)(12 + 42 * br)));
   }
   for (int k = 0; k < NORD; k++) {
     const int y = top + (int)ypos[k] - (int)at_y;
@@ -617,7 +617,6 @@ static void draw_settings(void) {
   }
   grp_back_to(&list);
   PN("settings: rows");
-  if (set_follow) focus_ring_box(30, top + ypos[at] - set_to, RW, 54, 14); // (scrolled freely: it's for finding your place with the buttons)
   vita2d_draw_rectangle(0, 0, W, top - 4, BG);
   { // (the title as a logo, filling its row beside the girl: a soft drop in the accent's shade, the
     //  word, a heart for the i's dot, a stroke under it and the count beneath)

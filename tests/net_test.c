@@ -236,6 +236,25 @@ static void t_many(void) { // (several at once: each its own answer, and one tha
   CHECK(most == 3 && !lv_many_running(m), "%d at once at most", most);
   lv_many_free(m);
 }
+static void t_waited(void) { // (a place that takes 12 seconds to say anything, asked on a connection from before: waited for when it's known to, on that one)
+  uint8_t *b; size_t n;
+  lv_net_close();
+  CHECK(lv_http_get(h, at("plain", 20000), &b, &n, 1 << 20, NULL, NULL, &err) == 200, "%s", err);
+  free(b);
+  extra += 3000000; // (it's been idle for that long: given up on after four seconds as a rule)
+  LvMany *m = lv_many_new(3);
+  const long was = opened();
+  extra += 3000000;
+  const uint64_t t0 = sceKernelGetProcessTimeWide();
+  LvGot g;
+  CHECK(lv_many_wait(m, at("thinks", 20000), NULL, 1 << 20, NULL, m), "not taken");
+  while (!lv_many_next(m, 100, &g)) {}
+  const int ms = (int)((sceKernelGetProcessTimeWide() - t0) / 1000);
+  CHECK(g.tag == m && g.st == 200 && g.n == 20000 && right(g.b, 0, 20000), "%d, %u bytes, %s", g.st, (unsigned)g.n, g.err);
+  CHECK(ms > 11000 && ms < 15000 && opened() - was <= 1, "after %d ms, %ld new connections", ms, opened() - was);
+  free(g.b);
+  lv_many_free(m);
+}
 static void t_later(void) { // (a save's, or a sync's, beside a video being watched: a quarter of a megabyte a second; else at full speed)
   lv_http_set_later(h, 1);
   for (int k = 0; k < 2; k++) {
@@ -424,7 +443,7 @@ static void t_cancel(void) {
 int main(int argc, char **argv) {
   static const struct { const char *name; void (*f)(void); } T[] = {
     {"whole", t_whole}, {"eased", t_eased}, {"later", t_later}, {"counted", t_counted}, {"cut", t_cut}, {"rest", t_rest}, {"whole_only", t_whole_only}, {"answers", t_answers},
-    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"said", t_said}, {"elsewhere", t_elsewhere}, {"cancel", t_cancel}};
+    {"offline", t_offline}, {"cookies", t_cookies}, {"flow", t_flow}, {"held", t_held}, {"kept", t_kept}, {"many", t_many}, {"waited", t_waited}, {"said", t_said}, {"elsewhere", t_elsewhere}, {"cancel", t_cancel}};
   if (argc == 2) { for (unsigned k = 0; k < sizeof T / sizeof *T; k++) puts(T[k].name); return 0; }
   snprintf(base, sizeof base, "%s", argv[1]);
   snprintf(dir_of, sizeof dir_of, "%s", argv[2]);

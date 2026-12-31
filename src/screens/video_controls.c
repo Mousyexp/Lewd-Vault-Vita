@@ -7,11 +7,16 @@
 // controls are hidden.
 static unsigned vflash_at;
 static int vflash_dir, vflash_n; // (which way, and how many one after another: they add up)
+static Spring vkick[2];          // (and how far each is knocked aside)
 static int vspin_to[2];          // (how many times each round arrow has gone round, or is on its way to)
 static void vflash(int dir) {
   vflash_n = dir == vflash_dir && vflash_at && frame_no - vflash_at < 48 ? vflash_n + 1 : 1;
   vflash_at = now_at(); vflash_dir = dir;
   vspin_to[dir > 0]++;
+  vkick[dir > 0].v += 8; // (its button's knocked the way it goes, and springs back)
+  // (two notes, up for on and down for back; each more, a little further along)
+  const int k = vflash_n < 9 ? vflash_n : 9, a = dir > 0 ? k - 1 : 5 - k, b = dir > 0 ? k + 6 : -2 - k;
+  sfx_ex(SFX_TICK, (int)(256 * powf(2, a / 12.0f)), 80, 0, 0); sfx_ex(SFX_SELECT, (int)(256 * powf(2, b / 12.0f)), 45, 55, 40);
 }
 // (the pad's ← and →: ten seconds; held, on and on, four times a second)
 static int vc_pad_skip(void) {
@@ -128,6 +133,7 @@ static Mark M_RPLAY[] = {{round_play_out, 15, 32, 32}, {round_play_out, 34, 80, 
 static Mark M_PAUSE = {pause_out, 35, 64, 88, 0.6f};
 static Mark M_TURN[] = {{turn_out, 0.14f, 80, 88, 0.6f}, {turn_out, 0.28f, 80, 88, 0.6f}, {turn_out, 0.42f, 80, 88, 0.6f}, {turn_out, 0.56f, 80, 88, 0.6f}, {turn_out, 0.7f, 80, 88, 0.6f}, {turn_out, 0.85f, 80, 88, 0.6f}};
 static Mark M_BACK10 = {arrow_out, -24, 72, 82, 0.6f}, M_ON10 = {arrow_out, 24, 72, 82, 0.6f};
+static Mark M_BACK_L = {arrow_out, -38, 96, 108, 0}, M_ON_L = {arrow_out, 38, 96, 108, 0}; // (a skip's own, large)
 static Mark M_LOCK = {padlock_out, 0, 32, 32}, M_UNLOCK = {padlock_out, 5, 32, 32};
 static Mark M_SPEAKER = {speaker_out, 0, 28, 32};
 static Mark M_WAVE[3] = {{wave_out, 7, 20, 20}, {wave_out, 14, 34, 34}, {wave_out, 21, 48, 48}};
@@ -165,7 +171,7 @@ static void mark_sized(Mark *m, int n, float cx, float cy, float s, unsigned c) 
   mark(m, cx, cy, s / m->s, s / m->s, 0, c);
 }
 static void marks_make(void) {
-  Mark *one[] = {&M_PAUSE, &M_BACK10, &M_ON10, &M_LOCK, &M_UNLOCK, &M_SPEAKER};
+  Mark *one[] = {&M_PAUSE, &M_BACK10, &M_ON10, &M_BACK_L, &M_ON_L, &M_LOCK, &M_UNLOCK, &M_SPEAKER};
   for (int k = 0; k < COUNT(one); k++) mark_make(one[k]);
   for (int k = 0; k < COUNT(M_PLAY); k++) mark_make(&M_PLAY[k]);
   for (int k = 0; k < COUNT(M_RPLAY); k++) mark_make(&M_RPLAY[k]);
@@ -178,6 +184,7 @@ static void round_tri(float cx, float cy, float s, unsigned c) { mark_sized(M_RP
 static void round_tip(float cx, float cy, float s, unsigned c) { Mark *m = &M_RPLAY[0]; mark(m, cx, cy, s / m->s, s / m->s, -1.5708f, c); } // (the same, pointing up: a bubble's tip)
 // (a round arrow, open at the top, its head on the side it turns to, "10" inside: as the system players)
 static float vc_spin(int dir); // (a skip just tapped: its arrow goes round once)
+static float vc_knocked(int side) { static unsigned at[2]; if (at[side] != drawn_no) { at[side] = drawn_no; spring(&vkick[side], 0, 0.42f, 0.34f, 0.05f); } return vkick[side].x; } // (how far aside it is: always to the right, for the arrow back it's to the left)
 // Play (0) and pause (1), and all that's between: the two steps next to it, one over the other
 static void play_pause(float cx, float cy, float u, unsigned c) {
   const int n = COUNT(M_TURN);
@@ -207,28 +214,46 @@ static void tri_badge(float bx, float by, float r, int a) {
 static char vctl_title[160], vctl_sub[80], vctl_from[120]; // (vctl_from: under what it's from, where that has it from: a torrent, for Debrid)
 static int vctl_can_save, vctl_saved, vctl_save_tri; static int vctl_save_tapped, vctl_subs, vctl_subs_tapped; // (subs: it has subtitles, 1 they're off, 2 on; a download button: shown, done, tapped)
 static float vc_spin(int dir) { // (round once for each, a little past the top and back; two quickly: both, one after the other)
-  static Spring s[2]; static unsigned seen;
-  if (fresh(&seen)) for (int k = 0; k < 2; k++) s[k] = (Spring){vspin_to[k], 0};
-  const float at = spring(&s[dir > 0], vspin_to[dir > 0], 0.2f, 0.72f, 0.002f);
+  static Spring s[2]; static unsigned stepped[2]; // (the controls' button and the flash both show it: a step a frame, whoever asks)
+  const int k = dir > 0;
+  if (stepped[k] != drawn_no) {
+    if (drawn_no - stepped[k] > 1) s[k] = (Spring){vspin_to[k] - (vflash_at && now_at() - vflash_at < 3), 0};
+    stepped[k] = drawn_no; spring(&s[k], vspin_to[k], 0.2f, 0.66f, 0.002f);
+  }
+  const float at = s[k].x;
   return dir * (at - floorf(at)) * 6.2831853f;
 }
-// A skip, at its side: a ring spreads from it, three marks run the way it went, and how far: skipped again while
-// it's there, they add up
+// A skip, at its side: that side of the screen swells with light, its edge a wave that comes in; the arrow goes round, knocked the way
+// it points, how far in its middle; and three marks run out ahead of it, one after another. Skipped again while it's there, all of it
+// goes again from where it is, and the seconds add up
 static void vctl_flash_draw(void) {
   if (!vflash_at) return;
-  const float p = run(vflash_at, 48);
+  const float p = run(vflash_at, 54);
   if (p >= 1) { vflash_at = 0; return; }
+  static int turn; static unsigned of;
   const int d = vflash_dir;
-  const float cx = d > 0 ? W - 150 : 150, cy = H / 2, in_ = vflash_n > 1 ? 1 : cv_out3(cv_part(p, 0, 0.2f)), a = in_ * (1 - cv_in2(cv_part(p, 0.6f, 1))), e = cv_out3(cv_part(p, 0, 0.75f));
-  circle(cx, cy, 62 + 66 * e, with_alpha(TEXT, (int)(54 * a * (1 - e))));
-  GROUP(0, 0, (0.86f + 0.14f * in_) * (1 + 0.1f * cv_bump(cv_part(p, 0, 0.25f))), cx, cy, a);
-  circle(cx, cy, 58, RGBA(0, 0, 0, 150));
-  for (int k = 0; k < 3; k++) { // (lit one after another, each going a little the way it points)
-    const float u = cv_part(p, 0.08f + 0.09f * k, 0.38f + 0.09f * k), lit = 0.35f + 0.65f * cv_bump(u);
-    mark(&M_RPLAY[0], cx + d * ((k - 1) * 19 + 3 * cv_bump(u)), cy - 15, 0.72f, 0.72f, d > 0 ? 0 : 3.14159265f, with_alpha(TEXT, (int)(255 * lit)));
+  if (vflash_n == 1 && of != vflash_at) turn++; // (another row of them: its number begins anew, it doesn't roll on from the last)
+  of = vflash_at;
+  const float cx = d > 0 ? W - 172 : 172, cy = H / 2, in_ = vflash_n > 1 ? 1 : cv_out3(cv_part(p, 0, 0.13f)), a = in_ * (1 - cv_in2(cv_part(p, 0.62f, 1))), e = cv_out3(cv_part(p, 0, 0.6f)), hit_ = cv_bump(cv_part(p, 0, 0.3f));
+  SOFT(1);
+  { const float r = 420, ex = d > 0 ? W + r - 268 - 34 * e : -r + 268 + 34 * e; // (the side's light, a great disc's edge; another behind it, thinner, further in)
+    circle(ex, cy, r, with_alpha(TEXT, (int)((20 + 26 * hit_) * a)));
+    circle(ex - d * 46 * e, cy, r, with_alpha(TEXT, (int)(24 * a * (1 - e)))); }
+  ring(cx, cy, 62 + 62 * e, 3.5f * (1 - e) + 0.4f, with_alpha(TEXT, (int)(170 * a * (1 - e))));
+  const float knock = d * vc_knocked(d > 0);
+  for (int k = 0; k < 3; k++) { // (out of the disc and on, each catching the light as it goes, and gone)
+    const float u = cv_part(p, 0.03f + 0.075f * k, 0.5f + 0.075f * k), g = cv_out3(u), lit = cv_01(u * 6) * (1 - cv_in2(cv_part(u, 0.55f, 1)));
+    const float x = cx + knock * 0.6f + d * (58 + (20 + 26 * k) * g), s = 0.85f + 0.14f * k * g + 0.2f * cv_bump(u);
+    if (lit > 0.01f) mark(&M_RPLAY[0], x, cy, s, s, d > 0 ? 0 : 3.14159265f, with_alpha(TEXT, (int)(255 * lit * a)));
   }
-  char t[16]; snprintf(t, sizeof t, d > 0 ? "+%d s" : "\u2212%d s", 10 * vflash_n);
-  text_center(cx, cy + 28, TEXT, 19, t);
+  GROUP(knock, 0, (0.7f + 0.3f * (vflash_n > 1 ? 1 : cv_back(cv_part(p, 0, 0.24f)))) * (1 + 0.13f * hit_), cx, cy, a);
+  circle(cx, cy + 2, 60, RGBA(0, 0, 0, 60));
+  circle(cx, cy, 58, mix_col4(RGBA(10, 6, 10, 175), with_alpha(mix_col(ACC, RGBA(20, 8, 16, 255), 0.35f), 215), hit_));
+  gloss(cx, cy, 58, with_alpha(TEXT, 34));
+  mark(d < 0 ? &M_BACK_L : &M_ON_L, cx, cy, 1, 1, vc_spin(d), TEXT);
+  char t[16]; snprintf(t, sizeof t, "%d", 10 * vflash_n);
+  roll_text(key_of(30, 40 + (turn & 63), d > 0), cx, cy + 7, TEXT, 25, t, 0.5f);
+  text_center(cx, cy + 22, with_alpha(TEXT, 190), 12, "sec");
 }
 // The controls drawn at alpha a (0-240), laid out as a phone's player: the time bar across the foot,
 // thick, growing under a finger (dragged: the picture follows it); the title over it at the
@@ -238,14 +263,16 @@ static void vctl_flash_draw(void) {
 #define VC_BAR_X 28
 #define VC_BAR_W (W - 56)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
+#define VC_SKIP_DX 190   // (back ten and on ten: this far either side of play)
+#define VC_VOL_Y 92      // (the volume's row, top right)
 #define VC_LOOP_Y (VC_BAR_Y + 36) // (loop on, loop off: a button under the bar)
 #define VC_LOOP_W 124
 #define VC_LOOP_HIT(x, y) (fabsf((x) - W / 2.0f) < VC_LOOP_W / 2 + 14 && (y) > VC_BAR_Y + 17)
 // (what it goes at, in words: 1.6×, where that's all this video can be decoded in time for; looked at twice a second, it wanders)
 static void vc_speed_said(const LvVideo *v, char *s, size_t n) {
   static unsigned of, at; static int sp, said;
-  if (of != lv_video_id(v) || sp != lv_video_speed(v)) { of = lv_video_id(v); sp = said = lv_video_speed(v); at = now_at(); }
-  if (now_at() - at >= 45) { at = now_at(); const int r = lv_video_rate(v); said = r * 100 < sp * 93 ? (r + 5) / 10 * 10 : sp; }
+  if (of != lv_video_id(v) || sp != lv_video_speed(v)) { of = lv_video_id(v); sp = said = lv_video_speed(v); at = now_at() + 90; } // (what it's measured over still has the time before in it)
+  if ((int)(now_at() - at) >= 45) { at = now_at(); const int r = lv_video_rate(v); said = r * 100 < sp * 93 ? (r + 5) / 10 * 10 : sp; }
   if (said % 100) snprintf(s, n, "%d.%d\u00d7", said / 100, said / 10 % 10); else snprintf(s, n, "%d\u00d7", said / 100);
 }
 static int vc_scrub; static float vc_scrub_f; // (moved along the bar: by a finger (1) or the left stick (2); where to)
@@ -472,14 +499,19 @@ static void vc_faster(LvVideo *v) { // (up)
   if (vc_speed_to(v, sp)) say(sp == 100 ? "Normal speed" : sp == 200 ? "2\u00d7" : "4\u00d7 (no sound)");
   else say("The system player has one speed. Settings, Video player: Smooth");
 }
-// Held on the right half, its controls away: twice as fast for as long as the finger's there. (may: nothing else is going on
-// that a finger could be for.) 1 while it is
-static int vc_fast_hold(LvVideo *v, int may) {
+// Held on the right half: twice as fast for as long as the finger's there. shown: its controls are up, and it's nowhere on
+// those (they go, then). go: how far the page has come along with it. A finger isn't still: a pixel or two of the way it
+// drifts was taken for the start of a swipe, and in the Library, where there's always one to swipe to, hardly any hold
+// was one. Until it has gone further than a tap may, it's a hold. (may: nothing else is going on that a finger could be for.)
+// 1 while it is; whoever plays it lets go of the page then
+#define VC_HOLD_GO 30
+static int vc_fast_hold(LvVideo *v, int may, int shown, float go) {
   static unsigned of, at, gone; static int was = 100;
   const int one = in.touching && in.tcount == 1;
+  if (fabsf(go) > VC_HOLD_GO || (shown && (in.down_y < VC_VOL_Y + 40 || in.down_y > VC_BAR_Y - 150 || hypotf(in.down_x - (W / 2 + VC_SKIP_DX), in.down_y - VC_BTN_Y) < 66 || hypotf(in.down_x - W / 2, in.down_y - VC_BTN_Y) < 76))) may = 0;
   if (of && (!v || of != lv_video_id(v))) of = 0;
   vc_ours_due(v);
-  if (!of && v && may && one && !in.moved && in.down_x > W / 2 && frame_no - in.down_frame >= 13 && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
+  if (!of && v && may && one && !in.moved && in.down_x > W / 2 && frame_no - in.down_frame >= (vflash_at && run(vflash_at, 54) < 1 ? 26 : 13) && frame_no - in.down_frame < 90 && !lv_video_paused(v) && lv_video_duration(v) > 0 && lv_video_speed(v) < 200 && !lv_video_seeking(v)) {
     was = lv_video_speed(v);
     if (lv_video_sys(v)) { vc_faster(v); touch_used(); return 0; }
     lv_video_set_speed(v, 200); of = lv_video_id(v); at = now_at(); touch_used(); sfx(SFX_TICK);
@@ -501,8 +533,6 @@ static float vc_dim; // (darker, from a drag on the left: 0 to 0.7)
 #define VC_DL_UP 74 // (the download button: this far over the bar's middle)
 #define VC_LOCK_X 44
 #define VC_LOCK_Y 108
-#define VC_SKIP_DX 190 // (back ten and on ten: this far either side of play)
-#define VC_VOL_Y 92    // (the volume's row, top right)
 // a small padlock: its shackle (open when unlocked), its body, its keyhole
 static void padlock(float cx, float cy, int open, unsigned c) {
   mark(open ? &M_UNLOCK : &M_LOCK, cx, cy, 1, 1, 0, c);
@@ -634,7 +664,8 @@ static void vctl_draw(const LvVideo *v, float u) {
     }
     for (int s = -1; s <= 1; s += 2) {
       const float sx = W / 2 + s * VC_SKIP_DX;
-      GROUP(0, 0, sink(key_of(30, 14 + s, 1), VC_DOWN_ON(sx, 60)), sx, VC_BTN_Y, 1);
+      const float off_ = vc_knocked(s > 0);
+      GROUP(s * off_, 0, sink(key_of(30, 14 + s, 1), VC_DOWN_ON(sx, 60)) * (1 + 0.012f * fabsf(off_)), sx, VC_BTN_Y, 1);
       vc_skip_icon(sx, VC_BTN_Y, s, a);
     }
   }
@@ -698,6 +729,8 @@ static void vctl_draw(const LvVideo *v, float u) {
   float th = 22 + vc_grow * 14, by = VC_BAR_Y - th / 2;
   // (let go, or skipped along: the bar glides to where it plays from. Playing, it's right there)
   static Spring at_sp; static unsigned at_seen, at_of;
+  static float hop_from; static unsigned hop_at; // (skipped along: from where, and when)
+  if (vflash_at && vflash_at != hop_at) { if (run(hop_at, 40) >= 1 || !hop_at) hop_from = at_sp.x; hop_at = vflash_at; }
   const float to_f = vc_scrub ? vc_scrub_f : f;
   if (fresh(&at_seen) || at_of != vc_of || vc_scrub == 1) { at_sp = (Spring){to_f, 0}; at_of = vc_of; }
   else if (fabsf(to_f - at_sp.x) * bw < 1.5f && at_sp.v == 0) at_sp.x = to_f; // (by itself: a part of a pixel a frame)
@@ -708,7 +741,13 @@ static void vctl_draw(const LvVideo *v, float u) {
   vc_here_draw(v, shown_f, bx, by, bw, th, a);
   rrect(bx, by, fmaxf(th, bw * shown_f), th, th / 2, with_alpha(mix_col(ACC, TEXT, 0.25f), a)); // (played: a touch of pink)
   sheen(bx, by, fmaxf(th, bw * shown_f), th, th / 2, 1, 0.6f, a * 2 / 5);
-  circle(bx + bw * shown_f, VC_BAR_Y, 14 + vc_grow * 8, ink);
+  const float hop = hop_at && !vc_scrub ? run(hop_at, 40) : 1;
+  if (hop < 1) { // (what's been skipped lights up, and draws in to where it is now)
+    const float g = cv_soft(cv_part(hop, 0.25f, 1)), h0 = cv_01(cv_mix(hop_from, shown_f, g)), l = bx + bw * fminf(h0, shown_f), w = bw * fabsf(shown_f - h0);
+    if (w > 1) rrect(l, by, fmaxf(th, w), th, th / 2, with_alpha(TEXT, (int)(a * 0.85f * (1 - cv_in2(hop)))));
+    ring(bx + bw * shown_f, VC_BAR_Y, 14 + 20 * cv_out3(hop), 3 * (1 - hop) + 0.3f, with_alpha(TEXT, (int)(a * (1 - hop))));
+  } else hop_at = 0;
+  circle(bx + bw * shown_f, VC_BAR_Y, (14 + vc_grow * 8) * (1 + 0.32f * cv_bump(cv_part(hop, 0, 0.6f)) * (hop < 1)), ink);
   char t1[16], t2[20];
   uint64_t at = vc_scrub ? (uint64_t)(d * vc_scrub_f) : q;
   fmt_time(at, t1, sizeof t1);

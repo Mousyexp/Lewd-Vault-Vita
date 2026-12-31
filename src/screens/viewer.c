@@ -25,7 +25,7 @@ static int64_t on_from = -1;         // (or on from where it was: the same video
 static int on_still, slept_playing;  // (and stopped there, as it was by hand; one was playing as the Vita was put to sleep)
 static int anew_left; static unsigned anew_at; // (right after a sleep the card can take a moment: asked again so many times)
 static float mo_x, mo_y;             // the slide's motion: which way it drifts (-1..1)
-static unsigned heart_at;            // (a double tap's heart, shown big for a moment)
+static unsigned milk_at;             // (the large heart that fills and runs over, since: milk.c)
 static unsigned view_started;
 static int tall_top;   // (a tall page just shown: it starts at its top)
 static float tall_v;   // (and a flick keeps it moving)
@@ -288,9 +288,9 @@ static void show_item(int k) {
 // arrow, big enough for a thumb, the whole corner answering a tap
 // (the full view's top row at the right: the Viewing button, the heart, the details' i; evenly apart,
 //  the heart on the same line as the others)
-#define VH_HEART_X (W - 38 - 13 - 18 - 25) // (i's left edge, a gap, the heart's radius)
-#define VH_HEART_Y 30
-#define VH_VIEW_RX (VH_HEART_X - 25 - 16)  // (the Viewing button ends a gap before the heart)
+#define VH_MILK_X (W - 38 - 13 - 16 - MILK_BTN_W) // (Milked: i's left edge, a gap, its own width)
+#define VH_MILK_Y 6
+#define VH_VIEW_RX (VH_MILK_X - 12)       // (the Viewing button ends a gap before it)
 static void fv_back_draw(int a) {
   circle(38, 34, 25, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
   circle(38, 34, 23, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
@@ -384,7 +384,7 @@ static void res_badge(int w, int h, int a) {
   }
 }
 static void fmt_time(uint64_t ms, char *o, size_t n);
-static unsigned beat_at; // (a heart just given: the screen's pink beat, since)
+static unsigned beat_at; // (just milked: the screen's flush, since)
 // "Similar to this": the two tags of these that say most what it is: specific ones (a character, a
 // series: long, with underscores or brackets) before generic ones, never the generic ones of a list,
 // never one already searched for (exclude). out: "a b", or "" when there's none.

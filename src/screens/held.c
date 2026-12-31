@@ -3,7 +3,7 @@
 // (part of main.c's one translation unit: #included there, in order; see main.c)
 enum { HE_STARS, HE_LEVEL, HE_CAT, HE_OPEN, HE_HEART, HE_SELECT, HE_TAGS, HE_DELETE, HE_N };
 enum { HE_W = 760, HE_H = 200, HE_X = (W - HE_W) / 2, HE_Y = H - HE_H - 10, HE_TOP = 14, HE_ROOM = HE_Y - HE_TOP - 16 };
-static struct { Spring up; int item, on, plays; unsigned at, heart; float w, h; } held;
+static struct { Spring up; int item, on, plays; unsigned at, milk; float w, h; } held;
 static int held_card(int i, float *w, float *h) { // (its place in the grid is empty meanwhile; the picture it wants there: that size)
   if (held.up.x <= 0.004f || i != held.item) return 0;
   *w = held.w; *h = held.h;
@@ -42,13 +42,13 @@ static void held_box(int k, int sel_, float x, float y, float w, float h, unsign
 }
 static void held_draw(float page) { // (page: how far the grid is scrolled)
   const int open = lsheet == LS_QUICK && quick_item >= 0 && quick_item < vault.n;
-  if (open && (!held.on || held.item != quick_item)) { held_stop(); held.on = 1; held.item = quick_item; held.at = now_at(); held.heart = 0; lsheet_sel = HE_OPEN; }
+  if (open && (!held.on || held.item != quick_item)) { held_stop(); held.on = 1; held.item = quick_item; held.at = now_at(); held.milk = 0; lsheet_sel = HE_OPEN; }
   if (!open) { if (lsheet == LS_QUICK) lsheet = LS_NONE; if (held.on) { held.on = 0; held_stop(); } }
   const float t = spring(&held.up, open, open ? 0.25f : 0.34f, open ? 0.76f : 1, 0.003f), tt = cv_01(t);
   if (t <= 0 && !open) return;
   const int i = held.item;
   if (i < 0 || i >= vault.n) { held.up = (Spring){0, 0}; return; }
-  const LvItem *it = &vault.items[i];
+  LvItem *it = &vault.items[i];
   popup_dim(SIDE_DIM, tt);
   if (open && !held.plays && (is_video(it) || is_gif(it)) && now_at() - held.at > 9) held_play(it);
   // --- the card, out of its place in the grid ---
@@ -81,8 +81,7 @@ static void held_draw(float page) { // (page: how far the grid is scrolled)
       rrect(x + 14, y + h - 12, fmaxf(4, (w - 28) * f), 4, 2, ACC);
     }
     if (open && held.plays && !film && now_at() - held.at > 40) spinner(x + w - 24, y + h - 24, 9);
-    const float hu = held.heart ? run(held.heart, 46) : 1;
-    if (hu < 1) heart(x + w / 2, y + h / 2 - 12 * cv_in2(hu), 34 * cv_back(cv_part(hu, 0, 0.4f)), with_alpha(ACC, (int)(235 * (1 - cv_in2(cv_part(hu, 0.5f, 1))))));
+    if (held.milk) milk_show(x + w / 2, y + h / 2 - 16, 92, held.milk, lv_likes_of(&vault, it));
   }
   // --- the panel, up from under it ---
   int act = -1, d = 0;
@@ -147,7 +146,7 @@ static void held_draw(float page) { // (page: how far the grid is scrolled)
       if (hit((int)cx, (int)ya, (int)wa[2] / 2, (int)ha)) { lsheet_sel = HE_CAT; d = -1; }
       if (hit((int)(cx + wa[2] / 2), (int)ya, (int)wa[2] / 2, (int)ha)) { lsheet_sel = HE_CAT; d = 1; }
     }
-    static const char *const IC[] = {"play_fill", "heart_fill", "check", "tag", "trash"}, *const NM[] = {"Open", "Heart", "Select", "Tags", "Delete"};
+    static const char *const IC[] = {"play_fill", "milked", "check", "tag", "trash"}, *const NM[] = {"Open", "Milked", "Select", "Tags", "Delete"};
     const float bw = (HE_W - 24 - 4 * 10) / 5.0f;
     for (int k = 0; k < 5; k++) {
       const float in_b = open ? cv_out3(run(held.at + 9 + k * 2, 16)) : 1;
@@ -156,9 +155,9 @@ static void held_draw(float page) { // (page: how far the grid is scrolled)
       const unsigned c = hot > 0 ? RGBA(235, 92, 104, 255) : ACC;
       GROUP(0, 0, sink(key_of(77, 36, k), held_press(bx, yb, bw, hb)), bx + bw / 2, yb + hb / 2, 1);
       held_box(HE_OPEN + k, s, bx, yb, bw, hb, c);
-      icon_pop(k == 0 && !is_video(it) ? "image" : IC[k], bx + bw / 2, yb + 25, k == 1 && held.heart ? pop_sc_at(held.heart) : 1, c);
+      icon_pop(k == 0 && !is_video(it) ? "image" : IC[k], bx + bw / 2, yb + 25, k == 1 && held.milk ? pop_sc_at(held.milk) : 1, c);
       char nb[40]; const int nl = k == 1 ? lv_likes_of(&vault, it) : 0;
-      if (nl) snprintf(nb, sizeof nb, "Heart  %d", nl); else snprintf(nb, sizeof nb, "%s", NM[k]);
+      if (nl) snprintf(nb, sizeof nb, "Milked  %d", nl); else snprintf(nb, sizeof nb, "%s", NM[k]);
       text_center((int)(bx + bw / 2), (int)yb + 56, TEXT, 15, nb);
       if (hit((int)bx, (int)yb, (int)bw, (int)hb)) { lsheet_sel = HE_OPEN + k; act = HE_OPEN + k; }
     }
@@ -176,7 +175,7 @@ static void held_draw(float page) { // (page: how far the grid is scrolled)
   if (d && lsheet_sel == HE_STARS) { int q = it->quality + (d > 0 ? 1 : -1); if (d == 2 && q > 3) q = 1; sfx(SFX_TOGGLE); set_int(i, "quality", q < 1 ? 1 : q > 3 ? 3 : q); }
   if (d && lsheet_sel == HE_LEVEL) { int l = it->nsfw + (d > 0 ? 1 : -1); if (d == 2 && l > 10) l = 1; sfx(SFX_TICK); set_int(i, "nsfw", l < 1 ? 1 : l > 10 ? 10 : l); }
   if (d && lsheet_sel == HE_CAT) { sfx(SFX_TOGGLE); set_category(i, d > 0 ? 1 : -1); }
-  if (act == HE_HEART) { char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); views_save_async(); held.heart = now_at(); sfx(SFX_DONE); }
+  if (act == HE_HEART) { char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); views_save_async(); held.milk = milk_more(held.milk); sfx_milk(); }
   if (act == HE_TAGS && !ime_open) item_tags_ask(i);
   const int out = in.tap && act < 0 && in.tap_y < HE_Y && !(in.tap_x >= x && in.tap_x < x + w && in.tap_y >= y && in.tap_y < y + h);
   const int on_card_ = in.tap && act < 0 && !out && in.tap_y < HE_Y;

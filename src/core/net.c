@@ -495,6 +495,7 @@ typedef struct {
   void (*comes)(void *u, const uint8_t *b, size_t n, size_t all); // (lv_http_set_comes; whole: all of it, 0: not told)
   void *comes_u;
   size_t whole;
+  int patient;         // (a place that takes its time to say anything: waited for, 40 seconds)
 } Sink;
 
 static size_t take(char *p, size_t sz, size_t nm, Sink *s) {
@@ -963,7 +964,7 @@ static int ask_begin(Ask *a, Lane *l, int k, const LvHttp *h, const char *url, S
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 12L);
   // (what has all but stopped: ask_watch sees sooner to what has stopped altogether)
   curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, s->total || s->flow ? 1024L : 200L);
-  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->total || s->flow ? 10L : 20L);
+  curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, s->total || s->flow ? 10L : s->patient ? 40L : 20L);
   // (a page (an answer to read, not a file being downloaded with its progress shown): 45 seconds at
   //  most in all. A server trickling bytes held a thread for minutes: "stuck loading")
   if (!s->f && !s->progress && !s->flow && s->max && s->max <= (8u << 20)) curl_easy_setopt(c, CURLOPT_TIMEOUT, 45L);
@@ -1029,7 +1030,7 @@ static void ask_watch(Ask *a) {
   if (!lv_net_online()) { snprintf(a->why, sizeof a->why, "The Wi-Fi was lost"); ask_stop(a, CURLE_COULDNT_CONNECT); return; }
   // (a connection from before that says nothing: most likely it's been gone for a while, and nobody told
   //  us. Asked for again on a new one, which is there in half a second)
-  if (!a->fresh && !a->heard && !a->again && ask_gets(a) && still > (a->idle > 1000000 ? 4000000 : 10000000)) { LOG("net: no word on an old connection: a new one\n"); lv_net_reset(); a->l->gen = net_gen; ask_stop(a, CURLE_GOT_NOTHING); return; }
+  if (!s->patient && !a->fresh && !a->heard && !a->again && ask_gets(a) && still > (a->idle > 1000000 ? 4000000 : 10000000)) { LOG("net: no word on an old connection: a new one\n"); lv_net_reset(); a->l->gen = net_gen; ask_stop(a, CURLE_GOT_NOTHING); return; }
   // (a big file that came and stopped: a new connection is quicker than waiting for that one to come
   //  round. Whoever asked goes on from where it was)
   if ((s->total || s->flow) && still > (a->heard ? 4000000 : 10000000)) { ask_stop(a, CURLE_OPERATION_TIMEDOUT); return; }
@@ -1241,6 +1242,7 @@ static int many_put(LvMany *m, const char *url, const char *referer, const LvReq
 }
 size_t lv_many_had(const LvMany *m, const void *tag) { for (int k = 0; m && k < AT_ONCE; k++) if (m->q[k].on && m->q[k].tag == tag) return m->q[k].s.n; return 0; }
 int lv_many_req(LvMany *m, const char *url, const char *referer, const LvReq *rq, const char *path, size_t max, volatile int *cancel, void *tag) { return many_put(m, url, referer, rq, path, &(Sink){.max = max, .cancel = cancel}, tag); }
+int lv_many_wait(LvMany *m, const char *url, const LvReq *rq, size_t max, volatile int *cancel, void *tag) { return many_put(m, url, NULL, rq, NULL, &(Sink){.max = max, .cancel = cancel, .patient = 1}, tag); }
 int lv_many_add(LvMany *m, const char *url, const char *referer, size_t max, volatile int *cancel, void *tag) { return lv_many_req(m, url, referer, NULL, NULL, max, cancel, tag); }
 int lv_many_flow(LvMany *m, const char *url, const char *referer, int64_t from, int64_t to, const LvFlow *f, volatile int *cancel, void *tag) {
   return many_put(m, url, referer, NULL, NULL, &(Sink){.flow = f, .cancel = cancel, .from = from, .to = to > from ? to - 1 : 0}, tag);

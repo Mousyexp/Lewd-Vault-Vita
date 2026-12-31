@@ -161,6 +161,8 @@ class Site(socketserver.StreamRequestHandler):
             self.head(302, "Location: /once/%s/%s-to%d" % (size, path.rsplit("/", 1)[1], t), "Content-Length: 5")
             self.wfile.write(b"moved")
             return True
+        if what == "thinks":  # (it says nothing for 12 seconds, and then all of it)
+            time.sleep(12)
         if what == "missing" or (what in ("expired", "once") and t > 1):
             self.head(404 if what == "missing" else 403, "Content-Length: 900")
             self.wfile.write(b"<html>" * 150)

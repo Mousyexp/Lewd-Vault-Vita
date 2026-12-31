@@ -85,6 +85,15 @@ static void view_gone(void) {
   page_turned(&lmove, view_to.dir, item, por, view_to.vel);
   touch_spent(&vtouch);
 }
+// One more time for this one: counted, heard, and seen (large: over the picture too, not only in its button)
+static void view_milk(LvItem *it, int large) {
+  char now[40];
+  now_iso(now, sizeof now);
+  lv_liked(&vault, it, now);
+  beat_at = now_at();
+  if (large) milk_at = milk_more(milk_at);
+  sfx_milk();
+}
 static void draw_viewer(void) {
   if (nshown == 0) { fly_end(&lfly); screen = S_LIBRARY; return; }
   if (view_to.on) view_gone();
@@ -366,7 +375,8 @@ static void draw_viewer(void) {
     in.touching = 0; in.tap = 0; in.dbl = 0; in.flicked = 0; in.moved = 0;
   }
   // (a video: up and down on its left third darkens or brightens it; on its right third, the volume)
-  const int fast = vc_fast_hold(vid, !nu.on && frame_no >= chrome_until && !slideshow && details_y < 0.05f && zoom < 1.01f && go == 0 && !lfly.phase && !film.on && !side_drag);
+  const int fast = vc_fast_hold(vid, !nu.on && !slideshow && details_y < 0.05f && zoom < 1.01f && !lfly.phase && !film.on && !side_drag, frame_no < chrome_until, go);
+  if (fast && frame_no < chrome_until) chrome_until = frame_no;
   static unsigned side_at;
   if (vid && !vid_clip && in.touching && !fast && !film.held && zoom < 1.01f && !lv_por && details_y < 0.05f) {
     float mdy = in.ty - in.down_y, mdx = in.tx - in.down_x;
@@ -418,7 +428,7 @@ static void draw_viewer(void) {
     vflash(s);
     quiet = frame_no >= chrome_until;
   }
-  else if (in.dbl && cfg.dbltap && details_y < 0.5f) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; heart_at = frame_no ? frame_no : 1; }
+  else if (in.dbl && cfg.dbltap && details_y < 0.5f) view_milk(it, 1);
   else if (in.dbl) { float ox, oy; view_tap_off(lv_por, lv_aw, lv_ah, &ox, &oy); if (zoom > 1.5f) zoom_go(&lmove, zoom, pan_x, pan_y, 1, 0, 0); else zoom_go(&lmove, zoom, pan_x, pan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
   else if (in.tap && details_y < 0.5f) {
     int chrome_on = frame_no < chrome_until || (player && lv_video_paused(vid));
@@ -427,7 +437,7 @@ static void draw_viewer(void) {
     else if (frame_no < chrome_until && fv_back_hit()) { view_leave(); return; }
     else if (frame_no < chrome_until && in.tap_x > W - 70 && in.tap_y < 60) { details = 1; }
     else if (frame_no < chrome_until && view_btn_hit(is_video(it), VH_VIEW_RX)) { view_options_open(is_video(it)); return; }
-    else if (frame_no < chrome_until && hypotf(in.tap_x - VH_HEART_X, in.tap_y - VH_HEART_Y) < 32) { char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = frame_no ? frame_no : 1; sfx(SFX_DONE); }
+    else if (frame_no < chrome_until && in.tap_x >= VH_MILK_X - 5 && in.tap_x < VH_MILK_X + MILK_BTN_W + 5 && in.tap_y < 62) view_milk(it, 0);
     else if (frame_no < chrome_until && !slideshow && nshown > 1 && in.tap_y > H - 90 - (vid && !vid_clip ? 118 : 0) && in.tap_y < H - (vid && !vid_clip ? 118 : 0)) {} // (the filmstrip's)
     else if (player && vctl_dbl_side(in.tap_x)) vc_tap_wait();
     else chrome_until = frame_no < chrome_until ? frame_no : frame_no + 240;
@@ -463,7 +473,7 @@ static void draw_viewer(void) {
     if (skip_run()) slide_go(0);
   }
   else if (in.pressed & SCE_CTRL_TRIANGLE) { sfx(details ? SFX_CLOSE : SFX_OPEN); details = !details; }
-  if (in.pressed & SCE_CTRL_SQUARE) { sfx(SFX_DONE); char now[40]; now_iso(now, sizeof now); lv_liked(&vault, it, now); beat_at = heart_at = frame_no ? frame_no : 1; chrome_until = frame_no + 240; } // (the big heart, as a double tap shows)
+  if (in.pressed & SCE_CTRL_SQUARE) { view_milk(it, 1); chrome_until = frame_no + 240; } // (the big heart, as a double tap shows)
   if (in.pressed & SCE_CTRL_START) {
     // (a slideshow goes through its own list: from here, if this one's in it, else from its start)
     if (!slideshow && !show_pool) { int was = shown[vk], k = show_pool_on(was); if (!nshown) { show_pool = 0; refilter(); say("No pictures, GIFs or short clips to show"); return; } if (shown[k] != was) { show_item(k); } else vk = k; }
@@ -497,16 +507,6 @@ static void draw_viewer(void) {
 
   // --- the slideshow moves on by itself: pictures after the interval, clips when they've been round ---
   if (slideshow && !view_to.on && go == 0 && !slide_waits() && slide_part() >= 1) slide_go(0);
-  // (a double tap's heart)
-  if (heart_at && frame_no - heart_at < 50) {
-    const float u = run(heart_at, 50), a = 1 - cv_in2(cv_part(u, 0.45f, 1)), e = cv_out3(cv_part(u, 0.04f, 0.8f));
-    SOFT(1);
-    heart(W / 2, H / 2 - 10 * cv_in2(u), 38 * cv_back(cv_part(u, 0, 0.36f)) * (1 + 0.14f * cv_in2(u)), with_alpha(ACC, (int)(235 * a)));
-    for (int k = 0; k < 12; k++) { // (small hearts bursting out of it, two colours, each its own way, sinking as they go)
-      const float an = k * 0.5236f + 0.2f, d = 26 + e * (84 + (k * 7 % 5) * 13);
-      heart(W / 2 + cosf(an) * d, H / 2 + sinf(an) * d - e * 22 + u * u * 40, (5 + (k % 3) * 2) * (1 - 0.5f * u), with_alpha(mix_col(ACC, k & 1 ? ACC2 : TEXT, 0.3f), (int)(230 * a)));
-    }
-  } else heart_at = 0;
 
   if (vseek != INT64_MIN && vid && !vid_clip) { lv_video_seek(vid, vseek < 0 ? 0 : vseek); if (!quiet) chrome_until = frame_no + 300; }
   // --- the controls on top: in from the screen's edges, and away to them again ---
@@ -526,37 +526,15 @@ static void draw_viewer(void) {
       snprintf(pos, sizeof pos, "%d of %d", vk + 1, nshown);
       roll_text(key_of(20, 1, 1), W / 2, 36, with_alpha(TEXT, a), 17, pos, 0.5f);
     }
-    // heart and details
+    // Milked and details
     view_btn_draw(is_video(it), a, VH_VIEW_RX);
-    { // (the heart: how many times, and a pop with a +1 rising when it's given another)
-      static int last_n = -1, last_it = -1; static unsigned pop_at_;
-      int nl = lv_likes_of(&vault, it);
-      if (last_it == vk && nl > last_n && last_n >= 0) { pop_at_ = now_at(); beat_at = pop_at_; }
+    { // (Milked: how many times; given another, it fills up and runs over)
+      static int last_n = -1, last_it = -1; static unsigned given;
+      const int nl = lv_likes_of(&vault, it);
+      if (last_it == vk && nl > last_n && last_n >= 0) { given = now_at(); if (!beat_at) beat_at = given; } else if (last_it != vk) given = 0;
       last_it = vk; last_n = nl;
-      const float pu = run(pop_at_, 34), sc = pu < 1 ? pop_sc_at(pop_at_) : 1;
-      if (pu >= 1) pop_at_ = 0;
-      // (a big round glass button of its own: rose when it has hearts, its count in a little pill)
-      const float hx = VH_HEART_X, hy = VH_HEART_Y, hr = 25;
-      const float rose = follow_from(key_of(20, 2, vk & 1), nl != 0, nl != 0, 0.3f);
-      {
-        GROUP(0, 0, sink(key_of(19, 2, 1), in.touching && !in.moved && hypotf(in.down_x - hx, in.down_y - hy) < 32) * (1 + (sc - 1) * 0.5f), hx, hy, 1);
-        circle(hx, hy + 3, hr + 1, RGBA(0, 0, 0, a / 3));
-        circle(hx, hy, hr, mix_col4(with_alpha(mix_col(SURF2, ACC, 0.2f), a * 200 / 255), with_alpha(mix_col(ACC, RGBA(255, 90, 140, 255), 0.5f), a), rose));
-        gloss(hx, hy, hr, RGBA(255, 255, 255, a / 3));
-        SOFT(pu < 1);
-        heart(hx, hy + 1, 11 * (1 + (sc - 1) * 1.6f), with_alpha(mix_col(TEXT, RGBA(255, 255, 255, 255), rose), a));
-      }
-      if (pu < 1) { // (small hearts bursting from the button)
-        const float e = cv_out3(pu * 1.3f);
-        SOFT(1);
-        for (int k = 0; k < 8; k++) { float an = k * 0.785f + 0.4f, d = hr + 4 + e * (26 + (k & 1) * 12); heart(hx + cosf(an) * d, hy + sinf(an) * d + pu * pu * 12, 4.5f * (1 - 0.6f * pu), with_alpha(mix_col(ACC, TEXT, (k & 1) * 0.4f), (int)(a * (1 - cv_in2(pu))))); }
-      }
-      if (nl > 0) { // (its count: a small pill under it; a new number rolls up into it, the old one up and out)
-        char nb[12]; snprintf(nb, sizeof nb, "%d", nl); int pw = text_w(11, nb) + 12;
-        rrect(hx - pw / 2.0f, hy + 15, pw, 18, 9, RGBA(0, 0, 0, a * 2 / 3));
-        roll_text(key_of(20, 3, 1), hx, hy + 28, with_alpha(TEXT, a), 11, nb, 0.5f);
-      } // (its count: a small pill under it, clear of its neighbours)
-      if (pu < 1) { SOFT(1); text_center(hx, hy - 30 - 24 * cv_out2(pu), with_alpha(ACC, (int)(255 * (1 - cv_in2(pu)))), 16, "+1"); }
+      if (given && run(given, 56) >= 1) given = 0;
+      milk_button(VH_MILK_X, VH_MILK_Y, nl, in.touching && !in.moved && in.down_x >= VH_MILK_X && in.down_x < VH_MILK_X + MILK_BTN_W && in.down_y < 60, given, a);
     }
     {
       GROUP(0, 0, sink(key_of(19, 3, 1), in.touching && !in.moved && in.down_x > W - 70 && in.down_y < 60), W - 38, 30, 1);
@@ -587,6 +565,8 @@ static void draw_viewer(void) {
     vc_waits_draw(v, seen && lv_video_buffering(v), seen, avail_h / 2, NULL);
   }
   if (vid && !vid_clip) vctl_flash_draw();
+  // (a double tap's, or □'s: the large one, over the buttons too)
+  if (milk_at && !milk_show(W / 2, H / 2 - 24, 150, milk_at, lv_likes_of(&vault, it))) milk_at = 0;
   next_up_draw(player ? vid : NULL, cu);
   if (slideshow) slide_draw(cu);
   // --- the filmstrip: the ones either side, to jump to, or to go through with a finger (filmstrip.c) ---
@@ -699,8 +679,8 @@ static void draw_viewer(void) {
       else snprintf(line, sizeof line, "%d × %d", it->width, it->height);
       text(30, top + 104, FAINT, 15, line);
     }
-    snprintf(line, sizeof line, "Seen %lld %s  ·  %lld %s  ·  added %.10s", lv_views_of(&vault, it), lv_views_of(&vault, it) == 1 ? "time" : "times",
-             lv_likes_of(&vault, it), lv_likes_of(&vault, it) == 1 ? "heart" : "hearts", it->added);
+    snprintf(line, sizeof line, "Seen %lld %s  ·  milked %lld %s  ·  added %.10s", lv_views_of(&vault, it), lv_views_of(&vault, it) == 1 ? "time" : "times",
+             lv_likes_of(&vault, it), lv_likes_of(&vault, it) == 1 ? "time" : "times", it->added);
     { LATER(3); text(30, top + 130, FAINT, 15, line); }
     {
     LATER(4);

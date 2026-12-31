@@ -952,6 +952,10 @@ static EPic *epic_by(unsigned addr, const char *url, int size, int made, int ask
 static EPic *epic(const char *url, int size, int made, int ask) { return url && url[0] ? epic_by((unsigned)addr_key(url), url, size, made, ask) : NULL; }
 static vita2d_texture *epic_tex(EPic *e) { return !e || e->st != 2 || (e->held && (int)(now_at() - e->at) < 0) ? NULL : e->t ? e->t : tray_tex(&ep_tray, e->ref); }
 static Pic *epic_pic(EPic *e) { return e ? tray_find(&ep_tray, e->ref) : NULL; }
+// It's long in coming (n of the screen's pictures since it was first asked for), or it didn't come at all the last time: what else there
+// is to show is looked for and shown meanwhile, and stays if it never does. (One was waited for as long as it was "on its way", and one
+// that couldn't be had was on its way again half a minute later: a card that loaded for ever)
+static int epic_late(const EPic *e, int n) { return e && e->st != 2 && e->since && (e->failed || now_at() - e->since > (unsigned)n); }
 static float epic_in(EPic *e) { return e->t || e->held ? cv_soft(run(e->at, 24)) : pic_in(epic_pic(e)); }
 static struct { Stage s; int at; unsigned key, tint; } ep_in; // (a banner on its way into its texture, a slice a frame: a megabyte and a half at once was a screen missed)
 static unsigned hero_drawn[2]; // (Episodes' banner, Comics': the frame it was last drawn in)
@@ -1722,11 +1726,12 @@ static EPic *ep_wide(int k, const char *poster, int size, int ask) {
     EPic *c = !w || w->st == 3 || (w->since && now_at() - w->since > 30) ? ep_cut_of(k, poster, size, ask) : NULL;
     return c && (c->st == 2 || !w || w->st == 3) ? c : w ? w : c;
   }
-  if (w && w->st != 3 && (size == EP_CARD || size == EP_HERO)) return w;
+  const int waits = w && w->st != 3 && !epic_late(w, size == EP_CARD || size == EP_HERO ? 240 : 150); // (it's worth waiting for)
+  if (waits && (size == EP_CARD || size == EP_HERO)) return w;
   if (!b && k >= 0 && !cat_settled(k) && (size == EP_CARD || size == EP_HERO)) return NULL;
   EPic *m;
-  if (k >= 0) m = ep_pic(k, size, size, 1, w && w->st != 3 ? 0 : ask);
-  else { char u[300]; const LvCatShow s = {.poster = poster}; ep_poster(&s, size, u, sizeof u); m = epic(u, size, 1, w && w->st != 3 ? 0 : ask); }
+  if (k >= 0) m = ep_pic(k, size, size, 1, waits ? 0 : ask);
+  else { char u[300]; const LvCatShow s = {.poster = poster}; ep_poster(&s, size, u, sizeof u); m = epic(u, size, 1, waits ? 0 : ask); }
   return m && m->st == 2 ? m : w && w->st != 3 ? w : m;
 }
 static vita2d_texture *ep_small(const char *poster) { char u[300]; const LvCatShow s = {.poster = poster}; ep_poster(&s, EP_POSTER, u, sizeof u); return epic_tex(epic(u, EP_POSTER, 0, 0)); }
@@ -1933,16 +1938,28 @@ static int watch_place(const Watch *w) { // (in the catalogue, which is long: lo
   if (p->key != key || p->ver != cat_ver + 1) { p->key = key; p->ver = cat_ver + 1; p->k = cat_slug(w->slug); }
   return p->k;
 }
-static EPic *watch_still(const Watch *w, int size, int ask) {
+// (the best that's here; the next best is asked for once a better one is long in coming, and makes room for it when it does. *under: what
+//  was there till then, for it to come up over)
+static EPic *watch_still_on(const Watch *w, int size, int ask, EPic **under) {
   const int k = watch_place(w);
   const char *u = strncmp(w->still, LV_HSTREAM, sizeof LV_HSTREAM - 1) && (!w->still[0] || lv_still_worth(w->site) < 2) ? cat_still(k, w->ep) : NULL;
   EPic *e = u ? epic(u, size, 0, ask) : NULL;
-  if ((!e || e->st == 3) && w->still[0]) e = epic(w->still, size, 0, ask);
-  return e && e->st != 3 ? e : ep_wide(k, w->poster, size, ask);
+  if (epic_tex(e) && epic_in(e) >= 1) return e;
+  EPic *own = w->still[0] ? epic(w->still, size, 0, !e || e->st == 3 || epic_late(e, 150) ? ask : 0) : NULL;
+  if (own && epic_tex(own) && epic_in(own) >= 1 && !epic_tex(e)) return own;
+  EPic *const it[] = {e, own, ep_wide(k, w->poster, size, (!e || e->st == 3 || epic_late(e, 150)) && (!own || own->st == 3 || epic_late(own, 150)) ? ask : 0)};
+  EPic *here = NULL, *comes = NULL;
+  for (int i = 0; i < 3; i++) {
+    if (!it[i] || it[i]->st == 3) continue;
+    if (!epic_tex(it[i])) { if (!comes) comes = it[i]; continue; }
+    if (!here) { here = it[i]; if (epic_in(here) >= 1) break; } else { it[i]->used = drawn_no; if (under) *under = it[i]; break; }
+  }
+  return here ? here : comes;
 }
-static EPic *watch_pic(int k, int ask) {
+static EPic *watch_still(const Watch *w, int size, int ask) { return watch_still_on(w, size, ask, NULL); }
+static EPic *watch_pic(int k, int ask, EPic **under) {
   if (cp->comics) return ep_wide(cat_slug(cm_read_slug(k)), cm_read_poster(k), EP_CONT, ask);
-  return watch_still(&watch[k], EP_CONT, ask);
+  return watch_still_on(&watch[k], EP_CONT, ask, under);
 }
 static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go, int on) {
   const int w = r->l[k];
@@ -1950,10 +1967,10 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   const float L = spring(&r->lift[k], on, 0.3f, 0.8f, 0.004f), cw = 312, ch = 158;
   if (!cp->comics && epl_flies(slug, -1, 1) && fly_card(&wfly, wfly.id, x + go->dx, y + go->dy, cw, ch)) return;
   GROUP(go->dx, go->dy - 2 * L, go->sc * sink(key_of(PK(29), ri, k), touch_on(x, y, cw, ch)), x + cw / 2, y + ch / 2, go->a);
-  EPic *e = watch_pic(w, on ? 2 : 1);
-  vita2d_texture *t = epic_tex(e);
+  EPic *was = NULL, *e = watch_pic(w, on ? 2 : 1, &was);
+  vita2d_texture *t = epic_tex(e), *wt = epic_tex(was);
   round_exp = 2;
-  epic_under(e, x, y, cw, ch, 18);
+  if (wt) draw_cover_round(wt, x, y, cw, ch, 18, RGBA(255, 255, 255, 255)); else epic_under(e, x, y, cw, ch, 18);
   if (t) draw_cover_round(t, x, y, cw, ch, 18, RGBA(255, 255, 255, (int)(255 * epic_in(e))));
   round_exp = 3.5f;
   char l[96];
@@ -2034,7 +2051,7 @@ static void er_draw(int ri, float y, int lock) {
   for (int k = 0; k < r->n; k++) {
     const int on = open && k == r->col;
     if (home) {
-      if (x > -cw - 8 && x < W + 8) { CardAt go; card_here(&ep_cards, er_key(r, k), x, cy, cw, ch, epic_pic(watch_pic(r->l[k], 0)), 0, &go); go.dx += r->pull * fminf(6, fabsf(k + 0.5f - r->grip)); er_watch(r, ri, k, x, cy, &go, mine && k == r->col && !ep_free); }
+      if (x > -cw - 8 && x < W + 8) { CardAt go; card_here(&ep_cards, er_key(r, k), x, cy, cw, ch, epic_pic(watch_pic(r->l[k], 0, NULL)), 0, &go); go.dx += r->pull * fminf(6, fabsf(k + 0.5f - r->grip)); er_watch(r, ri, k, x, cy, &go, mine && k == r->col && !ep_free); }
       x += cw + gap;
       continue;
     }
@@ -2219,8 +2236,8 @@ static EPic *sp_pic(int e, int ask) { // (the one that's been shown stays, whate
     EPic *p = u ? epic(u, EP_STILL, 0, ask) : NULL;
     if (!p || p->st == 3) continue;
     if (epic_tex(p) && (which != 2 || sp_worth(e) > 0)) sp.stay[e] = (signed char)(which + 1);
-    if (which != 3 || epic_tex(p)) return comes && !epic_tex(p) ? comes : p;
-    comes = p; // (till it's here, the one there was)
+    if (epic_tex(p) || (which != 3 && !epic_late(p, 240))) return comes && !epic_tex(p) ? comes : p;
+    if (!comes) comes = p; // (till it's here, the one there was)
   }
   return comes;
 }

@@ -24,22 +24,23 @@ static void away_words(int comic, int k, char *name, size_t nc, char *at, size_t
   }
   lv_utf8_whole(name);
 }
-static EPic *away_pic(int comic, int k) {
+static EPic *away_pic(int comic, int k, EPic **under) {
   if (comic) { char u[300]; const LvCatShow s = {.poster = prog[k].cover}; ep_poster(&s, EP_POSTER, u, sizeof u); return epic(u, EP_POSTER, 0, 1); }
-  return watch_still(&watch[k], EP_STILL, 1);
+  return watch_still_on(&watch[k], EP_STILL, 1, under);
 }
 static int away_n(int comic) { return comic ? nprog : nwatch; }
-static vita2d_texture *away_tex(int comic, int k, float *in_) {
+static vita2d_texture *away_tex(int comic, int k, float *in_, vita2d_texture **under) { // (in_: how far it has come up, over what was there before it)
   static unsigned seen;
   cp = &cat_pages[comic];
   if (k >= away_n(comic)) return NULL;
   if (fresh(&seen)) np_start(&ep_pics);
-  EPic *e = away_pic(comic, k);
+  EPic *was = NULL, *e = away_pic(comic, k, &was);
   vita2d_texture *t = epic_tex(e);
-  if (in_) *in_ = t ? epic_in(e) : 0;
+  *under = epic_tex(was);
+  *in_ = t ? epic_in(e) : 0;
   return t;
 }
-static int away_state(int comic, int k) { if (k >= away_n(comic)) return 3; EPic *e = away_pic(comic, k); return e ? e->st : 3; }
+static int away_state(int comic, int k) { if (k >= away_n(comic)) return 3; EPic *e = away_pic(comic, k, NULL); return e ? e->st : 3; }
 static int away_flies(int comic, int k) { return !comic && k < nwatch && wfly.phase && wv_back == S_LIBRARY && epl_is(wv) && epl->from == 2 && !strcmp(epl->w[wv].slug, watch[k].slug); }
 static void away_ask(void) { if (nep_asked || nep_got) { epics_take(); epics_ask(); } } // (once the page is drawn)
 static void away_open(int comic, int k) {

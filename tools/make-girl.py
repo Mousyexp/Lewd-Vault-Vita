@@ -8,13 +8,17 @@ laid together there. The rest of her follows how each part goes from one drawing
 
   make-girl.py poses OLD.webp DIR      the ten drawings, each the mean of its pictures in the GIF (less noise)
   make-girl.py larger DIR              twice as large, by waifu2x (the package waifu2x-ncnn-py; the only step that needs it)
-  make-girl.py sheet DIR OUT.webp      the pictures in between, at the size the app shows them, sharpened
+  make-girl.py sheet DIR OUT.webp      the pictures in between, at the size the app shows them, sharpened: 64, evenly on
+  make-girl.py paced EVEN.webp OUT.webp   from that sheet the one the app has: a picture for each of the screen's on her way
+                                       up, slowing down as she gets there, each made between the two of the sheet it falls
+                                       between (they're a pixel or two apart). `git show 3f92e8f:decor/peace.webp` is EVEN
 
 Needs numpy, Pillow and opencv-python-headless. src/app/decor.c has the sheet's numbers.
 """
 import sys, os
 import numpy as np
 
+WAY, ACROSS, FIRST = 78, 9, 5                                 # the app's: her way up, in the screen's pictures; how many across; from which of the 64 (before it her arm hangs all but still)
 COLS, HIGH, WIDE = 8, 106, 111                                # the sheet: pictures across, and one's size on the screen
 POSES = {1: (1, 2), 3: (3, 4), 5: (5,), 6: (6, 7), 8: (8,), 9: (9,), 10: (10, 11), 12: (12,), 13: (13, 14), 15: range(15, 26)}
 WHEN = {1: 0, 3: 170, 5: 290, 6: 395, 8: 495, 9: 575, 10: 690, 12: 800, 13: 895, 15: 1000}  # ms: when she's in each
@@ -288,7 +292,44 @@ def sheet(folder, out):
     print(len(ts), 'pictures,', big.shape[1], 'x', big.shape[0], '-', os.path.getsize(out) >> 10, 'KB')
 
 
+def paced(even, out):
+    import cv2
+    from PIL import Image
+    a = np.asarray(Image.open(even).convert('RGBA')).astype(np.float32) / 255
+    a = np.dstack([a[..., :3] * a[..., 3:], a[..., 3]])
+    one = [a[i // COLS * (HIGH + 2) + 1:, i % COLS * (WIDE + 2) + 1:][:HIGH, :WIDE] for i in range(64)]
+    dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM); dis.setFinestScale(0); dis.setPatchStride(2); dis.setVariationalRefinementIterations(8)
+    x4 = lambda v: cv2.resize(v, (WIDE * 4, HIGH * 4), interpolation=cv2.INTER_CUBIC)
+    y, x = np.mgrid[0:HIGH * 4, 0:WIDE * 4].astype(np.float32)
+    ways = {}
+    def between(i, u):
+        if u < .02 or i >= 63: return one[min(i, 63)]
+        A, B = x4(one[i]), x4(one[i + 1])
+        if i not in ways:
+            g = [np.clip((v[..., 0] * .3 + v[..., 1] * .5 + v[..., 2] * .2 + .3 * (1 - v[..., 3])) * 255, 0, 255).astype(np.uint8) for v in (A, B)]
+            ways[i] = [cv2.GaussianBlur(dis.calc(g[k], g[1 - k], None), (0, 0), 3) for k in (0, 1)]
+        ab, ba = ways[i]
+        go = lambda v, w, k: cv2.remap(v, x + w[..., 0] * k, y + w[..., 1] * k, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        m = cv2.resize(np.clip(go(A, ba, u) * (1 - u) + go(B, ab, 1 - u) * u, 0, 1), (WIDE, HIGH), interpolation=cv2.INTER_AREA)
+        fine, lo, hi = m - cv2.GaussianBlur(m, (0, 0), .7), 0., 3.           # (as sharp as those either side)
+        edges = lambda v: cv2.Laplacian(np.clip(v[..., :3], 0, 1), cv2.CV_32F).var()
+        want = edges(one[i]) * (1 - u) + edges(one[i + 1]) * u
+        for _ in range(12): k = (lo + hi) / 2; lo, hi = (k, hi) if edges(m + k * fine) < want else (lo, k)
+        m = m + lo * fine
+        al = np.clip(m[..., 3], 0, 1)
+        return np.dstack([np.clip(m[..., :3], 0, al[..., None]), al])
+    rows = WAY // ACROSS + 1
+    big = np.zeros((rows * (HIGH + 2), ACROSS * (WIDE + 2), 4), np.float32); at = []
+    for k in range(WAY + 1):
+        u = k / WAY; p = FIRST + (63 - FIRST) * u * (1.35 + u * (.3 - .65 * u)); at.append(p) # (from full speed to rest)
+        b = between(int(p), p - int(p)); al = b[..., 3:]
+        yy, xx = k // ACROSS * (HIGH + 2) + 1, k % ACROSS * (WIDE + 2) + 1
+        big[yy:yy + HIGH, xx:xx + WIDE] = np.dstack([np.where(al > 1 / 255, b[..., :3] / np.maximum(al, 1 / 255), 0), al])
+    Image.fromarray((np.clip(big, 0, 1) * 255 + .5).astype(np.uint8), 'RGBA').save(out, quality=92, method=6, alpha_quality=100)
+    print(WAY + 1, 'pictures,', big.shape[1], 'x', big.shape[0], '-', os.path.getsize(out) >> 10, 'KB; her arm past the edge up to', sum(p < 27 for p in at), 'less and less from', sum(p < 21 for p in at))
+
+
 if __name__ == '__main__':
-    what = {'poses': poses, 'larger': larger, 'sheet': sheet}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    what = {'poses': poses, 'larger': larger, 'sheet': sheet, 'paced': paced}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     if not what: sys.exit(__doc__)
     what(*sys.argv[2:])

@@ -11,7 +11,7 @@ static void lib_locate(const char *page);
 static int cat = -1;           // -1: every category
 static char query[128];
 // (their numbers are kept in config.txt: new ones only ever go on the end)
-static const char *SORTS[] = {"Newest", "Oldest", "Most viewed", "Top rated", "Most appreciated", "Shuffle", "For you",
+static const char *SORTS[] = {"Newest", "Oldest", "Most viewed", "Top rated", "Most milked", "Shuffle", "For you",
                               "Least viewed", "Recently viewed", "Most time spent", "Largest files"};
 #define NSORTS 11
 // ----- storage: what the app takes on the card (the vault's files, and its own data: caches, offline

@@ -3,7 +3,7 @@
 For whoever goes on with this branch (`claude/zen-volta-ok8ova`, which has all of `claude/trusting-heisenberg-5s4jvx`)
 without having seen the work so far.
 Delete this file when the branch is merged. `AGENTS.md` has the rules, `docs/GUIDE.md` how the app works; read both
-first. State of 2026-12-30.
+first. State of 2026-12-31.
 
 ## Where things stand
 
@@ -125,6 +125,10 @@ Commits since `main`, oldest first:
     The VPK handed over (31 Dec) is 3f92e8f, built with VitaSDK's Docker image. In Vita3K: a film from a made-up JAVGG and a three-hour one
     from a made-up Eporner play, 2× on a stream works, also after leaving and coming back. Still open: Comics on the owner's Vita (Vita3K doesn't
     mind the bad read, so only the Vita can tell).
+40. **After "it's perfect now"** (the owner, on 3f92e8f): a few adjustments. **Pictures that never came** in Continue watching: hstream.moe needs some 20 s for a picture it hasn't made
+    yet (measured on the show named), and was let go of after 6, each time anew. Asked again it's given 40 (`lv_many_wait`), and the poster stands in; a kept copy that no longer reads is fetched
+    again. **2x in the Library**: any drift of the finger, and the controls being there, kept it from starting. **Milked** in place of the heart (`src/app/milk.c`; the lists' columns stay as they are, the PC
+    reads them). The peace sign 20 % slower (one picture a frame, made by `tools/make-girl.py paced`); Settings without the ring; the 10 s skip; the Library's kinds.
 
 ## To do, in this order
 

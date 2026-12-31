@@ -20,6 +20,7 @@ typedef struct {
   const NetPics *of;
   volatile int cancel;
   int tries;
+  int slow;             // (nothing came of it for 6 seconds the last time: its place is given longer now)
   int page;             // (what's on its way is a page that names the picture: LV_WIDE_OF, LV_LOGO_OF. 2: that picture now. TMDB_1 on: where a look-up there has got to)
   uint64_t at;          // (when it was asked for; one that's to be asked for again: when)
 } PicAsk;
@@ -264,8 +265,9 @@ static int front_of(const uint8_t *b, size_t n, int w, int h, LvPixels *px) {
   px->w = w; px->h = h;
   return 1;
 }
-// (its bytes: made into a picture and handed over. The copy on the card after that, nobody waits for it)
-static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
+// (its bytes: made into a picture and handed over. The copy on the card after that, nobody waits for it. 0: a kept one that no
+//  longer reads. It's gone from the card then, and is still to be fetched)
+static int np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   LvPixels px = {0};
   lv_trail(fetched ? "reads a picture that came from" : "reads a kept picture of", p->url);
   p->iw = p->ih = 0;
@@ -278,13 +280,15 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
   const int ok = b && !none && (p->mark ? lv_mark(b, n, p->w, p->h, &px) == 0 : front ? front_of(b, n, p->w, p->h, &px) : decode_exact(b, n, p->w, p->h, &px) == 0);
   if (!ok) { px.rgba = NULL; p->iw = p->ih = 0; }
   else if (p->iw && p->shape == 1) own_bars(p, &px);
+  if (!ok && !fetched && !is_own(p->url)) { char cp[200]; pv_path(p->url, cp, sizeof cp); sceIoRemove(cp); p->up = p->flat = 0; lv_trail(NULL, NULL); return 0; }
   char *url = p->url;
   p->url = NULL;
   np_over(p, &px);
   if (ok && fetched) pv_cache_put(url, b, n); // (only a picture that reads: an error page kept would never load again)
-  else if (!ok && !fetched) { char cp[200]; pv_path(url, cp, sizeof cp); sceIoRemove(cp); } // (a kept one that no longer reads: gone)
+  else if (!ok && !fetched) { char cp[200]; pv_path(url, cp, sizeof cp); sceIoRemove(cp); }
   lv_trail(NULL, NULL);
   free(url);
+  return 1;
 }
 // (it didn't come. The network's fault: asked for again in a second, in 3 and in 8; the site's: in 2, in 5 and in 12.
 //  The time without Wi-Fi isn't counted. Only then is it said to have failed)
@@ -372,19 +376,29 @@ static void *np_main(void *arg) {
       if (sure && pv_cache_get(p.url, &b, &n)) {
         const int none = tmdb_was_none(b, n), old = !none && n == 64; // (asked again a month on)
         if (none) { free(b); np_failed(&p, 404); continue; }
-        if (!old) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; }
+        const int read = !old && np_came(&p, b, n, 0);
+        free(b);
+        if (read) { if (lv_many_running(m)) break; continue; }
+        b = NULL; n = 0;
+      } else if (pv_cache_get(p.url, &b, &n)) { // (seen before: from the card)
+        const int read = np_came(&p, b, n, 0);
         free(b); b = NULL; n = 0;
-      } else if (pv_cache_get(p.url, &b, &n)) { np_came(&p, b, n, 0); free(b); if (lv_many_running(m)) break; continue; } // (seen before: from the card)
+        if (read) { if (lv_many_running(m)) break; continue; }
+      }
       int k = 0;
       while (k < NP_AT_ONCE - 1 && on[k].of) k++;
       on[k] = p;
       on[k].at = sceKernelGetProcessTimeWide();
       on[k].page = names_pic(on[k].url);
+      // (it said nothing for 6 seconds the last time: some sites need 20 for a picture, and asked again and again for one they'd all but
+      //  made they never got to send it. One of each three waits for such a one)
+      on[k].slow = p.tries > 0;
+      for (int i = 0; i < NP_AT_ONCE; i++) if (i != k && on[i].of && on[i].slow) on[k].slow = 0;
       if (by_tmdb(on[k].url)) {
         char path[600];
         on[k].page = TMDB_1;
         if (!lv_tmdb_search(on[k].url, 0, path, sizeof path) || !tmdb_ask(m, &on[k], path)) np_failed(&on[k], 404);
-      } else { lv_trail("asks for a picture of", on[k].url); if (!lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, p.cap ? p.cap : 4u << 20, &on[k].cancel, &on[k])) np_failed(&on[k], -1); }
+      } else { lv_trail("asks for a picture of", on[k].url); const size_t cap = p.cap ? p.cap : 4u << 20; if (!(on[k].slow ? lv_many_wait(m, on[k].url, p.of->rq, cap, &on[k].cancel, &on[k]) : lv_many_req(m, on[k].url, NULL, p.of->rq, NULL, cap, &on[k].cancel, &on[k]))) np_failed(&on[k], -1); }
     }
     if (!took && !lv_many_running(m)) { // (a list on its way: the connection its pictures will come over made meanwhile)
       char url[600];
@@ -412,8 +426,8 @@ static void *np_main(void *arg) {
       }
       // (another search, another page: what's still on its way for the last one is let go of, unless it's all but here)
       const uint64_t t = sceKernelGetProcessTimeWide();
-      // (and one that nothing has come of for 6 seconds is asked for again, on another connection, instead of holding up those behind it)
-      for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of && !on[k].cancel && t - on[k].at > 700000 && ((!on[k].keep && !on[k].of->wanted(&on[k])) || (t - on[k].at > 6000000 && on[k].page < TMDB_1 && !lv_many_had(m, &on[k])))) on[k].cancel = 1;
+      // (and one that nothing has come of for 6 seconds is asked for again, on another connection, instead of holding up those behind it; then it's given 40)
+      for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of && !on[k].cancel && t - on[k].at > 700000 && ((!on[k].keep && !on[k].of->wanted(&on[k])) || (t - on[k].at > (on[k].slow ? 40000000u : 6000000u) && on[k].page < TMDB_1 && !lv_many_had(m, &on[k])))) on[k].cancel = 1;
       continue;
     }
     if (took) continue;

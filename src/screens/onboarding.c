@@ -381,7 +381,7 @@ static void draw_onboarding(void) {
       text(rx + 46, floorf(ry + RH / 2 + 6), with_alpha(TEXT, la), 17, L[m]);
       if (m == OC_SAVES || m == OC_REAR || m == OC_DBL || m == OC_TLOCK) { // (words, not on and off: a small pill with the value, popping as it changes)
         const char *v = m == OC_SAVES ? (cfg.wfull ? "Original" : "Vita-sized") : m == OC_REAR ? (onm ? "Scrolls" : "Off")
-                      : m == OC_DBL ? (cfg.dbltap ? "Hearts it" : "Zooms in") : TL_NAMES[cfg.tlock & 3];
+                      : m == OC_DBL ? (cfg.dbltap ? "Milked" : "Zooms in") : TL_NAMES[cfg.tlock & 3];
         float vp = cu < 1 ? 1 + 0.18f * sinf(fminf(1, cu * 2) * 3.14159f) : 1;
         int vw = text_w(14, v) + 22;
         float pcx = rx + rw - 8 - vw / 2.0f, pwid = vw * vp, phh = 26 * vp;
