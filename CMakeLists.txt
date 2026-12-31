@@ -159,6 +159,7 @@ vita_create_vpk(${LV_VPK_NAME}.vpk ${VITA_TITLEID} eboot.bin
   FILE splash.png splash.png
   FILE sce_sys/pic0.png sce_sys/pic0.png
   FILE sounds/tick.wav sounds/tick.wav
+  FILE sounds/milk.wav sounds/milk.wav
   FILE sounds/soft/back.wav sounds/soft/back.wav
   FILE sounds/soft/close.wav sounds/soft/close.wav
   FILE sounds/soft/delete.wav sounds/soft/delete.wav

@@ -5585,7 +5585,7 @@ static void draw_webview(void) {
   else if (in.dbl && wv_vid && wdetails_y < 0.5f && vctl_dbl_side(in.tap_x)) {
     int sd = vctl_dbl_side(in.tap_x);
     vseek = lv_video_bar(wv_vid) + sd * 10000;
-    vflash(sd);
+    vflash(sd, !(shown_ && vc_on_skip()));
     quiet = !shown_;
   }
   else if (in.dbl) { float ox, oy; view_tap_off(wv_por, wv_aw, wv_ah, &ox, &oy); if (wzoom > 1.5f) zoom_go(&wmove, wzoom, wpan_x, wpan_y, 1, 0, 0); else zoom_go(&wmove, wzoom, wpan_x, wpan_y, 2.5f, ox * 1.5f, oy * 1.5f); }
@@ -5609,7 +5609,7 @@ static void draw_webview(void) {
   // (a video: ←→ ten seconds back or on, as the system's player; L / R the next or the one before)
   if (wv_vid && lv_video_duration(wv_vid) > 0 && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_LEFT)) && wzoom < 1.01f) {
     const int sd = vc_pad_skip();
-    if (sd) { vseek = lv_video_bar(wv_vid) + sd * 10000; vflash(sd); wchrome_until = frame_no + 150; }
+    if (sd) { vseek = lv_video_bar(wv_vid) + sd * 10000; vflash(sd, 0); wchrome_until = frame_no + 150; }
     in.pressed &= ~(SCE_CTRL_RIGHT | SCE_CTRL_LEFT);
   }
   if (!epi && (in.pressed & (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER))) wv_go(1, 0);
@@ -5673,19 +5673,14 @@ static void draw_webview(void) {
       if (of == wv && fav > was) pop = now_at();
       of = wv; was = fav;
       const float lit = follow_from(key_of(23, 3, wv & 1), fav, fav, 0.3f);
-      GROUP(0, 0, sink(key_of(19, 4, 1), in.touching && !in.moved && in.down_y < 64 && in.down_x >= x1 && in.down_x < x1 + w1) * (1 + (pop_sc_at(pop) - 1) * 0.3f), x1 + w1 / 2.0f, 31, 1);
+      GROUP(0, 0, sink(key_of(19, 4, 1), in.touching && !in.moved && in.down_y < 64 && in.down_x >= x1 && in.down_x < x1 + w1) * (1 + (pop_sc_at(pop) - 1) * 0.3f), x1 + w1 / 2.0f, 32, 1);
       SOFT(run(pop, 34) < 1);
-      rrect(x1, 12, w1, 38, 19, mix_col4(with_alpha(SURF2, a), with_alpha(ACC, a), lit));
-      sheen(x1, 12, w1, 38, 19, 1, 0.6f, a / 7); // (glass light along its top)
-      text(x1 + 14, 37, with_alpha(mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(lit, 0.4f, 0.6f)), a), 16, l1);
-      tri_badge(x1 + w1 - 15, 31, 10, a); // (△ on the pad: the same)
+      rrect(x1, TOP_BTN_Y, w1, TOP_BTN_H, 21, mix_col4(with_alpha(SURF2, a), with_alpha(ACC, a), lit));
+      sheen(x1, TOP_BTN_Y, w1, TOP_BTN_H, 21, 1, 0.6f, a / 7); // (glass light along its top)
+      text(x1 + 14, 38, with_alpha(mix_col(TEXT, RGBA(20, 12, 16, 255), cv_part(lit, 0.4f, 0.6f)), a), 16, l1);
+      tri_badge(x1 + w1 - 17, 32, 11, a); // (△ on the pad: the same)
     }
-    {
-      GROUP(0, 0, sink(key_of(19, 3, 1), in.touching && !in.moved && in.down_x > W - 70 && in.down_y < 60), W - 38, 30, 1);
-      circle(W - 38, 30, 13, with_alpha(TEXT, a));
-      circle(W - 38, 30, 11, RGBA(0, 0, 0, a));
-      text_center(W - 38, 36, with_alpha(TEXT, a), 15, "i");
-    }
+    fv_info_draw(a);
   }
   wv_again();
   { // (waiting for more of it)

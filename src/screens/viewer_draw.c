@@ -425,7 +425,7 @@ static void draw_viewer(void) {
     // (a double tap at a side of a video: ten seconds back or on)
     int s = vctl_dbl_side(in.tap_x);
     vseek = lv_video_bar(vid) + s * 10000;
-    vflash(s);
+    vflash(s, !(frame_no < chrome_until && vc_on_skip()));
     quiet = frame_no >= chrome_until;
   }
   else if (in.dbl && cfg.dbltap && details_y < 0.5f) view_milk(it, 1);
@@ -452,7 +452,7 @@ static void draw_viewer(void) {
   // --- buttons ---
   // (a video: ←→ ten seconds back or on; L / R the next or the one before; an episode's only ask, next_up.c)
   const int skips = player && !details && zoom < 1.01f && lv_video_duration(vid) > 0;
-  { const int s = skips ? vc_pad_skip() : 0; if (s) { vseek = lv_video_bar(vid) + s * 10000; vflash(s); } }
+  { const int s = skips ? vc_pad_skip() : 0; if (s) { vseek = lv_video_bar(vid) + s * 10000; vflash(s, 0); } }
   unsigned next_b = details || skips ? SCE_CTRL_RTRIGGER : (SCE_CTRL_RIGHT | SCE_CTRL_RTRIGGER);
   unsigned prev_b = details || skips ? SCE_CTRL_LTRIGGER : (SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER);
   if (epi || nu.of) {
@@ -536,12 +536,7 @@ static void draw_viewer(void) {
       if (given && run(given, 56) >= 1) given = 0;
       milk_button(VH_MILK_X, VH_MILK_Y, nl, in.touching && !in.moved && in.down_x >= VH_MILK_X && in.down_x < VH_MILK_X + MILK_BTN_W && in.down_y < 60, given, a);
     }
-    {
-      GROUP(0, 0, sink(key_of(19, 3, 1), in.touching && !in.moved && in.down_x > W - 70 && in.down_y < 60), W - 38, 30, 1);
-      circle(W - 38, 30, 13, with_alpha(TEXT, a));
-      circle(W - 38, 30, 11, RGBA(0, 0, 0, a));
-      text_center(W - 38, 36, with_alpha(TEXT, a), 15, "i");
-    }
+    fv_info_draw(a);
   }
   const float vcu = cu * cv_01(1 - details_y * 2) * follow_from(key_of(20, 4, 1), 0, !film.on, 0.3f); // (a video's own controls: not under its details, nor while the strip's on the move)
   subs_look(player && vid ? it->source : NULL, "");
@@ -553,7 +548,9 @@ static void draw_viewer(void) {
     vctl_subs = subs_there() ? 2 - cfg.nosubs : 0;
     vctl_can_lock = 1;
     vctl_loop = vc_loops(1);
+    vc_aside = milk_at != 0 && run(milk_at, MILK_N) < 0.8f;
     vctl_draw(vid, vcu);
+    vc_aside = 0;
     vctl_can_lock = 0;
   }
   if (vctl_subs_tapped) { vctl_subs_tapped = 0; subs_flip(); }

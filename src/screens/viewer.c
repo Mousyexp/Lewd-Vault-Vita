@@ -288,14 +288,21 @@ static void show_item(int k) {
 // arrow, big enough for a thumb, the whole corner answering a tap
 // (the full view's top row at the right: the Viewing button, the heart, the details' i; evenly apart,
 //  the heart on the same line as the others)
-#define VH_MILK_X (W - 38 - 13 - 16 - MILK_BTN_W) // (Milked: i's left edge, a gap, its own width)
-#define VH_MILK_Y 6
-#define VH_VIEW_RX (VH_MILK_X - 12)       // (the Viewing button ends a gap before it)
+#define VH_MILK_X (W - 38 - 21 - 11 - MILK_BTN_W) // (Milked: i's left edge, a gap, its own width)
+#define VH_MILK_Y TOP_BTN_Y
+#define VH_VIEW_RX (VH_MILK_X - 10)       // (the Viewing button ends a gap before it)
 static void fv_back_draw(int a) {
-  circle(38, 34, 25, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
-  circle(38, 34, 23, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
-  gloss(38, 34, 23, with_alpha(TEXT, a / 7)); // (light from above)
-  icon("back", 37, 34, with_alpha(TEXT, a));
+  circle(38, 32, 22, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
+  circle(38, 32, 21, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
+  gloss(38, 32, 21, with_alpha(TEXT, a / 7)); // (light from above)
+  icon("back", 37, 32, with_alpha(TEXT, a));
+}
+static void fv_info_draw(int a) { // (the details' button, as large as the others)
+  GROUP(0, 0, sink(key_of(19, 3, 1), in.touching && !in.moved && in.down_x > W - 70 && in.down_y < 60), W - 38, 32, 1);
+  circle(W - 38, 32, 22, with_alpha(RGBA(0, 0, 0, 255), a * 90 / 255));
+  circle(W - 38, 32, 21, with_alpha(mix_col(SURF2, ACC, 0.18f), a * 215 / 255));
+  gloss(W - 38, 32, 21, with_alpha(TEXT, a / 7));
+  text_center(W - 38, 39, with_alpha(TEXT, a), 21, "i");
 }
 static int fv_back_hit(void) { return in.tap && in.tap_x < 70 && in.tap_y < 82; }
 // A picture's (or video's) resolution as a rank, by its pixels against the usual sizes:
@@ -334,7 +341,7 @@ static void res_badge(int w, int h, int a) {
   long long mx = res_rel ? vault_max_px() : 0;
   float boost = mx > 0 && mx < 8000000 ? 8000000.0f / mx : 1;
   const char *r = res_rank((int)(w * sqrtf(boost)), (int)(h * sqrtf(boost) + 0.5f), &c);
-  float x = 74, y = 16, bw = 46, bh = 34;
+  float x = 72, y = TOP_BTN_Y, bw = 52, bh = TOP_BTN_H;
   rrect(x - 1, y + 2, bw + 2, bh, 12, with_alpha(RGBA(0, 0, 0, 255), a * 80 / 255));
   rrect(x, y, bw, bh, 12, with_alpha(c, a));
   sheen(x, y, bw, bh, 12, 1, 0.6f, a * 100 / 255);
@@ -346,14 +353,14 @@ static void res_badge(int w, int h, int a) {
     if (mid > from) grad(x + from, y + 3, mid - from, bh - 6, white, (int)(a * 110 * (from - sx) / 8 / 255), (int)(a * 110 * (mid - sx) / 8 / 255), 1);
     if (to > mid) grad(x + mid, y + 3, to - mid, bh - 6, white, (int)(a * 110 * (sx + 16 - mid) / 8 / 255), (int)(a * 110 * (sx + 16 - to) / 8 / 255), 1);
   }
-  text_center((int)(x + bw / 2), (int)(y + 24), with_alpha(RGBA(24, 16, 20, 255), a), 18, r);
+  text_center((int)(x + bw / 2), (int)(y + 29), with_alpha(RGBA(24, 16, 20, 255), a), 21, r);
   // (what it is, beside it: "Quality" and its size; a tap on either opens the ranks explained)
   char sz[32];
   snprintf(sz, sizeof sz, "%d \xc3\x97 %d", w, h);
   { int lw = text_w(11, sz), qw = text_w(12, "Quality"); if (qw > lw) lw = qw;
     rrect(x + bw + 3, y, lw + 12, bh, 9, with_alpha(RGBA(0, 0, 0, 255), a * 70 / 255)); } // (a dim plate: readable on a bright picture)
-  text((int)(x + bw + 8), (int)y + 14, with_alpha(TEXT, a), 12, "Quality");
-  text((int)(x + bw + 8), (int)y + 29, with_alpha(TEXT, a * 170 / 255), 11, sz);
+  text((int)(x + bw + 8), (int)y + 18, with_alpha(TEXT, a), 12, "Quality");
+  text((int)(x + bw + 8), (int)y + 33, with_alpha(TEXT, a * 170 / 255), 11, sz);
   static Spring box; // (the ranks: how far they've come down)
   if (res_drawn_at + 1 < drawn_no) { res_info_at = 0; box = (Spring){0, 0}; } // (the controls were hidden: closed with them)
   res_drawn_at = drawn_no;

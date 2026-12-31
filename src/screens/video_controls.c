@@ -6,10 +6,13 @@
 // (by a button, a double tap at a side, or ↑↓/←→) flashes a ripple at that side even when the
 // controls are hidden.
 static unsigned vflash_at;
+static int vc_aside;            // (something else has the middle of the screen: its buttons make room)
+static int vflash_big;          // (a double tap's: large, at its side. Else it's the controls' own button that shows it)
 static int vflash_dir, vflash_n; // (which way, and how many one after another: they add up)
 static Spring vkick[2];          // (and how far each is knocked aside)
 static int vspin_to[2];          // (how many times each round arrow has gone round, or is on its way to)
-static void vflash(int dir) {
+static void vflash(int dir, int big) {
+  vflash_big = big;
   vflash_n = dir == vflash_dir && vflash_at && frame_no - vflash_at < 48 ? vflash_n + 1 : 1;
   vflash_at = now_at(); vflash_dir = dir;
   vspin_to[dir > 0]++;
@@ -198,10 +201,11 @@ static void play_pause(float cx, float cy, float u, unsigned c) {
   const unsigned over = f < 0.5f ? with_alpha(c, (int)((c >> 24) * 2 * f)) : c;
   if (k < n) mark(&M_TURN[k], cx, cy, 1, 1, 0, over); else mark(&M_PAUSE, cx, cy, 1, 1, 0, over);
 }
-static void vc_skip_icon(float cx, float cy, int dir, int a) {
+static void vc_skip_icon(float cx, float cy, int dir, int a, int n) { // (n: how many tens it says)
+  char t[12]; snprintf(t, sizeof t, "%d", n * 10);
   mark(dir < 0 ? &M_BACK10 : &M_ON10, cx, cy, 1, 1, vc_spin(dir), with_alpha(TEXT, a));
-  text_center(cx, cy + 9, RGBA(0, 0, 0, 110 * a / 240), 18, "10");
-  text_center(cx, cy + 7, with_alpha(TEXT, a), 18, "10");
+  text_center(cx, cy + 9, RGBA(0, 0, 0, 110 * a / 240), n > 9 ? 15 : 18, t);
+  text_center(cx, cy + 7, with_alpha(TEXT, a), n > 9 ? 15 : 18, t);
 }
 // (a button's key on the Vita: a small black disc with the green triangle, as on the pad; r its radius)
 static void tri_badge(float bx, float by, float r, int a) {
@@ -230,6 +234,7 @@ static void vctl_flash_draw(void) {
   if (!vflash_at) return;
   const float p = run(vflash_at, 54);
   if (p >= 1) { vflash_at = 0; return; }
+  if (!vflash_big) return;
   static int turn; static unsigned of;
   const int d = vflash_dir;
   if (vflash_n == 1 && of != vflash_at) turn++; // (another row of them: its number begins anew, it doesn't roll on from the last)
@@ -263,6 +268,7 @@ static void vctl_flash_draw(void) {
 #define VC_BAR_X 28
 #define VC_BAR_W (W - 56)
 #define VC_BAND 46       // (the bar's touch band, either side of it)
+static int vc_on_skip(void) { return hypotf(fabsf(in.tap_x - W / 2) - 190, in.tap_y - VC_BTN_Y) < 60; } // (on one of the two buttons)
 #define VC_SKIP_DX 190   // (back ten and on ten: this far either side of play)
 #define VC_VOL_Y 92      // (the volume's row, top right)
 #define VC_LOOP_Y (VC_BAR_Y + 36) // (loop on, loop off: a button under the bar)
@@ -654,8 +660,9 @@ static void vctl_draw(const LvVideo *v, float u) {
   // soft shadow of its own shape, so it reads on a light picture too)
   // (play and pause turn into each other, the triangle drawn out into two bars. Waiting, neither: the ring of dots
   //  goes round there)
-  if (ra > 3) {
-    GROUP(0, 0, 0.88f + 0.12f * u, W / 2, VC_BTN_Y, u * rest);
+  const float by = follow_from(key_of(30, 18, 1), vc_aside, vc_aside, 0.3f);
+  if (ra > 3 && by < 0.99f) {
+    GROUP(0, 0, 0.88f + 0.12f * u, W / 2, VC_BTN_Y, u * rest * (1 - by));
     const float pz = follow_from(key_of(30, 10, 1), !lv_video_paused(v) && !lv_video_ended(v), !lv_video_paused(v) && !lv_video_ended(v), 0.34f), wait = follow_from(key_of(30, 11, 1), lv_video_buffering(v), lv_video_buffering(v), 0.3f);
 #define VC_DOWN_ON(x, r) (in.touching && !in.moved && hypotf(in.down_x - (x), in.down_y - VC_BTN_Y) < (r))
     if (wait < 0.99f) {
@@ -666,7 +673,20 @@ static void vctl_draw(const LvVideo *v, float u) {
       const float sx = W / 2 + s * VC_SKIP_DX;
       const float off_ = vc_knocked(s > 0);
       GROUP(s * off_, 0, sink(key_of(30, 14 + s, 1), VC_DOWN_ON(sx, 60)) * (1 + 0.012f * fabsf(off_)), sx, VC_BTN_Y, 1);
-      vc_skip_icon(sx, VC_BTN_Y, s, a);
+      const float p = vflash_at && vflash_dir == s ? run(vflash_at, 54) : 1;
+      if (p >= 1) { vc_skip_icon(sx, VC_BTN_Y, s, a, 1); continue; }
+      SOFT(1);
+      if (vflash_big) { vc_skip_icon(sx, VC_BTN_Y, s, (int)(a * cv_part(p, 0.75f, 1)), 1); continue; } // (the large one's there instead: never two)
+      // (skipped by it: it swells and lights up, a ring and three marks go out from it, and it says how far in all)
+      const float hit_ = cv_bump(cv_part(p, 0, 0.36f)), e = cv_out3(cv_part(p, 0, 0.6f)), gone = 1 - cv_in2(cv_part(p, 0.6f, 1));
+      glow(sx, VC_BTN_Y, 62 + 14 * hit_, with_alpha(ACC, (int)(150 * gone * a / 255)));
+      ring(sx, VC_BTN_Y, 38 + 34 * e, 3.5f * (1 - e) + 0.3f, with_alpha(TEXT, (int)(a * 0.8f * (1 - e))));
+      for (int k = 0; k < 3; k++) {
+        const float q = cv_part(p, 0.03f + 0.075f * k, 0.5f + 0.075f * k), lit = cv_01(q * 6) * (1 - cv_in2(cv_part(q, 0.55f, 1)));
+        if (lit > 0.01f) mark(&M_RPLAY[0], sx + s * (46 + (8 + 17 * k) * cv_out3(q)), VC_BTN_Y, 0.7f, 0.7f, s > 0 ? 0 : 3.14159265f, with_alpha(TEXT, (int)(a * lit)));
+      }
+      GROUP(0, 0, 1 + 0.26f * hit_, sx, VC_BTN_Y, 1);
+      vc_skip_icon(sx, VC_BTN_Y, s, a, p < 0.8f ? vflash_n : 1);
     }
   }
   // the volume, top right: a bar and a speaker
@@ -831,7 +851,7 @@ static int vctl_tap(LvVideo *v, int x, int y, int64_t *seek_to) {
   if (VC_LOOP_HIT(x, y)) { vctl_loop_tapped = 1; return 1; }
   if (vctl_can_lock && hypotf(x - VC_LOCK_X, y - VC_LOCK_Y) < 38) { vc_locked = 1; vc_lock_seen = frame_no; sfx_toggle(1); say("Screen locked: hold the padlock to unlock"); return 1; }
   for (int s = -1; s <= 1; s += 2)
-    if (hypotf(x - (W / 2 + s * VC_SKIP_DX), y - VC_BTN_Y) < 60) { *seek_to = lv_video_bar((LvVideo *)v) + s * 10000; vflash(s); return 2; }
+    if (hypotf(x - (W / 2 + s * VC_SKIP_DX), y - VC_BTN_Y) < 60) { *seek_to = lv_video_bar((LvVideo *)v) + s * 10000; vflash(s, 0); return 2; }
   if (vctl_subs && hypotf(x - VC_CC_X, y - (VC_BAR_Y - VC_DL_UP)) < 35) { vctl_subs_tapped = 1; return 1; }
   if (vctl_can_save && hypotf(x - (W - 60), y - (VC_BAR_Y - VC_DL_UP)) < 36) { vctl_save_tapped = 1; return 1; } // (before the bar: it sits just over it)
   if (y > VC_BAR_Y - VC_BAND + 8 && y < VC_BAR_Y + VC_BAND) return 2; // (the bar: dragged, handled as it's drawn)

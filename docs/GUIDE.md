@@ -92,7 +92,8 @@ Library at the right shows it in those colours.
 
 Videos, in both full views: a play/pause button in the middle with ten seconds back and on either side,
 the bar at the foot (every part that's here lighter, the time left in a pill); a double
-tap at the left or right third skips ten seconds back or on, that side swelling with light, the arrow going round, three
+tap at the left or right third skips ten seconds back or on, (a tap on their buttons, and ←/→, light up the button itself instead: never two circles)
+that side swelling with light, the arrow going round, three
 marks running out ahead and what's been skipped lit on the bar, two notes with it; more of them add
 up, the seconds rolling, each a step higher; the controls stay as they were, shown or not. Paused, the picture of the new place comes at once, and it stays paused. A finger held on the right half, in the Library's videos and the Browser's, plays at 2x until it's lifted; the controls may be there (they go), and it needn't be quite still (up to 30 px). Swipe a picture or
 video down to close it: it follows the finger, smaller, and flies back into its card. An episode
@@ -151,7 +152,7 @@ pixel while it moves and on whole pixels at rest.
 - **Only under a finger:** a card touched lights up and sinks, and lets go when it's let go of (`touch_film`); the cards of a row hang on the finger, a little apart, and close up again; a row
   or a page drawn past its end glows at its edge (`edge_light`), a banner drawn down grows. No ripples: nothing is waited for.
 - **Milked** (`src/app/milk.c`; the lists' `appreciations`, as the PC's app has them): a heart of glass in the full view's top row, fuller the more often; given one more it fills to the brim, runs over and drips, its
-  count rolling. By □, a double tap or a held card's window a large one does so over the picture. Put together of four icons (`milk_glass`, `milk_in`, `milk_run`, `milk_drop`), what's in it a strip with a wave for its top.
+  count rolling. By □, a double tap or a held card's window a large one does so over the picture. Heard with it: `sounds/milk.wav`, the same in every sound pack. Put together of four icons (`milk_glass`, `milk_in`, `milk_run`, `milk_drop`), what's in it a strip with a wave for its top.
 - **The Library's kinds:** the chosen one's lens is larger than its place and flows to the next: drawn out thin, a drop left behind on a neck that's drawn in, too far, and back.
 - **And:** a favourite's heart bursts into small ones; PIN digits fly into their dots, and those
   into the heart; a wrong one flashes red; the calculator's keys light up; messages have an icon in front

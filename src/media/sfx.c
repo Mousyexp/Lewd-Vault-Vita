@@ -14,11 +14,11 @@
 #define VOICES 10
 
 static const char *NAMES[SFX_COUNT] = {"tick", "select", "back", "toggle", "open", "close", "tab", "error", "saved",
-                                       "done", "delete", "slideshow", "more", "start"};
+                                       "done", "delete", "slideshow", "more", "start", "milk"};
 // how loud each is next to the others (the ticks are many, so soft)
-static const int GAIN[SFX_COUNT] = {55, 80, 75, 70, 70, 70, 75, 85, 90, 85, 85, 80, 60, 85};
+static const int GAIN[SFX_COUNT] = {55, 80, 75, 70, 70, 70, 75, 85, 90, 85, 85, 80, 60, 85, 90};
 // the least time between two of the same, in ms (a fast scroll is a patter, not a buzz)
-static const int GAP[SFX_COUNT] = {45, 60, 60, 60, 120, 120, 80, 200, 300, 300, 200, 300, 200, 1000};
+static const int GAP[SFX_COUNT] = {45, 60, 60, 60, 120, 120, 80, 200, 300, 300, 200, 300, 200, 1000, 200};
 
 typedef struct { int16_t *pcm; int frames, channels; } Clip;
 static Clip clips[SFX_COUNT];
@@ -43,7 +43,7 @@ static int ready;
 // A WAV's samples (16-bit PCM, its data chunk found by name).
 static void load(Clip *to, const char *dir, int id) {
   char path[96];
-  snprintf(path, sizeof path, "%s/%s.wav", dir, NAMES[id]);
+  snprintf(path, sizeof path, "%s/%s.wav", id == SFX_MILK ? "app0:sounds" : dir, NAMES[id]); // (that one's the same in every pack)
   FILE *f = fopen(path, "rb");
   if (!f) return;
   fseek(f, 0, SEEK_END);

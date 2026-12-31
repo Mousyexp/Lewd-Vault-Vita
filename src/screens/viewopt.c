@@ -174,18 +174,18 @@ static void draw_view_options(void) {
 }
 // the top bar's button: a badge with the size's name, its right edge at rx
 // (as big as ♥ Favorite, glass lit with the accent: easy to see and to hit)
-static void view_btn_rect(int video, int rx, int *bx, int *bw) { *bw = text_w(16, VF_SHORT[view_mode(video)]) + 50; *bx = rx - *bw; }
+static void view_btn_rect(int video, int rx, int *bx, int *bw) { *bw = text_w(17, VF_SHORT[view_mode(video)]) + 57; *bx = rx - *bw; }
 static void view_btn_draw(int video, int a, int rx) {
   int bx, bw;
   view_btn_rect(video, rx, &bx, &bw);
   int pressed = in.touching && !in.moved && in.down_y < 64 && in.down_x >= bx && in.down_x < bx + bw;
-  GROUP(0, 0, sink(key_of(19, 1, 1), pressed), bx + bw / 2.0f, 31, 1);
-  rrect(bx, 12, bw, 38, 19, with_alpha(TEXT, a / 8));                                        // (its rim)
-  rrect(bx + 1, 13, bw - 2, 36, 18, with_alpha(mix_col(SURF2, ACC, 0.38f), a * 235 / 255)); // (the glass, the accent in it)
-  sheen(bx + 1, 13, bw - 2, 36, 18, 1, 0.6f, a / 7);                                        // (light along its top)
+  GROUP(0, 0, sink(key_of(19, 1, 1), pressed), bx + bw / 2.0f, 32, 1);
+  rrect(bx, TOP_BTN_Y, bw, TOP_BTN_H, 21, with_alpha(TEXT, a / 8));                                        // (its rim)
+  rrect(bx + 1, 12, bw - 2, 40, 20, with_alpha(mix_col(SURF2, ACC, 0.38f), a * 235 / 255)); // (the glass, the accent in it)
+  sheen(bx + 1, 12, bw - 2, 40, 20, 1, 0.6f, a / 7);                                        // (light along its top)
   int vm = view_mode(video);
-  icon_sc(view_portrait(video) ? "vo_port" : VF_ICON[vm >= 0 && vm < 5 ? vm : 0], bx + 21, 31, 1.1f, with_alpha(TEXT, a));
-  text(bx + 38, 37, with_alpha(TEXT, a), 16, VF_SHORT[view_mode(video)]);
+  icon_sc(view_portrait(video) ? "vo_port" : VF_ICON[vm >= 0 && vm < 5 ? vm : 0], bx + 23, 32, 1.25f, with_alpha(TEXT, a));
+  text(bx + 42, 38, with_alpha(TEXT, a), 17, VF_SHORT[view_mode(video)]);
 }
 static int view_btn_hit(int video, int rx) {
   int bx, bw;

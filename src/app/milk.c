@@ -5,9 +5,9 @@
 #define MILK RGBA(255, 247, 240, 255)
 #define MILK_N 84     // (how long the large one's there, in the screen's pictures)
 #define MILK_FULL 20  // (when it runs over)
-// (the icon's square is 24 across. In it: the heart from 4.9 to 19.8 down, its middle at 10.56; what runs over goes down at 22.4, and stops at 14.6)
-#define MILK_MID 10.56f
-#define MILK_RUN 22.4f
+// (the icon's square is 24 across. In it: the heart from 4.9 to 19.8 down, its middle at 12; a drip goes over its glass, at 17.8 down to 20.8)
+#define MILK_MID 12.0f
+#define MILK_RUN 17.8f
 
 // One of its pieces between the lines y0 and y1 of the 24
 static void milk_piece(int k, int from, float cx, float cy, float ux, float uy, float y0, float y1, unsigned c) {
@@ -27,7 +27,7 @@ static void milk_fill(int k, int from, float cx, float cy, float ux, float uy, f
   vita2d_texture_vertex *m = i.w && level > 0 && (c >> 24) ? vita2d_pool_memalign((N + 1) * 2 * sizeof *m, 16) : NULL;
   if (!m) return;
   for (int n = 0; n <= N; n++) {
-    const float x = 1.4f + n * (18.4f / N), at = 19.8f - 14.9f * level + drop + amp * (sinf(x * 0.52f + ph) + 0.35f * sinf(x * 1.1f - ph * 1.7f)), y = fminf(20.4f, fmaxf(4.2f, at)), u = (i.x + x / 24 * i.w) / INK_PX;
+    const float x = 2.6f + n * (18.8f / N), at = 19.8f - 14.9f * level + drop + amp * (sinf(x * 0.52f + ph) + 0.35f * sinf(x * 1.1f - ph * 1.7f)), y = fminf(20.4f, fmaxf(4.2f, at)), u = (i.x + x / 24 * i.w) / INK_PX;
     m[n * 2] = (vita2d_texture_vertex){cx + (x - MILK_MID) * ux, cy + (y - 12.4f) * uy, 0.5f, u, (i.y + y / 24 * i.h) / INK_PX};
     m[n * 2 + 1] = (vita2d_texture_vertex){m[n * 2].x, cy + (20.4f - 12.4f) * uy, 0.5f, u, (i.y + 20.4f / 24 * i.h) / INK_PX};
   }
@@ -46,10 +46,15 @@ static void milk_heart(float cx, float cy, float px, float sx, float sy, float l
   milk_fill(in_, from, cx, cy, ux, uy, level, amp, ph, 0, mix_col4(milk, with_alpha(glass, (int)(milk >> 24)), 0.24f));
   milk_fill(in_, from, cx, cy, ux, uy, level, amp * 0.8f, ph + 1.1f, 1.5f, milk); // (the light on its surface: under that it's whole)
   milk_piece(rim, from, cx, cy, ux, uy, 3, 21.6f, glass);
-  const float y = 3 + 11.6f * cv_01(run_);
   if (run_ <= 0) return;
-  milk_piece(over, from, cx, cy, ux, uy, 3, y, milk);
-  if (y > 7 && y < 14.2f) circle(cx + (MILK_RUN - MILK_MID) * ux, cy + (y - 12.4f) * uy, 1.35f * uy, milk);
+  // (over the glass, with its shade beside it, so that it stands out from what's behind)
+  const float y = 11.4f + 9.8f * cv_01(run_), sway = 0.02f * px / 24 * sinf(ph * 0.7f);
+  for (int k = 0; k < 2; k++) {
+    const unsigned c = k ? milk : with_alpha(mix_col(glass, RGBA(60, 10, 34, 255), 0.35f), (int)((milk >> 24) * 0.55f));
+    const float dx = k ? sway : sway - 0.7f * ux, dy = k ? 0 : 0.5f * uy;
+    milk_piece(over, from, cx + dx, cy + dy, ux, uy, 11, y, c);
+    if (y > 13 && y < 18.6f) circle(cx + dx + (MILK_RUN - MILK_MID) * ux, cy + dy + (y - 12.4f) * uy, 1.25f * uy, c);
+  }
 }
 static void milk_drop(float x, float y, float px, float vx, float vy, unsigned c) { // (its point trails behind it)
   static int k = -2;
@@ -57,12 +62,8 @@ static void milk_drop(float x, float y, float px, float vx, float vy, unsigned c
   if (px > 1) icon_piece(k, x, y, px / ICONS[k].px, atan2f(-vx, vy), c);
 }
 
-// How many times it's been: what it's told by, and what's heard: filling up, a step at a time, and over
-static void sfx_milk(void) {
-  static const signed char UP[] = {0, 4, 7, 12};
-  sfx_arp(SFX_TICK, -5, UP, 4, 55, 40, 0);
-  sfx_ex(SFX_DONE, 256, 80, 250, 0);
-}
+// What's heard with it (sounds/milk.wav, the same in every pack)
+static void sfx_milk(void) { static int last; sfx_stop(last); last = sfx_ex(SFX_MILK, 256, 100, 0, 0); } // (one at a time)
 // (once more while the last one's there: it's nearly full, and runs over at once)
 static unsigned milk_more(unsigned was) { const unsigned now = now_at(); return was && now - was < MILK_N ? now - (MILK_FULL - 5) : now; }
 
@@ -87,10 +88,10 @@ static int milk_show(float x, float y, float px, unsigned at, int n) {
   const float r1 = cv_soft(cv_part(o, 1, 15));
   milk_heart(x, y, px, sx, sy, level, slosh, t * 0.3f, r1, with_alpha(mix_col(ACC, RGBA(255, 255, 255, 255), 0.3f), (int)(255 * a)), with_alpha(MILK, (int)(255 * a)));
   for (int k = 0; k < 4; k++) { // (and drips from where it's got to)
-    const float d = o - 15 - k * 11;
+    const float d = o - 13 - k * 9;
     if (d <= 0 || d > 24) continue;
     const float fall = 0.05f * d * d * u * 0.9f, grow = cv_01(d / 5);
-    milk_drop(x + (MILK_RUN - MILK_MID) * u * sx, y + 4.4f * u + fall, px * 0.3f * grow, 0, 1, with_alpha(MILK, (int)(255 * a * (1 - cv_in2(d / 24)))));
+    milk_drop(x + (MILK_RUN - MILK_MID) * u * sx, y + 8.6f * u + fall, px * 0.3f * grow, 0, 1, with_alpha(MILK, (int)(255 * a * (1 - cv_in2(d / 24)))));
   }
   if (o > 0 && o < 44) for (int k = 0; k < 18; k++) { // (thrown up out of its top, each its own way, and down again)
     const float d = o - (k % 3) * 1.5f, q = d / (30 + k * 5 % 12);
@@ -110,10 +111,12 @@ static int milk_show(float x, float y, float px, unsigned at, int n) {
 }
 
 // The full view's button: the heart, fuller each time, its name and how many. given: when it was given one, 0: not lately
-#define MILK_BTN_W 112
-#define MILK_BTN_H 48
+#define TOP_BTN_Y 11 // (the full views' top row: everything in it is this high)
+#define TOP_BTN_H 42
+#define MILK_BTN_W 100
+#define MILK_BTN_H TOP_BTN_H
 static void milk_button(float x, float y, int n, int down, unsigned given, int a) {
-  const float t = given ? run(given, 56) * 56 : 56, w = MILK_BTN_W, h = MILK_BTN_H, cx = x + 28, cy = y + h / 2 + 1, px = 41, u = px / 24;
+  const float t = given ? run(given, 56) * 56 : 56, w = MILK_BTN_W, h = MILK_BTN_H, cx = x + 25, cy = y + h / 2 - 1, px = 36, u = px / 24;
   const float rest = n ? 0.56f + 0.03f * fminf(12, n) : 0.3f, was = n > 1 ? 0.56f + 0.03f * fminf(12, n - 1) : 0.3f;
   const float level = t >= 56 ? rest : cv_mix(cv_mix(was, 1.12f, cv_out2(cv_part(t, 0, 9))), rest, cv_soft(cv_part(t, 24, 54))), given_ = t < 56 ? 1 - cv_soft(cv_part(t, 20, 56)) : 0;
   const float j = t < 56 ? (t < 4 ? -0.16f * cv_out2(t / 4) : 0.18f * expf(-(t - 4) / 8) * cosf((t - 4) * 0.4f + 2.3f)) : 0; // (squeezed, then it springs)
@@ -126,12 +129,12 @@ static void milk_button(float x, float y, int n, int down, unsigned given, int a
   rrect_round(x + 1, y + 1, w - 2, h - 2, h / 2 - 1, with_alpha(mix_col(mix_col(SURF2, ACC, 0.16f + 0.16f * on), ACC, 0.45f * given_), a * 240 / 255));
   sheen(x + 1, y + 1, w - 2, h - 2, h / 2 - 1, 0, 0.6f, a / 6);
   const unsigned milk = with_alpha(MILK, a), glass = with_alpha(mix_col(ACC, RGBA(255, 255, 255, 255), n ? 0.22f : 0.5f), a);
-  const float again = t < 56 ? cv_soft(cv_part(t, 7, 22)) : 1; // (what's run over runs over anew)
-  milk_heart(cx, cy, px, 1 - j, 1 + j, level, 0.45f + (t < 56 ? 1.5f * expf(-t / 15) : 0), t < 56 ? (56 - t) * -0.28f : 0, again, glass, milk);
-  if (t >= 56) milk_drop(cx + (MILK_RUN - MILK_MID) * u, cy + 6.3f * u, px * 0.3f, 0, 1, milk);
-  else {
-    for (int k = 0; k < 3; k++) { const float d = t - 18 - k * 11; if (d > 0 && d < 16) milk_drop(cx + (MILK_RUN - MILK_MID) * u, cy + 4.6f * u + 0.11f * d * d, px * 0.3f * cv_01(d / 4), 0, 1, with_alpha(MILK, (int)(a * (1 - cv_in2(d / 16))))); }
-    if (t > 40) milk_drop(cx + (MILK_RUN - MILK_MID) * u, cy + 6.3f * u, px * 0.3f * cv_out3(cv_part(t, 44, 56)), 0, 1, milk);
+  const float again = t < 56 ? cv_soft(cv_part(t, 7, 22)) : n > 0; // (what's run over runs over anew)
+  milk_heart(cx, cy, px, 1 - j, 1 + j, level, 0.55f + 0.25f * wave(0.05f, 0) + (t < 56 ? 1.5f * expf(-t / 15) : 0), t < 56 ? (56 - t) * -0.28f : wave(0.035f, 0) * 2, again, glass, milk);
+  live(); // (it sways, and lets a drop go now and then)
+  { const float q = fmodf(now_at() * (t < 56 ? 0.045f : 0.014f), 1), d = q;
+    if (again > 0.95f && n && d < 0.8f) milk_drop(cx + (MILK_RUN - MILK_MID) * u, cy + 9.2f * u + 9 * cv_in2(cv_part(d, 0.3f, 0.8f)), px * 0.24f * cv_01(d / 0.3f), 0, 1, with_alpha(MILK, (int)(a * (1 - cv_part(d, 0.6f, 0.8f))))); }
+  if (t < 56) {
     for (int k = 0; k < 9; k++) { // (small ones out of its top)
       const float d = t - 8 - k % 2, q = d / (22 + k * 3 % 7);
       if (d <= 0 || q >= 1) continue;
@@ -141,7 +144,7 @@ static void milk_button(float x, float y, int n, int down, unsigned given, int a
   }
   char nb[12];
   if (n > 9999) snprintf(nb, sizeof nb, "%d k", n / 1000); else snprintf(nb, sizeof nb, "%d", n);
-  text(x + 55, y + 20, with_alpha(TEXT, a * 2 / 3), 12, "Milked");
-  GROUP(0, 0, 1 + 0.28f * cv_bump(cv_part(t, 8, 26)) * (t < 56), x + 55, y + 38, 1);
-  roll_text(key_of(20, 3, 1), x + 55, y + 39, with_alpha(mix_col(TEXT, MILK, given_), a), 19, nb, 0);
+  text(x + 49, y + 17, with_alpha(TEXT, a * 2 / 3), 11, "Milked");
+  GROUP(0, 0, 1 + 0.28f * cv_bump(cv_part(t, 8, 26)) * (t < 56), x + 49, y + 34, 1);
+  roll_text(key_of(20, 3, 1), x + 49, y + 35, with_alpha(mix_col(TEXT, MILK, given_), a), 17, nb, 0);
 }

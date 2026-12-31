@@ -234,14 +234,16 @@ ICONS.heart_big = `<path d="M12 23.9 C11.49 20.14 1.31 15.29 1.31 10.5 C1.31 7.3
 ICONS.turtle = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><circle cx="21" cy="9.6" r=".9" fill="#000"/></mask></defs><g ${F} mask="url(#m)"><ellipse cx="20.1" cy="9.9" rx="3.2" ry="3"/><path d="M15 16.4 V12.6 Q17.6 12.4 17.7 9.4 L23.1 11 Q21.9 16.4 17.4 16.4 Z"/><rect x="3.5" y="14" width="4.5" height="6.2" rx="2"/><rect x="11.9" y="14" width="4.5" height="6.2" rx="2"/><path d="M3.2 13 L.3 17 L4 16.8 Z"/><path d="M2.9 15.4 C2.9 9.6 5.8 5.6 10.1 5.6 C14.4 5.6 17.3 9.6 17.3 15.4 Z"/></g>`;
 ICONS.turtle_shell = `<defs><mask id="m"><rect width="24" height="24" fill="#fff"/><g fill="none" stroke="#000"><path d="M10.1 7.5 L13.1 9.2 V12.5 L10.1 14.2 L7.1 12.5 V9.2 Z" stroke-width="1.05" stroke-linejoin="round"/><path d="M7.1 9.2 L5.2 8.1 M13.1 9.2 L15 8.1 M7.1 12.5 L4.6 13.9 M13.1 12.5 L15.6 13.9" stroke-width=".95"/></g></mask></defs><path d="M1.8 16 C1.8 9.2 5.3 4.6 10.1 4.6 C14.9 4.6 18.4 9.2 18.4 16 Z" ${F} mask="url(#m)"/>`;
 
-// ---- Milked: a heart of glass, filled up, what's in it running over its rim and dripping. Whole, and its pieces (src/app/milk.c) ----
+// ---- Milked: a thick heart of glass, what's in it swaying, over the rim in a long drip and falling. Whole, and its pieces (src/app/milk.c) ----
 const MH = 'M12 20 C5.5 15.5 2.8 12.4 2.8 8.7 C2.8 6 4.9 4 7.5 4 C9.4 4 11 5.1 12 6.6 C13 5.1 14.6 4 16.5 4 C19.1 4 21.2 6 21.2 8.7 C21.2 12.4 18.5 15.5 12 20 Z';
-const MT = 'transform="translate(-.6 1.2) scale(.93)"', RUN = `<path d="M18.4 4.9 C21 4.6 22.4 6.2 22.4 8.4 V13.4" ${Sw(2.4)}/>`;
-ICONS.milk_glass = `<g ${MT}><path d="${MH}" ${S}/></g>`;
+const MT = 'transform="translate(.84 1.2) scale(.93)"';
+// (the drip: narrow where it comes out, round and heavy at its end)
+const DRIP = 'M16.7 12.6 a1.2 1.2 0 0 1 2.4 0 C19.1 15 19.2 16.4 19.6 18.6 A1.75 1.75 0 1 1 16.2 18.6 C16.6 16.4 16.7 15 16.7 12.6 Z';
+ICONS.milk_glass = `<g ${MT}><path d="${MH}" ${Sw(2.4)}/></g>`;
 ICONS.milk_in = `<g ${MT}><path d="${MH}" ${F}/></g>`;
-ICONS.milk_run = RUN;
+ICONS.milk_run = `<path d="${DRIP}" ${F}/>`;
 ICONS.milk_drop = `<path d="M12 3 C14.6 7.6 17.6 11 17.6 14.6 a5.6 5.6 0 0 1 -11.2 0 C6.4 11 9.4 7.6 12 3 Z" ${F}/>`;
-ICONS.milked = `<defs><mask id="m"><path ${MT} d="${MH}" ${F}/></mask></defs>${ICONS.milk_glass}<path mask="url(#m)" d="M-1 10.1 C2.2 8.4 5 8.4 7.8 10.1 S13.4 11.8 16.2 10.1 S19 8.4 21.8 10.1 V24 H-1 Z" ${F}/>${RUN}<path d="M22.2 16.6 c1 1.5 1.5 2.2 1.5 3 a1.5 1.5 0 0 1 -3 0 c0 -.8 .5 -1.5 1.5 -3 Z" ${F}/>`;
+ICONS.milked = `<defs><mask id="m"><rect x="-2" y="-2" width="28" height="28" fill="#fff"/><path d="${DRIP}" fill="#000" stroke="#000" stroke-width="2"/></mask><mask id="n"><path ${MT} d="${MH}" fill="#fff" stroke="#000" stroke-width="4"/></mask></defs><g mask="url(#m)"><g ${MT}><path d="${MH}" ${Sw(1.9)}/></g></g><path mask="url(#n)" d="M2 10.4 C5 7.6 8.2 7.8 11 10 S17.4 12.2 22 7.4 V22 H2 Z" ${F}/><path d="${DRIP}" ${F}/><path d="M17.9 21.4 c.7 1 1 1.4 1 1.8 a1 .9 0 0 1 -2 0 c0 -.4 .3 -.8 1 -1.8 Z" ${F}/>`;
 
 const SIZE = { heart_big: 96, milk_glass: 48, milk_in: 48, milk_run: 48, milk_drop: 24, turtle: 20, turtle_shell: 20 };
 for (const k of ['library', 'library_fill', 'photos', 'photos_fill', 'compass', 'compass_fill', 'play', 'play_fill', 'gear', 'gear_fill', 'nav_card', 'nav_back', 'nav_hid', ...Array.from({ length: 10 }, (_, k) => `nav_stop${k}`)]) SIZE[k] = 30; // (the tab bar's)
