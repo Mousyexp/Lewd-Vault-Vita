@@ -100,8 +100,8 @@ Commits since `main`, oldest first:
     build says which line it is. Tried without finding it: a Vita's old files of Comics' (every version's `comics_*.tsv`, favourites, sixty begun ones), broken ones, locks refused and threads held up at random, AniList's own answers with all their covers and the publishers' own pages and logos,
     the lettering of 469 real names (memory checked; 31 KB of its 512 KB stack),
     the vector loads that want 16 or 32 bytes' alignment (all their fixed addresses have it). (The emulator lacks the JPEG library's `vsubhn`: covers look dotted there, and its log is full of "PC:"; not the app's doing.) Till then there's a net
-    under it (`cm_net` in `src/screens/comics.c`): after two openings in a row that closed the app it's opened the plain way, and says how far it got. When the cause is found and put right, `CM_NET` goes up by one.
-35. **Its cause, as far as it can be told without a Vita: the system's semaphores used up** (it goes up to 2). VitaSDK's locks take one each, a read-write lock three, OpenSSL has dozens for every connection. Counted by the test
+    under it (`cm_net` in `src/screens/comics.c`): after two openings in a row that closed the app it's opened the plain way, and says how far it got. When the cause is found and put right, `CM_NET` goes up by one. **Found: 39.**
+35. **What it was first taken for (39 is what it was): the system's semaphores used up** (it goes up to 2). VitaSDK's locks take one each, a read-write lock three, OpenSSL has dozens for every connection. Counted by the test
     kit (`src/core/objects.c`) on made-up sites: 160 of the system's objects in the Library, 1184 on Comics, up to 1856 on Episodes with JAV on. The app has its own locks now (`src/core/locks.c`). Not tried on a real Vita; should it still close,
     Settings, App data, **Closed by itself** says where (`src/core/dump.c`).
 36. **Episodes slow, posters that never came** (the owner, build of 5c03eca): JAV's lists and films, up to 1250 of them, were read three at a time beside the posters. Now only while nothing else is on its way, and 240 till its tab is opened;
@@ -114,6 +114,14 @@ Commits since `main`, oldest first:
     with names found over HTTPS. So the app writes down what it's at, shows that in a window at its next start, and opens Comics with less each time; the owner thinks it's the custom titles (it was fine till those came),
     so they're the last of four steps, a step more each time the tab's come back to: which one closes it says what it is. The VPK handed over (30 Dec) is 142c87c, built in Docker with the workflow's own commands; GitHub's run 52836744118 of the
     same commit has every symbol at the same address, so its `LewdVault-symbols` serves. **Ask for that step and a photo of that window**, and look up its `app+...` there.
+
+39. **Comics' crash found**, by the owner's photo of what the app says of it (30004 at app+DFE4C, in `ep_build_feats`): until the comics' lists are here, the banner took its shows from the rows, "Continue reading" too, whose
+    places are those of what's being read, not of the catalogue. With more being read than there were comics yet, it looked past the catalogue's end. In since `c9b899d` (29 Dec 03:10, so in the build of 04:06), before the custom titles'
+    (`3c2739c`, 13:19); told of nowhere sooner as it takes a list of what's being read, and an emulator lets it pass. `feat_put` looks now; `CM_NET` is 4, so everything's there again at once.
+    From the same message: **2x on streamed videos, and one picture that stays** (`34b6155`: two players at once, the chip with the one that wasn't on screen; `tests/player_test.c`, `streams`, `still_closing`, `unlucky_first`);
+    films bigger than their room (`src/media/stream.c`, `roll_`); **JAVGG** as a JAV source, Eporner in 480p first (it failed on size alone); a smaller title on the opened card; posters two screens ahead.
+    Of the owner's eight JAV sites: javgg.net and javdatabase.com are in; missav.ws asks for a browser check, sextb.net's `robots.txt` bars programs of this kind, jav.guru's closes its players' addresses, javseen.tv leads to other sites only;
+    xidol.net and ivworld.net never (children). XVideos had none of 24 films whole. JAVGG's older films (behind some 1200 newer ones) are only at players that lock what they answer.
 
 ## To do, in this order
 

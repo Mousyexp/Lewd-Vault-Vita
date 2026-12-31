@@ -29,6 +29,7 @@ static const VSource VSRC_BUILTIN[] = {
   {"Hentai.yoga", "Hentai.yoga", "", "hentaiyoga", "Hentai episodes, 720p", 0},
   {"Hanimu", "Hanimu", "", "hanimu", "Hentai episodes, many, a slow server", 0},
   {"Debrid", "Debrid", "", "debrid", "Torrents from sukebei.nyaa.si", 0},
+  {"JAVGG", "JAVGG", "", "javgg", "Whole JAV films, 720p", 0}, // (for those alone: vsource_jav)
   // (Rule34Video's four taken off, 2026-12: its host shows a certificate that isn't its own, to everybody, so nothing
   //  gets through to it. Rule34.xyz has the same animations, each at 480p or 720p and with a few small seconds of it)
   {"Rule34.xyz", "Rule34.xyz", "hentai", "rule34xyz", "Hentai animations, 720p", 0},
@@ -181,6 +182,7 @@ static int vsource_short(int k) {
   if (site < 0) return 0;
   return !lv_site_episodes(&LV_SITES[site]);
 }
+static int vsource_jav(int k) { const int s = vsource_site(k); return s >= 0 && LV_SITES[s].kind == BK_JAVGG; } // (nothing but JAV films: never among those there are to choose from)
 // (Debrid, Hentai.yoga and Hanimu have no list to look through: the shows of the catalogue are looked for on them, no more)
 static int vsource_listed(int k) { const int s = vsource_site(k); return !vsource_blocked(k) && (s < 0 || !lv_site_shows_only(&LV_SITES[s])); }
 static int debrid_site(void) { static int at = -1; if (at < 0) for (int k = 0; k < LV_NBUILTIN; k++) if (LV_SITES[k].kind == BK_DEBRID) at = k; return at; }

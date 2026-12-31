@@ -130,8 +130,10 @@ static void cm_step(int got); static int cm_least(void);
 
 // ---------- the sources: their order, and which are on (ux0:data/LWDV00001/episode_sources.txt: "<name>\t<0 or 1>"
 //            a line, the main one first) ----------
-#define ES_JAV "Eporner" // (a site of clips, that has whole JAV films too: asked for those alone, and not among the sources there are to choose from)
-static int es_jav(int id) { return id >= 0 && !strcmp(es_tab[id].name, ES_JAV); }
+// (where a JAV film is looked for, in that order: asked for those alone, and not among the sources there are to choose from.
+//  Eporner, a site of clips, has most of them whole, and is ten times as fast as JAVGG, that has the newest)
+static const char *const ES_JAV[] = {"Eporner", "JAVGG"};
+static int es_jav(int id) { for (int k = 0; id >= 0 && k < COUNT(ES_JAV); k++) if (!strcmp(es_tab[id].name, ES_JAV[k])) return 1; return 0; }
 static int es_vsrc(int id) { // (looked for by its name once, until the list or the sites are others: it's asked for many times in a frame)
   static struct { unsigned ver; int at; } was[2][ES_MAX];
   if (id < 0 || id >= ES_MAX) return -1;
@@ -195,15 +197,15 @@ static int es_has(const char *name) { // (this page's)
     return !cp->comics && !strcmp(name, "Debrid") && !lv_debrid_tells(lv_debrid_svc(wkeys[debrid_site()])) ? F[k].has / 2 : F[k].has; // (most services don't say what they have ready: often it'd have to be waited for)
   return 0;
 }
-// What a show can come from, in the order they're asked: all of these; a JAV film from Eporner and Debrid's torrents
-static int srcs_n(int jav) { return jav ? 1 + (es_id("Debrid") >= 0) : nes; }
+// What a show can come from, in the order they're asked: all of these; a JAV film from its own (ES_JAV) and Debrid's torrents
+static int srcs_n(int jav) { return jav ? COUNT(ES_JAV) + (es_id("Debrid") >= 0) : nes; }
 static int srcs_at(int jav, int k) {
   if (!jav) return es_ord[k];
-  if (k) return es_id("Debrid");
-  const int id = es_id(ES_JAV);
-  return id >= 0 ? id : (k = es_add(ES_JAV, 1)) >= 0 ? k : es_id("Debrid");
+  if (k >= COUNT(ES_JAV)) return es_id("Debrid");
+  const int id = es_id(ES_JAV[k]);
+  return id >= 0 ? id : (k = es_add(ES_JAV[k], 1)) >= 0 ? k : es_id("Debrid");
 }
-static int srcs_on(int jav, int id) { return es_tab[id].on || (jav && es_debrid(id)); } // (asked by itself. A film has two places only: Debrid's asked for it wherever it stands among the episodes' sources, once it has a key)
+static int srcs_on(int jav, int id) { return es_tab[id].on || (jav && (es_debrid(id) || es_jav(id))); } // (asked by itself. A film has few places: Debrid's asked for it wherever it stands among the episodes' sources, once it has a key)
 static void es_look(void) {
   const int n = cp->comics ? MS_N : nvsources();
   if (!cp->comics && cp->es_read && cp->es_ver == vsrc_ver && cp->es_sites == LV_NSITES) return;
@@ -829,7 +831,15 @@ static int ep_warm(int me, char *url, size_t cap) { // (while the catalogue's be
   snprintf(url, cap, "%s", me ? LV_HSTREAM "/robots.txt" : LV_HDB "/robots.txt");
   return 1;
 }
-static const NetPics ep_pics = {.next = ep_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
+static char *ep_far[8]; static int nep_far; // (posters far down the page, for the card alone: ep_far_ask. Under epmx)
+static int ep_far_next(PicAsk *a) {
+  pthread_mutex_lock(&epmx);
+  const int got = nep_far > 0;
+  if (got) { a->url = ep_far[0]; memmove(ep_far, ep_far + 1, (size_t)--nep_far * sizeof *ep_far); }
+  pthread_mutex_unlock(&epmx);
+  return got;
+}
+static const NetPics ep_pics = {.next = ep_next, .far = ep_far_next, .here = ep_here, .wanted = ep_wanted, .warm = ep_warm, .make = ep_letter};
 // (a banner's memory, kept for the next one, whatever size that comes in: taking a megabyte and a half anew each time was a frame missed)
 enum { EP_BANNERS = 8, EP_LOGOS = 26 }; // (three a page, Episodes' and Comics', and a show's own as it's opened and closed. And how many logos are kept)
 static vita2d_texture *ep_big[EP_BANNERS]; // (those pieces, each as large as the widest banner)
@@ -1164,10 +1174,13 @@ static unsigned show_key(int k) { // (its slug's)
 // (one that another site's stands in for: for as long as what's known of the shows is what it was. none: there's none to stand in
 //  for it yet, which is asked each time)
 static EPic *ep_pic(int k, int as, int size, int made, int ask) {
-  static struct { const char *of; unsigned cat, odd, shows, addr; short as, none; } at[512];
+  static struct { const char *of; unsigned cat, odd, shows, addr, used; short as, none; } at[512]; // (each in one of two places: with one, some took turns in it, and were written out in every frame)
   const LvCatShow *s = &cat_.l[k];
   const unsigned odd = (unsigned)npodd * 2 + (cfg.noshows != 0), shows = (unsigned)flag_get(shows_ver) * 2 + 1;
-  typeof(at[0]) *p = &at[((unsigned)(uintptr_t)s->poster + (unsigned)as) * 2654435769u >> 23];
+  const unsigned to = ((unsigned)(uintptr_t)s->poster + (unsigned)as) * 2654435769u >> 23;
+  typeof(at[0]) *p = &at[to], *const q = &at[to ^ 1];
+  if ((q->of == s->poster && q->as == as) || (!(p->of == s->poster && p->as == as) && (int)(q->used - p->used) < 0)) p = q;
+  p->used = drawn_no;
   if (p->of == s->poster && p->as == as && p->cat == cat_ver && p->odd == odd && (!p->shows || p->shows == shows) && !(p->none && poster_other(s->poster))) {
     EPic *e = epic_here(p->addr, size, made);
     if (e || !ask) return e ? epic_by(p->addr, NULL, size, made, ask) : NULL;
@@ -1176,7 +1189,7 @@ static EPic *ep_pic(int k, int as, int size, int made, int ask) {
   ep_poster(s, as, u, sizeof u);
   if (!u[0]) return NULL;
   const int other = !cp->comics && (as == EP_POSTER || as == EP_TALL) && poster_is_odd(s->poster), none = other && !poster_other(s->poster);
-  *p = (typeof(*p)){s->poster, cat_ver, odd, other && !none ? shows : 0, (unsigned)addr_key(u), (short)as, (short)none};
+  *p = (typeof(*p)){s->poster, cat_ver, odd, other && !none ? shows : 0, (unsigned)addr_key(u), drawn_no, (short)as, (short)none};
   return epic_by(p->addr, u, size, made, ask);
 }
 static const char *cat_title(int k) { const LvShow *i = cat_info(k); return i && i->title[0] ? i->title : cat_.l[k].title; }
@@ -1790,6 +1803,8 @@ static void ep_card(int k, float x, float y, float w, float h, float L, int chos
   if (chosen && cp->comics && !page_behind) { const float pw = floorf(h * 2 / 3); ep_from = on_screen(x + w - pw, y, pw, h); ep_from_at = drawn_no; ep_from_soft = 0; fly_card(&bfly, show_key(k), x + w - pw, y, pw, h); }
   if (L >= 0.5f) ep_card_words(k, x, y, w, h, L, chosen);
 }
+#define EPC_W 156 // (its name's, on a card: under half of its width and a quarter of its height, at its left foot, the picture clear beside it)
+#define EPC_H 50
 static void ep_card_words(int k, float x, float y, float w, float h, float L, int chosen) { // (what's written on an opened one, and its buttons)
   const LvCatShow *s = &cat_.l[k];
   const int at = ew_at(k);
@@ -1798,24 +1813,24 @@ static void ep_card_words(int k, float x, float y, float w, float h, float L, in
   const int score = cat_score(k);
   const float bx = x + w - 34, b2 = y + h - 34, b1 = b2 - 52;
   const char *title = cat_title(k);
-  short e[2]; const int n = in_lines(TITLE, title, 20, (int)w - 90, 2, e); // (two lines if it needs them)
+  short e[2]; const int n = in_lines(TITLE, title, 17, 220, 2, e); // (two lines if it needs them)
   char l[200], f[64];
   // (its own logo, or its name lettered in its style, as the banner and its page have it: asked for before the card's open, ep_names_near; plain letters till it's here)
   Named nm = {1, 0, 0, 0};
   {
-    static Spring fit; static unsigned of; // (narrower where it would come under the buttons)
+    static Spring fit; static unsigned of; // (it's made as large as its page has it)
     const float lx = x + 16, ly = y + h - 52;
     const unsigned key = show_key(k);
-    if (of != key) { of = key; fit = (Spring){1, 0}; }
+    if (of != key) { of = key; fit = (Spring){(float)EPC_W / (EPM_W - 2 * EPG_RIM), 0}; }
     GROUP(0, 0, fit.x, lx, ly, 1);
     nm = ep_name(k, lx, ly, EP_MARK, chosen && !page_behind ? 1 : 0);
-    if (nm.wide > 0) fit.x = fminf(1, ((int)w - 84) / nm.wide);
+    if (nm.wide > 0 && nm.high > 0) fit.x = fminf(1, fminf(EPC_W / nm.wide, EPC_H / nm.high));
   }
   {
   GROUP(0, 0, 1, 0, 0, nm.left);
   if (nm.left <= 0) {}
-  else if (n == 2) { snprintf(l, sizeof l, "%.*s", e[0], title); bold(x + 16, y + h - 78, TEXT, 20, l, (int)w - 84); bold(x + 16, y + h - 54, TEXT, 20, title + e[0] + 1, (int)w - 84); }
-  else bold(x + 16, y + h - 58, TEXT, 20, title, (int)w - 84);
+  else if (n == 2) { snprintf(l, sizeof l, "%.*s", e[0], title); bold(x + 16, y + h - 75, TEXT, 17, l, 224); bold(x + 16, y + h - 55, TEXT, 17, title + e[0] + 1, 224); }
+  else bold(x + 16, y + h - 57, TEXT, 17, title, 224);
   }
   ep_facts(s, f, sizeof f);
   if (at >= 0) ew_words(at, l, sizeof l); else snprintf(l, sizeof l, "%s", f);
@@ -1978,7 +1993,13 @@ static void er_watch(ERow *r, int ri, int k, float x, float y, const CardAt *go,
   if (ep_held(x, y, cw, ch)) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_ask(DO_WMENU, r->l[k]); }
   else if (tapped) { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; in.tap = 0; ep_ask(DO_WATCH, r->l[k]); }
 }
-static short ep_later[40]; static int nep_later; // (just out of sight: their posters asked for after those in sight)
+static short ep_later[56]; static int nep_later; // (out of sight still: their posters asked for after those in sight, the nearest first. They take a third of what the tray holds)
+static void later_put(int k) { if (nep_later < COUNT(ep_later)) ep_later[nep_later++] = (short)k; }
+static void er_later(int ri) { // (a row's, those that'll be in sight of it)
+  if (ri < 0 || ri >= nep_rows || ep_rows[ri].code == SEC_HOME) return;
+  const ERow *r = &ep_rows[ri];
+  for (int k = r->x > 0 ? (int)(r->x / (EPO_W + 12)) : 0, n = 0; n < 9 && k < r->n; k++, n++) later_put(r->l[k]);
+}
 static float er_head(const ERow *r, float y, int mine) { // (its name, and that there's more of it. Where that ends)
   const float lit = on_off(key_of(PK(29), 200 + r->code, 1), mine), he = section_head(ER_AT, y + 22, sec_icon(r->code), sec_name(r->code), -1);
   if (r->more) icon_sc("chev_r", he + 14 + 2 * lit, y + 15, 0.66f, mix_col(FAINT, TEXT, lit));
@@ -2033,7 +2054,7 @@ static void er_draw(int ri, float y, int lock) {
         if (on) ep_ask(DO_SHOW, r->l[k]);
         else { ep_zone = EZ_ROWS; ep_row = ri; r->col = k; ep_open = 1; r->free_x = 0; ep_free = 0; sfx(SFX_TICK); }
       }
-    } else if (x < W + 340 && x + w > -240 && nep_later < COUNT(ep_later)) ep_later[nep_later++] = (short)r->l[k];
+    } else if (x < W + 340 && x + w > -240) later_put(r->l[k]);
     x += w + gap;
   }
   for (int k = 0; r->wait && k < 8; k++, x += cw + gap) { GROUP(0, 0, 1, 0, 0, 1 - k * 0.1f); skeleton(x, cy, cw, ch, EP_R); } // (on its way)
@@ -2070,8 +2091,8 @@ static void eg_draw(float at) {
   int over = -1; float ox = 0, oy = 0; Card *oc = NULL; CardAt og = {0};
   for (int k = first < 0 ? 0 : first * EG_COLS; k < nep_grid; k++) {
     const float x = EG_X + k % EG_COLS * (EPO_W + 12), y = eg_top() + k / EG_COLS * EG_ROW - at;
-    if (y > H + 200) break;
-    if (y > H + 8) { if (nep_later < COUNT(ep_later)) ep_later[nep_later++] = (short)ep_grid[k]; continue; }
+    if (y > H + 5 * EG_ROW) break;
+    if (y > H + 8) { later_put(ep_grid[k]); continue; }
     const int on = ep_zone == EZ_ROWS && ep_open && k == ep_grid_sel;
     CardAt go;
     Card *c = card_here(&ep_cards, show_key(ep_grid[k]), x, y, EPO_W, EPO_H, epic_pic(ep_pic(ep_grid[k], EP_POSTER, EP_POSTER, 0, 0)), 0, &go);
@@ -3472,9 +3493,9 @@ static void ep_empty(float at) { // (no catalogue yet, or nothing in this sectio
     title(W / 2 - title_w(24, head) / 2, top + 104, TEXT, 24, head);
     char l[120];
     if (off) snprintf(l, sizeof l, "Offline: turn on Wi-Fi in the Vita's settings");
-    else if (no) snprintf(l, sizeof l, jav_on < 0 ? "The Vita is short of memory: close the app and open it again" : "%s didn't answer. It's tried again by itself", jav_st == 3 ? "JAV Database" : "Eporner");
+    else if (no) snprintf(l, sizeof l, jav_on < 0 ? "The Vita is short of memory: close the app and open it again" : "%s didn't answer. It's tried again by itself", jav_st == 3 ? "JAV Database" : "Eporner and JAVGG");
     else if (jav_seen_n) snprintf(l, sizeof l, "%d looked at, %d for the page. The first ones are here in a moment", jav_seen_n, n);
-    else snprintf(l, sizeof l, "Which there are from Eporner, what they are from JAV Database");
+    else snprintf(l, sizeof l, "Which there are from Eporner and JAVGG, what they are from JAV Database");
     text_center(W / 2, top + 132, DIM, 15, l);
     if (no && !off) { if (again_button(W / 2, top + 156, 0) || (ep_zone == EZ_ROWS && !page_behind && !ep_window() && (in.pressed & SCE_CTRL_CROSS))) { in.pressed = 0; jav_again(1); } }
     else { rrect_round(W / 2 - 130, top + 156, 260, 6, 3, with_alpha(TEXT, 40)); rrect_round(W / 2 - 130, top + 156, fmaxf(6, 260 * far_), 6, 3, ACC); }
@@ -3606,6 +3627,27 @@ static void ep_ahead(int from, int to) {
     if (r->code != SEC_HOME && r->col < r->n) ep_wide(r->l[r->col], NULL, EP_CARD, 1);
   }
 }
+// All the other rows' posters, with everything about here there: onto the card, so that however far one goes at once, they're
+// only read (netpics.c, far). Each once a run
+static void ep_far_ask(void) {
+  static uint64_t done[128]; // (by their addresses: two that share a place, and the second's left out, hardly any)
+  static unsigned built; static int at;
+  if (no_traces || lean() || eco_on || !ep_has_rows() || !nep_rows || nep_far >= COUNT(ep_far) || !every(4) || !lock_now(&epmx)) return;
+  if (built != ep_built) { built = ep_built; at = 0; }
+  int news = 0;
+  for (int look = 0; look < 12 && nep_far < COUNT(ep_far) && at < 2 * nep_rows * ER_SHOW; look++, at++) {
+    const int half = at / (nep_rows * ER_SHOW), k = at % ER_SHOW; const ERow *r = &ep_rows[at / ER_SHOW % nep_rows]; // (what each shows first, then what's further along it)
+    if (r->code == SEC_HOME || k >= r->n || (k >= 9) != half) continue;
+    char u[300];
+    ep_poster(&cat_.l[r->l[k]], EP_POSTER, u, sizeof u);
+    const unsigned key = (unsigned)addr_key(u) * 2654435769u >> 19;
+    if (strncmp(u, "http", 4) || (done[key >> 6] >> (key & 63) & 1) || !(ep_far[nep_far] = strdup(u))) continue;
+    done[key >> 6] |= 1ull << (key & 63);
+    nep_far++; news = 1;
+  }
+  pthread_mutex_unlock(&epmx);
+  if (news) np_wake(&ep_pics);
+}
 static void cm_begin(void); static void cm_tick(int still); // (comics.c. still: nothing's in the way of what's come being taken)
 static unsigned cm_put_at; // (comics.c: a list of comics was taken in, in this frame)
 static void draw_cat_page(void) {
@@ -3674,16 +3716,18 @@ static void draw_cat_page(void) {
       ep_fresh_list = 0;
       if (ep_has_rows()) {
         float y = ep_rows_y() - at;
+        int first = nep_rows, last = -1; // (in sight)
         for (int r = 0; r < nep_rows; r++) {
           const float h = er_h(&ep_rows[r], ep_rows[r].room.x);
           if (cp->comics && !page_behind && y < H + 260 && y + h > -4) cm_want(ep_rows[r].code, 0);
-          if (y < H + 4 && y + h > -4) er_draw(r, floorf(y + 0.5f), lock);
+          if (y < H + 4 && y + h > -4) { if (first > r) first = r; last = r; er_draw(r, floorf(y + 0.5f), lock); }
           else {
             if (!page_behind) { spring(&ep_rows[r].room, 0, 0.27f, 1, 0.003f); for (int k = 0; k < ep_rows[r].n; k++) ep_rows[r].lift[k] = (Spring){0, 0}; }
-            if (y >= H && y < H + 210 && ep_rows[r].code != SEC_HOME) for (int k = 0; k < 8 && k < ep_rows[r].n && nep_later < COUNT(ep_later); k++) ep_later[nep_later++] = (short)ep_rows[r].l[k];
           }
           y += h;
         }
+        er_later(last + 1); er_later(last + 2); er_later(first - 1); // (some two screens on, one back)
+        for (int d = 3; d < 7; d++) er_later(last + d);
       } else if (cat_.n || cp->comics) eg_draw(at);
       cards_end(&ep_cards);
       PN("page: cards");
@@ -3725,8 +3769,9 @@ static void draw_cat_page(void) {
   const int ahead = !page_behind && !under && !alone && cat_.n;
   ep_names_ask();
   if (ahead) { ep_names_near(); ep_names_ask(); ep_ahead(0, 3); }
-  for (int k = 0; k < nep_later && !page_behind; k++) if (ep_later[k] < cat_.n) ep_pic(ep_later[k], EP_POSTER, EP_POSTER, 0, 1);
+  for (int k = 0, n = tray_ahead(&ep_tray, nep_later); k < n && !page_behind; k++) if (ep_later[k] < cat_.n) ep_pic(ep_later[k], EP_POSTER, EP_POSTER, 0, 1);
   if (ahead) ep_ahead(3, 9);
+  if (ahead && !nep_asked) ep_far_ask();
   epics_ask();
   PN("page: asking");
 }

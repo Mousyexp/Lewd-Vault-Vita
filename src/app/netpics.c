@@ -16,6 +16,7 @@ typedef struct {
   int fw, fh, flat;     // (fw not 0: an upright one is meant. If what comes is wider than it's high, flat is 1, and with fw above 0 it's made as big as that)
   int mark;             // (a name's logo: trimmed to its letters, as large as fits into w x h: media/mark.h)
   size_t cap;           // (no more bytes of it than that; 0: 4 MB)
+  int keep;             // (only onto the card, for when it's wanted: far)
   const NetPics *of;
   volatile int cancel;
   int tries;
@@ -28,6 +29,7 @@ struct NetPics {
   int (*wanted)(const PicAsk *p);        // whether it's still what the page is after
   int (*warm)(int me, char *url, size_t cap); // (or NULL) 1, once for each thread, when a list is on its way: pics_from where its pictures will be
   const LvReq *rq;                       // (or NULL: what's said along with it)
+  int (*far)(PicAsk *p);                 // (or NULL) one that may be wanted later, its address alone: it's fetched onto the card, two at a time, while nothing that's wanted now is on its way
   int (*make)(PicAsk *p, LvPixels *px);  // (or NULL) for what's nobody's picture but made here, by its address: 1 it was one of those, and px what came of it
 };
 static int by_tmdb(const char *url) { return !strncmp(url, LV_TMDB, sizeof LV_TMDB - 1); } // (a logo that's looked up: core/tmdb.h)
@@ -186,7 +188,7 @@ static volatile unsigned np_last;
 static unsigned ms_now(void) { return (unsigned)(sceKernelGetProcessTimeWide() / 1000); }
 static void np_busy(void) { np_last = ms_now(); }
 static unsigned np_quiet(void) { return ms_now() - np_last; }
-static void np_over(PicAsk *p, LvPixels *px) { p->of->here(p, px); free(p->url); memset(p, 0, sizeof *p); }
+static void np_over(PicAsk *p, LvPixels *px) { if (p->keep) free(px->rgba); else p->of->here(p, px); free(p->url); memset(p, 0, sizeof *p); }
 // The shapes of previews seen, by their address: the favourites and the lists keep none of their own. (the drawing
 // thread's)
 static struct { uintptr_t key; float a; } shapes[1024];
@@ -287,7 +289,7 @@ static void np_came(PicAsk *p, const uint8_t *b, size_t n, int fetched) {
 // (it didn't come. The network's fault: asked for again in a second, in 3 and in 8; the site's: in 2, in 5 and in 12.
 //  The time without Wi-Fi isn't counted. Only then is it said to have failed)
 static void np_failed(PicAsk *p, int st) {
-  if ((st < 0 || st == 429 || st >= 500) && p->tries < 3 && p->of->wanted(p)) {
+  if (!p->keep && (st < 0 || st == 429 || st >= 500) && p->tries < 3 && p->of->wanted(p)) {
     PicAsk again = *p;
     again.cancel = 0; again.page = 0;
     static const unsigned char IN[2][3] = {{2, 5, 12}, {1, 3, 8}};
@@ -320,8 +322,12 @@ static int np_again(PicAsk *p, int *in) {
   pthread_mutex_unlock(&np_late_mx);
   return got;
 }
-// The next to be fetched: what the pages want, the one on screen first, else one to be asked for again
-static int np_next(PicAsk *p, int *in) {
+// (one that's only to be on the card: its bytes, as they came. Whether it's there already)
+static void np_kept(PicAsk *p, const uint8_t *b, size_t n) { int w, h; LvPixels none = {0}; if (b && pic_size(b, n, &w, &h)) pv_cache_put(p->url, b, n); np_over(p, &none); }
+static int np_there(const char *url) { char f[200]; SceIoStat st; pv_path(url, f, sizeof f); return sceIoGetstat(f, &st) >= 0 && st.st_size > 0; }
+// The next to be fetched: what the pages want, the one on screen first, else one to be asked for again; and with
+// nothing that's wanted now on its way (idle), one the page on screen may want later
+static int np_next(PicAsk *p, int *in, int idle) {
   const int pages = flag_get(np_pages), front = np_front;
   for (int k = 0; k < pages; k++) {
     const NetPics *of = np_page[(front + k) % pages];
@@ -333,8 +339,15 @@ static int np_next(PicAsk *p, int *in) {
     LvPixels none = {0};
     np_over(p, &none);
   }
+  const NetPics *const of = idle && !no_traces && pages ? np_page[front % pages] : NULL;
+  while (of && of->far && of->far(p)) {
+    p->of = of; p->keep = 1;
+    if (p->url && !np_there(p->url)) return 1;
+    free(p->url); memset(p, 0, sizeof *p);
+  }
   return 0;
 }
+static int np_idle(const PicAsk *on) { int n = 0; for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of) n += on[k].keep ? 1 : NP_AT_ONCE; return n < NP_AT_ONCE - 1; } // (one way's left for what's wanted meanwhile)
 static void *np_main(void *arg) {
   const int me = (int)(intptr_t)arg;
   static const LvReq HEAD = {.method = "HEAD"};
@@ -346,9 +359,9 @@ static void *np_main(void *arg) {
     const unsigned seen = np_asked;
     int took = 0, in = -1;
     PicAsk p;
-    while (lv_many_room(m) > 0 && np_next(&p, &in)) {
+    while (lv_many_room(m) > 0 && np_next(&p, &in, np_idle(on))) {
       took = 1;
-      np_busy();
+      if (!p.keep) np_busy();
       uint8_t *b = NULL;
       size_t n = 0;
       if (!p.url || !p.url[0]) { np_failed(&p, 404); continue; }
@@ -379,11 +392,12 @@ static void *np_main(void *arg) {
     }
     if (lv_many_running(m)) {
       LvGot g;
-      np_busy();
+      for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of && !on[k].keep) { np_busy(); break; }
       if (lv_many_next(m, took ? 0 : 40, &g)) {
         PicAsk *q = g.tag;
         char pic[600];
-        if (q && q->page >= TMDB_1) {
+        if (q && q->keep) np_kept(q, g.st == 200 ? g.b : NULL, g.n);
+        else if (q && q->page >= TMDB_1) {
           const int r = tmdb_next(m, q, &g, pic, sizeof pic);
           if (r == 0) { tmdb_none(q->url); np_failed(q, 404); }
           else if (r == 2) { q->page = 2; q->at = sceKernelGetProcessTimeWide(); if (!lv_many_req(m, pic, NULL, NULL, NULL, 4u << 20, &q->cancel, q)) np_failed(q, -1); }
@@ -399,7 +413,7 @@ static void *np_main(void *arg) {
       // (another search, another page: what's still on its way for the last one is let go of, unless it's all but here)
       const uint64_t t = sceKernelGetProcessTimeWide();
       // (and one that nothing has come of for 6 seconds is asked for again, on another connection, instead of holding up those behind it)
-      for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of && !on[k].cancel && t - on[k].at > 700000 && (!on[k].of->wanted(&on[k]) || (t - on[k].at > 6000000 && on[k].page < TMDB_1 && !lv_many_had(m, &on[k])))) on[k].cancel = 1;
+      for (int k = 0; k < NP_AT_ONCE; k++) if (on[k].of && !on[k].cancel && t - on[k].at > 700000 && ((!on[k].keep && !on[k].of->wanted(&on[k])) || (t - on[k].at > 6000000 && on[k].page < TMDB_1 && !lv_many_had(m, &on[k])))) on[k].cancel = 1;
       continue;
     }
     if (took) continue;

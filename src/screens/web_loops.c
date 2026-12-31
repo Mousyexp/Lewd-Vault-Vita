@@ -252,7 +252,7 @@ static int wget_ask(WebGet *g, const Loop *l, int at) {
 static int head_for(const LvPost *p, uint64_t name, LvHeadWant *w) {
   const int site = web_site_of(p), kind = site >= 0 && site < LV_NSITES ? LV_SITES[site].kind : -1, paged = paged_kind(kind);
   // (nothing's put into an account for a preview; and one page of a video, not three: hmama_video)
-  if (kind == BK_DEBRID || kind == BK_HMAMA || kind < 0 || names_has(&wspoilt, name)) return 0;
+  if (kind == BK_DEBRID || kind == BK_HMAMA || kind == BK_JAVGG || kind < 0 || names_has(&wspoilt, name)) return 0;
   if (!p->clip && p->file && lv_hls_is(p->file)) return 0; // (it comes in pieces, a few MB each: no preview's worth that)
   if (!p->clip && (strcmp(p->ext, "mp4") || (!paged && (!p->file || strncmp(p->file, "http", 4))))) return 0;
   if (paged && (!p->page || strncmp(p->page, "http", 4))) return 0;

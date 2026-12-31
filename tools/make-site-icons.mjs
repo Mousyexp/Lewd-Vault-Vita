@@ -90,6 +90,7 @@ const SITES = {
   hentaverse: ['#ff8a4c', '#3a3f4b', 'HV'],
   hentaibros: ['#8fdcff', '#1d3f9e', 'HB'],
   hanimu: ['#c4a5ff', '#2a2140', 'HN'],
+  javgg: ['#ff7f9f', '#5b1230', 'JG'],
   hentaiyoga: ['#ffb27a', '#7a2f6b', 'HY'],
   nozomi: ['#d5dae6', '#5a6379', 'N'],
   kusowanka: ['#5a86ff', '#7a1fa0', 'KW'],

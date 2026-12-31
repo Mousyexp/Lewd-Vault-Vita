@@ -367,6 +367,34 @@ static int hmama_video(LvHttp *h, const char *page, char *mp4, size_t cap, volat
   if (!ok && err) *err = "The episode has no file";
   return ok ? 0 : -1;
 }
+// JAVGG: the film's page has gone into its address with its number at the player that says where it is; where that doesn't
+// know it any more, the page is read again: it may have another by now
+static int javgg_video(LvHttp *h, const char *page, char *url, size_t cap, volatile int *cancel, const char **err) {
+  char at[600], body[120];
+  snprintf(at, sizeof at, "%s", page);
+  for (int go = 0; go < 2; go++) {
+    uint8_t *b = NULL;
+    size_t n = 0;
+    if (go) {
+      char id[LV_JAVGG_ID] = "";
+      at[strcspn(at, "#")] = 0;
+      const int is = lv_http_get(h, at, &b, &n, 3u << 20, cancel, NULL, err) == 200 && b && lv_javgg_id((char *)b, id, sizeof id);
+      free(b); b = NULL; n = 0;
+      const char *const was = strchr(page, '#');
+      if (!is || (was && !strcmp(was + 1, id))) break;
+      snprintf(at + strlen(at), sizeof at - strlen(at), "#%s", id);
+    }
+    if (!lv_javgg_body(at, body, sizeof body)) continue;
+    static const char *const hd[] = {"Content-Type: application/json", NULL};
+    const LvReq rq = {.method = "POST", .headers = hd, .body = body, .body_len = strlen(body)};
+    const int is = lv_http_req(h, LV_JAVGG_API, &rq, &b, &n, 256u << 10, cancel, err) == 200 && b && lv_javgg_file((char *)b, n, url, cap);
+    free(b);
+    if (is) return 0;
+    if (cancel && *cancel) break;
+  }
+  if (!(cancel && *cancel)) *err = "The film isn't there any more";
+  return -1;
+}
 // (those whose list says next to nothing of a post, or whose tags are on its own page: all of it is kept)
 static int page_says(int kind) { return kind == BK_NOZOMI || kind == BK_KUSO || kind == BK_BOORUORG || kind == BK_CARDS; }
 static int post_copy(const LvPost *s, LvPost *d);
@@ -901,6 +929,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
     return r;
   }
   if (kind == BK_HMAMA) { if (hmama_video(h, page, url, cap, cancel, err) == 0) return 0; }
+  else if (kind == BK_JAVGG) { if (javgg_video(h, page, url, cap, cancel, err) == 0) return 0; }
   else {
     uint8_t *b = NULL;
     size_t n = 0;
@@ -915,7 +944,7 @@ static int page_video(LvHttp *h, const char *page, char *url, size_t cap, volati
   else if (!*err || !(*err)[0]) *err = "The video's page couldn't be read";
   return nev ? -2 : -1;
 }
-static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA || kind == BK_DEBRID || kind == BK_R34X || kind == BK_EPORN; }
+static int paged_kind(int kind) { return kind == BK_KVS || kind == BK_XV || kind == BK_HMOON || kind == BK_HMAMA || kind == BK_DEBRID || kind == BK_R34X || kind == BK_EPORN || kind == BK_JAVGG; }
 static LvWant video_want(const LvPost *p, int *kind) {
   return (LvWant){.key = wres_key(p), .page = p->page, .file = p->file, .find = paged_kind(*kind) ? page_video : NULL, .u = kind, .other = lv_video_fallback, .ext = p->ext};
 }
@@ -2421,7 +2450,7 @@ static void tags_from_page(int k) {
   pthread_mutex_unlock(&wmx);
 }
 static void web_search(void), vb_open(int k), vb_open_grid(int k);
-static int src_failing(int tab, const char *name), vsource_short(int k), vsource_listed(int k), vsource_site(int k), nvsources(void);
+static int src_failing(int tab, const char *name), vsource_jav(int k), vsource_short(int k), vsource_listed(int k), vsource_site(int k), nvsources(void);
 static const char *vsource_name(int k);
 static int wvgrid, sheet, kind_up(void);
 // "Taking long: try <next>?" with a countdown; ✕ or a tap switches now, it switches by itself at 0
@@ -3437,7 +3466,7 @@ static void pill_switch(int key, float x, float y, float w, float h, int on) {
 static const int STAB_ORDER[4] = {0, 1, 3, 2};
 static int stab_pos(int t) { for (int i = 0; i < 4; i++) if (STAB_ORDER[i] == t) return i; return 0; }
 static int stab_kind(int t) { return t == 3 ? 1 : t; } // (0 pictures, 1 videos, 2 comics: the sources' own lists)
-static int stab_has(int t, int k) { return t == 1 ? vsource_short(k) : t == 3 ? !vsource_short(k) : 1; }
+static int stab_has(int t, int k) { return t == 1 ? vsource_short(k) : t == 3 ? !vsource_short(k) && !vsource_jav(k) : 1; }
 static int stab_count(int t, int nvis) {
   int raw = t == 2 ? nmsources() : stab_kind(t) == 1 ? nvsources() : nvis, n = 0;
   for (int k = 0; k < raw; k++) n += stab_has(t, k);

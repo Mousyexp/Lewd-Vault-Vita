@@ -245,7 +245,7 @@ static void *cm_site_main(void *arg) {
 // Where an older app of ours was closed by it, it begins at 3, and has a step more each time it's come back to, or at the next
 // start, if it went well
 // (2: it was the system's semaphores, used up by the locks of twenty sites' connections: core/locks.c. 3: it still did, now a moment later)
-#define CM_NET 3 // (one more when what closed it is put right: those written down till then don't count any more)
+#define CM_NET 4 // (one more when what closed it is put right: those written down till then don't count any more. 4: a comic being read taken for one of the catalogue, ep_build_feats)
 static struct { int read, on, least, got, held, stood, back; unsigned at; } cm_net; // (least: how much less it opens with; on: 1, this opening's being looked at, 2, it's over; got: how far it came; held: the day since when it's no more than that, 0: it's on its way up; stood: it was looked at for a moment; back: it has just come a step up)
 static volatile int cm_trailing; // (cm_trail_main's at it)
 static int cm_least(void) { return cm_net.least; }

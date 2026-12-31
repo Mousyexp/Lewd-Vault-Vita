@@ -395,12 +395,13 @@ vault, and nothing's written of what's watched in Untraceable (`src/screens/epis
 
 **JAV films** (`src/core/jav.c`, `src/screens/jav.c`) are there only once they're switched on: in the first set-up, or the **JAV films** row over the episode sources (`jav=1` in `config.txt`).
 They have a section of their own, **JAV**, beside Home on the Episodes page as soon as they're switched on, saying what it's doing until the first films are there, with its own banner and rows (popular, new, then kinds), and are never among the other shows. Which films there are comes from Eporner's
-search by the studios' labels, most watched first; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
+search by the studios' labels, most watched first, and JAVGG's lists of the week's, the month's and the newest; what each is, from its page on **JAV Database**: name, who's in it, kinds, length, cover (the front half of the jacket on a poster, all of it on the wide card).
 Over five hundred of them come with the app (`decor/jav_start.tsv`: the 930 most watched, read and filtered beforehand by the same code, `tools/jav-start.sh`; of those that are never shown it holds the code only), so every row is full the first time the page is opened,
 a kind with fewer than six has no row, and the posters each row begins with are fetched onto the card beforehand, once nothing else is on its way (`jav_covers`). The rest are read only while nothing else is (`jav_waits`: no picture for a second, nobody going about the page), one at a time, 40 new ones a time; with the JAV tab open all of them (1800 known at most).
 **Nothing on the page changes its place while it's looked at:** what's new joins the catalogue only once the tab is left, behind what's there, also in the row of new ones (`LV_JAV_LATE`), and has the place it's due from the app's next start on (`lv_jav_place`: right behind the nearest that's watched more).
 What was read here is kept in `jav_db.tsv` and joins the catalogue as that's read. Nothing is shown before that page has been read, as its words are what the filter goes by, more strictly than anywhere else (`lv_jav_never`: school and uniform kinds too, as these are real people);
-what it hasn't got isn't shown. A film plays from **Eporner**, and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
+what it hasn't got isn't shown. A film plays from **Eporner** (in 480p first: the 720p one of a whole film is 2 to 4 GB), from **JAVGG** (the newest films, 720p in pieces; the player on its page is asked where, `javgg_video` in `src/screens/web.c`),
+and, with a key, from **Debrid**: sukebei's torrents asked for by the film's code. Debrid is asked by itself for a film,
 wherever it stands among the episodes' sources. What was read is kept in `jav_db.tsv`, not in Untraceable.
 
 **What's new, and what isn't out:** the catalogue says when a show came into it (the number behind its poster's address) and how long each episode is. An episode under 200 seconds is a trailer
@@ -436,7 +437,7 @@ Quick play, the player and its waiting box), the line under it says which torren
 the torrent's number for one that's gone on with (`lv_torrent_from`).
 
 **The catalogue** is kept whole on the card (`shows_db.tsv`; fetched anew after a week), so looking through it sends
-no name anywhere; its posters come as WebP 160 wide, about 8 KB each (320 or 480 where they're shown
+no name anywhere; its posters are asked for two screens ahead of what's in sight (`er_later`), and those of all other rows are fetched onto the card while nothing else is on its way (`ep_far_ask`); they come as WebP 160 wide, about 8 KB each (320 or 480 where they're shown
 larger). A show with a never-shown word among its tags or in its story is left out of it. **AniList**, its
 adult anime only, has the wide banners, scores and stories, and **HentaiMama**'s search is for shows it
 hasn't got: both are sent the show's name and nothing else, and a match counts only if the names are nearly
@@ -593,6 +594,10 @@ within a screen the two are drawn mixed, by how much of it is each one's. **Off*
 rate is played a thousandth slower, sound and all, so its pictures fall on the screen's own beat (at 60 one was left out every 17 seconds). Let go of 2x or 4x, a video slows down through the
 few pictures it had decoded for that, never standing still on one (`sw_slows` in `src/media/video.c`).
 
+**The Vita has one video chip.** The player on screen has it, streamed or saved: one that's closing, or one made ready ahead, gives it up first (`chip_take`, `src/media/video.c`). A streamed video begun without
+it was on the processor, too slow for 2x, and turned that down. A video the chip refuses is only tried on the processor where that keeps up. One whose sound goes on while no new picture comes is begun again
+from there by itself (`sw_watch`).
+
 **Videos play as they download.** The file goes straight to the card (`src/media/stream.c`) and its player
 reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
 - **When it starts:** as soon as what's here and the speed the rest comes at say that it won't run dry, by
@@ -602,6 +607,8 @@ reads it as it comes (`lv_video_open_growing` in `src/media/video.c`).
 - **Anywhere at once:** a jump asks for what's missing there, from the nearest key frame on; the bar shows
   every part that's here. An MP4 whose index is at its end has that fetched first. The Vita's own player jumps
   like that too: it's only sent on once what it will ask for is here (`av_step` in `src/media/video.c`).
+- **Bigger than its room** (over 1.5 GB, or than what's free on the card): a part of it is kept, 60 % of that ahead of where it's being watched, and moves along with it (`roll_place`): what's furthest from there
+  gives its place up. From 64 MB of room on; only its saving needs room for all of it.
 - **Connections:** one, and a second only where it's needed and brings more. One that falls silent is
   replaced after 1.5 to 6 seconds, the sooner the less there's left to play.
 - **Broken off:** it's asked for again by itself, after 5 seconds, 10, 20 … ("Trying again in 4 s"), or as
