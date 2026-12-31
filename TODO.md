@@ -122,6 +122,9 @@ Commits since `main`, oldest first:
     films bigger than their room (`src/media/stream.c`, `roll_`); **JAVGG** as a JAV source, Eporner in 480p first (it failed on size alone); a smaller title on the opened card; posters two screens ahead.
     Of the owner's eight JAV sites: javgg.net and javdatabase.com are in; missav.ws asks for a browser check, sextb.net's `robots.txt` bars programs of this kind, jav.guru's closes its players' addresses, javseen.tv leads to other sites only;
     xidol.net and ivworld.net never (children). XVideos had none of 24 films whole. JAVGG's older films (behind some 1200 newer ones) are only at players that lock what they answer.
+    The VPK handed over (31 Dec) is 3f92e8f, built with VitaSDK's Docker image. In Vita3K: a film from a made-up JAVGG and a three-hour one
+    from a made-up Eporner play, 2× on a stream works, also after leaving and coming back. Still open: Comics on the owner's Vita (Vita3K doesn't
+    mind the bad read, so only the Vita can tell).
 
 ## To do, in this order
 
