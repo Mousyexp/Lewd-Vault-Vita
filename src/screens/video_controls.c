@@ -660,9 +660,9 @@ static void vctl_draw(const LvVideo *v, float u) {
   // soft shadow of its own shape, so it reads on a light picture too)
   // (play and pause turn into each other, the triangle drawn out into two bars. Waiting, neither: the ring of dots
   //  goes round there)
-  const float by = follow_from(key_of(30, 18, 1), vc_aside, vc_aside, 0.3f);
-  if (ra > 3 && by < 0.99f) {
-    GROUP(0, 0, 0.88f + 0.12f * u, W / 2, VC_BTN_Y, u * rest * (1 - by));
+  const float room = follow_from(key_of(30, 88, 1), vc_aside, vc_aside, 0.3f);
+  if (ra > 3 && room < 0.99f) {
+    GROUP(0, 0, 0.88f + 0.12f * u, W / 2, VC_BTN_Y, u * rest * (1 - room));
     const float pz = follow_from(key_of(30, 10, 1), !lv_video_paused(v) && !lv_video_ended(v), !lv_video_paused(v) && !lv_video_ended(v), 0.34f), wait = follow_from(key_of(30, 11, 1), lv_video_buffering(v), lv_video_buffering(v), 0.3f);
 #define VC_DOWN_ON(x, r) (in.touching && !in.moved && hypotf(in.down_x - (x), in.down_y - VC_BTN_Y) < (r))
     if (wait < 0.99f) {
